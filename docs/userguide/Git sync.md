@@ -71,6 +71,36 @@ Shale's own git if you installed one, and which of them is in use.
   [[Turn on sync]]); otherwise a credential helper or an SSH key. Shale's git is run the same way as any other git (no shell, no prompts).
   A key with a passphrase works when your ssh-agent holds it; Shale never asks for or keeps a passphrase, and an agent's own confirmation question stays visible. A new SSH server is asked about first: the wizard shows its fingerprints and connects only after you confirmed them. When the sign-in fails, Shale says why and what to do, with a link into [[Git sync sign-in problems]].
 
+# What is not synced
+
+Settings → Sync has the part **What is not synced**: an editor of the vault's `.gitignore`, the file in which git
+reads which files it leaves alone.
+
+- **Shale's rules for personal data are on from the start.** When you turn sync on, Shale adds a block to the
+  `.gitignore` (between `# shale-ignore-begin` and `# shale-ignore-end`) for the folders that hold other people's data:
+  your address books (every folder in Settings → Vault → Address books, [[Tags and people]]), `Zammad-Kontakte/`, `Zammad-Tickets/` and the folder of
+  your saved chats ([[Chat]]), with the attachments below them. Those notes stay on this computer. Untick a rule to
+  sync that folder after all; a rule you turned off stays in the block as `# off: …`, so Shale does not turn it on again.
+  Shale never changes a line of the file that is not its own, and a vault that syncs already is not changed by itself:
+  the settings list the rules that are missing and offer **Add Shale's rules to .gitignore**.
+- **Your own rules.** Type a pattern (`*.tmp`, `/Drafts/`) and press **Add**, or choose a folder from the list **Add a folder…**.
+  **Remove** takes a rule out again. **Show files** lists the files a rule matches (and how many of them git tracks
+  already); it asks git itself, so the list is what git does. **Edit .gitignore as text…** opens the whole file for
+  those who know the format.
+- **A push waits for your check.** Before a sync pushes, Shale looks at the files it would send. A file in one of
+  those folders, or a note of the type `email`, `event`, `post` or `person`, that you have not checked is **not committed
+  and not pushed**, and the sync says "push held back". The part **Waiting for your check before the push** lists the files and why.
+  **Exclude them** adds an ignore rule for them; **Push anyway (I checked)** lets them go, and Shale remembers that for this
+  version of each file (in `.shale/push-checked.json`): when you change the file, it asks again. A file that is in a commit
+  already is sent with the push whatever the rules say, so for such a file only "Push anyway" lets the push go on.
+- **A rule does not undo what was pushed.** An ignore rule does not stop git from tracking a file it tracks already, and it
+  does not remove the file from the history. The part lists the files that are **tracked and ignored**; **Stop tracking
+  these files…** runs `git rm --cached` for them: they stay in your vault, the next sync removes them from the
+  repository's current files, and **what was pushed before stays in the remote's history**. Another computer that
+  syncs removes its copy of those files from its vault.
+- **A public repository.** Shale cannot tell from an address whether a repository is public. On a service that hosts public
+  repositories (GitHub, GitLab, Codeberg, …) it warns more strongly: check the repository's visibility before you sync personal data.
+
 # Nothing is ever lost
 
 - A note changed on two computers keeps the remote version, and yours is kept next to it as

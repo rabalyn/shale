@@ -248,6 +248,9 @@ pub struct Options {
     pub stamp: String,
     /// The holding window of the chat archive (CHAT-443): what it holds is not committed yet.
     pub holding: Option<holding::Holding>,
+    /// The folders whose files may hold personal data (the folders of Shale's default ignore rules, SYNC-089): with a
+    /// remote, a file in one of them that the person has not checked is not pushed (SYNC-092).
+    pub private_folders: Vec<String>,
 }
 
 impl Options {
@@ -271,6 +274,8 @@ pub struct Report {
     pub remote: bool,
     /// The local branch is now on the remote.
     pub pushed: bool,
+    /// Files that may hold personal data and wait for the person's check: the push did not happen (SYNC-092).
+    pub blocked: Vec<guard::Finding>,
 }
 
 impl Report {
@@ -289,6 +294,8 @@ impl Report {
         }
         if !self.remote {
             parts.push("no remote (local history only)".into());
+        } else if !self.blocked.is_empty() {
+            parts.push(guard::summary(&self.blocked));
         } else if self.pushed {
             parts.push("up to date with the remote".into());
         }
@@ -382,6 +389,13 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
     add.extend(held.iter().map(|p| literal_exclude(p)));
     let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
     git.ok(vault, &add)?;
+    // SYNC-092: with a remote, a file that may hold personal data and was not checked is not committed
+    let has_remote = git.run(vault, args!["remote", "get-url", REMOTE])?.ok;
+    if has_remote {
+        let held_back = guard::findings(git, vault, &opts.private_folders, &guard::staged(git, vault)?, false);
+        guard::hold_back(git, vault, &held_back)?;
+        report.blocked = held_back;
+    }
     let staged = git.ok(vault, args!["diff", "--cached", "--name-only", "-z"])?;
     report.committed = staged.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).count();
     if report.committed > 0 {
@@ -391,7 +405,7 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
     drop(commit_local);
 
     // 2. with a remote: fetch, merge, push (SYNC-007), a few times if the remote moves on
-    if !git.run(vault, args!["remote", "get-url", REMOTE])?.ok {
+    if !has_remote {
         return Ok(report);
     }
     report.remote = true;
@@ -403,6 +417,7 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
         }
         let remote_ref = format!("refs/remotes/{REMOTE}/{branch}");
         let remote_tip = rev(git, vault, &remote_ref)?;
+        let push_base = remote_tip.clone();
         if let Some(theirs) = remote_tip.as_ref().filter(|t| rev(git, vault, "HEAD").ok().flatten().as_ref() != Some(*t)) {
             // another device rewrote the history to remove deleted chat messages (CHAT-449)
             let repo = history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
@@ -420,6 +435,16 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
         }
         if rev(git, vault, "HEAD")?.is_none() {
             // an empty repository and an empty remote: nothing to push yet
+            return Ok(report);
+        }
+        // SYNC-092: what the push would send, checked for personal data; the files already committed are found here
+        let unpushed = guard::unpushed(git, vault, push_base.as_deref())?;
+        for f in guard::findings(git, vault, &opts.private_folders, &unpushed, true) {
+            if !report.blocked.iter().any(|b| b.path == f.path) {
+                report.blocked.push(f);
+            }
+        }
+        if !report.blocked.is_empty() {
             return Ok(report);
         }
         // SYNC-021: the files first, so the pointers never reach the remote without them
@@ -709,8 +734,10 @@ pub fn host_name() -> String {
 
 pub mod credentials;
 pub mod detect;
+pub mod guard;
 pub mod history;
 pub mod holding;
+pub mod ignore;
 pub mod install;
 pub mod install_ui;
 pub mod known;
@@ -764,7 +791,11 @@ mod credentials_tests;
 #[cfg(test)]
 mod detect_tests;
 #[cfg(test)]
+mod guard_tests;
+#[cfg(test)]
 mod holding_tests;
+#[cfg(test)]
+mod ignore_tests;
 #[cfg(all(test, unix))]
 mod install_tests;
 #[cfg(all(test, unix))]

@@ -656,9 +656,9 @@ pub fn items_from_paths(paths: &[PathBuf]) -> (Vec<Item>, Vec<String>) {
     (items, notes)
 }
 
-/// Find the people of e-mails and events and their contact notes in the people folder `dir`.
-pub fn find_people(vault: &Vault, dir: &str, items: &mut [Item]) {
-    let contacts = crate::import::people::Contacts::index(vault, dir);
+/// Find the people of e-mails and events and their contact notes in the address books `dirs` (PPL-001).
+pub fn find_people(vault: &Vault, dirs: &[String], items: &mut [Item]) {
+    let contacts = crate::import::people::Contacts::index(vault, dirs);
     for it in items.iter_mut() {
         if !it.people.is_empty() {
             continue;
@@ -750,8 +750,10 @@ pub struct Options {
     pub keep_original: bool,
     /// keep the original .docx in the import folder (IMP-038)
     pub keep_docx: bool,
-    /// where contact notes are (and new ones are made)
+    /// where new contact notes are made (the first own address book, PPL-003)
     pub people_dir: String,
+    /// the folders of the other address books: a person is looked for there too (PPL-001)
+    pub other_books: Vec<String>,
     /// also write the properties of an e-mail / event / post as a list in the note's text (IMP-052)
     pub header_list: bool,
     /// what is cut out of the text of an e-mail: signatures, quoted mails (IMP-065, IMP-066)
@@ -1018,7 +1020,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
         // contact notes (made when needed) and links to them
         let mut people: Vec<String> = Vec::new();
         for p in it.people.iter().filter(|p| p.on) {
-            match crate::import::people::ensure_note(vault, &o.people_dir, p) {
+            match crate::import::people::ensure_note(vault, &o.people_dir, &o.other_books, p) {
                 Ok(rel) => {
                     let link = crate::import::people::link_to(vault, &rel);
                     if !people.contains(&link) {
@@ -1162,7 +1164,16 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "2026-11-13 Neubau Hörsaal B – Pläne Stand 3");
         assert_eq!(items[0].att_on, vec![false, true, true], "the tiny inline logo is left out");
-        let o = Options { folder: PathBuf::from("Projekte/Neubau B"), tags: parse_tags("neubau-b, plaene"), keep_original: true, keep_docx: true, people_dir: "Adressbuch".into(), header_list: false, cut: Default::default() };
+        let o = Options {
+            folder: PathBuf::from("Projekte/Neubau B"),
+            tags: parse_tags("neubau-b, plaene"),
+            keep_original: true,
+            keep_docx: true,
+            people_dir: "Adressbuch".into(),
+            other_books: vec![],
+            header_list: false,
+            cut: Default::default(),
+        };
         let Imported { notes: made, errors: errs, .. } = import(&mut v, &items, &o);
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(made, vec![PathBuf::from("Projekte/Neubau B/2026-11-13 Neubau Hörsaal B – Pläne Stand 3.md")]);
@@ -1183,7 +1194,7 @@ mod tests {
         // with people: the sender gets a contact note and is linked
         let mut again = items.clone();
         again[0].title = "second".into();
-        find_people(&v, "Adressbuch", &mut again);
+        find_people(&v, &["Adressbuch".to_string()], &mut again);
         assert_eq!(again[0].people.iter().map(|p| (p.name.as_str(), p.on)).collect::<Vec<_>>(), vec![("Hans Müller", true), ("Medientechnik", false), ("Bauamt", false)]);
         let Imported { notes: made2, errors: errs, .. } = import(&mut v, &again, &o);
         assert!(errs.is_empty(), "{errs:?}");
@@ -1228,7 +1239,7 @@ mod tests {
         std::fs::write(&txt, b"plan").unwrap();
         let (more, _) = items_from_paths(std::slice::from_ref(&txt));
         items.extend(more);
-        let o = Options { folder: PathBuf::from("Projekte"), tags: vec!["status".into()], keep_original: true, keep_docx: true, people_dir: "Adressbuch".into(), header_list: false, cut: Default::default() };
+        let o = Options { folder: PathBuf::from("Projekte"), tags: vec!["status".into()], keep_original: true, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
         let Imported { notes: made, errors: errs, .. } = import(&mut v, &items, &o);
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(made.len(), 2);
@@ -1249,7 +1260,7 @@ mod tests {
         let day = t::days_from_civil(2026, 12, 2);
         let mk = |rec: Option<i64>| Event { uid: "ev-9@x".into(), summary: "Jour fixe".into(), start: t::local_to_utc(day, 10 * 3600), end: t::local_to_utc(day, 11 * 3600), recurrence_id: rec, ..Default::default() };
         let first = event_item(mk(None), "Work".into(), None);
-        let o = Options { folder: PathBuf::from("Projekte"), tags: vec![], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), header_list: false, cut: Default::default() };
+        let o = Options { folder: PathBuf::from("Projekte"), tags: vec![], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
         let Imported { notes: made, errors, .. } = import(&mut v, std::slice::from_ref(&first), &o);
         assert!(errors.is_empty(), "{errors:?}");
         v.rescan();
@@ -1375,7 +1386,7 @@ mod tests {
         broken.failed_media.push(crate::social::note::FailedMedia { url: "https://x.test/a.jpg".into(), error: "gone".into(), post: 0, item: 0 });
         let w = social_item(broken, "Mastodon", false).warning().unwrap();
         assert!(w.contains("offline") && w.contains("1 picture or video could not be downloaded"), "{w}");
-        let o = Options { folder: PathBuf::from("Social"), tags: parse_tags("social, reading"), keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), header_list: false, cut: Default::default() };
+        let o = Options { folder: PathBuf::from("Social"), tags: parse_tags("social, reading"), keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
         let Imported { notes: made, errors: errs, .. } = import(&mut v, &items, &o);
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(made.len(), 2);
@@ -1410,7 +1421,7 @@ mod tests {
         assert!(!again[0].include && !again[1].include);
         assert!(again[2].already.is_none() && again[2].include);
         // spec: IMP-052 (the option writes the list into a post note too)
-        let listed = Options { folder: PathBuf::from("Listed"), tags: vec![], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), header_list: true, cut: Default::default() };
+        let listed = Options { folder: PathBuf::from("Listed"), tags: vec![], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: true, cut: Default::default() };
         let Imported { notes: m_l, errors: errs, .. } = import(&mut v, &[social_item(demo::saved(&posts[4]), "Mastodon", false)], &listed);
         assert!(errs.is_empty(), "{errs:?}");
         let t_l = std::fs::read_to_string(v.abs(&m_l[0])).unwrap();
@@ -1436,7 +1447,7 @@ mod tests {
         // the lift box is ticked for the one with headings but no #, and for it only
         let lifts: Vec<bool> = items.iter().take(3).map(|i| matches!(i.source, Source::Markdown { lift: true, .. })).collect();
         assert_eq!(lifts, vec![true, false, false]);
-        let o = Options { folder: PathBuf::from("In"), tags: vec!["ignored".into()], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), header_list: false, cut: Default::default() };
+        let o = Options { folder: PathBuf::from("In"), tags: vec!["ignored".into()], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
         let Imported { notes: made, errors, .. } = import(&mut v, &items[..3], &o);
         assert!(errors.is_empty(), "{errors:?}");
         let read = |i: usize| std::fs::read_to_string(v.abs(&made[i])).unwrap();
@@ -1470,7 +1481,7 @@ mod tests {
         // a renamed title keeps the extension; a file of the vault is linked where it is
         items[0].title = "A cat".into();
         items[1].title = "anim.gif".into();
-        let o = Options { folder: PathBuf::from("Projekte"), tags: vec!["x".into()], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), header_list: false, cut: Default::default() };
+        let o = Options { folder: PathBuf::from("Projekte"), tags: vec!["x".into()], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
         items.truncate(5);
         let Imported { notes, files, errors, .. } = import(&mut v, &items, &o);
         assert!(errors.is_empty() && notes.is_empty(), "no note for media: {errors:?} {notes:?}");
@@ -1518,7 +1529,7 @@ mod tests {
             media_item(media::Kind::Pdf, "Plan: v2?.pdf".into(), MediaData::Bytes(b"%PDF".to_vec())),
         ];
         items.extend(items_from_paths(std::slice::from_ref(&file)).0);
-        let o = Options { folder: PathBuf::from("In"), tags: vec![], keep_original: true, keep_docx: true, people_dir: "Adressbuch".into(), header_list: false, cut: Default::default() };
+        let o = Options { folder: PathBuf::from("In"), tags: vec![], keep_original: true, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
         let Imported { notes, files, errors, .. } = import(&mut v, &items, &o);
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(notes.len(), 4, "{notes:?}");
@@ -1553,7 +1564,7 @@ mod tests {
         std::fs::write(v.root.join("in.mp4"), b"v").unwrap();
         v.set_libraries(&[crate::media::outside::Library { name: "Lib".into(), path: src.join("Lib") }]);
         let abs = crate::fsutil::plain_path(src.canonicalize().unwrap());
-        let o = Options { folder: PathBuf::new(), tags: vec![], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), header_list: false, cut: Default::default() };
+        let o = Options { folder: PathBuf::new(), tags: vec![], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
         let item = |kind, name: &str, path: PathBuf, how| {
             let mut it = media_item(kind, name.into(), MediaData::Path(path));
             if let Source::Media { how: h, .. } = &mut it.source {

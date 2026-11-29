@@ -45,6 +45,9 @@ const MAIL: &str = "shale-mail";
 const SOCIAL: &str = "shale-social";
 /// Keyring application name of git tokens (the sync wizard, SYNC-053): their own entries too.
 const GIT: &str = "shale-git";
+/// Keyring application name of Zammad tokens (`zammad/`, ZAM-003): their own entries too.
+#[cfg(test)]
+const ZAMMAD: &str = "shale-zammad";
 /// Keyring application name of Matrix accounts (`matrix/`, CHAT-005, CHAT-230): their own entries too.
 #[cfg(feature = "matrix")]
 const MATRIX: &str = "shale-matrix";
@@ -145,6 +148,12 @@ static NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 per_run! {
     /// Secrets of social accounts the keyring refused: kept for this run only.
     SOCIAL_SESSION
+}
+
+#[cfg(test)]
+per_run! {
+    /// Tokens of Zammad accounts the keyring refused: kept for this run only.
+    ZAMMAD_SESSION
 }
 
 /// Tests: every notice ever given, which app frames never take (headless app tests running at
@@ -298,6 +307,49 @@ pub fn social_move_to_keyring(server: &str, handle: &str, in_file: &mut Secret) 
 /// in the settings file.
 pub fn social_secret(server: &str, handle: &str, from_file: &Secret) -> Secret {
     social_lookup(server, handle).or_else(|| SOCIAL_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(server.to_string(), handle.to_string())).cloned())).unwrap_or_else(|| from_file.clone())
+}
+
+// ---------------------------------------------------------------- Zammad accounts (ZAM-003)
+
+/// The user token of a Zammad account, from the keyring. `server` is the instance address, `account` the account's name.
+#[cfg(test)]
+pub(crate) fn zammad_lookup(server: &str, account: &str) -> Option<Secret> {
+    backend::lookup(ZAMMAD, server, account)
+}
+
+/// Put the token of a Zammad account into the keyring. False when no keyring works.
+#[cfg(test)]
+pub(crate) fn zammad_store(server: &str, account: &str, secret: &str) -> bool {
+    backend::store(ZAMMAD, server, account, secret)
+}
+
+/// Remove the token of a Zammad account from the keyring (when the account is removed).
+#[cfg(test)]
+pub(crate) fn zammad_clear(server: &str, account: &str) {
+    backend::clear(ZAMMAD, server, account)
+}
+
+/// What goes into the settings file for the token: empty when the keyring has it now; the token
+/// itself (the file is readable only by its owner) when there is no keyring at all; empty again
+/// when a keyring refused it: the token is then kept for this run only and the person is told
+/// once (SEC-011).
+#[cfg(test)]
+pub(crate) fn zammad_store_or_keep(server: &str, account: &str, secret: &Secret) -> Secret {
+    if zammad_store(server, account, secret.expose()) {
+        return Secret::default();
+    }
+    if !backend::available() {
+        return secret.clone();
+    }
+    ZAMMAD_SESSION.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert((server.to_string(), account.to_string()), secret.clone());
+    notice(format!("The token of the Zammad account “{account}” could not be saved in the system keyring, so it was not saved at all. You will have to enter it again the next time Shale starts."));
+    Secret::default()
+}
+
+/// The token of a Zammad account: from the keyring, else the one kept for this run, else the one in the settings file.
+#[cfg(test)]
+pub(crate) fn zammad_secret(server: &str, account: &str, from_file: &Secret) -> Secret {
+    zammad_lookup(server, account).or_else(|| ZAMMAD_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(server.to_string(), account.to_string())).cloned())).unwrap_or_else(|| from_file.clone())
 }
 
 // ---------------------------------------------------------------- git tokens (the sync wizard)
@@ -511,6 +563,9 @@ mod backend {
                 "Shale social"
             } else if app == super::GIT {
                 "Shale git"
+            } else if app == "shale-zammad" {
+                // (the name of `ZAMMAD`, which only test builds have until the Zammad account is wired in, #834)
+                "Shale Zammad"
             } else if app == "shale-matrix" {
                 // (the name of `MATRIX`, which only a build with the Matrix feature has)
                 "Shale Matrix"
@@ -640,6 +695,27 @@ mod tests {
         assert_eq!(social_secret("https://social.test", "ada@social.test", &Secret::new("file")), "tok-2");
         social_clear("https://social.test", "ada@social.test");
         assert_eq!(social_secret("https://social.test", "ada@social.test", &Secret::new("file")), "file");
+    }
+
+    // spec: ZAM-003
+    #[test]
+    fn zam_003_zammad_tokens_have_their_own_keyring_entries_and_a_refused_one_is_kept_for_the_run_only() {
+        let _serial = serial();
+        assert!(zammad_store("https://z.test", "work", "tok-z"));
+        assert_eq!(zammad_lookup("https://z.test", "work").as_ref().map(|s| s.expose()), Some("tok-z"));
+        assert_eq!(backend::lookup(SOCIAL, "https://z.test", "work"), None, "not mixed up with social accounts");
+        assert_eq!(backend::lookup(GIT, "https://z.test", "work"), None, "not mixed up with git tokens");
+        assert_eq!(zammad_store_or_keep("https://z.test", "work", &Secret::new("tok-2")), "", "the keyring has it: nothing for the file");
+        assert_eq!(zammad_secret("https://z.test", "work", &Secret::new("file")), "tok-2");
+        zammad_clear("https://z.test", "work");
+        assert_eq!(zammad_secret("https://z.test", "work", &Secret::new("file")), "file");
+        pretend_no_keyring(true);
+        assert_eq!(zammad_store_or_keep("https://z.test", "nokr", &Secret::new("tok-3")), "tok-3", "no keyring at all: the owner-only file keeps it");
+        pretend_no_keyring(false);
+        let kept = zammad_store_or_keep("https://no-keyring.test", "refuse-zam", &Secret::new("tok-4"));
+        assert_eq!(kept, "", "a refusing keyring: not for the file");
+        assert_eq!(zammad_secret("https://no-keyring.test", "refuse-zam", &Secret::default()), "tok-4");
+        assert!(notices_now().iter().any(|t| t.contains("refuse-zam") && t.contains("enter it again")));
     }
 
     // spec: SYNC-053

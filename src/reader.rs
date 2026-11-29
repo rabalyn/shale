@@ -1427,14 +1427,20 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     inline_block(ui, job, &spans, &maths, &links, site.as_ref(), &mut out);
                 });
             } else if trimmed.starts_with('>') {
-                let content_off = line.find('>').unwrap() + 1;
+                // a bar for each level of the quote (ZAM-020), the text after all of the marks
+                let (level, content_off) = crate::quote_levels::split_marks(line);
                 let content = &line[content_off..];
                 let lead = content.len() - content.trim_start().len();
-                egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 4, top: 2, bottom: 2 }).show(ui, |ui| {
+                let left = (4.0 + QUOTE_STEP * level.min(crate::quote_levels::MAX_DRAWN) as f32) as i8;
+                egui::Frame::new().inner_margin(egui::Margin { left, right: 4, top: 2, bottom: 2 }).show(ui, |ui| {
                     let (job, spans, maths) = inline_job(content.trim_start(), &shift(&line_links, content_off + lead), base, theme::palette().quote, false);
                     inline_block(ui, job, &spans, &maths, &links, site.as_ref(), &mut out);
                     let r = ui.min_rect();
-                    ui.painter().line_segment([r.left_top() - Vec2::new(10.0, 0.0), r.left_bottom() - Vec2::new(10.0, 0.0)], Stroke::new(3.0, theme::palette().accent.gamma_multiply(0.7)));
+                    let p = theme::palette();
+                    for k in 1..=level.min(crate::quote_levels::MAX_DRAWN) {
+                        let x = r.left() - 10.0 - QUOTE_STEP * (level.min(crate::quote_levels::MAX_DRAWN) - k) as f32;
+                        ui.painter().line_segment([Pos2::new(x, r.top()), Pos2::new(x, r.bottom())], Stroke::new(crate::quote_levels::bar_width(k), crate::quote_levels::bar_colour(&p, k)));
+                    }
                 });
             } else {
                 let (job, spans, maths) = inline_job(line, &line_links, base, theme::palette().text, false);
@@ -1455,6 +1461,9 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     }
     out
 }
+
+/// How far one level of a quote is from the next in the reading view.
+const QUOTE_STEP: f32 = 8.0;
 
 /// From this many lines on, the reading view does not draw what is far from the visible part (EDIT-102).
 const CULL_LINES: usize = 2000;

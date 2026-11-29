@@ -27,7 +27,7 @@ pub struct Frame {
     /// the callouts of the text (EDIT-158): the folded ones hide their body in `view` (EDIT-160)
     pub callouts: Arc<Vec<Callout>>,
     pub view: View,
-    /// a mail note (EDIT-082): its quotes are "quoted lines"
+    /// a mail or ticket note (EDIT-082, ZAM-022): its quotes are "quoted lines"
     pub mail: bool,
     /// how the front matter shows in the editor (CFG-050): a folded one shows its summary line or its card
     /// instead of `---`, `Raw` leaves it open (EDIT-081)
@@ -60,7 +60,7 @@ impl Frame {
 
     /// Is `text` a mail note whose quotes say "quoted lines" (EDIT-082)?
     fn mail_of(text: &str, blocks: &[Block]) -> bool {
-        blocks.iter().any(|b| b.kind == FoldKind::Quote) && crate::fold::is_mail(text)
+        blocks.iter().any(|b| b.kind == FoldKind::Quote) && (crate::fold::is_mail(text) || crate::fold::is_ticket(text))
     }
 
     /// The folded front matter's block, when its first line is shown as a summary line or a card (EDIT-081).
@@ -219,7 +219,7 @@ impl FoldUi {
         };
         if !self.seen.contains(rel) {
             self.seen.insert(rel.to_path_buf());
-            let start = NoteFolds::defaults(&blocks, crate::fold::is_mail(text), props != PropertiesView::Raw);
+            let start = NoteFolds::defaults(&blocks, crate::fold::is_mail(text), crate::fold::is_ticket(text), props != PropertiesView::Raw);
             if !start.is_empty() {
                 self.initial.insert(rel.to_path_buf(), start.clone());
                 self.notes.insert(rel.to_path_buf(), start);

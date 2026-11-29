@@ -1,0 +1,9 @@
+# my own rules
+*.tmp
+/Drafts/
+# shale-ignore-begin (Shale manages the lines up to # shale-ignore-end: change them in Settings -> Sync; a rule turned off stays as "# off:")
+/Adressbuch/
+/Zammad-Kontakte/
+/Zammad-Tickets/
+# off: /Chat/
+# shale-ignore-end

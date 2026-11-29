@@ -98,6 +98,13 @@ section of Settings → Keybindings that holds them.
   `▸ Properties · email · Anna Müller · 2026-11-12` (the setting "Properties in the editor": folded, or card, which draws the reading view's typed card there instead of the line; raw leaves it
   open); the cursor moving into it opens the YAML and folds it again when it leaves, whoever opened it (no fold marker: the raw lines are for editing). A tall card is clipped after a few lines; its marker switches between the clipped and the full card (EDIT-084). In a **mail note**
   (`type: email`) the quotes (`… n quoted lines`) and the signature start folded too.
+- **Quote levels** (ZAM-020 to ZAM-023, #834): a quote inside a quote (`> >` or `>>`) is drawn with **one bar per level**, each in its own
+  colour (six hues of the theme, lifted until they read on the background in every light and dark theme, ZAM-021) and width, in the
+  reading view (indented by the level) and in the editor's Markdown preview (at the left of the text); a plain quote keeps its one bar.
+  Each level folds with everything inside it (the ▾ marker at its first line; the badge `… n lines`), and a note of the type
+  `zammad-ticket` starts with the levels from the second up folded (`… n quoted lines`).
+![Nested quotes in the reading view](userguide/z_media/screenshots/quotes-reading.png)
+![Nested quotes in the editor](userguide/z_media/screenshots/quotes-editor.png)
 - **Folding in the reading view** (EDIT-095 to EDIT-099, rabalyn/shale#364): the reading view folds the same blocks with
   the same folds as the editor of the note (fold in one, it is folded in the other; kept across restarts, never written into the note).
   Hover a block's first line and click the ▾ marker left of it, or the `… n lines` badge under a folded block (a folded code block is one row with its badge in the box, EDIT-103);
@@ -1625,8 +1632,8 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 
 ![People list](userguide/z_media/screenshots/people-picker.png)
 
-- Contact notes live in the **people folder** (default `Adressbuch`, changeable in Settings).
-- Type `[[p ` and a name to pick a person from that folder. The link that is written is a normal
+- Contact notes live in the **address books** of the vault: a named list of folders (Settings → Vault → Address books: add, rename, remove). The first book of your own is the people folder (default `Adressbuch`), where new contacts are made; an old vault with only a people folder shows it as one book "People".
+- Type `[[p ` and a name to pick a person from any of the books. The link that is written is a normal
   `[[Name]]` link, so other markdown tools understand it too. "New contact" makes a contact note
   from a template (e-mail, phone, organization, notes).
 - When importing, the sender, recipients, organizer and attendees are found and matched to
@@ -1959,6 +1966,20 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   (`https://…`, `ssh://…`, `git@host:notes.git` or a folder path, which may have spaces in its name, like `…/Dropbox/My notes.git` or `C:\Users\Ada\OneDrive - Company\notes.git`) and press Connect (an address with a password in it, and plain `http://` or `git://` except on this computer, are refused: use the wizard's token or an SSH key), or run
   `git init` in the vault folder yourself. Shale then syncs on its own: when the vault opens,
   every few minutes (default 5, changeable) and on "Sync now".
+- **What is not synced (`.gitignore`).** Settings → Sync has an editor of the vault's `.gitignore`: Shale's rules for personal
+  data (the address-book folders, `Zammad-Kontakte/`, `Zammad-Tickets/` and the chat archive, with their attachments) in a block
+  of their own that is **on from the start** when sync is turned on and has a tick box each, your own rules with **Add** and
+  **Remove**, a list of the vault's folders to add one, **Show files** (the files a rule matches, asked of `git check-ignore`
+  itself, so the list is what git does), and **Edit .gitignore as text…**. Shale changes only its own block and the lines you
+  add. **A push that would send personal data is blocked until you check it:** a file in those folders, or a note of the type
+  `email`, `event`, `post` or `person`, is not committed or pushed and is listed with the reason; **Exclude them** adds a rule,
+  **Push anyway (I checked)** lets it through and is remembered per file until the file changes (`.shale/push-checked.json`).
+  Files that git tracks already but a rule ignores now are listed; **Stop tracking these files…** (`git rm --cached`) says that
+  they stay in the remote's history. On GitHub, GitLab, Codeberg and other services with public repositories a stronger warning
+  says that Shale cannot tell from the address whether the repository is public.
+
+  ![Settings → Sync: what is not synced](userguide/z_media/screenshots/settings-ignore.png)
+
 - **A repository inside a synced folder.** A vault with a `.git` folder inside a folder another app syncs or on a network share
   gets a warning in Settings → Sync; when it has no server, **Move the repository out** copies it to the history place on this
   computer, checks the copy and only then removes `.git` from the vault. With a server nothing is offered.

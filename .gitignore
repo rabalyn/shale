@@ -5,6 +5,7 @@
 notes/
 /tests/mail-env/certs/
 /tests/caldav-env/certs/
+/tests/zammad-env/.work/
 lcov.info
 
 # the user guide vault: what Shale writes when it is opened
