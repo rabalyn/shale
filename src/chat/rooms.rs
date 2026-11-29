@@ -107,6 +107,7 @@ pub(crate) fn room(id: &str, name: &str, kind: RoomKind, last_activity: i64) -> 
         mentions: 0,
         notify: Default::default(),
         encryption: super::Encryption::Plain,
+        members: 3,
         last_activity,
         last_message: String::new(),
         avatar: None,

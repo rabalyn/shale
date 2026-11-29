@@ -377,6 +377,16 @@ impl ChatRt {
             ChatCommand::Send { room, message } => {
                 tokio::spawn(async move { rt.send(room, message).await });
             }
+            ChatCommand::SendFile { room, file } => {
+                tokio::spawn(async move { rt.send_file(room, file).await });
+            }
+            // a read: the server's limit for an upload (CHAT-524)
+            ChatCommand::UploadLimit => {
+                tokio::spawn(async move {
+                    let limit = rt.client.load_or_fetch_max_upload_size().await.ok().map(u64::from);
+                    rt.tell(ChatUpdate::UploadLimit(limit));
+                });
+            }
             ChatCommand::Cancel { room, item } => {
                 tokio::spawn(async move { rt.cancel(room, item).await });
             }
@@ -541,6 +551,34 @@ impl ChatRt {
         .await;
         if let Err(why) = deleted {
             self.tell(ChatUpdate::DeleteFailed { room, item, why });
+        }
+    }
+
+    /// A file of the box, after the person confirmed it (CHAT-525) and its text went (CHAT-528), is given to the room's send queue.
+    /// A file larger than the server takes is refused before it is handed over, naming both sizes (CHAT-524); when that
+    /// is not possible the answer says why in words and holds nothing of the file (CHAT-529).
+    async fn send_file(self: Arc<Self>, room: String, file: crate::chat::FileOut) {
+        use crate::chat::composer::attach::size_words;
+        let name = file.name.clone();
+        let sent = async {
+            let room_id = RoomId::parse(&room).map_err(|_| "This is not the address of a room.".to_string())?;
+            let r = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
+            if super::chat_send::encryption_state(&r).await? == crate::chat::Encryption::Unknown {
+                return Err("Whether this room is encrypted cannot be told yet.".to_string());
+            }
+            if let Ok(limit) = self.client.load_or_fetch_max_upload_size().await {
+                let limit = u64::from(limit);
+                if file.bytes.len() as u64 > limit {
+                    return Err(format!("The file is {}, and the server takes {} at most.", size_words(file.bytes.len() as u64), size_words(limit)));
+                }
+            }
+            let timeline = self.room_timeline(&room).await?;
+            super::chat_send::send_file(&timeline, &file).await
+        }
+        .await;
+        match sent {
+            Ok(()) => self.tell(ChatUpdate::FileQueued { room, name }),
+            Err(why) => self.tell(ChatUpdate::FileNotSent { room, name, why }),
         }
     }
 

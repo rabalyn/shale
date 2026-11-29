@@ -113,6 +113,8 @@ pub struct RawEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RawSend {
     NotSentYet,
+    /// a file that is uploading: how much of it has gone, in percent (CHAT-528)
+    Uploading(u8),
     /// the queue gave up for now; `recoverable`: it sends by itself when the connection (or the account) is back
     Failed {
         recoverable: bool,
@@ -162,12 +164,18 @@ pub fn failure_words(failure: &RawFailure) -> String {
     }
 }
 
+/// How far an upload is, in percent, from the SDK's abstract progress (CHAT-528): never over 100, and 0 for a total of 0.
+pub fn percent(current: usize, total: usize) -> u8 {
+    (current.min(total) * 100).checked_div(total).unwrap_or(0) as u8
+}
+
 /// The state a local echo is shown in (CHAT-510): `None` for an event the server has (a `Sent` echo is the event, and
 /// the remote echo replaces it).
 pub fn send_state(raw: RawSend) -> Option<SendState> {
     match raw {
         RawSend::Sent => None,
         RawSend::NotSentYet => Some(SendState::Sending),
+        RawSend::Uploading(percent) => Some(SendState::Uploading { percent }),
         RawSend::Failed { recoverable: true, .. } => Some(SendState::Waiting),
         RawSend::Failed { recoverable: false, failure } => {
             let identity = match &failure {
@@ -413,6 +421,8 @@ pub struct RawRoom {
     /// the account's push rules for this room (CHAT-170)
     pub notify: NotifyMode,
     pub encrypted: Encryption,
+    /// joined members
+    pub members: u64,
     /// milliseconds since 1970 of the last event, when known
     pub last_ms: Option<i64>,
     pub avatar: Option<String>,
@@ -436,6 +446,7 @@ pub fn room_summary(raw: RawRoom, children: &[String]) -> RoomSummary {
         mentions: u32::try_from(raw.mentions).unwrap_or(u32::MAX),
         notify: raw.notify,
         encryption: raw.encrypted,
+        members: raw.members,
         last_activity: raw.last_ms.map_or(0, |ms| ms.div_euclid(1000)),
         last_message: raw.last_message,
         avatar: raw.avatar.map(MediaKey),
@@ -680,6 +691,7 @@ mod tests {
             mentions: 1,
             notify: NotifyMode::Mentions,
             encrypted: Encryption::Encrypted,
+            members: 4,
             last_ms: Some(1_700_000_999_999),
             avatar: Some("mxc://x/r".into()),
             last_message: "hi".into(),
@@ -693,6 +705,13 @@ mod tests {
         assert_eq!(dm.kind, RoomKind::Direct);
         let space = room_summary(RawRoom { is_space: true, is_direct: true, name: " ".into(), unread: u64::MAX, last_ms: None, topic: None, avatar: None, ..raw }, &["!k:x".into()]);
         assert_eq!((space.kind, space.name.as_str(), space.children.clone(), space.unread, space.last_activity), (RoomKind::Space, "!a:x", vec!["!k:x".to_string()], u32::MAX, 0), "a space is a space; no name: the id");
+    }
+
+    // spec: CHAT-528
+    #[test]
+    fn chat_528_a_local_echo_with_progress_is_uploading_with_its_percent() {
+        assert_eq!(send_state(RawSend::Uploading(40)), Some(SendState::Uploading { percent: 40 }));
+        assert_eq!((percent(0, 10), percent(4, 10), percent(10, 10), percent(12, 10), percent(5, 0)), (0, 40, 100, 100, 0), "never over 100, never a division by zero");
     }
 
     // spec: CHAT-510, CHAT-516, CHAT-515

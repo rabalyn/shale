@@ -265,6 +265,8 @@ fn field(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(Strin
         let h = ui.label(RichText::new(hint).size(12.0).color(pal.faint));
         rects.push(("composer-hint".into(), h.rect));
     });
+    // the files that the links of the text name, and the links that are not files (CHAT-524)
+    super::confirm_ui::chips(ui, st, chat, rects);
     // typing notices (CHAT-518): the focused box and its text; none is issued here when the setting is off
     let text = st.composer.draft(chat).text.clone();
     let focused_now = ctx.memory(|m| m.has_focus(id));
@@ -302,7 +304,7 @@ pub fn quit_dialog(ctx: &egui::Context, st: &mut ChatState) {
     }
     let mut answer = None;
     egui::Window::new("Messages are waiting").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
-        ui.label(quit_question(st.hold.len()));
+        ui.label(quit_question(st.hold.len() + st.files.unqueued()));
         ui.horizontal(|ui| {
             for (name, label, a) in [("quit-send", "Send now", QuitAnswer::SendNow), ("quit-discard", "Discard", QuitAnswer::Discard), ("quit-cancel", "Cancel", QuitAnswer::Cancel)] {
                 let b = ui.button(label);

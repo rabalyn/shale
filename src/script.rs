@@ -427,6 +427,7 @@ mod tests {
                     "chat-incoming",
                     "chat-compose",
                     "chat-emoji",
+                    "chat-confirm",
                     "chat-edit",
                     "chat-delete",
                     "search",

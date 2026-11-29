@@ -34,6 +34,8 @@ struct H {
     copied: Option<String>,
     /// the account-wide setting for attachments (CHAT-420) the tab is given
     account_attachments: bool,
+    /// the notes that the dialog of a file asked to open (CHAT-526)
+    opened: Vec<String>,
 }
 
 impl H {
@@ -48,7 +50,7 @@ impl H {
         st.sync_accounts(&entries);
         // (the tests of the box that do not look at the hold send at once: those of CHAT-509 turn it on)
         st.composer.settings.undo_seconds = 0;
-        H { ctx, t: 0.0, st, entries, chat, text: vec![], dir, copied: None, width: 1100.0, account_attachments: true }
+        H { ctx, t: 0.0, st, entries, chat, text: vec![], dir, copied: None, width: 1100.0, account_attachments: true, opened: vec![] }
     }
 
     fn demo(tag: &str, room: Option<&str>) -> H {
@@ -69,7 +71,7 @@ impl H {
         let chat = Some(ChatRef { account: e.id.clone(), room: "!a".into() });
         let mut st = st;
         st.composer.settings.undo_seconds = 0;
-        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], dir, copied: None, width: 1100.0, account_attachments: true }, script)
+        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], dir, copied: None, width: 1100.0, account_attachments: true, opened: vec![] }, script)
     }
 
     fn frame(&mut self, events: Vec<Event>) -> Vec<Ask> {
@@ -78,6 +80,7 @@ impl H {
         self.st.clock = self.t;
         self.st.poll();
         self.st.tick_hold();
+        self.st.tick_files();
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 4000.0))), time: Some(self.t), events, ..Default::default() };
         let tab = TabCtx { chat: self.chat.clone(), account_attachments: self.account_attachments };
         let mut asks = vec![];
@@ -87,6 +90,7 @@ impl H {
             super::composer::ui::identity_dialog(ui.ctx(), &mut self.st);
             super::composer::edit::delete_dialog(ui.ctx(), &mut self.st);
             super::composer::ui::quit_dialog(ui.ctx(), &mut self.st);
+            self.opened.extend(super::composer::confirm_ui::dialog(ui.ctx(), &mut self.st));
         });
         out.textures_delta.clear();
         for c in &out.platform_output.commands {
@@ -2136,6 +2140,8 @@ fn chat_522_the_buttons_and_the_keys_press_the_bar_on_the_text_of_the_box() {
     assert_eq!(echoed(&h), ["**sent**"]);
 }
 
+#[cfg(test)]
+mod files;
 /// The timeline of `written`'s room with an own message, one of somebody else's and an own one that is a file.
 fn with_own_messages(tag: &str, typed: &str) -> (H, Script) {
     let (mut h, s) = written(tag, Encryption::Encrypted, typed);

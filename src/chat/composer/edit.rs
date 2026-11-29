@@ -286,8 +286,8 @@ mod tests {
         c.draft(&chat()).text = "the **new** text".into();
         let taken = c.take(&chat()).expect("a changed text is taken");
         assert_eq!(taken.edit, Some(of.clone()));
-        assert_eq!(taken.message.body, "the **new** text");
-        assert_eq!(taken.message.html.as_deref(), Some("<p>the <strong>new</strong> text</p>"));
+        assert_eq!(taken.message.as_ref().unwrap().body, "the **new** text");
+        assert_eq!(taken.message.as_ref().unwrap().html.as_deref(), Some("<p>the <strong>new</strong> text</p>"));
         assert_eq!((c.text(&chat()), c.editing(&chat())), ("half a thought", None));
         // Cancel gives the parked text back and sends nothing
         c.begin_edit(&chat(), of.clone());

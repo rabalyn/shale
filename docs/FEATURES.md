@@ -1566,6 +1566,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 
 ![The emoji picker of the input box](userguide/z_media/screenshots/chat-emoji.png)
 
+![The question about a file that a link in the box names: the room, that it is encrypted, who receives it, the file and its size, and what the personal-data check found](userguide/z_media/screenshots/chat-confirm.png)
 ![The box while one of your own messages is edited](userguide/z_media/screenshots/chat-edit.png)
 
 ![The question before one of your own messages is deleted](userguide/z_media/screenshots/chat-delete.png)
@@ -1658,7 +1659,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   A right click on a room in the room list (the Chat tab and the sidebar pane) opens its archive menu (CHAT-461, #845): Archive this room automatically, Save attachments (On / Off / As the account: the room's own say overrules the setting of the account for that room), Search this room's history, Open the room's archive folder (when it has one) and Archive settings….
   **Search this room's history** in the ⋯ menu (Ctrl+F) searches the room's loaded messages and its saved notes (CHAT-435; `in:` and `room-id:` find one room's notes, CHAT-436), the loaded ones in memory only, and so do the sidebar search and the picker
   (a fourth source Chat: prefix `c:`, fields `from:` and `in:`; a click opens the room, #775); the notes are private for a published site.
-- **Sending (#847, #800; specified in CHAT-501 to CHAT-538; built so far: the input box, the Markdown converter, the preview and the send key (part 2a-1), and the guards on real accounts (part 2a-2: the undo window with Undo and Send now, the message as the SDK's local echo with Sending…, Waiting for the connection…, Not sent with Retry and Discard, the warning in an unencrypted room, the hint for a device that is not verified, Element X's strategy for who gets the keys with the opt-in "exclude insecure devices" and the choice of Withdraw verification or Pin the new identity, read receipts and typing notices as settings that are off, and the chat archive that stays read-only toward the server); part 2b: the formatting bar and the emoji picker; part 2e: **Edit** and **Delete…** in the menu of your own messages: an edit goes back into the box with "Editing your message" and **Save** and passes the undo window, a deletion asks first, names the room and the limits, and the vault's copies are purged when the server's deletion comes back with the sync; attachments, replies, thread replies and reactions follow)**: an input box under a room's timeline
+- **Sending (#847, #800; specified in CHAT-501 to CHAT-538; built so far: the input box, the Markdown converter, the preview and the send key (part 2a-1), and the guards on real accounts (part 2a-2: the undo window with Undo and Send now, the message as the SDK's local echo with Sending…, Waiting for the connection…, Not sent with Retry and Discard, the warning in an unencrypted room, the hint for a device that is not verified, Element X's strategy for who gets the keys with the opt-in "exclude insecure devices" and the choice of Withdraw verification or Pin the new identity, read receipts and typing notices as settings that are off, and the chat archive that stays read-only toward the server); part 2b: the formatting bar and the emoji picker; part 2e: **Edit** and **Delete…** in the menu of your own messages: an edit goes back into the box with "Editing your message" and **Save** and passes the undo window, a deletion asks first, names the room and the limits, and the vault's copies are purged when the server's deletion comes back with the sync; part 2d: files as attachments (a `[[link]]` to a file of the vault, one dialog per file, the personal-data check of a note, the upload as a task with progress and Cancel); replies, thread replies and reactions follow)**: an input box under a room's timeline
   with a Markdown preview that shows what other clients will show (the HTML subset of the Matrix spec; callouts, `[[links]]`,
   embeds and math are not passed on as if they rendered), emoji (picker and `:shortcode:`), a formatting bar that inserts
   Markdown, and vault files as attachments through `[[links]]` (only the linked file, a confirmation per attachment naming the
@@ -1668,6 +1669,18 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   You can edit and delete your own messages (CHAT-533, CHAT-534; a deletion is purged from the vault as in CHAT-443 to CHAT-450 when the
   server's deletion comes back); replies, replies in a thread and reactions follow. A room's notification mode
   (all messages, mentions only, mute) can be changed from the room's menu.
+- **Files as attachments** (CHAT-524 to CHAT-529, #847): a `[[link]]` in the box that names **exactly one file of the vault**
+  becomes a chip under the box (name, kind, size, a cross to take it out); a link that names none, several or a folder is shown
+  in red with the reason and goes as plain text. Pressing Send asks about **every** file in a dialog of its own, one after the
+  other: the room, whether it is encrypted ("NOT encrypted: the server and its administrators can read it" in the warning
+  colour), how many people receive it, the file and its size, and what the personal-data check of the publishing guard found in a
+  note; **Cancel has the focus**, nothing is remembered, and Cancel leaves the text and the chips as they were. A note with a
+  finding, a note of the chat archive and a note of guarded data (address books, tickets) must be opened from the dialog first
+  ("Send anyway (I checked)"); a note that cannot be checked is not sent. The file is read through the vault's checked path (no
+  `..`, no absolute path, no symbolic link out, nothing hidden such as `.shale/`), goes as `m.file` or `m.image` with its name
+  only, **after** the text, and again only if it is the file that was confirmed. The upload is a task in the indicator ("Sending
+  ‹name›…" with its progress, Cancel), the timeline says "Uploading ‹name› 40 %", and a file larger than the server takes is
+  refused naming both sizes.
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
 
