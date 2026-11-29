@@ -58,6 +58,7 @@ Chosen on the extension's settings page, kept in the browser, never sent to Shal
 # Known limits
 
 - Frames from another site (iframes), `canvas` drawings and closed shadow roots are not saved.
+- A part of a page that the browser does not let the extension read is left out like these, and the note says that content was left out. When the whole page cannot be read, the extension says so ("The page could not be read: …") and saves nothing; it no longer says "The page gave nothing to save." for that.
 - Browsers installed as **Flatpak** cannot reach Shale (a limit of the browser's sandbox), so the clipper does not work with them; Settings → Import says so next to such a browser. **Firefox as a Snap** works through the desktop portal after you turn on `widget.use-xdg-desktop-portal.native-messaging` in `about:config` and restart Firefox; other Snap browsers are not tested.
 - Form fields are never saved, but a keypad that shows its digits as ordinary text in a `<span>` is saved like any other visible text: do not clip a page that shows a code you must keep private.
 - A clip that is too large for the browser's way of talking to Shale (64 MB) is sent without its pictures; a page that is larger still is refused.
