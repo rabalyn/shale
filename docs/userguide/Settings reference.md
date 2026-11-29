@@ -1,6 +1,6 @@
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
-button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
+button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Zammad, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
 **Open settings file** at the top right (see below). The tab list is as wide as its longest name at any font size; drag its border to change the width, double-click the border to make it automatic again.
 
 Two files hold settings:
@@ -236,6 +236,25 @@ system keyring, never in this file):
 | `chat_hold_hours` | `24` | Settings → Matrix → Deleted messages → Keep chat notes out of the history for … hours: a note of a chat, and the files it links in `z_media/`, are not committed by the file history or by a git sync until they were unchanged for this long, so a message that is deleted meanwhile never reaches a history (0: off) |
 | `chat_purge_synced` | off | Settings → Matrix → Deleted messages → Also purge deleted chat messages from the synced history (rewrites history and force-pushes): turned on by typing `I agree to rewrite the synced history`; each run is asked first and pushed with a lease; other devices follow when they sync; what a purge cannot reach is listed there and in [[Chat]] |
 | `chat_archive_max_file_mb` | `250` | Settings → Matrix → Largest file saved by itself (megabytes): a larger file, or one of unknown size, is not saved by the automatic archive; save it by hand from its message |
+
+## Zammad ([[Zammad]])
+
+| Key | Default | Where |
+|---|---|---|
+| `zammad_accounts` | empty | Settings → Zammad: the accounts (Add a Zammad account, Edit, Remove, Sync now). The token is in the system keyring (the entry's `secret` is in the file only when there is no keyring); the list holds the settings of each account |
+| `zammad_accounts[].name` | none | the name of the account, also the `zammad-account` of its notes and part of the token's keyring entry; kept when you edit the account |
+| `zammad_accounts[].url` | none | the address of the Zammad server: `https`, or `http` for a server on this computer; a new address asks for the token again |
+| `zammad_accounts[].folder` | `Zammad-Tickets` | the folder of the vault that gets the ticket notes (one folder `<number> files` per ticket next to them holds the attachments) |
+| `zammad_accounts[].queries` | empty (an account without a query syncs nothing) | the form's Queries: a list of `{ name, text, paused }`; the text is in the syntax of Zammad's search box |
+| `zammad_accounts[].sync_on_start` | on | the form's Sync menu: a sync when Shale starts, on the computer that syncs the vault |
+| `zammad_accounts[].sync_hours` | `1` (0: no regular sync) | the form's Sync menu: every 1, 3, 6 or 24 hours |
+| `zammad_accounts[].margin_days` | `1` | the form's Look back: an incremental sync asks for what changed since the start of the last good run minus this many days |
+| `zammad_accounts[].ask_above` | `2000` (0: never asks) | the form's Ask above: a first sync that would fetch more tickets asks first |
+| `zammad_accounts[].max_file_mb` | `25` | the form's Largest file, in megabytes: a larger attachment is not downloaded, the note links back to the ticket in Zammad |
+| `zammad_accounts[].extra_fields` | empty | the form's Extra fields: custom ticket attributes that are written into the note as `zammad-<name>` |
+| `zammad` | not in the file while it is empty | in the vault's settings (`.shale/settings.json`, travels with the vault): `zammad.sync-device` is the name of the one computer that syncs the vault (Settings → Zammad, "Sync on this computer"), `zammad.last-sync` the time of its last good sync; the other computers show them and never contact Zammad |
+
+The state of a sync (which query is seeded, the cursor of a seed that stopped, the start time of the last good run) is not a setting: it is kept per vault and account in Shale's data folder, `zammad/`, and removed with the account.
 
 ## Search ([[Search and pickers]])
 

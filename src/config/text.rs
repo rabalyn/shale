@@ -178,6 +178,21 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("social_accounts.scopes", "Mastodon: the permissions the token was given at sign-in, such as \"read write\". Without \"write\" Shale asks you to sign in again before it likes, boosts or posts. Not a secret."),
     ("social_accounts.post_language", "The language the last post of this account had, as a two-letter code such as \"de\" (\"\" = none). The next post of the account starts with it; without it the setting social_post_language decides. Not a secret."),
     ("social_accounts.secret", "The access token or app password. It is written here only when there is no system keyring."),
+    ("zammad_accounts", "The Zammad accounts: the tickets that an account's queries find become notes in the vault. Their tokens are kept in the system keyring when there is one."),
+    ("zammad_accounts.name", "What the account is called; also the zammad-account of its notes and part of the token's keyring entry."),
+    ("zammad_accounts.url", "The address of the Zammad server: https, or http for a server on this computer."),
+    ("zammad_accounts.folder", "The vault folder of the ticket notes."),
+    ("zammad_accounts.queries", "The queries that choose the tickets, in the syntax of Zammad's search box. An account without a query syncs nothing."),
+    ("zammad_accounts.queries.name", "What the query is called; the notes it finds name it in zammad-queries."),
+    ("zammad_accounts.queries.text", "The query, such as \"tags:vpn AND state.name:closed\"."),
+    ("zammad_accounts.queries.paused", "true: the query adds no new tickets; its notes stay."),
+    ("zammad_accounts.sync_on_start", "true: the account syncs when Shale starts (on the one computer that syncs the vault)."),
+    ("zammad_accounts.sync_hours", "Hours between two syncs; 0: no regular sync."),
+    ("zammad_accounts.margin_days", "Days a sync looks back before the start of the last good one, for a clock that differs, a search index that lags and a run that failed."),
+    ("zammad_accounts.ask_above", "A first sync that would fetch more tickets than this asks before it starts; 0: never asks."),
+    ("zammad_accounts.max_file_mb", "The largest attachment that is downloaded, in megabytes; a larger one is linked back to Zammad."),
+    ("zammad_accounts.extra_fields", "Custom ticket attributes that are written into the note as zammad-<name>."),
+    ("zammad_accounts.secret", "The token. It is written here only when there is no system keyring."),
     ("chat_accounts", "The Matrix accounts of the chat view. The session of a real account is not kept here."),
     ("chat_accounts.id", "A name that identifies the account, such as \"matrix:@ada:example.org\"."),
     ("chat_accounts.user_id", "The Matrix user id, such as \"@ada:example.org\"."),
@@ -560,6 +575,16 @@ mod tests {
                 account: Account { scopes: Some("read write".into()), post_language: Some("de".into()), ..Account::new(Network::Mastodon, "https://m.test", "ada@m.test", "Ada") },
                 secret: "tok".into(),
             }],
+            zammad_accounts: vec![crate::zammad::account::ZammadAccountEntry {
+                account: crate::zammad::account::ZammadAccount {
+                    name: "Work".into(),
+                    url: "https://zammad.example".into(),
+                    queries: vec![crate::zammad::query::Query { name: "vpn".into(), text: "tags:vpn".into(), paused: true }],
+                    extra_fields: vec!["room".into()],
+                    ..Default::default()
+                },
+                secret: "ztok".into(),
+            }],
             chat_accounts: vec![crate::chat::ChatAccountEntry {
                 archive_consent: Some("2026-11-20 10:00".into()),
                 auto_archive: vec![crate::chat::archive::AutoRoom { room: "!dev:demo.test".into(), since: 1_800_000_000 }],
@@ -700,6 +725,7 @@ mod tests {
         let mut c = full();
         // the keyring holds the secrets: the entries have none
         c.social_accounts[0].secret = Default::default();
+        c.zammad_accounts[0].secret = Default::default();
         for s in c.calendars.iter_mut() {
             if let crate::calendar::store::SourceKind::Caldav { password, .. } = &mut s.kind {
                 *password = Default::default();

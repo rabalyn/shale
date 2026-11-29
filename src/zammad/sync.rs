@@ -1,0 +1,453 @@
+//! The sync of one account into one vault (ADR-0054 §3): the seed, the incremental run by the range
+//! query, one note per ticket, never a deletion (ZAM-036). It is a function of a client, the
+//! account's settings and a folder, so the tests run it against the pretend server and a temporary
+//! vault; the background task, the schedule and the device check are `job.rs`.
+//!
+//! What it leaves for later phases: the marks of a ticket that vanished or was merged (ZAM-042,
+//! ZAM-043), the retention (ZAM-046 to ZAM-049), the refresh of the known open tickets (ZAM-041)
+//! and the people's notes (ZAM-061 to ZAM-067). A ticket that the by-id call finds gone while it is
+//! being written is counted as `vanished` and its note is not touched.
+
+use super::account::ZammadAccount;
+use super::attachments::{self, Files};
+use super::client::{Client, Error, Ticket};
+use super::note::{self, ArticleIn, Att, Existing, TicketIn};
+use super::query::{self, Hit};
+use super::state::{AccountState, QueryState};
+use crate::busy::Cancel;
+use crate::fsutil;
+use serde_json::Value;
+use std::collections::{BTreeSet, HashMap};
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+/// Tickets asked for per page of a search.
+const PER_PAGE: usize = 100;
+/// The state is written after this many tickets, so a stop loses little.
+const SAVE_EVERY: usize = 25;
+/// How many of the errors of a run the result keeps (it is shown in the settings).
+const KEEP_ERRORS: usize = 5;
+/// The most the front matter is read of a note when the folder is indexed.
+const HEADER_BYTES: usize = 16_384;
+/// The part of the name of a conflict copy that says whose version it holds.
+const MY_EDIT: &str = " (my edit ";
+
+/// What a run did (ZAM-035). Nothing in it is a ticket's title or a name (ZAM-009).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunResult {
+    pub new: u32,
+    pub changed: u32,
+    pub unchanged: u32,
+    pub failed: u32,
+    /// attachments written
+    pub files: u32,
+    /// repeated signature logos left out
+    pub logos: u32,
+    /// attachments over the cap, linked back to Zammad
+    pub too_big: u32,
+    /// tickets that were gone when they were asked for (a later phase marks them)
+    pub vanished: u32,
+    /// conflict copies of notes the person had edited (ZAM-039)
+    pub conflicts: u32,
+    /// what the token could not read: "users", "tags", "attachments" (ZAM-008)
+    pub lacked: Vec<String>,
+    /// the first errors, in words
+    pub errors: Vec<String>,
+    pub cancelled: bool,
+    /// the run found no failure: the sync points moved on (ZAM-032)
+    pub clean: bool,
+    /// the seed would fetch this many tickets, more than the account allows without asking (ZAM-031)
+    pub ask: Option<u64>,
+    /// the run did not start or stop at once: why
+    pub stopped: Option<String>,
+}
+
+impl RunResult {
+    fn error(&mut self, e: impl Into<String>) {
+        if self.errors.len() < KEEP_ERRORS {
+            self.errors.push(e.into());
+        }
+    }
+
+    fn lack(&mut self, what: &str) {
+        if !self.lacked.iter().any(|l| l == what) {
+            self.lacked.push(what.to_string());
+        }
+    }
+
+    /// The result in one line for the settings (ZAM-035).
+    pub fn line(&self) -> String {
+        let mut parts = vec![format!("{} new", self.new), format!("{} changed", self.changed), format!("{} unchanged", self.unchanged)];
+        if self.files > 0 {
+            parts.push(format!("{} files", self.files));
+        }
+        if self.too_big > 0 {
+            parts.push(format!("{} files too big", self.too_big));
+        }
+        if self.logos > 0 {
+            parts.push(format!("{} repeated logos left out", self.logos));
+        }
+        if self.vanished > 0 {
+            parts.push(format!("{} gone", self.vanished));
+        }
+        if self.conflicts > 0 {
+            parts.push(format!("{} conflict copies", self.conflicts));
+        }
+        if self.failed > 0 {
+            parts.push(format!("{} failed", self.failed));
+        }
+        let mut line = parts.join(", ");
+        if !self.lacked.is_empty() {
+            line.push_str(&format!(". The token could not read: {}", self.lacked.join(", ")));
+        }
+        line
+    }
+
+    /// Something went wrong that the person should be told once (ZAM-035).
+    pub fn failed_run(&self) -> bool {
+        self.stopped.is_some() || self.failed > 0 || !self.errors.is_empty()
+    }
+}
+
+/// What a run needs.
+pub(crate) struct Run<'a> {
+    pub(crate) account: &'a ZammadAccount,
+    pub(crate) client: &'a Client,
+    pub(crate) root: &'a Path,
+    /// where this device keeps the state of the account in this vault
+    pub(crate) state_path: &'a Path,
+    /// the person said yes to a seed over the limit
+    pub(crate) confirmed: bool,
+    pub(crate) cancel: &'a Cancel,
+}
+
+/// The notes of an account in its folder, by ticket id: found by their front matter, so a note that
+/// the person renamed is still the note.
+fn index(dir: &Path, account: &str) -> HashMap<u64, PathBuf> {
+    let mut out = HashMap::new();
+    let Ok(rd) = std::fs::read_dir(dir) else { return out };
+    let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) && p.is_file()).collect();
+    files.sort();
+    for p in files {
+        // the copy of a note the person edited (ZAM-039) is not the note
+        if p.file_name().is_some_and(|n| n.to_string_lossy().contains(MY_EDIT)) {
+            continue;
+        }
+        let Ok(mut f) = crate::fsutil::open_read(&p) else { continue };
+        let mut buf = Vec::new();
+        if (&mut f).take(HEADER_BYTES as u64).read_to_end(&mut buf).is_err() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&buf);
+        let values = crate::markdown::front_matter_values(&text);
+        let get = |k: &str| values.iter().find(|(key, _)| key == k).and_then(|(_, v)| v.first().cloned());
+        if get("type").as_deref() != Some("zammad-ticket") || get("zammad-account").as_deref() != Some(account) {
+            continue;
+        }
+        if let Some(id) = get("zammad-id").and_then(|v| v.parse().ok()) {
+            out.entry(id).or_insert(p);
+        }
+    }
+    out
+}
+
+/// The name of a person from the user record, as far as the token could read it.
+fn person(v: &Value) -> Option<String> {
+    let text = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
+    let name = [text("firstname"), text("lastname")].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" ");
+    [name, text("name"), text("login")].into_iter().find(|n| !n.is_empty())
+}
+
+/// What is known of the people of a run: a user is asked for once.
+#[derive(Default)]
+struct People {
+    names: HashMap<u64, Option<String>>,
+}
+
+impl People {
+    /// The name of a user: `Some(None)` for no user (the system user, an id that is not set), `None`
+    /// when the token may not read users (the note keeps the name it has).
+    fn name(&mut self, client: &Client, id: Option<u64>, result: &mut RunResult) -> Result<Option<Option<String>>, Error> {
+        let Some(id) = id.filter(|id| *id > 1) else { return Ok(Some(None)) };
+        if let Some(n) = self.names.get(&id) {
+            return Ok(Some(n.clone()));
+        }
+        match client.user(id) {
+            Ok(v) => {
+                let n = person(&v);
+                self.names.insert(id, n.clone());
+                Ok(Some(n))
+            }
+            Err(Error::Status { code: 403 | 404, .. }) => {
+                result.lack("users");
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// The value of an id field of a ticket (`owner_id`).
+fn id_of(t: &Ticket, key: &str) -> Option<u64> {
+    t.raw[key].as_u64()
+}
+
+/// What became of one ticket.
+enum Outcome {
+    New,
+    Changed,
+    Unchanged,
+    Vanished,
+}
+
+struct Ctx<'a> {
+    run: &'a Run<'a>,
+    dir: PathBuf,
+    folder: String,
+    notes: HashMap<u64, PathBuf>,
+    people: People,
+    extra: Vec<String>,
+}
+
+impl Ctx<'_> {
+    /// Write the note of one ticket (a new one, or the update of its note).
+    fn ticket(&mut self, hit: &Hit, result: &mut RunResult) -> Result<Outcome, Error> {
+        let t = &hit.ticket;
+        let name = &self.run.account.name;
+        let existing_path = self.notes.get(&t.id).cloned();
+        let old_text = match &existing_path {
+            Some(p) => Some(fsutil::read_to_string(p).map_err(|e| Error::Setup(format!("could not read {}: {e}", p.display())))?),
+            None => None,
+        };
+        let existing = old_text.as_deref().and_then(Existing::parse);
+        let known: Vec<String> = existing.as_ref().map(Existing::queries).unwrap_or_default();
+        // the ticket is as the note has it (ZAM-034): only the queries that found it may be new
+        let same = existing.as_ref().is_some_and(|e| !t.updated_at.is_empty() && e.updated_at() == t.updated_at);
+        let new_queries = hit.queries.iter().any(|q| !known.contains(q));
+        if same && !new_queries {
+            return Ok(Outcome::Unchanged);
+        }
+        let base = self.run.account.base();
+        let mut input = TicketIn { account: name, base_url: &base, ticket: t, tags: None, queries: &hit.queries, extra: &self.extra, owner: None, customer: None, articles: None };
+        let tags: Option<Vec<String>>;
+        let articles: Vec<ArticleIn>;
+        let (mut owner, mut customer) = (None, None);
+        // (when only the list of queries changes, the articles, the tags and the names stay as they are)
+        if !same {
+            let list = match self.run.client.articles(t.id) {
+                Ok(l) => l,
+                Err(Error::Removed) => return Ok(Outcome::Vanished),
+                Err(e) => return Err(e),
+            };
+            tags = match self.run.client.tags(t.id) {
+                Ok(v) => Some(v),
+                Err(Error::Status { code: 403, .. }) => {
+                    result.lack("tags");
+                    None
+                }
+                Err(Error::Status { code: 404, .. } | Error::Removed) => return Ok(Outcome::Vanished),
+                Err(e) => return Err(e),
+            };
+            let files = Files { client: self.run.client, root: self.run.root, folder: &self.folder, max_bytes: self.run.account.max_file_bytes() };
+            let mut seen = attachments::logos_seen(&attachments::dir_of(self.run.root, &self.folder, &t.number).0);
+            let mut built = Vec::new();
+            for a in list {
+                let atts: Vec<Att> = if existing.as_ref().is_some_and(|e| e.has_current(&a)) {
+                    vec![]
+                } else {
+                    let f = files.article(t.id, &t.number, &a, &mut seen)?;
+                    result.files += f.files;
+                    result.logos += f.logos;
+                    result.too_big += f.too_big;
+                    if f.lacked {
+                        result.lack("attachments");
+                    }
+                    f.atts
+                };
+                built.push(ArticleIn { article: a, atts });
+            }
+            articles = built;
+            owner = self.people.name(self.run.client, id_of(t, "owner_id"), result)?;
+            customer = self.people.name(self.run.client, id_of(t, "customer_id"), result)?;
+            input.tags = tags.as_deref();
+            input.articles = Some(&articles);
+        }
+        // a name the token could not read (or that was not asked for) stays as the note has it
+        input.owner = owner.take().unwrap_or_else(|| existing.as_ref().and_then(|e| e.first("owner")));
+        input.customer = customer.take().unwrap_or_else(|| existing.as_ref().and_then(|e| e.first("customer")));
+        let text = note::render(&input, existing.as_ref());
+        if old_text.as_deref() == Some(text.as_str()) {
+            return Ok(Outcome::Unchanged);
+        }
+        let path = match existing_path {
+            Some(p) => p,
+            None => self.new_path(t),
+        };
+        // the person changed what the sync owns: their version is kept as a copy (ZAM-039)
+        if let (Some(old), Some(e)) = (&old_text, &existing) {
+            if e.edited() {
+                let copy = crate::gitsync::numbered_name(&path, &format!("my edit {}", crate::gitsync::stamp_now()), |p| p.exists());
+                fsutil::create_new(&copy, old.as_bytes()).map_err(|e| Error::Setup(format!("could not keep your version as {}: {e}", copy.display())))?;
+                result.conflicts += 1;
+            }
+        }
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| Error::Setup(format!("could not make {}: {e}", dir.display())))?;
+        }
+        fsutil::write_atomic(&path, text.as_bytes()).map_err(|e| Error::Setup(format!("could not write {}: {e}", path.display())))?;
+        self.notes.insert(t.id, path);
+        Ok(if old_text.is_some() { Outcome::Changed } else { Outcome::New })
+    }
+
+    /// The path of the note of a ticket that has none: `<number> <title>.md`, a number added when the name is taken (ZAM-050).
+    fn new_path(&self, t: &Ticket) -> PathBuf {
+        let title = t.title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>();
+        let stem = fsutil::portable_name(&format!("{} {}", t.number, title.trim()), fsutil::MADE_NAME_MAX - 3);
+        let stem = if stem.trim().is_empty() { format!("ticket {}", t.id) } else { stem };
+        let first = self.dir.join(format!("{stem}.md"));
+        if !first.exists() {
+            return first;
+        }
+        crate::gitsync::numbered_name(&first, "2", |p| p.exists())
+    }
+}
+
+/// Run the sync of one account (ZAM-030 to ZAM-040). It never deletes anything (ZAM-036).
+pub(crate) fn run(run: &Run, mut progress: impl FnMut(usize, usize)) -> RunResult {
+    let mut result = RunResult::default();
+    let account = run.account;
+    let queries = match query::runnable(&account.queries) {
+        Ok(q) => q,
+        Err(m) => {
+            result.stopped = Some(m.to_string());
+            return result;
+        }
+    };
+    let folder = account.folder_or_default();
+    if let Err(e) = crate::vault_path::VaultPath::parse(&folder) {
+        // a folder that escapes the vault is refused (ZAM-045, VAULT-018)
+        result.stopped = Some(format!("The folder of the account is not inside the vault: {e}"));
+        return result;
+    }
+    let mut state = AccountState::load(run.state_path);
+    // a seed that would fetch many tickets asks first (ZAM-031)
+    if !run.confirmed && account.ask_above > 0 {
+        let mut total = 0;
+        for q in queries.iter().filter(|q| !state.queries.get(&q.name).is_some_and(|s| s.seeded)) {
+            match run.client.count(&q.text) {
+                Ok(n) => total += n,
+                Err(e) => {
+                    result.stopped = Some(format!("The query “{}” could not be counted: {e}", q.name));
+                    return result;
+                }
+            }
+        }
+        if total > u64::from(account.ask_above) {
+            result.ask = Some(total);
+            return result;
+        }
+    }
+    // the tickets of every query: a seed in full, from its cursor on; a later run what changed since the last good start
+    let mut found: Vec<(&str, Vec<Ticket>)> = Vec::new();
+    let mut starts: HashMap<String, i64> = HashMap::new();
+    let mut failed_queries: BTreeSet<String> = BTreeSet::new();
+    for q in &queries {
+        let qs = state.queries.get(&q.name).cloned().unwrap_or_default();
+        let text = if qs.seeded { query::since(&q.text, qs.last_ok - account.margin_secs()) } else { q.text.clone() };
+        match run.client.search_all(&text, PER_PAGE) {
+            Ok(s) => {
+                starts.insert(q.name.clone(), s.server_time.unwrap_or_else(crate::calendar::time::now));
+                let tickets = if qs.seeded { s.tickets } else { s.tickets.into_iter().filter(|t| t.id > qs.last_id).collect() };
+                found.push((q.name.as_str(), tickets));
+            }
+            Err(e) => {
+                failed_queries.insert(q.name.clone());
+                result.failed += 1;
+                result.error(format!("The query “{}” failed: {e}", q.name));
+                if matches!(e, Error::Unauthorized | Error::Network(_)) {
+                    result.stopped = Some(failed_text(&e));
+                    return result;
+                }
+            }
+        }
+    }
+    let mut hits = query::merge_hits(found);
+    hits.sort_by_key(|h| h.ticket.id);
+    let dir = run.root.join(&folder);
+    let mut ctx = Ctx { run, dir: dir.clone(), folder: folder.clone(), notes: index(&dir, &account.name), people: People::default(), extra: account.extra_fields.clone() };
+    let total = hits.len();
+    // a query whose seed or run had a failed ticket does not move its points on (ZAM-032)
+    let mut frozen: BTreeSet<String> = failed_queries.clone();
+    let mut cursors: HashMap<String, u64> = HashMap::new();
+    for (i, hit) in hits.iter().enumerate() {
+        progress(i, total);
+        if run.cancel.is_cancelled() {
+            result.cancelled = true;
+            break;
+        }
+        match ctx.ticket(hit, &mut result) {
+            Ok(o) => {
+                match o {
+                    Outcome::New => result.new += 1,
+                    Outcome::Changed => result.changed += 1,
+                    Outcome::Unchanged => result.unchanged += 1,
+                    Outcome::Vanished => result.vanished += 1,
+                }
+                for q in &hit.queries {
+                    if !frozen.contains(q) {
+                        cursors.insert(q.clone(), hit.ticket.id);
+                    }
+                }
+            }
+            Err(e) => {
+                result.failed += 1;
+                result.error(format!("Ticket {}: {e}", hit.ticket.number));
+                frozen.extend(hit.queries.iter().cloned());
+                if matches!(e, Error::Unauthorized | Error::Network(_)) {
+                    result.stopped = Some(failed_text(&e));
+                    break;
+                }
+            }
+        }
+        if (i + 1) % SAVE_EVERY == 0 {
+            apply_cursors(&mut state, &cursors);
+            if let Err(e) = state.save(run.state_path) {
+                result.error(e);
+            }
+        }
+    }
+    progress(total, total);
+    apply_cursors(&mut state, &cursors);
+    // a query whose run reached its end without a failure moves its points on
+    let ended = !result.cancelled && result.stopped.is_none();
+    for q in &queries {
+        if ended && !frozen.contains(&q.name) {
+            if let Some(&start) = starts.get(&q.name) {
+                state.queries.insert(q.name.clone(), QueryState { seeded: true, last_id: 0, last_ok: start });
+            }
+        }
+    }
+    result.clean = ended && frozen.is_empty();
+    if let Err(e) = state.save(run.state_path) {
+        result.error(e);
+    }
+    result
+}
+
+fn failed_text(e: &Error) -> String {
+    super::account::failure_text(e)
+}
+
+/// The cursor of a seed that has not ended: every ticket up to its id was written.
+fn apply_cursors(state: &mut AccountState, cursors: &HashMap<String, u64>) {
+    for (name, id) in cursors {
+        let qs = state.queries.entry(name.clone()).or_default();
+        if !qs.seeded {
+            qs.last_id = qs.last_id.max(*id);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "sync_tests.rs"]
+mod tests;

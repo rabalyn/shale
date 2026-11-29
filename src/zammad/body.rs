@@ -264,6 +264,12 @@ impl Converter {
             return;
         }
         match (name, tag.closing) {
+            // Zammad's mark of where a signature starts becomes the line `-- ` that EDIT-083 folds (ZAM-052)
+            ("span" | "div", false) if tag.attr("class").is_some_and(|c| c.split_whitespace().any(|w| w == "js-signatureMarker")) => {
+                self.paragraph();
+                let depth = self.depth();
+                self.lines.push(depth, "-- ".to_string());
+            }
             ("blockquote", false) => {
                 self.paragraph();
                 self.quotes += 1;

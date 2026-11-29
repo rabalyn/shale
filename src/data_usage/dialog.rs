@@ -147,6 +147,11 @@ fn saved_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
                 size_row(ui, l).on_hover_text("The notes that saved Matrix chats wrote and the files in the media folder that they link. These are counted in the lines above too; nothing here is counted twice in the vault.");
             });
         }
+        if let Some(l) = &saved.zammad {
+            egui::Grid::new("usage-zammad").num_columns(3).show(ui, |ui| {
+                size_row(ui, l).on_hover_text("The notes that the Zammad sync made and the files in their attachment folders. These are counted in the lines above too, and there is no button to delete them: they are your notes, and the sync never deletes them (Settings → Zammad).");
+            });
+        }
         egui::CollapsingHeader::new(format!("Largest {} files", scan::LARGEST)).id_salt("usage-largest-files").show_pointer(ui, |ui| {
             for (rel, n) in &saved.largest_files {
                 ui.horizontal(|ui| {

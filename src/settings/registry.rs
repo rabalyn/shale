@@ -146,6 +146,7 @@ pub const ENTRIES: &[Entry] = &[
         &["chat_accounts", "chat_archive_folder", "chat_archive_attachments", "chat_archive_max_file_mb", "chat_hold_hours", "chat_purge_synced"],
         "chat matrix element rooms demo add remove archive save consent plain text notes folder automatic month attachments files size limit megabytes media hold window hours history git purge deleted messages rewrite force push passwords",
     ),
+    e("zammad.accounts", Zammad, "Zammad accounts", &["zammad_accounts"], "tickets helpdesk support notes queries token sync computer device interval hours start attachments folder check preview example agent ticket.agent"),
     e("search.sources", Search, "Sources a search looks in", &["search.sources"], "notes mail posts default selection"),
     e("search.hit_display", Search, "Hits of notes", &["search.hit_display"], "results rendered raw follow lines"),
     e("search.prefixes", Search, "Prefixes of a query", &["search.prefix_notes", "search.prefix_mail", "search.prefix_posts", "search.prefix_chat"], "letters f: m: s: c: colon"),
