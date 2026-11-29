@@ -121,7 +121,15 @@ pub(super) async fn build_client(source: Source<'_>, dir: &std::path::Path, key:
         Source::Homeserver(url) => (builder.homeserver_url(url), url),
     };
     let client = builder.build().await.map_err(|e| format!("Could not reach a Matrix server at “{what}”: {}", words(e)))?;
-    client.media().set_media_retention_policy(media_policy()).await.map_err(|e| format!("The cache of media could not be set up: {}", words(e)))?;
+    let media = client.media();
+    // The SDK starts a cleanup in the background when a policy with a cleanup frequency is set on a store that was never
+    // cleaned, and a `clean()` while one runs does nothing and says Ok. Under load that made the Clear of CHAT-426 free
+    // nothing (#860). So the first cleanup is done here, with the frequency off while it runs, and only then the real
+    // policy is set: the store has been cleaned a moment ago, so the SDK has nothing to start.
+    let setup_error = |e| format!("The cache of media could not be set up: {}", words(e));
+    media.set_media_retention_policy(media_policy().with_cleanup_frequency(None)).await.map_err(setup_error)?;
+    media.clean().await.map_err(setup_error)?;
+    media.set_media_retention_policy(media_policy()).await.map_err(setup_error)?;
     Ok(client)
 }
 
