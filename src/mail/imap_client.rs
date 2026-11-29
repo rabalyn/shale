@@ -642,10 +642,16 @@ impl Wire {
     fn read_response(&mut self, limit: u64) -> Result<RawResponse> {
         let mut r = RawResponse::default();
         let mut budget = limit;
+        let mut lines = 0usize;
         loop {
             let line = self.read_line()?;
             if line.contains(&0) {
                 return Err(ImapError::Protocol("a NUL byte in an answer".into()));
+            }
+            // an answer that goes on over many literal lines, or for a very long text, is the server's fault
+            lines += 1;
+            if lines > crate::limits::MAX_IMAP_RESPONSE_LINES || r.text.len() + line.len() > crate::limits::MAX_IMAP_RESPONSE_BYTES {
+                return Err(ImapError::Protocol("an answer of the server is too long".into()));
             }
             match literal_at_end(&line) {
                 Some((start, n)) => {
@@ -1325,7 +1331,12 @@ impl Client {
     fn run_gated(&mut self, cmd: &str, literal_limit: u64, gate: Gate, mut on: impl FnMut(Untagged) -> Result<()>) -> Result<Completion> {
         let tag = self.next_tag();
         self.send(&tag, cmd, gate)?;
+        // a server that keeps sending answers (or sends them very slowly) does not keep a command open for ever
+        let deadline = crate::limits::Deadline::after(crate::limits::IMAP_COMMAND_BUDGET);
         loop {
+            if deadline.passed() {
+                return Err(ImapError::Connection("the server did not finish its answer in time".into()));
+            }
             let r = self.wire.read_response(literal_limit)?;
             if let Some(rest) = r.text.strip_prefix(tag.as_bytes()).and_then(|x| x.strip_prefix(b" ")) {
                 let text = String::from_utf8_lossy(rest).into_owned();
@@ -2015,7 +2026,7 @@ mod tests {
         Wire::new(Io::Plain(tcp), max_line)
     }
 
-    // spec: MAIL-221, MAIL-024
+    // spec: MAIL-221, MAIL-024, SEC-046
     #[test]
     fn the_wire_takes_literals_apart_and_refuses_nul_bytes_long_lines_and_a_connection_that_ends_early() {
         // literals: kept up to the budget (in total), then read and thrown away, the line goes on after each
@@ -2044,6 +2055,9 @@ mod tests {
                 assert!(matches!(w.read_response(budget), Err(ImapError::Connection(_))), "{bytes:?}");
             }
         }
+        // an answer that goes on over more literal lines than a command may have (SEC-046)
+        let mut w = wire_over(b"* x {0}\r\n".repeat(crate::limits::MAX_IMAP_RESPONSE_LINES + 10), 1000);
+        assert!(matches!(w.read_response(8), Err(ImapError::Protocol(t)) if t.contains("too long")));
         // a line with a CRLF split over two reads, and a bare LF is not a line end
         let mut w = wire_over(b"* A\r\n* B\n\r\n".to_vec(), 1000);
         assert_eq!(w.read_line().unwrap(), b"* A");

@@ -109,6 +109,27 @@ fn edit_123_the_entries_of_a_file_with_a_bad_one_keep_their_strings_and_their_cr
     assert_eq!(entry(&p.entries, "child").year, Some(1843), "crossref is resolved among the entries that are left");
 }
 
+// spec: SEC-045
+#[test]
+fn sec_045_a_file_with_a_bad_entry_and_many_strings_is_read_with_the_strings_each_entry_uses() {
+    // 2000 strings, 2000 entries and one bad entry: every entry is read on its own, with its own strings
+    let mut src = String::new();
+    for n in 0..2000 {
+        src.push_str(&format!("@string{{s{n} = {{Fam{n}, Jane}}}}\n"));
+    }
+    src.push_str("@string{chain = s7 # { and } # s8}\n@article{bad, title = {never closed\n");
+    for n in 0..2000 {
+        src.push_str(&format!("@misc{{k{n}, author = s{n}, title = {{T{n}}}, year = {{2000}}}}\n"));
+    }
+    src.push_str("@misc{viachain, author = chain, title = {Chain}, year = {2001}}\n");
+    let started = std::time::Instant::now();
+    let p = reader::parse(&src);
+    assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
+    assert_eq!((p.skipped, p.entries.len()), (1, 2001));
+    assert_eq!(entry(&p.entries, "k1999").authors, ["Fam1999"]);
+    assert_eq!(entry(&p.entries, "viachain").authors.len(), 2, "a string that names others is expanded with them");
+}
+
 // spec: EDIT-123
 #[test]
 fn edit_123_a_key_that_comes_twice_is_skipped_the_second_time() {

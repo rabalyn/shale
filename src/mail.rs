@@ -483,7 +483,8 @@ fn decode_entities(s: &str) -> String {
     while let Some(p) = rest.find('&') {
         out.push_str(&rest[..p]);
         let after = &rest[p + 1..];
-        match after.find(';').filter(|e| *e <= 10).and_then(|e| entity(&after[..e]).map(|t| (t, e))) {
+        // an entity is short: look at its first 11 bytes only, not at the rest of the text for every `&`
+        match after.as_bytes().iter().take(11).position(|b| *b == b';').and_then(|e| entity(after.get(..e)?).map(|t| (t, e))) {
             Some((t, e)) => {
                 out.push_str(&t);
                 rest = &after[e + 1..];
@@ -504,6 +505,9 @@ const QUOTE_CLOSE: char = '\u{E001}';
 /// ... and a signature container (`moz-signature`, `gmail_signature`, Outlook's `Signature`,
 /// `AppleMailSignature`) starts here.
 const SIGNATURE_START: char = '\u{E002}';
+
+/// The most open elements `html_to_text` follows; a deeper one is read as text, its end tag closes nothing.
+const MAX_OPEN: usize = 256;
 
 /// What an open element of `html_to_text` is.
 #[derive(Clone, Copy, PartialEq)]
@@ -528,6 +532,12 @@ fn signature_container(tag: &str) -> bool {
 /// `> ` marks, and a signature container gets a delimiter line `-- ` before it when its text has
 /// none, so the text carries what the HTML knew (IMP-063, IMP-064).
 pub fn html_to_text(html: &str) -> String {
+    // a mail is read up to a size, and no deeper than the nesting that is followed (SEC-046)
+    let mut cut = html.len().min(crate::limits::MAX_MAIL_PARSE_BYTES);
+    while !html.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let html = &html[..cut];
     let mut open: Vec<(String, Open)> = Vec::new();
     let mut out = String::new();
     let mut i = 0;
@@ -536,7 +546,7 @@ pub fn html_to_text(html: &str) -> String {
     let mut link: Option<(String, usize)> = None; // href, where its text starts in out
     let push_nl = |out: &mut String, n: usize| {
         // the marks of quotes and signatures are no text: a line end before them counts
-        let have = out.chars().rev().filter(|c| !matches!(*c, QUOTE_OPEN | QUOTE_CLOSE | SIGNATURE_START)).take_while(|c| *c == '\n').count();
+        let have = out.chars().rev().filter(|c| !matches!(*c, QUOTE_OPEN | QUOTE_CLOSE | SIGNATURE_START)).take(2).take_while(|c| *c == '\n').count();
         if !out.is_empty() && have < n {
             for _ in have..n {
                 out.push('\n');
@@ -566,11 +576,16 @@ pub fn html_to_text(html: &str) -> String {
                     if let Some(at) = open.iter().rposition(|(n, _)| *n == name) {
                         for (_, kind) in open.drain(at..) {
                             if kind == Open::Quote {
-                                out.push(QUOTE_CLOSE);
+                                // a quote with nothing in it leaves no marks
+                                if out.ends_with(QUOTE_OPEN) {
+                                    out.pop();
+                                } else {
+                                    out.push(QUOTE_CLOSE);
+                                }
                             }
                         }
                     }
-                } else if !tag.ends_with('/') {
+                } else if !tag.ends_with('/') && open.len() < MAX_OPEN {
                     let inside_signature = open.iter().any(|(_, k)| *k == Open::Signature);
                     let kind = if name == "blockquote" {
                         Open::Quote
@@ -587,7 +602,9 @@ pub fn html_to_text(html: &str) -> String {
                         }
                         Open::Signature => {
                             push_nl(&mut out, 1);
-                            out.push(SIGNATURE_START);
+                            if !out.ends_with(SIGNATURE_START) {
+                                out.push(SIGNATURE_START);
+                            }
                         }
                         Open::Plain => {}
                     }
@@ -637,6 +654,10 @@ pub fn html_to_text(html: &str) -> String {
             // whitespace in HTML is just a space
             let mut last_space = out.ends_with(' ') || out.ends_with('\n') || out.is_empty();
             for c in chunk.chars() {
+                // the marks of quotes and signatures are the buffer's own: a text cannot carry them in
+                if matches!(c, QUOTE_OPEN | QUOTE_CLOSE | SIGNATURE_START) {
+                    continue;
+                }
                 if c.is_whitespace() && c != '\u{a0}' {
                     if !last_space {
                         out.push(' ');
@@ -710,7 +731,7 @@ fn tidy_html_text(out: &str) -> String {
     let mut tidy = String::new();
     for (d, l) in kept {
         if d > 0 {
-            tidy.push_str(&"> ".repeat(d - 1));
+            tidy.push_str(&"> ".repeat(d.min(crate::limits::MAX_MAIL_QUOTE_DEPTH) - 1));
             tidy.push('>');
             if !l.is_empty() {
                 tidy.push(' ');
@@ -1022,6 +1043,33 @@ pub(crate) mod tests {
         assert_eq!(decode_charset(&[b'a', 0xff, b'b'], "koi8-r"), "a\u{fffd}b");
         assert_eq!(decode_charset(&[], "iso-8859-2"), "");
         assert_eq!(decode_charset(&[], "iso-8859-1"), "");
+    }
+
+    // spec: SEC-046
+    #[test]
+    fn sec_046_html_that_is_deep_or_repeated_is_read_in_bounded_time_and_cannot_carry_the_internal_marks() {
+        let limit = std::time::Duration::from_secs(10);
+        let timed = |html: String| {
+            let started = std::time::Instant::now();
+            let text = html_to_text(&html);
+            assert!(started.elapsed() < limit, "{:?} for {} bytes", started.elapsed(), html.len());
+            text
+        };
+        let deep = timed(format!("{}x{}", "<blockquote>".repeat(50_000), "</blockquote>".repeat(50_000)));
+        assert!(deep.lines().all(|l| l.len() <= 2 * crate::limits::MAX_MAIL_QUOTE_DEPTH + 4), "the quote depth is capped");
+        timed("<blockquote></blockquote>".repeat(50_000));
+        timed("<div id=\"signature\"></div>".repeat(50_000));
+        timed(format!("{}&amp", "&".repeat(300_000)));
+        timed("<div>".repeat(100_000));
+        // the marks are the buffer's own: written into the text (as characters or as entities) they are dropped
+        let forged = html_to_text("<p>one &#xE002;two</p><p>\u{E000}three\u{E001}</p>");
+        assert!(!forged.contains(['\u{E000}', '\u{E001}', '\u{E002}']), "{forged:?}");
+        assert!(!forged.contains("--") && !forged.contains('>'), "{forged:?}");
+        // a real signature container still gets its delimiter line
+        assert!(html_to_text("<p>text</p><div class=\"moz-signature\">Name</div>").contains("\n--\n"));
+        // the parse is cut at a size
+        let big = format!("<p>head</p>{}<p>tail-marker</p>", "<br>".repeat(crate::limits::MAX_MAIL_PARSE_BYTES / 2));
+        assert!(!timed(big).contains("tail-marker"));
     }
 
     // spec: IMP-010, IMP-063

@@ -5,6 +5,10 @@ use crate::object::dict::keys::{BITS_PER_COMPONENT, COLORS, COLUMNS, EARLY_CHANG
 use alloc::vec;
 use alloc::vec::Vec;
 
+/// Shale: the most one Flate stream may inflate to (a stream that is longer is refused, so a small file
+/// cannot ask for gigabytes).
+const MAX_INFLATED: usize = 128 << 20;
+
 pub(crate) mod flate {
     use super::*;
     use crate::filter::lzw_flate::{PredictorParams, apply_predictor};
@@ -15,21 +19,25 @@ pub(crate) mod flate {
         use flate2::read::{DeflateDecoder, ZlibDecoder};
         use std::io::Read;
 
-        fn zlib_stream(data: &[u8]) -> Option<Vec<u8>> {
-            let mut decoder = ZlibDecoder::new(data);
+        /// `Err` when the stream inflates to more than `MAX_INFLATED` (no other decoder is tried then).
+        fn inflate(mut decoder: impl Read) -> Result<Option<Vec<u8>>, ()> {
             let mut result = Vec::new();
-            decoder.read_to_end(&mut result).ok().map(|_| result)
+            let ok = (&mut decoder).take(MAX_INFLATED as u64 + 1).read_to_end(&mut result).is_ok();
+            if result.len() > MAX_INFLATED {
+                return Err(());
+            }
+            Ok(ok.then_some(result))
         }
 
-        fn deflate_stream(data: &[u8]) -> Option<Vec<u8>> {
-            let mut decoder = DeflateDecoder::new(data);
-            let mut result = Vec::new();
-            decoder.read_to_end(&mut result).ok().map(|_| result)
-        }
-
-        let decoded = zlib_stream(data)
-            .or_else(|| deflate_stream(data))
-            .or_else(|| fallback::decode(data))?;
+        let decoded = match inflate(ZlibDecoder::new(data)) {
+            Err(()) => return None,
+            Ok(Some(v)) => v,
+            Ok(None) => match inflate(DeflateDecoder::new(data)) {
+                Err(()) => return None,
+                Ok(Some(v)) => v,
+                Ok(None) => fallback::decode(data)?,
+            },
+        };
         let params = PredictorParams::from_params(params);
         apply_predictor(decoded, &params)
     }

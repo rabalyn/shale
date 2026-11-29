@@ -330,11 +330,15 @@ impl MediaPlayer {
             let cell = Arc::new(Mutex::new(None));
             let (path, out, ctx2) = (abs.to_path_buf(), cell.clone(), ctx.clone());
             let locate = s.locate;
-            std::thread::spawn(move || {
-                let look = if super::is_video(&path) { video::look(&path, locate) } else { Looked { look: super::cover::look(&path), info: None, missing: false } };
-                *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(look);
-                ctx2.request_repaint();
-            });
+            // a panic of a decoder ends as the player's error, not as a spinner that never stops (SEC-046)
+            crate::jobs::run(
+                move || if super::is_video(&path) { video::look(&path, locate) } else { Looked { look: super::cover::look(&path), info: None, missing: false } },
+                move |result| {
+                    let look = result.unwrap_or_else(|e| Looked { look: super::cover::Look { duration: None, cover: None, error: Some(e) }, info: None, missing: false });
+                    *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(look);
+                    ctx2.request_repaint();
+                },
+            );
             s.looks.insert(abs.to_path_buf(), LookAt { mtime, slot: LookSlot::Loading(cell) });
         }
         if let Some(LookSlot::Loading(cell)) = s.looks.get(abs).map(|l| &l.slot) {
@@ -342,7 +346,7 @@ impl MediaPlayer {
             if let Some(look) = done {
                 let (external, info) = (look.missing, look.info);
                 let look = look.look;
-                let cover = look.cover.map(|img| ctx.load_texture(abs.to_string_lossy(), img, egui::TextureOptions::LINEAR));
+                let cover = look.cover.map(|img| crate::limits::load_texture(ctx, abs.to_string_lossy(), img, egui::TextureOptions::LINEAR));
                 s.looks.insert(abs.to_path_buf(), LookAt { mtime, slot: LookSlot::Ready { duration: look.duration, error: look.error, cover, info, external } });
             }
         }
@@ -419,7 +423,7 @@ impl MediaPlayer {
             if let Some(img) = c.frames.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 match &mut c.frame_tex {
                     Some(t) => t.set(img, egui::TextureOptions::LINEAR),
-                    None => c.frame_tex = Some(ctx.load_texture(format!("{}-frames", abs.to_string_lossy()), img, egui::TextureOptions::LINEAR)),
+                    None => c.frame_tex = Some(crate::limits::load_texture(ctx, format!("{}-frames", abs.to_string_lossy()), img, egui::TextureOptions::LINEAR)),
                 }
             }
             if c.frame_tex.is_some() {
@@ -605,10 +609,16 @@ impl State {
                 };
                 VideoJob { info, locate: self.locate, frames: frames.clone(), ctx: ctx.clone() }
             });
-            std::thread::spawn(move || {
-                run_output(&path, &st, &stp, open, video);
-                ctx2.request_repaint();
-            });
+            let st_panic = st.clone();
+            crate::jobs::run(
+                move || run_output(&path, &st, &stp, open, video),
+                move |result| {
+                    if let Err(e) = result {
+                        *st_panic.lock().unwrap_or_else(|e| e.into_inner()) = Status::Failed(e);
+                    }
+                    ctx2.request_repaint();
+                },
+            );
             self.current = Some(Playback { path: abs.to_path_buf(), owner: owner.to_path_buf(), status, stop, want_play: false, start_at: None, start_share: None, frames, frame_tex: None, looping: false, silent: false });
         }
         self.current.as_mut().expect("just set")

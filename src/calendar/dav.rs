@@ -112,6 +112,9 @@ impl Origin {
 
 /// An address Shale may send credentials to: https, or http for this computer only.
 pub fn check_url(url: &str) -> Result<Origin, String> {
+    if crate::limits::url_has_glob(url) {
+        return Err("the address contains [ ] { } characters".into());
+    }
     if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err("the address contains spaces or line breaks".into());
     }
@@ -301,7 +304,7 @@ pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload,
 fn curl_command(follow: bool, protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str) -> std::process::Command {
     let mut curl = crate::program::command("curl");
     // -q must come first: don't read ~/.curlrc (it could turn off certificate checks or trace the password to a file)
-    curl.args(["-q", "-sS", "-i"]).args(if follow { &["-L", "--max-redirs", "5"][..] } else { &[][..] }).args(["--proto", protos, "--proto-redir", protos]).args([
+    curl.args(["-q", "-sS", "-g", "-i"]).args(if follow { &["-L", "--max-redirs", "5"][..] } else { &[][..] }).args(["--proto", protos, "--proto-redir", protos]).args([
         "--connect-timeout",
         "10",
         "--max-time",

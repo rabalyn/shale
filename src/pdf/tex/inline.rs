@@ -212,7 +212,7 @@ pub fn picture_file(abs: &Path) -> Option<(&'static str, Vec<u8>)> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         return Some(("jpg", bytes));
     }
-    let img = image::load_from_memory(&bytes).ok()?;
+    let img = crate::limits::decode_image(&bytes)?;
     let mut png = std::io::Cursor::new(Vec::new());
     img.write_to(&mut png, image::ImageFormat::Png).ok()?;
     Some(("png", png.into_inner()))

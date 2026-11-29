@@ -627,6 +627,11 @@ pub fn occurrences(e: &Event, from: i64, to: i64) -> Vec<Occurrence> {
     out
 }
 
+/// The largest `INTERVAL` of a repeat rule that is used; a bigger number is this one (SEC-046).
+const MAX_INTERVAL: i64 = 1_000_000;
+/// The most months or years a repeat is followed from its first event; a rule that reaches further has no more events.
+const MAX_REPEAT_UNITS: i32 = 100_000;
+
 fn rule_occurrences(e: &Event, from: i64, to: i64) -> Vec<Occurrence> {
     let len = (e.end - e.start).max(0);
     let overlaps = |s: i64| s < to && s + len.max(1) > from;
@@ -636,7 +641,8 @@ fn rule_occurrences(e: &Event, from: i64, to: i64) -> Vec<Occurrence> {
     let parts = rule_parts(rule);
     let get = |k: &str| parts.iter().find(|p| p.0 == k).map(|p| p.1.clone());
     let freq = get("FREQ").unwrap_or_default().to_ascii_uppercase();
-    let interval = get("INTERVAL").and_then(|v| v.parse::<i64>().ok()).unwrap_or(1).max(1);
+    // a number too big for 64 bits is a big interval, not 1
+    let interval = get("INTERVAL").map_or(1, |v| v.parse::<i64>().unwrap_or(if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) { i64::MAX } else { 1 })).clamp(1, MAX_INTERVAL);
     let count = get("COUNT").and_then(|v| v.parse::<usize>().ok());
     let until = get("UNTIL").and_then(|v| parse_dt(&v, &[]).map(|x| if e.all_day { x.0.div_euclid(86_400) * 86_400 + 86_399 } else { x.0 }));
     let byday: Vec<u32> = get("BYDAY")
@@ -709,7 +715,8 @@ fn rule_occurrences(e: &Event, from: i64, to: i64) -> Vec<Occurrence> {
                 ok
             }
             "MONTHLY" => {
-                let (y, m) = t::add_months(by, bm, (k * interval) as i32);
+                let Some(months) = i32::try_from(k * interval).ok().filter(|n| *n <= MAX_REPEAT_UNITS) else { break };
+                let (y, m) = t::add_months(by, bm, months);
                 if bd <= t::days_in_month(y, m) {
                     push(days_from_civil(y, m, bd), &mut out)
                 } else {
@@ -717,7 +724,8 @@ fn rule_occurrences(e: &Event, from: i64, to: i64) -> Vec<Occurrence> {
                 }
             }
             "YEARLY" => {
-                let y = by + (k * interval) as i32;
+                let Some(years) = i32::try_from(k * interval).ok().filter(|n| *n <= MAX_REPEAT_UNITS) else { break };
+                let y = by + years;
                 if bd <= t::days_in_month(y, bm) {
                     push(days_from_civil(y, bm, bd), &mut out)
                 } else {
@@ -1082,6 +1090,21 @@ pub(crate) mod tests {
         let days: Vec<i64> = occ.iter().map(|o| t::utc_to_local(o.start).0).collect();
         assert_eq!(days[0], days_from_civil(2026, 1, 5));
         assert_eq!(days[1], days_from_civil(2026, 1, 12), "Wed 7 Jan is excluded");
+    }
+
+    // spec: SEC-046
+    #[test]
+    fn sec_046_a_huge_interval_is_followed_with_checked_numbers() {
+        let from = days_from_civil(2026, 1, 1) * 86_400;
+        let to = days_from_civil(2027, 1, 1) * 86_400;
+        for freq in ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"] {
+            for interval in ["2147483647", "99999999999999999999", "4000000000", "1000000"] {
+                let e = Event { uid: "x".into(), start: days_from_civil(2026, 1, 5) * 86_400, end: days_from_civil(2026, 1, 6) * 86_400, all_day: true, rrule: Some(format!("FREQ={freq};INTERVAL={interval}")), ..Default::default() };
+                let occ = occurrences(&e, from, to);
+                assert_eq!(occ.first().map(|o| o.start), Some(e.start), "{freq} {interval}: the first event stays");
+                assert!(occ.len() <= 2, "{freq} {interval}: {}", occ.len());
+            }
+        }
     }
 
     // spec: CAL-006
