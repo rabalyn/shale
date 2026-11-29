@@ -708,6 +708,8 @@ fn matrix_env_chat_bob_opens_the_old_history_and_is_told_why_it_cannot_be_read()
         signed.watch(&mut w, "a page of older items", |w| w.timelines[&id].pagination != Pagination::Loading);
     }
     assert_eq!(w.timelines[&id].pagination, Pagination::Done, "the start of the room was reached; errors: {:?}", w.errors);
+    // the thread's summary on its root comes a little after the pages do (the count is read from the server's answer, not at once)
+    signed.watch(&mut w, "the thread's summary on its root", |w| w.events(&id).iter().any(|e| e.thread.is_some()));
     let events = w.events(&id);
     // this device did not exist when the seeder wrote: every message is one it has no key for, and the reason is the right one
     let unreadable: Vec<&Content> = events.iter().map(|e| &e.content).filter(|c| matches!(c, Content::Undecryptable(_))).collect();
@@ -1370,9 +1372,10 @@ fn matrix_env_archive_the_messages_a_new_device_could_not_read_get_their_text_wh
 }
 
 /// A command of the seeding tool that ends: the value of its output line that starts with `key: `.
+/// It may wait for the server's rate limit on rooms (the tool waits as the server asks, a minute or so each).
 fn tool_says(tool: &std::path::Path, args: &[&str], key: &str) -> String {
     let helper = Helper::spawn(tool, args);
-    let line = helper.wait_for(&format!("{key}: "), Duration::from_secs(180));
+    let line = helper.wait_for(&format!("{key}: "), Duration::from_secs(420));
     line.split_once(": ").map(|(_, v)| v.trim().to_string()).unwrap_or_default()
 }
 
