@@ -252,6 +252,9 @@ mod vault_close_tests;
 pub mod vault_load;
 #[cfg(test)]
 mod vault_load_tests;
+mod zammad;
+#[cfg(test)]
+mod zammad_tests;
 
 /// A file "dropped" by a `--keys` script.
 #[derive(Debug)]
@@ -619,6 +622,8 @@ pub struct ShaleApp {
     pub cal: crate::calendar::ui::CalendarUi,
     /// the feed view (Mastodon / Bluesky)
     pub social: crate::social::state::SocialState,
+    /// The Zammad accounts: syncs, checks and the form of the settings (ZAM-030).
+    pub zammad: crate::zammad::job::ZammadState,
     /// the chat view (Matrix, read-only)
     pub chat: crate::chat::state::ChatState,
     /// for background jobs to wake the window up when they finish
@@ -952,6 +957,7 @@ impl ShaleApp {
                 }
                 s
             },
+            zammad: Default::default(),
             chat: crate::chat::state::ChatState::new().with_real(persist),
             ctx: None,
             drag: drops::DragState::default(),
@@ -1094,6 +1100,8 @@ impl ShaleApp {
             Some(v @ ("chat" | "chat-rooms" | "chat-thread" | "chat-verify" | "chat-recovery" | "chat-incoming")) => self.show_chat_demo(v),
             // Settings → Matrix with the made-up client: the accounts, a sign-in that waits for the browser
             Some("chat-settings") => self.show_chat_settings_demo(),
+            // Settings → Zammad with a made-up account, its last run and the form of the account
+            Some("zammad-settings") => self.show_zammad_demo(),
             // the focus timer: its widget with a timer that runs, the break overlay with a picture, and its page of the settings
             Some(v @ ("focus-timer" | "focus-break" | "focus-settings")) => self.show_focus_demo(v),
             // made-up notifications (a screenshot run only): the list opened, or the newest as a banner
@@ -3818,6 +3826,7 @@ impl ShaleApp {
         self.vault_leave_tick();
         self.history_tick(&ctx);
         self.mail_tick(&ctx);
+        self.zammad_tick(&ctx);
         self.notify_tick(&ctx);
         if self.calendar.poll() {
             ui.ctx().request_repaint();

@@ -5,13 +5,14 @@
 use super::client::{Client, Error};
 
 /// A named query of an account.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Query {
-    pub(crate) name: String,
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Query {
+    pub name: String,
     /// the text in the syntax of Zammad's search box (`tags:vpn AND state.name:closed`)
-    pub(crate) text: String,
+    pub text: String,
     /// A paused query adds no new tickets (ZAM-017).
-    pub(crate) paused: bool,
+    pub paused: bool,
 }
 
 /// What an account without a usable query says (ZAM-013).

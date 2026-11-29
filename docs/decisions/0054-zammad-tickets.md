@@ -595,6 +595,12 @@ Each phase is a landable unit with its spec rows and tests (ADR-0001, DEV rules)
 A, B, D, E, F and C are independent of each other and can run in parallel; the Zammad account is offered in a release only
 after E and F have landed.
 
+**Phase H as built (#834):** the sync lives in `src/zammad/` (`sync.rs` the runs, `note.rs` the note writer, `attachments.rs`,
+`state.rs` the device-local cursor, `job.rs` the background tasks, `account.rs` and `account_ui.rs` the account and Settings →
+Zammad). Two rows of the phase stay open on purpose: ZAM-056 (the people are plain text until the contacts of phase J turn
+them into links) and ZAM-018 (a query over the search cap is not split by `created_at` yet; the seed fetches in order of the
+ticket ids and keeps its place, so a cap is met only by a query the person should narrow).
+
 
 
 ## Appendix A: rows of existing spec files that would change
