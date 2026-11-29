@@ -27,6 +27,10 @@ try {
   if (createHash("sha256").update(bytes).digest("hex") !== record.sha256) problems.push(`vendor/${record.file} is not the file that vendor/readability.json pins (sha256)`);
   if (bytes.length !== record.bytes) problems.push(`vendor/${record.file} has ${bytes.length} bytes, the record says ${record.bytes}`);
   if (record.license !== "Apache-2.0" || !readFileSync(join(dir, "vendor", record.licenseFile), "utf8").includes("Apache License, Version 2.0")) problems.push("vendor: the licence of Readability is not there");
+  // Apache-2.0 §4(a): the licence text itself ships with the file, byte for byte
+  const text = readFileSync(join(dir, "vendor", record.licenseText));
+  if (createHash("sha256").update(text).digest("hex") !== record.licenseTextSha256) problems.push(`vendor/${record.licenseText} is not the text that vendor/readability.json pins (sha256)`);
+  if (!text.toString("utf8").includes("Apache License") || !text.toString("utf8").includes("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION")) problems.push(`vendor/${record.licenseText} is not the Apache License 2.0`);
   const r = spawnSync(process.execPath, ["--check", join(dir, "vendor", record.file)], { encoding: "utf8" });
   if (r.status !== 0) problems.push(`vendor/${record.file}: ${r.stderr.trim()}`);
 } catch (e) {

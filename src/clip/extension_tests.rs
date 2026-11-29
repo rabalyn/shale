@@ -56,6 +56,10 @@ fn clip_079_the_vendored_readability_is_the_file_that_its_record_pins_and_needs_
     // the licence is next to it, and it is the Apache licence of Mozilla's file
     let licence = std::fs::read_to_string(vendor.join(record["licenseFile"].as_str().unwrap())).unwrap();
     assert!(licence.contains("Apache License, Version 2.0"), "{licence}");
+    // Apache-2.0 section 4(a): the licence text itself ships with it, as pinned
+    let text = std::fs::read(vendor.join(record["licenseText"].as_str().unwrap())).unwrap();
+    assert_eq!(crate::pdf::tex::archive::sha256_hex(&text), record["licenseTextSha256"].as_str().unwrap());
+    assert!(String::from_utf8(text).unwrap().contains("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION"));
     // it is a plain script that runs on its own: no import, no require, nothing it loads
     let source = String::from_utf8(bytes).unwrap();
     for word in ["import ", "require(", "importScripts", "fetch(", "XMLHttpRequest", "eval(", "new Function"] {
@@ -64,7 +68,7 @@ fn clip_079_the_vendored_readability_is_the_file_that_its_record_pins_and_needs_
     // the only files in the folder are the library, its licence and the record
     let mut names: Vec<String> = std::fs::read_dir(&vendor).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     names.sort();
-    assert_eq!(names, ["Readability-LICENSE.md", "Readability.js", "readability.json"]);
+    assert_eq!(names, ["Apache-2.0.txt", "Readability-LICENSE.md", "Readability.js", "readability.json"]);
 }
 
 #[test]

@@ -74,7 +74,10 @@ fn build_048_the_two_packages_hold_the_files_of_the_extension_and_only_the_firef
     let mut want: Vec<String> = Vec::new();
     files_below(&root().join("extension"), "", &mut want);
     want.sort();
-    assert!(want.iter().any(|n| n == "vendor/Readability.js"), "{want:?}");
+    // the library and both licence files (Apache-2.0 section 4(a)) ship in the package
+    for file in ["vendor/Readability.js", "vendor/Readability-LICENSE.md", "vendor/Apache-2.0.txt", "vendor/readability.json"] {
+        assert!(want.iter().any(|n| n == file), "{file} is not in {want:?}");
+    }
     assert_eq!(names(&chromium), want);
     assert_eq!(names(&firefox), want);
     for n in &want {
