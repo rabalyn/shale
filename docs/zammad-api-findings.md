@@ -121,3 +121,22 @@ accessible"), a merge is a state, and a ticket that left a query is simply still
 - The seed backdates `created_at`/`updated_at` with `update_columns` but not `last_contact_*`, so those fields show the
   time of the seed. `tests/zammad-env/` must backdate them too if a test depends on them (none should, §2).
 - Elasticsearch must be up for the search syntax; without it the searches above would not work (not tested).
+
+## 8. A token without `ticket.agent` (measured in `tests/zammad-env/`, phase G)
+
+A personal token of an agent that has another permission only (`user_preferences.access_token`) is **not refused**:
+
+| Request | Answer |
+|---|---|
+| `GET /users/me` | `200`, the roles still say `Agent` (so the roles alone do not show the missing permission) |
+| `GET /tickets/search?query=…` | `200` with an **empty list** (`only_total_count`: `0`), never an error |
+| `GET /tickets/{id}`, `/ticket_articles/by_ticket/{id}`, `/tags?object=Ticket&o_id={id}` | `403 Not authorized` |
+| `GET /users/{another id}` | `403 Not authorized` (every user is readable with `ticket.agent`, §1) |
+| `GET /users/{its own id}` | `200` |
+
+So a check that only calls `users/me` or a search says "fine" and the sync finds nothing. A request that tells the two
+apart is `GET /users/<another user>` (`1`, the system user, always exists): `200` with `ticket.agent`, `403` without.
+A customer's token (`ticket.customer`) is a customer by role and searches only its own organisation's tickets.
+
+The same stack showed that `PUT /ticket_merge/{source id}/{target number}` takes the **number** of the target ticket,
+not its id; with an id the call answered without an error status and merged nothing, so the seed checks the `result` of the answer.

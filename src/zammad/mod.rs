@@ -5,5 +5,6 @@
 
 pub(crate) mod body;
 pub(crate) mod client;
+mod env_tests;
 pub(crate) mod fake_server;
 pub(crate) mod query;
