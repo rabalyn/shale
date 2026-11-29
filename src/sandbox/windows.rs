@@ -220,6 +220,15 @@ mod tests {
         assert!(got.args.is_empty());
     }
 
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_write_folder_outside_the_temporary_folder_keeps_the_program_unconfined_with_a_reason() {
+        let policy = Policy { write: vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))], ..Policy::default() };
+        let cmd = crate::program::confined("tool.exe", &policy);
+        assert_eq!(cmd.get_program(), "tool.exe");
+        assert!(sandbox::unconfined_reason(&policy).contains("not a temporary folder"));
+    }
+
     // spec: SEC-061
     #[test]
     fn sec_061_windows_says_it_confines_writes_and_not_reads_or_the_network() {

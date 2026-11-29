@@ -1749,7 +1749,7 @@ and can get an emptied environment (Linux: Landlock and a network namespace; mac
 with no policy names why in the code (the opener, the updater, the person's own SSH tools, a system setting) or is listed as not yet
 confined, and a test keeps that list from growing. Settings → Help shows "External programs: confined / partly confined / not
 confined (why)" and the first start in a session that could not be confined shows a notice naming the program (SEC-061). On
-Windows Shale starts itself again as a trampoline that lowers its own token to the low integrity level (and drops its privileges) before it starts the program: writes outside the policy's folders are refused, while reading files and the network are not confined yet (a job object ends the program with the trampoline and keeps the CPU and memory budget; an AppContainer is planned, ADR-0054).
+Windows, for a program whose write folders are all temporary folders, Shale starts itself again as a trampoline that lowers its own token to the low integrity level (and drops its privileges) before it starts the program: writes outside the policy's folders are refused, while reading files and the network are not confined yet (a job object ends the program with the trampoline and keeps the CPU and memory budget; an AppContainer is planned, ADR-0054).
 
 ## Data usage and caches
 

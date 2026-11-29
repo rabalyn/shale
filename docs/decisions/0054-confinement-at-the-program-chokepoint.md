@@ -53,8 +53,11 @@ only hid the console window on Windows), so nothing said which program was confi
      running process, so what the trampoline achieves is **low integrity and no privileges**, nothing more. This
      confines **writes** (a low process cannot write what has the medium level, which is every file, key and process
      of the person's by default), **not reads, not the network**, and the budget's file size has no counterpart. The
-     label of a write folder stays and new files below inherit it, so write folders must be the policy's own work
-     and temporary folders, never one that holds the person's documents (a vault is never one). An **AppContainer**
+     label of a write folder stays and lets every process of low integrity on the computer (a browser's renderer, say)
+     write there, so the trampoline is used **only when every write folder lies below `std::env::temp_dir()`**
+     (`labels_allowed`: canonical paths, component by component; temp itself, a sibling, `..` and links out fail). A
+     policy with any other write folder (the vault of the git sync, the TeX tree, `GNUPGHOME`) runs unconfined as
+     before, and the notice names the program and says its write folder is not a temporary folder. An **AppContainer**
      (reads and network too) comes later.
    - Where a system cannot confine, the program runs as before, the About line says so, and the first such start of a
      session raises one notice naming the program.
@@ -65,7 +68,7 @@ only hid the console window on Windows), so nothing said which program was confi
 - Every new start of a program has to decide; a plain `Command::new` or a bare `unconfined` fails a test.
 - `NotYetConfined` is a debt that is visible and counted. SEC-B13's later steps pay it down.
 - The TeX policy and behaviour are unchanged; only the way the command is made moved into the chokepoint.
-- **Windows confines writes only**, through the trampoline above: `support()` reports `files` true, `network` false
+- **Windows confines writes only, and only programs whose writes all go to temporary folders**, through the trampoline above: `support()` reports `files` true, `network` false
   and the missing reads and network, so Settings → Help says "partly confined". A program started with the
   trampoline costs one more process start (Shale's own executable, which does nothing but the steps above).
 

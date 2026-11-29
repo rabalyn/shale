@@ -6,7 +6,7 @@
 
 use super::Policy;
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The first argument of a trampoline start.
 pub const FLAG: &str = "--confine-exec";
@@ -27,6 +27,31 @@ pub struct Invocation {
     pub spec: Spec,
     pub program: OsString,
     pub args: Vec<OsString>,
+}
+
+/// Whether the trampoline may label the write folders `write` low: only a folder below `temp` (not `temp` itself),
+/// by canonical paths, so a `..`, a link out of `temp` or a sibling of it does not pass. The label stays and lets every
+/// process of low integrity write there (a browser's renderer, say), so a folder of the person's (the vault, the
+/// keys, a TeX tree) never gets it. A folder that does not exist yet counts by its nearest existing parent.
+pub fn labels_allowed(write: &[PathBuf], temp: &Path) -> bool {
+    let Ok(temp) = temp.canonicalize() else { return false };
+    let temp = crate::fsutil::plain_path(temp);
+    write.iter().all(|w| resolve(w).is_some_and(|r| r != temp && r.starts_with(&temp)))
+}
+
+/// `path` as the system sees it: canonical, or its nearest existing parent canonical with the rest after it. `None`
+/// for a path whose rest holds a `..` (or a root or empty path with nothing to resolve).
+fn resolve(path: &Path) -> Option<PathBuf> {
+    let (mut rest, mut cur) = (Vec::new(), path.to_path_buf());
+    loop {
+        if let Ok(real) = cur.canonicalize() {
+            let mut out = crate::fsutil::plain_path(real);
+            out.extend(rest.iter().rev());
+            return Some(out);
+        }
+        rest.push(cur.file_name()?.to_owned());
+        cur = cur.parent()?.to_path_buf();
+    }
 }
 
 /// The arguments for `policy` up to and including the `--` (the program follows, then the caller's arguments).
@@ -99,6 +124,31 @@ mod tests {
         assert_eq!(got.spec, Spec { write: vec![a, b], memory: Some(1 << 30), cpu_secs: Some(20) });
         assert_eq!(got.program, OsString::from("prog name"));
         assert_eq!(got.args, os(&awkward), "the caller's arguments come through untouched, also those that look like options");
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_only_folders_below_the_temporary_folder_may_get_the_permanent_low_label() {
+        let dir = test_dir::TestDir::new("trampoline-labels");
+        let (temp, sibling) = (dir.join("temp"), dir.join("temp-sibling"));
+        std::fs::create_dir_all(temp.join("work")).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        let ok = |w: &[PathBuf]| labels_allowed(w, &temp);
+        assert!(ok(&[temp.join("work")]), "a subfolder passes");
+        assert!(ok(&[temp.join("work"), temp.join("not").join("there").join("yet")]), "a folder to be made below temp passes");
+        assert!(ok(&[]), "no write folder, nothing to label");
+        assert!(!ok(std::slice::from_ref(&temp)), "temp itself fails");
+        assert!(!ok(std::slice::from_ref(&sibling)) && !ok(&[temp.join("work"), sibling.clone()]), "a sibling fails, and one bad folder fails all");
+        assert!(!ok(&[temp.join("work").join("..").join("..").join("temp-sibling")]), "a `..` out of temp fails");
+        assert!(!ok(&[temp.join("work").join("..")]) && !ok(&[temp.join("gone").join("..").join("..")]), "`..` is not resolved by text");
+        assert!(!ok(&[PathBuf::from("relative")]) && !ok(&[PathBuf::new()]), "a relative or empty path fails");
+        assert!(!labels_allowed(&[temp.join("work")], &dir.join("no-such-temp")), "a temp that cannot be resolved fails");
+        // a link out of temp (making one needs a right on Windows; the Unix test is enough for the rule)
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&sibling, temp.join("link")).unwrap();
+            assert!(!ok(&[temp.join("link")]) && !ok(&[temp.join("link").join("new")]), "a link out of temp fails, also for a folder below it");
+        }
     }
 
     // spec: SEC-060

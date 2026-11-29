@@ -48,7 +48,7 @@ pub fn confined(program: impl AsRef<OsStr>, policy: &Policy) -> Command {
     cmd.args(&launch.args);
     hide_console(&mut cmd);
     if !sandbox::arm(&mut cmd, policy, launch.wrapped) {
-        sandbox::notice::session().unconfined_start(program.as_ref(), &sandbox::support().describe());
+        sandbox::notice::session().unconfined_start(program.as_ref(), &sandbox::unconfined_reason(policy));
     }
     cmd
 }

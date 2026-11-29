@@ -101,6 +101,17 @@ pub struct Launch {
     pub wrapped: bool,
 }
 
+/// What the notice says when `policy` could not be confined: on Windows the reason of the start, else what the system can do.
+pub fn unconfined_reason(policy: &Policy) -> String {
+    #[cfg(windows)]
+    if let Some(why) = imp::unconfined_reason(policy) {
+        return why;
+    }
+    #[cfg(not(windows))]
+    let _ = policy;
+    support().describe()
+}
+
 /// How `program` is started under `policy`. [`crate::program::confined`] makes the command from it.
 pub fn launch(program: &OsStr, policy: &Policy) -> Launch {
     imp::launch(program, policy)
@@ -480,8 +491,20 @@ mod imp {
         Support { files: true, network: false, how: "low integrity level, writes only".into(), missing: Some("reading files and the network are not confined: a program can read what the person can and use the network".into()) }
     }
 
+    /// Why the trampoline is not used for `policy`, when it is not: the label of a write folder is permanent and lets
+    /// every low integrity process of the computer write there, so only a temporary folder may get it.
+    pub fn unconfined_reason(policy: &Policy) -> Option<String> {
+        let temp = std::env::temp_dir();
+        (!trampoline::labels_allowed(&policy.write, &temp))
+            .then(|| "not confined: its write folder is not a temporary folder, and the low integrity label that lets it write there would stay on that folder for every program of low integrity".to_string())
+    }
+
     /// `<this program> --confine-exec … -- <program>`; the arguments the caller adds come after the program.
     pub fn launch(program: &OsStr, policy: &Policy) -> Launch {
+        if let Some(why) = unconfined_reason(policy) {
+            tracing::debug!(why, "the program runs unconfined");
+            return Launch { program: program.to_os_string(), args: vec![], wrapped: false };
+        }
         let Ok(exe) = std::env::current_exe() else {
             tracing::debug!("the path of Shale's own program is unknown: the program runs unconfined");
             return Launch { program: program.to_os_string(), args: vec![], wrapped: false };
