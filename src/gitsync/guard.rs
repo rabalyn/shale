@@ -21,6 +21,8 @@ pub enum Why {
     Folder(String),
     /// It is a note of this private type.
     Kind(String),
+    /// The text of the note has this kind of personal data on this line (the check of #835, never the value).
+    Found(crate::personal_data::Kind, usize),
 }
 
 impl Why {
@@ -28,6 +30,7 @@ impl Why {
         match self {
             Why::Folder(f) => format!("in the folder {f}, which holds personal data"),
             Why::Kind(t) => format!("a note of the type {t}, which holds personal data"),
+            Why::Found(k, line) => format!("a {} on line {line}", k.label()),
         }
     }
 }
@@ -92,8 +95,11 @@ const KINDS: [&str; 5] = ["email", "event", "post", "social-post", "person"];
 /// How much of a note is read to find its type.
 const HEAD: usize = 4096;
 
-/// Why `path` looks like personal data, or None. **The one place of the personal-data check:** the check of #835 (what
-/// the text of a note says, ZAM-083) adds its findings here; today it is the folders and the note types of SITE-056.
+/// How much of a note the text check reads.
+const MAX_SCAN: u64 = 4 * 1024 * 1024;
+
+/// Why `path` looks like personal data, or None. **The one place of the personal-data check:** the folders, the note types of
+/// SITE-056 and the check of #835 (what the text of a note says, `personal_data::scan_files`, SYNC-092).
 fn classify(git: &Git, vault: &Path, folders: &[String], path: &str, blob: &str, committed: bool) -> Option<Why> {
     if let Some(f) = folders.iter().find(|f| in_folder(path, f)) {
         return Some(Why::Folder(f.clone()));
@@ -101,20 +107,22 @@ fn classify(git: &Git, vault: &Path, folders: &[String], path: &str, blob: &str,
     if !path.to_ascii_lowercase().ends_with(".md") {
         return None;
     }
-    let buf = if committed {
-        // the version that is pushed is the blob, whatever the file on disk is now
-        let mut b = git.ok(vault, args!["cat-file", "blob", blob]).ok()?.stdout;
-        b.truncate(HEAD);
-        b
+    // the version that is pushed is the blob, whatever the file on disk is now
+    let bytes = if committed {
+        git.ok(vault, args!["cat-file", "blob", blob]).ok()?.stdout
     } else {
-        let mut buf = vec![0u8; HEAD];
-        let n = std::io::Read::read(&mut crate::fsutil::open_read(vault.join(path)).ok()?, &mut buf).ok()?;
-        buf.truncate(n);
+        let mut buf = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(crate::fsutil::open_read(vault.join(path)).ok()?, MAX_SCAN), &mut buf).ok()?;
         buf
     };
-    // a cut in the middle of a character is harmless: only the front matter is read
-    let head = String::from_utf8_lossy(&buf);
-    crate::site_export::rules::note_type(&head).filter(|t| KINDS.contains(&t.as_str())).map(Why::Kind)
+    // a cut in the middle of a character is harmless: only the front matter is read for the type
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]);
+    if let Some(t) = crate::site_export::rules::note_type(&head).filter(|t| KINDS.contains(&t.as_str())) {
+        return Some(Why::Kind(t));
+    }
+    // the check of #835 (SITE-090, ZAM-082): what the text says, locally; the first finding is named by kind and line
+    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_SCAN as usize)]).into_owned();
+    crate::personal_data::scan_files(&[crate::personal_data::ScanFile::text(path, text)], &[]).into_iter().find(|f| f.kind != crate::personal_data::Kind::ImportedNote).map(|f| Why::Found(f.kind, f.line))
 }
 
 /// (path, blob) of the files of a raw diff (`git diff --raw -z --no-abbrev`): added and changed ones.
