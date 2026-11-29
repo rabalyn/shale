@@ -113,6 +113,8 @@ pub struct ChatState {
     pub(crate) typing_drawn: bool,
     /// read receipts (CHAT-517)
     pub(crate) receipts: super::receipts::Receipts,
+    /// messages given to a source that has not yet said they are in its stored send queue (CHAT-509)
+    pub(crate) in_flight: usize,
     /// the question that closing the window asks while messages are held (CHAT-509)
     pub(crate) quit: super::composer::hold::Quit,
     /// whether a room of the chat was drawn in the last frame (else no receipt is due, CHAT-517)
@@ -172,6 +174,7 @@ impl ChatState {
             typing: Default::default(),
             typing_drawn: false,
             receipts: Default::default(),
+            in_flight: 0,
             quit: Default::default(),
             receipt_drawn: false,
             identity_ask: None,
@@ -350,6 +353,7 @@ impl ChatState {
             Some(_) => {}
         }
         a.send(ChatCommand::Send { room: held.chat.room.clone(), message: held.message.clone() });
+        self.in_flight += 1;
         Ok(())
     }
 
@@ -383,6 +387,12 @@ impl ChatState {
             }
             QuitAnswer::Cancel => self.quit = Quit::No,
         }
+    }
+
+    /// The window that is leaving (after Send now or Discard) may close now: every message that was handed over is in the
+    /// stored send queue, or the fallback time is up (CHAT-509).
+    pub fn may_close(&self) -> bool {
+        matches!(self.quit, super::composer::hold::Quit::Leaving(at) if self.in_flight == 0 || self.clock >= at)
     }
 
     /// Undo of a held message (CHAT-509): its text is back in the box where it was; nothing has left the device.
@@ -541,7 +551,9 @@ impl ChatState {
                         }
                     }
                     // a message the send queue could not take: back in its box, with the reason (CHAT-509, CHAT-510)
+                    ChatUpdate::Queued { .. } => self.in_flight = self.in_flight.saturating_sub(1),
                     ChatUpdate::NotSent { room, message, why } => {
+                        self.in_flight = self.in_flight.saturating_sub(1);
                         self.composer.put_back(&ChatRef { account: a.entry.id.clone(), room }, &message.body);
                         self.messages.push(format!("{}: {why} Your message is back in the box.", a.entry.user_id));
                     }

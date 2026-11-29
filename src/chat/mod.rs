@@ -571,6 +571,10 @@ pub enum ChatUpdate {
     /// timelines again
     #[cfg(feature = "matrix")]
     Restarted,
+    /// a message was saved in the send queue, which is stored: it goes out even if Shale is closed now (CHAT-509, CHAT-510)
+    Queued {
+        room: String,
+    },
     /// a message could not be handed to the send queue (CHAT-509, CHAT-510): it goes back to the box with the reason
     NotSent {
         room: String,
@@ -614,6 +618,7 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::NotifyModeFailed { room, why } => f.debug_struct("NotifyModeFailed").field("room", room).field("why", why).finish(),
             #[cfg(feature = "matrix")]
             ChatUpdate::Restarted => f.write_str("Restarted"),
+            ChatUpdate::Queued { room } => f.debug_struct("Queued").field("room", room).finish(),
             ChatUpdate::NotSent { room, message, why } => f.debug_struct("NotSent").field("room", room).field("message", message).field("why", why).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
         }

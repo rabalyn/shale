@@ -1296,7 +1296,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   scripts, styles, frames, canvas and everything typed into a form field or editable area is never taken, by construction. The pictures that the page lets the extension read
   (same origin, CORS, `data:`, `blob:`) travel with the clip; with the optional all-sites permission the extension also fetches the other pictures that the page showed. The result
   is shown in the popup and on the toolbar button (saved, or why not: Shale's browser integration missing, the host's refusal, a full spool). The IDs the native host checks are fixed now
-  (the Chromium one follows from the `key` of the manifest). Its tests run in a real Chromium in a podman image (`tests/ext-env/`); the settings page and the first run are described next.
+  (the Chromium one follows from the `key` of the manifest). Its tests run in a real Chromium and in a real Firefox (geckodriver, CLIP-076) in a podman image (`tests/ext-env/`); the settings page and the first run are described next.
 - **The web clipper's settings page and first run** (CLIP-050 to CLIP-055, CLIP-059 to CLIP-062, CLIP-064, CLIP-065, rabalyn/shale#618): when the extension is installed it opens its
   settings page in a tab (also reachable from the toolbar popup and from the browser's add-on manager). The page explains what is read, what is sent and where it goes, shows both image
   modes with an example of each, lists what affects the result and the known limits, and says **Shale connected**, or "Not connected yet" with how to install the integration.
@@ -1546,6 +1546,8 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 ![A room with a thread beside it](userguide/z_media/screenshots/chat-thread.png)
 
 ![The input box with a draft and its preview](userguide/z_media/screenshots/chat-compose.png)
+
+![The emoji picker of the input box](userguide/z_media/screenshots/chat-emoji.png)
 
 ![The menu of a message: save it, a file or a thread into the vault, or select a range](userguide/z_media/screenshots/chat-archive.png)
 
@@ -2170,7 +2172,7 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
 ## Keyboard
 
 Ctrl is Cmd on macOS. No default key is one that the system reserves (the app menu's Cmd+H, AltGr on Windows, the workspace keys of the Linux desktops), so macOS has other keys for six actions, named in the rows below; a key you set yourself is never refused for that reason. The keys below are the defaults of the shortcuts that can be changed in **Settings → Keybindings** (Change replaces the keys of an action, Add gives it one more, Clear leaves it without a key)
-(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode; a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the one exception is Ctrl+H, which is Find and replace in the editor and "keyboard one place to the left" everywhere else, and the Keybindings tab says so under both rows).
+(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode, the chat's input box (text box has the keyboard); a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the one exception is Ctrl+H, which is Find and replace in the editor and "keyboard one place to the left" everywhere else, and the Keybindings tab says so under both rows).
 Text editing keys and vim keys are fixed.
 The user guide's [glossary](userguide/Glossary.md) lists every feature from A to Z with its keys and the Keybindings section they are in.
 
@@ -2209,6 +2211,7 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+Alt+V (macOS: Cmd+Opt+V; Windows: no key, bind one in Settings → Keybindings) | Paste as Markdown: the web page on the clipboard goes in at the cursor as Markdown (Ctrl+Shift+V stays a plain paste) |
 | Ctrl+F, F3 / Shift+F3 | Find in the open note: opens the find bar between the toolbar and the text (macOS: Cmd+F, and Cmd+G / Cmd+Shift+G because F3 is Mission Control); Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous one, Esc closes the bar and leaves the cursor on the match |
 | Ctrl+H (macOS: Cmd+Opt+F) | Find and replace in the open note, only while the text box has the keyboard (the scope Editor): opens the find bar with a second row, the field Replace and the buttons Replace and Replace all. **Replace** (or Enter in the field) replaces the current match and goes to the next one; **Replace all** (Ctrl+Enter) replaces every match in one undo step, inside the selected lines when In selection (the `[ ]` button) is on. With Regular expression on, `$1`, `${name}`, `$&`, `$$`, `\n` and `\t` work in the replacement. Elsewhere (file list, reading view, a note that cannot be changed) Ctrl+H keeps putting the keyboard one place to the left |
+| Ctrl+B, Ctrl+I, Ctrl+E, Ctrl+K | The formatting bar of the chat's input box, only while that box has the keyboard (the scope Chat input box): Bold `**x**`, Italic `*x*`, Code `` `x` `` and Link `[text](https://)`; they write Markdown only, and Ctrl+E is the code button there and not the reading view |
 | Alt+V, Alt+P, Alt+D, Alt+N | The buttons of the view header and tab bar of a note: edit / reading view, Markdown preview, the ⋯ menu (opens it), New tab |
 | Alt+1, Alt+2, Alt+3, Alt+4, Alt+5, Alt+6, Alt+7, Alt+8, Alt+9, Alt+0 | The ribbon items by position: the first ten icons of the ribbon, as shown (also after you reordered or removed some) |
 | Alt+, / Alt+. | Show or hide the left / right sidebar |

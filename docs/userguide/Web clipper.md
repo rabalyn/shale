@@ -38,8 +38,8 @@ The popup shows where a save goes ("Saves to Notes, folder webclipper") and what
 
 - The note starts with properties: `type: web-clip`, the address of the page (without its fragment and without query parameters that look like a token or a password), its title, the date and time, and `selection: true` for a selection. Then the title as a heading and the text.
 - **Kept:** headings, paragraphs, links, lists, tables, code, quotes, bold and italic, line breaks, rules and pictures with their alt text. A video becomes its title, a link and its poster picture; the video file is never fetched.
-- **Left out, always:** scripts, styles, frames, forms, text fields and everything typed into them (a password never leaves the browser), text that the page hides, and everything that is not on the list. A link that is not `http`, `https` or `mailto` becomes plain text, and the text of the page cannot add Markdown or wiki-link syntax of its own.
-- **Pictures** are checked and written again by Shale into the media folder under a name made from the picture's content; SVG is never taken, a picture over 10 MB (or 40 MB for the whole page) stays a link. A picture that fails any check stays a link and the rest of the clip is saved.
+- **Left out, always:** scripts, styles, frames, forms, text fields and everything typed into them (a password never leaves the browser), text that the page hides, and everything that is not on the list. A link that is not `http`, `https` or `mailto` becomes plain text, and the text of the page cannot add Markdown or wiki-link syntax of its own: only where it would (a `[[`, a `*`, a `#tag`, a list marker at the start of a line and the like) does the note get a backslash, so `8%`, `NEW!` and `0.017` stay as they are.
+- **Pictures** are checked and written again by Shale into the media folder under a name made from the picture's content; SVG is never taken, a picture over 10 MB (or 40 MB for the whole page) stays a link. A picture that fails any check stays a link and the rest of the clip is saved; inside a link (a card with a picture and a title) it is left out and the link keeps its title.
 - Shale itself never fetches anything from the page's site when it imports.
 
 # Two image modes
@@ -58,6 +58,7 @@ Chosen on the extension's settings page, kept in the browser, never sent to Shal
 # Known limits
 
 - Frames from another site (iframes), `canvas` drawings and closed shadow roots are not saved.
+- A part of a page that the browser does not let the extension read is left out like these, and the note says that content was left out. When the whole page cannot be read, the extension says so ("The page could not be read: …") and saves nothing; it no longer says "The page gave nothing to save." for that.
 - Browsers installed as **Flatpak** cannot reach Shale (a limit of the browser's sandbox), so the clipper does not work with them; Settings → Import says so next to such a browser. **Firefox as a Snap** works through the desktop portal after you turn on `widget.use-xdg-desktop-portal.native-messaging` in `about:config` and restart Firefox; other Snap browsers are not tested.
 - Form fields are never saved, but a keypad that shows its digits as ordinary text in a `<span>` is saved like any other visible text: do not clip a page that shows a code you must keep private.
 - A clip that is too large for the browser's way of talking to Shale (64 MB) is sent without its pictures; a page that is larger still is refused.

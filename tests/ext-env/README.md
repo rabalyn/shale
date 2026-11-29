@@ -1,7 +1,7 @@
 # Web clipper extension test environment
 
 Tests of the browser extension in `extension/` (CLIP-016 to CLIP-031, ADR-0036): the real Chromium of a pinned
-Playwright image loads the extension, two web servers on the loopback serve seeded test pages (`pages/`, two origins so that
+Playwright image loads the extension (and, for the tests of `test/browsers.test.mjs`, a pinned release Firefox with geckodriver, CLIP-076), two web servers on the loopback serve seeded test pages (`pages/`, two origins so that
 cross-origin cases exist), and a stand-in for `shale --native-host` (`host-stub.mjs`) records what the extension sends. The real host
 is tested by Rust (`src/clip/host_tests.rs`, `tests/native_host.rs`); the stand-in has the same wire format, so the extension is tried end to
 end without Shale.
@@ -27,7 +27,11 @@ command is one container that is removed when it ends, with no fixed name or por
 | the image `mcr.microsoft.com/playwright:v1.65.1-noble` (Ubuntu 24.04, Node 26, Chromium, Firefox and WebKit builds of Playwright 1.65.1, 2.6 GB) | its digest, `sha256:766137e2d9caad4744187e53cdc89320ba6f2eb57cff097374020944b44dd0a9` (the manifest list: amd64 and arm64), in `ext-env.sh` |
 | the npm package `playwright-core@1.65.1` (no dependencies of its own), `npm ci --ignore-scripts` into `tests/ext-env/node_modules` | the exact version in `package.json` and the integrity hash in `package-lock.json` |
 
-That is the whole list: no bundler, no test runner package (the tests use `node --test`), no other npm package. `node_modules` is not committed.
+## The Firefox run (CLIP-076)
+
+`setup` also runs `fetch-firefox.mjs` in the image: it downloads the release Firefox ESR and geckodriver named in `firefox-pins.json` (per architecture, with their SHA-256, checked before anything is unpacked; the `.tar.xz` is unpacked with the image's python3, which has no `xz` binary) into `tests/ext-env/firefox/` (not committed). `firefox.mjs` starts geckodriver on 127.0.0.1, creates a headless session, installs the extension as a temporary add-on (`/moz/addon/install`, the call behind Selenium's `installAddon(temporary=true)`; the manifest copy carries the page origin as `host_permissions`, as for Chromium) and talks plain WebDriver JSON with `fetch`. Why this and not `web-ext run` (hundreds of npm packages, a developer tool) or Selenium (a package for JSON over HTTP), and not Playwright's Firefox (a patched build that cannot load extensions): the suite keeps one npm dependency. WebDriver may not navigate to `moz-extension:` addresses, so the tests use the settings tab that the install opens (CLIP-050) and open the popup through `tabs.create`; the extension's API (`browser.scripting`, `browser.tabs`) is called from that page. `SHALE_EXT_BROWSERS=chromium ext-env.sh test` skips Firefox; the default is both. The tests that run in both browsers are in `test/browsers.test.mjs` on the page `pages/elements.html` (custom elements defined by a page script, open and closed shadow roots, a cross-origin iframe, a picture). The Firefox run is part of `extension_env`, not of the tag CI's default list.
+
+That is the whole list of the Chromium run: no bundler, no test runner package (the tests use `node --test`), no other npm package. `node_modules` is not committed.
 A new Playwright version is a new image digest and a new package version together: the browsers of the image are the ones that version drives.
 After `setup`, `test` and `lint` run with `--network none`.
 
@@ -42,7 +46,7 @@ The stand-in host answers every message with `reply.json` when that file is ther
 (`handleMenuClick`), or the walker is run through the same injection a save uses (`ext.capture`). The native-messaging manifest of the
 stand-in sits in the profile folder of the browser, for the extension's fixed ID (so the test also proves the `key` in the manifest gives that ID).
 
-What this does not check, and is tested by hand: the browser's own permission prompt for "all sites" (a test grants it through the manifest copy, or stubs `permissions.request` to deny, CLIP-052) and the revoking of it in the browser (CLIP-054 starts a browser that never had it), Firefox (Playwright's Firefox cannot load an extension; CLIP-021), the browser's own context menu
+What this does not check, and is tested by hand: the browser's own permission prompt for "all sites" (a test grants it through the manifest copy, or stubs `permissions.request` to deny, CLIP-052) and the revoking of it in the browser (CLIP-054 starts a browser that never had it), Firefox's own context menu and `menus.onShown` (CLIP-021), the browser's own context menu
 (CLIP-019, CLIP-022), the toolbar button, and the real store listings.
 
 ## The test pages (`pages/`)

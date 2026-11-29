@@ -472,6 +472,8 @@ struct Watch {
     errors: Vec<String>,
     /// how often the chat said its client was built again (CHAT-516)
     restarts: u32,
+    /// how many messages the chat said are in its stored send queue (CHAT-509)
+    queued: u32,
     /// every state of the verification and of the recovery, in order, and the devices of the account (CHAT-300)
     verifies: Vec<crate::chat::trust::Verify>,
     recovers: Vec<crate::chat::trust::Recover>,
@@ -505,6 +507,7 @@ impl Watch {
             ChatUpdate::NotifyModeFailed { room, why } => self.errors.push(format!("{room}: {why}")),
             ChatUpdate::NotSent { room, why, .. } => self.errors.push(format!("{room}: {why}")),
             ChatUpdate::Restarted => self.restarts += 1,
+            ChatUpdate::Queued { .. } => self.queued += 1,
         }
     }
 
@@ -1549,6 +1552,7 @@ fn matrix_env_send_undo_within_the_window_sends_nothing_and_after_it_bob_gets_th
         b.events(&id).iter().any(|e| matches!(&e.content, crate::chat::Content::Message(m) if m.body == body))
             && a.events(&id).iter().any(|e| e.event_id.starts_with('$') && e.send.is_none() && matches!(&e.content, crate::chat::Content::Message(m) if m.body == body))
     });
+    assert!(duo.wa.queued >= 1, "the chat said the message is in its stored send queue (what a quit waits for)");
     let read = duo.wb.events(&id).into_iter().find(|e| matches!(&e.content, crate::chat::Content::Message(m) if m.body == body)).unwrap();
     assert!(matches!(&read.content, crate::chat::Content::Message(m) if m.formatted.as_deref() == Some(html)), "{read:?}");
     assert_eq!(read.sender.user_id, duo.alice.user_id);

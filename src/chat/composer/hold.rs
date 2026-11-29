@@ -105,13 +105,14 @@ pub enum Quit {
     No,
     /// the question is on the screen
     Asking,
-    /// "Send now" was chosen: the messages were handed over, and the window closes at this moment of the clock, so that
-    /// the client has put them into its stored send queue
+    /// "Send now" (or Discard) was chosen: the window closes when the client has said that every message it was given is in
+    /// its stored send queue (`ChatUpdate::Queued`), or at this moment of the clock at the latest
     Leaving(f64),
 }
 
-/// How long the window stays after "Send now" while quitting, so that the messages reach the stored send queue.
-pub const LEAVE_AFTER: f64 = 1.5;
+/// The longest the window waits after "Send now" while quitting for the client to confirm the stored send queue (the
+/// fallback; the confirmation takes a moment).
+pub const LEAVE_AFTER: f64 = 10.0;
 
 /// The seconds a held message still waits, rounded up ("Sending in 4 s…").
 pub fn seconds_left(held: &Held, now: f64) -> u32 {

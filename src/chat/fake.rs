@@ -557,6 +557,7 @@ impl FakeSource {
                             items.push(TimelineItem::Event(Box::new(event.clone())));
                             *count += items.len();
                             send(ChatUpdate::Timeline { id: id.clone(), diffs: vec![TimelineDiff::Append(items)] });
+                            send(ChatUpdate::Queued { room: event.room_id.clone() });
                             echoes.push(Echo { id, event, index, flavor, retried: false, due: Some(Instant::now() + delay.saturating_mul(4)), done: false });
                         } else {
                             // a room whose timeline is not open: the message goes back to the box

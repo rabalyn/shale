@@ -110,6 +110,8 @@ impl ShaleApp {
             receipts,
             exclude_insecure: self.cfg.chat_exclude_insecure_devices,
         };
+        // how the keymap names the keys of the bar's buttons, for their tooltips (CHAT-522)
+        self.chat.composer.shortcuts = crate::chat::composer::bar::Button::ALL.into_iter().filter_map(|b| Some((b, self.keymap.hint(b.action()?)?))).collect();
         self.chat.clock = ctx.input(|i| i.time);
         // a box or a room that was not drawn in the last frame ends its typing notice and its receipt timer (CHAT-517, CHAT-518)
         if !std::mem::take(&mut self.chat.typing_drawn) {
@@ -133,8 +135,9 @@ impl ShaleApp {
             ctx.send_viewport_cmd(eframe::egui::ViewportCommand::CancelClose);
         }
         crate::chat::composer::ui::quit_dialog(ctx, &mut self.chat);
-        if let crate::chat::composer::hold::Quit::Leaving(at) = self.chat.quit {
-            if self.chat.clock >= at {
+        if matches!(self.chat.quit, crate::chat::composer::hold::Quit::Leaving(_)) {
+            // the window closes when the client said that the messages are in its stored send queue, or at the latest at the deadline
+            if self.chat.may_close() {
                 ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close);
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -176,6 +179,13 @@ impl ShaleApp {
             let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
             self.chat.composer.draft(&chat).text =
                 "> [!note] Release\n> The plan is [[Release plan]], see ![[Plan diagram]].\n\n| Step | Who |\n|---|---|\n| Build | **Ben** |\n| Review | Carla |\n\n[not a link](javascript:alert(1))".into();
+            self.show_view(View::Chat(Some(chat)), false);
+            return;
+        }
+        if view == "chat-emoji" {
+            // the input box with a short draft; the recipe clicks the emoji button, which opens the picker (CHAT-519, CHAT-531)
+            let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
+            self.chat.composer.draft(&chat).text = "Shipping it today ".into();
             self.show_view(View::Chat(Some(chat)), false);
             return;
         }

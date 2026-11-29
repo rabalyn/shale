@@ -483,8 +483,11 @@ impl ChatRt {
             super::chat_send::send(&timeline, &message).await
         }
         .await;
-        if let Err(why) = sent {
-            self.tell(ChatUpdate::NotSent { room, message, why });
+        // `Timeline::send` returns once the SDK has saved the event in the account's store (its send queue is stored, the
+        // call waits for `save_send_queue_request`): from then on a quit cannot lose it, and the window may close (CHAT-509)
+        match sent {
+            Ok(()) => self.tell(ChatUpdate::Queued { room }),
+            Err(why) => self.tell(ChatUpdate::NotSent { room, message, why }),
         }
     }
 

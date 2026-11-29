@@ -149,6 +149,20 @@ fn clip_047_an_image_that_stays_a_link_keeps_its_alt_and_its_address() {
     assert!(!vault.path().join("z_media").exists());
 }
 
+// spec: CLIP-047
+#[test]
+fn clip_047_an_unsaved_picture_in_a_link_is_not_written_in_the_text_of_the_link() {
+    let vault = TestDir::new("clip-card");
+    let html = "<p><a href=\"https://e.org/shaman\"><img src=\"https://e.org/shaman.jpg\" alt=\"Shaman\"><span>Shaman Guide</span></a> \
+                <a href=\"https://e.org/saved\"><img src=\"https://e.org/1.png\" alt=\"Saved\"><span>Saved Guide</span></a></p>";
+    let c = clip("Cards", html, json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)}]}));
+    let written = write_clip(vault.path(), "Clips", &c, NOW).unwrap();
+    let note = read(vault.path(), &written.note);
+    let path = written.images[0].to_string_lossy().replace('\\', "/");
+    assert!(note.contains(&format!("[Shaman Guide](https://e.org/shaman) [![[{path}|Saved]]Saved Guide](https://e.org/saved)")), "{note}");
+    assert!(!note.contains("[[Shaman"), "{note}");
+}
+
 fn spool_with(root: &Path, messages: &[Vec<u8>]) -> PathBuf {
     let spool = root.join("spool");
     for m in messages {

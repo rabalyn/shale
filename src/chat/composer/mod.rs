@@ -5,12 +5,16 @@
 //!
 //! - `mod.rs` (this file): the sub-state [`Composer`] (one draft per room, in memory only), when the box is off, the
 //!   lines about encryption and devices (CHAT-514 to CHAT-516), and the send key with its input-method rule.
+//! - `bar`: the formatting bar (CHAT-522): Markdown into the text, and the keys of its buttons.
+//! - `emoji`: the emoji picker, the `:shortcode:` completion and the emoji table (CHAT-519 to CHAT-521).
 //! - `markdown`: the text as `body` and `formatted_body` (CHAT-503 to CHAT-505).
 //! - `preview`: what the preview shows (CHAT-507).
 //! - `hold`: the undo window (CHAT-509).
 //! - `typing`: typing notices (CHAT-518).
 //! - `ui`: the box as it is drawn.
 
+pub mod bar;
+pub mod emoji;
 pub mod hold;
 pub mod markdown;
 pub mod preview;
@@ -81,6 +85,9 @@ pub struct Draft {
     pub preview: Option<bool>,
     /// an input method has a candidate list open (CHAT-508)
     composing: bool,
+    /// where the cursor or the selection of the field was (bytes) when it last had the keyboard: the bar and the emoji
+    /// picker act there, also after a click on them took the keyboard away (CHAT-519, CHAT-522)
+    sel: std::ops::Range<usize>,
 }
 
 /// The input boxes of the chat: one draft per room, **in memory only** (CHAT-502: the draft may be personal and is
@@ -89,6 +96,16 @@ pub struct Draft {
 pub struct Composer {
     pub settings: Settings,
     drafts: HashMap<ChatRef, Draft>,
+    /// the box has the keyboard: the window reads the keys of its buttons (CHAT-522); set by the box every frame
+    pub focused: bool,
+    /// the buttons of the bar that a key pressed since the box was last drawn
+    pending: Vec<bar::Button>,
+    /// how the keymap shows the keys of the buttons, for their tooltips (set by the window every frame)
+    pub shortcuts: Vec<(bar::Button, String)>,
+    /// the emoji picker, with its recently used list, which is in memory only (CHAT-519)
+    pub picker: emoji::Picker,
+    /// the list of the `:shortcode:` completion (CHAT-520)
+    pub completion: crate::tag_assist::ListAssist,
 }
 
 /// Whether the box takes a message, and when not, why in words.
@@ -180,6 +197,11 @@ impl Composer {
     pub fn put_back(&mut self, chat: &ChatRef, text: &str) {
         let draft = self.draft(chat);
         draft.text = if draft.text.trim().is_empty() { text.to_string() } else { format!("{text}\n\n{}", draft.text) };
+    }
+
+    /// A key of the box was pressed: the button it stands for is pressed when the box is drawn next (CHAT-522).
+    pub fn press(&mut self, action: crate::keys::Action) {
+        self.pending.extend(bar::Button::of_action(action));
     }
 
     /// Forget the drafts of an account that is gone.
