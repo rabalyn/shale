@@ -163,6 +163,8 @@ Try it with the demo account (**Settings → Matrix → Advanced → Add demo ac
   the cursor: Up and Down choose, **Tab or Enter** take one (Enter then does not send), Esc closes. A finished `:smile:`
   becomes the emoji when you type the last colon. The message carries the emoji itself, not the shortcode, and nothing
   is completed in code, in a link address or in a time like `10:30`.
+![[chat-emoji.png]]
+
 - Not built yet in this part: the undo window, the unencrypted-room warning, read receipts and typing notices (the settings
   for them are there and take effect with sending) and files as attachments.
 
