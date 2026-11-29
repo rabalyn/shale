@@ -723,7 +723,7 @@ pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
             let Some(abs) = note_path(p).and_then(|rel| confined(vault, &rel)) else { continue };
             let Ok(text) = crate::fsutil::read_to_string(&abs) else { continue };
             if let Some(new) = crate::chat::archive::follow::redact_text(&text, &r.event_id) {
-                crate::fsutil::write_atomic(&abs, new.as_bytes())?;
+                crate::fsutil::write_atomic_in(vault, &abs, new.as_bytes())?;
             }
         }
         for f in &r.files {

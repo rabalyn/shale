@@ -343,7 +343,7 @@ pub fn save(vault_root: &std::path::Path, tw: &TagWords) -> std::io::Result<()> 
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d)?;
     }
-    crate::fsutil::write_atomic(&p, serde_json::to_string_pretty(tw).unwrap_or_default().as_bytes())
+    crate::fsutil::write_atomic_in(vault_root, &p, serde_json::to_string_pretty(tw).unwrap_or_default().as_bytes())
 }
 
 /// How long after a learning job started the next one may start (TAG-003).
