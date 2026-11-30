@@ -1451,7 +1451,7 @@ mod tests {
         assert!(crate::limits::read_capped(&small, 9).is_err());
     }
 
-    // spec: SEC-057, SEC-041, SEC-042
+    // spec: SEC-057, SEC-041, SEC-042, SEC-062
     #[test]
     fn sec_057_an_event_from_a_file_or_a_server_makes_a_note_without_live_links_embeds_or_extra_properties() {
         let raw = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:u1\\nsource: mine\r\nSUMMARY:Plan ![[secret]]\r\nLOCATION:file:///etc/passwd\r\nORGANIZER;CN=\"Eve\\n[[Boss]]\":mailto:eve@x\r\nATTENDEE;CN=Mal\u{202E}lory:mailto:m@x\r\nDESCRIPTION:Look at ![[@Library/a.png]] and [[Private note]] and file:///home/me/x.png\\nstatus: done\r\nDTSTART:20261202T100000Z\r\nDTEND:20261202T110000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";

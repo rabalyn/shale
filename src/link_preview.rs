@@ -1003,7 +1003,7 @@ mod tests {
         assert_eq!(fetchable("http://a.b"), "http://a.b");
     }
 
-    // spec: SEC-058, SEC-050
+    // spec: SEC-058, SEC-050, SEC-062
     #[test]
     fn sec_058_the_preview_of_a_link_to_this_computer_or_its_network_is_refused_before_anything_is_asked() {
         crate::netguard::ENFORCE.with(|e| e.set(true));

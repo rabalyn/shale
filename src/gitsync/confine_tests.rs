@@ -89,7 +89,7 @@ mod real {
         std::process::Command::new("git").arg("-C").arg(vault).args(args).envs(env.git.env.iter().cloned()).output().unwrap()
     }
 
-    // spec: SEC-060, SEC-029
+    // spec: SEC-060, SEC-029, SEC-062
     #[test]
     fn sec_060_an_alias_or_a_filter_of_a_repository_cannot_read_a_file_outside_the_vault() {
         if !ready() {

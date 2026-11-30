@@ -196,7 +196,7 @@ fn unconfined_starts(files: &[(String, String)]) -> (Vec<String>, Vec<String>) {
     (no_reason, not_yet)
 }
 
-// spec: SEC-060
+// spec: SEC-060, SEC-062
 #[test]
 fn sec_060_every_start_without_a_policy_names_its_reason_and_the_not_yet_confined_files_are_listed() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -212,7 +212,7 @@ fn sec_060_every_start_without_a_policy_names_its_reason_and_the_not_yet_confine
     assert!(confined >= 1, "at least the TeX engine starts programs with a policy");
 }
 
-// spec: SEC-060
+// spec: SEC-060, SEC-062
 #[test]
 fn sec_060_the_scan_finds_a_start_without_a_reason_and_one_that_is_not_yet_confined() {
     let files = [

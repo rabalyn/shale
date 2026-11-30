@@ -78,7 +78,7 @@ fn shell_starts(files: &[(String, String)]) -> Vec<String> {
     bad
 }
 
-// spec: SEC-005
+// spec: SEC-005, SEC-062
 #[test]
 fn sec_005_no_code_starts_a_shell() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

@@ -90,7 +90,7 @@ fn reached_free(paths: &[PathBuf]) -> Vec<bool> {
     (0..paths.len()).map(|i| code & (1 << i) != 0).collect()
 }
 
-// spec: SEC-037
+// spec: SEC-037, SEC-062
 #[test]
 fn sec_037_a_confined_program_reads_what_it_is_given_and_writes_in_its_work_folder_only() {
     if !available() {
@@ -358,7 +358,7 @@ fn sec_060_a_policy_with_an_allowlist_reaches_its_socket_and_none_of_the_desktop
     }
 }
 
-// spec: SEC-060
+// spec: SEC-060, SEC-062
 #[test]
 fn sec_060_a_policy_with_an_allowlist_cannot_reach_the_real_buses_and_sockets_of_this_desktop() {
     if !can_hide() {
@@ -525,7 +525,7 @@ fn sec_060_ssh_still_reads_its_included_system_configuration_in_the_namespace_th
     assert!(out.status.success(), "ssh -G: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-// spec: SEC-060
+// spec: SEC-060, SEC-062
 #[test]
 fn sec_060_a_confined_program_may_not_write_a_core_file_whatever_its_budget_says() {
     if !available() {

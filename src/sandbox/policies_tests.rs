@@ -118,7 +118,7 @@ fn sec_060_a_folder_allowed_for_a_stand_in_is_gone_from_the_policies_built_after
     assert!(!media(Path::new("/usr/bin/ffmpeg"), &dir.join("a.mp4")).write.contains(&folder));
 }
 
-// spec: SEC-060
+// spec: SEC-060, SEC-062
 #[test]
 fn sec_060_no_policy_of_a_program_on_outside_files_allows_a_unix_socket() {
     // the opt-in is for a program that talks to a daemon of the person (gpg-agent, the askpass socket of git, the
@@ -195,7 +195,7 @@ mod real {
         out
     }
 
-    // spec: SEC-060, SEC-038
+    // spec: SEC-060, SEC-038, SEC-062
     #[test]
     fn sec_060_pandoc_cannot_read_a_picture_outside_the_vault_even_when_the_filter_is_bypassed() {
         if !landlock() {
