@@ -105,16 +105,17 @@ fn local_read(file: &std::path::Path) -> Result<Vec<Event>, String> {
 }
 
 fn local_write(file: &std::path::Path, name: &str, events: &[Event]) -> Result<(), String> {
-    if let Some(d) = file.parent() {
-        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-    }
+    // the calendar's folder is the root: a link at the file itself is refused, never written through (SEC-056)
+    let root = file.parent().unwrap_or(std::path::Path::new(""));
+    crate::fsutil::ensure_no_links(root, file).map_err(|e| format!("could not save {}: {e}", file.display()))?;
+    std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
     // what else the file holds (tasks, properties of another program) is written back as it is (CAL-012)
     let other = match ics::read_file(file) {
         Ok(t) => ics::parse_calendar(&t).other,
         Err(_) if !file.exists() => vec![],
         Err(e) => return Err(format!("could not read {}: {e}", file.display())),
     };
-    crate::fsutil::write_atomic(file, ics::to_ics_with(name, events, &other).as_bytes()).map_err(|e| format!("could not save {}: {e}", file.display()))
+    crate::fsutil::write_atomic_in(root, file, ics::to_ics_with(name, events, &other).as_bytes()).map_err(|e| format!("could not save {}: {e}", file.display()))
 }
 
 /// Write an event into a calendar. `parts`: the event first, then the other parts of the same
@@ -1506,5 +1507,23 @@ pub(crate) mod tests {
         assert!(local_read(&file).unwrap_err().contains("could not read"));
         assert!(local_write(&file, "x", &[]).is_err(), "what cannot be read is not written over");
         assert_eq!(std::fs::metadata(&file).unwrap().len(), crate::limits::MAX_ICS_FILE_BYTES as u64 + 1);
+    }
+
+    // spec: SEC-056
+    #[cfg(unix)]
+    #[test]
+    fn sec_056_a_local_calendar_saves_normally_and_never_through_a_link() {
+        let dir = tmp("sec056");
+        let outside = tmp("sec056-outside");
+        let plain = dir.join("plain.ics");
+        local_write(&plain, "Home", &[]).unwrap();
+        local_write(&plain, "Home", &[]).unwrap();
+        assert!(std::fs::read_to_string(&plain).unwrap().contains("BEGIN:VCALENDAR"));
+        std::fs::write(outside.join("target.ics"), "outside").unwrap();
+        let linked = dir.join("linked.ics");
+        std::os::unix::fs::symlink(outside.join("target.ics"), &linked).unwrap();
+        let err = local_write(&linked, "Home", &[]).unwrap_err();
+        assert!(err.contains("could not save"), "{err}");
+        assert_eq!(std::fs::read_to_string(outside.join("target.ics")).unwrap(), "outside", "the target of the link is untouched");
     }
 }

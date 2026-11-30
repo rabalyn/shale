@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The modules that write vault files from outside data: a folder (below `src/`) or a file.
-const MODULES: &[&str] = &["import", "import.rs", "gitsync", "gitsync.rs", "chat/archive", "media", "social", "clip"];
+const MODULES: &[&str] = &["import", "import.rs", "gitsync", "gitsync.rs", "chat/archive", "media", "social", "clip", "calendar", "board"];
 
 const CALLS: &[&str] = &["fs::write(", "File::create(", "create_dir_all("];
 
@@ -16,6 +16,8 @@ const ALLOWED_LINES: &[(&str, &str, &str)] = &[
     ("src/gitsync.rs", "let _ = std::fs::create_dir_all(&dir);", "the throw-away folder of the hooks blocker, in the temp folder"),
     ("src/gitsync.rs", "let _ = std::fs::write(&file, b\"core.hooksPath of every git call of Shale points below this file\\n\");", "the file in that temp folder"),
     ("src/media/mod.rs", "fs::create_dir_all(p)?;", "the media folder, whose path went through `vault::write_path` just before"),
+    ("src/calendar/store.rs", "std::fs::create_dir_all(root).map_err(|e| e.to_string())?;", "the calendar's folder, after `ensure_no_links`; the file itself is written with `write_atomic_in`"),
+    ("src/board/file_notice.rs", "let _ = std::fs::create_dir_all(dir);", "the local-state folder, after `ensure_no_links`; the file itself is written with `write_atomic_in`"),
     ("src/import/tagwords.rs", "std::fs::create_dir_all(d)?;", "the `.shale` folder; the file itself is written with `write_atomic_in`"),
 ];
 
