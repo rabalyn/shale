@@ -26,6 +26,8 @@ fn data_dir(home: &Path) -> std::path::PathBuf {
 
 /// Start the program with `args` as a browser would, feed it `input` and wait for its end.
 fn start(home: &Path, args: &[&str], input: &[u8]) -> Output {
+    // the program's private temp folders go into the test's own folder, not the run's (DEV-055)
+    std::fs::create_dir_all(home.join("tmp")).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_shale"))
         .args(args)
         // no display at all: a run that tried to open a window would fail
@@ -34,6 +36,7 @@ fn start(home: &Path, args: &[&str], input: &[u8]) -> Output {
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_DATA_HOME", home.join("data"))
         .env("HOME", home.join("home"))
+        .env("TMPDIR", home.join("tmp"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

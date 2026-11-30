@@ -49,7 +49,9 @@ impl Setup {
     /// Shale started the way git starts its askpass program, with `extra` in its environment.
     fn askpass(&self, prompt: &str, extra: &[(&str, &OsStr)]) -> std::process::Output {
         let mut c = Command::new(env!("CARGO_BIN_EXE_shale"));
-        c.arg(prompt).env("SHALE_GIT_ASKPASS", "1").env("PATH", &self.path).env("FAKE_SECRET_DIR", self.root.join("secrets")).stdin(Stdio::null());
+        // the program's private temp folders go into the test's own folder, not the run's (DEV-055)
+        std::fs::create_dir_all(self.root.join("tmp")).unwrap();
+        c.arg(prompt).env("TMPDIR", self.root.join("tmp")).env("SHALE_GIT_ASKPASS", "1").env("PATH", &self.path).env("FAKE_SECRET_DIR", self.root.join("secrets")).stdin(Stdio::null());
         for (k, v) in extra {
             c.env(k, v);
         }
@@ -80,7 +82,10 @@ fn sec_054_git_with_the_helper_but_without_a_channel_fails_at_once_and_gets_no_t
     let s = Setup::new("git");
     s.store("https://git.test", "ada", "tok-ada");
     let mut c = Command::new("git");
+    // the program's private temp folders go into the test's own folder, not the run's (DEV-055)
+    std::fs::create_dir_all(s.root.join("tmp")).unwrap();
     c.args(["credential", "fill"])
+        .env("TMPDIR", s.root.join("tmp"))
         .env("GIT_ASKPASS", env!("CARGO_BIN_EXE_shale"))
         .env("SHALE_GIT_ASKPASS", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
