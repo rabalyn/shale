@@ -38,7 +38,7 @@ impl Pc {
     /// [`Pc::mode`] with the count of entries and the test for "the permissions of this file can be changed" given.
     fn mode_where(&self, policy: &Policy, program: Option<&Path>, install: &[PathBuf], unavailable: Option<&str>, entries: &dyn Fn(&Path, usize) -> usize, can_grant: &dyn Fn(&Path) -> bool) -> Mode {
         let (temp, profile) = (self.p("temp"), self.p("profile"));
-        let facts = Facts { temp: &temp, profile: &profile, system_roots: &self.roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program, install, unavailable, entries, can_grant };
+        let facts = Facts { temp: &temp, profile: Some(&profile), system_roots: &self.roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program, install, unavailable, entries, can_grant };
         decide(policy, &facts)
     }
 }
@@ -209,9 +209,9 @@ fn sec_060_which_folders_are_too_broad_for_a_permission_on_the_whole_folder() {
     assert!(too_broad(Path::new("/c/Users/ann/bin"), profile) && !too_broad(Path::new("/c/Users/ann/bin/x"), profile));
     assert!(under(Path::new("/C/Users/Ann/x"), Path::new("/c/users/ann")) && !under(Path::new("/c/users/anna"), Path::new("/c/users/ann")), "by components, without case");
     let grants = [grant(PathBuf::from("/c/Users/ann"), false, true)];
-    assert!(check_grants(&grants, profile).is_err());
-    assert!(check_grants(&[grant(PathBuf::from("relative"), false, false)], profile).is_err());
-    assert!(check_grants(&[grant(PathBuf::from("/c/Users/ann/Documents/a.docx"), false, false), grant(PathBuf::from("/c/t/work"), true, true)], profile).is_ok());
+    assert!(check_grants(&grants, Some(profile)).is_err());
+    assert!(check_grants(&[grant(PathBuf::from("relative"), false, false)], Some(profile)).is_err());
+    assert!(check_grants(&[grant(PathBuf::from("/c/Users/ann/Documents/a.docx"), false, false), grant(PathBuf::from("/c/t/work"), true, true)], Some(profile)).is_ok());
 }
 
 // spec: SEC-060
@@ -448,4 +448,25 @@ fn sec_060_a_file_whose_permissions_cannot_be_changed_runs_at_low_integrity_with
     let sys = pc.file("windows/System32/data.bin");
     let policy = Policy { read: vec![sys], ..Policy::default() };
     assert!(matches!(pc.mode_where(&policy, Some(&exe), &[], None, &count_entries, &|_| false), Mode::AppContainer { .. }));
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_an_unknown_profile_folder_means_no_container_and_no_grant_is_checked_against_an_empty_path() {
+    let pc = Pc::new("ac-no-profile");
+    let exe = pc.file("windows/System32/prog.exe");
+    let (temp, profile) = (pc.p("temp"), pc.p("profile"));
+    let policy = Policy::default();
+    let mode = |p: Option<&Path>| {
+        let facts = Facts { temp: &temp, profile: p, system_roots: &pc.roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program: Some(&exe), install: &[], unavailable: None, entries: &count_entries, can_grant: &|_| true };
+        decide(&policy, &facts)
+    };
+    for none in [None, Some(Path::new(""))] {
+        assert_eq!(low_reason(mode(none)), "AppContainer not available: the profile folder is unknown");
+    }
+    assert!(matches!(mode(Some(&profile)), Mode::AppContainer { .. }), "with a profile nothing changes");
+    let tree = [grant(PathBuf::from("/c/Users/ann/Documents"), false, true)];
+    assert!(check_grants(&tree, None).is_err());
+    assert!(check_grants(&tree, Some(Path::new(""))).is_err());
+    assert!(check_grants(&[grant(PathBuf::from("/c/t/work"), true, true)], Some(Path::new("/c/Users/ann"))).is_ok());
 }

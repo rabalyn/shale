@@ -749,6 +749,15 @@ impl Gnupg {
 
 // ---------------------------------------------------------------- reading S/MIME without the person's agent
 
+/// The most of the person's `gpg.conf` that is read (SEC-063): the file is the person's, so its size is capped.
+const GPG_CONF_MAX: u64 = 64 * 1024;
+
+/// The text of a `gpg.conf`, or `None` when it is missing, unreadable, over [`GPG_CONF_MAX`] or not UTF-8 (no trust
+/// settings are copied then, as for no file).
+fn read_gpg_conf(path: &Path) -> Option<String> {
+    crate::limits::read_capped_to_string(path, GPG_CONF_MAX).ok() // pattern-ok: any failure means no trust settings
+}
+
 /// What of the person's GnuPG home a verification needs: the public certificates, the trusted roots and the
 /// settings. Never a secret key.
 const HOME_FILES: [&str; 4] = ["pubring.kbx", "trustlist.txt", "gpgsm.conf", "policies.txt"];
@@ -866,7 +875,7 @@ impl Gnupg {
         let no_pinentry = home_text(&dir.path.join("no-pinentry")).to_string_lossy().into_owned();
         crate::fsutil::write_atomic_private(&dir.path.join("gpg-agent.conf"), format!("no-allow-mark-trusted\npinentry-program {no_pinentry}\n").as_bytes()).map_err(io)?;
         crate::fsutil::write_atomic_private(&dir.path.join("dirmngr.conf"), b"disable-http\ndisable-ldap\n").map_err(io)?;
-        let trust = trust_settings(&real.and_then(|r| std::fs::read_to_string(r.join("gpg.conf")).ok()).unwrap_or_default());
+        let trust = trust_settings(&real.and_then(|r| read_gpg_conf(&r.join("gpg.conf"))).unwrap_or_default());
         if !trust.is_empty() {
             crate::fsutil::write_atomic_private(&dir.path.join("gpg.conf"), trust.as_bytes()).map_err(io)?;
         }

@@ -310,6 +310,24 @@ fn sec_063_only_trust_model_and_trusted_key_lines_of_the_persons_gpg_conf_are_co
 
 // spec: SEC-063
 #[test]
+fn sec_063_a_gpg_conf_over_the_cap_copies_no_trust_settings_and_a_normal_one_still_does() {
+    let dir = TempDir::new().unwrap();
+    let key = "0123456789ABCDEF0123456789ABCDEF01234567";
+    let normal = format!("keyserver evil\ntrust-model direct\ntrusted-key {key}\n");
+    let conf = dir.path.join("gpg.conf");
+    std::fs::write(&conf, &normal).unwrap();
+    let got = read_gpg_conf(&conf).map(|c| trust_settings(&c));
+    assert_eq!(got.as_deref(), Some(format!("trust-model direct\ntrusted-key {key}\n").as_str()));
+    let big = format!("{normal}{}", "#".repeat(GPG_CONF_MAX as usize));
+    std::fs::write(&conf, big).unwrap();
+    assert_eq!(read_gpg_conf(&conf), None, "over the cap: no trust settings");
+    std::fs::write(&conf, [0xff, 0xfe, b'\n']).unwrap();
+    assert_eq!(read_gpg_conf(&conf), None, "not UTF-8");
+    assert_eq!(read_gpg_conf(&dir.path.join("missing.conf")), None);
+}
+
+// spec: SEC-063
+#[test]
 fn sec_063_trust_settings_of_the_persons_gpg_conf_give_the_same_verdict_in_the_throw_away_home_and_nothing_else_goes_along() {
     if !have_gnupg() || !landlock() {
         return;

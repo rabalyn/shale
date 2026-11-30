@@ -83,8 +83,9 @@ impl Grant {
 pub struct Facts<'a> {
     /// `std::env::temp_dir()`: the only place a write permission may be given
     pub temp: &'a Path,
-    /// the profile folder of the person (`C:\Users\<name>`)
-    pub profile: &'a Path,
+    /// the profile folder of the person (`C:\Users\<name>`); `None` when it is not known (a service account), and
+    /// an empty path counts as not known: without it nothing says which folders are the person's (SEC-060)
+    pub profile: Option<&'a Path>,
     /// the folders that every AppContainer may read already (`ALL APPLICATION PACKAGES` has read and execute there by
     /// default): the Windows folder and the Program Files folders
     pub system_roots: &'a [PathBuf],
@@ -229,6 +230,11 @@ fn names_program(c: &str, stem: &str) -> bool {
     c.strip_prefix(stem).is_some_and(|rest| rest.chars().next().is_none_or(|n| matches!(n, '-' | '_' | '.' | ' ') || n.is_ascii_digit()))
 }
 
+/// The profile folder when it is known: an empty path is no profile (it would make only drive roots too broad).
+fn known_profile(profile: Option<&Path>) -> Option<&Path> {
+    profile.filter(|p| p.components().next().is_some())
+}
+
 /// The mode of a start of `policy` (the program is `facts.program`). In this order: a write folder that is not a
 /// temporary folder means no confinement (as before); then everything that an AppContainer cannot do means the low
 /// integrity level, each with its reason; else the AppContainer with the permissions it needs.
@@ -241,6 +247,7 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     if let Some(e) = f.unavailable {
         return Mode::LowIntegrity { why: format!("AppContainer is not available ({e})") };
     }
+    let Some(profile) = known_profile(f.profile) else { return low("AppContainer not available: the profile folder is unknown") };
     let Some(exe) = f.program else { return low("the program was not found") };
     if !exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("com")) {
         return low("it is a script (.bat, .cmd), which needs cmd.exe and the person's files");
@@ -290,9 +297,9 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
             add(&mut grants, real, false, false);
         } else if below_strictly(&real, f.temp) || install.contains(&real) {
             let refusal = if below_strictly(&real, f.temp) {
-                too_broad(&real, f.profile).then(|| format!("it needs to read {}, a folder that holds too much of the person's to give a permission on it", real.display()))
+                too_broad(&real, profile).then(|| format!("it needs to read {}, a folder that holds too much of the person's to give a permission on it", real.display()))
             } else {
-                install_refusal(&real, &stem, f.profile)
+                install_refusal(&real, &stem, profile)
             };
             if let Some(why) = refusal {
                 return Mode::LowIntegrity { why };
@@ -318,7 +325,8 @@ fn cannot_grant(file: &Path) -> Mode {
 /// no permission for a whole folder on a broad one (the profile, a drive, Documents). That the write folders lie
 /// below the temporary folder is decided by [`decide`]; the trampoline's own environment is the program's (a
 /// private temporary folder), so it cannot say where the temporary folder of Shale is.
-pub fn check_grants(grants: &[Grant], profile: &Path) -> Result<(), String> {
+pub fn check_grants(grants: &[Grant], profile: Option<&Path>) -> Result<(), String> {
+    let Some(profile) = known_profile(profile) else { return Err("the profile folder is unknown, so no folder can be told from the person's".into()) };
     for g in grants {
         if !g.path.is_absolute() {
             return Err(format!("{} is not an absolute path", g.path.display()));
