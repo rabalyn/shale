@@ -43,6 +43,8 @@ A formula SVG is a picture of a formula that any program can show (a slide, a we
 
 Shale shows the TeX and not the picture: the editor's preview, the [[Reading view]], table cells and the outline typeset what is stored in the file, in the colour of the theme. The picture is for the programs outside Shale (and has a light ink in a dark colour scheme). The exports use the TeX as math: see [[PDF]], [[Import]] and [[Publishing a vault]].
 
+**A formula as a figure**: give the embed a figure label, `![[… formula 1.svg|Caption]]{#fig:formula}`, and the exports print it as a numbered figure with its caption ("Figure 3: Caption"). It is in the list of figures with its page, and `@fig:formula` finds it. Without a label it stays plain display math.
+
 **Changing one**: put the cursor on its embed and open the builder. Insert as SVG **rewrites that file in place**, under the same name, so every note that embeds it shows the new formula; no second embed is written. Insert as LaTeX there replaces the embed with `$…$` and leaves the file.
 
 An SVG that Shale did not make (a drawing, a logo, a formula from another program) is an ordinary image: the builder does not open it and nothing in this note applies to it.

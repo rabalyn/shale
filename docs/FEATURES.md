@@ -196,7 +196,7 @@ section of Settings → Keybindings that holds them.
   Shale: the reading view, the editor's preview, table cells and the outline typeset its TeX like `$…$` (in a line of
   text on the baseline, alone on its line centred as display math); a file changed on disk is shown again. The exports use
   the TeX; the search over everything (NAV-075) finds a formula SVG by its TeX (`\alpha`, `x^2`) and lists the notes that embed it; the PDF draws vector glyphs, the LaTeX export writes `\(…\)` and `\[…\]`, the Word export hands pandoc the
-  math (Word math you can edit), and the site copies the SVG as an image sized by its descent.
+  math (Word math you can edit), and the site copies the SVG as an image sized by its descent. With a figure label (`![[… formula 1.svg|Caption]]{#fig:x}`) the formula is a numbered figure with its caption in every export and in the list of figures (#877).
   A formula SVG follows a rename or move of its note (a folder too): the file is renamed after the new note name (the
   date and number kept where free), the links to it are rewritten as for any rename, and the note named inside it is
   the new one; a file renamed by hand keeps its name, and with "update links" off only the stored note follows.
