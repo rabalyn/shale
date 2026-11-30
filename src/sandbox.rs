@@ -17,6 +17,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 pub mod curl;
+#[cfg(target_os = "linux")]
+pub(crate) mod hide;
 pub mod notice;
 pub mod policies;
 #[cfg(target_os = "linux")]
@@ -39,10 +41,13 @@ pub struct Policy {
     /// when the network is allowed: the TCP ports it may connect to (Landlock version 4 or newer, the macOS profile);
     /// empty means any port
     pub ports: Vec<u16>,
-    /// whether it may make a unix socket and connect to one (SEC-060); off (denied) by default. Landlock does not stop a
-    /// connection to a socket with a path (the session's D-Bus, the agents), so on Linux a seccomp filter refuses
-    /// `socket(AF_UNIX)` and `io_uring_setup`; a policy sets this only for a program that talks to a daemon of the person
-    pub unix_sockets: bool,
+    /// the unix sockets it may connect to (SEC-060, SEC-B13 I-14): socket files, or folders that hold them. Empty (the
+    /// default) means none: Landlock does not stop a connection to a socket with a path (the session's D-Bus, the
+    /// agents), so on Linux a seccomp filter refuses `socket(AF_UNIX)` and `io_uring_setup`. A policy names a socket only
+    /// for a program that talks to a daemon of the person; then the places that hold the desktop's sockets (`/run`,
+    /// `/tmp`, the home) are hidden from it, and only what its policy names, and these sockets, are bound back (the
+    /// `hide` module); where the system has no namespaces for that, [`support`] says so. A name that is not there is left out
+    pub unix_sockets: Vec<PathBuf>,
     /// how much of the computer it may use up (Unix; no limit by default)
     pub budget: Budget,
     /// which of Shale's environment variables it gets
@@ -119,6 +124,21 @@ pub fn unconfined_reason(policy: &Policy) -> String {
     support().describe()
 }
 
+/// What is lacking where a program that may use unix sockets cannot get a mount namespace that hides the desktop's.
+pub const HIDING_MISSING: &str = "unix sockets of the desktop are reachable: user namespaces are off";
+
+/// Whether `policy` lets a program use unix sockets on a system that cannot hide the desktop's from it (SEC-B13 I-14): the
+/// files and the network are still kept, the unix sockets of the person are not. [`crate::program::confined`] raises the notice for it.
+pub fn sockets_reachable(policy: &Policy) -> bool {
+    #[cfg(target_os = "linux")]
+    return hide::hiding_of(policy) == hide::Hiding::Open;
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = policy;
+        false
+    }
+}
+
 /// How `program` is started under `policy`. [`crate::program::confined`] makes the command from it.
 pub fn launch(program: &OsStr, policy: &Policy) -> Launch {
     imp::launch(program, policy)
@@ -146,11 +166,11 @@ pub fn arm(cmd: &mut Command, policy: &Policy, wrapped: bool) -> bool {
 #[cfg(unix)]
 fn limit(cmd: &mut Command, budget: &Budget) {
     use std::os::unix::process::CommandExt;
-    let all = [(libc::RLIMIT_CPU as libc::c_int, budget.cpu_secs), (libc::RLIMIT_FSIZE as libc::c_int, budget.file_size), (libc::RLIMIT_AS as libc::c_int, budget.address_space)];
+    // no core file, whatever the budget says: a program killed at its limit (or crashing on hostile input) must not leave a dump of
+    // its memory (a key, a document) in the journal's coredump store. `PR_SET_DUMPABLE` would not add to it: `execve` resets it,
+    // and clearing it before the user namespace's id maps are written would make that write fail.
+    let all = [(libc::RLIMIT_CPU as libc::c_int, budget.cpu_secs), (libc::RLIMIT_FSIZE as libc::c_int, budget.file_size), (libc::RLIMIT_AS as libc::c_int, budget.address_space), (libc::RLIMIT_CORE as libc::c_int, Some(0))];
     let limits: Vec<(libc::c_int, u64)> = all.into_iter().filter_map(|(r, v)| v.map(|v| (r, v))).collect();
-    if limits.is_empty() {
-        return;
-    }
     // SAFETY: only `setrlimit` runs between the fork and the exec (no allocation, no lock); `limits` is moved into the closure
     unsafe {
         cmd.pre_exec(move || {
@@ -261,18 +281,6 @@ mod imp {
         unsafe { libc::syscall(SYS_ADD_RULE, ruleset, RULE_NET_PORT, &rule as *const NetPort, 0u32) };
     }
 
-    /// Write `text` into the file `path` (a NUL-terminated name) with system calls only.
-    fn write_proc(path: &[u8], text: &[u8]) {
-        // SAFETY: `path` ends with NUL; `text` is valid for its length; the descriptor is closed again
-        unsafe {
-            let fd = libc::open(path.as_ptr().cast(), libc::O_WRONLY | libc::O_CLOEXEC);
-            if fd >= 0 {
-                libc::write(fd, text.as_ptr().cast(), text.len());
-                libc::close(fd);
-            }
-        }
-    }
-
     /// Give the process a network of its own that has nothing in it: a new user namespace (which an ordinary user may
     /// make where the system allows it) with a new network namespace in it. Landlock stops TCP only (6.7 or newer),
     /// not UDP; in an empty network namespace the loopback is down and no interface
@@ -283,10 +291,8 @@ mod imp {
         if unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET) } != 0 {
             return;
         }
-        // the program keeps its own user and group (no root inside); the group map needs `setgroups` off first
-        write_proc(b"/proc/self/setgroups\0", b"deny");
-        write_proc(b"/proc/self/uid_map\0", uid_map);
-        write_proc(b"/proc/self/gid_map\0", gid_map);
+        // the program keeps its own user and group (no root inside)
+        super::hide::write_maps(uid_map, gid_map);
     }
 
     /// Whether an ordinary user may make a network namespace here: tried once in a child that does nothing else.
@@ -310,7 +316,11 @@ mod imp {
         if abi < 1 {
             return Support { files: false, network: false, how: "none".into(), missing: Some("this kernel has no Landlock (Linux 5.13 or newer has it)".into()) };
         }
-        let namespace = network_namespace_works();
+        support_of(abi, network_namespace_works(), super::hide::hiding_works(), super::seccomp::filter().is_some())
+    }
+
+    /// What the system can do, from what was found out about it (pure, so the texts are tested without the kernel).
+    pub fn support_of(abi: i32, namespace: bool, hiding: bool, seccomp: bool) -> Support {
         let mut how = format!("Landlock ABI {abi}");
         if namespace {
             how.push_str(", network namespace");
@@ -318,18 +328,23 @@ mod imp {
         if abi >= 6 {
             how.push_str(", abstract sockets and signals scoped");
         }
-        if super::seccomp::filter().is_some() {
+        if seccomp {
             how.push_str(", unix sockets refused");
         }
+        if hiding {
+            how.push_str(", the desktop's sockets hidden");
+        }
         let network = abi >= 4 || namespace;
-        let missing = if !network {
-            Some("the network is not stopped: it needs Linux 6.7 (Landlock ABI 4) or a network namespace for an ordinary user".to_string())
+        let mut missing: Vec<&str> = vec![];
+        if !network {
+            missing.push("the network is not stopped: it needs Linux 6.7 (Landlock ABI 4) or a network namespace for an ordinary user");
         } else if abi < 4 {
-            Some("a network connection is stopped by a namespace only, and a port cannot be allowed alone (Linux 6.7, Landlock ABI 4)".to_string())
-        } else {
-            None
-        };
-        Support { files: true, network, how, missing }
+            missing.push("a network connection is stopped by a namespace only, and a port cannot be allowed alone (Linux 6.7, Landlock ABI 4)");
+        }
+        if !hiding {
+            missing.push(super::HIDING_MISSING);
+        }
+        Support { files: true, network, how, missing: (!missing.is_empty()).then(|| missing.join("; ")) }
     }
 
     pub fn launch(program: &OsStr, _: &Policy) -> Launch {
@@ -373,18 +388,29 @@ mod imp {
         }
         // the maps that keep the user and group the same inside a new user namespace (built here: no allocation after the fork)
         let network = policy.network;
-        let (uid, gid) = (unsafe { libc::getuid() }, unsafe { libc::getgid() });
-        let (uid_map, gid_map) = (format!("{uid} {uid} 1\n").into_bytes(), format!("{gid} {gid} 1\n").into_bytes());
-        // the filter that refuses unix sockets, made here for the same reason
-        let filter = if policy.unix_sockets { None } else { super::seccomp::filter() };
-        if filter.is_none() && !policy.unix_sockets {
+        let (uid_map, gid_map) = super::hide::id_maps();
+        // the filter that refuses unix sockets, made here for the same reason; a policy with sockets has none
+        let filter = if policy.unix_sockets.is_empty() { super::seccomp::filter() } else { None };
+        if filter.is_none() && policy.unix_sockets.is_empty() {
             tracing::debug!("no seccomp rules for this architecture: a confined program may make unix sockets");
         }
+        // a program that may use some unix socket gets the places that hold the others hidden (a mount namespace of its own)
+        let hide = (super::hide::hiding_of(policy) == super::hide::Hiding::Hidden).then(|| super::hide::Plan::build(policy, &super::hide::hidden_roots()));
         // SAFETY: only system calls run between the fork and the exec (no allocation, no lock); the descriptor is kept open by the closure
         unsafe {
             cmd.pre_exec(move || {
-                if !network {
-                    private_network(&uid_map, &gid_map);
+                match &hide {
+                    Some(plan) => {
+                        // one namespace of each kind: the user's (no root inside), the mounts', and the network's when it is refused
+                        let flags = libc::CLONE_NEWUSER | libc::CLONE_NEWNS | if network { 0 } else { libc::CLONE_NEWNET };
+                        if libc::unshare(flags) != 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        super::hide::write_maps(&uid_map, &gid_map);
+                        plan.apply()?;
+                    }
+                    None if !network => private_network(&uid_map, &gid_map),
+                    None => {}
                 }
                 if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || libc::syscall(SYS_RESTRICT_SELF, ruleset.as_raw_fd(), 0u32) != 0 {
                     return Err(std::io::Error::last_os_error());
@@ -419,8 +445,9 @@ pub mod sbpl {
 
     /// The profile for `policy`: everything is denied except running programs, reading the policy's read folders and its
     /// write folders, writing in the write folders, and looking at files (their names and sizes,
-    /// which finding a path needs). No network (not even a unix socket, unless the policy's `unix_sockets` says so) unless the policy has it; with ports, only
-    /// outgoing TCP connections to those.
+    /// which finding a path needs). No network unless the policy has it; with ports, only outgoing TCP connections to
+    /// those. A unix socket only where the policy's `unix_sockets` names it (a socket file, or a folder below which any
+    /// socket): never the blanket rule, and a policy with the whole network gets the unix sockets taken out of it again.
     pub fn profile(policy: &Policy) -> Option<String> {
         let subpaths = |paths: &mut dyn Iterator<Item = &Path>| -> Option<String> {
             let mut out = String::new();
@@ -444,9 +471,14 @@ pub mod sbpl {
                 text.push_str(&format!("(allow network-outbound (remote tcp \"*:{port}\"))\n"));
             }
         }
-        if policy.unix_sockets && !(policy.network && policy.ports.is_empty()) {
-            // a unix socket of any path (the profile denies it by default, as it does every network use)
-            text.push_str("(allow network-outbound (remote unix-socket))\n");
+        if policy.network && policy.ports.is_empty() {
+            // `network*` also covers a unix socket of any path (the desktop's bus, the agents): it is taken out, and the named ones put back below
+            text.push_str("(deny network-outbound (remote unix-socket))\n");
+        }
+        for socket in &policy.unix_sockets {
+            // a folder allows the sockets below it, a file only itself (a socket that is not there yet is a literal)
+            let rule = if socket.is_dir() { "subpath" } else { "path-literal" };
+            text.push_str(&format!("(allow network-outbound (remote unix-socket ({rule} {})))\n", literal(socket)?));
         }
         Some(text)
     }
@@ -488,7 +520,7 @@ mod imp {
         if !Path::new(SANDBOX_EXEC).is_file() {
             return plain;
         }
-        let real = Policy { read: policy.read.iter().flat_map(|p| both(p)).collect(), write: policy.write.iter().flat_map(|p| both(p)).collect(), ..policy.clone() };
+        let real = Policy { read: policy.read.iter().flat_map(|p| both(p)).collect(), write: policy.write.iter().flat_map(|p| both(p)).collect(), unix_sockets: policy.unix_sockets.iter().flat_map(|p| both(p)).collect(), ..policy.clone() };
         let Some(profile) = sbpl::profile(&real) else {
             tracing::debug!("a path of the policy cannot be written in the sandbox profile: the program runs unconfined");
             return plain;

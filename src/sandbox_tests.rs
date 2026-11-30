@@ -4,18 +4,24 @@
 
 use crate::sandbox::{abi, available, can_stop_network, support, Budget, Env, Policy};
 use std::net::{TcpListener, UdpSocket};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const TRY: &str = "SHALE_SANDBOX_TRY";
 
-/// The child: does what `SHALE_SANDBOX_TRY` says (`read:<file>`, `write:<file>`, `connect:<port>`, `bigwrite:<file>`, `env:<name>`, `abstract:<name>`, `unixsock:<path>`, `socketpair`, `uring`, `signal:<pid>`) and ends the
+/// The child: does what `SHALE_SANDBOX_TRY` says (`read:<file>`, `write:<file>`, `connect:<port>`, `bigwrite:<file>`, `env:<name>`, `abstract:<name>`, `unixsock:<path>`, `reach:<path>|<path>…` (ends with a bit for each socket it
+/// connected to), `resolve:<name>`, `socketpair`, `uring`, `signal:<pid>`) and ends the
 /// process with 0 when it worked and 1 when it did not. Without the variable it is a test that passes.
 #[test]
 fn sec_037_child_of_the_sandbox_tests() {
     let Ok(what) = std::env::var(TRY) else { return };
     let (kind, arg) = what.split_once(':').unwrap_or((&what, ""));
+    if kind == "reach" {
+        let bits = arg.split('|').enumerate().filter(|(_, p)| std::os::unix::net::UnixStream::connect(p).is_ok()).fold(0, |bits, (i, _)| bits | (1 << i));
+        std::process::exit(bits);
+    }
     let worked = match kind {
+        "resolve" => std::net::ToSocketAddrs::to_socket_addrs(&(arg, 80)).is_ok_and(|mut a| a.next().is_some()),
         "read" => std::fs::read(arg).is_ok(),
         "list" => std::fs::read_dir(arg).is_ok(),
         "write" => std::fs::write(arg, b"x").is_ok(),
@@ -23,6 +29,11 @@ fn sec_037_child_of_the_sandbox_tests() {
         "connect" => std::net::TcpStream::connect(("127.0.0.1", arg.parse::<u16>().unwrap())).is_ok(),
         "bigwrite" => std::fs::write(arg, vec![7u8; 1 << 20]).is_ok(),
         "env" => std::env::var_os(arg).is_some(),
+        "nocore" => {
+            // SAFETY: `getrlimit` fills the struct for a valid resource
+            let mut rl = libc::rlimit { rlim_cur: 1, rlim_max: 1 };
+            unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut rl) == 0 && rl.rlim_cur == 0 && rl.rlim_max == 0 }
+        }
         "unixsock" => std::os::unix::net::UnixStream::connect(arg).is_ok(),
         "abstract" => {
             use std::os::linux::net::SocketAddrExt;
@@ -47,6 +58,11 @@ fn sec_037_child_of_the_sandbox_tests() {
 
 /// Run the child confined by `policy` with `what`; whether it worked and whether the sandbox was there.
 fn attempt(policy: &Policy, what: &str) -> (bool, bool) {
+    let (status, confined) = attempt_status(policy, what);
+    (status.success(), confined)
+}
+
+fn attempt_status(policy: &Policy, what: &str) -> (std::process::ExitStatus, bool) {
     let exe = std::env::current_exe().unwrap();
     let mut policy = policy.clone();
     // the program itself, with the libraries it stands on
@@ -54,11 +70,27 @@ fn attempt(policy: &Policy, what: &str) -> (bool, bool) {
     let mut cmd = crate::program::confined(&exe, &policy);
     cmd.args(["--exact", "sandbox_tests::sec_037_child_of_the_sandbox_tests", "--nocapture", "--test-threads=1"]).env(TRY, what);
     let confined = support().files;
-    let status = cmd.output().unwrap().status;
-    (status.success(), confined)
+    (cmd.output().unwrap().status, confined)
 }
 
-// spec: SEC-037
+/// Which of the unix sockets `paths` the confined child connects to (one run, one answer for each).
+fn reached(policy: &Policy, paths: &[PathBuf]) -> Vec<bool> {
+    assert!(paths.len() <= 8);
+    let list = paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("|");
+    let (status, _) = attempt_status(policy, &format!("reach:{list}"));
+    let code = status.code().unwrap_or_else(|| panic!("the child did not end by itself: {status:?}"));
+    (0..paths.len()).map(|i| code & (1 << i) != 0).collect()
+}
+
+/// The same for no sandbox at all.
+fn reached_free(paths: &[PathBuf]) -> Vec<bool> {
+    let list = paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("|");
+    let exe = std::env::current_exe().unwrap();
+    let code = Command::new(exe).args(["--exact", "sandbox_tests::sec_037_child_of_the_sandbox_tests", "--nocapture"]).env(TRY, format!("reach:{list}")).output().unwrap().status.code().unwrap();
+    (0..paths.len()).map(|i| code & (1 << i) != 0).collect()
+}
+
+// spec: SEC-037, SEC-062
 #[test]
 fn sec_037_a_confined_program_reads_what_it_is_given_and_writes_in_its_work_folder_only() {
     if !available() {
@@ -234,7 +266,8 @@ fn sec_060_a_confined_program_cannot_connect_to_a_unix_socket_outside_its_policy
     // with the network allowed too: still no unix socket
     assert!(!attempt(&Policy { network: true, ..Policy::default() }, &what).0, "the network does not give a unix socket");
     // the control: a policy that opts in reaches it, so the refusal above is the filter's and not a broken probe
-    assert!(attempt(&Policy { unix_sockets: true, ..Policy::default() }, &what).0, "a policy with unix_sockets reaches the socket");
+    assert!(attempt(&Policy { unix_sockets: vec![path.clone()], ..Policy::default() }, &what).0, "a policy that names the socket reaches it");
+    assert!(attempt(&Policy { unix_sockets: vec![dir.to_path_buf()], ..Policy::default() }, &what).0, "so does one that names its folder");
 }
 
 // spec: SEC-060
@@ -250,5 +283,279 @@ fn sec_060_socketpair_still_works_and_io_uring_setup_is_refused() {
         return;
     }
     assert!(!attempt(&Policy::default(), "uring").0, "io_uring_setup is refused (an io_uring can make a socket)");
-    assert!(attempt(&Policy { unix_sockets: true, ..Policy::default() }, "uring").0, "a policy with unix_sockets is not filtered");
+    assert!(attempt(&Policy { unix_sockets: vec!["/dev/null".into()], ..Policy::default() }, "uring").0, "a policy with an allowed socket is not filtered");
+}
+
+// ---------------------------------------------------------------- hidden roots (SEC-060, SEC-B13 I-14)
+
+use crate::sandbox::hide::{hide_in_tests, hiding_works, HiddenInTests};
+use std::os::unix::net::UnixListener;
+
+/// Whether the hidden-root tests can run here: Landlock and the namespaces (else they say so and pass).
+fn can_hide() -> bool {
+    if !available() {
+        eprintln!("skipping: this kernel has no Landlock");
+        return false;
+    }
+    if !hiding_works() {
+        eprintln!("skipping: this system gives an ordinary user no user and mount namespace (user namespaces are off)");
+        return false;
+    }
+    true
+}
+
+/// A folder that is a hidden root of its own for the test, with stand-ins of the desktop's sockets in it (the session bus, the
+/// system bus, docker, tmux, X11) and one socket that a policy may allow.
+struct Desktop {
+    dir: test_dir::TestDir,
+    _guard: HiddenInTests,
+    _listeners: Vec<UnixListener>,
+    others: Vec<PathBuf>,
+    allowed: PathBuf,
+}
+
+fn desktop(tag: &str) -> Desktop {
+    let dir = test_dir::TestDir::new(tag);
+    let root = dir.join("h");
+    std::fs::create_dir_all(&root).unwrap();
+    let guard = hide_in_tests(&root);
+    let at = |p: &str| root.join(p);
+    let others = [at("run/user/1/bus"), at("run/dbus/system_bus_socket"), at("run/docker.sock"), at("tmp/tmux-1/default"), at("tmp/.X11-unix/X0")];
+    let allowed = at("run/allowed/agent.sock");
+    let mut listeners = vec![];
+    for p in others.iter().chain(std::iter::once(&allowed)) {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        listeners.push(UnixListener::bind(p).unwrap());
+    }
+    Desktop { dir, _guard: guard, _listeners: listeners, others: others.to_vec(), allowed }
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_policy_with_an_allowlist_reaches_its_socket_and_none_of_the_desktops() {
+    if !can_hide() {
+        return;
+    }
+    let d = desktop("sandbox-hidden");
+    let mut paths = d.others.clone();
+    paths.push(d.allowed.clone());
+    // the root of Shale's process is not a way round either: Landlock refuses a process outside its domain
+    paths.push(PathBuf::from(format!("/proc/{}/root{}", std::process::id(), d.others[0].display())));
+    let free = reached_free(&paths);
+    assert!(free[..6].iter().all(|r| *r), "the stand-ins are listening and a program without the sandbox reaches each: {free:?}");
+    let mut expected = vec![false; 5];
+    expected.push(true);
+    expected.push(false);
+    let folder = d.allowed.parent().unwrap().to_path_buf();
+    let policies = [
+        ("curl-like: the network, any port", Policy { network: true, unix_sockets: vec![d.allowed.clone()], ..Policy::default() }),
+        ("curl-like: a port", Policy { network: true, ports: vec![443], unix_sockets: vec![d.allowed.clone()], ..Policy::default() }),
+        ("gpg-like: no network, the socket folder", Policy { unix_sockets: vec![folder.clone()], ..Policy::default() }),
+        ("remote-like: two sockets, one of them not there", Policy { network: true, ports: vec![443], unix_sockets: vec![d.dir.join("not-there.sock"), d.allowed.clone()], ..Policy::default() }),
+    ];
+    for (name, policy) in policies {
+        assert_eq!(reached(&policy, &paths), expected, "{name}: the allowed socket and no other");
+    }
+}
+
+// spec: SEC-060, SEC-062
+#[test]
+fn sec_060_a_policy_with_an_allowlist_cannot_reach_the_real_buses_and_sockets_of_this_desktop() {
+    if !can_hide() {
+        return;
+    }
+    // the places a real desktop keeps them (SEC-B13 I-14); only those that are sockets here
+    // SAFETY: `getuid` takes no argument and cannot fail
+    let uid = unsafe { libc::getuid() };
+    use std::os::unix::fs::FileTypeExt;
+    let real: Vec<PathBuf> = [format!("/run/user/{uid}/bus"), "/run/dbus/system_bus_socket".into(), "/run/docker.sock".into(), "/run/podman/podman.sock".into(), "/tmp/.X11-unix/X0".into()]
+        .into_iter()
+        .map(PathBuf::from)
+        .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_socket()))
+        .collect();
+    if real.is_empty() {
+        eprintln!("skipping: this system has no session bus, system bus, docker, podman or X11 socket");
+        return;
+    }
+    eprintln!("real sockets found: {real:?}");
+    let d = desktop("sandbox-real-sockets");
+    let free = reached_free(&real);
+    for policy in [Policy { network: true, unix_sockets: vec![d.allowed.clone()], ..Policy::default() }, Policy { unix_sockets: vec![d.allowed.clone()], ..Policy::default() }] {
+        let got = reached(&policy, &real);
+        assert!(got.iter().all(|r| !r), "none of {real:?} is reached (a program without the sandbox reaches {free:?}): {got:?}");
+    }
+    // nor by a path that goes round through `/proc/<pid>/root`
+    let round: Vec<PathBuf> = real.iter().map(|p| PathBuf::from(format!("/proc/{}/root{}", std::process::id(), p.display()))).collect();
+    let got = reached(&Policy { network: true, unix_sockets: vec![d.allowed.clone()], ..Policy::default() }, &round);
+    assert!(got.iter().all(|r| !r), "{round:?}: {got:?}");
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_an_abstract_socket_is_refused_to_a_program_that_may_use_a_unix_socket_by_the_scope_or_the_namespace() {
+    if !can_hide() {
+        return;
+    }
+    use std::os::linux::net::SocketAddrExt;
+    let d = desktop("sandbox-abstract");
+    let name = format!("shale-sec060-{}", d.dir.file_name().unwrap().to_string_lossy());
+    let _listener = UnixListener::bind_addr(&std::os::unix::net::SocketAddr::from_abstract_name(&name).unwrap()).unwrap();
+    let what = format!("abstract:{name}");
+    assert!(free(&what), "the abstract socket is there for a program without the sandbox");
+    // no network namespace for a program with the network: the scope of Landlock ABI 6 refuses it
+    let networked = Policy { network: true, unix_sockets: vec![d.allowed.clone()], ..Policy::default() };
+    if abi() >= 6 {
+        assert!(!attempt(&networked, &what).0, "a networked policy with a socket: refused by the scope");
+    } else {
+        eprintln!("skipping the networked half: this kernel has no Landlock scopes (ABI 6, Linux 6.12)");
+    }
+    // without the network the program has a network namespace of its own, which has no abstract socket of ours, on any ABI
+    let offline = Policy { unix_sockets: vec![d.allowed.clone()], ..Policy::default() };
+    assert!(!attempt(&offline, &what).0, "an offline policy with a socket: refused by the namespace");
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_names_are_still_resolved_and_the_resolver_files_read_under_the_curl_policy_with_the_roots_hidden() {
+    if !can_hide() {
+        return;
+    }
+    use crate::sandbox::curl::{curl, Fetch};
+    let fetch = Fetch { url: "https://example.org/", follows: true, output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
+    let policy = curl(&fetch);
+    let d = desktop("sandbox-resolve");
+    if !free("resolve:localhost") {
+        eprintln!("skipping the lookup: this system cannot resolve localhost at all");
+    } else {
+        assert!(attempt(&policy, "resolve:localhost").0, "localhost is resolved under {:?}", policy.unix_sockets);
+    }
+    // the resolver's files: /etc/resolv.conf is a link into /run/systemd/resolve on a system with systemd-resolved, and `/run` is a hidden root
+    if std::fs::read("/etc/resolv.conf").is_ok() {
+        assert!(attempt(&policy, "read:/etc/resolv.conf").0, "the resolver's file is read ({:?})", std::fs::read_link("/etc/resolv.conf"));
+    }
+    // and in the same run the desktop's sockets are not reached
+    let got = reached(&policy, &d.others);
+    assert!(got.iter().all(|r| !r), "{got:?}");
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_program_that_starts_in_a_hidden_root_works_in_its_folder_again_and_reads_and_writes_what_its_policy_names() {
+    if !can_hide() {
+        return;
+    }
+    let d = desktop("sandbox-cwd");
+    let (work, given, other) = (d.dir.join("h").join("work"), d.dir.join("h").join("given"), d.dir.join("h").join("other"));
+    for p in [&work, &given, &other] {
+        std::fs::create_dir_all(p).unwrap();
+    }
+    std::fs::write(given.join("a.txt"), "a").unwrap();
+    std::fs::write(other.join("b.txt"), "b").unwrap();
+    let policy = Policy { read: vec![given.clone()], write: vec![work.clone()], unix_sockets: vec![d.allowed.clone()], ..Policy::default() };
+    let read = |p: PathBuf| attempt(&policy, &format!("read:{}", p.display())).0;
+    assert!(read(given.join("a.txt")), "a read folder is there");
+    assert!(!read(other.join("b.txt")), "another folder of the hidden root is not");
+    assert!(attempt(&policy, &format!("write:{}", work.join("out.txt").display())).0 && work.join("out.txt").exists(), "the write folder is written, in the real folder");
+    // the working directory is the one the caller set, seen through the new tree
+    let exe = std::env::current_exe().unwrap();
+    let mut run = policy.clone();
+    run.read.extend([exe.clone(), "/usr".into(), "/lib".into(), "/lib64".into(), "/etc".into(), "/proc/self".into()]);
+    let mut cmd = crate::program::confined(&exe, &run);
+    cmd.current_dir(&work).args(["--exact", "sandbox_tests::sec_037_child_of_the_sandbox_tests", "--nocapture", "--test-threads=1"]).env(TRY, "write:relative.txt");
+    assert!(cmd.output().unwrap().status.success(), "a file with a relative name is made in the working directory");
+    assert!(work.join("relative.txt").exists());
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_the_policy_of_a_remote_operation_reaches_the_askpass_channel_and_the_agent_and_no_other_socket() {
+    if !can_hide() {
+        return;
+    }
+    use crate::sandbox::policies::git::{self, GitRun, Remote};
+    let d = desktop("sandbox-remote-sockets");
+    let _only = crate::gitsync::askpass_channel_tests::GLOBAL_CHANNEL.lock().unwrap_or_else(|e| e.into_inner());
+    let lease = crate::gitsync::askpass_channel::lease().expect("this process can make the askpass channel");
+    let channel = lease.env().into_iter().find(|(k, _)| k == crate::gitsync::askpass_channel::CHANNEL_ENV).map(|(_, v)| PathBuf::from(v)).unwrap();
+    let socket = std::fs::read_dir(&channel).unwrap().next().expect("the channel has its socket").unwrap().path();
+    let (vault, tmp) = (d.dir.join("vault"), d.dir.join("tmp"));
+    let agent = d.allowed.clone();
+    let env = move |name: &str| -> Option<std::ffi::OsString> { (name == "SSH_AUTH_SOCK").then(|| agent.clone().into_os_string()) };
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &tmp, env: &env };
+    let mut paths = vec![socket.clone(), d.allowed.clone()];
+    paths.extend(d.others.iter().cloned());
+    for remote in [Remote::Ssh(None), Remote::Web(443), Remote::Unknown] {
+        let policy = git::remote(&run, &remote);
+        let got = reached(&policy, &paths);
+        assert_eq!(got, [true, true, false, false, false, false, false], "{remote:?}: the askpass socket and the agent, no other");
+    }
+    drop(lease);
+}
+
+// spec: SEC-061
+#[test]
+fn sec_061_the_support_text_says_when_the_desktops_sockets_are_reachable() {
+    let all = support();
+    if can_hide() {
+        assert!(all.how.contains("the desktop's sockets hidden"), "{all:?}");
+    } else if available() {
+        assert!(all.missing.as_deref().is_some_and(|m| m.contains("unix sockets of the desktop are reachable: user namespaces are off")), "{all:?}");
+        assert!(all.describe().starts_with("partly confined"), "{}", all.describe());
+    }
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_ssh_still_reads_its_included_system_configuration_in_the_namespace_that_hides_the_desktop() {
+    if !can_hide() {
+        return;
+    }
+    let ssh = Path::new("/usr/bin/ssh");
+    let included = std::fs::read_dir("/etc/ssh/ssh_config.d").is_ok_and(|mut d| d.next().is_some());
+    if !ssh.is_file() || !included {
+        eprintln!("skipping: no ssh, or nothing in /etc/ssh/ssh_config.d to check the owner of");
+        return;
+    }
+    // every file of the real root is owned by nobody in a user namespace, and ssh refuses an included file that neither root nor the user owns
+    let d = desktop("sandbox-ssh-config");
+    let mut policy = Policy { unix_sockets: vec![d.allowed.clone()], ..Policy::default() };
+    policy.read.extend(["/usr", "/lib", "/lib64", "/etc", "/proc"].map(PathBuf::from));
+    policy.write.push("/dev/null".into());
+    let out = crate::program::confined(ssh, &policy).args(["-G", "localhost"]).stdin(std::process::Stdio::null()).output().unwrap();
+    assert!(out.status.success(), "ssh -G: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+// spec: SEC-060, SEC-062
+#[test]
+fn sec_060_a_confined_program_may_not_write_a_core_file_whatever_its_budget_says() {
+    if !available() {
+        return;
+    }
+    assert!(attempt(&Policy::default(), "nocore").0, "no budget: the core limit is 0 all the same");
+    assert!(attempt(&Policy { budget: Budget { cpu_secs: Some(30), ..Budget::default() }, ..Policy::default() }, "nocore").0, "a budget of other limits: still 0");
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_confined_remote_operation_cannot_write_the_ssh_configuration_it_includes_nor_the_folder_of_its_copy() {
+    if !can_hide() {
+        return;
+    }
+    use crate::sandbox::policies::git::{self, GitRun, Remote};
+    let included = std::fs::read_dir("/etc/ssh/ssh_config.d").is_ok_and(|mut d| d.next().is_some());
+    if !included {
+        eprintln!("skipping: nothing in /etc/ssh/ssh_config.d");
+        return;
+    }
+    let d = desktop("sandbox-sshconf-ro");
+    let (vault, tmp) = (d.dir.join("vault"), d.dir.join("tmp"));
+    let none = |_: &str| -> Option<std::ffi::OsString> { None };
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &tmp, env: &none };
+    let mut policy = git::remote(&run, &Remote::Ssh(None));
+    let copies = crate::fsutil::private_temp_root("shale-sshconf").unwrap();
+    assert!(!policy.write.iter().any(|w| copies.starts_with(w) || w.starts_with(&copies)), "no policy writes the folder of the copies: {:?}", policy.write);
+    // the child is armed with the policy plus the write the test would need if the bind were not read only
+    policy.write.push("/etc/ssh/ssh_config.d".into());
+    let target = Path::new("/etc/ssh/ssh_config.d/99-planted.conf");
+    assert!(!attempt(&policy, &format!("write:{}", target.display())).0 && !target.exists(), "the bound folder is read only");
 }

@@ -25,11 +25,23 @@ fn sec_037_the_macos_profile_denies_by_default_and_allows_reading_the_given_fold
 
 // spec: SEC-060
 #[test]
-fn sec_060_the_macos_profile_allows_a_unix_socket_only_for_a_policy_that_opts_in() {
+fn sec_060_the_macos_profile_allows_a_unix_socket_only_where_the_policy_names_it() {
+    let dir = test_dir::TestDir::new("sbpl-sockets");
+    let (file, folder) = (dir.join("agent.sock"), dir.join("sockets"));
+    std::fs::write(&file, "").unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
     let text = |p: Policy| sbpl::profile(&p).unwrap();
     assert!(!text(Policy::default()).contains("unix-socket"), "blocked by default");
-    assert!(text(Policy { unix_sockets: true, ..Policy::default() }).contains("(allow network-outbound (remote unix-socket))"));
-    assert!(!text(Policy { unix_sockets: true, ..Policy::default() }).contains("(allow network*)"), "only the unix socket, not the network");
+    let named = text(Policy { unix_sockets: vec![file.clone(), folder.clone()], ..Policy::default() });
+    assert!(named.contains(&format!("(allow network-outbound (remote unix-socket (path-literal {})))\n", sbpl::literal(&file).unwrap())), "a socket file is a literal: {named}");
+    assert!(named.contains(&format!("(allow network-outbound (remote unix-socket (subpath {})))\n", sbpl::literal(&folder).unwrap())), "a folder holds sockets: {named}");
+    assert!(!named.contains("(allow network-outbound (remote unix-socket))"), "never the blanket rule: {named}");
+    assert!(!named.contains("(allow network*)"), "only the unix sockets, not the network");
+    // the whole network (no ports) covers the unix sockets of any path: they are taken out again, before the named ones are put back
+    let all = text(Policy { network: true, unix_sockets: vec![file.clone()], ..Policy::default() });
+    let (allow, deny, back) = (all.find("(allow network*)"), all.find("(deny network-outbound (remote unix-socket))"), all.find("(allow network-outbound (remote unix-socket (path-literal"));
+    assert!(allow < deny && deny < back && back.is_some(), "network*, then the deny, then the named socket: {all}");
+    assert!(!text(Policy { network: true, ..Policy::default() }).contains("remote unix-socket (path"), "no socket named, none allowed");
 }
 
 // spec: SEC-060
@@ -40,8 +52,8 @@ fn sec_060_the_macos_profile_allows_outgoing_connections_to_the_named_ports_only
     assert!(text.contains("(allow network-outbound (remote tcp \"*:443\"))\n") && text.contains("(allow network-outbound (remote tcp \"*:8080\"))\n"), "{text}");
     assert!(!text.contains("(allow network*)"), "no blanket network rule when ports are named: {text}");
     assert!(!text.contains("unix-socket"), "named ports are TCP only: a unix socket needs the policy's unix_sockets (an agent, a credential helper, the askpass channel): {text}");
-    let socket = sbpl::profile(&Policy { network: true, ports: vec![443], unix_sockets: true, ..Policy::default() }).unwrap();
-    assert!(socket.contains("(allow network-outbound (remote unix-socket))\n") && socket.contains("\"*:443\""), "ports and a unix socket: {socket}");
+    let socket = sbpl::profile(&Policy { network: true, ports: vec![443], unix_sockets: vec!["/var/run/agent.sock".into()], ..Policy::default() }).unwrap();
+    assert!(socket.contains("(remote unix-socket (path-literal \"/var/run/agent.sock\")))\n") && socket.contains("\"*:443\"") && !socket.contains("(deny network"), "ports and a unix socket: {socket}");
     assert!(with(vec![], true).contains("(allow network*)"), "no ports: every connection");
     assert!(!with(vec![443], false).contains("network"), "ports without the network allow nothing");
 }

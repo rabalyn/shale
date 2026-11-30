@@ -47,6 +47,8 @@ pub fn confined(program: impl AsRef<OsStr>, policy: &Policy) -> Command {
     hide_console(&mut cmd);
     if !sandbox::arm(&mut cmd, policy, launch.wrapped) {
         sandbox::notice::session().unconfined_start(program.as_ref(), &sandbox::unconfined_reason(policy));
+    } else if sandbox::sockets_reachable(policy) {
+        sandbox::notice::session().sockets_reachable_start(program.as_ref(), sandbox::HIDING_MISSING);
     }
     cmd
 }

@@ -99,7 +99,7 @@ fn read_sources() -> Vec<(String, String)> {
     paths.iter().map(|p| (p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/"), fs::read_to_string(p).unwrap())).collect()
 }
 
-// spec: SEC-056
+// spec: SEC-056, SEC-062
 #[test]
 fn sec_056_importers_and_sync_write_vault_files_only_through_the_helpers() {
     let files = read_sources();

@@ -204,7 +204,7 @@ fn sec_060_a_remote_folder_named_by_the_repository_is_granted_only_when_it_is_a_
     let good = home.join("elsewhere").join("remote.git");
     make_bare(&good);
     let work_tree = home.join("elsewhere").join("clone");
-    std::fs::create_dir_all(work_tree.join(".git")).unwrap();
+    make_bare(&work_tree.join(".git"));
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&home, dir.join("link-to-home")).unwrap();
@@ -216,9 +216,10 @@ fn sec_060_a_remote_folder_named_by_the_repository_is_granted_only_when_it_is_a_
         let p = remote(&run, &Remote::Local(url.to_path_buf()));
         assert!(!p.network, "a folder remote never gets the network");
         let real = std::fs::canonicalize(url).ok();
-        // the vault is written anyway, so only the read rule tells a grant of the remote
-        let granted = real.as_ref().is_some_and(|r| has(&p.read, r));
-        assert!(!granted || real.as_ref().is_some_and(|r| has(&p.write, r)), "read and write go together");
+        // the vault is written anyway, so only the read rule tells a grant of the remote: the folder of a bare repository, or the git directory of a work tree
+        let granted = real.as_ref().is_some_and(|r| has(&p.read, r) || has(&p.read, &r.join(".git")));
+        let both = real.as_ref().is_some_and(|r| (has(&p.read, r) && has(&p.write, r)) || (has(&p.read, &r.join(".git")) && has(&p.write, &r.join(".git"))));
+        assert!(!granted || both, "read and write go together");
         assert!(!has(&p.write, &home) && !p.write.iter().any(|w| w == Path::new("/")), "{:?}", p.write);
         granted
     };
@@ -242,9 +243,83 @@ fn sec_060_a_remote_folder_named_by_the_repository_is_granted_only_when_it_is_a_
     assert!(!granted(&dir.join("link-to-home")), "a link to the home is the home");
     assert!(granted(&good), "a bare repository elsewhere is granted");
     assert!(granted(&work_tree), "so is a work tree with a .git");
+    assert!(!has(&remote(&run, &Remote::Local(work_tree.clone())).read, &std::fs::canonicalize(&work_tree).unwrap()), "but not the files of the work tree");
     #[cfg(unix)]
     assert!(granted(&dir.join("link-to-repo")), "a link to a good repository is that repository");
     // a relative folder is taken from the vault
     let relative = remote(&run, &Remote::Local(PathBuf::from("../elsewhere/remote.git")));
     assert!(has(&relative.write, &std::fs::canonicalize(&good).unwrap()));
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_remote_folder_that_is_a_work_tree_grants_its_git_directory_only() {
+    let dir = test_dir::TestDir::new("policy-git-gitdir");
+    let home = dir.join("home");
+    let (vault, temp) = (home.join("notes"), dir.join("tmp"));
+    std::fs::create_dir_all(vault.join(".git")).unwrap();
+    std::fs::create_dir_all(home.join(".ssh")).unwrap();
+    let shale_data = crate::userdirs::data_dir().unwrap().join("shale");
+    std::fs::create_dir_all(&shale_data).unwrap();
+    let make_git_dir = |p: &Path| {
+        std::fs::create_dir_all(p.join("objects")).unwrap();
+        std::fs::write(p.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    };
+    let env = lookup(&[("HOME", home.as_path())]);
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &temp, env: &env };
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap();
+    let folder = |url: &Path| remote_folder(&run, url);
+    // a work tree with a `.git` folder: the git directory, and not the work tree
+    let tree = dir.join("tree");
+    make_git_dir(&tree.join(".git"));
+    std::fs::write(tree.join("note.md"), "secret").unwrap();
+    assert_eq!(folder(&tree), Ok(real(&tree.join(".git"))));
+    // a bare repository keeps its folder
+    let bare = dir.join("bare.git");
+    make_git_dir(&bare);
+    assert_eq!(folder(&bare), Ok(real(&bare)));
+    // a `.git` file whose `gitdir:` line leads to a folder elsewhere (a relative path counts from the work tree, an absolute one is taken as it is)
+    let store = dir.join("store").join("tree.git");
+    make_git_dir(&store);
+    let linked = dir.join("linked");
+    std::fs::create_dir_all(&linked).unwrap();
+    std::fs::write(linked.join(".git"), "gitdir: ../store/tree.git\n").unwrap();
+    assert_eq!(folder(&linked), Ok(real(&store)));
+    let absolute = dir.join("absolute");
+    std::fs::create_dir_all(&absolute).unwrap();
+    std::fs::write(absolute.join(".git"), format!("gitdir: {}\n", store.display())).unwrap();
+    assert_eq!(folder(&absolute), Ok(real(&store)));
+    // the git directory must pass the refusals itself: a `.git` file that names the home, `~/.ssh`, Shale's data, the vault, the top, or no repository at all
+    for (what, target) in [
+        ("the home", home.clone()),
+        ("~/.ssh", home.join(".ssh")),
+        ("the data of Shale", shale_data.clone()),
+        ("the vault", vault.clone()),
+        ("the vault's git directory", vault.join(".git")),
+        ("the top of the file system", PathBuf::from("/")),
+        ("a folder that is no git directory", dir.join("store")),
+    ] {
+        let tree = dir.join(format!("trap-{}", what.chars().filter(|c| c.is_alphanumeric()).collect::<String>()));
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::write(tree.join(".git"), format!("gitdir: {}\n", target.display())).unwrap();
+        let answer = folder(&tree);
+        assert!(answer.is_err(), "a .git file that leads to {what} is refused: {answer:?}");
+    }
+    // a `.git` that is a link to the home is the home; a `.git` file with no `gitdir:` line, or an empty one, is no repository
+    #[cfg(unix)]
+    {
+        let sneaky = dir.join("sneaky");
+        std::fs::create_dir_all(&sneaky).unwrap();
+        std::os::unix::fs::symlink(&home, sneaky.join(".git")).unwrap();
+        assert!(folder(&sneaky).is_err(), "a link to the home");
+    }
+    for (name, text) in [("nogitdir", "hello\n"), ("empty", "gitdir:\n")] {
+        let tree = dir.join(name);
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::write(tree.join(".git"), text).unwrap();
+        assert!(folder(&tree).is_err(), "{name}");
+    }
+    // and the policy grants exactly that folder
+    let p = remote(&run, &Remote::Local(linked.clone()));
+    assert!(has(&p.read, &real(&store)) && has(&p.write, &real(&store)) && !has(&p.write, &real(&linked)), "{:?}", p.write);
 }

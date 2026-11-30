@@ -23,14 +23,13 @@ only hid the console window on Windows), so nothing said which program was confi
 2. **`Why`** is a short list of reasons: `OpensForTheUser` (the opener hands a file to the person's own program),
    `InstallsShale` (the updater, the relaunch, `--instance start`), `UsersOwnTool` (`ssh-keygen`, `ssh-add`,
    `secret-tool`, the host key probe: the person's own home and keys are the point), `SystemSetting` (`reg`,
-   `xcode-select`, `taskkill`), `TestOnly` (test builds and test support only), `DevTool` (the benchmark harness, BUILD-038: developer tooling on its own scratch repositories), and **`NotYetConfined`** for the programs that should get
-   a policy and have none yet (`git`, `curl`, `pandoc`, `ffmpeg`, `gpg`, `tar`, `perl`, `tlmgr`). A test lists the
-   files that still say `NotYetConfined`; the later steps of SEC-B13 convert them one by one and shorten the list, and
-   a file cannot join it.
+   `xcode-select`, `taskkill`), `TestOnly` (test builds and test support only), `DevTool` (the benchmark harness, BUILD-038: developer tooling on its own scratch repositories). There is no reason for "not yet": every start has a policy or one of these reasons, and a test fails for one without.
 3. **The policy** (`sandbox::Policy`) is denied by default: `read`, `write`, `network`, plus `ports` (when the
    network is allowed, only these TCP ports), a `budget` (`cpu_secs`, `file_size`, `address_space` through
    `setrlimit` on Unix) and an `env` (`Inherit`, or `Clean(names)`: an empty environment with only the named
-   variables).
+   variables). Every confined run on Unix also gets `RLIMIT_CORE` 0, whatever the budget says, so a program killed at
+   its limit or crashing on hostile input leaves no core dump of its memory (`PR_SET_DUMPABLE` is not used: `execve`
+   resets it, and clearing it earlier would break the writing of the user namespace's id maps).
 4. **The backends** are per system, and `sandbox::support()` says what each one does (SEC-061):
    - **Linux**: Landlock for files (ABI 1 and up), TCP connect and bind (ABI 4), the ports of the policy (ABI 4), and
      the scope of abstract unix sockets and signals (ABI 6); a user and network namespace of its own for a
@@ -44,12 +43,34 @@ only hid the console window on Windows), so nothing said which program was confi
      fork, and has rules for x86_64 and aarch64; a system call of another architecture (32-bit code on x86_64, whose
      `socketcall` would bypass the number check) and one with the x32 bit fails with `EPERM`, and any other
      architecture gets no filter (logged). A name is not a socket: `getaddrinfo` still resolves through `/etc/hosts`
-     and a UDP query to a resolver. `Policy::unix_sockets` (default `false`) opts a program out of the filter, only
-     for one that talks to a daemon of the person (gpg with gpg-agent, git with its askpass socket and ssh-agent) and for every policy with a network, because glibc may resolve names over a unix socket (nss-resolve, nscd; curl falls back to UDP only where it can read the resolver's files), each
-     with a comment naming the reason.
+     and a UDP query to a resolver. `Policy::unix_sockets` is an **allowlist** of socket files and socket folders
+     (empty by default); a non-empty one opts a program out of the filter, only for one that talks to a daemon of the
+     person (gpg with the socket folder of its home, git with its askpass folder and `SSH_AUTH_SOCK`) and for every
+     policy with a network, which names the sockets of the name lookup that are there (nss-resolve and nscd; curl falls
+     back to UDP only where it can read the resolver's files), each with a comment naming the reason.
+   - **Hidden roots** (SEC-060, SEC-B13 I-14): the filter cannot say *which* socket, so a program with a non-empty
+     allowlist could still reach every socket file of the person: the session bus (and from it `systemd --user`), the
+     system bus (polkit), `docker.sock`, X11, tmux, an editor's server. It gets a user and mount namespace of its own
+     (and a network namespace when it has no network; merged with the one of the offline policies): `/` is made
+     recursively private, and a fresh tmpfs covers each hidden root, `/run`, `/var/run`, `/tmp`, the home and
+     `$XDG_RUNTIME_DIR` (one inside another is covered with it). Below them only what the policy names exists: its
+     `read` places are bound back read-only, its `write` places and the allowed sockets read-write, from `O_PATH`
+     descriptors opened before the cover. Landlock is built as before and its rules are tied to inodes, so the binds
+     keep working; hiding takes away only what Landlock cannot, the sockets. Everything that allocates is done before
+     the fork (the plan: names, descriptors, the order of the binds); `pre_exec` makes system calls only, and enters
+     the working directory again through the new tree (the old one would lead round the tmpfs with `..`). A program
+     that is not Landlocked could undo the cover with `umount`; one that is cannot (Landlock refuses mount changes),
+     and `/proc/<pid>/root` of Shale is refused by its ptrace rule. Where an ordinary user may not make the
+     namespaces (user namespaces off, Ubuntu's AppArmor restriction), a probe child at first use says so; the program
+     then starts as with the filter alone, `sandbox::support()` says "unix sockets of the desktop are reachable: user
+     namespaces are off" and the one-time notice names the program. Not covered: abstract sockets before Landlock ABI
+     6 for a policy with a network (the scope and, offline, the network namespace cover them otherwise), and the places
+     that are not roots (`/var/tmp`, `/dev/shm`, `/mnt`).
    - **macOS**: `sandbox-exec -p <profile>` with an SBPL profile made from the policy, with `network-outbound` rules
      for the ports. The profile denies by default, which includes unix sockets (they are `network*` to it), so
-     nothing else is needed there; `unix_sockets` adds `(allow network-outbound (remote unix-socket))`.
+     nothing else is needed there; each entry of `unix_sockets` adds `(allow network-outbound (remote unix-socket
+     (path-literal "…")))` (or `(subpath "…")` for a folder), and a policy with the whole network gets
+     `(deny network-outbound (remote unix-socket))` after `(allow network*)` first. No blanket unix-socket rule.
    - **Windows** (owner decision 2026-11-29): **low integrity** through a **trampoline**. `std::process::Command`
      cannot start a process with a token of its own, and a `Child` cannot be made from the handle that
      `CreateProcessAsUserW` returns, so `program::confined` returns a command that starts **Shale's own executable**
@@ -79,11 +100,20 @@ only hid the console window on Windows), so nothing said which program was confi
 ## Consequences
 
 - Every new start of a program has to decide; a plain `Command::new` or a bare `unconfined` fails a test.
-- `NotYetConfined` is a debt that is visible and counted. SEC-B13's later steps pay it down.
+- `NotYetConfined` was a debt that was visible and counted; SEC-B13's later steps paid it down and the variant is gone (see Status below).
 - The TeX policy and behaviour are unchanged; only the way the command is made moved into the chokepoint.
 - **Windows confines writes only, and only programs whose writes all go to temporary folders**, through the trampoline above: `support()` reports `files` true, `network` false
   and the missing reads and network, so Settings → Help says "partly confined". A program started with the
   trampoline costs one more process start (Shale's own executable, which does nothing but the steps above).
+
+## Status after SEC-B13
+
+Every start of a program in Shale's code now has a policy (`program::confined`) or a named `Why` (`program::unconfined`);
+`Why::NotYetConfined` is gone and `tests/no_console_window.rs` keeps it so. The importers have budgets and neutralisation
+(SEC-056 to SEC-059). The caller table, the tests and what stays open (Windows confines writes only, the macOS profiles are
+only text-tested, the fallback without user namespaces, abstract sockets below Landlock ABI 6, the programs that are
+unconfined by reason, the Matrix SDK's missing streaming cap) are the spec row
+[SEC-062](../spec/features.md), with SEC-060 and SEC-061 for the details.
 
 ## Alternatives
 

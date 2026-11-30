@@ -172,14 +172,9 @@ fn last() {
     assert_eq!(in_helper, 1);
 }
 
-/// The files that start a program with `Why::NotYetConfined` (SEC-060): a program there should get a policy and has none
-/// yet. Later steps of SEC-B13 convert them and take their lines out of this list; a file that is not in it
-/// cannot start a program without a policy and a real reason.
-const NOT_YET_CONFINED: [&str; 0] = [];
-
-/// The production files that call `program::unconfined(` without a `Why::…` in the call, and those that say `NotYetConfined`.
-fn unconfined_starts(files: &[(String, String)]) -> (Vec<String>, Vec<String>) {
-    let (mut no_reason, mut not_yet) = (Vec::new(), Vec::new());
+/// The production files that call `program::unconfined(` without a `Why::…` in the call.
+fn unconfined_starts(files: &[(String, String)]) -> Vec<String> {
+    let mut no_reason = Vec::new();
     for (rel, text) in files {
         if is_test_file(rel) || rel == HELPER {
             continue;
@@ -188,42 +183,36 @@ fn unconfined_starts(files: &[(String, String)]) -> (Vec<String>, Vec<String>) {
             if line.contains("program::unconfined(") && !line.contains("Why::") {
                 no_reason.push(format!("{rel}:{n}: {}", line.trim()));
             }
-            if line.contains("Why::NotYetConfined") && !not_yet.contains(rel) {
-                not_yet.push(rel.clone());
-            }
         }
     }
-    (no_reason, not_yet)
+    no_reason
 }
 
-// spec: SEC-060
+// spec: SEC-060, SEC-062
 #[test]
-fn sec_060_every_start_without_a_policy_names_its_reason_and_the_not_yet_confined_files_are_listed() {
+fn sec_060_every_start_without_a_policy_names_its_reason() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut paths = Vec::new();
     sources(&root.join("src"), &mut paths);
     paths.sort();
     let files: Vec<(String, String)> = paths.iter().map(|p| (p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/"), fs::read_to_string(p).unwrap())).collect();
-    let (no_reason, mut not_yet) = unconfined_starts(&files);
+    let no_reason = unconfined_starts(&files);
     assert!(no_reason.is_empty(), "`program::unconfined(…, Why::…)` names why the program has no policy (SEC-060):\n{}", no_reason.join("\n"));
-    not_yet.sort();
-    assert_eq!(not_yet, NOT_YET_CONFINED, "the files that start a program with `Why::NotYetConfined`: convert one and take it out of the list, never add one");
     let confined = files.iter().filter(|(rel, t)| !is_test_file(rel) && rel != HELPER && production_lines(t).iter().any(|(_, l)| l.contains("program::confined("))).count();
     assert!(confined >= 1, "at least the TeX engine starts programs with a policy");
 }
 
-// spec: SEC-060
+// spec: SEC-060, SEC-062
 #[test]
-fn sec_060_the_scan_finds_a_start_without_a_reason_and_one_that_is_not_yet_confined() {
+fn sec_060_the_scan_finds_a_start_without_a_reason() {
     let files = [
         ("src/a.rs".to_string(), "fn f() { let c = crate::program::unconfined(\"git\"); }\n".to_string()),
-        ("src/b.rs".to_string(), "fn f() { let c = crate::program::unconfined(\"git\", crate::program::Why::NotYetConfined); }\n#[cfg(test)]\nmod tests { fn t() { program::unconfined(\"x\"); } }\n".to_string()),
+        ("src/b.rs".to_string(), "fn f() { let c = crate::program::unconfined(\"git\", crate::program::Why::OpensForTheUser); }\n#[cfg(test)]\nmod tests { fn t() { program::unconfined(\"x\"); } }\n".to_string()),
         ("src/c.rs".to_string(), "fn f() { let c = crate::program::unconfined(\"open\", crate::program::Why::OpensForTheUser); }\n".to_string()),
-        ("src/b_tests.rs".to_string(), "fn t() { program::unconfined(\"x\", Why::NotYetConfined); }\n".to_string()),
+        ("src/b_tests.rs".to_string(), "fn t() { program::unconfined(\"x\", Why::TestOnly); }\n".to_string()),
         (HELPER.to_string(), "pub fn unconfined(p: P, why: Why) {}\n".to_string()),
     ];
-    let (no_reason, not_yet) = unconfined_starts(&files);
+    let no_reason = unconfined_starts(&files);
     assert_eq!(no_reason.len(), 1, "{no_reason:?}");
     assert!(no_reason[0].starts_with("src/a.rs:1:"));
-    assert_eq!(not_yet, ["src/b.rs"]);
 }

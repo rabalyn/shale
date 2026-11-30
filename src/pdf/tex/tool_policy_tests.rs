@@ -188,7 +188,7 @@ mod kernel {
         let _ = cmd.output().expect("tar is there");
     }
 
-    // spec: SEC-060
+    // spec: SEC-060, SEC-062
     #[test]
     fn sec_060_tar_in_the_sandbox_cannot_write_outside_the_folder_it_unpacks_into() {
         if unconfined("tar", Why::TestOnly).arg("--version").output().is_err() || !crate::sandbox::available() {
@@ -257,11 +257,12 @@ fn sec_060_every_policy_with_network_may_open_unix_sockets_for_name_resolution()
     for (name, p) in &all {
         if p.network {
             with_network += 1;
-            assert!(p.unix_sockets, "{name} has the network and so needs the resolver's socket");
+            let resolver = curl::resolver_sockets();
+            assert!(resolver.iter().all(|s| p.unix_sockets.contains(s)), "{name} has the network and so needs the resolver's socket: {:?} of {:?}", p.unix_sockets, resolver);
         }
     }
     assert!(with_network >= 7, "the list holds the policies with a network: {with_network}");
     // the exception to "no network, no socket": the agent of gpg (a socket of the person's, not a name server)
-    let sockets_without_network: Vec<&str> = all.iter().filter(|(_, p)| !p.network && p.unix_sockets).map(|(n, _)| *n).collect();
+    let sockets_without_network: Vec<&str> = all.iter().filter(|(_, p)| !p.network && !p.unix_sockets.is_empty()).map(|(n, _)| *n).collect();
     assert_eq!(sockets_without_network, ["gpg in a throw-away home", "gpg on the person's keys"], "only the agent of gpg needs a socket without a network");
 }

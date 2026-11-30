@@ -24,6 +24,22 @@ pub fn system_read() -> Vec<PathBuf> {
     read
 }
 
+/// The sockets of the system that a name lookup may use: systemd-resolved's folder (`nss-resolve` talks varlink to it),
+/// the socket of `nscd`, and on macOS the one of `mDNSResponder`. Only the ones that are there; the list is what a
+/// policy with a network opts in with (SEC-B13 I-14): a unix socket of any other place stays out of reach.
+pub fn resolver_sockets() -> Vec<PathBuf> {
+    resolver_sockets_where(&|p| p.exists())
+}
+
+/// [`resolver_sockets`] with the test for "is there" given.
+pub fn resolver_sockets_where(exists: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
+    let mut all = vec!["/run/systemd/resolve", "/var/run/nscd/socket"];
+    if cfg!(target_os = "macos") {
+        all.push("/var/run/mDNSResponder");
+    }
+    all.into_iter().map(PathBuf::from).filter(|p| exists(p)).collect()
+}
+
 /// The variables that name a proxy; `curl` asks the environment for them (the lower case ones are the ones `curl`
 /// reads for `http`; `HTTP_PROXY` is left out on purpose: a CGI server sets it from a request header).
 const PROXY_VARS: [&str; 7] = ["https_proxy", "HTTPS_PROXY", "http_proxy", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"];
@@ -123,7 +139,7 @@ pub fn curl_with(f: &Fetch, env: &dyn Fn(&str) -> Option<String>) -> Policy {
     }
     let budget = Budget { cpu_secs: Some(f.timeout.as_secs() + 15), file_size: f.max_bytes.filter(|_| f.output_dir.is_some()).map(|b| b + (1 << 20)), address_space: None };
     // names may be resolved over a unix socket (nss-resolve, nscd; SEC-060): curl falls back to UDP only where it can read the resolver's files
-    Policy { read, write, network: true, ports, unix_sockets: true, budget, env: curl_env() }
+    Policy { read, write, network: true, ports, unix_sockets: resolver_sockets(), budget, env: curl_env() }
 }
 
 /// [`curl_with`] for the environment of this run of Shale.
@@ -148,7 +164,7 @@ pub fn tar(archive: &Path, into: &Path, timeout: Duration) -> Policy {
         write: vec![into.to_path_buf(), PathBuf::from("/dev/null")],
         network: false,
         ports: vec![],
-        unix_sockets: false,
+        unix_sockets: vec![],
         budget: Budget { cpu_secs: Some(timeout.as_secs() + 15), file_size: None, address_space: None },
         env: tar_env(),
     }
