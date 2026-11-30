@@ -231,12 +231,32 @@ mod kernel {
 
     // spec: SEC-060
     #[test]
-    fn sec_060_a_proxy_in_the_environment_is_seen() {
-        let env = |set: &'static [(&'static str, &'static str)]| move |n: &str| set.iter().find(|(k, _)| *k == n).map(|(_, v)| v.to_string());
-        assert!(!proxied(&no_env));
-        assert!(proxied(&env(&[("https_proxy", "http://proxy:3128")])));
-        assert!(proxied(&env(&[("ALL_PROXY", "socks5h://proxy")])));
-        assert!(!proxied(&env(&[("https_proxy", ""), ("no_proxy", "localhost")])), "an empty value and no_proxy alone name no proxy");
+    fn sec_060_the_default_target_of_a_curl_policy_is_public() {
         assert_eq!(curl_with(&fetch("https://example.org/", None), &no_env).target, Target::Public, "the default target of a curl policy");
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_the_proxy_curl_connects_to_is_chosen_by_scheme_and_no_proxy() {
+        let env = |set: &'static [(&'static str, &'static str)]| move |n: &str| set.iter().find(|(k, _)| *k == n).map(|(_, v)| v.to_string());
+        let some = |h: &str, p: u16| Some((h.to_string(), p));
+        assert_eq!(proxy_for(&no_env, true, "nas.lan"), None, "no proxy set");
+        assert_eq!(proxy_for(&env(&[("https_proxy", "http://proxy.corp:3128")]), true, "nas.lan"), some("proxy.corp", 3128));
+        assert_eq!(proxy_for(&env(&[("HTTPS_PROXY", "http://user:pw@10.0.0.2:8080/")]), true, "x.org"), some("10.0.0.2", 8080), "user info and path are not the host");
+        assert_eq!(proxy_for(&env(&[("https_proxy", "http://proxy:3128")]), false, "nas.lan"), None, "an https proxy is not used for http");
+        assert_eq!(proxy_for(&env(&[("http_proxy", "http://proxy:3128")]), false, "nas.lan"), some("proxy", 3128));
+        assert_eq!(proxy_for(&env(&[("HTTP_PROXY", "http://proxy:3128")]), false, "nas.lan"), None, "HTTP_PROXY is not read (CGI)");
+        assert_eq!(proxy_for(&env(&[("ALL_PROXY", "socks5h://[fd00::5]")]), true, "x.org"), some("fd00::5", 1080), "all_proxy for both, the default port of curl, a bracketed address");
+        assert_eq!(proxy_for(&env(&[("all_proxy", "http://p:1"), ("https_proxy", "http://q:2")]), true, "x.org"), some("q", 2), "the scheme's own variable first");
+        assert_eq!(proxy_for(&env(&[("https_proxy", "")]), true, "x.org"), None, "an empty value names no proxy");
+        // no_proxy: the host itself, the domain below, a leading dot or star, any case, a port, `*`
+        for list in ["nas.lan", "NAS.LAN", ".lan", "*.lan", "other,nas.lan", "other, nas.lan:5232", "*"] {
+            let set: &'static [(&str, &str)] = Box::leak(vec![("https_proxy", "http://proxy:3128"), ("NO_PROXY", Box::leak(list.to_string().into_boxed_str()))].into_boxed_slice());
+            assert_eq!(proxy_for(&env(set), true, "nas.lan"), None, "{list}");
+        }
+        for list in ["as.lan", "lan.example", "nas.lan.example.com", ""] {
+            let set: &'static [(&str, &str)] = Box::leak(vec![("https_proxy", "http://proxy:3128"), ("no_proxy", Box::leak(list.to_string().into_boxed_str()))].into_boxed_slice());
+            assert_eq!(proxy_for(&env(set), true, "nas.lan"), some("proxy", 3128), "{list}");
+        }
     }
 }

@@ -32,8 +32,13 @@ impl Pc {
     }
 
     fn mode(&self, policy: &Policy, program: Option<&Path>, install: &[PathBuf], unavailable: Option<&str>) -> Mode {
+        self.mode_where(policy, program, install, unavailable, &count_entries, &|_| true)
+    }
+
+    /// [`Pc::mode`] with the count of entries and the test for "the permissions of this file can be changed" given.
+    fn mode_where(&self, policy: &Policy, program: Option<&Path>, install: &[PathBuf], unavailable: Option<&str>, entries: &dyn Fn(&Path, usize) -> usize, can_grant: &dyn Fn(&Path) -> bool) -> Mode {
         let (temp, profile) = (self.p("temp"), self.p("profile"));
-        let facts = Facts { temp: &temp, profile: &profile, system_roots: &self.roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program, install, unavailable };
+        let facts = Facts { temp: &temp, profile: &profile, system_roots: &self.roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program, install, unavailable, entries, can_grant };
         decide(policy, &facts)
     }
 }
@@ -290,4 +295,136 @@ fn sec_061_the_support_line_says_the_container_confines_files_and_the_network_or
         "{}",
         no.describe()
     );
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_an_install_folder_below_the_profile_gets_a_tree_permission_only_when_it_looks_like_the_programs_own() {
+    let profile = Path::new("/c/Users/ann");
+    let ok = |path: &str, stem: &str| install_refusal(Path::new(path), stem, profile).is_none();
+    // the package managers' layouts, whatever the program is called
+    for layout in [
+        "/c/Users/ann/scoop/apps/pandoc/current",
+        "/c/Users/ann/scoop/apps/ffmpeg/7.0/bin",
+        "/c/Users/ann/AppData/Local/Programs/Tool",
+        "/c/Users/ann/AppData/Local/Programs/Tool/bin",
+        "/c/Users/ann/AppData/Local/Pandoc",
+        "/c/Users/ann/AppData/Local/Microsoft/WinGet/Packages/Gyan.FFmpeg_x/ffmpeg-7/bin",
+        "/c/Users/ann/AppData/Local/Microsoft/WinGet/Packages/JohnMacFarlane.Pandoc_x",
+    ] {
+        assert!(ok(layout, "other"), "{layout}");
+    }
+    // a folder named like the program, at any depth, without regard to case
+    for (named, stem) in [
+        ("/c/Users/ann/tools/ffmpeg-7.0/bin", "ffmpeg"),
+        ("/c/Users/ann/Tools/FFmpeg", "ffmpeg"),
+        ("/c/Users/ann/AppData/Local/Foo/pandoc-3.1", "pandoc"),
+        ("/c/Users/ann/Documents/tools/ffmpeg-7/bin", "ffmpeg"),
+        ("/c/Users/ann/Downloads/ffmpeg-7/bin", "FFmpeg"),
+        ("/c/Users/ann/OneDrive - Firma/Documents/pandoc", "pandoc"),
+    ] {
+        assert!(ok(named, stem), "{named}");
+    }
+    // the places that hold the person's own and the apps' data, and a folder that is not the program's
+    for refused in [
+        "/c/Users/ann/AppData",
+        "/c/Users/ann/AppData/Local",
+        "/c/Users/ann/AppData/Roaming",
+        "/c/Users/ann/AppData/LocalLow",
+        "/c/Users/ann/AppData/Local/Google",
+        "/c/Users/ann/AppData/Roaming/Mozilla",
+        "/c/Users/ann/AppData/Local/Programs",
+        "/c/Users/ann/AppData/Local/Microsoft/WinGet/Packages",
+        "/c/Users/ann/AppData/Local/Microsoft/Edge/User Data",
+        "/c/Users/ann/Documents/tools",
+        "/c/Users/ann/Downloads",
+        "/c/Users/ann/Downloads/stuff/bin",
+        "/c/Users/ann/Desktop/misc",
+        "/c/Users/ann/OneDrive/Documents/notes",
+        "/c/Users/ann/scoop/shims",
+        "/c/Users/ann/bin/x",
+        "/c/Users/ann",
+        "/c/Users/ann/Documents",
+    ] {
+        assert!(!ok(refused, "ffmpeg"), "{refused}");
+    }
+    // directly in AppData\Local or Roaming is refused although named like the program (only the known layouts pass)
+    assert!(!ok("/c/Users/ann/AppData/Local/ffmpeg", "ffmpeg"));
+    assert!(!ok("/c/Users/ann/AppData/Roaming/pandoc", "pandoc"));
+    assert!(!ok("/c/Users/ann/Documents/tools", ""), "a program with no name matches nothing");
+    // outside the profile nothing changes (Program Files is covered by the system's own permission; `C:\tools` is the install folder)
+    assert!(ok("/c/tools/anything", "ffmpeg") && ok("/d/apps/x/bin", "ffmpeg") && !ok("/c", "ffmpeg") && !ok("/c/Users", "ffmpeg"));
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_program_in_a_folder_of_the_apps_data_or_the_persons_files_runs_at_low_integrity_with_a_reason() {
+    let pc = Pc::new("ac-install-places");
+    for rel in ["profile/AppData/Local/other", "profile/AppData/Roaming/other", "profile/Documents/tools", "profile/Downloads/stuff", "profile/OneDrive/Desktop/x", "profile/AppData/Local/Programs"] {
+        std::fs::create_dir_all(pc.p(rel)).unwrap();
+        let exe = pc.file(&format!("{rel}/pandoc.exe"));
+        let reason = low_reason(pc.mode(&Policy::default(), Some(&exe), &[], None));
+        assert!(reason.contains("to give a permission on it") && reason.contains(&pc.p(rel).display().to_string()), "{rel}: {reason}");
+    }
+    // each accepted place gets its tree permission; the program's name counts, also below Documents
+    for rel in
+        ["profile/AppData/Local/Programs/Tool", "profile/scoop/apps/pandoc/current", "profile/AppData/Local/Microsoft/WinGet/Packages/X.Pandoc", "profile/Documents/tools/pandoc-3/bin", "profile/AppData/Local/Pandoc", "profile/tools/pandoc"]
+    {
+        std::fs::create_dir_all(pc.p(rel)).unwrap();
+        let exe = pc.file(&format!("{rel}/pandoc.exe"));
+        assert_eq!(grants(pc.mode(&Policy::default(), Some(&exe), &[], None)), vec![grant(pc.p(rel), false, true)], "{rel}");
+    }
+    // the install folders that the policy names (pandoc's data folder) are judged the same way
+    let exe = pc.file("tools/ffmpeg/bin/ffmpeg.exe");
+    let data = pc.p("profile/Documents/share");
+    std::fs::create_dir_all(&data).unwrap();
+    let reason = low_reason(pc.mode(&Policy { read: vec![data.clone()], ..Policy::default() }, Some(&exe), &[], None));
+    assert!(reason.contains("reads the folder"), "a folder that is neither the install folder nor Shale's: {reason}");
+    let reason = low_reason(pc.mode(&Policy { read: vec![data.clone()], ..Policy::default() }, Some(&exe), std::slice::from_ref(&data), None));
+    assert!(reason.contains("the person's own files"), "an install folder in Documents that is not named like the program: {reason}");
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_tree_permission_is_capped_at_twenty_thousand_entries() {
+    let pc = Pc::new("ac-cap");
+    let exe = pc.file("tools/ffmpeg/bin/ffmpeg.exe");
+    let counts = |n: usize| move |_: &Path, limit: usize| n.min(limit + 1);
+    let at_cap = pc.mode_where(&Policy::default(), Some(&exe), &[], None, &counts(MAX_TREE_ENTRIES), &|_| true);
+    assert_eq!(grants(at_cap), vec![grant(pc.p("tools/ffmpeg/bin"), false, true)], "exactly 20 000 is fine");
+    let over = low_reason(pc.mode_where(&Policy::default(), Some(&exe), &[], None, &counts(MAX_TREE_ENTRIES + 1), &|_| true));
+    assert!(over.contains("more than 20000 files"), "{over}");
+    // the count itself stops early and counts folders and files
+    let dir = test_dir::TestDir::new("ac-count");
+    for i in 0..5 {
+        std::fs::create_dir_all(dir.join(format!("d{i}/sub"))).unwrap();
+        std::fs::write(dir.join(format!("d{i}/sub/f")), b"x").unwrap();
+    }
+    assert_eq!(count_entries(&dir, 100), 15);
+    assert_eq!(count_entries(&dir, 7), 8, "stops one past the limit");
+    // Shale's own folder below the temporary folder is not counted
+    std::fs::create_dir_all(pc.p("temp/run/in")).unwrap();
+    let policy = Policy { read: vec![pc.p("temp/run/in")], ..Policy::default() };
+    let temp = pc.p("temp");
+    let huge = move |p: &Path, _: usize| if p.starts_with(&temp) { usize::MAX } else { 0 };
+    assert!(matches!(pc.mode_where(&policy, Some(&exe), &[], None, &huge, &|_| true), Mode::AppContainer { .. }));
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_file_whose_permissions_cannot_be_changed_runs_at_low_integrity_with_the_file_named() {
+    let pc = Pc::new("ac-no-dacl");
+    let exe = pc.file("windows/System32/prog.exe");
+    let (input, out) = (pc.file("profile/Documents/a.docx"), pc.file("temp/work/out.txt"));
+    let policy = Policy { read: vec![input.clone()], write: vec![out.clone()], ..Policy::default() };
+    assert!(matches!(pc.mode(&policy, Some(&exe), &[], None), Mode::AppContainer { .. }));
+    let all_but = |bad: PathBuf| move |p: &Path| p != bad;
+    let why = low_reason(pc.mode_where(&policy, Some(&exe), &[], None, &count_entries, &all_but(input.clone())));
+    assert_eq!(why, format!("cannot give the container access to {}", input.display()));
+    let why = low_reason(pc.mode_where(&policy, Some(&exe), &[], None, &count_entries, &all_but(out.clone())));
+    assert_eq!(why, format!("cannot give the container access to {}", out.display()), "also a write file");
+    // a file in a system folder needs no permission of its own
+    let sys = pc.file("windows/System32/data.bin");
+    let policy = Policy { read: vec![sys], ..Policy::default() };
+    assert!(matches!(pc.mode_where(&policy, Some(&exe), &[], None, &count_entries, &|_| false), Mode::AppContainer { .. }));
 }

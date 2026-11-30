@@ -163,9 +163,10 @@ are private, 127.0.0.0/8, `::1`, an IPv4 loopback in an IPv6 address and the uns
 requests for a stranger's address (`request_bytes_public`) are pinned to a public address and stay `Public`. The
 CalDAV and CardDAV requests to the person's own server are pinned on Windows to the address the server's name
 resolves to (`--resolve`, `netguard::pinned_target`, `dav::local_pin`), so the address that was classified is the one
-curl connects to, and a name that resolves to a private address is private only for that address. Not classified
-(`Public`, as before): a run behind a proxy (`https_proxy`, `all_proxy` ...: the connection goes to the proxy, whose address
-is not the server's) and a name with no address. **Linux and macOS ignore the field**: no pin is made there and nothing
+curl connects to, and a name that resolves to a private address is private only for that address. A name with several addresses is pinned to the first one. A run behind a proxy (`https_proxy` for https, `http_proxy` for
+http, then `all_proxy`, unless `no_proxy` names the host; `curl::proxy_for`): the connection goes to the proxy, so
+the proxy's host is pinned and classified instead of the server's (a proxy on the loopback keeps the low integrity level).
+Not classified (`Public`, as before): a name with no address. **Linux and macOS ignore the field**: no pin is made there and nothing
 about their confinement changes (Landlock and the macOS profile name ports, not networks).
 
 **How the program is started**: through the existing trampoline, which now starts the program with `CreateProcessW`
@@ -192,7 +193,13 @@ if it is not undone, so the design is built round three rules:
    read entry **on the file alone**, no inheritance. A folder gets an inherited entry only where it is a folder of
    Shale's (below the temporary folder: the work folder, written; an input folder it made, read) or the **install
    folder of the program** (read and execute), and never a broad one (`appcontainer::too_broad`: a drive, the
-   profile or a parent of it, a folder directly in the profile such as Documents or the vault's usual home). A
+   profile or a parent of it, a folder directly in the profile such as Documents or the vault's usual home). Below the
+   profile the install folder must also look like the program's own (`appcontainer::install_refusal`): a package
+   manager's layout (`scoop\apps\<x>`, `AppData\Local\Programs\<x>`, `AppData\Local\Pandoc`,
+   `AppData\Local\Microsoft\WinGet\Packages\<x>`) or a folder named like the program (`pandoc*`, `ffmpeg-7\bin`); never
+   `AppData` and the folders directly in its `Local`, `Roaming` and `LocalLow` (browser profiles, Shale's own data), and
+   Documents, Desktop, Downloads and OneDrive only below a folder named like the program. More than 20 000 entries is
+   also too much. Anything refused runs at the low integrity level with the reason named. A
    permission on a folder goes onto **every file in it**, one by one (`SetNamedSecurityInfo` rewrites the inherited
    entries below), so a folder that may hold the person's thousands of notes is not an option; that is why `git` and the
    Word export, which read the vault, are not in the container (below). What `ALL APPLICATION PACKAGES` already reads
@@ -228,7 +235,10 @@ cannot be given (the path is gone, the file system keeps no permissions: FAT, so
 |---|---|---|
 | `curl` (downloads, update check, CTAN, mirror probe) with a port | container, `internetClient` | reads the system and the person's certificate file (one file entry), writes its output folder only when that is a temporary folder |
 | `curl` of CalDAV/CardDAV, pinned to a private address (RFC 1918, shared, link-local, unique local) | container, `privateNetworkClientServer` only | the person's server on the local network (SEC-B14, `Policy::target`) |
-| `curl` of CalDAV/CardDAV, pinned to the loopback (127.0.0.1, `::1`) | low integrity ("its server is on this computer ...") | a container cannot connect to the loopback without an exemption that needs administrator rights, which Shale does not make |
+| `curl` of CalDAV/CardDAV behind a proxy | the capability of the proxy's address (private: `privateNetworkClientServer`, public: `internetClient`) | the connection goes to the proxy, which is pinned and classified instead of the server (`curl::proxy_for`); a proxy on this computer is low integrity |
+| a program whose input file's permissions the person cannot change | low integrity ("cannot give the container access to ...") | a read-only share, another owner's file or a network drive without the right to change permissions; decided before the start |
+| a program in a folder that is not its own install (`AppData\Local`, Downloads, Documents ...) or with over 20 000 entries | low integrity ("a folder of the apps' data", "of the person's own files", "a folder with more than 20000 files") | a permission on a folder goes onto every file in it |
+| `curl` of CalDAV/CardDAV, pinned to the loopback (127.0.0.1, `::1`) | low integrity ("its server ... is on this computer ...") | a container cannot connect to the loopback without an exemption that needs administrator rights, which Shale does not make |
 | `curl` with no named port (an http address for this computer) | low integrity | a container cannot connect to the loopback |
 | `tar` (TeX archives) | container, no capability | one archive file (read), the target folder (write, temporary) |
 | pandoc, the Word import and the version check | container, no capability | the Word file (one file entry), the filter, the install folder (read), the work folder (write) |

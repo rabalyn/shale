@@ -365,3 +365,21 @@ fn sec_060_two_runs_that_share_a_folder_do_not_take_its_permission_off_for_each_
     assert!(long.wait().unwrap().success());
     assert_eq!(permissions(&install), before, "and goes when the last run ends");
 }
+
+// spec: SEC-060
+// proves: the trampoline itself still fails with 125, and starts nothing, for a file whose permissions it cannot change (the
+// owner's WRITE_DAC cut off); the fall back to low integrity for such a file is decided by Shale before the trampoline is
+// started (the unit test `sec_060_a_file_without_the_right_to_change_its_permissions_is_not_given_to_the_container` of `sandbox/windows.rs`)
+#[test]
+fn sec_060_a_grant_on_a_file_without_write_dac_fails_the_trampoline_start_without_running_the_program() {
+    let place = Place::new("win-ac-no-wdac");
+    let input = place.at("input").join("in.txt");
+    let set = Command::new("icacls").arg(&input).args(["/inheritance:r", "/grant:r", "*S-1-3-4:(RC)", "*S-1-5-18:F"]).output().unwrap();
+    assert!(set.status.success(), "{set:?}");
+    let marker = place.at("work").join("started.txt");
+    let what = format!("write:{}", marker.display());
+    let mut grants = place.usual();
+    grants[1] = ("read", input);
+    assert_eq!(place.run(&grants, false, &what).status.code(), Some(125), "the permission cannot be added");
+    assert!(!marker.exists(), "the program never ran");
+}

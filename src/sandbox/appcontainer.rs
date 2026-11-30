@@ -99,6 +99,36 @@ pub struct Facts<'a> {
     pub install: &'a [PathBuf],
     /// why the AppContainer cannot be used on this computer (its profile could not be made), when it cannot
     pub unavailable: Option<&'a str>,
+    /// how many entries (files and folders, links not followed) lie below a folder, counted only up to the given
+    /// number plus one (see [`count_entries`]); a permission on a folder goes onto every one of them
+    pub entries: &'a dyn Fn(&Path, usize) -> usize,
+    /// whether the person may change the list of permissions of a file (it is a file of theirs on a drive they can
+    /// write the permissions of); a read-only share, another owner or a network drive without it says no
+    pub can_grant: &'a dyn Fn(&Path) -> bool,
+}
+
+/// The most entries a tree permission may go onto (SEC-060): an install folder is a few thousand files, the
+/// person's own folder that a program happens to sit in is more.
+pub const MAX_TREE_ENTRIES: usize = 20_000;
+
+/// The number of entries (files and folders; a link counts as one and is not followed) below `dir`, counted until it
+/// is more than `limit`, so a huge folder is not walked to its end. Returns at most `limit + 1`.
+pub fn count_entries(dir: &Path, limit: usize) -> usize {
+    let mut count = 0;
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else { continue };
+        for e in entries.flatten() {
+            count += 1;
+            if count > limit {
+                return limit + 1;
+            }
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                todo.push(e.path());
+            }
+        }
+    }
+    count
 }
 
 /// How a start is confined.
@@ -151,6 +181,47 @@ pub fn too_broad(path: &Path, profile: &Path) -> bool {
     normal == 0 || under(profile, path) || path.parent().is_some_and(|p| under(p, profile) && under(profile, p))
 }
 
+/// Why a permission for the whole install folder `path` of a program (`stem` is its file name without the extension) may
+/// not be given, when it may not (SEC-060, SEC-B14). Outside the person's profile (Program Files, `C:\tools`) only
+/// [`too_broad`] counts. Below it a folder is the program's own install only when it is a known package layout
+/// (`scoop\apps\<x>`, `AppData\Local\Programs\<x>`, `AppData\Local\Pandoc`,
+/// `AppData\Local\Microsoft\WinGet\Packages\<x>`) or a folder of its path below the profile is named like the
+/// program (`pandoc*`, `ffmpeg-7\bin`, without regard to case). Never `AppData` itself, its `Local`, `Roaming` and
+/// `LocalLow` and the folders directly in them (browser profiles, Shale's own data), whatever they are called; and
+/// Documents, Desktop, Downloads and OneDrive only for a folder below one that is named like the program. A permission on
+/// a folder is written onto every file in it, one by one, so a program that sits in the wrong folder is not
+/// given one: it runs at the low integrity level instead.
+pub fn install_refusal(path: &Path, stem: &str, profile: &Path) -> Option<String> {
+    let broad = || Some(format!("it needs to read {}, a folder that holds too much of the person's to give a permission on it", path.display()));
+    if too_broad(path, profile) {
+        return broad();
+    }
+    if !under(path, profile) {
+        return None;
+    }
+    let rel: Vec<String> = path.components().skip(profile.components().count()).map(lower).collect();
+    let at = |i: usize| rel.get(i).map(String::as_str);
+    let layout = (at(0) == Some("scoop") && at(1) == Some("apps") && rel.len() >= 3)
+        || (at(0) == Some("appdata") && at(1) == Some("local") && at(2) == Some("programs") && rel.len() >= 4)
+        || (at(0) == Some("appdata") && at(1) == Some("local") && at(2) == Some("pandoc"))
+        || (at(0) == Some("appdata") && at(1) == Some("local") && at(2) == Some("microsoft") && at(3) == Some("winget") && at(4) == Some("packages") && rel.len() >= 6);
+    if layout {
+        return None;
+    }
+    if at(0) == Some("appdata") && rel.len() <= 3 {
+        return Some(format!("it needs to read {}, a folder of the apps' data (browser profiles, Shale's own files), to give a permission on it", path.display()));
+    }
+    let stem = stem.to_lowercase();
+    // the folders of the person's own files count only below the folder that is named like the program
+    let personal = at(0).is_some_and(|c| matches!(c, "documents" | "desktop" | "downloads") || c.starts_with("onedrive"));
+    let named = !stem.is_empty() && rel.iter().skip(usize::from(personal)).any(|c| c.starts_with(&stem));
+    if named {
+        return None;
+    }
+    let place = if personal { "a folder of the person's own files" } else { "a folder that is not the program's own install" };
+    Some(format!("it needs to read {}, {place} (not named like the program and not a package manager's folder), to give a permission on it", path.display()))
+}
+
 /// The mode of a start of `policy` (the program is `facts.program`). In this order: a write folder that is not a
 /// temporary folder means no confinement (as before); then everything that an AppContainer cannot do means the low
 /// integrity level, each with its reason; else the AppContainer with the permissions it needs.
@@ -174,7 +245,7 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
         return low("it talks to a daemon of the person (an agent), whose socket on Windows is a loopback connection that an AppContainer cannot make");
     }
     if policy.network && policy.target == Target::Loopback {
-        return low("its server is on this computer (127.0.0.1, ::1), which an AppContainer cannot connect to without a loopback exemption that needs administrator rights");
+        return low("its server, or the proxy it goes through (the proxy is on this machine), is on this computer (127.0.0.1, ::1), which an AppContainer cannot connect to without a loopback exemption that needs administrator rights");
     }
     if policy.network && policy.ports.is_empty() {
         return low("it may connect to any port, which includes this computer itself, and an AppContainer cannot connect to it");
@@ -186,9 +257,14 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     };
     for w in write.iter().filter(|w| (f.exists)(w)) {
         let real = resolve(w).unwrap_or_else(|| w.clone());
-        add(&mut grants, real.clone(), true, (f.is_dir)(&real));
+        let tree = (f.is_dir)(&real);
+        if !tree && !(f.can_grant)(&real) {
+            return cannot_grant(&real);
+        }
+        add(&mut grants, real, true, tree);
     }
     let exe_real = resolve(exe).unwrap_or_else(|| exe.to_path_buf());
+    let stem = exe.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let mut install: Vec<PathBuf> = f.install.iter().filter_map(|d| resolve(d)).collect();
     install.extend(exe_real.parent().map(Path::to_path_buf));
     let system = |p: &Path| f.system_roots.iter().any(|r| under(p, r));
@@ -201,10 +277,21 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
             continue;
         }
         if !(f.is_dir)(&real) {
+            if !(f.can_grant)(&real) {
+                return cannot_grant(&real);
+            }
             add(&mut grants, real, false, false);
         } else if below_strictly(&real, f.temp) || install.contains(&real) {
-            if too_broad(&real, f.profile) {
-                return Mode::LowIntegrity { why: format!("it needs to read {}, a folder that holds too much of the person's to give a permission on it", real.display()) };
+            let refusal = if below_strictly(&real, f.temp) {
+                too_broad(&real, f.profile).then(|| format!("it needs to read {}, a folder that holds too much of the person's to give a permission on it", real.display()))
+            } else {
+                install_refusal(&real, &stem, f.profile)
+            };
+            if let Some(why) = refusal {
+                return Mode::LowIntegrity { why };
+            }
+            if !below_strictly(&real, f.temp) && (f.entries)(&real, MAX_TREE_ENTRIES) > MAX_TREE_ENTRIES {
+                return Mode::LowIntegrity { why: format!("it needs to read {}, a folder with more than {MAX_TREE_ENTRIES} files in it, to give a permission on each of them", real.display()) };
             }
             add(&mut grants, real, false, true);
         } else {
@@ -212,6 +299,11 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
         }
     }
     Mode::AppContainer { grants, capabilities: capabilities(policy) }
+}
+
+/// The low integrity level for a run whose file the container cannot be given access to, decided before the start.
+fn cannot_grant(file: &Path) -> Mode {
+    Mode::LowIntegrity { why: format!("cannot give the container access to {}", file.display()) }
 }
 
 /// The check the trampoline makes again of what it is told to grant (the arguments come from Shale itself, but a

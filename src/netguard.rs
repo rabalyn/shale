@@ -37,12 +37,9 @@ pub fn classify(ip: IpAddr) -> Target {
 
 /// The address a request to `host` and `port` is pinned to and what kind it is, for a request that is not pinned by
 /// [`pin`] (a server of the person's own, SEC-060): the first of the addresses `resolve` gives, so that the address that
-/// is classified is the one curl connects to (`--resolve`), and never a guess from the host text. `None` when a proxy
-/// takes the connection (the server's address is not the one connected to) or the name has no address.
-pub fn pinned_target(host: &str, port: u16, proxied: bool, resolve: &dyn Fn(&str, u16) -> Vec<IpAddr>) -> Option<(SocketAddr, Target)> {
-    if proxied {
-        return None;
-    }
+/// is classified is the one curl connects to (`--resolve`), and never a guess from the host text. `None` when the name
+/// has no address. Behind a proxy the caller passes the proxy's host and port: that is the address curl connects to.
+pub fn pinned_target(host: &str, port: u16, resolve: &dyn Fn(&str, u16) -> Vec<IpAddr>) -> Option<(SocketAddr, Target)> {
     let bare = host.trim_start_matches('[').trim_end_matches(']');
     let ip = match bare.parse::<IpAddr>() {
         Ok(ip) => ip,
@@ -52,8 +49,8 @@ pub fn pinned_target(host: &str, port: u16, proxied: bool, resolve: &dyn Fn(&str
 }
 
 /// [`pinned_target`] with the system's resolver.
-pub fn pinned_target_system(host: &str, port: u16, proxied: bool) -> Option<(SocketAddr, Target)> {
-    pinned_target(host, port, proxied, &|h, p| (h, p).to_socket_addrs().map(|a| a.map(|a| a.ip()).collect()).unwrap_or_default())
+pub fn pinned_target_system(host: &str, port: u16) -> Option<(SocketAddr, Target)> {
+    pinned_target(host, port, &|h, p| (h, p).to_socket_addrs().map(|a| a.map(|a| a.ip()).collect()).unwrap_or_default())
 }
 
 fn public_v4(a: Ipv4Addr) -> bool {
@@ -164,19 +161,18 @@ mod tests {
             }
         };
         // a name that resolves to a private address: private, pinned to that very address
-        let (addr, kind) = pinned_target("nas.example.com", 5232, false, &names).unwrap();
+        let (addr, kind) = pinned_target("nas.example.com", 5232, &names).unwrap();
         assert_eq!((addr, kind), ("192.168.1.20:5232".parse().unwrap(), Target::Private));
         // text that looks private (a host called `192.168.1.1.example.com`, `localhost`-like labels) counts as what it resolves to
         for host in ["looks-private.example.com", "192.168.1.1.example.com", "localhost.example.com"] {
-            let got = pinned_target(host, 443, false, &|_, _| vec!["93.184.216.34".parse().unwrap()]).unwrap();
+            let got = pinned_target(host, 443, &|_, _| vec!["93.184.216.34".parse().unwrap()]).unwrap();
             assert_eq!(got.1, Target::Public, "{host}");
         }
         // an address in the URL is its own pin, also in brackets
-        assert_eq!(pinned_target("10.1.2.3", 80, false, &names).unwrap().1, Target::Private);
-        assert_eq!(pinned_target("[::1]", 80, false, &names).unwrap().1, Target::Loopback);
-        assert_eq!(pinned_target("[fd00::5]", 443, false, &names).unwrap().0, "[fd00::5]:443".parse().unwrap());
-        // a name with no address, and a run behind a proxy (the connection goes to the proxy): nothing to classify
-        assert!(pinned_target("unknown.example.com", 443, false, &names).is_none());
-        assert!(pinned_target("10.1.2.3", 80, true, &names).is_none());
+        assert_eq!(pinned_target("10.1.2.3", 80, &names).unwrap().1, Target::Private);
+        assert_eq!(pinned_target("[::1]", 80, &names).unwrap().1, Target::Loopback);
+        assert_eq!(pinned_target("[fd00::5]", 443, &names).unwrap().0, "[fd00::5]:443".parse().unwrap());
+        // a name with no address: nothing to classify
+        assert!(pinned_target("unknown.example.com", 443, &names).is_none());
     }
 }
