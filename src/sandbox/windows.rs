@@ -87,9 +87,36 @@ pub fn mode_of(program: &OsStr, policy: &Policy) -> (Mode, Option<PathBuf>) {
         (Ok(()), None) => Some("the person's profile folder is not known".to_string()),
         (Ok(()), Some(_)) => None,
     };
-    let facts =
-        Facts { temp: &temp, profile: profile.as_deref().unwrap_or(Path::new("")), system_roots: &roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program: exe.as_deref(), install: &install, unavailable: unavailable.as_deref() };
+    let facts = Facts {
+        temp: &temp,
+        profile: profile.as_deref().unwrap_or(Path::new("")),
+        system_roots: &roots,
+        exists: &|p| p.exists(),
+        is_dir: &|p| p.is_dir(),
+        program: exe.as_deref(),
+        install: &install,
+        unavailable: unavailable.as_deref(),
+        entries: &appcontainer::count_entries,
+        can_grant: &can_change_dacl,
+    };
     (appcontainer::decide(policy, &facts), exe)
+}
+
+/// Whether the permissions of the file `path` can be changed by this process: it opens with `READ_CONTROL | WRITE_DAC`
+/// (no data access), which a read-only share, another owner's file or a network drive without that right refuses.
+/// Asked before the start so the run can fall back to the low integrity level (SEC-060); nothing is changed.
+fn can_change_dacl(path: &Path) -> bool {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, READ_CONTROL, WRITE_DAC};
+    let Ok(name) = wide(path.as_os_str()) else { return false };
+    // SAFETY: `name` is NUL-terminated; no security attributes and no template; the handle (when valid) is closed below
+    let handle = unsafe { CreateFileW(name.as_ptr(), READ_CONTROL | WRITE_DAC, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, std::ptr::null_mut()) };
+    if handle == INVALID_HANDLE_VALUE {
+        return false;
+    }
+    // SAFETY: the handle was made above and is closed once
+    unsafe { CloseHandle(handle) };
+    true
 }
 
 /// The mandatory label that gives a folder and what is made in it the low level and forbids writes from below it
@@ -280,6 +307,74 @@ mod tests {
         let cmd = crate::program::confined("tool.exe", &policy);
         assert_eq!(cmd.get_program(), "tool.exe");
         assert!(sandbox::unconfined_reason(&policy).contains("not a temporary folder"));
+    }
+
+    /// A copy of this test program called `<stem>.exe` in a new folder `rel` below the real profile (removed at the end by the guard).
+    struct Installed {
+        dir: std::path::PathBuf,
+        exe: std::path::PathBuf,
+    }
+
+    impl Installed {
+        fn new(rel: &[&str], stem: &str) -> Installed {
+            let profile = crate::userdirs::home_dir().expect("the profile folder");
+            let mut dir = profile;
+            dir.extend(rel);
+            std::fs::create_dir_all(&dir).unwrap();
+            let exe = dir.join(format!("{stem}.exe"));
+            std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+            Installed { dir, exe }
+        }
+    }
+
+    impl Drop for Installed {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    // spec: SEC-060
+    // proves on a real profile: a program that sits directly in a folder of `AppData\Local` that is not a package layout is not given a
+    // container-readable tree over it; the real `mode_of` (real paths, the real count of entries) picks the low integrity level and says why
+    #[test]
+    fn sec_060_a_program_in_a_folder_of_appdata_local_runs_at_low_integrity_and_a_program_in_the_programs_layout_in_the_container() {
+        let unique = format!("shale-test-{}", std::process::id());
+        let policy = Policy::default();
+        let stray = Installed::new(&["AppData", "Local", &unique], "pandoc");
+        let (mode, _) = super::mode_of(stray.exe.as_os_str(), &policy);
+        match mode {
+            super::Mode::LowIntegrity { why } => assert!(why.contains("apps' data") || why.contains("AppContainer is not available"), "{why}"),
+            other => panic!("not at low integrity: {other:?}"),
+        }
+        let own = Installed::new(&["AppData", "Local", "Programs", &unique], "pandoc");
+        let (mode, _) = super::mode_of(own.exe.as_os_str(), &policy);
+        match (mode, super::container::profile_status()) {
+            (super::Mode::AppContainer { grants, .. }, Ok(())) => assert!(grants.iter().any(|g| g.tree && g.path == own.dir.canonicalize().map(crate::fsutil::plain_path).unwrap()), "{grants:?}"),
+            (super::Mode::LowIntegrity { why }, Err(_)) => assert!(why.contains("AppContainer is not available"), "{why}"),
+            (other, status) => panic!("{other:?} with the profile {status:?}"),
+        }
+    }
+
+    // spec: SEC-060
+    // proves on a real file system: the probe says yes for a file of the person's own, and no for one whose owner rights were cut to
+    // read-only (an OWNER RIGHTS entry without WRITE_DAC), the way a file the person cannot change the permissions of looks; the decision
+    // then falls back to low integrity naming the file, where before the run failed with 125
+    #[test]
+    fn sec_060_a_file_without_the_right_to_change_its_permissions_is_not_given_to_the_container() {
+        let dir = test_dir::TestDir::new("win-no-wdac");
+        let file = dir.join("input.docx");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(super::can_change_dacl(&file), "an ordinary file of the person's own");
+        let set = std::process::Command::new("icacls").arg(&file).args(["/inheritance:r", "/grant:r", "*S-1-3-4:(RC)", "*S-1-5-18:F"]).output().unwrap();
+        assert!(set.status.success(), "{set:?}");
+        assert!(!super::can_change_dacl(&file), "the owner has no WRITE_DAC any more");
+        let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("where.exe");
+        let policy = Policy { read: vec![file.clone()], ..Policy::default() };
+        let (mode, _) = super::mode_of(exe.as_os_str(), &policy);
+        match mode {
+            super::Mode::LowIntegrity { why } => assert!(why.contains("cannot give the container access to") || why.contains("AppContainer is not available"), "{why}"),
+            other => panic!("not at low integrity: {other:?}"),
+        }
     }
 
     // spec: SEC-061

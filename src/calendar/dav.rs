@@ -309,25 +309,29 @@ pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload,
     request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow: true, upload: Some(upload), public_only: false })
 }
 
-/// The `--resolve` argument that pins `origin` to `addr`.
-fn pin_arg(origin: &Origin, addr: std::net::SocketAddr) -> String {
+/// The `--resolve` argument that pins `host` and `port` (the server, or the proxy that curl connects to) to `addr`.
+fn pin_arg(host: &str, port: u16, addr: std::net::SocketAddr) -> String {
     let ip = if addr.is_ipv6() { format!("[{}]", addr.ip()) } else { addr.ip().to_string() };
-    format!("{}:{}:{ip}", origin.host, origin.port)
+    format!("{host}:{port}:{ip}")
 }
 
 /// For a request that is not for a stranger's public address (the person's own CalDAV or CardDAV server): on Windows
 /// (`windows`) the address that `resolve` gives the server's name is what curl is pinned to, and its kind (public,
 /// private, loopback) is what the AppContainer's network permission is chosen by (SEC-060, SEC-B14); the kind of the pinned address,
 /// never of the URL's text, so a name that resolves to a private address is private only for that address and curl cannot
-/// connect to another one. Elsewhere, and behind a proxy (`proxied`) or when the name has no address, nothing is pinned
-/// and the kind is the default (public): Linux and macOS ignore it, and nothing changes there.
-fn local_pin(origin: &Origin, windows: bool, proxied: bool, resolve: &dyn Fn(&str, u16) -> Vec<std::net::SocketAddr>) -> (Option<String>, crate::sandbox::Target) {
+/// connect to another one. Behind a proxy (`proxy`: the host and port that curl connects to, from [`crate::sandbox::curl::proxy_for`])
+/// the address curl connects to is the proxy's, so the proxy is what is pinned and classified (a proxy on this computer is
+/// loopback, on the local network private), not the server behind it. Elsewhere, and when the name has no address, nothing
+/// is pinned and the kind is the default (public): Linux and macOS ignore it, and nothing changes there.
+/// A name with several addresses is pinned to the first one that `resolve` gives (Windows only).
+fn local_pin(origin: &Origin, windows: bool, proxy: Option<(String, u16)>, resolve: &dyn Fn(&str, u16) -> Vec<std::net::SocketAddr>) -> (Option<String>, crate::sandbox::Target) {
     use crate::sandbox::Target;
     if !windows {
         return (None, Target::Public);
     }
-    match crate::netguard::pinned_target(&origin.host, origin.port, proxied, &|h, p| resolve(h, p).iter().map(std::net::SocketAddr::ip).collect()) {
-        Some((addr, target)) => (Some(pin_arg(origin, addr)), target),
+    let (host, port) = proxy.unwrap_or_else(|| (origin.host.clone(), origin.port));
+    match crate::netguard::pinned_target(&host, port, &|h, p| resolve(h, p).iter().map(std::net::SocketAddr::ip).collect()) {
+        Some((addr, target)) => (Some(pin_arg(&host, port, addr)), target),
         None => (None, Target::Public),
     }
 }
@@ -408,9 +412,9 @@ fn request_hop(method: &str, url: &str, headers: &[&str], body: &str, acct: &Acc
     let origin = check_url(url)?;
     let (pin, target) = if public_only && crate::netguard::enforced() {
         let a = crate::netguard::pin(&origin.host, origin.port)?;
-        (Some(pin_arg(&origin, a)), crate::sandbox::Target::Public)
+        (Some(pin_arg(&origin.host, origin.port, a)), crate::sandbox::Target::Public)
     } else {
-        local_pin(&origin, cfg!(windows), crate::sandbox::curl::proxied(&|n| std::env::var(n).ok()), &|h, p| crate::netguard::pinned_target_system(h, p, false).map(|(a, _)| a).into_iter().collect())
+        local_pin(&origin, cfg!(windows), crate::sandbox::curl::proxy_for(&|n| std::env::var(n).ok(), origin.scheme == "https", &origin.host), &|h, p| crate::netguard::pinned_target_system(h, p).map(|(a, _)| a).into_iter().collect())
     };
     if !method.chars().all(|c| c.is_ascii_uppercase()) || method.is_empty() {
         return Err(format!("bad request method {method:?}"));
@@ -997,22 +1001,48 @@ pub(crate) mod tests {
                 "nas.lan" => vec![std::net::SocketAddr::new("192.168.1.20".parse().unwrap(), p)],
                 "dav.example.com" => vec![std::net::SocketAddr::new("93.184.216.34".parse().unwrap(), p)],
                 "sneaky.example.com" => vec![std::net::SocketAddr::new("127.0.0.1".parse().unwrap(), p)],
+                "proxy.lan" => vec![std::net::SocketAddr::new("10.0.0.9".parse().unwrap(), p)],
+                "proxy.example.com" => vec![std::net::SocketAddr::new("93.184.216.34".parse().unwrap(), p)],
                 _ => vec![],
             }
         };
         // Windows: the pin is the address that was classified
-        assert_eq!(local_pin(&at("https://nas.lan:5232/"), true, false, &names), (Some("nas.lan:5232:192.168.1.20".into()), Target::Private));
-        assert_eq!(local_pin(&at("https://dav.example.com/"), true, false, &names), (Some("dav.example.com:443:93.184.216.34".into()), Target::Public));
-        assert_eq!(local_pin(&at("http://sneaky.example.com:5232/"), true, false, &names).1, Target::Loopback, "a name that resolves to this computer is loopback whatever it is called");
-        assert_eq!(local_pin(&at("http://127.0.0.1:5232/"), true, false, &names), (Some("127.0.0.1:5232:127.0.0.1".into()), Target::Loopback));
-        assert_eq!(local_pin(&at("http://[fd00::5]:5232/"), true, false, &names).1, Target::Private);
-        assert_eq!(local_pin(&at("https://192.168.0.10/"), true, false, &names).0.as_deref(), Some("192.168.0.10:443:192.168.0.10"));
-        // no address, or a proxy that takes the connection: not pinned, public (as before)
-        assert_eq!(local_pin(&at("https://gone.example/"), true, false, &names), (None, Target::Public));
-        assert_eq!(local_pin(&at("https://nas.lan/"), true, true, &names), (None, Target::Public));
+        assert_eq!(local_pin(&at("https://nas.lan:5232/"), true, None, &names), (Some("nas.lan:5232:192.168.1.20".into()), Target::Private));
+        assert_eq!(local_pin(&at("https://dav.example.com/"), true, None, &names), (Some("dav.example.com:443:93.184.216.34".into()), Target::Public));
+        assert_eq!(local_pin(&at("http://sneaky.example.com:5232/"), true, None, &names).1, Target::Loopback, "a name that resolves to this computer is loopback whatever it is called");
+        assert_eq!(local_pin(&at("http://127.0.0.1:5232/"), true, None, &names), (Some("127.0.0.1:5232:127.0.0.1".into()), Target::Loopback));
+        assert_eq!(local_pin(&at("http://[fd00::5]:5232/"), true, None, &names).1, Target::Private);
+        assert_eq!(local_pin(&at("https://192.168.0.10/"), true, None, &names).0.as_deref(), Some("192.168.0.10:443:192.168.0.10"));
+        // no address: not pinned, public (as before)
+        assert_eq!(local_pin(&at("https://gone.example/"), true, None, &names), (None, Target::Public));
+        // a name with several addresses is pinned to the first one
+        let two = |_: &str, p: u16| vec![std::net::SocketAddr::new("192.168.1.20".parse().unwrap(), p), std::net::SocketAddr::new("93.184.216.34".parse().unwrap(), p)];
+        assert_eq!(local_pin(&at("https://multi.lan/"), true, None, &two), (Some("multi.lan:443:192.168.1.20".into()), Target::Private));
+        // behind a proxy the address curl connects to is the proxy's: it is pinned and classified, not the server
+        let via = |proxy: &str, nas: bool| {
+            let env = |n: &str| (n == "https_proxy").then(|| proxy.to_string());
+            let host = if nas { "nas.lan" } else { "dav.example.com" };
+            let o = at(&format!("https://{host}/"));
+            local_pin(&o, true, crate::sandbox::curl::proxy_for(&env, true, &o.host), &names)
+        };
+        assert_eq!(via("http://proxy.lan:3128", false), (Some("proxy.lan:3128:10.0.0.9".into()), Target::Private), "a public server behind a proxy on the local network needs the local network capability");
+        assert_eq!(via("http://proxy.example.com:3128", true), (Some("proxy.example.com:3128:93.184.216.34".into()), Target::Public), "a server on the local network behind a public proxy needs the internet one");
+        assert_eq!(via("http://sneaky.example.com:3128", true).1, Target::Loopback, "a proxy on this computer keeps the low integrity level");
+        assert_eq!(via("http://127.0.0.1:3128", false), (Some("127.0.0.1:3128:127.0.0.1".into()), Target::Loopback));
+        assert_eq!(via("", true), (Some("nas.lan:443:192.168.1.20".into()), Target::Private), "no proxy: the server");
+        assert_eq!(via("http://gone.example:3128", true), (None, Target::Public), "a proxy with no address is not pinned");
+        // NO_PROXY names the server: the proxy is not used, the server is classified
+        let env = |n: &str| match n {
+            "https_proxy" => Some("http://proxy.example.com:3128".to_string()),
+            "NO_PROXY" => Some(".lan".to_string()),
+            _ => None,
+        };
+        let o = at("https://nas.lan/");
+        assert_eq!(local_pin(&o, true, crate::sandbox::curl::proxy_for(&env, true, &o.host), &names), (Some("nas.lan:443:192.168.1.20".into()), Target::Private));
+        assert_eq!(local_pin(&o, false, Some(("proxy.lan".into(), 3128)), &names), (None, Target::Public), "Linux and macOS ignore the proxy too");
         // Linux and macOS: nothing pinned, nothing changes whatever the address is
         for url in ["https://nas.lan/", "http://127.0.0.1:5232/", "https://dav.example.com/"] {
-            assert_eq!(local_pin(&at(url), false, false, &names), (None, Target::Public), "{url}");
+            assert_eq!(local_pin(&at(url), false, None, &names), (None, Target::Public), "{url}");
         }
         // the policy of a request carries the kind
         let args = |c: &std::process::Command| c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
