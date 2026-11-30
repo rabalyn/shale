@@ -757,15 +757,15 @@ fn legacy_json_path(current: &Path) -> PathBuf {
 }
 
 impl Config {
-    /// The layout of the key labels of the keymap view: the setting, else the default of the machine (KEY-065).
-    pub fn keyboard_layout(&self) -> crate::keymap_view::Layout {
-        self.keyboard_layout.as_deref().and_then(crate::keymap_view::Layout::from_id).unwrap_or_else(crate::keymap_view::default_layout)
+    /// The layout of the key labels of the keymap view: the setting, else `default`, the one the app read at startup (KEY-065).
+    pub fn keyboard_layout(&self, default: crate::keymap_view::Layout) -> crate::keymap_view::Layout {
+        self.keyboard_layout.as_deref().and_then(crate::keymap_view::Layout::from_id).unwrap_or(default)
     }
 
     /// Set the layout; the setting is left out of the file when it is the default one. True when the setting changed.
-    pub fn set_keyboard_layout(&mut self, layout: crate::keymap_view::Layout) -> bool {
+    pub fn set_keyboard_layout(&mut self, layout: crate::keymap_view::Layout, default: crate::keymap_view::Layout) -> bool {
         let before = self.keyboard_layout.clone();
-        self.keyboard_layout = (layout != crate::keymap_view::default_layout()).then(|| layout.id().to_string());
+        self.keyboard_layout = (layout != default).then(|| layout.id().to_string());
         self.keyboard_layout != before
     }
 

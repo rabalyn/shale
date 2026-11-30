@@ -59,16 +59,16 @@ impl State {
     }
 
     /// Take the layout from the settings (`keyboard_layout`, else the default of the machine, KEY-065): called before each frame.
-    pub fn sync_in(&mut self, cfg: &crate::config::Config) {
-        self.layout = cfg.keyboard_layout();
+    pub fn sync_in(&mut self, cfg: &crate::config::Config, default: Layout) {
+        self.layout = cfg.keyboard_layout(default);
     }
 
     /// Put a layout the user chose into the settings, saved only when it differs from the default (KEY-065); true when the settings changed.
-    pub fn sync_out(&mut self, cfg: &mut crate::config::Config) -> bool {
+    pub fn sync_out(&mut self, cfg: &mut crate::config::Config, default: Layout) -> bool {
         if !std::mem::take(&mut self.picked) {
             return false;
         }
-        cfg.set_keyboard_layout(self.layout)
+        cfg.set_keyboard_layout(self.layout, default)
     }
 
     /// The model for the keymap, made again when the keys or the system changed, and the keys it is made from.

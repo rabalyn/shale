@@ -100,10 +100,6 @@ pub fn default_with(p: &Probe) -> Layout {
 
 /// The default layout of this machine, read once.
 pub fn default_layout() -> Layout {
-    // the tests do not depend on the machine they run on
-    if cfg!(test) {
-        return Layout::Us;
-    }
     static LAYOUT: OnceLock<Layout> = OnceLock::new();
     *LAYOUT.get_or_init(|| {
         let env = |k: &str| std::env::var(k).ok();

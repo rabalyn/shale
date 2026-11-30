@@ -606,6 +606,8 @@ pub struct ShaleApp {
     pub boards: crate::board::Boards,
     /// The keyboard view of the Keymap tab (KEY-058).
     pub keymap_view: crate::keymap_view::State,
+    /// The layout the keymap view starts with, read once at startup (KEY-065); the tests give it by hand.
+    pub default_layout: crate::keymap_view::Layout,
     /// The mode and sort of the Unlinked notes tab and its list (NAV-072).
     pub unlinked: crate::unlinked::Unlinked,
     pub tasks: TasksFilter,
@@ -936,6 +938,7 @@ impl ShaleApp {
             query_blocks: Default::default(),
             boards: Default::default(),
             keymap_view: Default::default(),
+            default_layout: crate::keymap_view::default_layout(),
             unlinked: Default::default(),
             tasks: TasksFilter::default(),
             graphs: Graphs::new(),
