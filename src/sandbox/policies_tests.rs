@@ -131,6 +131,51 @@ fn sec_060_the_data_folders_of_a_pandoc_are_found_for_a_relocatable_a_system_and
 
 // spec: SEC-060
 #[test]
+fn sec_060_the_persons_pandoc_user_data_folder_is_never_an_install_data_folder_even_for_a_pandoc_in_their_local_bin() {
+    let dir = test_dir::TestDir::new("policy-data-user");
+    let home = dir.join("home");
+    let local = home.join(".local");
+    let canary = local.join("share").join("pandoc");
+    for d in [local.join("bin"), canary.clone(), home.join(".pandoc"), home.join("share").join("pandoc")] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(canary.join("canary.lua"), b"x").unwrap();
+    // a fake pandoc in ~/.local/bin: root ~/.local, whose share/pandoc is the person's own folder
+    let user = user_data_dirs(Some(&home), None);
+    assert_eq!(user, vec![canary.clone(), home.join(".pandoc")]);
+    assert!(pandoc_data_under_with(&local, Some(&home), &user).is_empty());
+    // XDG_DATA_HOME elsewhere: that folder is the user folder and is not granted, ~/.local/share/pandoc is no longer one
+    let (xroot, xdg) = (dir.join("xroot"), dir.join("xroot").join("share"));
+    std::fs::create_dir_all(xdg.join("pandoc")).unwrap();
+    let user = user_data_dirs(Some(&home), Some(&xdg));
+    assert_eq!(user, vec![xdg.join("pandoc"), home.join(".pandoc")]);
+    assert!(pandoc_data_under_with(&xroot, Some(&home), &user).is_empty());
+    assert_eq!(pandoc_data_under_with(&local, Some(&home), &user), vec![canary.clone()], "no longer the user folder (and so install data again)");
+    // a relative XDG_DATA_HOME is ignored, as pandoc does
+    assert_eq!(user_data_dirs(Some(&home), Some(Path::new("rel"))), user_data_dirs(Some(&home), None));
+    // ~/.pandoc is never granted, whatever the root
+    assert!(!pandoc_data_under_with(&home, Some(&home), &user).contains(&home.join(".pandoc")));
+    // a root that is the home itself (~/bin/pandoc, ~/share/pandoc) gets nothing
+    assert!(pandoc_data_under_with(&home, Some(&home), &user).is_empty());
+    // a system prefix keeps its share/pandoc; a link into the user folder is dropped by its real path
+    let prefix = dir.join("usr");
+    std::fs::create_dir_all(prefix.join("share").join("pandoc")).unwrap();
+    assert_eq!(pandoc_data_under_with(&prefix, Some(&home), &user_data_dirs(Some(&home), None)), vec![prefix.join("share").join("pandoc")]);
+    #[cfg(unix)]
+    {
+        let linked = dir.join("linked");
+        std::fs::create_dir_all(linked.join("share")).unwrap();
+        std::os::unix::fs::symlink(&canary, linked.join("share").join("pandoc")).unwrap();
+        assert!(pandoc_data_under_with(&linked, Some(&home), &user_data_dirs(Some(&home), None)).is_empty());
+    }
+    // the cabal tuple folder below ~/.local is install data and stays
+    let tuple = local.join("share").join("x86_64-linux-ghc-9.6.7").join("pandoc-3.11");
+    std::fs::create_dir_all(&tuple).unwrap();
+    assert_eq!(pandoc_data_under_with(&local, Some(&home), &user_data_dirs(Some(&home), None)), vec![tuple]);
+}
+
+// spec: SEC-060
+#[test]
 fn sec_060_no_pandoc_policy_reads_a_user_data_folder_and_a_private_home_moves_it_into_the_work_folder() {
     let dir = test_dir::TestDir::new("policy-user-data");
     let pandoc = dir.join("bin").join("pandoc");

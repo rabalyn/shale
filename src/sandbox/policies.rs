@@ -64,8 +64,37 @@ pub fn install_dirs(program: &Path) -> Vec<PathBuf> {
 
 /// The data folders of a pandoc installed below `root` (the folder with `bin` in it), SEC-060: `<root>/share/pandoc`
 /// (a relocatable install, a distro's `/usr`, Homebrew, Nix) and the folder that cabal and stack make,
-/// `<root>/share/<arch>-<os>-ghc-<version>/pandoc-<version>`. Only folders that are there.
+/// `<root>/share/<arch>-<os>-ghc-<version>/pandoc-<version>`. Only folders that are there, and never the person's own
+/// pandoc user data folder ([`pandoc_data_under_with`]).
 pub fn pandoc_data_under(root: &Path) -> Vec<PathBuf> {
+    let home = crate::userdirs::home_dir();
+    let xdg = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+    let mut user = user_data_dirs(home.as_deref(), xdg.as_deref());
+    user.extend(crate::userdirs::data_dir().map(|d| d.join("pandoc")));
+    pandoc_data_under_with(root, home.as_deref(), &user)
+}
+
+/// The folders where pandoc looks for the person's own templates, filters and reference documents: `$XDG_DATA_HOME/pandoc`
+/// (else `<home>/.local/share/pandoc`) and the old `<home>/.pandoc`.
+pub fn user_data_dirs(home: Option<&Path>, xdg_data_home: Option<&Path>) -> Vec<PathBuf> {
+    let data = match xdg_data_home.filter(|d| d.is_absolute()) {
+        Some(x) => Some(x.to_path_buf()),
+        None => home.map(|h| h.join(".local").join("share")),
+    };
+    data.map(|d| d.join("pandoc")).into_iter().chain(home.map(|h| h.join(".pandoc"))).collect()
+}
+
+/// [`pandoc_data_under`] with the person's `home` and their pandoc user data folders `user` given. A pandoc in
+/// `~/.local/bin` has the root `~/.local`, whose `share/pandoc` is the person's own folder (their Lua filters and
+/// templates, which pandoc runs): it is not install data and is dropped, with anything below a user data folder
+/// (canonical paths compared), and a root that is the home itself (`~/bin/pandoc`) gets nothing. The cabal folder
+/// `share/<arch>-<os>-ghc-<version>/pandoc-<version>` may be below `~/.local`: it is data that cabal installed, not the person's.
+pub fn pandoc_data_under_with(root: &Path, home: Option<&Path>, user: &[PathBuf]) -> Vec<PathBuf> {
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    if home.is_some_and(|h| canon(h) == canon(root)) {
+        return Vec::new();
+    }
+    let user: Vec<PathBuf> = user.iter().map(|u| canon(u)).collect();
     let share = root.join("share");
     let mut found = Vec::new();
     let plain = share.join("pandoc");
@@ -85,6 +114,10 @@ pub fn pandoc_data_under(root: &Path) -> Vec<PathBuf> {
             found.extend(versions);
         }
     }
+    found.retain(|d| {
+        let c = canon(d);
+        !user.iter().any(|u| c.starts_with(u))
+    });
     found
 }
 
