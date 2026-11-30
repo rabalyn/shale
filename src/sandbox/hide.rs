@@ -274,7 +274,7 @@ impl Plan {
             return vec![];
         }
         let Ok(copies) = crate::fsutil::private_temp_root("shale-sshconf") else { return vec![] };
-        super::overlay::overlays(ssh_dir, &copies, 0, |p| policy.read.iter().any(|r| p.starts_with(r)))
+        super::overlay::overlays(ssh_dir, &copies, &super::overlay::Trust::new(0), |p| policy.read.iter().any(|r| p.starts_with(r)))
     }
 
     /// The places that are bound back, for the tests.
