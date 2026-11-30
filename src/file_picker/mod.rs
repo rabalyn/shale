@@ -178,12 +178,23 @@ pub enum Outcome {
 /// The system's own dialog. `pick` blocks until the person has answered: it is called from a worker thread.
 pub trait Native: Send + Sync {
     fn pick(&self, req: &Request) -> Outcome;
+
+    /// Tests: whether this is the system's own dialog (nothing is opened to find out).
+    #[cfg(test)]
+    fn is_system(&self) -> bool {
+        false
+    }
 }
 
 /// The dialog of the system: the xdg-desktop-portal on Linux, the native one on Windows and macOS.
 pub struct System;
 
 impl Native for System {
+    #[cfg(test)]
+    fn is_system(&self) -> bool {
+        true
+    }
+
     fn pick(&self, req: &Request) -> Outcome {
         let started = std::time::Instant::now();
         let mut d = rfd::FileDialog::new().set_title(&req.title);
@@ -224,7 +235,7 @@ impl Native for Answers {
     }
 }
 
-/// No system dialog: what a test build has, so that no test ever opens a real dialog.
+/// No system dialog: what a test window has, so that no test ever opens a real dialog.
 pub struct NoSystem;
 
 impl Native for NoSystem {
@@ -358,10 +369,18 @@ pub struct Host {
 
 impl Default for Host {
     fn default() -> Self {
-        // a test build has no system dialog, and nor has a run with `SHALE_OWN_FILE_PICKER` set, which
-        // the screenshots of Shale's own picker use (docs/screenshots/recipes.conf)
-        let own_only = cfg!(test) || std::env::var_os("SHALE_OWN_FILE_PICKER").is_some();
-        Host::with_native(if own_only { Arc::new(NoSystem) } else { Arc::new(System) })
+        Host::with_native(native_for(std::env::var_os("SHALE_OWN_FILE_PICKER")))
+    }
+}
+
+/// The dialog of a run: the system's, unless `SHALE_OWN_FILE_PICKER` is set (`own_only` is its value), which the
+/// screenshots of Shale's own picker use (docs/screenshots/recipes.conf). A test gives its window
+/// `Host::with_native(Arc::new(NoSystem))`, so that no test ever opens a real dialog.
+fn native_for(own_only: Option<std::ffi::OsString>) -> Arc<dyn Native> {
+    if own_only.is_some() {
+        Arc::new(NoSystem)
+    } else {
+        Arc::new(System)
     }
 }
 

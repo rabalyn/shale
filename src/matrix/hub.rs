@@ -59,6 +59,8 @@ pub(super) struct Hub {
     pub(super) out: Out,
     /// How long a sign-in waits for the browser (a test shortens it).
     pub(super) signin_timeout: Duration,
+    /// Whether an address with `http` to this computer is taken (only a test sets it, CHAT-201).
+    pub(super) allow_local_http: bool,
     live: Mutex<HashMap<String, Live>>,
     signin: Mutex<Option<Arc<AtomicBool>>>,
     /// One restore at a time: the chat and `Restore` both ask for the same account's client at start, and two
@@ -126,8 +128,8 @@ pub(super) async fn build_client(source: Source<'_>, dir: &std::path::Path, key:
 }
 
 impl Hub {
-    pub(super) fn new(layout: Layout, out: Out, signin_timeout: Duration) -> Hub {
-        Hub { layout, out, signin_timeout, live: Mutex::new(HashMap::new()), signin: Mutex::new(None), restoring: tokio::sync::Mutex::new(()), chats: Mutex::new(HashMap::new()) }
+    pub(super) fn new(layout: Layout, out: Out, signin_timeout: Duration, allow_local_http: bool) -> Hub {
+        Hub { layout, out, signin_timeout, allow_local_http, live: Mutex::new(HashMap::new()), signin: Mutex::new(None), restoring: tokio::sync::Mutex::new(()), chats: Mutex::new(HashMap::new()) }
     }
 
     fn live(&self) -> std::sync::MutexGuard<'_, HashMap<String, Live>> {
