@@ -1702,7 +1702,8 @@ mod tests {
                 let p = e.path();
                 if p.is_dir() {
                     // the benchmark harness (BUILD-038) writes generated data into temporary folders and its own result files: no user data
-                    if p.file_name().is_some_and(|n| n != "bench") {
+                    // a folder `x_tests` holds the submodules of `x_tests.rs`: test code like it
+                    if p.file_name().is_some_and(|n| n != "bench" && !n.to_string_lossy().ends_with("_tests")) {
                         stack.push(p);
                     }
                     continue;

@@ -227,7 +227,7 @@ that you know who can read it.
   latest reply under the root in the room. If the thread's first message was deleted, the box says so and is off. In the panel
   your own messages can be deleted but not edited yet.
 ![[chat-thread-box.png]]
-- **React to a message**: move the pointer over a message: a bar at its top right offers six emoji (👍 ❤️ 😂 😮 😢 🎉) and a button for the
+- **React to a message**: move the pointer over a message: a bar at its top right offers six emoji (👍 ❤ 😂 😮 😢 🎉) and a button for the
   whole emoji picker; **React…** in the message's menu opens the same picker. A click on an emoji puts your reaction on the message; a click on a
   chip under a message (it shows who reacted on hover, and is highlighted when it is yours) adds yours or takes it back. There is no undo window and
   no question: click again to undo. If the server refuses it, a message says why and the chip is as it was. A deleted message and one that cannot

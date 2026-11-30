@@ -167,7 +167,7 @@ fn candidate(root: &Path, rel: &Path) -> Result<Candidate, String> {
     let (abs, size) = checked_path(root, rel)?;
     let name = plain_name(&rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     let mut head = vec![0u8; 16];
-    let n = std::fs::File::open(&abs).and_then(|mut f| f.read(&mut head)).map_err(|e| format!("The file could not be read: {e}."))?;
+    let n = crate::fsutil::open_read(&abs).and_then(|mut f| f.read(&mut head)).map_err(|e| format!("The file could not be read: {e}."))?;
     head.truncate(n);
     let note = is_note(rel);
     let links_out = if note && size <= COUNT_LINKS_UP_TO { read_within(&abs, COUNT_LINKS_UP_TO).ok().and_then(|b| String::from_utf8(b).ok()).map_or(0, |t| count_links(&t)) } else { 0 };
