@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const CAP: u64 = MAX_CHAT_MEDIA_BYTES as u64;
@@ -28,9 +28,20 @@ struct Server {
     written: Arc<AtomicU64>,
     /// a connection that sent an endless body, or a length and no body, has ended (the client closed it)
     ended: Arc<AtomicBool>,
+    /// the head of every request that came (lower-cased)
+    heads: Arc<Mutex<Vec<String>>>,
 }
 
-fn respond(mut stream: TcpStream, files: &HashMap<&'static str, Vec<u8>>, written: &AtomicU64, ended: &AtomicBool) {
+/// What a stand-in server shares over its connections.
+struct Shared {
+    files: HashMap<&'static str, Vec<u8>>,
+    /// where `redir-<name>` sends the client: `<this>/_matrix/media/v3/download/x.org/<name>`
+    redirect_to: Option<String>,
+    heads: Arc<Mutex<Vec<String>>>,
+}
+
+fn respond(mut stream: TcpStream, shared: &Shared, written: &AtomicU64, ended: &AtomicBool) {
+    let files = &shared.files;
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") {
@@ -40,6 +51,7 @@ fn respond(mut stream: TcpStream, files: &HashMap<&'static str, Vec<u8>>, writte
         head.push(byte[0]);
     }
     let head = String::from_utf8_lossy(&head).into_owned();
+    shared.heads.lock().expect("heads").push(head.to_ascii_lowercase());
     let target = head.split_whitespace().nth(1).unwrap_or("").to_string();
     let name = target.rsplit('/').next().unwrap_or("").split('?').next().unwrap_or("").to_string();
     if target.contains("/versions") {
@@ -70,6 +82,10 @@ fn respond(mut stream: TcpStream, files: &HashMap<&'static str, Vec<u8>>, writte
             written.fetch_add(block.len() as u64, Ordering::SeqCst);
         }
     };
+    if let (Some(real), Some(to)) = (name.strip_prefix("redir-"), &shared.redirect_to) {
+        let _ = write!(stream, "HTTP/1.1 302 Found\r\nLocation: {to}/_matrix/media/v3/download/x.org/{real}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+    }
     match name.as_str() {
         // no Content-Length: the body ends when the connection does
         "endless" => {
@@ -125,20 +141,25 @@ fn respond(mut stream: TcpStream, files: &HashMap<&'static str, Vec<u8>>, writte
 }
 
 fn stand_in(files: Vec<(&'static str, Vec<u8>)>) -> Server {
+    stand_in_redirecting(files, None)
+}
+
+fn stand_in_redirecting(files: Vec<(&'static str, Vec<u8>)>, redirect_to: Option<String>) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let url = format!("http://{}", listener.local_addr().expect("an address"));
     let (written, ended) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
-    let files: Arc<HashMap<&'static str, Vec<u8>>> = Arc::new(files.into_iter().collect());
+    let heads = Arc::new(Mutex::new(Vec::new()));
+    let shared = Arc::new(Shared { files: files.into_iter().collect(), redirect_to, heads: heads.clone() });
     let (w, e) = (written.clone(), ended.clone());
     // the thread ends with the test process
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { continue };
-            let (files, w, e) = (files.clone(), w.clone(), e.clone());
-            std::thread::spawn(move || respond(stream, &files, &w, &e));
+            let (shared, w, e) = (shared.clone(), w.clone(), e.clone());
+            std::thread::spawn(move || respond(stream, &shared, &w, &e));
         }
     });
-    Server { url, written, ended }
+    Server { url, written, ended, heads }
 }
 
 impl Server {
@@ -166,6 +187,18 @@ fn run<F: std::future::Future>(f: F) -> F::Output {
 
 async fn client(server: &Server) -> Client {
     let client = Client::builder().homeserver_url(&server.url).build().await.expect("a client");
+    install(&client).await;
+    client
+}
+
+/// A client with a session (so it sends `Authorization`), with or without a refresh token.
+async fn signed_in(server: &Server, refresh_token: Option<&str>) -> Client {
+    use matrix_sdk::authentication::matrix::MatrixSession;
+    use matrix_sdk::{AuthSession, SessionMeta, SessionTokens};
+    let client = Client::builder().homeserver_url(&server.url).handle_refresh_tokens().build().await.expect("a client");
+    let meta = SessionMeta { user_id: matrix_sdk::ruma::UserId::parse("@a:x.org").expect("a user"), device_id: "DEVICE".into() };
+    let tokens = SessionTokens { access_token: "OLD-TOKEN".into(), refresh_token: refresh_token.map(str::to_string) };
+    client.restore_session(AuthSession::Matrix(MatrixSession { meta, tokens })).await.expect("a session");
     install(&client).await;
     client
 }
@@ -248,12 +281,65 @@ fn sec_059_a_thumbnail_goes_through_the_cap_too() {
     assert_eq!(got, Err(TOO_LARGE.to_string()));
     server.wait_ended();
     server.assert_stopped_early();
-    // a call of the SDK itself that names no cap (an avatar, a fetch inside the SDK) is held to the cap of the chat
+}
+
+// spec: SEC-059
+#[test]
+fn sec_059_a_fetch_with_no_cap_scope_is_held_to_the_chat_media_limit() {
+    // a call of the SDK itself that names no cap (an avatar from the timeline, a fetch inside the SDK) falls back to
+    // `MAX_CHAT_MEDIA_BYTES` (32 MB, the limit for loading a chat file, not the 25 MB one for sending one)
     let server = stand_in(vec![]);
     let got = run(async { client(&server).await.media().get_media_content(&file("endless"), false).await });
     assert!(got.is_err());
     server.wait_ended();
     server.assert_stopped_early();
+    assert!(server.written.load(Ordering::SeqCst) >= CAP, "the client stopped before the limit");
+}
+
+// spec: SEC-059
+#[test]
+fn sec_059_a_file_cached_under_a_larger_cap_is_refused_to_a_request_with_a_smaller_cap() {
+    let server = stand_in(vec![("cached", vec![3u8; 1000])]);
+    run(async {
+        let client = client(&server).await;
+        // fills the SDK's cache (the large cap of an earlier request)
+        assert_eq!(get(&client, &file("cached"), CAP, true).await.map(|b| b.len()), Ok(1000));
+        let asked = server.heads.lock().expect("heads").len();
+        // a request with a smaller cap is refused, whether the bytes come from the cache or the server
+        assert_eq!(get(&client, &file("cached"), 999, true).await, Err(TOO_LARGE.to_string()));
+        // a request within the cap still works, and is served from the cache (the server saw no new request for it)
+        assert_eq!(get(&client, &file("cached"), 1000, true).await.map(|b| b.len()), Ok(1000));
+        assert_eq!(server.heads.lock().expect("heads").len(), asked, "the server was asked again: the cache was not used");
+    });
+}
+
+// spec: SEC-059
+#[test]
+fn sec_059_a_redirect_to_another_host_drops_the_token_and_the_cap_still_holds() {
+    let b = stand_in(vec![("small", vec![5u8; 50])]);
+    // `localhost` instead of `127.0.0.1`: another host name as well as another port, so reqwest treats it as cross-origin
+    let b_url = b.url.replace("127.0.0.1", "localhost");
+    let a = stand_in_redirecting(vec![], Some(b_url));
+    run(async {
+        let client = signed_in(&a, Some("REFRESH-1")).await;
+        assert_eq!(get(&client, &file("redir-small"), CAP, false).await.map(|v| v.len()), Ok(50), "the redirect is followed");
+        let sent = |s: &Server| s.heads.lock().expect("heads").iter().filter(|h| h.contains("/download/")).map(|h| h.contains("authorization: bearer old-token")).collect::<Vec<_>>();
+        assert_eq!(sent(&a), vec![true], "the first server got the token");
+        assert_eq!(sent(&b), vec![false], "the other host got no Authorization header");
+        // the cap applies to the body of the host that the redirect led to
+        assert_eq!(get(&client, &file("redir-endless"), CAP, false).await, Err(TOO_LARGE.to_string()));
+        assert!(sent(&b).iter().all(|t| !t));
+    });
+    b.wait_ended();
+    b.assert_stopped_early();
+}
+
+// spec: SEC-059
+#[test]
+fn sec_059_an_expired_token_without_a_refresh_token_says_to_sign_in_again() {
+    let server = stand_in(vec![]);
+    let err = run(async { get(&signed_in(&server, None).await, &file("fresh-only"), CAP, false).await.unwrap_err() });
+    assert!(err.contains("the sign-in has expired; sign in again"), "{err}");
 }
 
 // spec: SEC-059

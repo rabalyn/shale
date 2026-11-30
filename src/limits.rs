@@ -33,7 +33,8 @@ pub const MAX_PDF_PAGE_POINTS: f32 = 14_400.0;
 /// Time one PDF page may take to render before the render is given up.
 pub const PDF_RENDER_BUDGET: Duration = Duration::from_secs(20);
 
-/// Largest media file loaded into memory from a chat.
+/// Largest media file loaded (and shown) from a chat, 32 MB. The limit for *sending* an attachment is another one
+/// (`MAX_CHAT_ATTACHMENT_BYTES`, 25 MB); the two are not merged.
 pub const MAX_CHAT_MEDIA_BYTES: usize = 32 << 20;
 
 /// Largest mail body (HTML or text) the reader parses into text.

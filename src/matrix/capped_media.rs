@@ -9,9 +9,12 @@
 //! is above the cap, and stops (the connection is dropped) when the bytes that came pass it, whatever the
 //! headers said. An encrypted file is decrypted only after its ciphertext passed the cap.
 //!
-//! The cap of a call is given with [`get`]; a fetch that comes from inside the SDK, with no cap given, is held
-//! to `limits::MAX_CHAT_MEDIA_BYTES`. Thumbnails and avatars are fetched through the same fetcher, so they have
-//! the same cap.
+//! The cap of a call is given with [`get`]; a fetch that comes from inside the SDK, with no cap given (an avatar
+//! from the timeline, say), is held to `limits::MAX_CHAT_MEDIA_BYTES` (32 MB). That is the limit for **loading and
+//! showing** a chat file; it is a different limit from the one for **sending** an attachment
+//! (`MAX_CHAT_ATTACHMENT_BYTES`, 25 MB), and the two are not merged. Thumbnails and avatars are fetched through the
+//! same fetcher, so they have the same cap. A file that the SDK gives from its own cache is checked against the cap
+//! of the current request too (see [`scoped`]).
 
 use crate::limits::MAX_CHAT_MEDIA_BYTES;
 use matrix_sdk::media::{MediaFetcher, MediaFormat, MediaRequestParameters};
@@ -63,6 +66,8 @@ pub(super) const TOO_LARGE: &str = "The file is too large to open here.";
 enum Stop {
     TooLarge,
     Status(u16),
+    /// the access token ran out and cannot be renewed (no refresh token, or the server refused it)
+    SignedOut,
     Net(String),
     /// the server stalled, or the fetch took longer than its limit
     Timeout,
@@ -73,6 +78,7 @@ impl fmt::Display for Stop {
         match self {
             Stop::TooLarge => f.write_str(TOO_LARGE),
             Stop::Status(code) => write!(f, "the server answered {code}"),
+            Stop::SignedOut => f.write_str("the sign-in has expired; sign in again"),
             Stop::Net(why) => f.write_str(why),
             Stop::Timeout => f.write_str("the server took too long to send the file"),
         }
@@ -141,7 +147,7 @@ async fn download(client: &Client, request: &MediaRequestParameters, cap: u64, l
         // The access token ran out (a session with a refresh token): refresh it once, as the SDK does for its own
         // requests (the refresh of concurrent fetches is one: the SDK holds a lock), and ask once more. Never more.
         if response.status() == matrix_sdk::reqwest::StatusCode::UNAUTHORIZED && is_unknown_token(&mut response, limits.idle).await {
-            client.refresh_access_token().await.map_err(net)?;
+            client.refresh_access_token().await.map_err(|_| Stop::SignedOut)?;
             response = send(client, request, versions, limits.idle).await?;
         }
         read_capped(response, cap, limits.idle).await
@@ -193,6 +199,7 @@ pub(super) struct CappedFetcher;
 impl MediaFetcher for CappedFetcher {
     fn fetch_media_content<'a>(&'a self, client: &'a Client, request: &'a MediaRequestParameters) -> BoxFuture<'a, Result<Vec<u8>, Error>> {
         Box::pin(async move {
+            // no scope: a call from inside the SDK, held to the limit for loading a chat file (not the sending limit)
             let cap = CAP.try_with(|c| *c).unwrap_or(MAX_CHAT_MEDIA_BYTES as u64);
             let limits = LIMITS.try_with(|l| *l).unwrap_or(Limits::DEFAULT);
             let bytes = download(client, request, cap, limits).await.map_err(|e| Error::UnknownError(Box::new(e)))?;
@@ -234,8 +241,14 @@ pub(super) async fn get_within(client: &Client, request: &MediaRequestParameters
 }
 
 async fn scoped(client: &Client, request: &MediaRequestParameters, cap: u64, limits: Limits, use_cache: bool) -> Result<Vec<u8>, String> {
-    LIMITS.scope(limits, CAP.scope(cap, client.media().get_media_content(request, use_cache))).await.map_err(|e| match &e {
+    let bytes = LIMITS.scope(limits, CAP.scope(cap, client.media().get_media_content(request, use_cache))).await.map_err(|e| match &e {
         Error::UnknownError(inner) if matches!(inner.downcast_ref::<Stop>(), Some(Stop::TooLarge)) => TOO_LARGE.to_string(),
         _ => format!("The file could not be loaded: {e}"),
-    })
+    })?;
+    // A file from the SDK's cache never went through the fetcher: it may have been cached by an earlier request with a
+    // larger cap (the archive's, from the settings), so the length is checked against this request's cap too.
+    if bytes.len() as u64 > cap {
+        return Err(TOO_LARGE.to_string());
+    }
+    Ok(bytes)
 }
