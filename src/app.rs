@@ -1125,6 +1125,8 @@ impl ShaleApp {
             // the keyboard of the Keymap tab: `keymap`, or `keymap:<system>:<layer>` (KEY-059)
             Some(v) if v == "keymap" || v.starts_with("keymap:") => {
                 self.keymap_view = crate::keymap_view::State::from_view(v);
+                // a picture names its layout (the US one without), whatever the machine has (KEY-066)
+                self.cfg.keyboard_layout = self.keymap_view.view_layout.map(|l| l.id().to_string());
                 self.show_view(View::Keymap, false);
             }
             // the feed view with made-up posts (no network); "social-import": and the dialog for saving some of them; "social-thread": the conversation of a post

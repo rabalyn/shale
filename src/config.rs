@@ -402,6 +402,10 @@ pub struct Config {
     pub link_preview_height: u32,
     /// How long the pointer rests on a link to a note until its preview opens, in milliseconds; 0: off (EDIT-168, CFG-086).
     pub peek_hover_delay_ms: u32,
+    /// The keyboard layout of the keymap view's key labels (KEY-065, rabalyn/shale#896): its id (`de`, `fr`, …); none: the default of
+    /// the machine (read from the system, else its language, else US), so the file has the key only when the choice differs from it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keyboard_layout: Option<String>,
     /// The width of the tab list of the Settings dialog in points (CFG-041); none: as wide as its
     /// longest name.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -589,6 +593,7 @@ impl Default for Config {
             link_preview_width: crate::link_preview::DEFAULT_WIDTH,
             link_preview_height: crate::link_preview::DEFAULT_HEIGHT,
             peek_hover_delay_ms: crate::link_preview::DEFAULT_HOVER_DELAY_MS,
+            keyboard_layout: None,
             settings_tab_width: None,
             left_sidebar_width: None,
             right_sidebar_width: None,
@@ -752,6 +757,18 @@ fn legacy_json_path(current: &Path) -> PathBuf {
 }
 
 impl Config {
+    /// The layout of the key labels of the keymap view: the setting, else the default of the machine (KEY-065).
+    pub fn keyboard_layout(&self) -> crate::keymap_view::Layout {
+        self.keyboard_layout.as_deref().and_then(crate::keymap_view::Layout::from_id).unwrap_or_else(crate::keymap_view::default_layout)
+    }
+
+    /// Set the layout; the setting is left out of the file when it is the default one. True when the setting changed.
+    pub fn set_keyboard_layout(&mut self, layout: crate::keymap_view::Layout) -> bool {
+        let before = self.keyboard_layout.clone();
+        self.keyboard_layout = (layout != crate::keymap_view::default_layout()).then(|| layout.id().to_string());
+        self.keyboard_layout != before
+    }
+
     /// Load the settings; a problem the user should hear about comes back too. A file that
     /// fails to parse is kept as `config.toml.broken-<date>` (CFG-004). Settings in the JSON
     /// file of an older Shale move into `config.toml` first (CFG-010).

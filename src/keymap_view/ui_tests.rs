@@ -1,6 +1,7 @@
 //! Tests of the keymap view drawn by the app (KEY-056…KEY-059): the List | Keyboard switch of the
 //! Keybindings tab, the layer and system buttons, the keys, the Change button and the Keymap tab.
 
+use super::layouts::Layout;
 use super::model::{Category, Layer, System};
 use super::State;
 use crate::app::{Modal, Options, SettingsTab, ShaleApp, View};
@@ -402,4 +403,78 @@ fn key_059_the_recipes_make_a_picture_per_system_and_main_layer() {
         }
     }
     assert!(text.contains("[keymap-linux-none-light]") && text.contains("[keymap-macos-cmd-light]"), "and a light picture of two");
+}
+
+// spec: KEY-063, KEY-064, KEY-065
+#[test]
+fn key_065_the_layout_buttons_set_the_global_setting_and_it_is_left_out_when_it_is_the_default() {
+    let mut w = W::new("layout");
+    w.open_keyboard_in_settings();
+    assert_eq!(w.board().layout, Layout::Us, "the default of the tests");
+    assert!(w.shows("Layout") && w.shows("German QWERTZ") && w.shows("French AZERTY") && w.shows("US International"));
+    assert!(w.app.cfg.keyboard_layout.is_none());
+    w.click("layout:de");
+    assert_eq!(w.board().layout, Layout::German);
+    assert!(w.board().iso, "a layout brings the shape its keyboards usually have");
+    assert_eq!(w.app.cfg.keyboard_layout.as_deref(), Some("de"), "the choice is the global setting");
+    // the key at the position of US Y is Z: its panel says Ctrl+Z and Undo
+    w.click("layer:ctrl");
+    w.click("key:Y");
+    assert!(w.shows("Ctrl+Z") && w.shows("Undo"), "{:?}", w.texts);
+    // the setting is global: the Keymap tab shows the same layout
+    w.app.modal = None;
+    w.app.show_view(View::Keymap, false);
+    for _ in 0..3 {
+        w.frame(vec![]);
+    }
+    assert_eq!(w.app.keymap_view.layout, Layout::German);
+    w.click("layout:fr");
+    assert_eq!(w.app.cfg.keyboard_layout.as_deref(), Some("fr"), "the tab sets it too");
+    // the default is not written
+    w.click("layout:us");
+    assert!(w.app.cfg.keyboard_layout.is_none(), "the default layout is left out of the file");
+}
+
+// spec: KEY-064
+#[test]
+fn key_064_a_key_the_layout_types_with_altgr_is_marked_and_its_panel_says_how_to_reach_it() {
+    let mut w = W::new("altgr");
+    w.app.cfg.keyboard_layout = Some("de".into());
+    // Back on Ctrl+[ (a key of the user: its default on Linux is Alt+Left)
+    w.app.keymap.set(Action::Back, Binding::parse("Ctrl+[").unwrap()).unwrap();
+    w.open_keyboard_in_settings();
+    w.click("layer:ctrl");
+    w.click("key:8");
+    assert!(w.shows("AltGr"), "the mark on the key: {:?}", w.texts);
+    assert!(w.shows("[ needs AltGr on German QWERTZ: hold AltGr and press 8."), "{:?}", w.texts);
+    // Windows cannot type Ctrl+AltGr
+    w.click("system:windows");
+    w.click("key:8");
+    assert!(w.shows("Can't be typed on Windows with German QWERTZ"), "{:?}", w.texts);
+    assert!(w.shows("✕ AltGr"));
+    // the US keyboard types the bracket plain: no note
+    w.click("layout:us");
+    w.click("key:OpenBracket");
+    assert!(!w.shows("needs AltGr"), "{:?}", w.texts);
+}
+
+// spec: KEY-066
+#[test]
+fn key_066_a_screenshot_view_names_its_layout_and_the_shape_follows_it() {
+    let s = State::from_view("keymap:linux:ctrl:de");
+    assert_eq!((s.layout, s.iso, s.view_layout), (Layout::German, true, Some(Layout::German)));
+    let s = State::from_view("keymap:linux:ctrl:de:ansi");
+    assert_eq!((s.layout, s.iso), (Layout::German, false));
+    let s = State::from_view("keymap:linux:ctrl:us:iso");
+    assert_eq!((s.layout, s.iso), (Layout::Us, true));
+    let s = State::from_view("keymap:linux:ctrl");
+    assert_eq!((s.layout, s.iso, s.view_layout), (Layout::Us, false, Some(Layout::Us)), "without a layout: the US one, whatever the machine has");
+    assert_eq!(State::from_view("keymap:linux:ctrl:klingon").layout, Layout::Us);
+    // the recipes make a picture of a layout family
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/screenshots/recipes.conf")).unwrap();
+    for (name, view) in [("keymap-layout-us-ansi", "keymap:linux:ctrl:us"), ("keymap-layout-de-iso", "keymap:linux:ctrl:de"), ("keymap-layout-fr-iso", "keymap:linux:ctrl:fr")] {
+        let at = text.find(&format!("[{name}]\n")).unwrap_or_else(|| panic!("no recipe {name}"));
+        let body = text[at..].lines().skip(1).take_while(|l| !l.starts_with('[')).collect::<Vec<_>>().join("\n");
+        assert!(body.contains(&format!("view = {view}")), "{name}: {body}");
+    }
 }

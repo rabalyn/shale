@@ -6,13 +6,18 @@
 //!   so that the export reads them: `export` makes the web page `docs/keymap/index.html` from them
 //!   (KEY-060, rabalyn/shale#712).
 //! * `layout`: the rows of keys of an ANSI and an ISO keyboard and the block of the navigation keys.
+//! * `layouts`: the tables of the keyboard layouts (US, UK, German, French, …) that say which sign a key
+//!   types, so a shortcut is drawn on the key that types its letter (KEY-063, KEY-064, rabalyn/shale#896);
+//!   `default_layout`: the layout the view starts with, from the system or the language (KEY-065).
 //! * `ui`: the widget, used by the Keybindings tab of the Settings (List | Keyboard) and by the
 //!   Keymap tab of the main area.
 
+mod default_layout;
 #[cfg(test)]
 mod export;
 mod host;
 mod layout;
+mod layouts;
 pub mod model;
 pub mod tables;
 mod ui;
@@ -22,4 +27,6 @@ mod model_tests;
 #[cfg(test)]
 mod ui_tests;
 
+pub use default_layout::default_layout;
+pub use layouts::Layout;
 pub use ui::{show, State};
