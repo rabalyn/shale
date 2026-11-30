@@ -31,7 +31,15 @@ pub struct State {
     /// `change:<id>`, `cat:<name>`, `scope:<name>`, `layer-of:<n>`), for tests.
     pub rects: Vec<(String, Rect)>,
     /// The model of the last frame and what it was made from.
-    cache: Option<(System, Layout, BTreeMap<String, Vec<String>>, Model)>,
+    cache: Option<Cached>,
+}
+
+/// A model and what it was made from: the system, the layout and the key overrides.
+struct Cached {
+    system: System,
+    layout: Layout,
+    overrides: BTreeMap<String, Vec<String>>,
+    model: Model,
 }
 
 impl Default for State {
@@ -75,7 +83,7 @@ impl State {
     fn model(&mut self, keymap: &Keymap) -> (Model, BTreeMap<String, Vec<String>>) {
         let overrides = keymap.overrides();
         let model = match self.cache.take() {
-            Some((s, l, o, m)) if s == self.system && l == self.layout && o == overrides => m,
+            Some(c) if c.system == self.system && c.layout == self.layout && c.overrides == overrides => c.model,
             _ => Model::with_layout(keymap, self.system, self.layout),
         };
         (model, overrides)
@@ -243,7 +251,7 @@ pub fn show(ui: &mut Ui, st: &mut State, keymap: &Keymap) -> Option<Action> {
             }
         });
     }
-    st.cache = Some((model.system, model.layout, overrides, model));
+    st.cache = Some(Cached { system: model.system, layout: model.layout, overrides, model });
     change
 }
 
