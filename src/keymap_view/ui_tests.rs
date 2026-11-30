@@ -22,8 +22,6 @@ impl W {
         let dir = test_dir::TestDir::new(&format!("keymapui-{tag}"));
         std::fs::write(dir.join("A.md"), "# A\n").unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
-        // the layout the machine has does not matter here
-        app.default_layout = Layout::Us;
         // the tests drive the keys of Linux and Windows, and the keyboard of Linux
         app.keymap = Keymap::from_overrides_for(&app.cfg.keybindings, false);
         app.keymap_view = State::from_view("keymap:linux");
