@@ -1331,6 +1331,15 @@ pub fn aliases(text: &str) -> Vec<String> {
     out
 }
 
+/// The `title:` property of a note (VAULT-052): its first non-empty value.
+pub fn title_property(text: &str) -> Option<String> {
+    if !text.starts_with("---") {
+        return None;
+    }
+    let (_, values, _) = front_matter_entries(text).into_iter().find(|(k, _, _)| k.trim().eq_ignore_ascii_case("title"))?;
+    values.into_iter().map(|v| v.trim().to_string()).find(|v| !v.is_empty())
+}
+
 /// Headings: (line number, level, title). Fenced code, `$$` math blocks and front matter hold none.
 pub fn find_headings(text: &str) -> Vec<(usize, usize, String)> {
     let mut code = fenced_code_lines(text);

@@ -576,6 +576,36 @@ fn the_title_line_and_the_tab_hide_the_date_prefix_and_renaming_from_the_title_l
     assert!(w.dir.join("Elsewhere.md").exists());
 }
 
+// spec: VAULT-052, VAULT-025
+#[test]
+fn vault_052_the_title_line_shows_the_title_property_and_editing_it_leaves_the_file_name_alone() {
+    let mut w = W::new("title-prop");
+    std::fs::write(w.dir.join("TICKET-4711.md"), "---\ntitle: Printer is on fire\n---\nBody.\n").unwrap();
+    std::fs::write(w.dir.join("Other.md"), "See [[TICKET-4711]].\n").unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open(std::path::Path::new("TICKET-4711.md"), false);
+    w.frames(4);
+    let lowest = |w: &W, text: &str| w.hl.text.iter().filter(|(t, _)| t == text).map(|(_, p)| *p).max_by(|a, b| a.y.total_cmp(&b.y));
+    let title = lowest(&w, "Printer is on fire").expect("the title line shows the property");
+    assert!(title.y > 40.0, "below the tab bar: {title:?}");
+    assert!(w.hl.text.iter().any(|(t, p)| t == "Printer is on fire" && p.y < 40.0), "the tab shows it too: {:?}", w.hl.text);
+    assert_eq!(w.app.tab_title(&crate::app::View::Note("TICKET-4711.md".into())), "Printer is on fire");
+    // editing the title line changes the property, not the file name
+    w.click_at(title + Vec2::new(10.0, 8.0));
+    let key = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    w.frame(vec![key(egui::Key::A, Modifiers::COMMAND)]);
+    w.frame(vec![Event::Text("Printer is fixed".into())]);
+    w.frame(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    w.frames(4);
+    assert!(w.dir.join("TICKET-4711.md").exists(), "the file keeps its name");
+    assert_eq!(w.app.current_path(), Some(PathBuf::from("TICKET-4711.md")));
+    let text = w.app.notes.get(std::path::Path::new("TICKET-4711.md")).unwrap().text.clone();
+    assert!(text.contains("title: Printer is fixed") && text.contains("Body."), "{text}");
+    assert_eq!(std::fs::read_to_string(w.dir.join("Other.md")).unwrap(), "See [[TICKET-4711]].\n", "links are untouched");
+    assert!(lowest(&w, "Printer is fixed").is_some_and(|p| p.y > 40.0), "{:?}", w.hl.text);
+    assert_eq!(w.app.tab_title(&crate::app::View::Note("TICKET-4711.md".into())), "Printer is fixed");
+}
+
 // spec: LINK-007, LINK-014, LINK-015, CFG-042
 #[test]
 fn the_outline_shows_the_numbers_and_a_click_scrolls_the_reading_view_to_the_heading_and_keeps_the_mode() {

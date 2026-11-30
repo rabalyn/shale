@@ -703,7 +703,7 @@ impl ShaleApp {
             View::SettingsFile => "Settings file".into(),
             View::Social(f) => self.social_title(f.as_ref()),
             View::Chat(c) => self.chat_title(c.as_ref()),
-            View::Note(p) | View::Drawing(p) | View::Base(p) => self.vault.as_ref().and_then(|v| v.file(p).map(|f| f.title())).unwrap_or_else(|| rel_to_string(p)),
+            View::Note(p) | View::Drawing(p) | View::Base(p) => self.vault.as_ref().and_then(|v| v.shown_title(p)).unwrap_or_else(|| rel_to_string(p)),
         }
     }
 
@@ -1082,8 +1082,12 @@ impl ShaleApp {
         // the document of the note: its labels, the bibliography in effect, and in the reading view the formatted citations (#646)
         let thesis = self.thesis_view(&rel, self.tabbar.tabs[active].reading);
         // the title line: the name without `.md` and without the date prefix, which a rename keeps (VAULT-025)
-        let (display_name, kept_prefix) = self.vault.as_ref().and_then(|v| v.file(&rel)).map(|f| (f.title(), crate::vault::date_prefix_of(&f.display_name()).unwrap_or_default().to_string())).unwrap_or_default();
+        // a note with a `title:` property shows it, and editing it changes the property, not the file name (VAULT-052)
+        let (display_name, kept_prefix) =
+            self.vault.as_ref().and_then(|v| v.file(&rel).map(|f| (v.shown_title(&rel).unwrap_or_else(|| f.title()), crate::vault::date_prefix_of(&f.display_name()).unwrap_or_default().to_string()))).unwrap_or_default();
+        let has_title_property = self.vault.as_ref().is_some_and(|v| v.title_property_of(&rel).is_some());
         let mut rename_to: Option<String> = None;
+        let mut new_title: Option<String> = None;
         // the formatting toolbar sits above the text and stays when the note scrolls (EDIT-026)
         if self.cfg.format_toolbar && !self.tabbar.tabs[active].reading {
             if let Some(doc) = self.notes.get(&rel).filter(|d| d.unreadable.is_none()) {
@@ -1163,14 +1167,12 @@ impl ShaleApp {
                         tab.title_for = Some(rel.clone());
                         tab.title_buf = display_name.clone();
                     }
-                    let title = egui::TextEdit::singleline(&mut tab.title_buf)
-                        .font(FontId::proportional(base * 1.9))
-                        .text_color(theme::palette().text_strong)
-                        .frame(egui::Frame::NONE)
-                        .desired_width(f32::INFINITY)
-                        .id(egui::Id::unique(("title", tab.id)));
+                    let title_id = egui::Id::unique(("title", tab.id));
+                    let title = egui::TextEdit::singleline(&mut tab.title_buf).font(FontId::proportional(base * 1.9)).text_color(theme::palette().text_strong).frame(egui::Frame::NONE).desired_width(f32::INFINITY).id(title_id);
                     let tr = ui.add(title);
-                    if tr.lost_focus() && tab.title_buf.trim() != display_name && !tab.title_buf.trim().is_empty() {
+                    if tr.lost_focus() && tab.title_buf.trim() != display_name && !tab.title_buf.trim().is_empty() && has_title_property {
+                        new_title = Some(tab.title_buf.trim().to_string());
+                    } else if tr.lost_focus() && tab.title_buf.trim() != display_name && !tab.title_buf.trim().is_empty() {
                         rename_to = Some(format!("{kept_prefix}{}", tab.title_buf.trim()));
                     } else if tr.lost_focus() {
                         tab.title_buf = display_name.clone();
@@ -1230,6 +1232,9 @@ impl ShaleApp {
             });
         });
         self.tabbar.tabs[active].place.scroll = Some(scrolled.state.clamped_offset().y.max(0.0).floor());
+        if let Some(title) = new_title {
+            self.set_property(&rel, "title", &crate::properties::Value::Text(title));
+        }
         if let Some(name) = rename_to {
             if let Err(e) = self.rename(&rel, &name) {
                 self.toast(e);

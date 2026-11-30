@@ -90,6 +90,13 @@ impl Source {
                 Some((score, Hit::new("", name, detail, Action::Open { rel: f.rel.clone(), new_tab: false })))
             })
             .collect();
+        // a note found by its title line or `title:` (VAULT-052): `Title → name`
+        for (title, rel) in ctx.vault.all_titles() {
+            if let (Some(score), Some(f)) = (markdown::fuzzy_score(query.trim(), &title), ctx.vault.file(rel)) {
+                let detail = rel.parent().map(rel_to_string).unwrap_or_default();
+                found.push((score, Hit::new("", format!("{title} → {}", f.display_name()), detail, Action::Open { rel: rel.to_path_buf(), new_tab: false })));
+            }
+        }
         // the command that shows the list of the vaults (VAULT-044): found by a part of its name
         let typed = query.trim();
         if let Some(score) = markdown::fuzzy_score(typed, SWITCH_VAULT).filter(|s| !typed.is_empty() && *s >= 500) {
@@ -400,6 +407,23 @@ mod tests {
     use super::*;
     use crate::social::post_index::PostIndex;
     use crate::vault::Vault;
+
+    // spec: VAULT-052
+    #[test]
+    fn vault_052_the_file_name_picker_finds_a_note_by_its_title_line_and_title_property() {
+        let dir = test_dir::TestDir::new("picker-titles");
+        std::fs::write(dir.join("261117_Roadmap.md"), "x\n").unwrap();
+        std::fs::write(dir.join("TICKET-4711.md"), "---\ntitle: Printer is on fire\n---\n").unwrap();
+        let v = Vault::open(&dir).unwrap();
+        let posts = PostIndex::in_memory();
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
+        let hits = |q: &str| Source::FileNames.hits(&ctx, q).into_iter().map(|h| (h.title, h.action)).collect::<Vec<_>>();
+        let by_title = hits("Printer");
+        assert_eq!(by_title.len(), 1);
+        assert_eq!(by_title[0].0, "Printer is on fire → TICKET-4711");
+        assert!(matches!(&by_title[0].1, Action::Open { rel, .. } if rel == std::path::Path::new("TICKET-4711.md")));
+        assert!(hits("Roadmap").iter().any(|(t, _)| t == "Roadmap → 261117_Roadmap"), "the title line without the date prefix");
+    }
 
     // spec: NAV-020, NAV-021
     #[test]

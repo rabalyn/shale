@@ -893,7 +893,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   sorts read these properties, then the `YYMMDD_` prefix and the file time. Edits outside Shale are noticed at the next save from Shale.
 - **Title line and date prefix** (VAULT-025, CFG-043): above line 1 a note shows its title line, its file name without `.md` and without a
   leading date prefix `YYMMDD_` (`261117_Plan.md` shows `Plan`); editing it renames the file and keeps the prefix. Tabs and the PDF title show the name without the prefix; the file
-  list, the quick switcher and links keep the full name, so the list sorts by date. Settings → Editor → "Date prefix for new notes" (on by default) names a note made by Shale
+  list and links keep the full name, so the list sorts by date. A note with a `title:` property shows it instead (title line and tab), and editing the title line changes the property, not the file name (VAULT-052); the `[[` suggestions and the quick switcher also find a note by that title and by the title line, and write `[[note|Title]]`; a bare `[[Title]]` does not resolve by title, and labels are not rewritten when a title changes. Settings → Editor → "Date prefix for new notes" (on by default) names a note made by Shale
   (new note, red link, quick switcher, new drawing) `YYMMDD_<name>.md` with today's date; a red link `[[Plan]]` that makes `261117_Plan.md` is rewritten in the note to
   `[[261117_Plan|Plan]]` so it still reaches it. Imports and daily notes keep their names.
 - **Portable names** (VAULT-026, VAULT-027, VAULT-028): every file and folder name Shale makes works on Linux, macOS and Windows. A name you type for a new note, folder or drawing, or

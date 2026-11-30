@@ -181,7 +181,16 @@ A code block whose first line says `shale-query` is a **query block**: with the 
 Above the first line a note shows its **title line**: the file name without `.md` and without a
 leading date prefix `YYMMDD_` (a note called `261117_Plan.md` shows `Plan`). Edit it to rename the
 note; the prefix stays and links in other notes are updated. Tabs show the name without the prefix
-too; the file list and links keep the full name. Settings → Editor → "Date prefix for new notes"
+too; the file list and links keep the full name.
+
+A note with a `title:` property (a ticket from a sync, a clipped page) shows **that title** in the title line
+and in its tab instead of the file name. Edit the title line and the property changes (one undo step, saved like
+any edit); the file name and the links to the note stay as they are. In a link, `[[ticket-4711|Printer is on fire]]`
+is the portable form: the file name finds the note, the title is only its label, and the link works in Obsidian and
+Zettlr too. A bare `[[Printer is on fire]]` does **not** find a note by its title. The `[[` suggestions and the quick
+switcher (Ctrl+O) match the title, the title line and the aliases: an entry `Printer is on fire → ticket-4711` writes
+`[[ticket-4711|Printer is on fire]]`. Shale does not rewrite such a label when the title changes later: the label is
+your text, so change it by hand where you want it new. Settings → Editor → "Date prefix for new notes"
 (on by default) names the notes Shale makes `YYMMDD_<name>` with today's date. The title line is not
 part of the text, so a `#` heading in the note is an ordinary heading, numbered like the others.
 
