@@ -124,27 +124,27 @@ fn sec_060_no_policy_of_a_program_on_outside_files_allows_a_unix_socket() {
     // the opt-in is for a program that talks to a daemon of the person (gpg-agent, the askpass socket of git, the
     // resolver of curl where its system has one); none of the programs below does, so each is blocked
     let (p, v, w, f, d) = (Path::new("/usr/bin/pandoc"), Path::new("vault"), Path::new("work"), Path::new("filter.lua"), Duration::from_secs(5));
-    assert!(!Policy::default().unix_sockets, "the default is blocked");
-    assert!(!pandoc_query(p).unix_sockets, "pandoc, asked a question");
-    assert!(!pandoc_import(p, Path::new("a.docx"), f, w, d).unix_sockets, "pandoc, import");
-    assert!(!pandoc_export(p, v, &[], w, d).unix_sockets, "pandoc, export");
-    assert!(!media(Path::new("/usr/bin/ffmpeg"), Path::new("a.mp4")).unix_sockets, "ffmpeg and ffprobe");
-    assert!(!recorder(Path::new("/usr/bin/ffmpeg"), w).unix_sockets, "the recorder");
+    assert!(Policy::default().unix_sockets.is_empty(), "the default is blocked");
+    assert!(pandoc_query(p).unix_sockets.is_empty(), "pandoc, asked a question");
+    assert!(pandoc_import(p, Path::new("a.docx"), f, w, d).unix_sockets.is_empty(), "pandoc, import");
+    assert!(pandoc_export(p, v, &[], w, d).unix_sockets.is_empty(), "pandoc, export");
+    assert!(media(Path::new("/usr/bin/ffmpeg"), Path::new("a.mp4")).unix_sockets.is_empty(), "ffmpeg and ffprobe");
+    assert!(recorder(Path::new("/usr/bin/ffmpeg"), w).unix_sockets.is_empty(), "the recorder");
     // gpg talks to gpg-agent over a socket, in a throw-away home too; asking gpgconf a question does not
     let dir = test_dir::TestDir::new("policy-sockets");
     let dirs = gnupg_dirs(&dir);
-    assert!(!gnupg_query(p).unix_sockets, "gpg or gpgconf asked a question");
-    assert!(gnupg_verify(p, &dirs, &[], w).unix_sockets, "gpg in a throw-away home: its agent");
-    assert!(gnupg_own(p, &dirs, &[], w).unix_sockets, "gpg on the person's keys: their agent");
+    assert!(gnupg_query(p).unix_sockets.is_empty(), "gpg or gpgconf asked a question");
+    assert_eq!(gnupg_verify(p, &dirs, &[], w).unix_sockets, std::slice::from_ref(&dirs.socket), "gpg in a throw-away home: its agent, in its socket folder and nowhere else");
+    assert_eq!(gnupg_own(p, &dirs, &[], w).unix_sockets, std::slice::from_ref(&dirs.socket), "gpg on the person's keys: their agent");
     // git: the remote operations use ssh-agent and the askpass channel; a local one and a probe do not
     use crate::sandbox::policies::git::{self, GitRun, Remote};
     let env = |_: &str| -> Option<std::ffi::OsString> { None };
     let run = GitRun { program: Path::new("/usr/bin/git"), dir: v, git_dirs: &[], temp: w, env: &env };
-    assert!(!git::local(&run).unix_sockets, "git, local");
-    assert!(!git::probe(Path::new("/usr/bin/git"), None).unix_sockets, "git, a probe");
-    assert!(git::remote(&run, &Remote::Ssh(None)).unix_sockets, "git over ssh: ssh-agent and the askpass socket");
-    assert!(git::remote(&run, &Remote::Web(443)).unix_sockets, "git over https: the credential helper's askpass socket");
-    assert!(git::remote(&run, &Remote::Unknown).unix_sockets, "git to an address that is not known");
+    assert!(git::local(&run).unix_sockets.is_empty(), "git, local");
+    assert!(git::probe(Path::new("/usr/bin/git"), None).unix_sockets.is_empty(), "git, a probe");
+    assert!(!git::remote(&run, &Remote::Ssh(None)).unix_sockets.is_empty(), "git over ssh: ssh-agent and the askpass socket");
+    assert!(!git::remote(&run, &Remote::Web(443)).unix_sockets.is_empty(), "git over https: the credential helper's askpass socket");
+    assert!(!git::remote(&run, &Remote::Unknown).unix_sockets.is_empty(), "git to an address that is not known");
 }
 
 #[cfg(target_os = "linux")]
@@ -307,7 +307,7 @@ mod real {
         std::fs::write(&input, "Hello *world*\n").unwrap();
         std::fs::write(&filter, "return {}\n").unwrap();
         let policy = pandoc_import(&pandoc, &input, &filter, &dir, MINUTE);
-        assert!(!policy.unix_sockets);
+        assert!(policy.unix_sockets.is_empty());
         let a: Vec<std::ffi::OsString> = vec![input.into(), "-t".into(), "html".into(), "-o".into(), dir.join("out.html").into()];
         let run = run_confined(&pandoc, &policy, &refs(&a), &dir);
         assert!(run.success(), "{run:?}");
@@ -413,7 +413,7 @@ mod real {
         };
         let run = crate::sandbox::policies::git::GitRun { program: &git, dir: &vault, git_dirs: &[], temp: &temp, env: &env };
         let local = crate::sandbox::policies::git::local(&run);
-        assert!(!local.unix_sockets, "git local is blocked");
+        assert!(local.unix_sockets.is_empty(), "git local is blocked");
         let a = |args: &[&str]| -> Vec<std::ffi::OsString> { args.iter().map(std::ffi::OsString::from).collect() };
         let init = a(&["init", "-q", "-b", "main"]);
         let r = run_confined(&git, &local, &refs(&init), &vault);
@@ -422,14 +422,14 @@ mod real {
         let r = run_confined(&git, &local, &refs(&status), &vault);
         assert!(r.success(), "git status: {r:?}");
         let probe = crate::sandbox::policies::git::probe(&git, None);
-        assert!(!probe.unix_sockets, "the probe is blocked");
+        assert!(probe.unix_sockets.is_empty(), "the probe is blocked");
         let version = a(&["--version"]);
         let r = run_confined(&git, &probe, &refs(&version), &dir);
         assert!(r.success(), "git --version: {r:?}");
         // gpgconf --list-dirs only computes names
         if let Some(gpgconf) = crate::program::find_in("gpgconf", &crate::program::search_dirs(&[])) {
             let query = gnupg_query(&gpgconf);
-            assert!(!query.unix_sockets, "asking gpgconf what it is or where its folders are makes no socket");
+            assert!(query.unix_sockets.is_empty(), "asking gpgconf what it is or where its folders are makes no socket");
             let list = a(&["--list-dirs"]);
             let r = run_confined(&gpgconf, &query, &refs(&list), &dir);
             assert!(r.success() && r.tail_text().contains("homedir:"), "gpgconf --list-dirs: {r:?}");

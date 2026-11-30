@@ -242,9 +242,39 @@ fn ssh_config_redirects(file: &Path) -> bool {
 /// repository's `config` (`remote.<name>.url`), which a hostile repository sets to `/` or to the home: the folder must exist, be a
 /// repository (a bare one with `HEAD` and `objects`, or a work tree with `.git`) after links are resolved, and must neither
 /// contain nor lie inside the vault, the history store, the home, `~/.ssh`, `~/.gnupg` or the folders of Shale's own settings and data.
+/// What is granted is the repository's own folder: a bare repository's folder, or a work tree's git directory (`<folder>/.git`, or
+/// where a `.git` file's `gitdir:` line leads), which has to pass the same refusals; the files of the work tree stay closed.
 fn remote_folder(run: &GitRun, path: &Path) -> Result<PathBuf, String> {
     let absolute = if path.is_absolute() { path.to_path_buf() } else { run.dir.join(path) };
     let folder = std::fs::canonicalize(&absolute).map(crate::fsutil::plain_path).map_err(|e| format!("it cannot be opened ({e})"))?;
+    refuse_places(run, &folder)?;
+    if folder.join("HEAD").is_file() && folder.join("objects").is_dir() {
+        return Ok(folder);
+    }
+    let dot_git = folder.join(".git");
+    if !dot_git.exists() {
+        return Err("it is not a repository".into());
+    }
+    let gitdir = if dot_git.is_file() { gitdir_of_file(&dot_git, &folder)? } else { dot_git };
+    let gitdir = std::fs::canonicalize(&gitdir).map(crate::fsutil::plain_path).map_err(|e| format!("its git directory cannot be opened ({e})"))?;
+    refuse_places(run, &gitdir).map_err(|why| format!("its git directory {} is not granted: {why}", gitdir.display()))?;
+    if !gitdir.join("HEAD").is_file() {
+        return Err("its git directory has no HEAD".into());
+    }
+    Ok(gitdir)
+}
+
+/// The place that the `gitdir: <path>` line of a `.git` file leads to (a relative path is relative to the work tree).
+fn gitdir_of_file(file: &Path, work_tree: &Path) -> Result<PathBuf, String> {
+    let text = crate::fsutil::read_to_string(file).map_err(|e| format!("its .git file cannot be read ({e})"))?;
+    let target = text.lines().find_map(|l| l.strip_prefix("gitdir:")).map(str::trim).filter(|t| !t.is_empty()).ok_or("its .git file has no gitdir line")?;
+    let target = Path::new(target);
+    Ok(if target.is_absolute() { target.to_path_buf() } else { work_tree.join(target) })
+}
+
+/// Why git may not be given `folder` (resolved): it is the top of the file system, holds or lies inside one of the places
+/// that are the person's or Shale's (the vault, the history store, the home, `~/.ssh`, `~/.gnupg`, Shale's settings and data).
+fn refuse_places(run: &GitRun, folder: &Path) -> Result<(), String> {
     if folder.parent().is_none() {
         return Err("it is the top of the file system".into());
     }
@@ -257,7 +287,7 @@ fn remote_folder(run: &GitRun, path: &Path) -> Result<PathBuf, String> {
         .flatten()
         .chain(run.git_dirs.iter().cloned().map(real))
         .collect();
-    if let Some(h) = holds.iter().find(|h| h.starts_with(&folder)) {
+    if let Some(h) = holds.iter().find(|h| h.starts_with(folder)) {
         return Err(format!("it is or contains {}", h.display()));
     }
     // and what must not hold it: the vault, the history store, and the same places
@@ -265,11 +295,7 @@ fn remote_folder(run: &GitRun, path: &Path) -> Result<PathBuf, String> {
     if let Some(h) = inside.iter().find(|h| folder.starts_with(h)) {
         return Err(format!("it is inside {}", h.display()));
     }
-    let bare = folder.join("HEAD").is_file() && folder.join("objects").is_dir();
-    if !bare && !folder.join(".git").exists() {
-        return Err("it is not a repository".into());
-    }
-    Ok(folder)
+    Ok(())
 }
 
 /// The operations that talk to `remote`: [`local`], and for ssh the person's `~/.ssh` (config, keys, `known_hosts`, which
@@ -303,8 +329,9 @@ pub fn remote(run: &GitRun, remote: &Remote) -> Policy {
         }
         Remote::Unknown => p.network = true,
     }
-    // opt in to unix sockets (SEC-060): ssh talks to the person's ssh-agent, and the credential helpers to Shale's askpass channel, over sockets
-    p.unix_sockets = true;
+    // opt in to unix sockets (SEC-060): ssh talks to the person's ssh-agent, and the credential helpers to Shale's askpass channel, over sockets;
+    // these two only (SEC-B13 I-14), the rest of the desktop's sockets is hidden from the run
+    p.unix_sockets = remote_sockets(run);
     p.ports.sort_unstable();
     p.ports.dedup();
     if let Some(home) = home(run.env) {
@@ -324,6 +351,15 @@ pub fn remote(run: &GitRun, remote: &Remote) -> Policy {
         p.read.extend(ssh_command_files(&cmd.to_string_lossy()));
     }
     p
+}
+
+/// The unix sockets a remote operation needs: the folder of Shale's askpass channel (the helper that is Shale itself asks the
+/// Shale that started git for the token there), the socket that `SSH_AUTH_SOCK` names (the person's ssh-agent) and the
+/// sockets of the name lookup (it has the network).
+fn remote_sockets(run: &GitRun) -> Vec<PathBuf> {
+    let askpass = crate::fsutil::private_temp_root(crate::gitsync::askpass_channel::ROOT_PREFIX).ok();
+    let agent = run.env("SSH_AUTH_SOCK").map(PathBuf::from).filter(|p| p.is_absolute());
+    askpass.into_iter().chain(agent).chain(crate::sandbox::curl::resolver_sockets()).collect()
 }
 
 /// A run of git that only asks about itself (`git --version`, `git-lfs version` of a freshly installed copy in `root`):

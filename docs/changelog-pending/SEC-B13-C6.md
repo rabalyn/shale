@@ -1,0 +1,5 @@
+### Fixed
+
+- A program that talks to a daemon of yours (gpg to its agent, git to ssh-agent and Shale's password channel, anything that uses the network to look up names) can no longer connect to the other unix sockets of your desktop: the session bus (and with it `systemd --user`), the system bus, Docker and Podman, X11, tmux or an editor's server. It runs in a mount namespace in which `/run`, `/tmp` and your home are empty except for the folders its job needs and the one socket it may use. Where your system does not allow user namespaces, Settings → Help says "partly confined (…; unix sockets of the desktop are reachable: user namespaces are off)" and the first such start shows a notice (SEC-060, SEC-061).
+- A git remote in a folder of your computer that has a work tree now gives git only its `.git` folder, not the files of the work tree (SEC-060).
+- A credential helper that needs the desktop's keyring over D-Bus (libsecret) no longer reaches it from a git step that talks to a remote; Shale's own token and `store` keep working (SEC-060).

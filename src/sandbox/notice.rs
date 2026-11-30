@@ -28,6 +28,17 @@ impl Notice {
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("{name} runs without confinement: {why}. A program that reads documents and templates could reach files outside its work folder."));
     }
 
+    /// A program that may use unix sockets starts with all the unix sockets of the desktop in reach, because this system gives
+    /// it no namespace to hide them in (SEC-B13 I-14): raised once, like [`Notice::unconfined_start`], and by the same flag.
+    pub fn sockets_reachable_start(&self, program: &OsStr, why: &str) {
+        let mut raised = self.raised.lock().unwrap_or_else(|e| e.into_inner());
+        if std::mem::replace(&mut *raised, true) {
+            return;
+        }
+        let name = std::path::Path::new(program).file_name().unwrap_or(program).to_string_lossy();
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("{name} runs with the unix sockets of the desktop in reach: {why}. A program that is taken over could use the session's services."));
+    }
+
     /// The text to show, once.
     pub fn take(&self) -> Option<String> {
         self.pending.lock().unwrap_or_else(|e| e.into_inner()).take()
