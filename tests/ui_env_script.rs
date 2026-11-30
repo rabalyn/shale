@@ -309,7 +309,7 @@ fn ui_env_dev_065_an_attached_stack_is_reached_by_its_host_name() {
     let _ = Command::new("podman").args(["rm", "-f", "-t", "0", fake]).output();
     // a container that carries the labels of the stack's compose project and listens on its port
     let started = Command::new("podman")
-        .args(["run", "-d", "--rm", "--name", fake, "--pull=never", "--label", "com.docker.compose.project=shale-caldav-env", "--label", "com.docker.compose.service=radicale"])
+        .args(["run", "-d", "--rm", "--name", fake, "--pull=never", "--network", "podman", "--label", "com.docker.compose.project=shale-caldav-env", "--label", "com.docker.compose.service=radicale"])
         .args(["docker.io/library/alpine:3.24.2", "nc", "-ll", "-p", "5232", "-e", "/bin/true"])
         .output()
         .expect("podman runs");
