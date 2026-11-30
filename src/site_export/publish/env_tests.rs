@@ -169,7 +169,11 @@ fn forgejo_env_publish_media_go_to_the_lfs_store_once_and_the_branch_holds_point
     }
     let git = {
         let mut g = with_lfs(&st);
-        g.env.push(("GIT_LFS_PROGRESS".into(), st.root.join("lfs-progress").into_os_string()));
+        // git runs confined (SEC-060): it writes in the repository and in its temporary folder only, so the progress file of git-lfs
+        // lives in the temporary folder the test names (a `TMPDIR` of the run is granted as it is)
+        std::fs::create_dir_all(st.root.join("lfs-tmp")).unwrap();
+        g.env.push(("TMPDIR".into(), st.root.join("lfs-tmp").into_os_string()));
+        g.env.push(("GIT_LFS_PROGRESS".into(), st.root.join("lfs-tmp").join("lfs-progress").into_os_string()));
         g
     };
     let token = make_token();
@@ -182,7 +186,7 @@ fn forgejo_env_publish_media_go_to_the_lfs_store_once_and_the_branch_holds_point
     let song = format!("not an mp3 but some bytes of one, {}", unique("song")).into_bytes();
     f.bytes("tune.mp3", &song);
     let base = f.root.join("data");
-    let progress = || std::fs::read_to_string(st.root.join("lfs-progress")).unwrap_or_default();
+    let progress = || std::fs::read_to_string(st.root.join("lfs-tmp").join("lfs-progress")).unwrap_or_default();
 
     let first = go(&git, &f, &base, false).unwrap();
     assert_eq!(first.summary.media, 1);

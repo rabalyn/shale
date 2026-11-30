@@ -199,6 +199,8 @@ fn site_065_the_button_publishes_in_the_background_and_the_page_says_what_was_pu
     assert!(t.app.busy.is_running(&PUBLISH), "a task of the registry");
     std::fs::write(gate, "go").unwrap();
     t.wait();
+    // the toast first: it fades after a few seconds, which a slow machine can outlast while the checks below run
+    assert!(t.app.toasts.iter().any(|(m, _)| m.starts_with("Published 2 notes")), "{:?}", t.app.toasts);
     assert!(t.shows("Published at "), "{:?}", t.hl.text);
     assert!(t.shows("2 notes, 0 media files and 1 link; 2 links became plain text."));
     // every warning is listed, among them the file of outside the vault that did not resolve (SITE-067)
@@ -209,7 +211,6 @@ fn site_065_the_button_publishes_in_the_background_and_the_page_says_what_was_pu
     assert!(t.shows(&format!("Last published from {host} at ")), "{:?}", t.hl.text);
     assert!(t.shows("Last published from") && !t.shows("not this one"));
     // the toast and the button are back
-    assert!(t.app.toasts.iter().any(|(m, _)| m.starts_with("Published 2 notes")));
     t.click("Publish");
     t.wait();
     assert_eq!(git_ok(&hermetic(false), &t.remote, &["rev-list", "--count", "site"]), "1", "still one snapshot");
