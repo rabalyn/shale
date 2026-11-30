@@ -15,6 +15,11 @@ use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use test_dir::TestDir;
 
+/// The tests that take a lease of the process-wide channel (`lease()`, a `Git` with the helper attached) take this first: the
+/// channel lives while any lease does, so in a release run (tests are threads of one process) another such test would keep
+/// the channel alive past the `drop` that the test of its end looks at.
+pub(crate) static GLOBAL_CHANNEL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 const PROMPT: &str = "Password for 'https://ada@git.test': ";
 
 /// A broker that holds the token `tok-ada` for `ada` on `https://git.test` and nothing else.
@@ -166,6 +171,7 @@ fn sec_054_a_connection_that_sends_nothing_does_not_keep_others_from_being_answe
 // spec: SEC-054
 #[test]
 fn sec_054_a_git_that_asks_shale_gets_a_nonce_per_command_and_one_that_does_not_gets_none() {
+    let _only = GLOBAL_CHANNEL.lock().unwrap_or_else(|e| e.into_inner());
     let dir = TestDir::new("askpass-channel-git");
     let vault = dir.join("v");
     std::fs::create_dir_all(&vault).unwrap();
@@ -219,4 +225,37 @@ fn sync_054_git_gets_the_token_from_the_helper_through_the_channel_and_without_i
     assert!(!o.status.success() && !String::from_utf8_lossy(&o.stdout).contains("password="), "no channel, no token");
     let o = credential_fill("protocol=https\nhost=git.test\nusername=bob\n\n", true);
     assert!(!o.status.success() && !String::from_utf8_lossy(&o.stdout).contains("password="), "another user");
+}
+
+// spec: SEC-060
+#[cfg(target_os = "linux")]
+#[test]
+fn sec_060_the_helper_gets_its_token_through_the_channel_when_started_under_the_policy_of_a_remote_operation_with_the_roots_hidden() {
+    use crate::sandbox::policies::git::{self, Remote};
+    if !crate::sandbox::available() || !crate::sandbox::hide::hiding_works() {
+        eprintln!("skipping: no Landlock, or no user and mount namespace here");
+        return;
+    }
+    // a channel in the folder that the policy names for it (the one `lease` uses), with a keyring of the test
+    let root = crate::fsutil::private_temp_root(ROOT_PREFIX).unwrap();
+    let work = TestDir::new("ap-hid");
+    let dir = root.join(work.file_name().unwrap());
+    let b = Broker::start(dir.clone(), |server: &str, user: &str| (server == "https://git.test" && user == "ada").then(|| Secret::new("tok-ada"))).unwrap();
+    let lease = b.lease(None, 5).unwrap();
+    let env = env_of(&lease, &b);
+    let none = |_: &str| -> Option<OsString> { None };
+    let run = git::GitRun { program: Path::new("/usr/bin/git"), dir: &work.join("vault"), git_dirs: &[], temp: &work.join("tmp"), env: &none };
+    let mut policy = git::remote(&run, &Remote::Web(443));
+    assert!(policy.unix_sockets.contains(&root), "the policy names the folder of the channel: {:?}", policy.unix_sockets);
+    // the helper is Shale itself, as git starts it (GIT_ASKPASS)
+    policy.read.push(shale_binary());
+    let mut cmd = crate::program::confined(shale_binary(), &policy);
+    cmd.arg(PROMPT).env(credentials::ASKPASS_ENV, "1").stdin(Stdio::null());
+    for (k, v) in &env {
+        cmd.env(k, v);
+    }
+    let o = cmd.output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "tok-ada\n", "the token reaches the helper through the socket that the policy allows");
+    drop((lease, b));
 }

@@ -886,7 +886,7 @@ pub fn hide_lfs(git: &mut Git) {
 
 // the fake programs are shell scripts: these run on Unix
 #[cfg(test)]
-mod askpass_channel_tests;
+pub(crate) mod askpass_channel_tests;
 #[cfg(test)]
 mod credentials_tests;
 #[cfg(test)]

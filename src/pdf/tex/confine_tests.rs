@@ -140,7 +140,7 @@ echo ok > "$stem.log"; echo '%PDF-1.5 fake' > "$stem.pdf""#,
         assert!(!policy.read.iter().any(|p| p == &shared), "the shared cache is not read by the programs, its copy is: {:?}", policy.read);
         assert_eq!(policy.write, [work.clone(), std::path::PathBuf::from("/dev/null")]);
         // spec: SEC-060 (lualatex, biber, luaotfload-tool and kpsewhich talk to no daemon)
-        assert!(!policy.unix_sockets, "the TeX programs make no unix socket");
+        assert!(policy.unix_sockets.is_empty(), "the TeX programs make no unix socket");
         assert!(!policy.read.iter().any(|p| p == Path::new("/home") || p == Path::new("/tmp") || p == Path::new("/")), "no folder with other people's files");
         // an engine that is not confined has no policy but the private cache all the same
         engine.confine = false;

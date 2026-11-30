@@ -174,14 +174,14 @@ mod kernel {
         // the policy of a download (`download.rs`): follows redirects, writes in the folder of its output file; the proxy and
         // certificate variables of this machine apply as they do in Shale
         let policy = curl(&Fetch { follows: true, ..fetch("https://example.com/", Some(dir.path())) });
-        assert!(policy.unix_sockets, "names may be resolved over a unix socket");
+        assert_eq!(policy.unix_sockets, resolver_sockets(), "names may be resolved over a unix socket");
         let mut cmd = confined("curl", &policy);
         cmd.args(["-q", "-sS", "-f", "-L", "--proto", "=https", "-o"]).arg(dir.join("got")).arg("https://example.com/");
         let (worked, why) = run(cmd);
         assert!(worked, "https://example.com/ is fetched: {why}");
         assert!(std::fs::read_to_string(dir.join("got")).unwrap().contains("Example Domain"));
         // the same policy without the opt-in may or may not resolve the name, by how the system resolves (informative only)
-        let mut blocked = confined("curl", &Policy { unix_sockets: false, ..policy.clone() });
+        let mut blocked = confined("curl", &Policy { unix_sockets: vec![], ..policy.clone() });
         blocked.args(["-q", "-sS", "-f", "-L", "--proto", "=https", "-o"]).arg(dir.join("got2")).arg("https://example.com/");
         eprintln!("without unix_sockets: {:?}", run(blocked));
     }

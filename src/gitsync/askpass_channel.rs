@@ -31,6 +31,8 @@ use zeroize::Zeroizing;
 pub const CHANNEL_ENV: &str = "SHALE_GIT_ASKPASS_CHANNEL";
 /// The nonce of one git run.
 pub const NONCE_ENV: &str = "SHALE_GIT_ASKPASS_NONCE";
+/// The prefix of the folder that holds the sockets of the channel (`<runtime folder>/shale-askpass-<uid>/<one per process>`).
+pub const ROOT_PREFIX: &str = "shale-askpass";
 /// How many passwords one git run may ask for.
 pub const RUN_ANSWERS: u32 = 8;
 /// A connection that sends nothing for this long is closed.
@@ -234,7 +236,7 @@ pub fn lease() -> std::io::Result<Lease> {
     let broker = match current.upgrade() {
         Some(b) => b,
         None => {
-            let root = crate::fsutil::private_temp_root("shale-askpass")?;
+            let root = crate::fsutil::private_temp_root(ROOT_PREFIX)?;
             let b = Broker::start(root.join(&new_nonce()?[..16]), crate::secrets::git_token)?;
             *current = Arc::downgrade(&b);
             b
