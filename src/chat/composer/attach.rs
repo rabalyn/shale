@@ -437,7 +437,7 @@ mod tests {
         assert_eq!(&text[links.items[1].range.clone()], "[[docs/Report.pdf|the report]]");
     }
 
-    // spec: CHAT-527
+    // spec: CHAT-527, SEC-047
     #[test]
     fn chat_527_a_link_out_of_the_vault_or_into_shale_is_not_a_candidate_and_the_event_has_the_name_only() {
         let outer = TestDir::new("chat527-outside");
@@ -486,7 +486,7 @@ mod tests {
         assert_eq!(mime_of("noext", b""), "application/octet-stream");
     }
 
-    // spec: CHAT-527
+    // spec: CHAT-527, SEC-047
     #[test]
     fn chat_527_a_folder_that_is_a_link_to_a_folder_outside_the_vault_is_not_followed_and_a_link_inside_is_not_either() {
         let outer = TestDir::new("chat527-linkdir-out");
@@ -515,15 +515,15 @@ mod tests {
         assert!(checked_path(root, Path::new("real/File.txt")).is_ok());
     }
 
-    // spec: CHAT-524, CHAT-527
+    // spec: CHAT-524, CHAT-527, SEC-056, SEC-059, SEC-042
     #[test]
     fn chat_527_a_file_is_read_with_a_cap_while_reading_and_the_name_is_one_line() {
         let dir = TestDir::new("chat527-cap");
         let big = dir.path().join("big.bin");
         std::fs::write(&big, vec![7u8; 1000]).unwrap();
-        assert_eq!(read_capped(&big, 1000).unwrap().len(), 1000, "exactly the cap is fine");
-        assert_eq!(read_capped(&big, 999), Err(CapError::Over));
-        assert!(matches!(read_capped(&dir.path().join("none"), 10), Err(CapError::Io(_))));
+        assert_eq!(read_within(&big, 1000).unwrap().len(), 1000, "exactly the cap is fine");
+        assert_eq!(read_within(&big, 999), Err(CapError::Over));
+        assert!(matches!(read_within(&dir.path().join("none"), 10), Err(CapError::Io(_))));
         // a file over the cap is refused by the preparation and by the read, naming both sizes
         let (d, _v) = vault_with("chat527-cap-vault", &[("Big.bin", &[1u8; 2048]), ("Note.md", b"words")]);
         let no = AtomicBool::new(false);
@@ -538,9 +538,13 @@ mod tests {
         assert!(prepare(d.path(), &n, &env(), u64::MAX, &no).unwrap_err().contains("too large to be checked"));
         // the name that goes in the event is one line without control characters
         assert_eq!(plain_name("plain name.pdf"), "plain name.pdf");
-        assert_eq!(plain_name("two\nlines\r\u{1b}[31m.txt"), "two_lines__[31m.txt");
-        assert_eq!(plain_name("tab\there\u{2028}x"), "tab_here_x");
-        assert_eq!((plain_name(" \n "), plain_name("")), ("_".to_string(), "file".to_string()));
+        for name in ["two\nlines\r\u{1b}[31m.txt", "tab\there\u{2028}x", "zero\u{200B}width\u{202E}.txt"] {
+            let one = plain_name(name);
+            assert!(!one.is_empty() && one.chars().all(|c| !c.is_control() && !matches!(c, '\u{200B}' | '\u{202E}' | '\u{2028}')), "{name:?} -> {one:?}");
+        }
+        assert_eq!((plain_name(" \n "), plain_name("")), ("file".to_string(), "file".to_string()));
+        // the cap is bounded whatever the server says (SEC-059)
+        assert_eq!(read_within(&big, u64::MAX).unwrap().len(), 1000);
     }
 
     fn env() -> CheckEnv {

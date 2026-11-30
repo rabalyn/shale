@@ -265,7 +265,7 @@ that you know who can read it.
   its name, never as a file. Only the file you linked leaves: the notes and files that a note links or embeds, its backlinks,
   its folder and its attachments are **not** sent (a chip for a note says "It links to 3 other files; they are not sent."). Files
   are read through the vault only: nothing outside it, nothing hidden (`.shale/` and other folders whose name starts with a
-  dot), and a symbolic link that leaves the vault is not followed. The message carries the file's **name** and type, not its path,
+  dot), and a symbolic link, or a file in a folder that is a link, is not followed and is refused with the reason on its chip. A file is read within a size limit (the server's, never more than 512 MB), and the name that goes out is one line without hidden or control characters. The message carries the file's **name** and type, not its path,
   front matter or note id; a note goes as `m.file` with its Markdown exactly as it is on disk, a picture as `m.image`. In an
   encrypted room the file is encrypted before it leaves.
 ![[chat-confirm.png]]
