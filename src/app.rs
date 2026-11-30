@@ -3709,6 +3709,8 @@ impl eframe::App for ShaleApp {
         self.undo.flush_all();
         self.rescue_unsaved();
         self.save_mail_draft_at_exit();
+        // the kept throw-away GnuPG home of the signature checks goes with the program (SEC-063)
+        self.mail.gnupg.forget_cached_home();
         self.remember_open_files();
         self.save_config();
         // "Restart now" of an update: the new program starts when everything is saved (UPD-019)
