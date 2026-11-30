@@ -4060,7 +4060,7 @@
       "id": 30,
       "type": "timeseries",
       "title": "Disk busy",
-      "description": "Time disks spent doing IO (per device, 1 = fully busy). Drives: nvme0n1 is the root SSD, sdc the build SSD (Drives variable).",
+      "description": "Time disks spent doing IO (per device, 1 = fully busy). Drives: Root SSD (Crucial P3 NVMe) is nvme0n1, Build SSD (Samsung 850 PRO) is sdc (Drives variable).",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4077,8 +4077,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "rate(node_disk_io_time_seconds_total{instance=~\"$instance\",device=~\"$drives\"}[$__rate_interval])",
-          "legendFormat": "{{device}}",
+          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(rate(node_disk_io_time_seconds_total{instance=~\"$instance\",device=~\"$drives\"}[$__rate_interval]), \"drive\", \"$1\", \"device\", \"(.*)\"), \"drive\", \"Root SSD (Crucial P3 NVMe)\", \"device\", \"nvme0n1\"), \"drive\", \"Build SSD (Samsung 850 PRO)\", \"device\", \"sdc\"), \"drive\", \"Apps SSD (870 QVO)\", \"device\", \"sda\"), \"drive\", \"Data SSD (870 QVO)\", \"device\", \"sdd\"), \"drive\", \"HDD (BarraCuda 2 TB)\", \"device\", \"sdb\")",
+          "legendFormat": "{{drive}}",
           "refId": "A",
           "range": true
         }
@@ -5457,7 +5457,7 @@
       "id": 87,
       "type": "timeseries",
       "title": "Drive throughput",
-      "description": "Bytes per second read from (above zero) and written to (mirrored below zero) each drive. Drives: nvme0n1 is the root SSD (Crucial P3), sdc is the build SSD (Samsung 850 PRO); pick them with the Drives variable.",
+      "description": "Bytes per second read from (above zero) and written to (mirrored below zero) each drive. Drives: Root SSD (Crucial P3 NVMe) is nvme0n1, Build SSD (Samsung 850 PRO) is sdc; the other drives are Apps SSD (870 QVO, sda), Data SSD (870 QVO, sdd) and HDD (BarraCuda 2 TB, sdb). Pick them with the Drives variable.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5474,8 +5474,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "rate(node_disk_read_bytes_total{instance=~\"$instance\",device=~\"$drives\"}[$__rate_interval])",
-          "legendFormat": "{{device}} read",
+          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(rate(node_disk_read_bytes_total{instance=~\"$instance\",device=~\"$drives\"}[$__rate_interval]), \"drive\", \"$1\", \"device\", \"(.*)\"), \"drive\", \"Root SSD (Crucial P3 NVMe)\", \"device\", \"nvme0n1\"), \"drive\", \"Build SSD (Samsung 850 PRO)\", \"device\", \"sdc\"), \"drive\", \"Apps SSD (870 QVO)\", \"device\", \"sda\"), \"drive\", \"Data SSD (870 QVO)\", \"device\", \"sdd\"), \"drive\", \"HDD (BarraCuda 2 TB)\", \"device\", \"sdb\")",
+          "legendFormat": "{{drive}} read",
           "refId": "A",
           "range": true
         },
@@ -5484,8 +5484,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "-rate(node_disk_written_bytes_total{instance=~\"$instance\",device=~\"$drives\"}[$__rate_interval])",
-          "legendFormat": "{{device}} written",
+          "expr": "-label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(rate(node_disk_written_bytes_total{instance=~\"$instance\",device=~\"$drives\"}[$__rate_interval]), \"drive\", \"$1\", \"device\", \"(.*)\"), \"drive\", \"Root SSD (Crucial P3 NVMe)\", \"device\", \"nvme0n1\"), \"drive\", \"Build SSD (Samsung 850 PRO)\", \"device\", \"sdc\"), \"drive\", \"Apps SSD (870 QVO)\", \"device\", \"sda\"), \"drive\", \"Data SSD (870 QVO)\", \"device\", \"sdd\"), \"drive\", \"HDD (BarraCuda 2 TB)\", \"device\", \"sdb\")",
+          "legendFormat": "{{drive}} written",
           "refId": "B",
           "range": true
         }
@@ -5519,7 +5519,7 @@
       "id": 88,
       "type": "timeseries",
       "title": "Drive IOPS",
-      "description": "Reads (above zero) and writes (mirrored below zero) completed per second on each drive. Drives: nvme0n1 is the root SSD (Crucial P3), sdc is the build SSD (Samsung 850 PRO); pick them with the Drives variable.",
+      "description": "Reads (above zero) and writes (mirrored below zero) completed per second on each drive. Drives: Root SSD (Crucial P3 NVMe) is nvme0n1, Build SSD (Samsung 850 PRO) is sdc; the other drives are Apps SSD (870 QVO, sda), Data SSD (870 QVO, sdd) and HDD (BarraCuda 2 TB, sdb). Pick them with the Drives variable.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5536,8 +5536,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "rate(node_disk_reads_completed_total{instance=~\"$instance\",device=~\"$drives\"}[$__rate_interval])",
-          "legendFormat": "{{device}} reads",
+          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(rate(node_disk_reads_completed_total{instance=~\"$instance\",device=~\"$drives\"}[$__rate_interval]), \"drive\", \"$1\", \"device\", \"(.*)\"), \"drive\", \"Root SSD (Crucial P3 NVMe)\", \"device\", \"nvme0n1\"), \"drive\", \"Build SSD (Samsung 850 PRO)\", \"device\", \"sdc\"), \"drive\", \"Apps SSD (870 QVO)\", \"device\", \"sda\"), \"drive\", \"Data SSD (870 QVO)\", \"device\", \"sdd\"), \"drive\", \"HDD (BarraCuda 2 TB)\", \"device\", \"sdb\")",
+          "legendFormat": "{{drive}} reads",
           "refId": "A",
           "range": true
         },
@@ -5546,8 +5546,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "-rate(node_disk_writes_completed_total{instance=~\"$instance\",device=~\"$drives\"}[$__rate_interval])",
-          "legendFormat": "{{device}} writes",
+          "expr": "-label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(rate(node_disk_writes_completed_total{instance=~\"$instance\",device=~\"$drives\"}[$__rate_interval]), \"drive\", \"$1\", \"device\", \"(.*)\"), \"drive\", \"Root SSD (Crucial P3 NVMe)\", \"device\", \"nvme0n1\"), \"drive\", \"Build SSD (Samsung 850 PRO)\", \"device\", \"sdc\"), \"drive\", \"Apps SSD (870 QVO)\", \"device\", \"sda\"), \"drive\", \"Data SSD (870 QVO)\", \"device\", \"sdd\"), \"drive\", \"HDD (BarraCuda 2 TB)\", \"device\", \"sdb\")",
+          "legendFormat": "{{drive}} writes",
           "refId": "B",
           "range": true
         }
@@ -5581,7 +5581,7 @@
       "id": 89,
       "type": "timeseries",
       "title": "Write latency",
-      "description": "Average time per completed write (write time divided by writes completed). About 0.5 ms is healthy; 2 ms per write under load showed the root SSD choking. Drives: nvme0n1 is the root SSD (Crucial P3), sdc is the build SSD (Samsung 850 PRO); pick them with the Drives variable.",
+      "description": "Average time per completed write (write time divided by writes completed). About 0.5 ms is healthy; 2 ms per write under load showed the root SSD choking. Drives: Root SSD (Crucial P3 NVMe) is nvme0n1, Build SSD (Samsung 850 PRO) is sdc; the other drives are Apps SSD (870 QVO, sda), Data SSD (870 QVO, sdd) and HDD (BarraCuda 2 TB, sdb). Pick them with the Drives variable.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5598,8 +5598,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "rate(node_disk_write_time_seconds_total{instance=~\"$instance\",device=~\"$drives\"}[$__rate_interval]) / rate(node_disk_writes_completed_total{instance=~\"$instance\",device=~\"$drives\"}[$__rate_interval])",
-          "legendFormat": "{{device}}",
+          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(rate(node_disk_write_time_seconds_total{instance=~\"$instance\",device=~\"$drives\"}[$__rate_interval]) / rate(node_disk_writes_completed_total{instance=~\"$instance\",device=~\"$drives\"}[$__rate_interval]), \"drive\", \"$1\", \"device\", \"(.*)\"), \"drive\", \"Root SSD (Crucial P3 NVMe)\", \"device\", \"nvme0n1\"), \"drive\", \"Build SSD (Samsung 850 PRO)\", \"device\", \"sdc\"), \"drive\", \"Apps SSD (870 QVO)\", \"device\", \"sda\"), \"drive\", \"Data SSD (870 QVO)\", \"device\", \"sdd\"), \"drive\", \"HDD (BarraCuda 2 TB)\", \"device\", \"sdb\")",
+          "legendFormat": "{{drive}}",
           "refId": "A",
           "range": true
         }
@@ -5633,7 +5633,7 @@
       "id": 90,
       "type": "timeseries",
       "title": "Discards",
-      "description": "Discard (TRIM) operations completed per second on each drive. Drives: nvme0n1 is the root SSD (Crucial P3), sdc is the build SSD (Samsung 850 PRO); pick them with the Drives variable.",
+      "description": "Discard (TRIM) operations completed per second on each drive. Drives: Root SSD (Crucial P3 NVMe) is nvme0n1, Build SSD (Samsung 850 PRO) is sdc; the other drives are Apps SSD (870 QVO, sda), Data SSD (870 QVO, sdd) and HDD (BarraCuda 2 TB, sdb). Pick them with the Drives variable.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5650,8 +5650,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "rate(node_disk_discards_completed_total{instance=~\"$instance\",device=~\"$drives\"}[$__rate_interval])",
-          "legendFormat": "{{device}}",
+          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(rate(node_disk_discards_completed_total{instance=~\"$instance\",device=~\"$drives\"}[$__rate_interval]), \"drive\", \"$1\", \"device\", \"(.*)\"), \"drive\", \"Root SSD (Crucial P3 NVMe)\", \"device\", \"nvme0n1\"), \"drive\", \"Build SSD (Samsung 850 PRO)\", \"device\", \"sdc\"), \"drive\", \"Apps SSD (870 QVO)\", \"device\", \"sda\"), \"drive\", \"Data SSD (870 QVO)\", \"device\", \"sdd\"), \"drive\", \"HDD (BarraCuda 2 TB)\", \"device\", \"sdb\")",
+          "legendFormat": "{{drive}}",
           "refId": "A",
           "range": true
         }
@@ -5738,21 +5738,21 @@
         "name": "drives",
         "label": "Drives",
         "type": "custom",
-        "query": "nvme0n1|sdc,nvme0n1|sda|sdb|sdc|sdd",
+        "query": "Root + Build : nvme0n1|sdc, All drives : nvme0n1|sda|sdb|sdc|sdd",
         "current": {
           "selected": false,
-          "text": "nvme0n1|sdc",
+          "text": "Root + Build",
           "value": "nvme0n1|sdc"
         },
         "options": [
           {
             "selected": true,
-            "text": "nvme0n1|sdc",
+            "text": "Root + Build",
             "value": "nvme0n1|sdc"
           },
           {
             "selected": false,
-            "text": "nvme0n1|sda|sdb|sdc|sdd",
+            "text": "All drives",
             "value": "nvme0n1|sda|sdb|sdc|sdd"
           }
         ],

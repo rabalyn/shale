@@ -40,7 +40,7 @@ run times), memory (MemAvailable, zram real RAM against the swap stored, memory 
 file system and build drive, the largest build caches and worktrees, and per-drive throughput, IOPS, write latency and discards), the machine, agents, issues, releases and CI.
 
 The per-drive panels use node_exporter's `node_disk_*` metrics and the `Drives` variable (default `nvme0n1|sdc`:
-nvme0n1 is the root SSD, sdc the build SSD mounted at `/run/media/raba/small`; the other option adds sda, sdb and sdd).
+nvme0n1 is the root SSD, sdc the build SSD mounted at `/run/media/raba/small`; the other option, "All drives", adds sda, sdb and sdd). The legends show friendly names (Root SSD, Build SSD, Apps SSD, Data SSD, HDD) set with `label_replace` in the queries.
 
 ## Metrics
 
