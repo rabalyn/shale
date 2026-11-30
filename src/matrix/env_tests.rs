@@ -826,6 +826,63 @@ fn matrix_env_chat_a_file_that_is_not_on_the_server_is_an_error_in_words() {
     signed.sign_out(&bob.id);
 }
 
+// spec: SEC-059
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_sec_059_alice_fetches_a_file_and_an_encrypted_one_through_the_capped_fetcher_and_a_cap_below_their_size_refuses() {
+    use super::capped_media::{get, install, TOO_LARGE};
+    use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
+    use matrix_sdk::ruma::api::client::authenticated_media;
+    use matrix_sdk::ruma::api::Metadata;
+    use matrix_sdk::ruma::events::room::MediaSource;
+    use std::io::Read;
+    let Some(stack) = Stack::up() else { return };
+    let dir = TestDir::new("matrix-env-capped-media");
+    let mut signed = Signed::open(&dir);
+    let layout = root_of(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    let session = session_of(&layout, &alice.id);
+    let plain: Vec<u8> = (0..20_000u32).map(|n| (n % 253) as u8).collect();
+    let mut source = std::io::Cursor::new(plain.clone());
+    let mut encryptor = matrix_sdk_base::crypto::AttachmentEncryptor::new(&mut source);
+    let mut cipher = Vec::new();
+    encryptor.read_to_end(&mut cipher).unwrap();
+    let info = encryptor.finish();
+    let cipher_len = cipher.len() as u64;
+    runtime().block_on(async {
+        // a bare client with alice's session (no store): it uploads, and fetches through the chat's capped fetcher
+        let client = matrix_sdk::Client::builder().homeserver_url(&stack.env.homeserver).build().await.unwrap();
+        client.restore_session(session).await.unwrap();
+        install(&client).await;
+        // the server speaks the authenticated media endpoint, so this is the path of Matrix 1.11 and later
+        let versions = client.supported_versions().await.unwrap();
+        assert!(authenticated_media::get_content::v1::Request::PATH_BUILDER.is_supported(&versions), "the test stack must support authenticated media");
+        let upload = |data: Vec<u8>| {
+            let (client, url) = (client.clone(), format!("{}/_matrix/media/v3/upload", stack.env.homeserver.trim_end_matches('/')));
+            async move {
+                let answer = client.http_client().raw().post(url).bearer_auth(client.access_token().unwrap()).header("Content-Type", "application/octet-stream").body(data).send().await.unwrap();
+                assert!(answer.status().is_success(), "the upload: {}", answer.status());
+                serde_json::from_slice::<serde_json::Value>(&answer.bytes().await.unwrap()).unwrap()["content_uri"].as_str().unwrap().to_string()
+            }
+        };
+        let plain_uri = upload(plain.clone()).await;
+        let cipher_uri = upload(cipher).await;
+        let plain_request = MediaRequestParameters { source: MediaSource::Plain(plain_uri.as_str().into()), format: MediaFormat::File };
+        let mut description = serde_json::to_value(&info).unwrap();
+        description["url"] = serde_json::json!(cipher_uri);
+        let encrypted: MediaSource = serde_json::from_value(serde_json::json!({ "file": description })).unwrap();
+        let cipher_request = MediaRequestParameters { source: encrypted, format: MediaFormat::File };
+        let cap = crate::limits::MAX_CHAT_MEDIA_BYTES as u64;
+        assert_eq!(get(&client, &plain_request, cap, false).await.unwrap(), plain, "the plain file is intact");
+        assert_eq!(get(&client, &cipher_request, cap, false).await.unwrap(), plain, "the encrypted file is decrypted");
+        // a cap of exactly the size allows it, one byte below refuses (the ciphertext is what the cap counts)
+        assert_eq!(get(&client, &plain_request, plain.len() as u64, false).await.unwrap().len(), plain.len());
+        assert_eq!(get(&client, &plain_request, plain.len() as u64 - 1, false).await, Err(TOO_LARGE.to_string()));
+        assert_eq!(get(&client, &cipher_request, cipher_len - 1, false).await, Err(TOO_LARGE.to_string()));
+    });
+    signed.sign_out(&alice.id);
+}
+
 // ---- trust (CHAT-300 to CHAT-322, #760): a new device of alice's against the seeded account -------------------------
 
 /// The recovery key of alice, read from the file the seeder wrote (never printed).

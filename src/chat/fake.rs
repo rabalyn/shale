@@ -403,7 +403,7 @@ impl FakeSource {
                         };
                         send(ChatUpdate::Media { key, result });
                     }
-                    ChatCommand::ArchiveFile(key) => {
+                    ChatCommand::ArchiveFile(key, _) => {
                         let result = match key.0.as_str() {
                             // the file that cannot be had (CHAT-422)
                             k if k.contains("old-photo") || k == MISSING => Err("The file is not on the server any more (404)".to_string()),
@@ -742,7 +742,7 @@ mod tests {
                 | ChatCommand::CloseTimeline(_)
                 | ChatCommand::Paginate(_)
                 | ChatCommand::FetchMedia(_)
-                | ChatCommand::ArchiveFile(_)
+                | ChatCommand::ArchiveFile(..)
                 | ChatCommand::ArchiveRefresh { .. }
                 | ChatCommand::ArchiveCatchUp { .. } => {}
                 // the one command that is more than a read: verification and the recovery key (CHAT-300), tested on its own
