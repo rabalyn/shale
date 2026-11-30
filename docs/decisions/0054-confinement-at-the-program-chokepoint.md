@@ -115,6 +115,11 @@ only text-tested, the fallback without user namespaces, abstract sockets below L
 unconfined by reason, the Matrix SDK's missing streaming cap) are the spec row
 [SEC-062](../spec/features.md), with SEC-060 and SEC-061 for the details.
 
+SEC-B14 closed one of those gaps: under the hiding of the desktop's sockets, `ssh` found every root-owned file of its
+system `Include` chain owned by nobody and refused it. `sandbox/overlay.rs` now binds a private, user-owned, read-only copy
+of each such file over it (the whole chain, not only `ssh_config.d`; SEC-060). git and gpg check no owner of a system
+configuration file, so they need nothing.
+
 ## Alternatives
 
 - **A wrapper type that every caller must use for confinement, with a `Drop` check.** More code at every call

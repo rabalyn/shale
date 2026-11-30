@@ -20,6 +20,8 @@ pub mod curl;
 #[cfg(target_os = "linux")]
 pub(crate) mod hide;
 pub mod notice;
+#[cfg(target_os = "linux")]
+mod overlay;
 pub mod policies;
 #[cfg(target_os = "linux")]
 mod seccomp;
