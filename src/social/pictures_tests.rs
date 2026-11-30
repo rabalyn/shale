@@ -243,7 +243,7 @@ fn soc_058_an_img_tag_pasted_as_text_is_the_clipboards_picture_when_it_has_one()
         let mut kept = 0;
         let raw = egui::RawInput { events: vec![Event::Paste(tag.into()), Event::Paste("plain words".into())], ..Default::default() };
         let mut out = ctx.run_ui(raw, |ui| {
-            taken = take_pasted(ui.ctx(), || has_picture.then(tiny_image)).len();
+            taken = take_pasted(ui.ctx(), || has_picture.then(|| Ok(tiny_image()))).len();
             kept = ui.ctx().input(|i| i.events.len());
         });
         out.textures_delta.clear();
