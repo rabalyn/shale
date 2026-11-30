@@ -711,13 +711,13 @@ impl Gnupg {
         if s == CryptoStandard::Smime {
             return self.offline_home(cancel)?.verify(&["--verify", &sig, "-"], &[PathBuf::from(&sig)], signed, cancel).map(|(_, sigs)| sigs);
         }
-        let run = self.run_reading(s, &["--verify", &sig, "-"], &[PathBuf::from(&sig)], signed, SHORT, cancel)?;
+        let run = self.openpgp_offline_home(cancel)?.g.run_reading(s, &["--verify", &sig, "-"], &[PathBuf::from(&sig)], signed, SHORT, cancel)?;
         Ok(signatures(&run.status))
     }
 
     /// Verify a whole signed message (a clear-signed block, an opaque OpenPGP signature): the signatures it carries.
     pub fn verify_inline(&self, s: CryptoStandard, message: &[u8], cancel: &AtomicBool) -> Result<Vec<SigStatus>, GpgError> {
-        let run = self.run(s, &["--verify"], message, SHORT, cancel)?;
+        let run = if s == CryptoStandard::OpenPgp { self.openpgp_offline_home(cancel)?.g.run(s, &["--verify"], message, SHORT, cancel)? } else { self.run(s, &["--verify"], message, SHORT, cancel)? };
         Ok(signatures(&run.status))
     }
 }
@@ -734,7 +734,7 @@ impl Gnupg {
         let (run, sigs) = if s == CryptoStandard::Smime {
             self.offline_home(cancel)?.verify(&["--verify", "--output", "-"], &[], data, cancel)?
         } else {
-            let run = self.run(s, &["--verify", "--output", "-"], data, SHORT, cancel)?;
+            let run = if s == CryptoStandard::OpenPgp { self.openpgp_offline_home(cancel)?.g.run(s, &["--verify", "--output", "-"], data, SHORT, cancel)? } else { self.run(s, &["--verify", "--output", "-"], data, SHORT, cancel)? };
             let sigs = signatures(&run.status);
             (run, sigs)
         };
@@ -813,6 +813,34 @@ impl Gnupg {
                     let _ = home.g.run(CryptoStandard::Smime, &["--disable-dirmngr", "--import"], &export.stdout, SHORT, cancel);
                 }
             }
+        }
+        Ok(home)
+    }
+}
+
+impl Gnupg {
+    /// A throw-away home for checking an OpenPGP signature (SEC-B14, SEC-063): the person's public keys and their
+    /// ownertrust, exported from the real home by one confined run that sees no mail, imported into a fresh home. A
+    /// crafted message can then make `gpg` write (trustdb, imports, `random_seed`) only into this home, which is
+    /// dropped afterwards; the person's home is not named in the policy of the run that reads the message. The export
+    /// is made for every check and not kept: a key imported or revoked a moment ago must count at once, and the cost
+    /// is one local `--export`. A home that cannot be exported (no keys) is an empty home: every signer is unknown.
+    pub fn openpgp_offline_home(&self, cancel: &AtomicBool) -> Result<OfflineHome, GpgError> {
+        let dir = TempDir::new()?;
+        let io = |e: std::io::Error| GpgError::Io(e.to_string());
+        let no_pinentry = home_text(&dir.path.join("no-pinentry")).to_string_lossy().into_owned();
+        crate::fsutil::write_atomic_private(&dir.path.join("gpg-agent.conf"), format!("no-allow-mark-trusted\npinentry-program {no_pinentry}\n").as_bytes()).map_err(io)?;
+        crate::fsutil::write_atomic_private(&dir.path.join("dirmngr.conf"), b"disable-http\ndisable-ldap\n").map_err(io)?;
+        let g = Gnupg { home: Some(dir.path.clone()), offline: true, ..self.clone() };
+        let socket = g.dirs().socket;
+        let home = OfflineHome { g, _dir: dir, socket };
+        let keys = self.run(CryptoStandard::OpenPgp, &["--export", "--export-options", "export-local-sigs"], b"", SHORT, cancel)?;
+        if !keys.stdout.is_empty() {
+            home.g.run(CryptoStandard::OpenPgp, &["--import", "--import-options", "import-local-sigs"], &keys.stdout, SHORT, cancel)?;
+        }
+        let trust = self.run(CryptoStandard::OpenPgp, &["--export-ownertrust"], b"", SHORT, cancel)?;
+        if !trust.stdout.is_empty() {
+            home.g.run(CryptoStandard::OpenPgp, &["--import-ownertrust"], &trust.stdout, SHORT, cancel)?;
         }
         Ok(home)
     }
