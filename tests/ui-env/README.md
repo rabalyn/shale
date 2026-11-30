@@ -57,18 +57,22 @@ or `SHALE=FILE` picks the binary. `SHALE_UI_ENV_DRY_RUN=1` prints the engine com
 
 ## The image
 
-`Containerfile`: **Fedora 44** pinned by the digest of its multi-arch index (amd64 and arm64 from the one
-line), plus Xvfb, Mesa (llvmpipe, lavapipe), the X and xkbcommon libraries and a font. Why Fedora: the
-binary is built on the developer's machine (CachyOS/Arch, glibc 2.44) and must find a glibc that is not
-older than the symbols it uses; Fedora 44 has glibc 2.43 and a current Mesa, while the official Arch image
-exists for amd64 only. `check` runs `ldd` on the binary inside the image and fails on a missing symbol
-version. The image is built on first use (`ui-env.sh image`) and tagged by the hash of the
-`Containerfile`; the packages come from the Fedora mirrors at build time (not at run time, when the
-container has no network), so two builds weeks apart may carry newer Mesa: keep screenshots made here
-apart from the guide's pictures (`docs/screenshots/regen.sh` does not use the container, DEV-007).
+`Containerfile`: **Arch Linux** pinned by the digest of the image index (amd64: `docker.io/library/archlinux:base`),
+plus Xvfb, Mesa (llvmpipe, lavapipe), the X, xkbcommon and ALSA libraries and a font. Why Arch: the binary is
+built on the developer's machine (CachyOS/Arch, glibc 2.44) and needs `GLIBC_2.44` (`cosh`, `sinh` of libm);
+Fedora 44 and Debian/Ubuntu have an older glibc and the binary does not load there. The official Arch image
+is amd64 only; for arm64 the base is the unofficial `docker.io/menci/archlinuxarm:base`, also pinned by
+digest (**not tried on an arm64 machine yet**). `ui-env.sh` picks the base by `uname -m`. `check` runs `ldd` on
+the binary inside the image and fails on a missing symbol version. The image is built on first use
+(`ui-env.sh image`) and tagged by the hash of the `Containerfile` and the base. The build runs
+`pacman -Syu` against the Arch mirrors, so the packages are upgraded at build time: the image is not
+reproducible to the byte, and two builds weeks apart may carry another Mesa. Keep screenshots made here apart
+from the guide's pictures (`docs/screenshots/regen.sh` does not use the container, DEV-007). The run itself
+has no network.
 
 ## Tests
 
 `cargo test --test ui_env_script` (no podman needed: dry run, mount refusals, certificates, `regen.sh`'s
 fresh profile). The podman tests are the suite `ui_env`: `cargo test --test ui_env_script -- --ignored ui_env`
+The ignored tests share one network and must run with `--test-threads=1`, as the env suite does
 (`.forgejo/scripts/env-tests.sh` runs it when these files change; `scripts/land.sh` calls that).
