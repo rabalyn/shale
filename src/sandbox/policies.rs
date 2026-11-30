@@ -56,13 +56,36 @@ pub fn install_dirs(program: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = [Some(program), real.as_deref()].into_iter().flatten().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
     // `<root>/bin/pandoc` with `<root>/share/pandoc` (a relocatable install)
     for root in dirs.clone().iter().filter_map(|d| d.parent()) {
-        let data = root.join("share").join("pandoc");
-        if data.is_dir() {
-            dirs.push(data);
-        }
+        dirs.extend(pandoc_data_under(root));
     }
     dirs.dedup();
     dirs
+}
+
+/// The data folders of a pandoc installed below `root` (the folder with `bin` in it), SEC-060: `<root>/share/pandoc`
+/// (a relocatable install, a distro's `/usr`, Homebrew, Nix) and the folder that cabal and stack make,
+/// `<root>/share/<arch>-<os>-ghc-<version>/pandoc-<version>`. Only folders that are there.
+pub fn pandoc_data_under(root: &Path) -> Vec<PathBuf> {
+    let share = root.join("share");
+    let mut found = Vec::new();
+    let plain = share.join("pandoc");
+    if plain.is_dir() {
+        found.push(plain);
+    }
+    if let Ok(entries) = std::fs::read_dir(&share) {
+        let mut tuples: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        tuples.sort();
+        for tuple in tuples {
+            if !tuple.file_name().is_some_and(|n| n.to_string_lossy().contains("-ghc-")) {
+                continue;
+            }
+            let Ok(inner) = std::fs::read_dir(&tuple) else { continue };
+            let mut versions: Vec<PathBuf> = inner.flatten().map(|e| e.path()).filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("pandoc-"))).collect();
+            versions.sort();
+            found.extend(versions);
+        }
+    }
+    found
 }
 
 /// Folders that the stand-in programs of tests write their records in (a test's stand-in for pandoc notes its
@@ -135,6 +158,7 @@ pub fn private_home(cmd: &mut Command, home: &Path) {
 }
 
 /// pandoc asked something that needs no file (`--version`, `--print-default-data-file`): it writes nothing.
+/// It gets no user data folder: `--print-default-data-file` prints pandoc's own file, never one from there (SEC-060, tested).
 pub fn pandoc_query(pandoc: &Path) -> Policy {
     Policy { budget: Budget { cpu_secs: Some(QUERY_SECS), ..Budget::default() }, ..base(pandoc) }
 }
