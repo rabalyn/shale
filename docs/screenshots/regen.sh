@@ -17,6 +17,11 @@
 #                   between runs, so only real changes show in a diff (a recipe's env may override it)
 #   SHALE_REGEN_DISPLAY=host   use the display of the session instead of a private Xvfb
 #
+# Every run has a profile of its own (DEV-067): HOME and the XDG folders are new, empty folders below a temporary one that is
+# removed after the picture, and the session bus, the ssh agent and the keyring of the person are not passed on, so a recipe never
+# sees their settings, accounts or secrets. (With SHALE_REGEN_DISPLAY=host the runtime folder stays theirs: the display socket is in it.)
+# The network fence of the UI tests (tests/ui-env/ui-env.sh, DEV-064) is for scenarios that talk to servers; a picture needs none.
+#
 # Every picture is made by one `shale --screenshot` run of its own, on a private X display
 # (xvfb-run, so the person's desktop, theme and scale factor do not matter and nothing flashes
 # on their screen). Needs xvfb-run and a Vulkan or OpenGL driver (Mesa's software ones do).
@@ -109,7 +114,16 @@ while IFS=$'\001' read -r name size view steps vault env; do
         args+=(--vault "$tmp/vault-$name/$(basename "$vault")")
     fi
     echo "== $name"
-    runner=(env TZ=UTC "SHALE_FAKE_NOW=${SHALE_FAKE_NOW:-2026-11-15T10:00:00}")
+    # a fresh profile for this picture (DEV-067)
+    profile="$tmp/profile-$name"
+    rm -rf "$profile"
+    # shellcheck disable=SC2174 # every folder listed is the deepest of its own path
+    mkdir -p -m 0700 "$profile/home" "$profile/config" "$profile/data" "$profile/cache" "$profile/state" "$profile/run"
+    runner=(env -u DBUS_SESSION_BUS_ADDRESS -u SSH_AUTH_SOCK -u GNOME_KEYRING_CONTROL -u GPG_AGENT_INFO
+        "HOME=$profile/home" "XDG_CONFIG_HOME=$profile/config" "XDG_DATA_HOME=$profile/data"
+        "XDG_CACHE_HOME=$profile/cache" "XDG_STATE_HOME=$profile/state")
+    [ "${SHALE_REGEN_DISPLAY:-}" = host ] || runner+=("XDG_RUNTIME_DIR=$profile/run")
+    runner+=(TZ=UTC "SHALE_FAKE_NOW=${SHALE_FAKE_NOW:-2026-11-15T10:00:00}")
     # the env words one by one; {fixtures} is this folder's fixtures (a path that may have spaces)
     read -ra words <<< "$env"
     for w in "${words[@]}"; do
@@ -120,7 +134,10 @@ while IFS=$'\001' read -r name size view steps vault env; do
     else
         launch=(env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1200x24" "${runner[@]}" "$shale" "${args[@]}")
     fi
-    if "${launch[@]}" 2>"$tmp/$name.log" && [ -s "$tmp/$name.$ext" ]; then
+    status=0
+    "${launch[@]}" 2>"$tmp/$name.log" || status=$?
+    rm -rf "$profile"
+    if [ "$status" -eq 0 ] && [ -s "$tmp/$name.$ext" ]; then
         mkdir -p "$out"
         mv "$tmp/$name.$ext" "$out/$name.$ext"
         made=$((made + 1))

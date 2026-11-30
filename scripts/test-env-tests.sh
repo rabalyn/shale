@@ -144,6 +144,8 @@ suites_case "CalDAV, mail, TeX, Forgejo, Samba and Matrix together" "$ALL" src/c
 suites_case "the SMB storage checks" "smb_fuse_env" src/netshare_env_tests.rs
 suites_case "the atomic save code" "smb_fuse_env" src/fsutil.rs
 suites_case "the vault code" "smb_fuse_env" src/vault.rs
+suites_case "the UI test environment (ui_env, DEV-064)" "ui_env" tests/ui-env/ui-env.sh
+suites_case "the screenshot script (ui_env, DEV-067)" "ui_env" docs/screenshots/regen.sh
 suites_case "the Samba environment" "smb_fuse_env" tests/smb-env/smb-env.sh
 suites_case "the extension" "extension_env" extension/background.js
 suites_case "the extension's test environment" "extension_env" tests/ext-env/lib.mjs

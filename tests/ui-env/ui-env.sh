@@ -1,0 +1,340 @@
+#!/usr/bin/env bash
+# Shale's UI test environment (DEV-064 .. DEV-067, #884): runs the host-built `shale` binary in a podman container that can reach
+# nothing but our test stacks, with a fresh profile on every run. For the runner of the UI tests (#885) and docs/screenshots/regen.sh.
+#
+#   ui-env.sh net up|down|status    the internal podman network `shale-ui-net` (no route out, no gateway on the host)
+#   ui-env.sh image                 build the image (tests/ui-env/Containerfile) when it is not there yet
+#   ui-env.sh attach <stack>...     connect running test stacks to the network under their host names (mail caldav forgejo)
+#   ui-env.sh run [options] -- <shale arguments>
+#       --stacks "mail caldav"   attach these (running) stacks first; their CA certificates appear under /certs/<stack>/ca.crt
+#       --vault DIR              mount DIR read-write at /vault
+#       --out DIR                mount DIR read-write at /out
+#       --mount SRC:DST[:ro]     one more mount (never the home folder, a dot folder of it, or a system folder)
+#       --env NAME=VALUE         one more environment variable
+#       --shale FILE             the binary (default: $SHALE, else target/release/shale, else target/debug/shale)
+#       --no-display             run the command as it is, without the virtual X display (the self-check uses it)
+#   ui-env.sh check                 prove the fence and the fresh profile in a throw-away container
+#   ui-env.sh down                  remove what this script made (the network, its containers); stacks stay up
+#
+# Environment: SHALE_UI_ENV_PODMAN (the engine, default podman), SHALE_UI_ENV_DRY_RUN=1 (`run` prints the engine command, one argument per
+# line, and starts nothing: for the tests that need no engine).
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+engine=${SHALE_UI_ENV_PODMAN:-podman}
+NET="shale-ui-net"
+PROBE="shale-ui-probe"
+PROBE_IMAGE=docker.io/library/alpine:3.24.2
+dry=${SHALE_UI_ENV_DRY_RUN:-}
+
+die() { echo "ui-env: $*" >&2; exit 1; }
+usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+# the base image for the CPU of the host: the Containerfile pins one per CPU by digest
+base_arg() {
+    case $(uname -m) in
+        aarch64 | arm64) sed -n 's/^ARG BASE_ARM64=//p' "$here/Containerfile" ;;
+        *) sed -n 's/^ARG BASE_AMD64=//p' "$here/Containerfile" ;;
+    esac
+}
+
+# the image's tag is made from the Containerfile and the base, so a change of either builds a new image
+image_tag() {
+    local sum
+    sum=$( (cat "$here/Containerfile"; base_arg) | sha256sum | cut -c1-12)
+    echo "localhost/shale-ui-env:$sum"
+}
+
+# stack name -> "<compose project> <service of the container that holds the network> <host names...> <ca file>"
+stack_info() {
+    case $1 in
+        mail) echo "shale-mail-env oauth dovecot mailpit oauth tests/mail-env/certs/ca.crt" ;;
+        caldav) echo "shale-caldav-env radicale radicale tests/caldav-env/certs/ca.crt" ;;
+        forgejo) echo "shale-forgejo-env forgejo forgejo -" ;;
+        *) return 1 ;;
+    esac
+}
+
+net_exists() { "$engine" network exists "$NET" 2>/dev/null; }
+
+# the stacks' lock (DEV-034): the network and the attachments are shared state of the machine
+lock() {
+    # shellcheck disable=SC1091
+    . "$root/tests/env-lock.sh"
+    shale_env_lock
+}
+
+# the lock is only for the changes of the network and the attachments, not for the whole run of a container
+unlock() { exec 7>&-; }
+
+net_up() {
+    lock
+    if ! net_exists; then
+        "$engine" network create --internal "$NET" >/dev/null 7>&-
+        echo "network $NET created (internal: no route out)" >&2
+    fi
+    unlock
+}
+
+net_down() {
+    lock
+    # the probe and the run containers of this script go; a stack's container is only disconnected, it keeps running
+    local c
+    for c in $("$engine" ps -a --filter "network=$NET" --format '{{.Names}}' 2>/dev/null); do
+        case $c in
+            shale-ui-*) "$engine" rm -f -t 0 "$c" >/dev/null 2>&1 || true ;;
+            *) "$engine" network disconnect "$NET" "$c" >/dev/null 2>&1 || true ;;
+        esac
+    done
+    if net_exists; then "$engine" network rm "$NET" >/dev/null 7>&-; echo "network $NET removed" >&2; fi
+    unlock
+}
+
+build_image() {
+    local tag
+    tag=$(image_tag)
+    if ! "$engine" image exists "$tag" 2>/dev/null; then
+        echo "building $tag (the base image is pinned by digest; the packages come from the Arch mirrors, once)" >&2
+        local log
+        log=$(mktemp)
+        if ! "$engine" build -q --build-arg "BASE=$(base_arg)" -t "$tag" -f "$here/Containerfile" "$here" >"$log" 2>&1; then
+            cat "$log" >&2
+            rm -f "$log"
+            die "the image could not be built"
+        fi
+        rm -f "$log"
+    fi
+}
+
+attach_one() {
+    local stack=$1 info project service ca names=() container
+    info=$(stack_info "$stack") || die "unknown stack '$stack' (known: mail caldav forgejo)"
+    read -ra words <<< "$info"
+    project=${words[0]}
+    service=${words[1]}
+    container=$("$engine" ps --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$service" --format '{{.Names}}' | head -n 1)
+    [ -n "$container" ] || die "the $stack stack is not running (tests/$stack-env/$stack-env.sh up)"
+    local w
+    for w in "${words[@]:2}"; do
+        case $w in tests/* | -) ;; *) names+=(--alias "$w") ;; esac
+    done
+    if "$engine" inspect --format '{{json .NetworkSettings.Networks}}' "$container" | grep -q "\"$NET\""; then
+        return 0
+    fi
+    "$engine" network connect "${names[@]}" "$NET" "$container" 7>&-
+    echo "$stack attached to $NET (host names: ${names[*]//--alias })" >&2
+}
+
+attach() {
+    net_up
+    local s
+    for s in "$@"; do attach_one "$s"; done
+}
+
+# a path that must never reach the container: the home folder and what holds the person's accounts and sessions
+deny_mount_source() {
+    local src=$1 home real
+    real=$(realpath -m -- "$src")
+    home=$(realpath -m -- "${HOME:-/nonexistent}")
+    case $real in
+        / | /run | /run/* | /var/run | /var/run/* | /dev | /dev/* | /proc | /proc/* | /sys | /sys/* | /etc | /etc/*)
+            die "refusing to mount $src: a system folder"
+            ;;
+    esac
+    # the home folder itself, or a folder that holds it
+    case $home/ in
+        "$real"/*) die "refusing to mount $src: it is, or holds, the home folder" ;;
+    esac
+    # a dot folder of the home folder: ~/.config, ~/.ssh, ~/.local/share, ~/.mozilla ...
+    case $real/ in
+        "$home"/.*) die "refusing to mount $src: a dot folder of the home folder (accounts, keys, sessions)" ;;
+    esac
+}
+
+find_shale() {
+    local s=${1:-${SHALE:-}} c
+    if [ -z "$s" ]; then
+        for c in "$root/target/release/shale" "$root/target/debug/shale"; do
+            [ -x "$c" ] && s=$c && break
+        done
+    fi
+    [ -n "$s" ] && [ -x "$s" ] || die "no shale binary (cargo build, or --shale FILE, or SHALE=FILE)"
+    realpath -- "$s"
+}
+
+# run_container <shale file> <display yes|no> <mount args...> -- <env args...> -- <command...>
+# the one place that starts a container: everything about the fence and the profile is here
+run_container() {
+    local shale=$1 display=$2
+    shift 2
+    local mounts=() envs=() cmd=() part=m a
+    for a in "$@"; do
+        if [ "$a" = "--" ] && [ "$part" = m ]; then part=e; continue; fi
+        if [ "$a" = "--" ] && [ "$part" = e ]; then part=c; continue; fi
+        case $part in m) mounts+=("$a") ;; e) envs+=("$a") ;; c) cmd+=("$a") ;; esac
+    done
+    # shellcheck disable=SC2054 # the commas are in the mount options
+    local args=(run --rm --pull=never
+        --name "shale-ui-run-$$"
+        --network "$NET" --http-proxy=false
+        --read-only --cap-drop=all --security-opt no-new-privileges --security-opt label=disable --pids-limit 1024
+        --tmpfs /tmp:rw,mode=1777,size=512m
+        --tmpfs /profile:rw,mode=0700,size=1g,nosuid,nodev
+        --hostname shale-ui
+        -v "$shale:/usr/local/bin/shale:ro"
+        -e HOME=/profile/home -e XDG_CONFIG_HOME=/profile/config -e XDG_DATA_HOME=/profile/data
+        -e XDG_CACHE_HOME=/profile/cache -e XDG_STATE_HOME=/profile/state -e XDG_RUNTIME_DIR=/profile/run
+        -e TMPDIR=/profile/tmp -e TZ=UTC -e USER=shale -e LOGNAME=shale
+        "${mounts[@]}" "${envs[@]}")
+    # shellcheck disable=SC2016 # expanded by the shell inside the container
+    local setup='mkdir -p -m 0700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"; exec "$@"'
+    local inner=("${cmd[@]}")
+    if [ "$display" = yes ]; then
+        inner=(xvfb-run -a -s "-screen 0 1920x1200x24" "${cmd[@]}")
+    fi
+    args+=("$(image_tag)" sh -c "$setup" sh "${inner[@]}")
+    if [ -n "$dry" ]; then
+        printf '%s\n' "$engine" "${args[@]}"
+        return 0
+    fi
+    "$engine" "${args[@]}"
+}
+
+# ---- run -------------------------------------------------------------------------------------------------------------------
+do_run() {
+    local stacks="" vault="" out="" shale="" display=yes mounts=() envs=() s
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --stacks) stacks=${2:?--stacks needs a value}; shift 2 ;;
+            --vault) vault=${2:?--vault needs a folder}; shift 2 ;;
+            --out) out=${2:?--out needs a folder}; shift 2 ;;
+            --mount) mounts+=(-v "${2:?--mount needs SRC:DST}"); shift 2 ;;
+            --env) envs+=(-e "${2:?--env needs NAME=VALUE}"); shift 2 ;;
+            --shale) shale=${2:?--shale needs a file}; shift 2 ;;
+            --no-display) display=no; shift ;;
+            --) shift; break ;;
+            *) die "run: unknown option $1 (the program's own arguments come after --)" ;;
+        esac
+    done
+    [ $# -gt 0 ] || die "run: nothing to run; give the arguments of shale after --"
+    # a --mount source is the part before the first colon
+    local m i=0
+    while [ $i -lt ${#mounts[@]} ]; do
+        m=${mounts[$((i + 1))]}
+        deny_mount_source "${m%%:*}"
+        i=$((i + 2))
+    done
+    if [ -n "$vault" ]; then deny_mount_source "$vault"; mounts+=(-v "$(realpath -m -- "$vault"):/vault:rw"); fi
+    if [ -n "$out" ]; then deny_mount_source "$out"; mounts+=(-v "$(realpath -m -- "$out"):/out:rw"); fi
+    for s in $stacks; do
+        stack_info "$s" >/dev/null || die "unknown stack '$s' (known: mail caldav forgejo)"
+        local ca
+        ca=$(stack_info "$s" | awk '{print $NF}')
+        if [ "$ca" != - ]; then
+            [ -n "$dry" ] || [ -f "$root/$ca" ] || die "the $s stack has no certificates yet (start it first)"
+            mounts+=(-v "$root/$ca:/certs/$s/ca.crt:ro")
+        fi
+    done
+    if [ "$display" = no ] && [ -z "$shale" ] && [ -z "${SHALE:-}" ]; then
+        shale="$here/ui-env.sh" # a command that is not the program: nothing to find
+    fi
+    shale=$(find_shale "$shale")
+    if [ -z "$dry" ]; then
+        # shellcheck disable=SC2086 # the names are words
+        attach $stacks
+        build_image
+    fi
+    local command=(shale "$@")
+    [ "$display" = yes ] || command=("$@")
+    run_container "$shale" "$display" "${mounts[@]}" -- "${envs[@]}" -- "${command[@]}"
+}
+
+# ---- check -----------------------------------------------------------------------------------------------------------------
+# the checks that run inside the container (bash; prints "ok: ..." or "FAIL: ..." per line)
+read -r -d '' INSIDE <<'EOS' || true
+fail=0
+ok() { echo "ok: $*"; }
+bad() { echo "FAIL: $*"; fail=1; }
+reach() { timeout 4 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null; }
+if reach probe 8080; then ok "the stack container 'probe' on the network is reachable by name"; else bad "the stack container 'probe' is not reachable"; fi
+if reach 1.1.1.1 443; then bad "1.1.1.1:443 (a public host) is reachable"; else ok "1.1.1.1:443 (a public host) is not reachable"; fi
+if reach 8.8.8.8 53; then bad "8.8.8.8:53 is reachable"; else ok "8.8.8.8:53 is not reachable"; fi
+if getent hosts example.com >/dev/null 2>&1; then bad "example.com resolves"; else ok "example.com does not resolve"; fi
+if awk 'NR > 1 && $2 == "00000000" { found = 1 } END { exit !found }' /proc/net/route; then bad "the container has a default route"; else ok "the container has no default route"; fi
+echo "HOME=$HOME"
+echo "XDG_CONFIG_HOME=$XDG_CONFIG_HOME XDG_DATA_HOME=$XDG_DATA_HOME XDG_CACHE_HOME=$XDG_CACHE_HOME XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${SSH_AUTH_SOCK:-}" ] || [ -n "${DISPLAY:-}" ]; then bad "a session variable of the host is set"; else ok "no D-Bus, Wayland, X or ssh-agent variable of the host"; fi
+if [ -n "$(find /run -maxdepth 4 \( -type s -o -path "/run/user/*" \) 2>/dev/null | head -n 1)" ] || [ -e /var/run/docker.sock ] || [ -e /run/podman ]; then bad "a host session socket or user folder is visible"; else ok "no session bus, user folder or container socket is visible"; fi
+n=$(find "$HOME" -mindepth 1 2>/dev/null | wc -l)
+if [ "$n" = 0 ]; then ok "the profile is empty at the start"; else bad "the profile holds $n entries at the start"; fi
+[ "$fail" = 0 ]
+EOS
+
+do_check() {
+    local shale="" out rc=0 host_home
+    net_up
+    build_image
+    # a stack container on the network: a listening port under the name `probe`
+    "$engine" rm -f -t 0 "$PROBE" >/dev/null 2>&1 || true
+    "$engine" run -d --rm --name "$PROBE" --network "$NET" --network-alias probe --pull=never "$PROBE_IMAGE" \
+        nc -ll -p 8080 -e /bin/true >/dev/null 7>&-
+    sleep 1
+    out=$(run_container "$here/ui-env.sh" no -- -- bash -c "$INSIDE" 2>&1) || rc=$?
+    "$engine" rm -f -t 0 "$PROBE" >/dev/null 2>&1 || true
+    printf '%s\n' "$out"
+    host_home=$(realpath -m -- "${HOME:-/nonexistent}")
+    local inner_home
+    inner_home=$(printf '%s\n' "$out" | sed -n 's/^HOME=//p' | head -n 1)
+    if [ -z "$inner_home" ] || [ "$inner_home" = "$host_home" ]; then
+        echo "FAIL: the HOME inside ($inner_home) is the host user's" >&2
+        rc=1
+    else
+        echo "ok: HOME inside is $inner_home, not the host user's"
+    fi
+    # the host has no address on the network (a host service that listens everywhere cannot be reached through the gateway)
+    local subnet
+    subnet=$("$engine" network inspect "$NET" --format '{{range .Subnets}}{{.Subnet}}{{end}}')
+    if command -v ip >/dev/null 2>&1 && [ -n "$subnet" ] && ip -4 -o addr | grep -q " ${subnet%.*}\."; then
+        echo "FAIL: the host has an address on $subnet" >&2
+        rc=1
+    else
+        echo "ok: the host has no address on $subnet"
+    fi
+    # the binary, when there is one: does the image's glibc and the libraries satisfy it?
+    if shale=$(find_shale "" 2>/dev/null); then
+        local missing
+        missing=$("$engine" run --rm --pull=never --network none --security-opt label=disable -v "$shale:/usr/local/bin/shale:ro" "$(image_tag)" \
+            sh -c 'ldd /usr/local/bin/shale 2>&1 | grep -E "not found|version .GLIBC" || true' 7>&-)
+        if [ -n "$missing" ]; then
+            echo "FAIL: the binary does not load in the image:" >&2
+            printf '%s\n' "$missing" >&2
+            rc=1
+        else
+            echo "ok: $shale loads in the image (glibc and libraries)"
+        fi
+    else
+        echo "(no shale binary built: the glibc check is skipped)"
+    fi
+    return "$rc"
+}
+
+# ---- main ------------------------------------------------------------------------------------------------------------------
+verb=${1:-}
+[ $# -eq 0 ] || shift
+case $verb in
+    net)
+        case ${1:-} in
+            up) net_up ;;
+            down) net_down ;;
+            status) if net_exists; then "$engine" network inspect "$NET" --format '{{.Name}} internal={{.Internal}} dns={{.DNSEnabled}}'; else echo "$NET: none"; fi ;;
+            *) usage ;;
+        esac
+        ;;
+    image) build_image; image_tag ;;
+    attach) [ $# -gt 0 ] || usage; attach "$@" ;;
+    run) do_run "$@" ;;
+    check) do_check ;;
+    down) net_down ;;
+    *) usage ;;
+esac
