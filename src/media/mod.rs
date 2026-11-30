@@ -200,6 +200,8 @@ pub fn pasted_files(text: &str) -> Option<Vec<PathBuf>> {
 
 /// A picture as PNG bytes (RGBA, from the clipboard).
 pub(crate) fn png_bytes(img: &eframe::egui::ColorImage) -> Result<Vec<u8>, String> {
+    // a picture handed over by the window system (`PasteImage`) is checked here too, before the copy and the encode
+    crate::limits::check_bitmap(img.width(), img.height(), img.pixels.len().saturating_mul(4))?;
     let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
     let buf = image::RgbaImage::from_raw(img.width() as u32, img.height() as u32, rgba).ok_or("the picture has a wrong size")?;
     let mut out = std::io::Cursor::new(Vec::new());
@@ -261,10 +263,18 @@ pub fn is_lone_img_tag(text: &str) -> bool {
     t.len() > 5 && t[..4].eq_ignore_ascii_case("<img") && t[4..5].trim().is_empty() && t.ends_with('>') && t.matches('<').count() == 1
 }
 
-/// The picture on the system clipboard, if there is one.
-pub fn clipboard_image() -> Option<eframe::egui::ColorImage> {
+/// The picture on the system clipboard, if there is one: `None` for no picture, `Some(Err(sentence))` for one that is
+/// too big or does not fit its size (`limits::check_bitmap`, DEV-060).
+pub fn clipboard_image() -> Option<Result<eframe::egui::ColorImage, String>> {
     let img = arboard::Clipboard::new().ok()?.get_image().ok()?;
-    Some(eframe::egui::ColorImage::from_rgba_unmultiplied([img.width, img.height], &img.bytes))
+    Some(bitmap_to_image(img.width, img.height, &img.bytes))
+}
+
+/// A clipboard bitmap (RGBA, four bytes a pixel) as an image, after the check of `limits::check_bitmap` and before
+/// anything is allocated for it (DEV-060).
+pub fn bitmap_to_image(width: usize, height: usize, bytes: &[u8]) -> Result<eframe::egui::ColorImage, String> {
+    crate::limits::check_bitmap(width, height, bytes.len())?;
+    Ok(eframe::egui::ColorImage::from_rgba_unmultiplied([width, height], bytes))
 }
 
 /// The web page (`text/html`) on the system clipboard, if there is one (CLIP-056).
@@ -615,6 +625,47 @@ pub fn link_for(rel: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    // spec: DEV-060
+    #[test]
+    fn dev_060_a_clipboard_bitmap_with_too_many_pixels_is_refused_without_a_buffer() {
+        // the numbers are checked first: no buffer of this size exists (the slice is empty)
+        let err = super::bitmap_to_image(100_000, 100_000, &[]).unwrap_err();
+        assert!(err.contains("too big"), "{err}");
+        assert!(crate::limits::check_bitmap(8_001, 8_000, 0).is_err(), "just over the pixel cap");
+    }
+
+    // spec: DEV-060
+    #[test]
+    fn dev_060_a_clipboard_bitmap_whose_size_overflows_is_refused() {
+        assert!(crate::limits::check_bitmap(usize::MAX, 2, 0).is_err());
+        assert!(crate::limits::check_bitmap(usize::MAX, usize::MAX, usize::MAX).is_err());
+    }
+
+    // spec: DEV-060
+    #[test]
+    fn dev_060_a_clipboard_bitmap_whose_buffer_does_not_match_its_size_is_refused() {
+        assert!(super::bitmap_to_image(2, 2, &[0; 15]).unwrap_err().contains("does not match"));
+        assert!(super::bitmap_to_image(2, 2, &[0; 17]).is_err());
+        assert!(super::bitmap_to_image(2, 2, &[]).is_err());
+    }
+
+    // spec: DEV-060
+    #[test]
+    fn dev_060_a_small_clipboard_bitmap_is_taken_in_and_pasted_as_before() {
+        let img = super::bitmap_to_image(2, 1, &[1, 2, 3, 255, 4, 5, 6, 255]).expect("a small bitmap is accepted");
+        assert_eq!(img.size, [2, 1]);
+        let d = test_dir::TestDir::new("media-clip-bitmap");
+        let link = super::paste_image_to_link(&d, &img, (2026, 1, 2)).expect("pasted");
+        assert!(link.starts_with("![["), "{link}");
+    }
+
+    // spec: DEV-060
+    #[test]
+    fn dev_060_a_picture_from_the_window_system_is_checked_before_it_is_encoded() {
+        let big = eframe::egui::ColorImage { size: [8_001, 8_000], source_size: eframe::egui::vec2(8_001.0, 8_000.0), pixels: vec![] };
+        assert!(super::png_bytes(&big).is_err());
+    }
+
     // spec: SEC-056
     #[test]
     fn sec_056_a_dangling_link_as_the_next_free_name_does_not_loop() {

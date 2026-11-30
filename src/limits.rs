@@ -138,6 +138,21 @@ pub fn open_image(path: &std::path::Path) -> Option<image::DynamicImage> {
     (u64::from(img.width()) * u64::from(img.height()) <= MAX_IMAGE_PIXELS).then_some(img)
 }
 
+/// Whether a bitmap from the clipboard (`width` × `height` pixels, four bytes each, `len` bytes in all) may be taken in
+/// (DEV-060). It reads only the numbers, so nothing has been allocated for the picture when it refuses: more than
+/// [`MAX_IMAGE_PIXELS`] pixels, a size that overflows, and a buffer that does not match its size are all errors with a
+/// sentence to show.
+pub fn check_bitmap(width: usize, height: usize, len: usize) -> Result<(), String> {
+    let pixels = (width as u64).checked_mul(height as u64).filter(|p| *p <= MAX_IMAGE_PIXELS);
+    let Some(pixels) = pixels else {
+        return Err(format!("The picture on the clipboard is too big ({width} x {height} pixels; at most {MAX_IMAGE_PIXELS} pixels are taken)."));
+    };
+    if pixels.checked_mul(4) != u64::try_from(len).ok() {
+        return Err("The picture on the clipboard does not match its size.".into());
+    }
+    Ok(())
+}
+
 /// `ctx.load_texture` for an image from outside: every texture of the program is made here, so none is too big.
 pub fn load_texture(ctx: &egui::Context, name: impl Into<String>, image: egui::ColorImage, options: egui::TextureOptions) -> egui::TextureHandle {
     ctx.load_texture(name, texture_fit(image), options)

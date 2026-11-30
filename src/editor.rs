@@ -1534,7 +1534,7 @@ impl NoteEditor {
 
     /// `paste_media` with the clipboard's picture given: a pasted text that is only an `<img>` tag
     /// (a picture copied in a browser) is replaced by that picture if the clipboard has one.
-    fn paste_media_with(&mut self, ui: &mut Ui, vault: &Vault, clipboard_image: impl Fn() -> Option<egui::ColorImage>) -> Option<EditorAction> {
+    fn paste_media_with(&mut self, ui: &mut Ui, vault: &Vault, clipboard_image: impl Fn() -> Option<Result<egui::ColorImage, String>>) -> Option<EditorAction> {
         if !ui.ctx().memory(|m| m.has_focus(self.id)) {
             return None;
         }
@@ -1548,8 +1548,13 @@ impl NoteEditor {
             i.events.retain_mut(|e| {
                 if let egui::Event::Paste(t) = e {
                     if crate::media::is_lone_img_tag(t) {
-                        if let Some(img) = clipboard_image() {
-                            *e = egui::Event::PasteImage(std::sync::Arc::new(img));
+                        match clipboard_image() {
+                            Some(Ok(img)) => *e = egui::Event::PasteImage(std::sync::Arc::new(img)),
+                            Some(Err(err)) => {
+                                messages.push(format!("Could not paste the picture: {err}"));
+                                return false;
+                            }
+                            None => {}
                         }
                     }
                 }
@@ -5861,7 +5866,7 @@ mod tests {
             let _ = ctx.run_ui(raw, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.memory_mut(|m| m.request_focus(ed.id));
-                    action = ed.paste_media_with(ui, &v, || pic.then(|| egui::ColorImage::from_rgba_unmultiplied([1, 1], &[1, 2, 3, 255])));
+                    action = ed.paste_media_with(ui, &v, || pic.then(|| Ok(egui::ColorImage::from_rgba_unmultiplied([1, 1], &[1, 2, 3, 255]))));
                 });
             });
             action
