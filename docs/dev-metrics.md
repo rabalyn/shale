@@ -106,7 +106,7 @@ tag's commit.
 | `shale_build_watchdog_last_stop_timestamp_seconds` | time of the last such line; the log has the time of day only, so it is the latest such time not after now |
 | `shale_disk_measured_timestamp_seconds` | when the disk use below was measured |
 | `shale_worktree_bytes{worktree,branch}` | disk use of each folder under `<main checkout>/.claude/worktrees/` without its `target*` folders, with the branch it has checked out |
-| `shale_build_cache_bytes{path,kind}` | disk use of a build cache; `kind` is `cache-target` (`~/.cache/*-target`), `seed` (`~/.cache/shale-seed/*`), `land-target` (`<git common dir>/land/target`), `release` (`<git common dir>/release/*`) or `worktree-target` (a `target*` folder directly in a worktree, `path` is `<worktree>/<folder>`) |
+| `shale_build_cache_bytes{path,kind}` | disk use of a build cache; `kind` is `cache-target` (`~/.cache/*-target` and `~/.cache/build-targets/*-target`), `seed` (`~/.cache/shale-seed/*`), `land-target` (`<git common dir>/land/target`), `release` (`<git common dir>/release/*`) or `worktree-target` (a `target*` folder directly in a worktree, `path` is `<worktree>/<folder>`); symlinked folders (`.git/land`, `~/.cache/shale-seed`, `~/.cache/build-targets` on the build SSD) are followed, with `du -H -x` |
 
 ## Build slots, memory and disk (#902)
 

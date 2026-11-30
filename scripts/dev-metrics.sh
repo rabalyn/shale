@@ -221,13 +221,15 @@ lock_waiters() { # <lock file>
 # Disk use: measured in a niced background job into $CACHE/disk.tsv (W<TAB>worktree<TAB>branch<TAB>
 # bytes, C<TAB>kind<TAB>path<TAB>bytes); this script only reads it.
 PRIO=()
-dsize() { local s; s=$("${PRIO[@]}" du -s -x --block-size=1 -- "$1" 2>/dev/null | cut -f1 || true); echo "${s:-0}"; }
+# -H: a symlink given on the command line is followed (.git/land and ~/.cache/shale-seed point to the build SSD)
+dsize() { local s; s=$("${PRIO[@]}" du -s -x -H --block-size=1 -- "$1" 2>/dev/null | cut -f1 || true); echo "${s:-0}"; }
 disk_measure() {
   local new="$CACHE/disk.tsv.new" wt name br tsum sz t d
   command -v nice >/dev/null 2>&1 && PRIO=(nice -n 19)
   command -v ionice >/dev/null 2>&1 && PRIO+=(ionice -c3)
   : > "$new"
-  for d in "${HOME:-/nonexistent}"/.cache/*-target "${HOME:-/nonexistent}"/.cache/shale-seed/* \
+  for d in "${HOME:-/nonexistent}"/.cache/*-target "${HOME:-/nonexistent}"/.cache/build-targets/*-target \
+           "${HOME:-/nonexistent}"/.cache/shale-seed/* \
            "$COMMON/land/target" "$COMMON"/release/*; do
     [ -d "$d" ] || continue
     case $d in

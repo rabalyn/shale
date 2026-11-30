@@ -429,6 +429,21 @@ wb=$(sizeof 'shale_worktree_bytes{worktree="one",branch="main"}')
 hasre '^shale_worktree_bytes\{worktree="two",branch="main"\} [0-9]+$'
 rm -rf "$TMP/home/.cache" "$WT1/target-x" "$WT1/src.txt"
 
+# the build SSD: ~/.cache/build-targets and .git/land are symlinks to another place; their folders are measured with the real size
+mkdir -p "$TMP/ssd/build-targets/b-target" "$TMP/ssd/land/target" "$TMP/home/.cache"
+ln -s "$TMP/ssd/build-targets" "$TMP/home/.cache/build-targets"
+ln -s "$TMP/ssd/land" "$TMP/repo/.git/land"
+head -c 400000 /dev/zero | tr '\0' x > "$TMP/ssd/build-targets/b-target/f"
+head -c 500000 /dev/zero | tr '\0' x > "$TMP/ssd/land/target/f"
+echo 1 > "$TMP/cache/disk.ts"
+run "$((T5 + 2))" >/dev/null; ok $? "a stale disk cache with symlinked build SSD folders does not fail the run"
+for _ in $(seq 100); do [ "$(cat "$TMP/cache/disk.ts")" = "$((T5 + 2))" ] && break; sleep 0.2; done
+sleep 0.3
+run "$((T5 + 3))" >/dev/null
+[ "$(sizeof 'shale_build_cache_bytes{path="~/.cache/build-targets/b-target",kind="cache-target"}')" -ge 400000 ]; ok $? "a target in the symlinked build-targets folder is measured (>= 400000 bytes)"
+[ "$(sizeof 'kind="land-target"')" -ge 500000 ]; ok $? "the landing target below a symlinked .git/land is measured (>= 500000 bytes)"
+rm -rf "$TMP/home/.cache" "$TMP/ssd"; rm -f "$TMP/repo/.git/land"
+
 # missing folders: no metric, no error
 OUT=$(SHALE_BUILD_SLOT_DIR="$TMP/none" SHALE_ZRAM_SYSFS="$TMP/none" SHALE_METRICS_PROC="$TMP/none" SHALE_METRICS_DISK_TTL=999999999 RUN_CACHE="$TMP/cache2" run "$T5"); ok $? "missing build-slot, zram and proc folders do not fail the run: $OUT"
 hasnot 'shale_build_slot'
