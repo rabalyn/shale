@@ -422,6 +422,7 @@ impl Report {
         self.failure = Some(message);
     }
 
+    #[cfg(test)]
     pub fn failure(&self) -> Option<&str> {
         self.failure.as_deref()
     }
