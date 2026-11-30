@@ -232,6 +232,23 @@ fn panel_quick_switcher_finds_opens_creates_and_closes() {
     assert!(p.app.modal.is_none() && p.app.actions.is_empty());
 }
 
+// spec: VAULT-052, NAV-005
+#[test]
+fn vault_052_the_quick_switcher_finds_a_note_by_its_title_line_and_its_title_property() {
+    let mut p = P::with_files("quick-titles", &[("261117_Roadmap.md", "x\n"), ("TICKET-4711.md", "---\ntitle: Printer is on fire\n---\nx\n")]);
+    p.app.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 });
+    p.look(Show::Modals);
+    p.type_text(Show::Modals, "Printer is");
+    let shown = p.look(Show::Modals);
+    assert!(shown.iter().any(|(_, l, _)| l.starts_with("Printer is on fire → TICKET-4711")), "found by title:: {:?}", shown.iter().map(|x| &x.1).collect::<Vec<_>>());
+    p.key(Show::Modals, Key::Enter);
+    assert_eq!(opened(&p.actions()), ["TICKET-4711.md"]);
+    p.app.modal = Some(Modal::QuickSwitch { query: "Roadmap".into(), sel: 0 });
+    let shown = p.look(Show::Modals);
+    assert!(shown.iter().any(|(_, l, _)| l.starts_with("Roadmap → 261117_Roadmap")), "found by the title line: {:?}", shown.iter().map(|x| &x.1).collect::<Vec<_>>());
+    assert!(shown.iter().all(|(_, l, _)| !l.contains("Create")), "a title is no new name");
+}
+
 // spec: VAULT-023, VAULT-042
 #[test]
 fn panel_rename_dialog_renames_shows_errors_and_cancels() {
