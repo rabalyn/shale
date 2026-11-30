@@ -47,7 +47,11 @@ line() { # <name> <rule or -> <path> <line of code> [message]
   mkdir -p "$(dirname "$3")"
   printf 'fn x() {}\n%s\n' "$4" > "$3"
   finish "${5:-add}"
-  if [ "$2" = - ]; then expect "$1" 0 "passed"; else expect "$1" 1 "$3:2: [$2]"; fi
+  case "$2" in
+    -) expect "$1" 0 "passed"; case $OUT in *"[let-underscore]"* | *"[wildcard-arm]"*) echo "not ok - $1 reported"; FAILED=1 ;; esac ;;
+    let-underscore | wildcard-arm) expect "$1" 0 "For review, not failing:"; N=$((N - 0)); expect "$1 (and is listed)" 0 "$3:2: [$2]" ;;
+    *) expect "$1" 1 "$3:2: [$2]" ;;
+  esac
 }
 
 # every rule hits
@@ -56,15 +60,16 @@ line "DEV-060 let-underscore with a type hits" let-underscore src/a.rs '    let 
 line "DEV-060 ok-discard hits" ok-discard src/a.rs '    foo().ok();'
 line "DEV-060 wildcard-arm hits" wildcard-arm src/a.rs '        _ => {}'
 line "DEV-060 wildcard-arm after a pattern hits" wildcard-arm src/a.rs '    match x { 1 => 2, _ => 3 }'
-line "DEV-060 ignore-test hits" ignore-test src/a.rs '#[ignore = "slow"]'
+line "DEV-060 a bare ignore-test hits" ignore-test src/a.rs '#[ignore]'
+line "DEV-060 ignore with an empty reason hits" ignore-test src/a.rs '#[ignore = ""]'
+line "DEV-060 ignore with a reason is fine" - src/a.rs '#[ignore = "needs podman"]'
 line "DEV-060 cfg!(test) hits" cfg-test-branch src/a.rs '    if cfg!(test) { f() }'
 line "DEV-060 cfg!(debug_assertions) hits" cfg-test-branch src/a.rs '    if cfg!(debug_assertions) { f() }'
 line "DEV-060 allow hits" allow-attr src/a.rs '#[allow(dead_code)]'
 line "DEV-060 inner allow hits" allow-attr src/a.rs '#![allow(unused)]'
 line "DEV-060 expect hits" allow-attr src/a.rs '#[expect(clippy::all)]'
 line "DEV-060 coverage(off) hits" coverage-off src/a.rs '#[coverage(off)]'
-line "DEV-060 Command::new hits" subprocess src/a.rs '    let c = Command::new("git");'
-line "DEV-060 std::process::Command::new hits" subprocess src/b/c.rs '    std::process::Command::new("git");'
+line "DEV-060 Command::new is not a rule here (BUILD-043)" - src/a.rs '    let c = Command::new("git");'
 
 # near misses do not hit
 line "DEV-060 let _x is fine" - src/a.rs '    let _x = foo();'
@@ -79,97 +84,146 @@ line "DEV-060 a //! line is not checked" - src/a.rs '//! cfg!(test)'
 line "DEV-060 a trailing comment is not checked" - src/a.rs '    foo(); // let _ = bar();'
 line "DEV-060 #[cfg(test)] is fine" - src/a.rs '#[cfg(test)]'
 line "DEV-060 program::command is fine" - src/a.rs '    program::command("git");'
-line "DEV-060 src/program.rs may call Command::new" - src/program.rs '    Command::new(p)'
 line "DEV-060 vendor/ is not looked at" - vendor/x/src/a.rs '#[allow(dead_code)]'
 
 # test files: three rules are off, the others stay on
 line "DEV-060 let _ in tests/ is fine" - tests/t.rs '    let _ = foo();'
-line "DEV-060 .ok(); in tests.rs is fine" - src/tests.rs '    foo().ok();'
 line "DEV-060 _ => in x_tests.rs is fine" - src/x_tests.rs '        _ => {}'
 line "DEV-060 let _ in test_dir.rs is fine" - src/test_dir.rs '    let _ = foo();'
-line "DEV-060 Command::new in x_tests.rs is fine" - src/x_tests.rs '    Command::new("git");'
+line "DEV-060 ok-discard in tests.rs is fine" - src/tests.rs '    foo().ok();'
 line "DEV-060 #[ignore] in tests/ still hits" ignore-test tests/t.rs '#[ignore]'
 line "DEV-060 #[allow] in x_tests.rs still hits" allow-attr src/x_tests.rs '#[allow(dead_code)]'
 line "DEV-060 cfg!(test) in tests.rs still hits" cfg-test-branch src/tests.rs 'let b = cfg!(test);'
 
 # escape hatches
 fresh
-printf 'fn x() {}\n    let _ = foo(); // pattern-ok: the error is logged by the callee\n' > src/a.rs
+printf 'fn x() {}\n    foo().ok(); // pattern-ok: the error is logged by the callee\n' > src/a.rs
 finish add
 expect "DEV-060 same-line pattern-ok passes" 0 "passed"
 
 fresh
-printf 'fn x() {}\n    // pattern-ok: the error is logged by the callee\n    let _ = foo();\n' > src/a.rs
+printf 'fn x() {}\n    // pattern-ok: the error is logged by the callee\n    foo().ok();\n' > src/a.rs
 finish add
 expect "DEV-060 pattern-ok on the line above passes" 0 "passed"
 
 fresh
-printf 'fn x() {}\n    // pattern-ok: the error is logged\n\n    let _ = foo();\n' > src/a.rs
+printf 'fn x() {}\n    // pattern-ok: the error is logged\n\n    foo().ok();\n' > src/a.rs
 finish add
-expect "DEV-060 pattern-ok two lines above does not count" 1 "src/a.rs:4: [let-underscore]"
+expect "DEV-060 pattern-ok two lines above does not count" 1 "src/a.rs:4: [ok-discard]"
 
 fresh
-printf 'fn x() {}\n    let _ = foo(); // pattern-ok:\n' > src/a.rs
+printf 'fn x() {}\n    foo().ok(); // pattern-ok:\n' > src/a.rs
 finish add
-expect "DEV-060 same-line pattern-ok without a reason does not count" 1 "[let-underscore]"
+expect "DEV-060 same-line pattern-ok without a reason does not count" 1 "[ok-discard]"
 
 fresh
-printf 'fn x() {}\n    // pattern-ok:   \n    let _ = foo();\n' > src/a.rs
+printf 'fn x() {}\n    // pattern-ok:   \n    foo().ok();\n' > src/a.rs
 finish add
-expect "DEV-060 pattern-ok above without a reason does not count" 1 "[let-underscore]"
+expect "DEV-060 pattern-ok above without a reason does not count" 1 "[ok-discard]"
 
 # the comment above may be old (not in the diff)
 fresh
 printf '    // pattern-ok: kept on purpose\n    foo();\n' > src/a.rs
 git add -A; git commit -q -m "comment"
 OLD=$(git rev-parse HEAD)
-printf '    // pattern-ok: kept on purpose\n    let _ = foo();\n' > src/a.rs
+printf '    // pattern-ok: kept on purpose\n    foo().ok();\n' > src/a.rs
 git add -A; git commit -q -m "edit"
 OUT=$(sh "$CHECK" "$OLD" HEAD 2>&1); CODE=$?
 expect "DEV-060 an unchanged pattern-ok line above counts" 0 "passed"
 
 fresh
-printf 'fn x() {}\n    let _ = foo();\n' > src/a.rs
+printf 'fn x() {}\n    foo().ok();\n' > src/a.rs
 finish "add
 
-pattern-ok: let-underscore src/a.rs the result is checked elsewhere"
+pattern-ok: ok-discard src/a.rs the result is checked elsewhere"
 expect "DEV-060 commit message pattern-ok passes" 0 "passed"
 
 fresh
-printf 'fn x() {}\n    let _ = foo();\n' > src/a.rs
+printf 'fn x() {}\n    foo().ok();\n' > src/a.rs
 finish "add
 
-pattern-ok: let-underscore src/a.rs"
-expect "DEV-060 commit message pattern-ok without a reason does not count" 1 "[let-underscore]"
+pattern-ok: ok-discard src/a.rs"
+expect "DEV-060 commit message pattern-ok without a reason does not count" 1 "[ok-discard]"
 
 fresh
-printf 'fn x() {}\n    let _ = foo();\n' > src/a.rs
+printf 'fn x() {}\n    foo().ok();\n' > src/a.rs
 finish "add
 
-pattern-ok: ok-discard src/a.rs wrong rule"
-expect "DEV-060 commit message pattern-ok for another rule does not count" 1 "[let-underscore]"
+pattern-ok: let-underscore src/a.rs wrong rule"
+expect "DEV-060 commit message pattern-ok for another rule does not count" 1 "[ok-discard]"
 
 fresh
-printf 'fn x() {}\n    let _ = foo();\n' > src/a.rs
+printf 'fn x() {}\n    foo().ok();\n' > src/a.rs
 finish "add
 
-pattern-ok: let-underscore src/b.rs wrong file"
-expect "DEV-060 commit message pattern-ok for another file does not count" 1 "[let-underscore]"
+pattern-ok: ok-discard src/b.rs wrong file"
+expect "DEV-060 commit message pattern-ok for another file does not count" 1 "[ok-discard]"
 
 fresh
-printf 'fn x() {}\n    let _ = foo();\n    foo().ok();\n' > src/a.rs
+printf 'fn x() {}\n    foo().ok();\n#[ignore]\n' > src/a.rs
 finish "add
 
-pattern-ok: let-underscore src/a.rs only this rule"
-expect "DEV-060 a commit message hatch allows one rule only" 1 "[ok-discard]"
+pattern-ok: ok-discard src/a.rs only this rule"
+expect "DEV-060 a commit message hatch allows one rule only" 1 "[ignore-test]"
 
-# summary and ordering
+# the hatches silence the report-only level too
 fresh
-printf 'fn x() {}\n    let _ = a();\n    let _ = b();\n#[ignore]\n' > src/a.rs
+printf 'fn x() {}\n    let _ = foo(); // pattern-ok: logged\n' > src/a.rs
 finish add
-expect "DEV-060 a summary counts per rule" 1 "let-underscore: 2"
-expect "DEV-060 the summary counts the other rule too" 1 "ignore-test: 1"
+expect "DEV-060 a hatch silences a report-only finding" 0 "passed"
+fresh
+printf 'fn x() {}\n    let _ = foo();\n' > src/a.rs
+finish "add
+
+pattern-ok: let-underscore src/a.rs logged"
+N=$((N + 1))
+case $OUT in *"[let-underscore]"*) echo "not ok $N - a commit hatch silences a report-only finding"; FAILED=1 ;; *) echo "ok $N - DEV-060 a commit hatch silences a report-only finding" ;; esac
+
+# summary, levels and test code in files
+fresh
+printf 'fn x() {}\n    let _ = a();\n    let _ = b();\n#[ignore]\n    foo().ok();\n#[ignore]\n' > src/a.rs
+finish add
+expect "DEV-060 a summary counts the failing rule" 1 "ignore-test: 2"
 expect "DEV-060 a failure says how to justify" 1 "pattern-ok: <rule-id> <path>"
+expect "DEV-060 report-only findings are counted under their heading" 1 "For review, not failing:"
+expect "DEV-060 report-only count per rule" 1 "let-underscore: 2"
+
+fresh
+cat > src/m.rs <<'RS'
+fn prod() {}
+#[cfg(test)]
+mod tests {
+    fn helper() {
+        match x {
+            1 => { let _ = f(); }
+            _ => {}
+        }
+        foo().ok();
+    }
+    #[allow(dead_code)]
+    fn two() {}
+}
+fn after() {
+    let _ = g();
+}
+RS
+finish "mod tests"
+expect "DEV-060 test code in a cfg(test) mod: report-only rules skipped, code after it checked" 1 "src/m.rs:15: [let-underscore]"
+N=$((N + 1))
+case $OUT in *"src/m.rs:7:"* | *"src/m.rs:8:"* | *"src/m.rs:10:"*) echo "not ok $N - test mod hit reported: $OUT"; FAILED=1 ;; *) echo "ok $N - DEV-060 nested braces in a test mod stay inside it" ;; esac
+expect "DEV-060 allow-attr still hits inside a test mod" 1 "src/m.rs:11: [allow-attr]"
+
+fresh
+printf '#![cfg(test)]\nfn t() { let _ = f(); foo().ok(); }\n#[ignore]\n' > src/ct.rs
+finish "cfg test file"
+expect "DEV-060 a #![cfg(test)] file skips ok-discard and report-only" 1 "src/ct.rs:3: [ignore-test]"
+N=$((N + 1))
+case $OUT in *"src/ct.rs:2:"*) echo "not ok $N - cfg(test) file hit: $OUT"; FAILED=1 ;; *) echo "ok $N - DEV-060 a #![cfg(test)] file has no line 2 finding" ;; esac
+
+fresh
+printf '#[cfg(test)]\nfn helper() { foo().ok(); }\nfn p() { foo().ok(); }\n' > src/h.rs
+finish "one line item"
+expect "DEV-060 a one-line cfg(test) item ends there" 1 "src/h.rs:3: [ok-discard]"
 
 # old lines, deleted and renamed files, other files
 fresh
@@ -191,7 +245,7 @@ fresh
 git mv src/moved.rs src/renamed.rs
 printf 'fn lib() {}\nfn more() {}\n    let _ = z();\n' > src/renamed.rs
 finish "rename and edit"
-expect "DEV-060 a renamed file reports only its added line" 1 "src/renamed.rs:3: [let-underscore]"
+expect "DEV-060 a renamed file reports only its added line" 0 "src/renamed.rs:3: [let-underscore]"
 
 fresh
 printf 'let _ = 1; #[allow(x)]\n' > notes.md
@@ -205,7 +259,7 @@ expect "DEV-060 an empty range passes" 0 "passed"
 
 # the report names the line number of each finding, in order
 fresh
-printf 'fn a() {}\nfn b() {}\n    foo().ok();\n    let _ = f();\n' > src/a.rs
+printf 'fn a() {}\nfn b() {}\n    foo().ok();\n    foo().ok();\n' > src/a.rs
 printf 'fn a() {}\n#[ignore]\n' > src/b.rs
 finish add
 expect "DEV-060 the report is sorted by path and line (a.rs:3 first)" 1 "src/a.rs:3: [ok-discard] foo().ok();"

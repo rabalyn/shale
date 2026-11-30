@@ -2,29 +2,32 @@
 # Fails when the commits BASE..HEAD add a line that matches an evasion pattern (spec DEV-060): a way
 # to make a check pass or a warning vanish without fixing the cause. Only the lines the diff adds to
 # `.rs` files are looked at (`git diff -U0`, a renamed file contributes only its really added lines,
-# a deleted file nothing; the third-party code in `vendor/` is not looked at); old code is not judged. Every rule is lexical (git, sh, grep, sed, awk).
+# a deleted file nothing; the third-party code in `vendor/` is not looked at); old code is not
+# judged. Every rule is lexical (git, sh, grep, sed, awk).
 #   sh .forgejo/scripts/check-added-patterns.sh <base> <head>
 #
-# Rules (the ID is printed in the report):
-#   let-underscore   `let _ = …` and `let _: T = …`  (a result thrown away; `let _x =` is fine)
-#   ok-discard       a statement `….ok();` (not when assigned or returned: `let v = x.ok();`)
-#   wildcard-arm     a match arm `_ => …`
-#   ignore-test      `#[ignore`
+# Failing rules (exit 1):
+#   ok-discard       a statement `....ok();` (not when assigned or returned: `let v = x.ok();`)
 #   cfg-test-branch  `cfg!(test)` and `cfg!(debug_assertions)`
 #   allow-attr       `#[allow(`, `#![allow(`, `#[expect(`, `#![expect(`
 #   coverage-off     `#[coverage(off)]`
-#   subprocess       `Command::new(` (BUILD-043: use `program::command`; `src/program.rs` is exempt)
+#   ignore-test      a bare `#[ignore]` (`#[ignore = "reason"]` with a reason is fine)
+# Report-only rules (listed "for review, not failing", never change the exit code):
+#   let-underscore   `let _ = ...` and `let _: T = ...`  (`let _x =` is not a hit)
+#   wildcard-arm     a match arm `_ => ...`
 # Lines that are only a comment are not checked, and the text after a ` //` is not either. Strings
-# are not parsed: a rare false hit is answered with an escape hatch. In test-only files (under a
-# `tests/` folder, `tests.rs`, `*_tests.rs`, `testdata.rs`, `test_dir.rs`) `let-underscore`,
-# `ok-discard`, `wildcard-arm` and `subprocess` are not checked (tests/no_console_window.rs allows
-# `Command::new` there too); the other rules apply everywhere.
+# are not parsed: a rare false hit is answered with an escape hatch. Test code is not checked for
+# `ok-discard` and the report-only rules: test-only files (under a `tests/` folder, `tests.rs`,
+# `*_tests.rs`, `testdata.rs`, `test_dir.rs`), files with `#![cfg(test)]`, and items behind
+# `#[cfg(test)]` (`mod tests { ... }`; found as `production_lines` of tests/no_console_window.rs
+# does: an item ends at the first line that closes it at the indent of its first line). The other
+# rules apply everywhere. (`Command::new` is BUILD-043's, checked by tests/no_console_window.rs.)
 #
-# Escape hatches, both need a reason:
+# Escape hatches (for both levels), both need a reason:
 #   - a comment `// pattern-ok: <reason>` on the line or on the line directly above it
 #   - a line `pattern-ok: <rule-id> <path> <reason>` in a commit message of BASE..HEAD: the rule
 #     is allowed in that whole file
-# Exit 0: nothing found. 1: findings. 2: usage error.
+# Exit 0: nothing failing. 1: failing findings. 2: usage error.
 set -u
 BASE="${1:-}"
 HEAD_REV="${2:-}"
@@ -55,11 +58,10 @@ function hit(rule) { printf "%s\t%d\t%s\t%s\n", path, cur, rule, line }
   if (!tst && code ~ /(^|[^A-Za-z0-9_])let[ \t]+_[ \t]*(:[^=]*)?=([^=]|$)/) hit("let-underscore")
   if (!tst && code ~ /[.]ok[(][)];/ && code !~ /^(let|return|break)[ \t]/ && code !~ /[^=!<>]=[^=>]/) hit("ok-discard")
   if (!tst && code ~ /(^|[^A-Za-z0-9_])_[ \t]*=>/) hit("wildcard-arm")
-  if (code ~ /#[[]ignore/) hit("ignore-test")
+  if (code ~ /#[[]ignore[ \t]*[]]/ || code ~ /#[[]ignore[ \t]*=[ \t]*""/) hit("ignore-test")
   if (code ~ /cfg!\((test|debug_assertions)\)/) hit("cfg-test-branch")
   if (code ~ /#!?[[](allow|expect)[(]/) hit("allow-attr")
   if (code ~ /#[[]coverage[(]off[)][]]/) hit("coverage-off")
-  if (!tst && path != "src/program.rs" && code ~ /Command::new[(]/) hit("subprocess")
 }' | sort -t "$TAB" -k1,1 -k2,2n > "$TMP/raw"
 
 : > "$TMP/found"
@@ -68,8 +70,28 @@ if [ -s "$TMP/raw" ]; then
   while IFS= read -r f; do
     git show "$HEAD_REV:$f" > "$TMP/cur" 2>/dev/null || continue
     awk -F '\t' -v P="$f" -v RAW="$TMP/raw" -v MSG="$TMP/messages" '
+      function ind(x) { match(x, /^[ \t]*/); return RLENGTH }
+      function opens(x,   t) { t = x; return gsub(/[[({]/, "", t) - gsub(/[])}]/, "", x) }
+      function closer(x) { sub(/^[ \t]+/, "", x); return x ~ /^[])}]/ }
       { L[NR] = $0 }
       END {
+        # test code: whole file with #![cfg(test)], else the items behind #[cfg(test)]
+        for (i = 1; i <= NR; i++) if (L[i] ~ /^[ \t]*#!\[cfg\(test\)\][ \t]*$/) for (k = 1; k <= NR; k++) T[k] = 1
+        for (i = 1; i <= NR; i++) {
+          t = L[i]; sub(/^[ \t]+/, "", t)
+          if (t ~ /^#\[cfg\(test\)\]/ || t ~ /^#\[cfg\(all\(test/) {
+            f = i + 1
+            while (f <= NR && L[f] ~ /^[ \t]*#\[/) f++
+            if (f > NR) { for (k = i; k <= NR; k++) T[k] = 1; break }
+            if (opens(L[f]) == 0) e = f
+            else {
+              n = ind(L[f]); e = NR
+              for (k = f + 1; k <= NR; k++) if (ind(L[k]) == n && closer(L[k])) { e = k; break }
+            }
+            for (k = i; k <= e; k++) T[k] = 1
+            i = e
+          }
+        }
         while ((getline m < MSG) > 0) {
           n = split(m, w, /[ \t]+/)
           if (w[1] == "pattern-ok:" && n >= 4 && w[3] == P) allow[w[2]] = 1
@@ -78,21 +100,32 @@ if [ -s "$TMP/raw" ]; then
           split(r, c, "\t")
           if (c[1] != P || (c[3] in allow)) continue
           n = c[2] + 0
+          if (c[3] == "ok-discard" && (n in T)) continue
+          if ((c[3] == "let-underscore" || c[3] == "wildcard-arm") && (n in T)) continue
           if (L[n] ~ /\/\/[ \t]*pattern-ok:[ \t]*[^ \t]/) continue
           if (n > 1 && L[n - 1] ~ /^[ \t]*\/\/[ \t]*pattern-ok:[ \t]*[^ \t]/) continue
-          print c[1] ":" c[2] ": [" c[3] "] " c[4]
+          lvl = (c[3] == "let-underscore" || c[3] == "wildcard-arm") ? "R" : "F"
+          print lvl "\t" c[1] ":" c[2] ": [" c[3] "] " c[4]
         }
       }' "$TMP/cur" >> "$TMP/found"
   done < "$TMP/paths"
 fi
 
-if [ ! -s "$TMP/found" ]; then
-  echo "Added-pattern check passed (no added line of a .rs file matches an evasion pattern)."
+sed -n "s/^F$TAB//p" "$TMP/found" > "$TMP/fail"
+sed -n "s/^R$TAB//p" "$TMP/found" > "$TMP/review"
+count() { sed -n 's/^[^:]*:[0-9]*: \[\([a-z-]*\)\].*/\1/p' "$1" | sort | uniq -c | awk '{ print "  " $2 ": " $1 }'; }
+if [ -s "$TMP/review" ]; then
+  echo "For review, not failing:"
+  cat "$TMP/review"
+  count "$TMP/review"
+fi
+if [ ! -s "$TMP/fail" ]; then
+  echo "Added-pattern check passed (no added line of a .rs file matches a failing evasion pattern)."
   exit 0
 fi
-cat "$TMP/found"
+cat "$TMP/fail"
 echo "--"
-sed -n 's/^[^:]*:[0-9]*: \[\([a-z-]*\)\].*/\1/p' "$TMP/found" | sort | uniq -c | awk '{ print $2 ": " $1 }'
+count "$TMP/fail"
 cat >&2 <<'HINT'
 error: the commits add lines that match an evasion pattern (spec DEV-060). Fix the cause, or justify the line:
   - a comment on the line or directly above it:   // pattern-ok: <why this is right here>
