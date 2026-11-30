@@ -107,9 +107,8 @@ mod tests {
         ];
         vdata.state.last_import_folder = "Post/Eingang".into();
         vdata.state.last_social_folder = "Feeds".into();
-        let mut config = Config::default();
-        config.chat_archive_folder = "Chat".into();
-        config.zammad_accounts = vec![crate::zammad::account::ZammadAccountEntry { account: crate::zammad::account::ZammadAccount { name: "A".into(), folder: "Tickets/A".into(), ..Default::default() }, secret: Default::default() }];
+        let zammad_accounts = vec![crate::zammad::account::ZammadAccountEntry { account: crate::zammad::account::ZammadAccount { name: "A".into(), folder: "Tickets/A".into(), ..Default::default() }, secret: Default::default() }];
+        let mut config = Config { chat_archive_folder: "Chat".into(), zammad_accounts, ..Default::default() };
         // the clip target is another vault: its folder is not one here
         let other = PathBuf::from("/nowhere/else");
         config.clipper.change(other, "Clips".into());
@@ -138,8 +137,7 @@ mod tests {
         let dir = test_dir::TestDir::new("srcfolders-bad");
         let mut vdata = data(&dir);
         vdata.state.last_import_folder = "../outside".into();
-        let mut config = Config::default();
-        config.chat_archive_folder = String::new();
+        let config = Config { chat_archive_folder: String::new(), ..Default::default() };
         let list = source_folders(&vdata, &config);
         assert!(list.iter().all(|f| f.source != Source::Chat && f.source != Source::MailImport), "{list:?}");
     }
