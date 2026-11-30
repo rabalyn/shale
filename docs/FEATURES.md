@@ -1001,7 +1001,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   switcher in the top bar that reads `/guide/versions.json` when the page is viewed (the same note in another version,
   else its start page). At 80 % of the 1 GB Pages limit an issue names the oldest versions to archive in
   `docs/userguide-versions.toml`; above the limit the deployment stops; nothing is removed by itself. A landing checks
-  that the guide builds as a website (`scripts/userguide-site.sh --check`, DEV-060).
+  that the guide builds as a website (`scripts/userguide-site.sh --check`, DEV-061).
 
 ![The right sidebar split into two views: Backlinks above, Calendar below](userguide/z_media/screenshots/sidebar-split.png)
 

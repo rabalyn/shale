@@ -807,7 +807,27 @@ impl ShaleApp {
     /// Set up the app without a window. `persist` = read/write the user's config file.
     #[cfg(any(test, feature = "bench"))]
     pub fn build(opts: Options, persist: bool) -> Self {
-        Self::build_with(opts, persist, None)
+        let app = Self::build_with(opts, persist, None);
+        #[cfg(test)]
+        let app = app.with_silent_machine();
+        app
+    }
+
+    /// Tests: [`build_with`](Self::build_with) with a window's context (the vault is read in the background), and a
+    /// window that touches nothing of the machine. A test builds no window another way.
+    #[cfg(test)]
+    pub(crate) fn build_test_window(opts: Options, persist: bool, window: &egui::Context) -> Self {
+        Self::build_with(opts, persist, Some(window)).with_silent_machine()
+    }
+
+    /// Tests: a window that touches nothing of the machine it runs on: no system file dialog, no system
+    /// notifications and no sound, and no look at the clip spool of the person's data folder.
+    #[cfg(test)]
+    fn with_silent_machine(mut self) -> Self {
+        self.pick = crate::file_picker::Host::with_native(std::sync::Arc::new(crate::file_picker::NoSystem));
+        self.clip_import = clip_import::ClipImport::default();
+        self.notify = crate::notify::Notifier::new_silent(None).0;
+        self
     }
 
     /// [`build`](Self::build); with a window's context the vault is read in the background

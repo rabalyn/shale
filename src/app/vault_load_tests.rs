@@ -236,7 +236,7 @@ fn net_019_the_start_of_the_window_reads_the_vault_in_the_background_and_applies
     let w = W::new("startup");
     let ctx = eframe::egui::Context::default();
     let opts = Options { screenshot: None, vault: Some(w.dir("one")), view: Some("tasks".into()), keys: None };
-    let mut app = ShaleApp::build_with(opts, false, Some(&ctx));
+    let mut app = ShaleApp::build_test_window(opts, false, &ctx);
     assert!(app.vault.is_none(), "build returns before the vault has been read");
     assert!(app.vault_load.is_loading());
     // (this window reads for real: the opener of the test window does not apply to it)
@@ -314,7 +314,7 @@ fn net_019_a_scripted_run_waits_for_the_vault() {
 fn vault_040_a_folder_from_the_command_line_is_added_after_it_has_loaded() {
     let w = W::new("cli-adds");
     let ctx = eframe::egui::Context::default();
-    let mut app = ShaleApp::build_with(Options { screenshot: None, vault: Some(w.dir("one")), view: None, keys: None }, false, Some(&ctx));
+    let mut app = ShaleApp::build_test_window(Options { screenshot: None, vault: Some(w.dir("one")), view: None, keys: None }, false, &ctx);
     assert!(app.vault_load.is_loading() && app.cfg.vaults.entries().is_empty(), "not listed while it loads");
     Headless::new().settle(&mut app);
     let listed: Vec<_> = app.cfg.vaults.entries().iter().map(|e| (e.name.clone(), e.path.clone())).collect();
@@ -328,7 +328,7 @@ fn vault_040_a_folder_from_the_command_line_that_fails_to_load_is_not_added() {
     let file = w.dir("not-a-folder");
     std::fs::write(&file, "x").unwrap();
     let ctx = eframe::egui::Context::default();
-    let mut app = ShaleApp::build_with(Options { screenshot: None, vault: Some(file), view: None, keys: None }, false, Some(&ctx));
+    let mut app = ShaleApp::build_test_window(Options { screenshot: None, vault: Some(file), view: None, keys: None }, false, &ctx);
     Headless::new().settle(&mut app);
     assert!(app.vault.is_none() && app.vault_load.error.is_some(), "the load failed");
     assert!(app.cfg.vaults.entries().is_empty() && app.cfg.vault.is_none());

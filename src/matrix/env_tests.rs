@@ -312,7 +312,7 @@ fn matrix_env_a_refreshed_token_is_saved_and_the_saved_session_works() {
     let dir = TestDir::new("matrix-env-refresh");
     let layout = root_of(&dir);
     let (events, seen) = std::sync::mpsc::channel();
-    let hub = Hub::new(layout.clone(), Out { events, notify: Arc::new(|| {}) }, SIGN_IN);
+    let hub = Hub::new(layout.clone(), Out { events, notify: Arc::new(|| {}) }, SIGN_IN, true);
     let rt = runtime();
     // the sign-in runs on this thread: the headless browser works on threads of its own
     let target = stack.env.user_id(&stack.env.alice);
@@ -347,7 +347,7 @@ fn matrix_env_a_refreshed_token_is_saved_and_the_saved_session_works() {
         assert_ne!(after.refresh_token, before.refresh_token, "the refresh token is rotated: the old one is dead");
         // a run that starts from the saved tokens alone (a new hub, nothing in memory) is signed in
         let (events, _seen) = std::sync::mpsc::channel();
-        let next_run = Hub::new(layout.clone(), Out { events, notify: Arc::new(|| {}) }, SIGN_IN);
+        let next_run = Hub::new(layout.clone(), Out { events, notify: Arc::new(|| {}) }, SIGN_IN, true);
         let record = layout.find(&account.id).unwrap().unwrap();
         rt.block_on(next_run.whoami(&record)).map(|(user_id, _)| assert_eq!(user_id, account.user_id))
     });

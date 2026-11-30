@@ -231,7 +231,7 @@ mod tests {
             return;
         }
         let (dir, server, _browser) = (TestDir::new("matrix-cli"), FakeHomeserver::start(), Browser::install(Browse::Approve));
-        let config = || Config { root: dir.path().join("matrix"), signin_timeout: Duration::from_secs(30) };
+        let config = || Config::for_test(dir.path().join("matrix"), Duration::from_secs(30));
         let run = |command: &str, a: &[&str]| {
             let (mut out, mut err) = (Vec::new(), Vec::new());
             let code = run_account_to(command, args(a), config(), &mut out, &mut err, Duration::from_secs(60));
@@ -268,7 +268,7 @@ mod tests {
     fn chat_241_a_command_that_gets_no_answer_in_time_says_so() {
         let (dir, server, _browser) = (TestDir::new("matrix-cli-slow"), FakeHomeserver::start(), Browser::install(Browse::Nothing));
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let config = Config { root: dir.path().join("matrix"), signin_timeout: Duration::from_secs(30) };
+        let config = Config::for_test(dir.path().join("matrix"), Duration::from_secs(30));
         assert_eq!(run_account_to("matrix-signin", args(&[&server.address()]), config, &mut out, &mut err, Duration::from_millis(1500)), 1);
         assert!(String::from_utf8(err).unwrap().contains("no answer in time"));
     }

@@ -105,9 +105,9 @@ mod check {
             .unwrap()
     }
 
-    // spec: DEV-060, DEV-018
+    // spec: DEV-061, DEV-018
     #[test]
-    fn dev_060_the_guide_builds_as_a_site_with_its_own_settings() {
+    fn dev_061_the_guide_builds_as_a_site_with_its_own_settings() {
         let out = run();
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success(), "{said}");
@@ -119,11 +119,11 @@ mod check {
         assert!(said.contains("the guide builds as a site: "), "{said}");
     }
 
-    // spec: DEV-060
+    // spec: DEV-061
     #[test]
-    fn dev_060_land_runs_the_guide_site_check() {
+    fn dev_061_land_runs_the_guide_site_check() {
         let land = super::read("scripts/land.sh");
-        assert!(land.contains(r#"s "the guide builds as a website (DEV-060)" sh scripts/userguide-site.sh --check"#), "land.sh does not run the check");
+        assert!(land.contains(r#"s "the guide builds as a website (DEV-061)" sh scripts/userguide-site.sh --check"#), "land.sh does not run the check");
         // after the tests, where the program is built
         let (tests, check) = (land.find("cargo nextest run, no test leaves").unwrap(), land.find("the guide builds as a website").unwrap());
         assert!(tests < check);
