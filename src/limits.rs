@@ -36,8 +36,9 @@ pub const PDF_RENDER_BUDGET: Duration = Duration::from_secs(20);
 /// Largest media file loaded into memory from a chat.
 pub const MAX_CHAT_MEDIA_BYTES: usize = 32 << 20;
 
-/// Most bytes of one file that is read to be sent as a chat attachment, whatever upload limit the server states (SEC-056).
-pub const MAX_CHAT_ATTACHMENT_BYTES: u64 = 512 << 20;
+/// Most bytes of one file that is read to be sent as a chat attachment, whatever upload limit the server states (SEC-056): 25 MB, the
+/// owner's decision (#847).
+pub const MAX_CHAT_ATTACHMENT_BYTES: u64 = 25 << 20;
 
 /// Largest mail body (HTML or text) the reader parses into text.
 pub const MAX_MAIL_PARSE_BYTES: usize = 4 << 20;

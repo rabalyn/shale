@@ -1708,8 +1708,8 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   ("Send anyway (I checked)"); a note that cannot be checked is not sent. The file is read through the vault's checked path (no
   `..`, no absolute path, no symbolic link out, nothing hidden such as `.shale/`), goes as `m.file` or `m.image` with its name
   only, **after** the text, and again only if it is the file that was confirmed. The upload is a task in the indicator ("Sending
-  ‹name›…" with its progress, Cancel), the timeline says "Uploading ‹name› 40 %", and a file larger than the server takes is
-  refused naming both sizes.
+  ‹name›…" with its progress, Cancel), the timeline says "Uploading ‹name› 40 %", and a file larger than the server takes, or than
+  25 MB whatever the server states, is refused naming the file and the limit.
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
 

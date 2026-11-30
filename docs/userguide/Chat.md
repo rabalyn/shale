@@ -265,17 +265,17 @@ that you know who can read it.
   its name, never as a file. Only the file you linked leaves: the notes and files that a note links or embeds, its backlinks,
   its folder and its attachments are **not** sent (a chip for a note says "It links to 3 other files; they are not sent."). Files
   are read through the vault only: nothing outside it, nothing hidden (`.shale/` and other folders whose name starts with a
-  dot), and a symbolic link, or a file in a folder that is a link, is not followed and is refused with the reason on its chip. A file is read within a size limit (the server's, never more than 512 MB), and the name that goes out is one line without hidden or control characters. The message carries the file's **name** and type, not its path,
+  dot), and a symbolic link, or a file in a folder that is a link, is not followed and is refused with the reason on its chip. A file is read within a size limit (the server's, never more than 25 MB), and the name that goes out is one line without hidden or control characters. The message carries the file's **name** and type, not its path,
   front matter or note id; a note goes as `m.file` with its Markdown exactly as it is on disk, a picture as `m.image`. In an
   encrypted room the file is encrypted before it leaves.
 ![[chat-confirm.png]]
 - **Every file asks first**: pressing Send opens a **question for each file**, one after the other, also for a file you sent a moment
   ago. It names the room and the account, whether the room is encrypted ("Encrypted: only the room's devices can read it", or
   "**NOT encrypted: the server and its administrators can read it**" in the warning colour), how many people will receive the file,
-  the file and its size (and how much the server takes). **Cancel has the focus**, so Enter says no, and the key that sends the box
+  the file and its size (and the most that can be sent: what the server takes, never more than 25 MB). **Cancel has the focus**, so Enter says no, and the key that sends the box
   does not answer it. Nothing is remembered: there is no "don't ask again" and no "yes to all". **Cancel** at any of them ends the whole
   send: nothing was sent, and the text and the chips stay in the box. Only after the last **Send file** does the text go (through the undo
-  window above) and the files after it. A file larger than the server takes is refused, naming both sizes. If a file changed after you
+  window above) and the files after it. A file larger than the server takes, or larger than the 25 MB that Shale sends at most, is refused, naming the file and the limit. If a file changed after you
   answered, it is **not** sent: the question comes again with the file as it is now.
 - **The personal-data check**: for a note the question runs the same check as publishing a site (see [[Publishing a vault]]) before
   its button is enabled, on this computer and offline. When it finds something (an address, a phone number, an IBAN…) it lists

@@ -92,7 +92,7 @@ pub fn dialog(ctx: &egui::Context, st: &mut ChatState) -> Option<String> {
             Stage::Ready(p) => p.size,
             _ => cand.size,
         };
-        let allowed = limit.map_or(String::new(), |m| format!(" (the server takes up to {})", size_words(m)));
+        let allowed = limit.map_or(String::new(), |m| format!(" (at most {} can be sent)", size_words(crate::chat::composer::attach::effective_cap(m))));
         put(ui, &mut named, "file-size", RichText::new(format!("Size: {}{allowed}", size_words(size))));
         if cand.links_out > 0 {
             let n = cand.links_out;

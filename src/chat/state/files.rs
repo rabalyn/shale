@@ -87,7 +87,7 @@ impl Pending {
             Stage::Checking => Some("Checking…".into()),
             Stage::Unsendable(why) => Some(why.clone()),
             Stage::Ready(p) => match limit {
-                Some(max) if p.size > max => Some(format!("The file is {} and the server takes {} at most.", attach::size_words(p.size), attach::size_words(max))),
+                Some(max) if p.size > attach::effective_cap(max) => Some(attach::too_big_words(p.size, max)),
                 _ if p.needs_check() && !self.opened => Some("Open it and check it first, then this asks again.".into()),
                 _ => None,
             },

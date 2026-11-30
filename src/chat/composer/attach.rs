@@ -177,8 +177,24 @@ fn candidate(root: &Path, rel: &Path) -> Result<Candidate, String> {
 /// The most that is read of a note, for the personal-data check and for the files it links to be counted (CHAT-526): the cap of
 /// the check (`personal_data`'s 4 MB).
 pub const NOTE_CAP: u64 = 4 * 1024 * 1024;
-/// The cap of a file that is not a note while the server's upload limit is not known (a usual limit, the made-up server's too).
-pub const FALLBACK_CAP: u64 = 50 * 1024 * 1024;
+/// The cap of a file that is not a note while the server's upload limit is not known: Shale's own ceiling
+/// ([`limits::MAX_CHAT_ATTACHMENT_BYTES`], 25 MB), which no server limit lifts.
+pub const FALLBACK_CAP: u64 = limits::MAX_CHAT_ATTACHMENT_BYTES;
+
+/// The cap that applies to an attachment: the server's upload limit, but never more than Shale's ceiling of 25 MB.
+pub fn effective_cap(server: u64) -> u64 {
+    server.min(limits::MAX_CHAT_ATTACHMENT_BYTES)
+}
+
+/// Why a file of `size` is refused under the server's limit `server`, in words (CHAT-525, CHAT-527): the server's limit, or, when the
+/// server takes more than Shale sends, Shale's ceiling.
+pub fn too_big_words(size: u64, server: u64) -> String {
+    if server > limits::MAX_CHAT_ATTACHMENT_BYTES {
+        format!("The file is {} and Shale sends {} at most.", size_words(size), size_words(limits::MAX_CHAT_ATTACHMENT_BYTES))
+    } else {
+        format!("The file is {} and the server takes {} at most.", size_words(size), size_words(server))
+    }
+}
 
 /// Why a file was not read.
 #[derive(Debug, PartialEq, Eq)]
@@ -192,7 +208,7 @@ pub enum CapError {
 /// byte past the cap, so a file that grows while it is read is refused too). The cap is the server's upload limit (or the note's
 /// 4 MB), bounded by [`limits::MAX_CHAT_ATTACHMENT_BYTES`] whatever the server says.
 pub fn read_within(path: &Path, cap: u64) -> Result<Vec<u8>, CapError> {
-    let cap = cap.min(limits::MAX_CHAT_ATTACHMENT_BYTES);
+    let cap = effective_cap(cap);
     limits::read_capped(path, cap).map_err(|e| if e.kind() == std::io::ErrorKind::InvalidData { CapError::Over } else { CapError::Io(format!("The file could not be read: {e}.")) })
 }
 
@@ -313,7 +329,7 @@ pub fn prepare(root: &Path, c: &Candidate, env: &CheckEnv, cap: u64, cancel: &At
     let bytes = match read_within(&abs, if c.note { cap.min(NOTE_CAP) } else { cap }) {
         Ok(b) => b,
         Err(CapError::Over) if c.note => return Err("This note is too large to be checked for personal data, so it is not sent.".into()),
-        Err(CapError::Over) => return Err(format!("The file is {} and the server takes {} at most.", size_words(on_disk), size_words(cap))),
+        Err(CapError::Over) => return Err(too_big_words(on_disk, cap)),
         Err(CapError::Io(why)) => return Err(why),
     };
     if cancel.load(Ordering::SeqCst) {
@@ -529,6 +545,19 @@ mod tests {
         let no = AtomicBool::new(false);
         let c = cand(d.path(), "Big.bin");
         assert_eq!(prepare(d.path(), &c, &env(), 1024, &no).unwrap_err(), "The file is 2.0 KB and the server takes 1.0 KB at most.");
+        // the cap is the server's limit, never more than Shale's 25 MB, and the words name the limit that refuses
+        let ceiling = limits::MAX_CHAT_ATTACHMENT_BYTES;
+        assert_eq!(ceiling, 25 << 20);
+        assert_eq!((effective_cap(1024), effective_cap(ceiling), effective_cap(100 << 20), effective_cap(u64::MAX)), (1024, ceiling, ceiling, ceiling));
+        assert_eq!(FALLBACK_CAP, ceiling);
+        assert_eq!(too_big_words(40 << 20, 100 << 20), "The file is 40.0 MB and Shale sends 25.0 MB at most.");
+        assert_eq!(too_big_words(40 << 20, ceiling), "The file is 40.0 MB and the server takes 25.0 MB at most.");
+        assert_eq!(too_big_words(40 << 20, 20 << 20), "The file is 40.0 MB and the server takes 20.0 MB at most.");
+        // a sparse file over the ceiling is refused with a server that takes more, without being read
+        let sparse = d.path().join("Sparse.bin");
+        std::fs::File::create(&sparse).unwrap().set_len(ceiling + 1).unwrap();
+        let sp = cand(d.path(), "Sparse.bin");
+        assert_eq!(prepare(d.path(), &sp, &env(), 100 << 20, &no).unwrap_err(), format!("The file is {} and Shale sends 25.0 MB at most.", size_words(ceiling + 1)));
         let ok = prepare(d.path(), &c, &env(), 4096, &no).unwrap();
         assert_eq!(read_confirmed(d.path(), &c, &ok, 1024, &no), Err(ReadError::Changed), "more than the cap is not the file that was confirmed");
         // a note has the cap of the check, whatever the server takes
