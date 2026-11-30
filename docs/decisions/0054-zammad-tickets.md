@@ -219,11 +219,16 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
 
 ### 4. Notes
 
-1. **One note per ticket**: `<vault>/Zammad-Tickets/<number> <title>.md` (the ticket number is
-   unique, the title part is link-safe and cut, VAULT-012, `fsutil::MADE_NAME_MAX`). The **title part
-   is frozen at creation** and never renamed by the sync (a rename would break the links of other
-   notes; the `title` property follows Zammad, the file name does not). Sub-folder per year is not
-   used: Zammad's numbers already sort by date.
+1. **One note per ticket**: `<vault>/Zammad-Tickets/<YYYY>/<MM>/<number> <title>.md` (the ticket number
+   is unique and stays in the name, the title part is link-safe and cut, VAULT-012,
+   `fsutil::MADE_NAME_MAX`). The **title part is frozen at creation** and never renamed by the sync (a
+   rename would break the links of other notes; the `title` property follows Zammad, the file name
+   does not). `<YYYY>/<MM>` is the month of the ticket's **creation** (`created_at`, in the local zone,
+   like the imports' `z_media/<YYYY>/<MM>/`, IMP-004, EDIT-003; owner decision 2026-11-29, #875), never
+   the day of the sync or `updated_at`, so a ticket stays in one place for its whole life and a new
+   article does not move it. A note is found by its `zammad-id` anywhere below the folder (ZAM-050), so
+   one that the person moved is still the note. There is no migration: ZAM-036 (the sync never moves
+   anything) stays, and no flat ticket notes exist outside test data.
 2. **Front matter** (written once as the one record of the header, IMP-058; keys in this order, a key
    without a value is left out):
 
@@ -302,13 +307,16 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    writes), **dropping** scripts, styles, tracking pixels and hidden content, and **turning
    `<blockquote>` into nested `>` quotes** (one `>` per level, which is what makes quote bars (5.4)
    work), the signature marker Zammad detects (`js-signatureMarker`) into the `-- ` line that
-   EDIT-083 folds, and inline images into attachment embeds. A plain-text body keeps its `>` lines as
+   EDIT-083 folds, and inline images into attachment embeds **at the place of their `<img>`**
+   (`<img src="cid:<Content-ID>">`, or the address of Zammad's own download, `/api/v1/ticket_attachment/
+   <ticket>/<article>/<attachment>`, ZAM-058; the file is then not listed below the article again). A plain-text body keeps its `>` lines as
    nested quotes. The converter is fuzzed and has a corpus of the exporter's fixtures (DEV-042).
    The text is **kept complete**, including the quoted replies (owner decision; the exporter cut them
    to save space, here the card view limits the height and the deeper quote levels fold, so nothing
    is lost).
 5. **Attachments** "as for mail" (IMP-003, IMP-051): each file is saved next to the note, in a folder
-   `Zammad-Tickets/<number> files/` named `<article id>-<attachment id>-<name>` (link-safe, a
+   `Zammad-Tickets/data/<YYYY>/<MM>/<number> files/` (the month of the ticket's creation, as its note)
+   named `<article id>-<attachment id>-<name>` (link-safe, a
    duplicate gets a number, never overwritten), and linked in the article as `![[…]]` for pictures and
    `[[…]]` for the rest. Files already present with the same size are not downloaded again. The
    **cap is 25 MB per file** (a setting, owner decision); a larger file is not downloaded and the

@@ -49,16 +49,17 @@ from Zammad; it never writes to it. Back to [[Start here]]; every setting is in 
 
 # The notes
 
-One note per ticket, `Zammad-Tickets/<number> <title>.md`; the title part of the file name stays as it was
+One note per ticket, `Zammad-Tickets/<year>/<month>/<number> <title>.md`, in the month the ticket was **created** in Zammad (it stays there when the ticket changes or gets a new article); the title part of the file name stays as it was
 when the note was made, even when the ticket is renamed in Zammad. The properties hold `type: zammad-ticket`,
 the number, state, priority, group, owner, customer, organisation, the dates, the queries that found it
 and `zammad-id` and `zammad-url`, which Shale uses to find the note again (a note you move inside the folder
-is still the note of its ticket). Zammad's **tags** are in `tags` as `zammad/<tag>`, next to your own.
+is still the note of its ticket, wherever below the folder it is; Shale never moves a note). Zammad's **tags** are in `tags` as `zammad/<tag>`, next to your own.
 
 Below the title every article is a heading (`## 2. Julia Agent, 2026-11-03 09:15, internal note`) with a small
 block of its data (sender, from, to, cc, subject, date, attachment names) and its text as Markdown. A quote
 inside a quote keeps its levels (see [[Notes and links]]), a signature starts with the line `-- `. **Attachments** are in a folder
-`<number> files` next to the notes and linked below their article; a file over the limit (25 MB by default)
+`<number> files` in `Zammad-Tickets/data/<year>/<month>/` and linked below their article; a picture that was
+pasted into the mail stands in the text where it was pasted, and is not listed below again; a file over the limit (25 MB by default)
 is not downloaded and the note links back to the ticket; a tiny signature logo that came before is not saved again.
 
 **Your own text is yours.** Everything below `## My notes`, other properties and your own tags are kept byte

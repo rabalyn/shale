@@ -110,7 +110,7 @@ up() {
   echo "waiting for Zammad on http://127.0.0.1:$PORT ..."
   i=0
   state=""
-  while [ "$i" -lt 90 ]; do
+  while [ "$i" -lt 180 ]; do
     state=$($ENGINE inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$(container zammad-init)" 2>/dev/null || true)
     if [ "$state" = "exited 0" ] && curl -fs -o /dev/null "http://127.0.0.1:$PORT/" 2>/dev/null; then break; fi
     i=$((i + 1))

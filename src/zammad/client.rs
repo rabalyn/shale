@@ -180,6 +180,8 @@ pub(crate) struct Attachment {
     pub(crate) size: u64,
     /// an image of the text (a pasted picture, a signature logo): it has a `Content-ID` or is `inline` (findings §6)
     pub(crate) inline: bool,
+    /// the `Content-ID` of its preferences without the `<>`; empty when it has none: an `<img src="cid:…">` of the body names it (ZAM-058)
+    pub(crate) content_id: String,
     /// the `Mime-Type` of its preferences, lower case; empty when the server did not say
     pub(crate) mime: String,
 }
@@ -212,8 +214,9 @@ impl Article {
                 .filter_map(|x| {
                     let size = x["size"].as_u64().or_else(|| x["size"].as_str().and_then(|s| s.parse().ok())).unwrap_or(0);
                     let pref = |k: &str| x["preferences"][k].as_str().unwrap_or("").trim().to_string();
-                    let inline = !pref("Content-ID").is_empty() || pref("Content-Disposition").eq_ignore_ascii_case("inline");
-                    Some(Attachment { id: x["id"].as_u64()?, filename: x["filename"].as_str().unwrap_or("").to_string(), size, inline, mime: pref("Mime-Type").to_ascii_lowercase() })
+                    let content_id = pref("Content-ID").trim_matches(['<', '>']).trim().to_string();
+                    let inline = !content_id.is_empty() || pref("Content-Disposition").eq_ignore_ascii_case("inline");
+                    Some(Attachment { id: x["id"].as_u64()?, filename: x["filename"].as_str().unwrap_or("").to_string(), size, inline, content_id, mime: pref("Mime-Type").to_ascii_lowercase() })
                 })
                 .collect()
         });
@@ -234,9 +237,9 @@ impl Article {
         })
     }
 
-    /// The body as Markdown (ZAM-024).
-    pub(crate) fn markdown(&self) -> String {
-        super::body::body_to_markdown(&self.body, &self.content_type)
+    /// The body as Markdown (ZAM-024); the pictures of the text are put where their `<img>` is (ZAM-058).
+    pub(crate) fn markdown(&self, inline: &[super::body::Inline]) -> super::body::Body {
+        super::body::body_to_markdown(&self.body, &self.content_type, inline)
     }
 }
 

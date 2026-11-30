@@ -19,7 +19,7 @@ const OFF: &str = "# off: ";
 /// The file, in the vault's root.
 pub const FILE: &str = ".gitignore";
 /// The folder of the Zammad tickets (ZAM-050) and of their contacts (ZAM-060).
-pub const ZAMMAD_TICKETS: &str = "Zammad-Tickets";
+pub const ZAMMAD_TICKETS: &str = crate::zammad::account::DEFAULT_FOLDER;
 pub const ZAMMAD_CONTACTS: &str = "Zammad-Kontakte";
 
 /// Where the folders of the default rules come from: the vault's settings and the global ones.

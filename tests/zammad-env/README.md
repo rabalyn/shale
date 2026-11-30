@@ -70,6 +70,7 @@ The cases of the tests:
 | reopened old ticket | `Wiederkehrender Druckerfehler im Lager`: closed 9 months ago, a new internal note now, state open |
 | merge | `Drucker PRN01 druckt leere Seiten (Doppelmeldung)` is merged into `Drucker im 2. OG druckt nur leere Seiten` |
 | a big attachment | `Festplatte fileserver01 zu 95% voll` has a 1.2 MB CSV (the tests use a 1 MB cap) |
+| a picture between two paragraphs (ZAM-058) | `Neuer Mitarbeiter: Zugänge einrichten`: the first mail has a pasted PNG between its two paragraphs (Zammad turns the `data:` image into an inline attachment) |
 | a ticket the token may not read | the `Netzwerk` tickets are not Julia's |
 | a token without `ticket.agent`, and a customer | `NOAGENT_TOKEN`, `CUSTOMER_TOKEN` |
 

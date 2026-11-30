@@ -235,14 +235,14 @@ fn zam_053_files_are_linked_below_the_article_and_a_file_over_the_cap_links_back
     let t = ticket(1, "x");
     let mut a = arts(&[(1, "Text")]);
     a[0].atts = vec![
-        Att::Saved { rel: "Zammad-Tickets/20260001 files/1-2-bild.png".into(), name: "bild.png".into(), image: true },
-        Att::Saved { rel: "Zammad-Tickets/20260001 files/1-3-log.txt".into(), name: "log.txt".into(), image: false },
-        Att::TooBig { name: "big: one.csv".into(), size: 31_200_000 },
+        Att::Saved { id: 2, rel: "Zammad-Tickets/data/2026/10/20260001 files/1-2-bild.png".into(), name: "bild.png".into(), image: true },
+        Att::Saved { id: 3, rel: "Zammad-Tickets/data/2026/10/20260001 files/1-3-log.txt".into(), name: "log.txt".into(), image: false },
+        Att::TooBig { id: 4, name: "big: one.csv".into(), size: 31_200_000 },
     ];
     let text = render(&input(&t, Some(&a), None, &[]), None);
     assert!(text.contains("attachments: [bild.png, log.txt, \"big: one.csv\"]\n"), "{text}");
     assert!(
-        text.contains("\n\nText\n\n- ![[Zammad-Tickets/20260001 files/1-2-bild.png]]\n- [[Zammad-Tickets/20260001 files/1-3-log.txt]]\n- Not downloaded: big: one.csv, 31.2 MB, [open in Zammad](https://zammad.example/#ticket/zoom/1)\n"),
+        text.contains("\n\nText\n\n- ![[Zammad-Tickets/data/2026/10/20260001 files/1-2-bild.png]]\n- [[Zammad-Tickets/data/2026/10/20260001 files/1-3-log.txt]]\n- Not downloaded: big: one.csv, 31.2 MB, [open in Zammad](https://zammad.example/#ticket/zoom/1)\n"),
         "{text}"
     );
     // the article is the same as before, whatever its files look like: it is not written again
@@ -251,6 +251,38 @@ fn zam_053_files_are_linked_below_the_article_and_a_file_over_the_cap_links_back
     let mut changed = a[0].article.clone();
     changed.body = "Anderer Text".into();
     assert!(!e.has_current(&changed) && !e.has_current(&article(99, "x")));
+}
+
+// spec: ZAM-058
+#[test]
+fn zam_058_a_picture_stands_in_the_text_and_the_article_is_still_the_same_one_next_time() {
+    use crate::zammad::client::Attachment;
+    let t = ticket(1, "x");
+    let file = |id: u64, name: &str, content_id: &str| Attachment { id, filename: name.into(), size: 4, inline: true, content_id: content_id.into(), mime: "image/png".into() };
+    let mut a = arts(&[(1, "")]);
+    a[0].article.content_type = "text/html".into();
+    a[0].article.body = r#"<p>Vor</p><img src="cid:a@x"><p>Mitte</p><img src="/api/v1/ticket_attachment/1/1/3?view=inline"><p>Nach</p><img src="cid:big@x">"#.into();
+    a[0].article.attachments = vec![file(2, "bild.png", "a@x"), file(3, "plan.png", ""), file(4, "frei.png", "free@x"), file(5, "big.png", "big@x")];
+    let dir = "Zammad-Tickets/data/2026/10/20260001 files";
+    a[0].atts = vec![
+        Att::Saved { id: 2, rel: format!("{dir}/1-2-bild.png"), name: "bild.png".into(), image: true },
+        Att::Saved { id: 3, rel: format!("{dir}/1-3-plan.png"), name: "plan.png".into(), image: true },
+        Att::Saved { id: 4, rel: format!("{dir}/1-4-frei.png"), name: "frei.png".into(), image: true },
+        Att::TooBig { id: 5, name: "big.png".into(), size: 3_000_000 },
+    ];
+    let text = render(&input(&t, Some(&a), None, &[]), None);
+    let expected = format!("Vor\n\n![[{dir}/1-2-bild.png]]\n\nMitte\n\n![[{dir}/1-3-plan.png]]\n\nNach\n\nNot downloaded: big.png, 3.0 MB, [open in Zammad](https://zammad.example/#ticket/zoom/1)\n\n- ![[{dir}/1-4-frei.png]]\n");
+    assert!(text.contains(&expected), "{text}");
+    assert!(text.contains("attachments: [bild.png, plan.png, frei.png, big.png]\n"), "all the names stay in the block: {text}");
+    // a note that holds the article does not look at it again, with the pictures in its text
+    let e = Existing::parse(&text).unwrap();
+    assert!(e.has_current(&a[0].article));
+    // a changed text is not the same article
+    let mut changed = a[0].article.clone();
+    changed.body = changed.body.replace("Mitte", "Anders");
+    assert!(!e.has_current(&changed));
+    // and a second render keeps the note byte for byte
+    assert_eq!(render(&input(&t, Some(&a), None, &[]), Some(&e)), text);
 }
 
 // spec: ZAM-050

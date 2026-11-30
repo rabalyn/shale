@@ -599,20 +599,24 @@ fn zam_085_the_zammad_tickets_are_their_notes_and_the_files_of_their_attachment_
     let vault = d.join("vault");
     let one = "---\ntype: zammad-ticket\nzammad-id: 1\nnumber: \"20260001\"\ntitle: A\n---\n\n# A\n";
     let two = "---\ntype: zammad-ticket\nnumber: \"20260002\"\n---\n";
-    write(&vault.join("Zammad-Tickets/20260001 A.md"), one.as_bytes());
-    write(&vault.join("Zammad-Tickets/20260002 B.md"), two.as_bytes());
-    write(&vault.join("Zammad-Tickets/20260001 files/1-2-log.txt"), &[1; 300]);
-    write(&vault.join("Zammad-Tickets/20260001 files/1-3-pic.png"), &[2; 700]);
+    write(&vault.join("Zammad-Tickets/2026/11/20260001 A.md"), one.as_bytes());
+    write(&vault.join("Zammad-Tickets/2026/11/20260002 B.md"), two.as_bytes());
+    write(&vault.join("Zammad-Tickets/data/2026/11/20260001 files/1-2-log.txt"), &[1; 300]);
+    write(&vault.join("Zammad-Tickets/data/2026/11/20260001 files/1-3-pic.png"), &[2; 700]);
     // not theirs: a note of another type, a folder of another ticket number, a file nobody's
     write(&vault.join("Plain.md"), b"---\ntype: note\nnumber: \"20260001\"\n---\n");
-    write(&vault.join("Zammad-Tickets/20260003 files/x.txt"), &[3; 5000]);
+    write(&vault.join("Zammad-Tickets/data/2026/11/20260003 files/x.txt"), &[3; 5000]);
+    // a note that the person moved, with its folder of files next to it
+    let three = "---\ntype: zammad-ticket\nnumber: \"20260004\"\n---\n";
+    write(&vault.join("Mine/20260004 C.md"), three.as_bytes());
+    write(&vault.join("Mine/20260004 files/1-1-a.txt"), &[4; 40]);
     let mut p = Places::in_folder(&d);
     p.vault = Some(vault);
     let saved = scan::saved(&p);
     let line = saved.zammad.expect("the vault has ticket notes");
     assert_eq!(line.label, scan::ZAMMAD_LABEL);
-    assert_eq!((line.files, line.bytes), (4, (one.len() + two.len()) as u64 + 300 + 700), "two notes and the two files of the first one's folder: {line:?}");
-    assert_eq!(saved.vault.iter().find(|l| l.label == "Notes").unwrap().files, 3, "part of the vault's own lines, not another count");
+    assert_eq!((line.files, line.bytes), (6, (one.len() + two.len() + three.len()) as u64 + 300 + 700 + 40), "three notes and the files of their folders: {line:?}");
+    assert_eq!(saved.vault.iter().find(|l| l.label == "Notes").unwrap().files, 4, "part of the vault's own lines, not another count");
     // a vault without such a note has no line
     let mut other = Places::in_folder(&d.join("elsewhere"));
     let empty = d.join("empty-vault");
