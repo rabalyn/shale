@@ -138,6 +138,14 @@ fn dir_of(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(d, _)| d)
 }
 
+/// The folder above a `<YYYY>/<MM>` ending of `dir` (`Tickets/2026/11` gives `Tickets`); None for another folder or the top.
+fn month_folder_root(dir: &str) -> Option<&str> {
+    let (rest, month) = dir.rsplit_once('/')?;
+    let (root, year) = rest.rsplit_once('/')?;
+    let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+    (digits(month, 2) && digits(year, 4) && !root.is_empty()).then_some(root)
+}
+
 /// Whether `path` is the folder `dir` or below it (compared as the vault does, SITE-053).
 fn below(path: &str, dir: &str) -> bool {
     let parts = |s: &str| s.split('/').filter(|p| !p.is_empty() && *p != ".").map(name_key).collect::<Vec<_>>();
@@ -168,6 +176,10 @@ pub fn scan_files(files: &[ScanFile], private_folders: &[String]) -> Vec<Finding
     let imported = |f: &ScanFile| f.text.as_deref().and_then(crate::site_export::rules::note_type).is_some_and(|t| crate::site_export::rules::PRIVATE_TYPES.contains(&t.as_str()));
     // the folders of imported notes: their other files are attachments
     let mut dirs: Vec<&str> = files.iter().filter(|f| is_note(&f.path) && imported(f)).map(|f| dir_of(&f.path)).filter(|d| !d.is_empty()).collect();
+    // a ticket note of the Zammad sync is in `<folder>/<YYYY>/<MM>/` and its files are in `<folder>/data/…` (ZAM-050, ZAM-053):
+    // the whole ticket folder holds attachments of personal data
+    let zammad: Vec<&str> = files.iter().filter(|f| is_note(&f.path) && f.text.as_deref().and_then(crate::site_export::rules::note_type).as_deref() == Some("zammad-ticket")).filter_map(|f| month_folder_root(dir_of(&f.path))).collect();
+    dirs.extend(zammad);
     dirs.sort_unstable();
     dirs.dedup();
     let mut out = Vec::new();

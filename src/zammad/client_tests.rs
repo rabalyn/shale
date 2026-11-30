@@ -392,9 +392,9 @@ fn articles_come_with_their_attachments_and_their_body_as_markdown() {
     fake.state.lock().unwrap().add_article(1, json!({"id": 12, "internal": true, "content_type": "text/plain", "body": "> quoted\r\nanswer\r\n", "attachments": []}));
     let articles = client.articles(1).unwrap();
     assert_eq!(articles.len(), 2);
-    assert_eq!(articles[0].markdown(), "Thanks\n\n> Question\n>\n> > First");
-    assert_eq!(articles[0].attachments, [Attachment { id: 5, filename: "a.png".into(), size: 2048, inline: false, mime: String::new() }]);
+    assert_eq!(articles[0].markdown(&[]).text, "Thanks\n\n> Question\n>\n> > First");
+    assert_eq!(articles[0].attachments, [Attachment { id: 5, filename: "a.png".into(), size: 2048, inline: false, content_id: String::new(), mime: String::new() }]);
     assert!(!articles[0].internal && articles[1].internal);
-    assert_eq!(articles[1].markdown(), "> quoted\nanswer");
+    assert_eq!(articles[1].markdown(&[]).text, "> quoted\nanswer");
     assert!(client.articles(5).unwrap().is_empty());
 }

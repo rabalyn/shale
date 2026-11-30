@@ -82,7 +82,7 @@ fn has_tag(tags: &[String], rules: &[String]) -> bool {
 /// of every address book (`books`, `VaultSettings::book_folders`, PPL-001) and the folder of the Zammad
 /// tickets (ZAM-080). This is the one place that names them.
 pub fn private_folders(books: &[String]) -> Vec<(String, &'static str)> {
-    books.iter().map(|b| (b.clone(), "person")).chain(std::iter::once(("Zammad-Tickets".to_string(), "zammad-ticket"))).collect()
+    books.iter().map(|b| (b.clone(), "person")).chain(std::iter::once((crate::gitsync::ignore::ZAMMAD_TICKETS.to_string(), "zammad-ticket"))).collect()
 }
 
 /// The private kind of a note, if it has one (SITE-056): its `type:` when that is a private type, or

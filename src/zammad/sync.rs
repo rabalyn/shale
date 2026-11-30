@@ -29,6 +29,8 @@ const SAVE_EVERY: usize = 25;
 const KEEP_ERRORS: usize = 5;
 /// The most the front matter is read of a note when the folder is indexed.
 const HEADER_BYTES: usize = 16_384;
+/// How deep below the folder a note is looked for.
+const MAX_DEPTH: usize = 8;
 /// The part of the name of a conflict copy that says whose version it holds.
 const MY_EDIT: &str = " (my edit ";
 
@@ -121,13 +123,32 @@ pub(crate) struct Run<'a> {
     pub(crate) cancel: &'a Cancel,
 }
 
-/// The notes of an account in its folder, by ticket id: found by their front matter, so a note that
-/// the person renamed is still the note.
+/// The notes below a folder, the folders of the files (`data/`) left out; the folders are read in name order.
+fn notes_below(dir: &Path, top: bool, depth: usize, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for p in entries {
+        // (a link to a folder is not followed: the walk stays inside the folder)
+        let Ok(meta) = std::fs::symlink_metadata(&p) else { continue };
+        if meta.is_dir() {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if depth < MAX_DEPTH && !(top && name == attachments::DATA) {
+                notes_below(&p, false, depth + 1, out);
+            }
+        } else if meta.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
+            out.push(p);
+        }
+    }
+}
+
+/// The notes of an account in its folder and the folders below it (`<YYYY>/<MM>/`, or where the person
+/// moved them), by ticket id: found by their front matter, so a note that the person renamed or moved
+/// is still the note (ZAM-050).
 fn index(dir: &Path, account: &str) -> HashMap<u64, PathBuf> {
     let mut out = HashMap::new();
-    let Ok(rd) = std::fs::read_dir(dir) else { return out };
-    let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) && p.is_file()).collect();
-    files.sort();
+    let mut files = Vec::new();
+    notes_below(dir, true, 0, &mut files);
     for p in files {
         // the copy of a note the person edited (ZAM-039) is not the note
         if p.file_name().is_some_and(|n| n.to_string_lossy().contains(MY_EDIT)) {
@@ -248,8 +269,9 @@ impl Ctx<'_> {
                 Err(Error::Status { code: 404, .. } | Error::Removed) => return Ok(Outcome::Vanished),
                 Err(e) => return Err(e),
             };
-            let files = Files { client: self.run.client, root: self.run.root, folder: &self.folder, max_bytes: self.run.account.max_file_bytes() };
-            let mut seen = attachments::logos_seen(&attachments::dir_of(self.run.root, &self.folder, &t.number).0);
+            let month = note::month_dir(t.raw["created_at"].as_str().unwrap_or(""));
+            let files = Files { client: self.run.client, root: self.run.root, folder: &self.folder, month: &month, max_bytes: self.run.account.max_file_bytes() };
+            let mut seen = attachments::logos_seen(&attachments::dir_of(self.run.root, &self.folder, &month, &t.number).0);
             let mut built = Vec::new();
             for a in list {
                 let atts: Vec<Att> = if existing.as_ref().is_some_and(|e| e.has_current(&a)) {
@@ -299,12 +321,14 @@ impl Ctx<'_> {
         Ok(if old_text.is_some() { Outcome::Changed } else { Outcome::New })
     }
 
-    /// The path of the note of a ticket that has none: `<number> <title>.md`, a number added when the name is taken (ZAM-050).
+    /// The path of the note of a ticket that has none: `<YYYY>/<MM>/<number> <title>.md` of its creation
+    /// month, a number added when the name is taken (ZAM-050).
     fn new_path(&self, t: &Ticket) -> PathBuf {
         let title = t.title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>();
         let stem = fsutil::portable_name(&format!("{} {}", t.number, title.trim()), fsutil::MADE_NAME_MAX - 3);
         let stem = if stem.trim().is_empty() { format!("ticket {}", t.id) } else { stem };
-        let first = self.dir.join(format!("{stem}.md"));
+        let month = note::month_dir(t.raw["created_at"].as_str().unwrap_or(""));
+        let first = self.dir.join(&month).join(format!("{stem}.md"));
         if !first.exists() {
             return first;
         }

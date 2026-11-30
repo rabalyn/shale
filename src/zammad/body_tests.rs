@@ -3,7 +3,7 @@ use crate::property_test_support;
 use proptest::prelude::*;
 
 fn md(html: &str) -> String {
-    html_to_markdown(html)
+    html_to_markdown(html, &[]).text
 }
 
 // spec: ZAM-052
@@ -48,8 +48,8 @@ fn zam_024_every_line_of_a_level_carries_the_bars_and_a_break_inside_a_quote_sta
 fn zam_024_a_plain_text_body_keeps_its_quote_lines() {
     let text = "My answer\r\n\r\n> Their question  \r\n> > My first message\r\n>> compact form\r\n\r\nRegards\r\n\r\n";
     assert_eq!(text_to_markdown(text), "My answer\n\n> Their question\n> > My first message\n>> compact form\n\nRegards");
-    assert_eq!(body_to_markdown(text, "text/plain"), text_to_markdown(text));
-    assert_eq!(body_to_markdown("<p>x</p>", "text/html; charset=utf-8"), "x");
+    assert_eq!(body_to_markdown(text, "text/plain", &[]).text, text_to_markdown(text));
+    assert_eq!(body_to_markdown("<p>x</p>", "text/html; charset=utf-8", &[]).text, "x");
 }
 
 // spec: ZAM-024
@@ -70,6 +70,32 @@ fn text_and_inline_markup() {
         "see [the docs](https://example.com/a%20b), bad https://x.test mailto:a@x.test"
     );
     assert_eq!(md(r#"<img src="cid:1" alt="logo"><img src="cid:2">"#), "logo");
+}
+
+fn inline(id: u64, content_id: &str, md: Option<&str>) -> Inline {
+    Inline { id, content_id: content_id.into(), md: md.map(str::to_string) }
+}
+
+// spec: ZAM-058
+#[test]
+fn zam_058_an_img_that_shows_a_file_of_the_article_becomes_its_embed_at_that_place() {
+    let files = [
+        inline(7, "shot@example", Some("![[a/7-shot.png]]")),
+        inline(8, "", Some("![[a/8-plan.png]]")),
+        inline(9, "logo@example", None),
+        inline(10, "big@example", Some("Not downloaded: big.png, 2.0 MB, [open in Zammad](https://z.example/#ticket/zoom/1)")),
+    ];
+    let html = r#"<p>One</p><img src="cid:shot@example" alt="x"><p>Two <img src="cid:%3Cshot@example%3E"> three</p><img src="https://z.example/api/v1/ticket_attachment/1/5/8?view=inline"><p>Four</p><img src="/api/v1/ticket_attachment/1/5/9"><img src="CID:big@example"><p>Five</p><img src="cid:unknown" alt="alt text">"#;
+    let got = html_to_markdown(html, &files);
+    assert_eq!(got.text, "One\n\n![[a/7-shot.png]]\n\nTwo ![[a/7-shot.png]] three\n\n![[a/8-plan.png]]\n\nFour\n\nNot downloaded: big.png, 2.0 MB, [open in Zammad](https://z.example/#ticket/zoom/1)\n\nFive\n\nalt text");
+    // the files that stand in the text, a logo that is left out among them (once each); the unknown one is no file
+    assert_eq!(got.used, [7, 8, 9, 10]);
+    // the same text without files: the alt texts, nothing else
+    assert_eq!(html_to_markdown(html, &[]).text, "One\n\nx\n\nTwo three\n\nFour\n\nFive\n\nalt text");
+    // another address that holds a number is no download of Zammad's
+    assert_eq!(html_to_markdown(r#"<img src="https://x.example/other/1/5/8" alt="o"><img src="/ticket_attachment/8"><img src="cid:">"#, &files).text, "o");
+    // a body in plain text has no pictures
+    assert_eq!(body_to_markdown("cid:shot@example", "text/plain", &files), Body { text: "cid:shot@example".into(), used: vec![] });
 }
 
 #[test]
@@ -139,8 +165,8 @@ proptest! {
     // spec: ZAM-087
     #[test]
     fn zam_087_any_html_gives_clean_lines_that_never_start_a_level_beyond_the_limit(html in html_text()) {
-        let out = html_to_markdown(&html);
-        prop_assert_eq!(&out, &html_to_markdown(&html), "the same body gives the same bytes");
+        let out = html_to_markdown(&html, &[]).text;
+        prop_assert_eq!(&out, &html_to_markdown(&html, &[]).text, "the same body gives the same bytes");
         prop_assert!(!out.contains('\r') && !out.contains('\0'));
         prop_assert!(!out.starts_with('\n') && !out.ends_with('\n') && !out.ends_with(' '));
         for line in out.lines() {
@@ -154,7 +180,7 @@ proptest! {
     #[test]
     fn zam_087_nested_quotes_keep_their_level(depth in 1usize..=MAX_DEPTH, words in prop::collection::vec("[a-z]{3,8}", 1..4)) {
         let html: String = format!("{}{}{}", "<blockquote type=\"cite\">".repeat(depth), words.iter().map(|w| format!("<p>{w}</p>")).collect::<String>(), "</blockquote>".repeat(depth));
-        let out = html_to_markdown(&html);
+        let out = html_to_markdown(&html, &[]).text;
         for w in &words {
             prop_assert!(out.lines().any(|l| l == format!("{}{w}", "> ".repeat(depth))), "{w} not at level {depth} in {out:?}");
         }
