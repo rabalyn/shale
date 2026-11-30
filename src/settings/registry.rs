@@ -75,6 +75,7 @@ pub const ENTRIES: &[Entry] = &[
     e("editor.format_toolbar", Editor, "Show formatting toolbar", &["format_toolbar"], "buttons bold italic"),
     e("editor.thesis_toolbar", Editor, "Show thesis toolbar", &["thesis_toolbar"], "citation reference label bibliography formula second row"),
     e("editor.toolbar_size", Editor, "Toolbar button size", &["toolbar_size"], "formatting toolbar scale"),
+    e("keybindings.keyboard_layout", Keybindings, "Keyboard layout of the keymap", &["keyboard_layout"], "keymap keyboard layout qwertz azerty german french uk spanish italian nordic key labels"),
     e("editor.peek_hover_delay", Editor, "Preview a link on hover", &["peek_hover_delay_ms"], "peek link preview mouse pointer delay milliseconds"),
     e("editor.font_colours", Editor, "Font colours", &["font_colours"], "palette toolbar text colour color"),
     e("editor.highlight_colours", Editor, "Highlight colours", &["highlight_colours"], "palette toolbar marker background colour color"),

@@ -1,6 +1,7 @@
 //! The rows of keys of the keyboard that is drawn (KEY-056): an ANSI (US) and an ISO keyboard, the
 //! bottom row of a PC and of a Mac, and the block of the navigation keys. Widths are in key units.
 
+use super::layouts::ISO_EXTRA;
 use super::model::{Mod, System};
 use eframe::egui::Key;
 
@@ -64,7 +65,7 @@ pub fn main_rows(iso: bool, system: System) -> Vec<Vec<Cap>> {
         let top = row(vec![vec![key(Key::Tab, "Tab", 1.5)], chars("QWERTYUIOP"), vec![key(Key::OpenBracket, "[", 1.0), key(Key::CloseBracket, "]", 1.0), key(Key::Enter, "Enter", 1.5)]]);
         let home = row(vec![vec![Cap::Dead { legend: "Caps", w: 1.75 }], chars("ASDFGHJKL"), vec![key(Key::Semicolon, ";", 1.0), key(Key::Quote, "'", 1.0), key(Key::Backslash, "#", 1.0), Cap::Cont { key: Key::Enter, w: 1.25 }]]);
         let bottom = row(vec![
-            vec![Cap::Mod { m: Mod::Shift, legend: "Shift", w: 1.25 }, Cap::Dead { legend: "<", w: 1.0 }],
+            vec![Cap::Mod { m: Mod::Shift, legend: "Shift", w: 1.25 }, key(ISO_EXTRA, "<", 1.0)],
             chars("ZXCVBNM"),
             vec![key(Key::Comma, ",", 1.0), key(Key::Period, ".", 1.0), key(Key::Slash, "/", 1.0), Cap::Mod { m: Mod::Shift, legend: "Shift", w: 2.75 }],
         ]);
@@ -153,7 +154,8 @@ mod tests {
     #[test]
     fn key_056_the_iso_keyboard_has_the_extra_key_and_the_tall_enter_and_a_mac_has_no_menu_key() {
         let iso = main_rows(true, System::Linux);
-        assert!(iso[4].iter().any(|c| matches!(c, Cap::Dead { legend: "<", .. })), "the key left of Z");
+        assert!(iso[4].iter().any(|c| matches!(c, Cap::Key { key: ISO_EXTRA, .. })), "the key left of Z");
+        assert!(!main_rows(false, System::Linux)[4].iter().any(|c| matches!(c, Cap::Key { key: ISO_EXTRA, .. })), "an ANSI keyboard has none");
         assert!(iso[3].iter().any(|c| matches!(c, Cap::Cont { key: Key::Enter, .. })), "the lower part of Enter");
         assert!(!main_rows(false, System::Linux)[3].iter().any(|c| matches!(c, Cap::Cont { .. })));
         assert!(keys_on(false, System::Linux).contains(&Key::Menu));

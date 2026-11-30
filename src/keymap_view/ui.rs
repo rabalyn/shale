@@ -2,7 +2,8 @@
 //! its chips, the legend with its filters and the panel of the selected key.
 
 use super::layout::{self, Cap};
-use super::model::{chord_text, Category, Entry, Filter, Kind, Layer, Model, System, Where};
+use super::layouts::{Layout, Reach};
+use super::model::{chord_text_at, Category, Entry, Filter, Kind, Layer, Model, System, Where};
 use crate::keys::{Action, Keymap};
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
@@ -15,6 +16,12 @@ const GAP: f32 = 0.07;
 pub struct State {
     pub system: System,
     pub iso: bool,
+    /// The layout of the key labels (KEY-063): the global setting `keyboard_layout` (KEY-065); the view takes it from the
+    /// settings before each frame and `picked` tells the caller that a button changed it.
+    pub layout: Layout,
+    pub picked: bool,
+    /// The layout a screenshot view names (`keymap:linux:none:de`), KEY-066.
+    pub view_layout: Option<Layout>,
     /// The layer the buttons chose (holding keys shows another one meanwhile).
     pub layer: Layer,
     /// The key the panel below the keyboard is about (none: nothing clicked yet).
@@ -24,31 +31,52 @@ pub struct State {
     /// `change:<id>`, `cat:<name>`, `scope:<name>`, `layer-of:<n>`), for tests.
     pub rects: Vec<(String, Rect)>,
     /// The model of the last frame and what it was made from.
-    cache: Option<(System, BTreeMap<String, Vec<String>>, Model)>,
+    cache: Option<(System, Layout, BTreeMap<String, Vec<String>>, Model)>,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { system: System::running(), iso: false, layer: Layer::NONE, sel: None, filter: Filter::default(), rects: vec![], cache: None }
+        State { system: System::running(), iso: false, layout: Layout::Us, picked: false, view_layout: None, layer: Layer::NONE, sel: None, filter: Filter::default(), rects: vec![], cache: None }
     }
 }
 
 impl State {
     /// The view a screenshot starts with: `keymap`, or `keymap:<system>:<layer>` such as `keymap:macos:cmd-shift`
-    /// (KEY-059); anything it does not know stays as it is.
+    /// (KEY-059), with a layout after it (`keymap:linux:ctrl:de`, KEY-066: the keyboard of that layout, ISO or ANSI as it usually is, and
+    /// `:iso` or `:ansi` after the layout to choose the shape); anything it does not know stays as it is. A picture
+    /// without a layout is the US one, whatever the system the screenshot is made on has.
     pub fn from_view(view: &str) -> State {
         let mut parts = view.split(':').skip(1);
         let system = parts.next().and_then(System::from_id).unwrap_or_else(System::running);
         let layer = parts.next().and_then(|l| Layer::from_id(system, l)).unwrap_or(Layer::NONE);
-        State { system, layer, ..State::default() }
+        let layout = parts.next().and_then(Layout::from_id).unwrap_or(Layout::Us);
+        let iso = match parts.next() {
+            Some("iso") => true,
+            Some("ansi") => false,
+            _ => layout.iso(),
+        };
+        State { system, layer, layout, iso, view_layout: Some(layout), ..State::default() }
+    }
+
+    /// Take the layout from the settings (`keyboard_layout`, else the default of the machine, KEY-065): called before each frame.
+    pub fn sync_in(&mut self, cfg: &crate::config::Config, default: Layout) {
+        self.layout = cfg.keyboard_layout(default);
+    }
+
+    /// Put a layout the user chose into the settings, saved only when it differs from the default (KEY-065); true when the settings changed.
+    pub fn sync_out(&mut self, cfg: &mut crate::config::Config, default: Layout) -> bool {
+        if !std::mem::take(&mut self.picked) {
+            return false;
+        }
+        cfg.set_keyboard_layout(self.layout, default)
     }
 
     /// The model for the keymap, made again when the keys or the system changed, and the keys it is made from.
     fn model(&mut self, keymap: &Keymap) -> (Model, BTreeMap<String, Vec<String>>) {
         let overrides = keymap.overrides();
         let model = match self.cache.take() {
-            Some((s, o, m)) if s == self.system && o == overrides => m,
-            _ => Model::new(keymap, self.system),
+            Some((s, l, o, m)) if s == self.system && l == self.layout && o == overrides => m,
+            _ => Model::with_layout(keymap, self.system, self.layout),
         };
         (model, overrides)
     }
@@ -135,6 +163,21 @@ pub fn show(ui: &mut Ui, st: &mut State, keymap: &Keymap) -> Option<Action> {
             }
         }
     });
+    // the layout of the labels (KEY-063); a new one brings the shape the keyboards of that layout usually have
+    crate::settings::anchor::anchor(ui, "keybindings.keyboard_layout", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Layout").color(t.muted));
+            for l in Layout::ALL {
+                let r = ui.selectable_label(st.layout == l, l.name()).on_hover_text(l.about());
+                st.rects.push((format!("layout:{}", l.id()), r.rect));
+                if r.clicked() && st.layout != l {
+                    st.layout = l;
+                    st.iso = l.iso();
+                    st.picked = true;
+                }
+            }
+        });
+    });
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Layer").color(t.muted));
         for l in Layer::PRESETS {
@@ -190,7 +233,17 @@ pub fn show(ui: &mut Ui, st: &mut State, keymap: &Keymap) -> Option<Action> {
             }
         });
     }
-    st.cache = Some((model.system, overrides, model));
+    let untyped: Vec<&Entry> = model.untyped().into_iter().filter(|e| st.filter.shows(e)).collect();
+    if !untyped.is_empty() {
+        ui.add_space(6.0);
+        ui.label(RichText::new(format!("Not on any key of {} (the layout has no key for the sign)", st.layout.name())).strong());
+        ui.horizontal_wrapped(|ui| {
+            for e in untyped {
+                ui.label(RichText::new(format!("{}  {}", e.text, e.short)).color(colour_of(e.cat)));
+            }
+        });
+    }
+    st.cache = Some((model.system, model.layout, overrides, model));
     change
 }
 
@@ -249,7 +302,8 @@ fn board(ui: &mut Ui, st: &mut State, model: &Model, layer: Layer, t: &Tokens) {
                         }
                     }
                     Cap::Key { key, legend, .. } => {
-                        if paint.key_cap(ui, st, &frame, &KeyCap { rect, key, legend, chips: true, tag: &tag }) {
+                        let legend = st.layout.legend(key).unwrap_or_else(|| legend.to_string());
+                        if paint.key_cap(ui, st, &frame, &KeyCap { rect, key, legend: &legend, chips: true, tag: &tag }) {
                             picked = Some(key);
                         }
                     }
@@ -349,6 +403,10 @@ impl Paint<'_> {
                 let text = if e.sequence { format!("» {}", e.short) } else { e.short.clone() };
                 p.with_clip_rect(chip.shrink2(Vec2::new(1.0, 0.0))).text(Pos2::new(chip.left() + 6.0, chip.center().y), Align2::LEFT_CENTER, text, font.clone(), t.text);
             }
+            // a key the layout does not type plainly: a mark in the corner (KEY-064)
+            if let Some(mark) = mark_of(&shown, st.system) {
+                p.text(Pos2::new(rect.right() - 0.06 * u, rect.top() + 0.05 * u), Align2::RIGHT_TOP, mark, FontId::proportional((0.19 * u).max(7.0)), t.accent);
+            }
             if shown.len() > 2 {
                 p.text(Pos2::new(rect.right() - 0.06 * u, rect.bottom() - 0.04 * u), Align2::RIGHT_BOTTOM, format!("+{}", shown.len() - 2), FontId::monospace((0.17 * u).max(7.0)), t.muted);
             }
@@ -363,11 +421,25 @@ impl Paint<'_> {
         if cap.chips {
             st.rects.push((format!("key:{}", key.name()), rect));
         }
-        let mut tip = vec![chord_text(st.system, frame.layer, key)];
+        let mut tip = vec![chord_text_at(st.system, st.layout, frame.layer, key)];
         tip.extend(all.iter().map(|e| e.label.to_string()));
+        tip.extend(all.iter().filter_map(|e| e.how_to_type(st.system, st.layout)));
         tip.extend(reserved.map(|r| format!("System: {r}")));
         r.on_hover_text(tip.join("\n")).clicked()
     }
+}
+
+/// The mark in the corner of a key whose actions the layout types with Shift, with AltGr or with a dead key
+/// (KEY-064): `⇧`, `AltGr` (`Option` on a Mac), `dead`, and `✕ AltGr` where Windows cannot press it.
+fn mark_of(shown: &[&Entry], system: System) -> Option<String> {
+    let e = shown.iter().find(|e| e.reach != Reach::Plain || e.dead)?;
+    Some(match e.reach {
+        Reach::Shift => "⇧".to_string(),
+        Reach::AltGr if e.unusable(system) => "✕ AltGr".to_string(),
+        Reach::AltGr if system.is_mac() => "Option".to_string(),
+        Reach::AltGr => "AltGr".to_string(),
+        Reach::Plain => "dead".to_string(),
+    })
 }
 
 /// Diagonal stripes in the colour of the system, for a key it keeps for itself.
@@ -390,7 +462,7 @@ fn detail(ui: &mut Ui, st: &mut State, model: &Model, layer: Layer, t: &Tokens) 
         ui.label(RichText::new("Click a key to see what is on it, on this layer and on every other.").color(t.muted));
         return None;
     };
-    ui.label(RichText::new(chord_text(st.system, layer, key)).monospace().size(18.0).strong());
+    ui.label(RichText::new(chord_text_at(st.system, st.layout, layer, key)).monospace().size(18.0).strong());
     let on = model.at(layer, key);
     if let Some(label) = model.reserved(layer, key) {
         ui.horizontal(|ui| {
@@ -423,6 +495,10 @@ fn detail(ui: &mut Ui, st: &mut State, model: &Model, layer: Layer, t: &Tokens) 
         });
         let note = if e.note.is_empty() { String::new() } else { format!(" · {}", e.note) };
         ui.label(RichText::new(format!("{} · {} · {}{note}", e.cat.name(), e.scope.label(), e.text)).small().color(t.muted));
+        // where the layout does not type the key plainly: how to reach it, or that it cannot be (KEY-064)
+        if let Some(how) = e.how_to_type(st.system, st.layout) {
+            ui.label(RichText::new(how).small().color(if e.unusable(st.system) { t.sys } else { t.accent }));
+        }
     }
     ui.add_space(4.0);
     ui.label(RichText::new("This key on every layer").strong());
@@ -430,7 +506,7 @@ fn detail(ui: &mut Ui, st: &mut State, model: &Model, layer: Layer, t: &Tokens) 
         let mut what: Vec<String> = ol.entries.iter().map(|e| e.short.clone()).collect();
         what.extend(ol.reserved.map(|r| format!("System: {r}")));
         what.dedup();
-        let r = ui.add(egui::Button::new(format!("{}   {}", chord_text(st.system, ol.layer, key), what.join(" · "))).frame(false).selected(ol.layer == layer));
+        let r = ui.add(egui::Button::new(format!("{}   {}", chord_text_at(st.system, st.layout, ol.layer, key), what.join(" · "))).frame(false).selected(ol.layer == layer));
         st.rects.push((format!("layer-of:{n}"), r.rect));
         if r.clicked() {
             st.layer = ol.layer;
