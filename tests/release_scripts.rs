@@ -37,6 +37,12 @@ fn dev_043_test_check_property_rules_script_passes() {
     run(".forgejo/scripts/test-check-property-rules.sh");
 }
 
+// spec: DEV-060
+#[test]
+fn dev_060_test_check_added_patterns_script_passes() {
+    run(".forgejo/scripts/test-check-added-patterns.sh");
+}
+
 // spec: FORGE-016
 #[test]
 fn forge_016_test_dev_metrics_script_passes() {
