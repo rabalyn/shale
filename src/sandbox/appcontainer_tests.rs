@@ -299,6 +299,27 @@ fn sec_061_the_support_line_says_the_container_confines_files_and_the_network_or
 
 // spec: SEC-060
 #[test]
+fn sec_060_a_short_program_name_does_not_match_unrelated_folders_that_only_start_with_it() {
+    let profile = Path::new("/c/Users/ann");
+    let ok = |path: &str, stem: &str| install_refusal(Path::new(path), stem, profile).is_none();
+    for stem in ["tar", "curl", "git", "gpg"] {
+        for real in [stem.to_string(), format!("{stem}-1.2"), format!("{stem}_3"), format!("{stem}8"), format!("{stem} 2"), stem.to_uppercase()] {
+            let path = format!("/c/Users/ann/tools/{real}/bin");
+            assert!(ok(&path, stem), "{path}");
+        }
+    }
+    for (stem, near) in [("tar", "target"), ("tar", "tarot-notes"), ("curl", "curly-hair-photos"), ("git", "github-backup"), ("gpg", "gpgstuff")] {
+        for path in [format!("/c/Users/ann/tools/{near}"), format!("/c/Users/ann/tools/{near}/bin")] {
+            assert!(!ok(&path, stem), "{path}");
+        }
+    }
+    // only the folder that matches and what lies inside it count: a sibling of it does not
+    assert!(ok("/c/Users/ann/tools/curl-8/bin", "curl") && !ok("/c/Users/ann/tools/other", "curl"));
+    assert!(ok("/c/Users/ann/tools/pandoc 3.6", "pandoc") && ok("/c/Users/ann/tools/ffmpeg-7.1", "ffmpeg") && ok("/c/Users/ann/tools/pandoc_3", "pandoc"));
+}
+
+// spec: SEC-060
+#[test]
 fn sec_060_an_install_folder_below_the_profile_gets_a_tree_permission_only_when_it_looks_like_the_programs_own() {
     let profile = Path::new("/c/Users/ann");
     let ok = |path: &str, stem: &str| install_refusal(Path::new(path), stem, profile).is_none();
