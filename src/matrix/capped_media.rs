@@ -147,13 +147,33 @@ async fn download(client: &Client, request: &MediaRequestParameters, cap: u64, l
         // The access token ran out (a session with a refresh token): refresh it once, as the SDK does for its own
         // requests (the refresh of concurrent fetches is one: the SDK holds a lock), and ask once more. Never more.
         if response.status() == matrix_sdk::reqwest::StatusCode::UNAUTHORIZED && is_unknown_token(&mut response, limits.idle).await {
-            client.refresh_access_token().await.map_err(|_| Stop::SignedOut)?;
+            // The SDK retries a refresh that failed on the server or the network again and again, so it is bounded
+            // here by the time a single answer may take.
+            match tokio::time::timeout(limits.idle, client.refresh_access_token()).await {
+                Ok(done) => done.map_err(|e| refresh_stop(&e))?,
+                Err(_) => return Err(Stop::Net("the sign-in could not be renewed: the server did not answer in time".to_string())),
+            }
             response = send(client, request, versions, limits.idle).await?;
         }
         read_capped(response, cap, limits.idle).await
     })
     .await
     .map_err(|_| Stop::Timeout)?
+}
+
+/// Why a refresh of the access token failed. Only a sign-in that really cannot be renewed is `SignedOut`: there
+/// is no refresh token, or the server answered 401 `M_UNKNOWN_TOKEN` to the one it was given (the same test as
+/// the SDK's own `session_rejection`). A network failure, a server error and the like keep their own reason, so
+/// the person reads what happened and is not told to sign in again. (Shale signs in with the Matrix login only,
+/// so an OAuth refresh error is one of those too.)
+fn refresh_stop(error: &matrix_sdk::RefreshTokenError) -> Stop {
+    use matrix_sdk::ruma::api::error::ErrorKind;
+    use matrix_sdk::RefreshTokenError;
+    match error {
+        RefreshTokenError::RefreshTokenRequired => Stop::SignedOut,
+        RefreshTokenError::MatrixAuth(e) if e.as_client_api_error().is_some_and(|api| api.status_code.as_u16() == 401) && matches!(e.client_api_error_kind(), Some(ErrorKind::UnknownToken(_))) => Stop::SignedOut,
+        other => Stop::Net(format!("the sign-in could not be renewed: {other}")),
+    }
 }
 
 /// Whether the body of a 401 says `M_UNKNOWN_TOKEN` (the first 4 KiB of it are read, no more).

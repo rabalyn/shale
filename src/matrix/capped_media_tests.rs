@@ -64,6 +64,21 @@ fn respond(mut stream: TcpStream, shared: &Shared, written: &AtomicU64, ended: &
         let length = head.to_ascii_lowercase().split("content-length:").nth(1).and_then(|v| v.split_whitespace().next()?.parse::<usize>().ok()).unwrap_or(0);
         let mut body = vec![0u8; length];
         let _ = stream.read_exact(&mut body);
+        let asked = String::from_utf8_lossy(&body).into_owned();
+        // a refresh token that names how this refresh goes wrong (SEC-059)
+        if asked.contains("REJECTED") {
+            let body = r#"{"errcode":"M_UNKNOWN_TOKEN","error":"Refresh token is unknown"}"#;
+            let _ = write!(stream, "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            return;
+        }
+        if asked.contains("BROKEN") {
+            let body = r#"{"errcode":"M_UNKNOWN","error":"internal error"}"#;
+            let _ = write!(stream, "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            return;
+        }
+        if asked.contains("DROPPED") {
+            return;
+        }
         REFRESHES.fetch_add(1, Ordering::SeqCst);
         let body = r#"{"access_token":"NEW-TOKEN","refresh_token":"REFRESH-2"}"#;
         let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
@@ -340,6 +355,26 @@ fn sec_059_an_expired_token_without_a_refresh_token_says_to_sign_in_again() {
     let server = stand_in(vec![]);
     let err = run(async { get(&signed_in(&server, None).await, &file("fresh-only"), CAP, false).await.unwrap_err() });
     assert!(err.contains("the sign-in has expired; sign in again"), "{err}");
+}
+
+// spec: SEC-059
+#[test]
+fn sec_059_a_refresh_token_the_server_rejects_says_to_sign_in_again() {
+    let server = stand_in(vec![]);
+    let err = run(async { get(&signed_in(&server, Some("REJECTED")).await, &file("fresh-only"), CAP, false).await.unwrap_err() });
+    assert!(err.contains("sign in again"), "{err}");
+}
+
+// spec: SEC-059
+#[test]
+fn sec_059_a_refresh_that_fails_on_the_server_or_the_network_does_not_say_to_sign_in_again() {
+    let server = stand_in(vec![]);
+    for token in ["BROKEN", "DROPPED"] {
+        let limits = Limits { idle: Duration::from_millis(1500), base: Duration::from_secs(10), floor_rate: 1024 };
+        let err = run(async { get_within(&signed_in(&server, Some(token)).await, &file("fresh-only"), CAP, limits).await.unwrap_err() });
+        assert!(!err.contains("sign in again") && !err.contains("sign-in has expired"), "{token}: {err}");
+        assert!(err.contains("could not be renewed"), "{token}: {err}");
+    }
 }
 
 // spec: SEC-059
