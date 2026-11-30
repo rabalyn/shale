@@ -1,4 +1,4 @@
-//! The checks of a `--keys` script in the headless whole window (DEV-060 to DEV-063): what a passing and a
+//! The checks of a `--keys` script in the headless whole window (DEV-080 to DEV-083): what a passing and a
 //! failing `expect`, `absent` and `expect-file` do to the run, and the report of it.
 
 use super::{Options, ShaleApp};
@@ -49,9 +49,9 @@ impl W {
     }
 }
 
-// spec: DEV-060
+// spec: DEV-080
 #[test]
-fn dev_060_a_check_that_holds_passes_and_the_script_goes_on() {
+fn dev_080_a_check_that_holds_passes_and_the_script_goes_on() {
     let mut w = W::new("pass");
     w.run("expect:@Welcome|absent:@No such text anywhere|timeout:3|waitfor:@Welcome|text:x");
     assert_eq!(w.app.script.report.failure(), None);
@@ -60,10 +60,10 @@ fn dev_060_a_check_that_holds_passes_and_the_script_goes_on() {
     assert_eq!((json["ok"].as_bool(), json["total"].as_u64(), json["steps"].as_array().map(Vec::len)), (Some(true), Some(5), Some(5)), "{json}");
 }
 
-// spec: DEV-060
-// spec: DEV-062
+// spec: DEV-080
+// spec: DEV-082
 #[test]
-fn dev_060_a_check_that_does_not_hold_ends_the_run_and_no_later_step_runs() {
+fn dev_080_a_check_that_does_not_hold_ends_the_run_and_no_later_step_runs() {
     let mut w = W::new("fail");
     w.run("timeout:0|expect:@Welcome|expect:@No such text anywhere|text:never");
     let report = &w.app.script.report;
@@ -79,9 +79,9 @@ fn dev_060_a_check_that_does_not_hold_ends_the_run_and_no_later_step_runs() {
     assert_eq!(w.app.script.report.failed_step().map(|s| s.index), Some(2));
 }
 
-// spec: DEV-060
+// spec: DEV-080
 #[test]
-fn dev_060_a_check_waits_for_its_text_within_the_timeout() {
+fn dev_080_a_check_waits_for_its_text_within_the_timeout() {
     let mut w = W::new("wait-ok");
     // the text is not there and the timeout is long: the check is held, not failed
     w.load("timeout:30|expect:@No such text anywhere|text:x");
@@ -92,9 +92,9 @@ fn dev_060_a_check_waits_for_its_text_within_the_timeout() {
     assert_eq!(w.app.script.steps.len(), 2, "the check is still at the front, the next step has not run");
 }
 
-// spec: DEV-061
+// spec: DEV-081
 #[test]
-fn dev_061_a_file_check_looks_into_the_vault() {
+fn dev_081_a_file_check_looks_into_the_vault() {
     let mut w = W::new("files");
     w.run("timeout:0|expect-file:Welcome.md|expect-file:Welcome.md~Hello|expect-file:Sub/Inner.md~# Inner|absent-file:Nope.md|absent-file:Sub/Nope.md");
     assert_eq!(w.app.script.report.failure(), None, "{:?}", w.app.script.report.failure());
@@ -117,9 +117,9 @@ fn dev_061_a_file_check_looks_into_the_vault() {
     assert!(w.app.script.steps.is_empty() && w.app.script.report.failure().is_none());
 }
 
-// spec: DEV-063
+// spec: DEV-083
 #[test]
-fn dev_063_the_report_is_written_to_the_result_file_also_after_a_failure() {
+fn dev_083_the_report_is_written_to_the_result_file_also_after_a_failure() {
     let mut w = W::new("result");
     let result = w.base.join("out").join("result.json");
     w.app.shot.result = Some(result.clone());

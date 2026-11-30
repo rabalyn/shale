@@ -292,7 +292,7 @@ struct Cli {
     keys: Option<String>,
     /// testing aid with --screenshot: the window size in points
     size: [f32; 2],
-    /// testing aid with --keys: where the report of the run goes, as JSON (DEV-063)
+    /// testing aid with --keys: where the report of the run goes, as JSON (DEV-083)
     result: Option<PathBuf>,
     /// `--restarted`: started by an update's "Restart now"; waits for the old Shale to end (UPD-019)
     restarted: bool,
@@ -356,7 +356,7 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
     Ok(Parsed::Run(cli))
 }
 
-/// The app of this run, with the `--result` file if one was asked for (DEV-063).
+/// The app of this run, with the `--result` file if one was asked for (DEV-083).
 fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Option<instance::Handover>, result: Option<PathBuf>) -> app::ShaleApp {
     let mut app = app::ShaleApp::new(cc, opts, handover);
     app.set_script_result(result);
@@ -589,9 +589,9 @@ mod tests {
         assert!(bad(&["--size", "1360"]).contains("not 1360"));
     }
 
-    // spec: DEV-063
+    // spec: DEV-083
     #[test]
-    fn dev_063_result_names_a_file_and_needs_a_screenshot_or_a_recording() {
+    fn dev_083_result_names_a_file_and_needs_a_screenshot_or_a_recording() {
         let c = cli(parse(&["--screenshot", "o.png", "--keys", "expect:@Sync", "--result", "r.json"]));
         assert_eq!(c.result, Some(PathBuf::from("r.json")));
         assert_eq!(cli(parse(&["--record", "c.webm", "--result", "r.json"])).result, Some(PathBuf::from("r.json")));

@@ -16,11 +16,11 @@
 //! | `drag:T1>T2` | presses at T1, moves in steps, releases at T2 |
 //! | `scroll:N` | the mouse wheel at the pointer, N points down |
 //! | `wait:N` | does nothing for N steps |
-//! | `waitfor:@label` | waits until the label is drawn (the next step only then runs); fails the run after the timeout (DEV-060) |
-//! | `expect:@label` | the check: passes when the label is drawn (it waits up to the timeout for it), else fails the run (DEV-060) |
-//! | `absent:@label` | the check: passes when the label is not drawn (it waits up to the timeout for it to go), else fails the run (DEV-060) |
-//! | `expect-file:path~text` | the check: the file (vault-relative, `/`) exists and holds the text; `expect-file:path` alone: it exists (DEV-061) |
-//! | `absent-file:path` | the check: the file does not exist (DEV-061) |
+//! | `waitfor:@label` | waits until the label is drawn (the next step only then runs); fails the run after the timeout (DEV-080) |
+//! | `expect:@label` | the check: passes when the label is drawn (it waits up to the timeout for it), else fails the run (DEV-080) |
+//! | `absent:@label` | the check: passes when the label is not drawn (it waits up to the timeout for it to go), else fails the run (DEV-080) |
+//! | `expect-file:path~text` | the check: the file (vault-relative, `/`) exists and holds the text; `expect-file:path` alone: it exists (DEV-081) |
+//! | `absent-file:path` | the check: the file does not exist (DEV-081) |
 //! | `timeout:N` | the timeout of the waits and checks that follow, in seconds (default 20; 0: look once) |
 //! | `drop:/path` | a file dropped through the window system |
 //! | `drop:T:/a;;/b` | files dropped at the target by another program (Linux), so the folder, note or editor under it decides where they go |
@@ -28,7 +28,7 @@
 //! | `dump` | prints every label drawn, with its place, to stderr (to find the `@label` of a widget) |
 //! | `focus-end` | puts the editor's cursor at the end of the note |
 //!
-//! A script is a test (DEV-060 to DEV-063): the first check (`expect`, `absent`, `expect-file`,
+//! A script is a test (DEV-080 to DEV-083): the first check (`expect`, `absent`, `expect-file`,
 //! `absent-file`) or wait (`waitfor`) that does not hold within the timeout ends the run, no step
 //! after it runs, a picture `<out stem>-failed.png` is saved beside the output, the drawn labels,
 //! the step and what was expected and seen go to stderr, and the exit code is 4. `--result <file>`
@@ -73,22 +73,22 @@ pub enum Step {
     DropData(String),
     Dump,
     FocusEnd,
-    /// the check: the label is drawn (DEV-060)
+    /// the check: the label is drawn (DEV-080)
     Expect(String, usize),
-    /// the check: the label is not drawn (DEV-060)
+    /// the check: the label is not drawn (DEV-080)
     Absent(String, usize),
-    /// the check: the vault file exists and holds the text (DEV-061)
+    /// the check: the vault file exists and holds the text (DEV-081)
     ExpectFile(String, Option<String>),
-    /// the check: the vault file does not exist (DEV-061)
+    /// the check: the vault file does not exist (DEV-081)
     AbsentFile(String),
-    /// the timeout of the waits and checks that follow, in seconds (DEV-060)
+    /// the timeout of the waits and checks that follow, in seconds (DEV-080)
     Timeout(u32),
 }
 
 /// How long a wait or check waits when no `timeout:N` step says otherwise.
 pub const DEFAULT_TIMEOUT_SECS: u32 = 20;
 
-/// The exit code of a run that a check or wait failed (DEV-062); 3 is a pointer step whose label is
+/// The exit code of a run that a check or wait failed (DEV-082); 3 is a pointer step whose label is
 /// not drawn, 2 a script that does not parse.
 pub const FAILED_EXIT_CODE: i32 = 4;
 
@@ -324,7 +324,7 @@ pub enum Verdict {
     Fail(String),
 }
 
-/// Judge the step as a check (DEV-060, DEV-061): `texts` are the texts drawn, `vault` the vault
+/// Judge the step as a check (DEV-080, DEV-081): `texts` are the texts drawn, `vault` the vault
 /// folder (none: no vault is open), `waited` how long the check has waited and `timeout` how long
 /// it may. `None` for a step that is no check. A pure decision, so it is tested without a display.
 pub fn judge(step: &Step, texts: &[(String, egui::Rect)], vault: Option<&std::path::Path>, waited: std::time::Duration, timeout: std::time::Duration) -> Option<Verdict> {
@@ -379,7 +379,7 @@ pub struct StepResult {
     pub ms: u64,
 }
 
-/// What a run did, for `--result` (DEV-063).
+/// What a run did, for `--result` (DEV-083).
 #[derive(Debug)]
 pub struct Report {
     total: usize,
@@ -541,18 +541,18 @@ mod tests {
         assert_eq!(take_hints(&other).len(), 1);
     }
 
-    // spec: DEV-060
+    // spec: DEV-080
     #[test]
-    fn dev_060_the_check_steps_parse() {
+    fn dev_080_the_check_steps_parse() {
         assert_eq!(parse("expect:@Sync|absent:@Sync#2|timeout:5|waitfor:@Sync").unwrap(), vec![Step::Expect("Sync".into(), 1), Step::Absent("Sync".into(), 2), Step::Timeout(5), Step::WaitFor("Sync".into(), 1)]);
         for bad in ["expect:Sync", "expect:1,2", "absent:@", "absent:3,4", "timeout:x", "timeout:-1", "timeout:1.5", "timeout:", "expect:@a#0"] {
             assert!(parse(bad).is_err(), "{bad} should not parse");
         }
     }
 
-    // spec: DEV-061
+    // spec: DEV-081
     #[test]
-    fn dev_061_the_file_steps_take_a_vault_path_and_a_text() {
+    fn dev_081_the_file_steps_take_a_vault_path_and_a_text() {
         assert_eq!(parse("expect-file:a/b.md").unwrap(), vec![Step::ExpectFile("a/b.md".into(), None)]);
         assert_eq!(parse("expect-file:a/b.md~Hello ~ there").unwrap(), vec![Step::ExpectFile("a/b.md".into(), Some("Hello ~ there".into()))]);
         assert_eq!(parse("absent-file:Notes/x.md").unwrap(), vec![Step::AbsentFile("Notes/x.md".into())]);
@@ -577,9 +577,9 @@ mod tests {
         labels.iter().map(|l| (l.to_string(), egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(10.0, 10.0)))).collect()
     }
 
-    // spec: DEV-060
+    // spec: DEV-080
     #[test]
-    fn dev_060_a_label_check_passes_waits_or_fails_by_the_text_and_the_time() {
+    fn dev_080_a_label_check_passes_waits_or_fails_by_the_text_and_the_time() {
         use std::time::Duration;
         let (soon, late, limit) = (Duration::from_secs(1), Duration::from_secs(10), Duration::from_secs(10));
         let texts = drawn(&["Sync", "Welcome"]);
@@ -600,9 +600,9 @@ mod tests {
         assert_eq!(judge(&Step::Timeout(3), &texts, None, late, limit), None);
     }
 
-    // spec: DEV-061
+    // spec: DEV-081
     #[test]
-    fn dev_061_a_file_check_passes_waits_or_fails_by_the_file_and_the_time() {
+    fn dev_081_a_file_check_passes_waits_or_fails_by_the_file_and_the_time() {
         use std::time::Duration;
         let dir = test_dir::TestDir::new("script-file-check");
         std::fs::create_dir_all(dir.join("Sub")).unwrap();
@@ -624,9 +624,9 @@ mod tests {
         assert!(matches!(judge(&Step::AbsentFile("a.md".into()), &[], None, late, limit), Some(Verdict::Fail(m)) if m.contains("no vault")));
     }
 
-    // spec: DEV-063
+    // spec: DEV-083
     #[test]
-    fn dev_063_the_run_counts_its_own_steps_and_reports_them_as_json() {
+    fn dev_083_the_run_counts_its_own_steps_and_reports_them_as_json() {
         let keys = "drag:1,1>2,2|timeout:0|expect:@Nope|text:never";
         let mut run = ScriptRun::new(parse(keys).unwrap().into(), keys);
         run.texts = drawn(&["Sync"]);
@@ -651,9 +651,9 @@ mod tests {
         assert_eq!(run.report.failed_step().map(|s| s.index), Some(3));
     }
 
-    // spec: DEV-063
+    // spec: DEV-083
     #[test]
-    fn dev_063_a_run_that_passes_says_so_and_a_run_that_stalls_has_no_failed_step() {
+    fn dev_083_a_run_that_passes_says_so_and_a_run_that_stalls_has_no_failed_step() {
         let mut run = ScriptRun::new(parse("dump").unwrap().into(), "dump");
         assert_eq!(run.pop(), Some(Step::Dump));
         run.report.close();

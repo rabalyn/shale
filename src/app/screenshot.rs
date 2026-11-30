@@ -34,9 +34,9 @@ pub(super) struct ScreenshotRun {
     /// recording: what the captures share, and how many were asked for
     rec: Arc<Mutex<RecState>>,
     asked: u32,
-    /// `--result`: where the report of the script goes (DEV-063)
+    /// `--result`: where the report of the script goes (DEV-083)
     pub(super) result: Option<PathBuf>,
-    /// a check failed: the frame the picture of the failure was asked for, and whether it is saved (DEV-062)
+    /// a check failed: the frame the picture of the failure was asked for, and whether it is saved (DEV-082)
     failed_at: Option<u32>,
     failed_done: Arc<AtomicBool>,
 }
@@ -79,7 +79,7 @@ pub(super) fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, String>
     Ok(png)
 }
 
-/// Where the picture of a failed run goes: `<stem of the output>-failed.png` beside the output (DEV-062).
+/// Where the picture of a failed run goes: `<stem of the output>-failed.png` beside the output (DEV-082).
 pub(super) fn failed_picture(out: &Path) -> PathBuf {
     let stem = out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "shale".into());
     out.with_file_name(format!("{stem}-failed.png"))
@@ -166,7 +166,7 @@ impl ShaleApp {
         });
     }
 
-    /// Write the report of the script to the `--result` file, if one was asked for (DEV-063); a file
+    /// Write the report of the script to the `--result` file, if one was asked for (DEV-083); a file
     /// that cannot be written ends the run with exit code 1.
     pub(super) fn write_report(&mut self) {
         self.script.report.close();
@@ -180,7 +180,7 @@ impl ShaleApp {
         }
     }
 
-    /// One frame after a check failed (DEV-062): save the picture of the window as it is, beside the
+    /// One frame after a check failed (DEV-082): save the picture of the window as it is, beside the
     /// output, then end the run with `FAILED_EXIT_CODE`. A clip in the making is dropped.
     pub(super) fn failed_tick(&mut self, ui: &Ui, out: &Path) {
         let asked = *self.shot.failed_at.get_or_insert(self.frames);
@@ -215,9 +215,9 @@ mod tests {
     use super::{encode_png, failed_picture};
     use std::path::Path;
 
-    // spec: DEV-062
+    // spec: DEV-082
     #[test]
-    fn dev_062_the_picture_of_a_failure_is_named_after_the_output() {
+    fn dev_082_the_picture_of_a_failure_is_named_after_the_output() {
         assert_eq!(failed_picture(&Path::new("out").join("shot.png")), Path::new("out").join("shot-failed.png"));
         assert_eq!(failed_picture(Path::new("clip.webm")), Path::new("clip-failed.png"));
     }

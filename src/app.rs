@@ -793,7 +793,7 @@ impl ShaleApp {
         }
     }
 
-    /// Testing aid (`--result`): where the report of the scripted run is written (DEV-063).
+    /// Testing aid (`--result`): where the report of the scripted run is written (DEV-083).
     pub fn set_script_result(&mut self, path: Option<PathBuf>) {
         self.shot.result = path;
     }
@@ -3479,7 +3479,7 @@ impl ShaleApp {
         }
     }
 
-    /// A check of the script failed (DEV-062): say which, with the drawn texts, write the report,
+    /// A check of the script failed (DEV-082): say which, with the drawn texts, write the report,
     /// and leave the rest to `screenshot_tick`, which saves the picture and ends the run.
     fn script_failed(&mut self, step: &crate::script::Step, message: &str) {
         let (index, text) = self.script.report.failed_step().map(|s| (s.index, s.step.clone())).unwrap_or((0, format!("{step:?}")));
@@ -3498,7 +3498,7 @@ impl ShaleApp {
         let Some(step) = self.script.pop() else { return };
         self.script.last_frame = self.frames;
         // a wait (a view that fills in later) holds the whole script until its text is drawn, a check
-        // fails the run when it does not hold in time (DEV-060, DEV-061)
+        // fails the run when it does not hold in time (DEV-080, DEV-081)
         let vault = self.vault.as_ref().map(|v| v.root.clone());
         match self.script.check(&step, vault.as_deref()) {
             Some(crate::script::Verdict::Fail(message)) => return self.script_failed(&step, &message),
