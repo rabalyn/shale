@@ -23,10 +23,7 @@ only hid the console window on Windows), so nothing said which program was confi
 2. **`Why`** is a short list of reasons: `OpensForTheUser` (the opener hands a file to the person's own program),
    `InstallsShale` (the updater, the relaunch, `--instance start`), `UsersOwnTool` (`ssh-keygen`, `ssh-add`,
    `secret-tool`, the host key probe: the person's own home and keys are the point), `SystemSetting` (`reg`,
-   `xcode-select`, `taskkill`), `TestOnly` (test builds and test support only), `DevTool` (the benchmark harness, BUILD-038: developer tooling on its own scratch repositories), and **`NotYetConfined`** for the programs that should get
-   a policy and have none yet (`git`, `curl`, `pandoc`, `ffmpeg`, `gpg`, `tar`, `perl`, `tlmgr`). A test lists the
-   files that still say `NotYetConfined`; the later steps of SEC-B13 convert them one by one and shorten the list, and
-   a file cannot join it.
+   `xcode-select`, `taskkill`), `TestOnly` (test builds and test support only), `DevTool` (the benchmark harness, BUILD-038: developer tooling on its own scratch repositories). There is no reason for "not yet": every start has a policy or one of these reasons, and a test fails for one without.
 3. **The policy** (`sandbox::Policy`) is denied by default: `read`, `write`, `network`, plus `ports` (when the
    network is allowed, only these TCP ports), a `budget` (`cpu_secs`, `file_size`, `address_space` through
    `setrlimit` on Unix) and an `env` (`Inherit`, or `Clean(names)`: an empty environment with only the named
