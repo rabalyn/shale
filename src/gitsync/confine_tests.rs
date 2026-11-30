@@ -53,6 +53,30 @@ fn sec_060_the_arguments_say_whether_a_call_goes_to_a_remote_and_where() {
     assert_eq!(target(&w(&["fetch", "other"]), CONFIG, dir), Remote::Unknown, "a name the config does not know");
 }
 
+// spec: SEC-060
+#[test]
+fn sec_060_a_run_never_gets_the_temp_folder_of_the_process_only_its_own_private_one() {
+    // a person with `TMPDIR` set (a folder of their own, `/tmp` itself, a folder below the home) must get the same
+    // confinement as one without: the run's `TMPDIR` is the private folder that `finish_command` sets
+    let shared = test_dir::TestDir::new("confine-process-tmpdir");
+    let own = shared.join("tmp");
+    let process = |own: PathBuf| move |name: &str| (name == "TMPDIR").then(|| own.clone().into_os_string());
+    let git = Git::default();
+    let vault = shared.join("vault");
+    for args in [&["status"][..], &["fetch", "https://example.org/a.git"], &["push", "https://example.org:8443/a.git", "main"]] {
+        let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        let policy = lookup_policy(&git, &vault, &args, process(own.clone()));
+        let named: Vec<&PathBuf> = policy.read.iter().chain(&policy.write).chain(&policy.unix_sockets).collect();
+        assert!(named.iter().all(|p| !p.starts_with(&own) && !own.starts_with(p)), "{args:?}: nothing of the process's temp folder is named: {named:?}");
+        assert!(policy.write.iter().any(|p| p == temp_dir()), "{args:?}: the private folder is written: {:?}", policy.write);
+    }
+    // a `TMPDIR` that the caller of `Git` sets is its own and is granted (the tests of the policies use it)
+    let mut git = Git::default();
+    git.env.push((OsString::from("TMPDIR"), own.clone().into_os_string()));
+    let policy = lookup_policy(&git, &vault, &[OsStr::new("status")], |_| None);
+    assert!(policy.write.contains(&own), "{:?}", policy.write);
+}
+
 #[cfg(target_os = "linux")]
 mod real {
     use super::*;

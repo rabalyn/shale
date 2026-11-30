@@ -101,9 +101,15 @@ fn probe() -> bool {
 }
 
 /// The places that hold the sockets of a desktop session, before they are resolved: `/run`, `/var/run`, `/tmp`, the
-/// home, the runtime folder of the session, and `extra` (the test hook).
-fn root_candidates(homes: Vec<PathBuf>, runtime: Option<PathBuf>, extra: Vec<PathBuf>) -> Vec<PathBuf> {
-    ["/run", "/var/run", "/tmp"].into_iter().map(PathBuf::from).chain(homes).chain(runtime).chain(extra).collect()
+/// home, the runtime folder of the session, the system's temp folder (`$TMPDIR`: a program there makes its sockets as in
+/// `/tmp`; below another root the outer one covers it), and `extra` (the test hook).
+fn root_candidates(homes: Vec<PathBuf>, runtime: Option<PathBuf>, temp: Option<PathBuf>, extra: Vec<PathBuf>) -> Vec<PathBuf> {
+    ["/run", "/var/run", "/tmp"].into_iter().map(PathBuf::from).chain(homes).chain(runtime).chain(temp).chain(extra).collect()
+}
+
+/// The temp folder as a root: absolute and at least one folder deep (a `TMPDIR` of `/` would hide the whole system).
+fn temp_root(temp: PathBuf) -> Option<PathBuf> {
+    (temp.is_absolute() && temp.components().count() >= 2).then_some(temp)
 }
 
 /// `roots` (all resolved) without the duplicates and without any that lies below another: the outermost one covers it.
@@ -125,7 +131,7 @@ fn collapse(mut roots: Vec<PathBuf>) -> Vec<PathBuf> {
 pub fn hidden_roots() -> Vec<PathBuf> {
     let homes: Vec<PathBuf> = std::env::var_os("HOME").map(PathBuf::from).into_iter().chain(crate::userdirs::home_dir()).filter(|h| h.is_absolute()).collect();
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|h| !h.is_empty()).map(PathBuf::from).filter(|h| h.is_absolute());
-    let candidates = root_candidates(homes, runtime, test_roots());
+    let candidates = root_candidates(homes, runtime, temp_root(std::env::temp_dir()), test_roots());
     collapse(candidates.into_iter().filter_map(|c| std::fs::canonicalize(c).ok()).filter(|c| c.is_dir()).collect())
 }
 

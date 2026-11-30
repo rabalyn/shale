@@ -102,7 +102,13 @@ pub(super) fn temp_dir() -> &'static Path {
 
 /// The policy of `git -C dir args…` that `git` starts.
 pub(super) fn policy(git: &Git, dir: &Path, args: &[&OsStr]) -> Policy {
-    let lookup = |name: &str| -> Option<OsString> { git.env.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.clone()).or_else(|| std::env::var_os(name)) };
+    lookup_policy(git, dir, args, |name| std::env::var_os(name))
+}
+
+/// [`policy`] with the environment of the process given: the run's own `TMPDIR` is the private folder that `finish_command`
+/// sets (or what `git.env` says), never the `TMPDIR` of the process, which can be a folder with other things in it (`/tmp`).
+fn lookup_policy(git: &Git, dir: &Path, args: &[&OsStr], process_env: impl Fn(&str) -> Option<OsString>) -> Policy {
+    let lookup = |name: &str| -> Option<OsString> { git.env.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.clone()).or_else(|| if name == "TMPDIR" { None } else { process_env(name) }) };
     let w = parse(args);
     let absolute = |p: &PathBuf| if p.is_absolute() { p.clone() } else { dir.join(p) };
     let named: Vec<PathBuf> = [&w.git_dir, &w.work_tree].into_iter().flatten().map(absolute).collect();

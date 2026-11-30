@@ -14,8 +14,6 @@ use std::path::{Component, Path, PathBuf};
 #[cfg(windows)]
 pub const PROFILE: &str = "Shale.Confined";
 
-/// The pseudo device that the policies name for `/dev/null` (a program may write it): it is no Windows path.
-const NULL_DEVICE: &str = "/dev/null";
 
 /// A capability of the AppContainer's token. Only the network ones exist; there is no capability for files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,9 +113,9 @@ pub enum Mode {
 }
 
 /// The paths of a policy that mean something on Windows: absolute ones, and not the `/dev/null` that the policies of
-/// the other systems put in.
+/// the other systems put in (one rule for both kinds of start: [`super::trampoline::windows_writes`], SEC-B13).
 pub fn meaningful(paths: &[PathBuf]) -> Vec<PathBuf> {
-    paths.iter().filter(|p| p.is_absolute() && p.as_path() != Path::new(NULL_DEVICE)).cloned().collect()
+    super::trampoline::windows_writes(paths)
 }
 
 /// Why `policy`'s write folders (the meaningful ones) stop every kind of confinement, when they do: the low integrity

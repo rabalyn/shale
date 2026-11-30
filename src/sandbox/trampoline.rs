@@ -71,12 +71,19 @@ pub fn resolve(path: &Path) -> Option<PathBuf> {
     }
 }
 
+/// The write paths of a policy that mean something on Windows: the `/dev/null` pseudo device that the Linux and macOS
+/// policies list (it is `C:\dev\null` there, which is no temporary folder and would keep every program unconfined)
+/// and every path that is not absolute on this system are dropped.
+pub fn windows_writes(write: &[PathBuf]) -> Vec<PathBuf> {
+    write.iter().filter(|w| w.as_path() != Path::new("/dev/null") && w.is_absolute()).cloned().collect()
+}
+
 /// The arguments for `policy` up to and including the `--` (the program follows, then the caller's arguments).
 /// `read` and `network` have no part in it: low integrity confines neither. A write path that is no Windows path
 /// (`/dev/null`) is left out.
 pub fn encode(policy: &Policy) -> Vec<OsString> {
     let mut args = vec![OsString::from(FLAG)];
-    for w in appcontainer::meaningful(&policy.write) {
+    for w in windows_writes(&policy.write) {
         args.extend([OsString::from("--write"), w.into_os_string()]);
     }
     args.extend(limits(policy));
@@ -195,6 +202,23 @@ mod tests {
         assert_eq!(got.spec, Spec { write: vec![a, b], memory: Some(1 << 30), cpu_secs: Some(20), ..Spec::default() });
         assert_eq!(got.program, OsString::from("prog name"));
         assert_eq!(got.args, os(&awkward), "the caller's arguments come through untouched, also those that look like options");
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_the_dev_null_device_and_relative_paths_are_no_write_folders_on_windows() {
+        let dir = test_dir::TestDir::new("trampoline-devnull");
+        let (temp, work, other) = (dir.join("temp"), dir.join("temp").join("work"), dir.join("other"));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let null = PathBuf::from("/dev/null");
+        assert_eq!(windows_writes(&[work.clone(), null.clone(), PathBuf::from("relative"), PathBuf::new()]), vec![work.clone()]);
+        assert!(labels_allowed(&windows_writes(&[work.clone(), null.clone()]), &temp), "/dev/null does not make a temporary folder fail");
+        assert!(!labels_allowed(&windows_writes(&[work.clone(), null.clone(), other.clone()]), &temp), "a folder outside temp still fails");
+        let policy = Policy { write: vec![null, work.clone()], ..Policy::default() };
+        let args = encode(&policy);
+        assert!(!args.iter().any(|a| a == "/dev/null"), "the trampoline is not given /dev/null: {args:?}");
+        assert_eq!(args, os(&[FLAG, "--write", &work.to_string_lossy(), "--"]));
     }
 
     // spec: SEC-060

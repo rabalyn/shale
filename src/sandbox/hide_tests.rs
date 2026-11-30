@@ -22,8 +22,14 @@ fn sec_060_a_policy_with_sockets_is_hidden_from_the_desktop_where_namespaces_wor
 // spec: SEC-060
 #[test]
 fn sec_060_the_hidden_roots_are_run_tmp_the_home_and_the_runtime_folder_and_the_outermost_covers_the_rest() {
-    let all = root_candidates(vec![p("/home/u")], Some(p("/run/user/1000")), vec![p("/x/extra")]);
-    assert_eq!(all, [p("/run"), p("/var/run"), p("/tmp"), p("/home/u"), p("/run/user/1000"), p("/x/extra")]);
+    let all = root_candidates(vec![p("/home/u")], Some(p("/run/user/1000")), Some(p("/var/tmp/t")), vec![p("/x/extra")]);
+    assert_eq!(all, [p("/run"), p("/var/run"), p("/tmp"), p("/home/u"), p("/run/user/1000"), p("/var/tmp/t"), p("/x/extra")]);
+    // the temp folder (`TMPDIR`): below /tmp or the home it is covered by that root, elsewhere it is a root of its own, `/` is none
+    let roots = collapse(vec![p("/run"), p("/tmp"), p("/home/u"), p("/var/tmp/t"), p("/tmp/shale-land-tmp-1"), p("/home/u/.cache/t")]);
+    assert_eq!(roots, [p("/run"), p("/tmp"), p("/home/u"), p("/var/tmp/t")]);
+    assert_eq!(temp_root(p("/")), None);
+    assert_eq!(temp_root(p("relative")), None);
+    assert_eq!(temp_root(p("/var/tmp/t")), Some(p("/var/tmp/t")));
     let roots = collapse(vec![p("/run/user/1000"), p("/home/u"), p("/run"), p("/tmp"), p("/run"), p("/tmp/x/hidden")]);
     assert_eq!(roots, [p("/run"), p("/tmp"), p("/home/u")], "the runtime folder lies below /run, a folder below /tmp is covered with it, a duplicate is one");
     // the real list: `/var/run` is a link to `/run` on most systems and is then not a root of its own; the roots are resolved folders
@@ -105,7 +111,7 @@ fn sec_060_the_roots_cannot_be_changed_in_a_release_build_by_an_env_var_a_settin
             assert!(attribute.starts_with("#[cfg(test)]") || attribute.starts_with("#[cfg(not(test))]") || attribute.starts_with("#[path"), "`{line}` has no test-only attribute: {attribute}");
         }
     }
-    // the list of the roots reads two variables, `HOME` and `XDG_RUNTIME_DIR`, and nothing else
+    // the list of the roots reads two variables by name, `HOME` and `XDG_RUNTIME_DIR` (the system's temp folder, `TMPDIR`, comes through `std::env::temp_dir`), and nothing else
     let roots_fn = production.split("pub fn hidden_roots()").nth(1).and_then(|f| f.split("\n}\n").next()).expect("hidden_roots");
     let vars: Vec<&str> = roots_fn.split("var_os(\"").skip(1).filter_map(|s| s.split('"').next()).collect();
     assert_eq!(vars, ["HOME", "XDG_RUNTIME_DIR"], "{roots_fn}");
