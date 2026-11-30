@@ -37,7 +37,10 @@ data source that scrapes this machine's node_exporter.
 
 It has rows for the landing, the build slots and their queue (who holds which slot, who waits at which position, wait and
 run times), memory (MemAvailable, zram real RAM against the swap stored, memory pressure, watchdog stops), the disk (root
-file system, the largest build caches and worktrees), the machine, agents, issues, releases and CI.
+file system and build drive, the largest build caches and worktrees, and per-drive throughput, IOPS, write latency and discards), the machine, agents, issues, releases and CI.
+
+The per-drive panels use node_exporter's `node_disk_*` metrics and the `Drives` variable (default `nvme0n1|sdc`:
+nvme0n1 is the root SSD, sdc the build SSD mounted at `/run/media/raba/small`; the other option adds sda, sdb and sdd).
 
 ## Metrics
 
