@@ -1,0 +1,133 @@
+//! The checks of a `--keys` script in the headless whole window (DEV-060 to DEV-063): what a passing and a
+//! failing `expect`, `absent` and `expect-file` do to the run, and the report of it.
+
+use super::{Options, ShaleApp};
+use crate::script::{parse, ScriptRun};
+use crate::ui_test_support::Headless;
+use std::time::Duration;
+
+struct W {
+    app: ShaleApp,
+    hl: Headless,
+    base: test_dir::TestDir,
+}
+
+impl W {
+    fn new(tag: &str) -> W {
+        let base = test_dir::TestDir::new(&format!("script-check-{tag}"));
+        let dir = base.join("vault");
+        std::fs::create_dir_all(dir.join("Sub")).unwrap();
+        std::fs::write(dir.join("Welcome.md"), "# Welcome\n\nHello\n").unwrap();
+        std::fs::write(dir.join("Sub").join("Inner.md"), "# Inner\n").unwrap();
+        let app = ShaleApp::build(Options { screenshot: None, vault: Some(dir), view: None, keys: None }, false);
+        let mut w = W { app, hl: Headless::new(), base };
+        w.hl.frames(&mut w.app, 6);
+        w.hl.settle(&mut w.app);
+        w
+    }
+
+    /// Make `keys` the script of this window.
+    fn load(&mut self, keys: &str) {
+        self.app.script = ScriptRun::new(parse(keys).unwrap().into(), keys);
+    }
+
+    /// One frame that takes a step, at frame number `frames` (a real run takes one every sixth frame).
+    fn step(&mut self, frames: u32) {
+        self.app.frames = frames;
+        self.hl.frame_with(&mut self.app, vec![], |app, raw| app.feed_script(raw));
+    }
+
+    /// Run `keys` until the script has no step left.
+    fn run(&mut self, keys: &str) {
+        self.load(keys);
+        let mut frames = 30;
+        while !self.app.script.steps.is_empty() {
+            assert!(frames < 400, "the script did not end: {:?}", self.app.script.steps);
+            self.step(frames);
+            frames += 6;
+        }
+    }
+}
+
+// spec: DEV-060
+#[test]
+fn dev_060_a_check_that_holds_passes_and_the_script_goes_on() {
+    let mut w = W::new("pass");
+    w.run("expect:@Welcome|absent:@No such text anywhere|timeout:3|waitfor:@Welcome|text:x");
+    assert_eq!(w.app.script.report.failure(), None);
+    assert_eq!(w.app.script.timeout, Duration::from_secs(3));
+    let json: serde_json::Value = serde_json::from_str(&w.app.script.report.to_json()).unwrap();
+    assert_eq!((json["ok"].as_bool(), json["total"].as_u64(), json["steps"].as_array().map(Vec::len)), (Some(true), Some(5), Some(5)), "{json}");
+}
+
+// spec: DEV-060
+// spec: DEV-062
+#[test]
+fn dev_060_a_check_that_does_not_hold_ends_the_run_and_no_later_step_runs() {
+    let mut w = W::new("fail");
+    w.run("timeout:0|expect:@Welcome|expect:@No such text anywhere|text:never");
+    let report = &w.app.script.report;
+    let failed = report.failed_step().expect("a failed step");
+    assert_eq!((failed.index, failed.step.as_str()), (3, "expect:@No such text anywhere"));
+    assert!(report.failure().is_some_and(|m| m.contains("No such text anywhere") && m.contains("not")), "{:?}", report.failure());
+    assert!(w.app.script.steps.is_empty(), "the rest of the script is dropped");
+    let json: serde_json::Value = serde_json::from_str(&report.to_json()).unwrap();
+    assert_eq!((json["ok"].as_bool(), json["steps"].as_array().map(Vec::len)), (Some(false), Some(3)), "the step after the failure never ran: {json}");
+    // a wait that is never satisfied fails the same way, instead of waiting for ever
+    let mut w = W::new("wait");
+    w.run("timeout:0|waitfor:@No such text anywhere");
+    assert_eq!(w.app.script.report.failed_step().map(|s| s.index), Some(2));
+}
+
+// spec: DEV-060
+#[test]
+fn dev_060_a_check_waits_for_its_text_within_the_timeout() {
+    let mut w = W::new("wait-ok");
+    // the text is not there and the timeout is long: the check is held, not failed
+    w.load("timeout:30|expect:@No such text anywhere|text:x");
+    for frames in [30, 36, 42, 48, 54, 60] {
+        w.step(frames);
+    }
+    assert_eq!(w.app.script.report.failure(), None);
+    assert_eq!(w.app.script.steps.len(), 2, "the check is still at the front, the next step has not run");
+}
+
+// spec: DEV-061
+#[test]
+fn dev_061_a_file_check_looks_into_the_vault() {
+    let mut w = W::new("files");
+    w.run("timeout:0|expect-file:Welcome.md|expect-file:Welcome.md~Hello|expect-file:Sub/Inner.md~# Inner|absent-file:Nope.md|absent-file:Sub/Nope.md");
+    assert_eq!(w.app.script.report.failure(), None, "{:?}", w.app.script.report.failure());
+    for keys in ["expect-file:Nope.md", "expect-file:Welcome.md~Goodbye", "absent-file:Welcome.md"] {
+        let mut w = W::new("files-fail");
+        w.run(&format!("timeout:0|{keys}|text:never"));
+        assert_eq!(w.app.script.report.failed_step().map(|s| s.index), Some(2), "{keys}");
+    }
+    // a file that appears while the check waits
+    let mut w = W::new("files-late");
+    w.load("timeout:30|expect-file:Late.md~ready");
+    for frames in [30, 36, 42] {
+        w.step(frames);
+    }
+    assert_eq!(w.app.script.steps.len(), 1, "held while the file is missing");
+    std::fs::write(w.base.join("vault").join("Late.md"), "it is ready").unwrap();
+    for frames in [48, 54] {
+        w.step(frames);
+    }
+    assert!(w.app.script.steps.is_empty() && w.app.script.report.failure().is_none());
+}
+
+// spec: DEV-063
+#[test]
+fn dev_063_the_report_is_written_to_the_result_file_also_after_a_failure() {
+    let mut w = W::new("result");
+    let result = w.base.join("out").join("result.json");
+    w.app.shot.result = Some(result.clone());
+    w.run("timeout:0|expect:@No such text anywhere");
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&result).unwrap()).unwrap();
+    assert_eq!((json["version"].as_u64(), json["ok"].as_bool(), json["total"].as_u64()), (Some(1), Some(false), Some(2)), "{json}");
+    assert!(json["failure"].as_str().is_some_and(|m| m.contains("No such text anywhere")), "{json}");
+    assert_eq!(json["steps"][1]["step"], "expect:@No such text anywhere");
+    assert_eq!(json["steps"][1]["ok"], false);
+    assert_eq!(json["steps"][0]["index"], 1);
+}

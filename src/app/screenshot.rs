@@ -4,7 +4,7 @@
 use super::ShaleApp;
 use crate::recorder::{self, Recorder};
 use eframe::egui::{self, Ui};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
@@ -34,11 +34,16 @@ pub(super) struct ScreenshotRun {
     /// recording: what the captures share, and how many were asked for
     rec: Arc<Mutex<RecState>>,
     asked: u32,
+    /// `--result`: where the report of the script goes (DEV-063)
+    pub(super) result: Option<PathBuf>,
+    /// a check failed: the frame the picture of the failure was asked for, and whether it is saved (DEV-062)
+    failed_at: Option<u32>,
+    failed_done: Arc<AtomicBool>,
 }
 
 impl ScreenshotRun {
     pub(super) fn new(path: Option<PathBuf>) -> Self {
-        Self { path, requested: false, done: Arc::new(AtomicBool::new(false)), rec: Arc::default(), asked: 0 }
+        Self { path, requested: false, done: Arc::new(AtomicBool::new(false)), rec: Arc::default(), asked: 0, result: None, failed_at: None, failed_done: Arc::new(AtomicBool::new(false)) }
     }
 
     /// A screenshot or recording is being made (the text cursor then stays steady).
@@ -74,6 +79,28 @@ pub(super) fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, String>
     Ok(png)
 }
 
+/// Where the picture of a failed run goes: `<stem of the output>-failed.png` beside the output (DEV-062).
+pub(super) fn failed_picture(out: &Path) -> PathBuf {
+    let stem = out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "shale".into());
+    out.with_file_name(format!("{stem}-failed.png"))
+}
+
+/// Save a captured window as a PNG at `path` (the folder is made); a failure is only said.
+pub(super) fn save_png(img: &egui::ColorImage, path: &Path) {
+    let [w, h] = img.size;
+    let mut bytes = Vec::with_capacity(w * h * 4);
+    for p in &img.pixels {
+        bytes.extend_from_slice(&p.to_srgba_unmultiplied());
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let saved = encode_png(w as u32, h as u32, &bytes).and_then(|png| crate::fsutil::write_atomic(path, &png).map_err(|e| e.to_string()));
+    if let Err(e) = saved {
+        eprintln!("could not save screenshot: {e}");
+    }
+}
+
 /// A recording that cannot go on ends the run with exit code 1.
 fn failed(message: &str) -> ! {
     eprintln!("record: {message}");
@@ -99,8 +126,9 @@ impl ShaleApp {
             }
         }
         let ended = self.script.steps.is_empty() && self.frames >= self.script.last_frame.max(30) + RECORD_TAIL;
-        if ended {
+        if ended && !self.shot.requested {
             self.shot.requested = true;
+            self.write_report();
         }
         if self.shot.requested {
             return;
@@ -138,6 +166,42 @@ impl ShaleApp {
         });
     }
 
+    /// Write the report of the script to the `--result` file, if one was asked for (DEV-063); a file
+    /// that cannot be written ends the run with exit code 1.
+    pub(super) fn write_report(&mut self) {
+        self.script.report.close();
+        let Some(path) = &self.shot.result else { return };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Err(e) = crate::fsutil::write_atomic(path, self.script.report.to_json().as_bytes()) {
+            eprintln!("shale: could not write the result {}: {e}", path.display());
+            std::process::exit(1);
+        }
+    }
+
+    /// One frame after a check failed (DEV-062): save the picture of the window as it is, beside the
+    /// output, then end the run with `FAILED_EXIT_CODE`. A clip in the making is dropped.
+    pub(super) fn failed_tick(&mut self, ui: &Ui, out: &Path) {
+        let asked = *self.shot.failed_at.get_or_insert(self.frames);
+        if asked == self.frames {
+            {
+                let mut s = self.shot.rec.lock().unwrap_or_else(|e| e.into_inner());
+                s.recorder = None;
+                s.error = Some("a check of the script failed".into());
+            }
+            let (target, done) = (failed_picture(out), self.shot.failed_done.clone());
+            ui.ctx().request_screenshot(move |img| {
+                save_png(&img, &target);
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+        }
+        // (the picture is a frame or two away; a window that never draws again must not hold the run)
+        if self.shot.failed_done.load(std::sync::atomic::Ordering::SeqCst) || self.frames > asked + 120 {
+            std::process::exit(crate::script::FAILED_EXIT_CODE);
+        }
+    }
+
     /// The picture or clip of this run is complete when the window may close.
     pub(super) fn send_close_when_done(&self, ui: &Ui) {
         if self.shot.done.load(std::sync::atomic::Ordering::SeqCst) {
@@ -148,7 +212,15 @@ impl ShaleApp {
 
 #[cfg(test)]
 mod tests {
-    use super::encode_png;
+    use super::{encode_png, failed_picture};
+    use std::path::Path;
+
+    // spec: DEV-062
+    #[test]
+    fn dev_062_the_picture_of_a_failure_is_named_after_the_output() {
+        assert_eq!(failed_picture(&Path::new("out").join("shot.png")), Path::new("out").join("shot-failed.png"));
+        assert_eq!(failed_picture(Path::new("clip.webm")), Path::new("clip-failed.png"));
+    }
 
     /// A made-up screen: flat panels, a gradient and a few lines of "text" (sharp, many colours).
     fn screen(w: u32, h: u32, alpha: impl Fn(u32, u32) -> u8) -> Vec<u8> {
