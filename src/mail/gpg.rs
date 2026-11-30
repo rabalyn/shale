@@ -831,12 +831,18 @@ impl Gnupg {
     /// takes seconds; a key imported, revoked or trusted a moment ago changes those files and so counts at once. A
     /// home that cannot be exported (no keys) is an empty home: every signer is unknown.
     pub fn openpgp_offline_home(&self, cancel: &AtomicBool) -> Result<OfflineHome, GpgError> {
-        let real = self.real_home(cancel).map_err(|e| if matches!(e, GpgError::Missing(_)) { GpgError::Missing(CryptoStandard::OpenPgp) } else { e })?;
+        // a home that cannot be named (no `gpgconf`) cannot be keyed: the home is filled for this check alone, by the
+        // same cancellable runs, and not kept
+        let real = match self.real_home(cancel) {
+            Ok(r) => r,
+            Err(GpgError::Cancelled) => return Err(GpgError::Cancelled),
+            Err(_) => return self.fill_openpgp_home(None, cancel),
+        };
         let key = HomeKey::of(&real, &self.gpg);
         let mut slot = self.cache.slot.lock().unwrap_or_else(|p| p.into_inner());
         if !slot.as_ref().is_some_and(|c| c.key == key) {
             *slot = None;
-            let filled = self.fill_openpgp_home(&real, cancel)?;
+            let filled = self.fill_openpgp_home(Some(&real), cancel)?;
             *slot = Some(Cached { key, home: filled });
         }
         let filled = &slot.as_ref().expect("just filled").home;
@@ -854,13 +860,13 @@ impl Gnupg {
 
     /// The filled home: settings of a throw-away home, the trust settings of the person's `gpg.conf`, the public
     /// keys with their local signatures and the ownertrust of `real`.
-    fn fill_openpgp_home(&self, real: &Path, cancel: &AtomicBool) -> Result<OfflineHome, GpgError> {
+    fn fill_openpgp_home(&self, real: Option<&Path>, cancel: &AtomicBool) -> Result<OfflineHome, GpgError> {
         let dir = TempDir::new()?;
         let io = |e: std::io::Error| GpgError::Io(e.to_string());
         let no_pinentry = home_text(&dir.path.join("no-pinentry")).to_string_lossy().into_owned();
         crate::fsutil::write_atomic_private(&dir.path.join("gpg-agent.conf"), format!("no-allow-mark-trusted\npinentry-program {no_pinentry}\n").as_bytes()).map_err(io)?;
         crate::fsutil::write_atomic_private(&dir.path.join("dirmngr.conf"), b"disable-http\ndisable-ldap\n").map_err(io)?;
-        let trust = trust_settings(&std::fs::read_to_string(real.join("gpg.conf")).unwrap_or_default());
+        let trust = trust_settings(&real.and_then(|r| std::fs::read_to_string(r.join("gpg.conf")).ok()).unwrap_or_default());
         if !trust.is_empty() {
             crate::fsutil::write_atomic_private(&dir.path.join("gpg.conf"), trust.as_bytes()).map_err(io)?;
         }
