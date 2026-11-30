@@ -657,7 +657,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   under the keys says which action they would clash with.
 - Ctrl+PageUp / Ctrl+PageDown and Ctrl+Shift+Tab / Ctrl+Tab (macOS: Cmd+Opt+← / Cmd+Opt+→) switch to the previous / next tab of the focused pane, also from the file list and from
   mail, calendar and Feeds; after the last tab comes the first.
-- In the search results j / k go from hit to hit and Ctrl+J / Ctrl+K from file to file (in the mail and posts groups from group to group).
+- In the search results j / k go from hit to hit and Ctrl+J / Ctrl+K from file to file (in the mail and posts groups from group to group). While the search box still has the keyboard, Ctrl+J / Ctrl+K choose the next / previous hit one by one, as in the pickers, and Enter opens it (NAV-076).
 - **Markdown preview** (Settings → Editor, or the eye icon in the top right of the editor;
   off by default): every line is drawn rendered, with headings at their size, bold, italic,
   strike and code without their markers, links as just their text, and only the line the cursor
@@ -2203,6 +2203,7 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+Shift+W | Close the pane with all its tabs (macOS: Cmd+Shift+W) |
 | Ctrl+Shift+B | File list with the keyboard in it: j / k (or ↓ / ↑) next / previous file, Ctrl+J / Ctrl+K next / previous folder, Space opens or closes a folder, Enter opens, Esc back |
 | ↓ or Enter in the search box | Browse the results (notes, mail and posts): j / k (or ↓ / ↑) next / previous hit, Ctrl+J / Ctrl+K first hit of the next / previous file or group, Enter opens the hit, Esc back to the box |
+| Ctrl+J / Ctrl+K in the search box | Choose the next / previous hit one by one, as in the pickers, while the box keeps the keyboard (typing goes on); Enter opens the chosen hit. Inside the list the same keys go from file to file |
 | Tab / Shift+Tab | In the search over everything (the sidebar search, in its box and while you browse the results, and the picker of Space f g): list only the next / previous source (Notes, Mail, Posts), then the default sources again. Not while the query starts with a prefix (`f:`, `m:`, `s:`). Both can be changed in Settings → Keybindings ("Search results", "List windows") |
 | Ctrl+Shift+G | In the search over everything (the sidebar search box and the picker of Space f g): show or hide the filter form (the ⚙ button) and put the keyboard in it. Can be changed in Settings → Keybindings ("Search results", "List windows") |
 | Ctrl+Shift+M | Mail view (its keys are listed below) |
