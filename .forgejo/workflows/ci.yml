@@ -146,6 +146,7 @@ jobs:
           sh .github/test-check-release.sh
           sh .forgejo/scripts/test-check-commit-issues.sh
           sh .forgejo/scripts/test-check-property-rules.sh
+          sh .forgejo/scripts/test-check-added-patterns.sh
           bash scripts/test-land.sh
           bash scripts/test-env-tests.sh
           bash scripts/test-bench-wanted.sh

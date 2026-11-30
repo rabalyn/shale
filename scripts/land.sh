@@ -26,7 +26,9 @@
 #
 # A branch is a local branch if one has the name, else `origin/<branch>`, else any commit.
 # The checks: every new commit names an issue (FORGE-008), a changed or removed property test changes
-# its spec row too or a commit says `rule-unchanged: ID why` (DEV-043), `cargo fmt --check` (also of `tools/matrix-seed`, whose clippy runs when the change touches it), clippy with
+# its spec row too or a commit says `rule-unchanged: ID why` (DEV-043), no added `.rs` line matches a failing evasion pattern
+# (`.ok();`, `cfg!(test)`, `#[allow(`, `#[coverage(off)]`, a bare `#[ignore]`) without a `pattern-ok: reason` comment or commit line
+# (DEV-060; `let _ =` and `_ =>` are only listed for review), `cargo fmt --check` (also of `tools/matrix-seed`, whose clippy runs when the change touches it), clippy with
 # `-D warnings` for Linux (also with `--features bench` and without the default feature `matrix`), and for macOS and Windows (`scripts/cross-check.sh`), the Word schemas of the docx tests fetched into their cache (`scripts/validate-docx.sh --fetch`, DEV-036), `cargo nextest run --locked --no-fail-fast` (#451; cargo-nextest is required, a landing without it stops at the start; `--test-threads` from RUST_TEST_THREADS or the cargo config's [env], because nextest does not read it itself; also `cargo test --features bench bench::` when the change touches the harness or the build, `scripts/bench-tests-wanted.sh` (BUILD-035, #449), or with --release, and also `cargo test --release` with --release, CHAT-008), and the real-server
 # suites of tests/caldav-env, tests/mail-env, tests/forgejo-env and tests/zammad-env, the LuaLaTeX suite of tests/tex-env, the Playwright suite of the browser extension (tests/ext-env, no network at test time) and the suite `matrix_env` against the
 # Matrix test stack on the homelab (CHAT-240; no podman stack, the LAN and ~/.config/shale-test/matrix-env.env), each only when the
@@ -35,7 +37,7 @@
 # --example loc_report -- --out docs/loc-report.md`) and, when `docs/loc-report.md`, `docs/loc-history.svg`
 # or `docs/loc-history.tsv` (the chart per tag and its counts, DEV-046) changed, commits them on
 # top of the merge as `no-issue: lines-of-code report for <branch> (DEV-045)`; it is pushed with the merge.
-# After the tests, `scripts/userguide-site.sh --check` builds the user guide as a website with its own settings (DEV-060, #831: the
+# After the tests, `scripts/userguide-site.sh --check` builds the user guide as a website with its own settings (DEV-062, #831: the
 # program's site export and Hugo, offline, no Pagefind; it says so and passes when `hugo` is missing).
 # The checks (and the podman suites) run with XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_CACHE_HOME and
 # XDG_STATE_HOME pointed at a fresh empty folder in `<git dir>/land/xdg-sandbox` (with `containers` in its data and config
@@ -333,6 +335,7 @@ run_checks() {
   fi
   s "commits name an issue (FORGE-008)" sh .forgejo/scripts/check-commit-issues.sh "$base" HEAD || return 1
   s "property tests change with their rule (DEV-043)" sh .forgejo/scripts/check-property-rules.sh "$base" HEAD || return 1
+  s "added lines without evasion patterns (DEV-060)" sh .forgejo/scripts/check-added-patterns.sh "$base" HEAD || return 1
   s "cargo fmt --check" cargo fmt --check || return 1
   # the Matrix seeding tool is a crate of its own (tools/matrix-seed, not a workspace member): its format always, its clippy
   # (a build of the whole SDK) only when the change touches it
@@ -356,8 +359,8 @@ run_checks() {
   s "Word schemas (scripts/validate-docx.sh --fetch)" bash scripts/validate-docx.sh --fetch || return 1
   set_nextest_threads
   s "cargo nextest run, no test leaves its temp folders (DEV-055)" nextest_in_private_tmp "${NEXTEST_THREADS[@]}" || return 1
-  # the user guide builds as a website with its own settings (DEV-060, #831): the program's site export and Hugo, offline, no Pagefind
-  s "the guide builds as a website (DEV-060)" sh scripts/userguide-site.sh --check || return 1
+  # the user guide builds as a website with its own settings (DEV-062, #831): the program's site export and Hugo, offline, no Pagefind
+  s "the guide builds as a website (DEV-062)" sh scripts/userguide-site.sh --check || return 1
   # its tests only when the change touches the harness or the build, and with --release (BUILD-035, #449)
   if [ "$RELEASE" = yes ] || [ "$(sh scripts/bench-tests-wanted.sh "$base" HEAD)" = yes ]; then
     s "cargo test --features bench bench::" cargo test -q --locked --features bench bench:: || return 1

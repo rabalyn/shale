@@ -335,13 +335,31 @@ impl Notifier {
     /// A bus whose list lives in `path` (None: nowhere, as in a test or a screenshot). The
     /// problem of an unreadable file comes back to be shown.
     pub fn new(path: Option<PathBuf>) -> (Notifier, Option<String>) {
+        // a run without a list file (the pictures of the user guide) tells no system
+        let tells_system = path.is_some();
+        Notifier::with_outputs(path, Box::new(crate::media::chime::play), move |click_tx, wake| if tells_system { system::real(click_tx, wake, system::Failures::stderr()) } else { Box::new(|_| {}) })
+    }
+
+    /// Tests: like [`Notifier::new`], but nothing is heard and no system is told (a test never makes a sound
+    /// or shows a notification on the machine it runs on).
+    #[cfg(test)]
+    pub fn new_silent(path: Option<PathBuf>) -> (Notifier, Option<String>) {
+        Notifier::with_outputs(path, Box::new(|_, _| {}), |_, _| Box::new(|_| {}))
+    }
+
+    /// The bus with its chime player and its system notifier given; `system` gets the channel of clicks and the
+    /// context to wake.
+    fn with_outputs(
+        path: Option<PathBuf>,
+        player: Box<dyn Fn(crate::media::chime::Tone, f32) + Send>,
+        system: impl FnOnce(std::sync::mpsc::Sender<u64>, std::sync::Arc<std::sync::OnceLock<egui::Context>>) -> Box<dyn FnMut(SystemNote) + Send>,
+    ) -> (Notifier, Option<String>) {
         let (recent, writable, problem) = match &path {
             Some(p) => store::load(p),
             None => (Recent::default(), true, None),
         };
         let (click_tx, clicked) = std::sync::mpsc::channel();
         let wake = std::sync::Arc::new(std::sync::OnceLock::new());
-        let tells_system = path.is_some();
         #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
         let test_tx = click_tx.clone();
         let n = Notifier {
@@ -360,11 +378,9 @@ impl Notifier {
             calendar_seen: Default::default(),
             feeds_seen: Default::default(),
             clock: Box::new(crate::calendar::time::now),
-            // a test never makes a sound
-            player: if cfg!(test) { Box::new(|_, _| {}) } else { Box::new(crate::media::chime::play) },
+            player,
             last_sound: None,
-            // a test and a run without a list file (the pictures of the user guide) tell no system
-            system: if cfg!(test) || !tells_system { Box::new(|_| {}) } else { system::real(click_tx, wake.clone(), system::Failures::stderr()) },
+            system: system(click_tx, wake.clone()),
             clicked,
             #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
             click_tx: test_tx,
