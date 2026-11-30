@@ -23,10 +23,36 @@ use matrix_sdk::{BoxFuture, Client, Error};
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 tokio::task_local! {
     /// The most bytes of the file that the current fetch may read.
     static CAP: u64;
+    /// The time limits of the current fetch (a test sets short ones).
+    static LIMITS: Limits;
+}
+
+/// How long a fetch may take.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Limits {
+    /// The longest wait for the answer's head, and between two pieces of its body. The SDK's own default
+    /// timeout for a request is 30 s (`DEFAULT_REQUEST_TIMEOUT`); a stall is judged the same.
+    pub idle: Duration,
+    /// The whole fetch may take this long, plus the time the cap needs at `floor_rate`. The SDK's own media
+    /// download has no total limit at all (it sets `Duration::MAX`, as the link and the size are unknown), so
+    /// this one is generous: a file within the cap on a slow but steady link (64 KiB/s, below any usable
+    /// connection) still finishes, and only a body that trickles in slower than that is stopped.
+    pub base: Duration,
+    /// Bytes per second that a fetch must reach on average (see `base`).
+    pub floor_rate: u64,
+}
+
+impl Limits {
+    const DEFAULT: Limits = Limits { idle: Duration::from_secs(30), base: Duration::from_secs(60), floor_rate: 64 * 1024 };
+
+    fn overall(&self, cap: u64) -> Duration {
+        self.base + Duration::from_secs(cap / self.floor_rate.max(1))
+    }
 }
 
 /// What the person reads when a file is over the cap.
@@ -38,6 +64,8 @@ enum Stop {
     TooLarge,
     Status(u16),
     Net(String),
+    /// the server stalled, or the fetch took longer than its limit
+    Timeout,
 }
 
 impl fmt::Display for Stop {
@@ -46,6 +74,7 @@ impl fmt::Display for Stop {
             Stop::TooLarge => f.write_str(TOO_LARGE),
             Stop::Status(code) => write!(f, "the server answered {code}"),
             Stop::Net(why) => f.write_str(why),
+            Stop::Timeout => f.write_str("the server took too long to send the file"),
         }
     }
 }
@@ -59,7 +88,7 @@ fn net(e: impl fmt::Display) -> Stop {
 /// Read the body of an answer in chunks: at once `TooLarge` when its `Content-Length` is above `cap`, and
 /// `TooLarge` as soon as the running total passes `cap`, whatever the headers said. The rest is not read: the
 /// answer is dropped, which closes the connection.
-async fn read_capped(mut response: matrix_sdk::reqwest::Response, cap: u64) -> Result<Vec<u8>, Stop> {
+async fn read_capped(mut response: matrix_sdk::reqwest::Response, cap: u64, idle: Duration) -> Result<Vec<u8>, Stop> {
     let status = response.status();
     if !status.is_success() {
         return Err(Stop::Status(status.as_u16()));
@@ -70,7 +99,7 @@ async fn read_capped(mut response: matrix_sdk::reqwest::Response, cap: u64) -> R
     }
     // a claimed length only sizes the first allocation, and never above one MiB
     let mut body = Vec::with_capacity(usize::try_from(claimed.unwrap_or(0).min(cap).min(1 << 20)).unwrap_or(0));
-    while let Some(chunk) = response.chunk().await.map_err(net)? {
+    while let Some(chunk) = tokio::time::timeout(idle, response.chunk()).await.map_err(|_| Stop::Timeout)?.map_err(net)? {
         if (body.len() as u64).saturating_add(chunk.len() as u64) > cap {
             return Err(Stop::TooLarge);
         }
@@ -105,9 +134,37 @@ fn legacy_request(client: &Client, request: &MediaRequestParameters) -> Result<m
 }
 
 /// The bytes of a file as they are on the server (the ciphertext of an encrypted file), at most `cap`.
-async fn download(client: &Client, request: &MediaRequestParameters, cap: u64) -> Result<Vec<u8>, Stop> {
-    let versions = client.supported_versions().await.map_err(net)?;
-    let response = if authenticated_media::get_content::v1::Request::PATH_BUILDER.is_supported(&versions) {
+async fn download(client: &Client, request: &MediaRequestParameters, cap: u64, limits: Limits) -> Result<Vec<u8>, Stop> {
+    tokio::time::timeout(limits.overall(cap), async {
+        let versions = client.supported_versions().await.map_err(net)?;
+        let mut response = send(client, request, versions.clone(), limits.idle).await?;
+        // The access token ran out (a session with a refresh token): refresh it once, as the SDK does for its own
+        // requests (the refresh of concurrent fetches is one: the SDK holds a lock), and ask once more. Never more.
+        if response.status() == matrix_sdk::reqwest::StatusCode::UNAUTHORIZED && is_unknown_token(&mut response, limits.idle).await {
+            client.refresh_access_token().await.map_err(net)?;
+            response = send(client, request, versions, limits.idle).await?;
+        }
+        read_capped(response, cap, limits.idle).await
+    })
+    .await
+    .map_err(|_| Stop::Timeout)?
+}
+
+/// Whether the body of a 401 says `M_UNKNOWN_TOKEN` (the first 4 KiB of it are read, no more).
+async fn is_unknown_token(response: &mut matrix_sdk::reqwest::Response, idle: Duration) -> bool {
+    let mut body = Vec::new();
+    while body.len() < 4096 {
+        match tokio::time::timeout(idle, response.chunk()).await {
+            Ok(Ok(Some(chunk))) => body.extend_from_slice(&chunk),
+            _ => break,
+        }
+    }
+    String::from_utf8_lossy(&body).contains("M_UNKNOWN_TOKEN")
+}
+
+/// Send the request of a file once, with the client's token as it is now, and wait for the head of the answer.
+async fn send(client: &Client, request: &MediaRequestParameters, versions: matrix_sdk::ruma::api::SupportedVersions, idle: Duration) -> Result<matrix_sdk::reqwest::Response, Stop> {
+    let sent = if authenticated_media::get_content::v1::Request::PATH_BUILDER.is_supported(&versions) {
         let token = client.access_token();
         let token = token.as_deref().map_or(SendAccessToken::None, SendAccessToken::IfRequired);
         let homeserver = client.homeserver().to_string();
@@ -122,11 +179,11 @@ async fn download(client: &Client, request: &MediaRequestParameters, cap: u64) -
             (MediaSource::Plain(uri), _) => authenticated_media::get_content::v1::Request::from_uri(uri).map_err(net)?.try_into_http_request::<Vec<u8>>(&homeserver, token, Cow::Owned(versions)).map_err(net)?,
         };
         let built = matrix_sdk::reqwest::Request::try_from(built).map_err(net)?;
-        client.http_client().raw().execute(built).await.map_err(net)?
+        tokio::time::timeout(idle, client.http_client().raw().execute(built)).await
     } else {
-        legacy_request(client, request)?.send().await.map_err(net)?
+        tokio::time::timeout(idle, legacy_request(client, request)?.send()).await
     };
-    read_capped(response, cap).await
+    sent.map_err(|_| Stop::Timeout)?.map_err(net)
 }
 
 /// The `MediaFetcher` of the chat: the SDK's, with a cap on the bytes read.
@@ -137,7 +194,8 @@ impl MediaFetcher for CappedFetcher {
     fn fetch_media_content<'a>(&'a self, client: &'a Client, request: &'a MediaRequestParameters) -> BoxFuture<'a, Result<Vec<u8>, Error>> {
         Box::pin(async move {
             let cap = CAP.try_with(|c| *c).unwrap_or(MAX_CHAT_MEDIA_BYTES as u64);
-            let bytes = download(client, request, cap).await.map_err(|e| Error::UnknownError(Box::new(e)))?;
+            let limits = LIMITS.try_with(|l| *l).unwrap_or(Limits::DEFAULT);
+            let bytes = download(client, request, cap, limits).await.map_err(|e| Error::UnknownError(Box::new(e)))?;
             match &request.source {
                 // only what passed the cap is decrypted
                 MediaSource::Encrypted(file) => {
@@ -166,7 +224,17 @@ pub(super) async fn install(client: &Client) {
 /// A file (or a thumbnail) of the client, at most `cap` bytes. `use_cache` is the SDK's: whether the file may come
 /// from, and is put into, its cache of media. The error is in words for the person.
 pub(super) async fn get(client: &Client, request: &MediaRequestParameters, cap: u64, use_cache: bool) -> Result<Vec<u8>, String> {
-    CAP.scope(cap, client.media().get_media_content(request, use_cache)).await.map_err(|e| match &e {
+    scoped(client, request, cap, Limits::DEFAULT, use_cache).await
+}
+
+/// `get` with the time limits of a test.
+#[cfg(test)]
+pub(super) async fn get_within(client: &Client, request: &MediaRequestParameters, cap: u64, limits: Limits) -> Result<Vec<u8>, String> {
+    scoped(client, request, cap, limits, false).await
+}
+
+async fn scoped(client: &Client, request: &MediaRequestParameters, cap: u64, limits: Limits, use_cache: bool) -> Result<Vec<u8>, String> {
+    LIMITS.scope(limits, CAP.scope(cap, client.media().get_media_content(request, use_cache))).await.map_err(|e| match &e {
         Error::UnknownError(inner) if matches!(inner.downcast_ref::<Stop>(), Some(Stop::TooLarge)) => TOO_LARGE.to_string(),
         _ => format!("The file could not be loaded: {e}"),
     })

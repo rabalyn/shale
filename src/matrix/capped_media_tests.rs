@@ -1,7 +1,7 @@
 //! Tests of `capped_media`: a stand-in homeserver (std sockets, as the other network tests) of the media endpoints
 //! that sends bodies of any length, and a real SDK client that asks it.
 
-use super::capped_media::{get, install, TOO_LARGE};
+use super::capped_media::{get, get_within, install, Limits, TOO_LARGE};
 use crate::limits::MAX_CHAT_MEDIA_BYTES;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings};
 use matrix_sdk::ruma::events::room::MediaSource;
@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 const CAP: u64 = MAX_CHAT_MEDIA_BYTES as u64;
 /// What the stand-in server is ready to send when nobody stops it: far more than the cap.
 const ENDLESS: u64 = CAP * 4;
+/// How many times the stand-in server was asked to refresh the token (only one test asks).
+static REFRESHES: AtomicU64 = AtomicU64::new(0);
 
 /// A stand-in homeserver of the media endpoints (it says Matrix 1.1, so a client without a session may ask):
 /// `/download/x.org/<name>` answers by the name, and counts the body bytes it managed to write.
@@ -45,6 +47,16 @@ fn respond(mut stream: TcpStream, files: &HashMap<&'static str, Vec<u8>>, writte
         let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         return;
     }
+    // the refresh of the access token: the old one is dead, the new one is `NEW-TOKEN`
+    if target.contains("/refresh") {
+        let length = head.to_ascii_lowercase().split("content-length:").nth(1).and_then(|v| v.split_whitespace().next()?.parse::<usize>().ok()).unwrap_or(0);
+        let mut body = vec![0u8; length];
+        let _ = stream.read_exact(&mut body);
+        REFRESHES.fetch_add(1, Ordering::SeqCst);
+        let body = r#"{"access_token":"NEW-TOKEN","refresh_token":"REFRESH-2"}"#;
+        let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        return;
+    }
     let block = vec![7u8; 64 * 1024];
     let endless = |stream: &mut TcpStream, chunked: bool| {
         let mut sent = 0;
@@ -68,6 +80,28 @@ fn respond(mut stream: TcpStream, files: &HashMap<&'static str, Vec<u8>>, writte
         "chunked" => {
             let _ = write!(stream, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
             endless(&mut stream, true);
+        }
+        // the head, and then nothing
+        "stall" => {
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nabc");
+            let _ = stream.flush();
+            std::thread::sleep(Duration::from_secs(5));
+        }
+        // not even a head
+        "stall-head" => std::thread::sleep(Duration::from_secs(5)),
+        // a file that only the new token may have: the old one gets a 401
+        "fresh-only" => {
+            if head.contains("Bearer NEW-TOKEN") {
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nfresh");
+            } else {
+                let body = r#"{"errcode":"M_UNKNOWN_TOKEN","error":"Access token has expired","soft_logout":true}"#;
+                let _ = write!(stream, "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        }
+        // a 401 that no refresh helps
+        "always-401" => {
+            let body = r#"{"errcode":"M_UNKNOWN_TOKEN","error":"nope"}"#;
+            let _ = write!(stream, "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         }
         // a length far over the cap, and not a byte of body
         "huge-length" => {
@@ -220,4 +254,49 @@ fn sec_059_a_thumbnail_goes_through_the_cap_too() {
     assert!(got.is_err());
     server.wait_ended();
     server.assert_stopped_early();
+}
+
+// spec: SEC-059
+#[test]
+fn sec_059_a_fetch_after_the_token_expired_refreshes_it_once_and_asks_again_once() {
+    use matrix_sdk::authentication::matrix::MatrixSession;
+    use matrix_sdk::{AuthSession, SessionMeta, SessionTokens};
+    let server = stand_in(vec![]);
+    run(async {
+        let client = Client::builder().homeserver_url(&server.url).handle_refresh_tokens().build().await.expect("a client");
+        let meta = SessionMeta { user_id: matrix_sdk::ruma::UserId::parse("@a:x.org").expect("a user"), device_id: "DEVICE".into() };
+        let tokens = SessionTokens { access_token: "OLD-TOKEN".into(), refresh_token: Some("REFRESH-1".into()) };
+        client.restore_session(AuthSession::Matrix(MatrixSession { meta, tokens })).await.expect("a session");
+        install(&client).await;
+        assert_eq!(get(&client, &file("fresh-only"), CAP, false).await, Ok(b"fresh".to_vec()));
+        assert_eq!(REFRESHES.load(Ordering::SeqCst), 1, "one refresh");
+        // a second ask uses the new token and needs none
+        assert_eq!(get(&client, &file("fresh-only"), CAP, false).await, Ok(b"fresh".to_vec()));
+        assert_eq!(REFRESHES.load(Ordering::SeqCst), 1, "still one refresh");
+        // a 401 that stays after the refresh is an error, with one more refresh at most (no loop)
+        let err = get(&client, &file("always-401"), CAP, false).await.unwrap_err();
+        assert!(err.contains("401"), "{err}");
+        assert_eq!(REFRESHES.load(Ordering::SeqCst), 2, "one refresh for that fetch, and no more");
+    });
+}
+
+// spec: SEC-059
+#[test]
+fn sec_059_a_server_that_stalls_ends_the_fetch_with_a_time_limit_and_a_steady_one_is_not_cut() {
+    let limits = Limits { idle: Duration::from_millis(300), base: Duration::from_secs(5), floor_rate: 1024 };
+    let server = stand_in(vec![("small", vec![1u8; 100])]);
+    run(async {
+        let client = client(&server).await;
+        for name in ["stall", "stall-head"] {
+            let started = Instant::now();
+            let err = get_within(&client, &file(name), CAP, limits).await.unwrap_err();
+            assert!(err.contains("took too long"), "{name}: {err}");
+            assert!(started.elapsed() < Duration::from_secs(4), "{name}: the limit came late");
+        }
+        assert_eq!(get_within(&client, &file("small"), CAP, limits).await.map(|b| b.len()), Ok(100));
+    });
+    // the whole fetch has a limit too, scaled to the cap: nothing at all is allowed when base and rate give none
+    let none = Limits { idle: Duration::from_secs(30), base: Duration::ZERO, floor_rate: u64::MAX };
+    let err = run(async { get_within(&client(&server).await, &file("stall"), CAP, none).await.unwrap_err() });
+    assert!(err.contains("took too long"), "{err}");
 }
