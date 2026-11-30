@@ -28,6 +28,7 @@ fn zam_088_the_stack_is_pinned_listens_on_loopback_only_and_takes_the_lock() {
     assert!(readme.contains("7.2.2") && readme.contains("127.0.0.1"), "the README names the version and the address");
     // every ignored test of the suite names the helper, so the lock test of DEV-034 sees it
     let tests = read("src/zammad/env_tests.rs");
+    // pattern-ok: the strings name the attribute to check that no env test is ignored without a reason
     assert!(tests.matches("#[ignore").count() >= 10 && !tests.contains("#[ignore]"), "the env tests are ignored with a reason that names the helper");
 }
 
