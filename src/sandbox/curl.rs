@@ -10,7 +10,7 @@
 //! it follows redirects, to the port of https) and to the port of the proxy the environment names; its environment
 //! is cleaned of everything but the proxy, the certificate and the system variables.
 
-use super::{Budget, Env, Policy};
+use super::{Budget, Env, Policy, Target};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -92,6 +92,12 @@ fn proxy_port(value: &str) -> Option<u16> {
     Some(port.and_then(|p| p.parse().ok()).unwrap_or(1080))
 }
 
+/// Whether the environment names a proxy that `curl` uses for its connection (`no_proxy` is not looked at: it may send the
+/// connection to the server again, so a proxied run counts as one whose server address is not known).
+pub fn proxied(env: &dyn Fn(&str) -> Option<String>) -> bool {
+    ["https_proxy", "HTTPS_PROXY", "http_proxy", "all_proxy", "ALL_PROXY"].iter().any(|n| env(n).as_deref().and_then(proxy_port).is_some())
+}
+
 /// What one run of `curl` is asked to do.
 #[derive(Clone, Copy, Debug)]
 pub struct Fetch<'a> {
@@ -139,7 +145,7 @@ pub fn curl_with(f: &Fetch, env: &dyn Fn(&str) -> Option<String>) -> Policy {
     }
     let budget = Budget { cpu_secs: Some(f.timeout.as_secs() + 15), file_size: f.max_bytes.filter(|_| f.output_dir.is_some()).map(|b| b + (1 << 20)), address_space: None };
     // names may be resolved over a unix socket (nss-resolve, nscd; SEC-060): curl falls back to UDP only where it can read the resolver's files
-    Policy { read, write, network: true, ports, unix_sockets: resolver_sockets(), budget, env: curl_env(), desktop: false }
+    Policy { read, write, network: true, ports, unix_sockets: resolver_sockets(), budget, env: curl_env(), desktop: false, target: Target::Public }
 }
 
 /// [`curl_with`] for the environment of this run of Shale.
@@ -168,6 +174,7 @@ pub fn tar(archive: &Path, into: &Path, timeout: Duration) -> Policy {
         budget: Budget { cpu_secs: Some(timeout.as_secs() + 15), file_size: None, address_space: None },
         env: tar_env(),
         desktop: false,
+        target: Target::Public,
     }
 }
 

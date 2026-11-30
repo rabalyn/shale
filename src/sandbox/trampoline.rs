@@ -23,6 +23,8 @@ pub struct Spec {
     pub appcontainer: bool,
     /// the AppContainer has the `internetClient` capability
     pub network: bool,
+    /// the AppContainer has the `privateNetworkClientServer` capability (a server of the local network)
+    pub private_network: bool,
     /// the permissions the AppContainer's SID gets for the run
     pub grants: Vec<Grant>,
     /// the memory one process may commit, in bytes
@@ -86,8 +88,14 @@ pub fn encode(policy: &Policy) -> Vec<OsString> {
 /// policy's network needs, up to and including the `--`.
 pub fn encode_appcontainer(policy: &Policy, grants: &[Grant]) -> Vec<OsString> {
     let mut args = vec![OsString::from(FLAG), "--appcontainer".into()];
-    if !appcontainer::capabilities(policy).is_empty() {
-        args.push("--net".into());
+    for c in appcontainer::capabilities(policy) {
+        args.push(
+            match c {
+                appcontainer::Capability::InternetClient => "--net",
+                appcontainer::Capability::PrivateNetworkClientServer => "--private-net",
+            }
+            .into(),
+        );
     }
     for g in grants {
         args.extend([OsString::from("--grant"), g.kind().into(), g.path.clone().into_os_string()]);
@@ -129,6 +137,11 @@ fn parse(args: &[OsString]) -> Result<Invocation, String> {
         match opt {
             "--appcontainer" => {
                 spec.appcontainer = true;
+                i += 1;
+                continue;
+            }
+            "--private-net" => {
+                spec.private_network = true;
                 i += 1;
                 continue;
             }

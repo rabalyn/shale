@@ -7,7 +7,7 @@
 //!    the SID of Shale's AppContainer profile (`GRANT_ACCESS`, inherited for a folder), then lets the lock go;
 //! 2. makes a **job object** (kill on close, the budget's limits) and starts the program with
 //!    `CreateProcessW` and `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` (the profile's SID and, for a policy with the
-//!    network, the `internetClient` capability), suspended, puts the process in the job, and resumes it. The
+//!    network, the `internetClient` capability, or `privateNetworkClientServer` for a server of the local network), suspended, puts the process in the job, and resumes it. The
 //!    trampoline itself stays outside the job and the container: it is Shale's own code at the person's rights, and
 //!    it is the process whose death closes the job and so kills the program's processes;
 //! 3. waits for the program, ends the job (every process the program left behind), and takes its permissions off
@@ -264,7 +264,7 @@ fn read_leases(dir: &Path) -> Vec<(PathBuf, Option<Lease>)> {
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e == "lease"))
         .map(|p| {
-            let lease = std::fs::read_to_string(&p).ok().and_then(|t| Lease::parse(&t));
+            let lease = crate::fsutil::read_to_string(&p).ok().and_then(|t| Lease::parse(&t));
             (p, lease)
         })
         .collect()
@@ -316,7 +316,7 @@ impl Held {
         let lease = Lease { pid: std::process::id(), started: me, paths };
         let file = dir.join(lease.file_name());
         // the claim first, the permissions after: a run that dies in between leaves a claim that the next one cleans up
-        std::fs::write(&file, lease.render()).map_err(|e| format!("{}: {e}", file.display()))?;
+        crate::fsutil::write_atomic_private(&file, lease.render().as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
         let held = Held { dir, sid, lease, file };
         for g in grants {
             // on a failure `held` is dropped here and takes off what was added
@@ -364,7 +364,13 @@ fn contained(inv: &Invocation) -> Result<i32, String> {
     let profile = crate::userdirs::home_dir().unwrap_or_default();
     appcontainer::check_grants(&spec.grants, &profile)?;
     let sid = profile_sid()?;
-    let caps: Vec<OwnedSid> = if spec.network { vec![OwnedSid::of_text(Capability::InternetClient.sid())?] } else { vec![] };
+    let mut caps: Vec<OwnedSid> = vec![];
+    if spec.network {
+        caps.push(OwnedSid::of_text(Capability::InternetClient.sid())?);
+    }
+    if spec.private_network {
+        caps.push(OwnedSid::of_text(Capability::PrivateNetworkClientServer.sid())?);
+    }
     let job = Job::new(spec, false)?;
     let held = Held::acquire(derived_sid()?, &spec.grants)?;
     let roots: Vec<PathBuf> = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();

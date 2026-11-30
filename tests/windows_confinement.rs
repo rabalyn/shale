@@ -141,6 +141,18 @@ impl Place {
         cmd
     }
 
+    /// Like [`Place::run`] with the `privateNetworkClientServer` capability (`--private-net`) and not `internetClient`.
+    fn run_private(&self, grants: &[(&str, PathBuf)], what: &str) -> Output {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_shale"));
+        cmd.args(["--confine-exec", "--appcontainer", "--private-net"]);
+        for (kind, path) in grants {
+            cmd.arg("--grant").arg(kind).arg(path);
+        }
+        cmd.arg("--").arg(&self.child);
+        cmd.args(["--exact", "child_of_the_windows_confinement_tests", "--nocapture", "--test-threads=1"]).env(TRY, what);
+        cmd.output().unwrap()
+    }
+
     fn run(&self, grants: &[(&str, PathBuf)], net: bool, what: &str) -> Output {
         self.command(grants, net, what, &[]).output().unwrap()
     }
@@ -211,6 +223,59 @@ fn sec_060_a_program_in_the_container_opens_a_connection_only_when_the_policy_ha
     }
     assert_eq!(place.run(&place.usual(), false, &format!("connect:{target}")).status.code(), Some(1), "no capability, no connection");
     assert_eq!(place.run(&place.usual(), true, &format!("connect:{target}")).status.code(), Some(0), "with the network the connection is made");
+}
+
+/// This computer's address on the local network (a private IPv4 address), found by asking the system which address it
+/// would use for a public destination (a UDP socket that sends nothing); `None` when there is none.
+fn lan_address() -> Option<std::net::Ipv4Addr> {
+    let probe = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    probe.connect("192.0.2.1:9").ok()?;
+    match probe.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(a) if a.is_private() || a.is_link_local() => Some(a),
+        _ => None,
+    }
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_container_with_only_the_private_network_capability_is_refused_the_internet_and_the_loopback() {
+    let place = Place::new("win-ac-private");
+    // what this proves: `privateNetworkClientServer` is not `internetClient` (the capability of a CalDAV server on the local
+    // network does not open the internet; the policy for a private target is the smaller one), and it does not open the
+    // loopback either (so a loopback target needs the low integrity level, as `appcontainer::decide` says)
+    let public = "1.1.1.1:443";
+    if place.plain(&format!("connect:{public}")).status.success() {
+        assert_eq!(place.run_private(&place.usual(), &format!("connect:{public}")).status.code(), Some(1), "the private capability alone does not reach the internet");
+        assert_eq!(place.run(&place.usual(), true, &format!("connect:{public}")).status.code(), Some(0), "the control: internetClient does");
+    } else {
+        eprintln!("skipped (internet): this computer cannot reach {public}");
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let local = listener.local_addr().unwrap();
+    assert!(place.plain(&format!("connect:{local}")).status.success(), "the control: outside the container the loopback listener answers");
+    assert_eq!(place.run_private(&place.usual(), &format!("connect:{local}")).status.code(), Some(1), "no loopback exemption is made: the loopback stays closed to the container");
+    assert_eq!(place.run(&place.usual(), true, &format!("connect:{local}")).status.code(), Some(1), "also with internetClient");
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_container_with_the_private_network_capability_and_the_address_of_this_computer_on_the_local_network() {
+    let place = Place::new("win-ac-lan");
+    let Some(lan) = lan_address() else {
+        eprintln!("skipped: this computer has no private address of the local network");
+        return;
+    };
+    let listener = std::net::TcpListener::bind((lan, 0)).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let what = format!("connect:{addr}");
+    assert!(place.plain(&what).status.success(), "the control: outside the container the listener at {addr} answers");
+    // without a capability nothing is reached
+    assert_eq!(place.run(&place.usual(), false, &what).status.code(), Some(1), "no capability, no connection");
+    // what this does not assert: Windows may treat a connection to this computer's own address as loopback traffic, which a
+    // container cannot make with any capability, so a runner (one computer) cannot tell whether the permission reaches a
+    // server of another computer; the outcome is printed for the log, and the owner's own LAN server is the real check
+    let with = place.run_private(&place.usual(), &what).status.code();
+    eprintln!("privateNetworkClientServer to this computer's own LAN address {addr}: exit {with:?} (0 = reached)");
 }
 
 // spec: SEC-060

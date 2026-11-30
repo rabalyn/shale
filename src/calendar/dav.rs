@@ -309,9 +309,33 @@ pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload,
     request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow: true, upload: Some(upload), public_only: false })
 }
 
+/// The `--resolve` argument that pins `origin` to `addr`.
+fn pin_arg(origin: &Origin, addr: std::net::SocketAddr) -> String {
+    let ip = if addr.is_ipv6() { format!("[{}]", addr.ip()) } else { addr.ip().to_string() };
+    format!("{}:{}:{ip}", origin.host, origin.port)
+}
+
+/// For a request that is not for a stranger's public address (the person's own CalDAV or CardDAV server): on Windows
+/// (`windows`) the address that `resolve` gives the server's name is what curl is pinned to, and its kind (public,
+/// private, loopback) is what the AppContainer's network permission is chosen by (SEC-060, SEC-B14); the kind of the pinned address,
+/// never of the URL's text, so a name that resolves to a private address is private only for that address and curl cannot
+/// connect to another one. Elsewhere, and behind a proxy (`proxied`) or when the name has no address, nothing is pinned
+/// and the kind is the default (public): Linux and macOS ignore it, and nothing changes there.
+fn local_pin(origin: &Origin, windows: bool, proxied: bool, resolve: &dyn Fn(&str, u16) -> Vec<std::net::SocketAddr>) -> (Option<String>, crate::sandbox::Target) {
+    use crate::sandbox::Target;
+    if !windows {
+        return (None, Target::Public);
+    }
+    match crate::netguard::pinned_target(&origin.host, origin.port, proxied, &|h, p| resolve(h, p).iter().map(std::net::SocketAddr::ip).collect()) {
+        Some((addr, target)) => (Some(pin_arg(origin, addr)), target),
+        None => (None, Target::Public),
+    }
+}
+
 /// The curl command of a request: its arguments hold no user name, password, header or body (they
 /// arrive on standard input, `-K -`, SEC-002), and `-q` comes first so that `~/.curlrc` is ignored.
-fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str, pin: Option<&str>, upload: Option<&std::path::Path>) -> std::process::Command {
+fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str, pin: (Option<&str>, crate::sandbox::Target), upload: Option<&std::path::Path>) -> std::process::Command {
+    let (pin, target) = pin;
     // the sandbox (SEC-060): the system and the certificates to read and no home, nothing to write (the answer goes to
     // standard output), only the port of `url` (and of the proxy) to connect to, no redirect (SEC-051) and a clean environment
     #[cfg(test)]
@@ -320,7 +344,9 @@ fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url:
     let test_ca: Vec<std::path::PathBuf> = Vec::new();
     // the file of an upload is read by curl itself (named in the configuration on standard input)
     let reads: Vec<&std::path::Path> = test_ca.iter().map(std::path::PathBuf::as_path).chain(upload).collect();
-    let policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url, follows: false, output_dir: None, timeout: std::time::Duration::from_secs(max_time.parse().unwrap_or(300)), max_bytes: None, read_also: &reads });
+    let mut policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url, follows: false, output_dir: None, timeout: std::time::Duration::from_secs(max_time.parse().unwrap_or(300)), max_bytes: None, read_also: &reads });
+    // the kind of address curl is pinned to (a Windows AppContainer chooses its network capability by it; other systems ignore it)
+    policy.target = target;
     let mut curl = crate::program::confined("curl", &policy);
     // -q must come first: don't read ~/.curlrc (it could turn off certificate checks or trace the password to a file)
     // curl never follows a redirect itself (SEC-051): `request_bytes_opts` reads the answer, checks the next address and asks again
@@ -380,12 +406,11 @@ fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acc
 fn request_hop(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, how: How) -> Result<(BytesResponse, Option<String>), String> {
     let (upload, public_only) = (how.upload, how.public_only);
     let origin = check_url(url)?;
-    let pin = if public_only && crate::netguard::enforced() {
+    let (pin, target) = if public_only && crate::netguard::enforced() {
         let a = crate::netguard::pin(&origin.host, origin.port)?;
-        let ip = if a.is_ipv6() { format!("[{}]", a.ip()) } else { a.ip().to_string() };
-        Some(format!("{}:{}:{ip}", origin.host, origin.port))
+        (Some(pin_arg(&origin, a)), crate::sandbox::Target::Public)
     } else {
-        None
+        local_pin(&origin, cfg!(windows), crate::sandbox::curl::proxied(&|n| std::env::var(n).ok()), &|h, p| crate::netguard::pinned_target_system(h, p, false).map(|(a, _)| a).into_iter().collect())
     };
     if !method.chars().all(|c| c.is_ascii_uppercase()) || method.is_empty() {
         return Err(format!("bad request method {method:?}"));
@@ -442,7 +467,7 @@ fn request_hop(method: &str, url: &str, headers: &[&str], body: &str, acct: &Acc
     let upload_file = upload.map(|u| match u {
         Upload::Raw { path } | Upload::Form { path, .. } => path,
     });
-    let mut curl = curl_command(protos, max_time, max_bytes, method, url, pin.as_deref(), upload_file);
+    let mut curl = curl_command(protos, max_time, max_bytes, method, url, (pin.as_deref(), target), upload_file);
     let mut child = curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
     child.stdin.take().unwrap().write_all(cfg.as_bytes()).map_err(|e| e.to_string())?;
     drop(cfg);
@@ -962,6 +987,39 @@ pub(crate) mod tests {
         assert!(curl_failure(63, 20_000_000).contains("20 MB"));
     }
 
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_local_server_is_pinned_and_classified_by_its_address_on_windows_only() {
+        use crate::sandbox::Target;
+        let at = |url: &str| Origin::parse(url).unwrap();
+        let names = |h: &str, p: u16| -> Vec<std::net::SocketAddr> {
+            match h {
+                "nas.lan" => vec![std::net::SocketAddr::new("192.168.1.20".parse().unwrap(), p)],
+                "dav.example.com" => vec![std::net::SocketAddr::new("93.184.216.34".parse().unwrap(), p)],
+                "sneaky.example.com" => vec![std::net::SocketAddr::new("127.0.0.1".parse().unwrap(), p)],
+                _ => vec![],
+            }
+        };
+        // Windows: the pin is the address that was classified
+        assert_eq!(local_pin(&at("https://nas.lan:5232/"), true, false, &names), (Some("nas.lan:5232:192.168.1.20".into()), Target::Private));
+        assert_eq!(local_pin(&at("https://dav.example.com/"), true, false, &names), (Some("dav.example.com:443:93.184.216.34".into()), Target::Public));
+        assert_eq!(local_pin(&at("http://sneaky.example.com:5232/"), true, false, &names).1, Target::Loopback, "a name that resolves to this computer is loopback whatever it is called");
+        assert_eq!(local_pin(&at("http://127.0.0.1:5232/"), true, false, &names), (Some("127.0.0.1:5232:127.0.0.1".into()), Target::Loopback));
+        assert_eq!(local_pin(&at("http://[fd00::5]:5232/"), true, false, &names).1, Target::Private);
+        assert_eq!(local_pin(&at("https://192.168.0.10/"), true, false, &names).0.as_deref(), Some("192.168.0.10:443:192.168.0.10"));
+        // no address, or a proxy that takes the connection: not pinned, public (as before)
+        assert_eq!(local_pin(&at("https://gone.example/"), true, false, &names), (None, Target::Public));
+        assert_eq!(local_pin(&at("https://nas.lan/"), true, true, &names), (None, Target::Public));
+        // Linux and macOS: nothing pinned, nothing changes whatever the address is
+        for url in ["https://nas.lan/", "http://127.0.0.1:5232/", "https://dav.example.com/"] {
+            assert_eq!(local_pin(&at(url), false, false, &names), (None, Target::Public), "{url}");
+        }
+        // the policy of a request carries the kind
+        let args = |c: &std::process::Command| c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://nas.lan:5232/", (Some("nas.lan:5232:192.168.1.20"), Target::Private), None);
+        assert!(args(&cmd).windows(2).any(|w| w == ["--resolve", "nas.lan:5232:192.168.1.20"]) || cfg!(windows), "{:?}", args(&cmd));
+    }
+
     // spec: CAL-019
     #[test]
     fn the_final_address_after_a_redirect_never_keeps_a_user_name_or_password() {
@@ -984,7 +1042,7 @@ pub(crate) mod tests {
     // spec: SEC-002, SEC-051
     #[test]
     fn the_curl_command_has_no_secret_in_it_and_ignores_the_curlrc() {
-        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", None, None);
+        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", (None, crate::sandbox::Target::Public), None);
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         // (on macOS the sandbox's own arguments and the program come before)
         let q = args.iter().position(|a| a == "-q").expect("-q is there");
