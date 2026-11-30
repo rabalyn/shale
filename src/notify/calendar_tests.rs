@@ -78,7 +78,7 @@ fn notif_083_the_key_holds_the_calendar_the_uid_the_start_and_the_alarm_and_neve
     // seen keys are not made again
     assert!(reminders(&s, START - 60, |k| !k.ends_with(":600")).due.iter().all(|i| i.keys[0].ends_with(":60")));
     // through the bus a reminder rings once
-    let (mut n, _) = Notifier::new(None);
+    let (mut n, _) = Notifier::new_silent(None);
     n.set_clock(|| START);
     for i in found.clone() {
         n.post(i, false);
@@ -237,7 +237,7 @@ fn titles_of(app: &ShaleApp) -> Vec<String> {
 // spec: NOTIF-007
 #[test]
 fn notif_007_the_quiet_time_of_tasks_never_holds_back_a_calendar_reminder() {
-    let (mut n, _) = Notifier::new(None);
+    let (mut n, _) = Notifier::new_silent(None);
     n.set_clock(|| START);
     n.policy.tasks = SourcePolicy::on(30);
     n.policy.calendar = SourcePolicy::on(0);
@@ -250,7 +250,7 @@ fn notif_007_the_quiet_time_of_tasks_never_holds_back_a_calendar_reminder() {
     n.post(cal("Lunch", "c2"), false);
     assert_eq!(n.entries().filter(|e| e.source == Source::Calendar).count(), 2, "both reminders at once, the tasks' quiet time does not touch them");
     // and the other way round: a calendar quiet time does not hold a task
-    let (mut m, _) = Notifier::new(None);
+    let (mut m, _) = Notifier::new_silent(None);
     m.set_clock(|| START);
     m.policy.calendar = SourcePolicy::on(30);
     m.post(cal("Dentist", "c1"), false);

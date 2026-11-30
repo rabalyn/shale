@@ -15,7 +15,7 @@ const START: i64 = 1_800_000_000;
 
 /// A bus with a clock the test moves, and no file.
 pub(super) fn bus() -> (Notifier, Arc<AtomicI64>) {
-    let (mut n, _) = Notifier::new(None);
+    let (mut n, _) = Notifier::new_silent(None);
     let clock = Arc::new(AtomicI64::new(START));
     let c = clock.clone();
     n.set_clock(move || c.load(Ordering::SeqCst));
@@ -24,7 +24,7 @@ pub(super) fn bus() -> (Notifier, Arc<AtomicI64>) {
 
 /// A bus whose list is in `dir`.
 fn bus_in(dir: &std::path::Path) -> (Notifier, Arc<AtomicI64>) {
-    let (mut n, _) = Notifier::new(Some(dir.join("shale").join("notifications.json")));
+    let (mut n, _) = Notifier::new_silent(Some(dir.join("shale").join("notifications.json")));
     let clock = Arc::new(AtomicI64::new(START));
     let c = clock.clone();
     n.set_clock(move || c.load(Ordering::SeqCst));
@@ -205,11 +205,11 @@ fn notif_021_the_list_is_a_file_in_the_data_dir_that_keeps_the_read_state_and_su
     assert!(again.entry(first).unwrap().read);
     // a file that is no JSON: an empty list, the file kept aside, no failure
     crate::fsutil::write_atomic(&file, b"{ not json").unwrap();
-    let (broken, problem) = Notifier::new(Some(file.clone()));
+    let (broken, problem) = Notifier::new_silent(Some(file.clone()));
     assert_eq!(broken.entries().count(), 0);
     assert!(problem.is_some());
     // no file at all
-    let (none, problem) = Notifier::new(Some(file));
+    let (none, problem) = Notifier::new_silent(Some(file));
     assert_eq!((none.entries().count(), problem), (0, None));
 }
 

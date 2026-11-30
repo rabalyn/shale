@@ -202,11 +202,28 @@ pub struct Config {
     pub root: std::path::PathBuf,
     /// How long a sign-in waits for the person in the browser.
     pub signin_timeout: Duration,
+    /// Whether `http` to this computer is taken as the address of a server (the pretend servers of the tests);
+    /// always false in the window and on the command line (CHAT-201). Only [`Config::for_test`] sets it.
+    allow_local_http: bool,
+}
+
+impl Config {
+    /// Tests: whether `http` to this computer is taken as the address of a server.
+    #[cfg(test)]
+    pub(crate) fn allow_local_http(&self) -> bool {
+        self.allow_local_http
+    }
+
+    /// Tests: a folder of their own, a short patience and pretend servers that speak `http` on this computer.
+    #[cfg(test)]
+    pub(crate) fn for_test(root: std::path::PathBuf, signin_timeout: Duration) -> Config {
+        Config { root, signin_timeout, allow_local_http: true }
+    }
 }
 
 impl Default for Config {
     fn default() -> Config {
-        Config { root: Layout::default_root(), signin_timeout: crate::mail::oauth::SIGN_IN_TIMEOUT }
+        Config { root: Layout::default_root(), signin_timeout: crate::mail::oauth::SIGN_IN_TIMEOUT, allow_local_http: false }
     }
 }
 
@@ -229,7 +246,7 @@ impl MatrixHandle {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| format!("the Matrix runtime did not start: {e}"))?;
         let (input, commands) = unbounded_channel();
         let (events_out, events) = channel();
-        let hub = Arc::new(Hub::new(Layout::new(config.root), Out { events: events_out, notify: Arc::new(notify) }, config.signin_timeout));
+        let hub = Arc::new(Hub::new(Layout::new(config.root), Out { events: events_out, notify: Arc::new(notify) }, config.signin_timeout, config.allow_local_http));
         let thread = std::thread::Builder::new().name("shale-matrix".into()).spawn(move || runtime.block_on(serve(commands, hub))).map_err(|e| format!("the Matrix thread did not start: {e}"))?;
         Ok(MatrixHandle { input, events, thread: Some(thread) })
     }
