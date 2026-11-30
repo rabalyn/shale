@@ -441,7 +441,8 @@ pub enum ChatCommand {
     FetchMedia(MediaKey),
     /// the decrypted bytes of a file for the automatic archive (CHAT-420): not kept in the SDK's cache
     /// of media, and answered as `ArchiveFile`
-    ArchiveFile(MediaKey),
+    /// (`u64`: the most bytes that are read, the size the message claims)
+    ArchiveFile(MediaKey, u64),
     /// the archive follows the server (CHAT-438): ask for these events of a room by their ids, each as the server has
     /// it now (its latest text, deleted, or readable at last), answered as `ArchiveEvents`. Reads only.
     ArchiveRefresh { room: String, events: Vec<String> },

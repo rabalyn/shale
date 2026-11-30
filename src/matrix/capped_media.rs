@@ -1,0 +1,173 @@
+//! Media files of a chat, read within a byte cap **while they stream in** (SEC-059 (b), SEC-B14).
+//!
+//! The Matrix SDK downloads a media file into one `Vec` before it hands it over (`response.bytes()`), so a
+//! hostile homeserver or sender could make Shale buffer a body of any length before any check of the size.
+//! The SDK has no size limit in its request configuration, but it lets a client replace the code that
+//! fetches media (`MediaFetcher`). [`CappedFetcher`] is that replacement: it builds the same request as the SDK
+//! (the authenticated media endpoint when the server has it, else the old one; a file, or a thumbnail), sends it
+//! with the client's own HTTP client and reads the body in chunks. It refuses at once when `Content-Length`
+//! is above the cap, and stops (the connection is dropped) when the bytes that came pass it, whatever the
+//! headers said. An encrypted file is decrypted only after its ciphertext passed the cap.
+//!
+//! The cap of a call is given with [`get`]; a fetch that comes from inside the SDK, with no cap given, is held
+//! to `limits::MAX_CHAT_MEDIA_BYTES`. Thumbnails and avatars are fetched through the same fetcher, so they have
+//! the same cap.
+
+use crate::limits::MAX_CHAT_MEDIA_BYTES;
+use matrix_sdk::media::{MediaFetcher, MediaFormat, MediaRequestParameters};
+use matrix_sdk::ruma::api::auth_scheme::SendAccessToken;
+use matrix_sdk::ruma::api::client::authenticated_media;
+use matrix_sdk::ruma::api::{Metadata, OutgoingRequestExt};
+use matrix_sdk::ruma::events::room::MediaSource;
+use matrix_sdk::{BoxFuture, Client, Error};
+use std::borrow::Cow;
+use std::fmt;
+use std::sync::Arc;
+
+tokio::task_local! {
+    /// The most bytes of the file that the current fetch may read.
+    static CAP: u64;
+}
+
+/// What the person reads when a file is over the cap.
+pub(super) const TOO_LARGE: &str = "The file is too large to open here.";
+
+/// Why a fetch stopped on its own.
+#[derive(Debug)]
+enum Stop {
+    TooLarge,
+    Status(u16),
+    Net(String),
+}
+
+impl fmt::Display for Stop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Stop::TooLarge => f.write_str(TOO_LARGE),
+            Stop::Status(code) => write!(f, "the server answered {code}"),
+            Stop::Net(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for Stop {}
+
+fn net(e: impl fmt::Display) -> Stop {
+    Stop::Net(e.to_string())
+}
+
+/// Read the body of an answer in chunks: at once `TooLarge` when its `Content-Length` is above `cap`, and
+/// `TooLarge` as soon as the running total passes `cap`, whatever the headers said. The rest is not read: the
+/// answer is dropped, which closes the connection.
+async fn read_capped(mut response: matrix_sdk::reqwest::Response, cap: u64) -> Result<Vec<u8>, Stop> {
+    let status = response.status();
+    if !status.is_success() {
+        return Err(Stop::Status(status.as_u16()));
+    }
+    let claimed = response.content_length();
+    if claimed.is_some_and(|n| n > cap) {
+        return Err(Stop::TooLarge);
+    }
+    // a claimed length only sizes the first allocation, and never above one MiB
+    let mut body = Vec::with_capacity(usize::try_from(claimed.unwrap_or(0).min(cap).min(1 << 20)).unwrap_or(0));
+    while let Some(chunk) = response.chunk().await.map_err(net)? {
+        if (body.len() as u64).saturating_add(chunk.len() as u64) > cap {
+            return Err(Stop::TooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+/// The request of a file or a thumbnail at the server's older, unauthenticated media endpoint (the one the SDK
+/// uses for a server below Matrix 1.11), written out here because the SDK's types for it are deprecated.
+fn legacy_request(client: &Client, request: &MediaRequestParameters) -> Result<matrix_sdk::reqwest::RequestBuilder, Stop> {
+    let uri = match &request.source {
+        MediaSource::Encrypted(file) => &file.url,
+        MediaSource::Plain(uri) => uri,
+    };
+    let (server, media_id) = uri.parts().map_err(net)?;
+    let base = client.homeserver();
+    let mut url = base.clone();
+    let thumbnail = match &request.format {
+        MediaFormat::Thumbnail(s) if matches!(request.source, MediaSource::Plain(_)) => Some(s),
+        _ => None,
+    };
+    url.path_segments_mut().map_err(|()| net("the homeserver address cannot hold a path"))?.pop_if_empty().extend(["_matrix", "media", "v3", if thumbnail.is_some() { "thumbnail" } else { "download" }, server.as_str(), media_id]);
+    if let Some(s) = thumbnail {
+        url.query_pairs_mut().append_pair("width", &s.width.to_string()).append_pair("height", &s.height.to_string()).append_pair("method", s.method.as_str()).append_pair("animated", &s.animated.to_string());
+    }
+    let mut builder = client.http_client().raw().get(url);
+    if let Some(token) = client.access_token() {
+        builder = builder.bearer_auth(token);
+    }
+    Ok(builder)
+}
+
+/// The bytes of a file as they are on the server (the ciphertext of an encrypted file), at most `cap`.
+async fn download(client: &Client, request: &MediaRequestParameters, cap: u64) -> Result<Vec<u8>, Stop> {
+    let versions = client.supported_versions().await.map_err(net)?;
+    let response = if authenticated_media::get_content::v1::Request::PATH_BUILDER.is_supported(&versions) {
+        let token = client.access_token();
+        let token = token.as_deref().map_or(SendAccessToken::None, SendAccessToken::IfRequired);
+        let homeserver = client.homeserver().to_string();
+        let built = match (&request.source, &request.format) {
+            (MediaSource::Plain(uri), MediaFormat::Thumbnail(s)) => {
+                let mut r = authenticated_media::get_content_thumbnail::v1::Request::from_uri(uri, s.width, s.height).map_err(net)?;
+                r.method = Some(s.method.clone());
+                r.animated = Some(s.animated);
+                r.try_into_http_request::<Vec<u8>>(&homeserver, token, Cow::Owned(versions)).map_err(net)?
+            }
+            (MediaSource::Encrypted(file), _) => authenticated_media::get_content::v1::Request::from_uri(&file.url).map_err(net)?.try_into_http_request::<Vec<u8>>(&homeserver, token, Cow::Owned(versions)).map_err(net)?,
+            (MediaSource::Plain(uri), _) => authenticated_media::get_content::v1::Request::from_uri(uri).map_err(net)?.try_into_http_request::<Vec<u8>>(&homeserver, token, Cow::Owned(versions)).map_err(net)?,
+        };
+        let built = matrix_sdk::reqwest::Request::try_from(built).map_err(net)?;
+        client.http_client().raw().execute(built).await.map_err(net)?
+    } else {
+        legacy_request(client, request)?.send().await.map_err(net)?
+    };
+    read_capped(response, cap).await
+}
+
+/// The `MediaFetcher` of the chat: the SDK's, with a cap on the bytes read.
+#[derive(Debug)]
+pub(super) struct CappedFetcher;
+
+impl MediaFetcher for CappedFetcher {
+    fn fetch_media_content<'a>(&'a self, client: &'a Client, request: &'a MediaRequestParameters) -> BoxFuture<'a, Result<Vec<u8>, Error>> {
+        Box::pin(async move {
+            let cap = CAP.try_with(|c| *c).unwrap_or(MAX_CHAT_MEDIA_BYTES as u64);
+            let bytes = download(client, request, cap).await.map_err(|e| Error::UnknownError(Box::new(e)))?;
+            match &request.source {
+                // only what passed the cap is decrypted
+                MediaSource::Encrypted(file) => {
+                    use std::io::Read;
+                    let mut cursor = std::io::Cursor::new(bytes);
+                    let mut reader = matrix_sdk_base::crypto::AttachmentDecryptor::new(&mut cursor, file.as_ref().clone().into()).map_err(|e| Error::UnknownError(Box::new(e)))?;
+                    let mut plain = Vec::new();
+                    reader.read_to_end(&mut plain).map_err(|e| Error::UnknownError(Box::new(e)))?;
+                    Ok(plain)
+                }
+                MediaSource::Plain(_) => Ok(bytes),
+            }
+        })
+    }
+
+    fn fetch_media_content_with_config<'a>(&'a self, client: &'a Client, request: &'a MediaRequestParameters, _config: matrix_sdk::config::RequestConfig) -> BoxFuture<'a, Result<Vec<u8>, Error>> {
+        self.fetch_media_content(client, request)
+    }
+}
+
+/// Make the client fetch every media file through the cap.
+pub(super) async fn install(client: &Client) {
+    client.set_media_fetcher(Arc::new(CappedFetcher)).await;
+}
+
+/// A file (or a thumbnail) of the client, at most `cap` bytes. `use_cache` is the SDK's: whether the file may come
+/// from, and is put into, its cache of media. The error is in words for the person.
+pub(super) async fn get(client: &Client, request: &MediaRequestParameters, cap: u64, use_cache: bool) -> Result<Vec<u8>, String> {
+    CAP.scope(cap, client.media().get_media_content(request, use_cache)).await.map_err(|e| match &e {
+        Error::UnknownError(inner) if matches!(inner.downcast_ref::<Stop>(), Some(Stop::TooLarge)) => TOO_LARGE.to_string(),
+        _ => format!("The file could not be loaded: {e}"),
+    })
+}
