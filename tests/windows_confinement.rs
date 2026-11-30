@@ -64,6 +64,23 @@ fn sec_060_a_program_in_the_trampoline_writes_in_its_folder_and_not_in_another()
 
 // spec: SEC-060
 #[test]
+fn sec_060_a_policy_with_dev_null_in_its_write_list_still_confines_a_program_to_its_temporary_folder() {
+    // the `--write` list of a policy from `policies::base` (`/dev/null` first) as an old trampoline start gets it;
+    // that `sandbox::unconfined_reason` is None for such a policy is `sandbox/windows.rs`'s test (this file cannot call the crate)
+    let dir = test_dir::TestDir::new("win-confine-devnull");
+    let (work, other) = (dir.join("work"), dir.join("other"));
+    for d in [&work, &other] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let null = Path::new("/dev/null");
+    let inside = run(&[null, &work], &format!("write:{}", work.join("out.txt").display()), &[]);
+    assert!(inside.status.success(), "{inside:?}");
+    let outside = run(&[null, &work], &format!("write:{}", other.join("new.txt").display()), &[]);
+    assert_eq!(outside.status.code(), Some(1), "{outside:?}");
+}
+
+// spec: SEC-060
+#[test]
 fn sec_060_the_trampoline_passes_the_exit_code_and_the_output_of_the_program_through() {
     assert_eq!(run(&[], "exit:7", &[]).status.code(), Some(7));
     let said = run(&[], "say:hello world", &[]);

@@ -550,7 +550,7 @@ mod imp {
     /// every low integrity process of the computer write there, so only a temporary folder may get it.
     pub fn unconfined_reason(policy: &Policy) -> Option<String> {
         let temp = std::env::temp_dir();
-        (!trampoline::labels_allowed(&policy.write, &temp))
+        (!trampoline::labels_allowed(&trampoline::windows_writes(&policy.write), &temp))
             .then(|| "not confined: its write folder is not a temporary folder, and the low integrity label that lets it write there would stay on that folder for every program of low integrity".to_string())
     }
 

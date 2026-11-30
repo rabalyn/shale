@@ -229,6 +229,17 @@ mod tests {
         assert!(sandbox::unconfined_reason(&policy).contains("not a temporary folder"));
     }
 
+    // spec: SEC-060
+    #[test]
+    fn sec_060_the_dev_null_of_the_policies_does_not_keep_a_program_with_temporary_write_folders_unconfined() {
+        // `policies::base` lists `/dev/null` beside the write folders; on Windows it is no folder and no reason
+        let work = std::env::temp_dir().join("shale-devnull-work");
+        let policy = Policy { write: vec![std::path::PathBuf::from("/dev/null"), work], ..Policy::default() };
+        let cmd = crate::program::confined("tool.exe", &policy);
+        assert_eq!(cmd.get_program(), std::env::current_exe().unwrap().as_os_str(), "the program is wrapped in the trampoline");
+        assert!(!sandbox::unconfined_reason(&policy).contains("not a temporary folder"));
+    }
+
     // spec: SEC-061
     #[test]
     fn sec_061_windows_says_it_confines_writes_and_not_reads_or_the_network() {
