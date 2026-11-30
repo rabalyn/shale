@@ -213,12 +213,20 @@ pub fn install_refusal(path: &Path, stem: &str, profile: &Path) -> Option<String
     let stem = stem.to_lowercase();
     // the folders of the person's own files count only below the folder that is named like the program
     let personal = at(0).is_some_and(|c| matches!(c, "documents" | "desktop" | "downloads") || c.starts_with("onedrive"));
-    let named = !stem.is_empty() && rel.iter().skip(usize::from(personal)).any(|c| c.starts_with(&stem));
+    let named = !stem.is_empty() && rel.iter().skip(usize::from(personal)).any(|c| names_program(c, &stem));
     if named {
         return None;
     }
     let place = if personal { "a folder of the person's own files" } else { "a folder that is not the program's own install" };
     Some(format!("it needs to read {}, {place} (not named like the program and not a package manager's folder), to give a permission on it", path.display()))
+}
+
+/// Whether a lower-case folder name `c` is the program's own: the stem itself, or the stem followed by a separator or
+/// a version (`-`, `_`, `.`, a space or a digit), so `ffmpeg-7.1` and `curl8` are but `target`, `tarot-notes`,
+/// `curly-hair-photos` and `github-backup` are not (SEC-060). The path granted is the whole path, so the folder that
+/// matches is the granted folder itself or one of its parents, never a sibling.
+fn names_program(c: &str, stem: &str) -> bool {
+    c.strip_prefix(stem).is_some_and(|rest| rest.chars().next().is_none_or(|n| matches!(n, '-' | '_' | '.' | ' ') || n.is_ascii_digit()))
 }
 
 /// The mode of a start of `policy` (the program is `facts.program`). In this order: a write folder that is not a
