@@ -343,7 +343,7 @@ pub fn judge(step: &Step, texts: &[(String, egui::Rect)], vault: Option<&std::pa
         },
         Step::ExpectFile(rel, text) => match vault {
             None => Err(format!("expected the file {rel} in the vault; seen: no vault is open")),
-            Some(v) => match std::fs::read(v.join(rel)) {
+            Some(v) => match crate::fsutil::read(v.join(rel)) {
                 Err(e) => Err(format!("expected the file {rel} to exist; seen: {e}")),
                 Ok(bytes) => {
                     let content = String::from_utf8_lossy(&bytes);
@@ -542,7 +542,7 @@ mod tests {
         assert_eq!(take_hints(&other).len(), 1);
     }
 
-    // spec: DEV-080
+    // spec: BUILD-007, DEV-080
     #[test]
     fn dev_080_the_check_steps_parse() {
         assert_eq!(parse("expect:@Sync|absent:@Sync#2|timeout:5|waitfor:@Sync").unwrap(), vec![Step::Expect("Sync".into(), 1), Step::Absent("Sync".into(), 2), Step::Timeout(5), Step::WaitFor("Sync".into(), 1)]);
