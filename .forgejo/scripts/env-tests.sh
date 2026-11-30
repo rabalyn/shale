@@ -19,7 +19,7 @@
 #       `run` calls `tests/ext-env/ext-env.sh setup`, which fetches the image and the one npm package on the first run only, then
 #       `ext-suite`), not part of the "all" of the CI (the Forgejo runner has not been tried with the Chromium of the image; land.sh runs it
 #       whenever those files change), `ui_env` for `tests/ui-env/`, `tests/ui_env_script.rs`, `docs/screenshots/regen.sh` and the
-#       `setup-certs.sh` of the mail and CalDAV stacks (the fence and the fresh profile of the UI tests, DEV-064 to DEV-067: it builds the
+#       `setup-certs.sh` of the mail and CalDAV stacks (the fence and the fresh profile of the UI tests, DEV-084 to DEV-087: it builds the
 #       image of `tests/ui-env/` and needs no stack; not part of the "all" either), `matrix_env` for `src/matrix/`,
 #       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file); all six of the others when
 #       `.forgejo/workflows/ci.yml` or this script changes; scripts/land.sh runs those suites locally
@@ -345,7 +345,7 @@ case "${1:-}" in
     # the extension tests (CLIP-016 to CLIP-031, tests/ext-env/): the pinned image and the one npm package, fetched on the
     # first run only (`setup` does nothing when both are there); the tests themselves run with no network
     if [ "$need_ext" = yes ]; then start_job ext-setup sh "$ext_sh" setup; prepare="$prepare ext-setup"; fi
-    # the image of the UI tests (tests/ui-env/, DEV-066): built once here, the tests use it
+    # the image of the UI tests (tests/ui-env/, DEV-086): built once here, the tests use it
     if [ "$need_ui" = yes ]; then start_job ui-image bash "$ui_sh" image; prepare="$prepare ui-image"; fi
     # shellcheck disable=SC2086 # the names are words
     collect $prepare

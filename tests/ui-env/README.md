@@ -1,4 +1,4 @@
-# UI test environment (DEV-064 to DEV-067, #884)
+# UI test environment (DEV-084 to DEV-087, #884)
 
 Runs the host-built `shale` binary in a container that can reach **nothing but our test stacks** and
 starts with an **empty profile** every time. For the runner of the UI tests (#885) and for anything that

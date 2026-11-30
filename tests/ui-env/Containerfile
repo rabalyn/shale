@@ -1,4 +1,4 @@
-# The image the UI tests run Shale in (DEV-066, tests/ui-env/README.md): a host-built binary is mounted into it, so it holds only
+# The image the UI tests run Shale in (DEV-086, tests/ui-env/README.md): a host-built binary is mounted into it, so it holds only
 # what the binary loads at run time: a virtual X display (Xvfb), Mesa's software OpenGL and Vulkan drivers (llvmpipe, lavapipe),
 # the X, xkbcommon and ALSA libraries winit and the audio code load, fontconfig with a font and the CA bundle.
 #

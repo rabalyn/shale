@@ -17,10 +17,10 @@
 #                   between runs, so only real changes show in a diff (a recipe's env may override it)
 #   SHALE_REGEN_DISPLAY=host   use the display of the session instead of a private Xvfb
 #
-# Every run has a profile of its own (DEV-067): HOME and the XDG folders are new, empty folders below a temporary one that is
+# Every run has a profile of its own (DEV-087): HOME and the XDG folders are new, empty folders below a temporary one that is
 # removed after the picture, and the session bus, the ssh agent and the keyring of the person are not passed on, so a recipe never
 # sees their settings, accounts or secrets. (With SHALE_REGEN_DISPLAY=host the runtime folder stays theirs: the display socket is in it.)
-# The network fence of the UI tests (tests/ui-env/ui-env.sh, DEV-064) is for scenarios that talk to servers; a picture needs none.
+# The network fence of the UI tests (tests/ui-env/ui-env.sh, DEV-084) is for scenarios that talk to servers; a picture needs none.
 #
 # Every picture is made by one `shale --screenshot` run of its own, on a private X display
 # (xvfb-run, so the person's desktop, theme and scale factor do not matter and nothing flashes
@@ -114,7 +114,7 @@ while IFS=$'\001' read -r name size view steps vault env; do
         args+=(--vault "$tmp/vault-$name/$(basename "$vault")")
     fi
     echo "== $name"
-    # a fresh profile for this picture (DEV-067)
+    # a fresh profile for this picture (DEV-087)
     profile="$tmp/profile-$name"
     rm -rf "$profile"
     # shellcheck disable=SC2174 # every folder listed is the deepest of its own path

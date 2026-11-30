@@ -6,7 +6,7 @@
 set -eu
 cd "$(dirname "$0")"
 mkdir -p certs
-# the names the UI test environment reaches this stack by (tests/ui-env, DEV-065) are in the certificate too: one made
+# the names the UI test environment reaches this stack by (tests/ui-env, DEV-085) are in the certificate too: one made
 # before that is made again
 if [ -f certs/ca.crt ] && [ -f certs/tls.crt ] && [ -f certs/tls.key ] && openssl x509 -noout -ext subjectAltName -in certs/tls.crt | grep -q "DNS:radicale"; then
   exit 0

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shale's UI test environment (DEV-064 .. DEV-067, #884): runs the host-built `shale` binary in a podman container that can reach
+# Shale's UI test environment (DEV-084 .. DEV-087, #884): runs the host-built `shale` binary in a podman container that can reach
 # nothing but our test stacks, with a fresh profile on every run. For the runner of the UI tests (#885) and docs/screenshots/regen.sh.
 #
 #   ui-env.sh net up|down|status    the internal podman network `shale-ui-net` (no route out, no gateway on the host)

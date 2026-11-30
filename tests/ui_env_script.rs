@@ -1,4 +1,4 @@
-//! The UI test environment `tests/ui-env/ui-env.sh` (DEV-064 .. DEV-067, #884): a podman network with no way out, the stacks attached
+//! The UI test environment `tests/ui-env/ui-env.sh` (DEV-084 .. DEV-087, #884): a podman network with no way out, the stacks attached
 //! to it under their host names, a container with a fresh profile, and the fresh profile of `docs/screenshots/regen.sh`.
 //!
 //! The tests without `#[ignore]` need no container engine (`SHALE_UI_ENV_DRY_RUN=1` prints the command that would start the container).
@@ -50,9 +50,9 @@ fn env_of(lines: &[String]) -> Vec<String> {
     lines.windows(2).filter(|w| w[0] == "-e").map(|w| w[1].clone()).collect()
 }
 
-// spec: DEV-064
+// spec: DEV-084
 #[test]
-fn dev_064_the_container_is_on_the_internal_network_only_and_can_do_nothing_else() {
+fn dev_084_the_container_is_on_the_internal_network_only_and_can_do_nothing_else() {
     let dir = TestDir::new("ui-env-flags");
     let shale = fake_binary(&dir);
     let home = dir.join("home");
@@ -70,9 +70,9 @@ fn dev_064_the_container_is_on_the_internal_network_only_and_can_do_nothing_else
     assert!(!l.iter().any(|x| x == "--privileged" || x.starts_with("--network=host")), "{l:?}");
 }
 
-// spec: DEV-064
+// spec: DEV-084
 #[test]
-fn dev_064_the_network_script_has_no_other_way_out() {
+fn dev_084_the_network_script_has_no_other_way_out() {
     // the network is made `--internal` (no route and no gateway on the host); nothing in the script publishes a port or joins the host's network
     let text = std::fs::read_to_string(ui_env_sh()).unwrap();
     assert!(text.contains(r#"network create --internal "$NET""#), "the network must be created with --internal");
@@ -81,9 +81,9 @@ fn dev_064_the_network_script_has_no_other_way_out() {
     }
 }
 
-// spec: DEV-065
+// spec: DEV-085
 #[test]
-fn dev_065_an_unknown_stack_is_refused_and_the_known_ones_have_host_names() {
+fn dev_085_an_unknown_stack_is_refused_and_the_known_ones_have_host_names() {
     let dir = TestDir::new("ui-env-stack");
     let shale = fake_binary(&dir);
     let out = dry(&dir, &shale, &["run", "--stacks", "nonesuch", "--", "x"]);
@@ -95,9 +95,9 @@ fn dev_065_an_unknown_stack_is_refused_and_the_known_ones_have_host_names() {
     }
 }
 
-// spec: DEV-065
+// spec: DEV-085
 #[test]
-fn dev_065_the_certificates_of_the_stacks_name_the_hosts_and_keep_localhost() {
+fn dev_085_the_certificates_of_the_stacks_name_the_hosts_and_keep_localhost() {
     for (stack, names) in [("mail", &["dovecot", "mailpit", "oauth"][..]), ("caldav", &["radicale"][..])] {
         let dir = TestDir::new(&format!("ui-env-certs-{stack}"));
         let script = dir.join("setup-certs.sh");
@@ -121,9 +121,9 @@ fn dev_065_the_certificates_of_the_stacks_name_the_hosts_and_keep_localhost() {
     }
 }
 
-// spec: DEV-066
+// spec: DEV-086
 #[test]
-fn dev_066_the_profile_is_fresh_and_in_memory_and_nothing_of_the_host_is_passed() {
+fn dev_086_the_profile_is_fresh_and_in_memory_and_nothing_of_the_host_is_passed() {
     let dir = TestDir::new("ui-env-profile");
     let shale = fake_binary(&dir);
     let home = dir.join("home");
@@ -151,9 +151,9 @@ fn dev_066_the_profile_is_fresh_and_in_memory_and_nothing_of_the_host_is_passed(
     assert!(l.iter().any(|x| x == "xvfb-run"), "{l:?}");
 }
 
-// spec: DEV-066
+// spec: DEV-086
 #[test]
-fn dev_066_no_mount_of_the_home_folder_its_dot_folders_or_system_folders() {
+fn dev_086_no_mount_of_the_home_folder_its_dot_folders_or_system_folders() {
     let dir = TestDir::new("ui-env-deny");
     let shale = fake_binary(&dir);
     let home = dir.join("home");
@@ -180,9 +180,9 @@ fn dev_066_no_mount_of_the_home_folder_its_dot_folders_or_system_folders() {
     assert!(ok.status.success(), "a vault below the home folder is fine: {}", stderr(&ok));
 }
 
-// spec: DEV-066
+// spec: DEV-086
 #[test]
-fn dev_066_the_image_is_pinned_by_digest_for_both_architectures() {
+fn dev_086_the_image_is_pinned_by_digest_for_both_architectures() {
     let text = std::fs::read_to_string(root().join("tests/ui-env/Containerfile")).unwrap();
     for arg in ["ARG BASE_AMD64=", "ARG BASE_ARM64="] {
         let line = text.lines().find(|l| l.starts_with(arg)).unwrap_or_else(|| panic!("{arg} missing"));
@@ -194,9 +194,9 @@ fn dev_066_the_image_is_pinned_by_digest_for_both_architectures() {
     assert!(text.contains("GLIBC_2.44") && text.contains("arm64"), "the Containerfile says why the base is Arch and what it does on arm64");
 }
 
-// spec: DEV-066
+// spec: DEV-086
 #[test]
-fn dev_066_run_needs_arguments_and_a_binary_and_says_so() {
+fn dev_086_run_needs_arguments_and_a_binary_and_says_so() {
     let dir = TestDir::new("ui-env-args");
     let shale = fake_binary(&dir);
     let none = dry(&dir, &shale, &["run"]);
@@ -233,9 +233,9 @@ echo "left behind" > "$HOME/left-behind.txt"
     path
 }
 
-// spec: DEV-067
+// spec: DEV-087
 #[test]
-fn dev_067_regen_runs_every_picture_in_a_fresh_profile_that_is_removed_afterwards() {
+fn dev_087_regen_runs_every_picture_in_a_fresh_profile_that_is_removed_afterwards() {
     let dir = TestDir::new("ui-env-regen");
     let shale = regen_probe(&dir);
     let out = dir.join("out");
@@ -283,10 +283,10 @@ fn ui_env(args: &[&str]) -> Output {
     Command::new("bash").arg(ui_env_sh()).args(args).output().expect("bash runs")
 }
 
-// spec: DEV-064, DEV-067
+// spec: DEV-084, DEV-087
 #[test]
 #[ignore = "needs podman: tests/ui-env/ui-env.sh check"]
-fn ui_env_dev_064_the_fence_holds_and_the_profile_is_not_the_hosts() {
+fn ui_env_dev_084_the_fence_holds_and_the_profile_is_not_the_hosts() {
     let _ = ui_env(&["down"]);
     let check = ui_env(&["check"]);
     let out = String::from_utf8_lossy(&check.stdout);
@@ -300,10 +300,10 @@ fn ui_env_dev_064_the_fence_holds_and_the_profile_is_not_the_hosts() {
     assert!(!out.contains("FAIL"), "{out}");
 }
 
-// spec: DEV-065
+// spec: DEV-085
 #[test]
 #[ignore = "needs podman: a stand-in for the CalDAV stack is attached under its host name"]
-fn ui_env_dev_065_an_attached_stack_is_reached_by_its_host_name() {
+fn ui_env_dev_085_an_attached_stack_is_reached_by_its_host_name() {
     let fake = "shale-ui-fake-radicale";
     let _ = ui_env(&["down"]);
     let _ = Command::new("podman").args(["rm", "-f", "-t", "0", fake]).output();
@@ -324,10 +324,10 @@ fn ui_env_dev_065_an_attached_stack_is_reached_by_its_host_name() {
     assert!(run.status.success() && out.contains("reached-radicale") && out.contains("has-ca"), "{out}\n{}", stderr(&run));
 }
 
-// spec: DEV-066
+// spec: DEV-086
 #[test]
 #[ignore = "needs podman: two runs, each with a profile of its own"]
-fn ui_env_dev_066_a_second_run_finds_nothing_of_the_first() {
+fn ui_env_dev_086_a_second_run_finds_nothing_of_the_first() {
     let _ = ui_env(&["down"]);
     let first = ui_env(&["run", "--no-display", "--", "bash", "-c", "echo secret > \"$HOME/note\"; ls -A \"$HOME\""]);
     let second = ui_env(&["run", "--no-display", "--", "bash", "-c", "ls -A \"$HOME\" | wc -l"]);
