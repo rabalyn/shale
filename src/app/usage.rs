@@ -32,9 +32,16 @@ impl ShaleApp {
     /// its index, the files are looked up by the job (USE-005, USE-026).
     fn usage_count(&mut self) {
         self.usage.places.vault = self.vault.as_ref().map(|v| v.root.clone());
+        self.usage_zammad();
         self.usage.places.linked = self.vault.as_ref().map(|v| v.outside_links()).unwrap_or_default();
         let wake = self.usage_wake();
         self.usage.refresh(wake);
+    }
+
+    /// The Zammad accounts and the retention numbers that the count of the tickets needs (USE-029).
+    fn usage_zammad(&mut self) {
+        let r = &self.cfg.caches;
+        self.usage.places.zammad = crate::data_usage::ZammadPlaces { accounts: crate::zammad::retention::places(&self.cfg.zammad_accounts), months: r.zammad_months, action: r.zammad_action };
     }
 
     /// What a button of the dialog asked for; true when the dialog closes.
@@ -89,6 +96,16 @@ impl ShaleApp {
         if self.usage.running(id) {
             return;
         }
+        // the retention rewrites notes: not while a sync writes them (ZAM-049); the next cleanup tries again
+        if id == CacheId::ZammadTickets && self.zammad.any_running() {
+            let f = Finished { id, kind, result: Err("not now: a Zammad sync is running".to_string()) };
+            if kind == Kind::Clear {
+                self.usage.record.note(&f, crate::calendar::time::now());
+                self.toast(finished_text(&f));
+            }
+            return;
+        }
+        self.usage_zammad();
         let mail = if id == CacheId::MailIndex && kind == Kind::Clear {
             // a task of the registry that Cancel can stop (JOB-016); it ends with the job
             let Some(mut task) = self.busy.begin(MAIL_REBUILD, "Rebuilding the mail index…") else { return };
@@ -140,6 +157,7 @@ impl ShaleApp {
     /// Every frame: collect finished jobs, start the cleanup that is due (USE-023).
     pub fn usage_tick(&mut self) {
         self.usage.places.vault = self.vault.as_ref().map(|v| v.root.clone());
+        self.usage_zammad();
         self.apply_retention();
         let wake = self.usage_wake();
         for f in self.usage.poll(wake) {
@@ -180,6 +198,8 @@ impl ShaleApp {
                 self.tag_learner.forget();
             }
             (CacheId::UndoHistories, _) => self.undo.rewrite_loaded(),
+            // notes were trashed or rewritten by the retention: the window looks at the vault again
+            (CacheId::ZammadTickets, _) if f.result.as_ref().is_ok_and(|r| r.entries > 0) => self.rescan(),
             (CacheId::MailIndex, Kind::Clear) => {
                 let cfg = self.cfg.clone();
                 self.mail.end_rebuild(&cfg);

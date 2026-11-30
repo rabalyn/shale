@@ -153,6 +153,9 @@ fn chat_archive(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, 
     (line.files > 0).then_some(line)
 }
 
+/// The label of the line of the tickets that the Zammad retention deleted, which this computer remembers (ZAM-047, USE-030).
+pub const ZAMMAD_RETIRED_LABEL: &str = "Zammad tickets retired by the retention (this computer)";
+
 /// The label of the line of the Zammad tickets.
 pub const ZAMMAD_LABEL: &str = "Zammad tickets of this vault: notes and their attachments";
 
@@ -256,6 +259,7 @@ pub fn outside(p: &Places) -> Vec<Line> {
     lines.push(folder_line("Local calendars", &p.calendars, |rel| !rel.starts_with(".calendar-trash")));
     lines.push(folder_line("Calendar trash", &p.calendar_trash, |_| true));
     lines.push(folder_line("Recovered notes", &p.recovery, |_| true));
+    lines.push(folder_line(ZAMMAD_RETIRED_LABEL, &p.zammad_state, |rel| rel.to_string_lossy().ends_with(crate::zammad::retention::RETIRED_END)));
     // a vault with `.git` keeps its history there, which is counted with the vault (USE-002)
     if let Some(v) = p.vault.as_ref().filter(|v| !crate::gitsync::is_repo(v)) {
         lines.push(match crate::gitsync::history::vault_id(v) {

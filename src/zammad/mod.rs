@@ -15,5 +15,6 @@ pub(crate) mod fake_server;
 pub mod job;
 pub(crate) mod note;
 pub mod query;
+pub mod retention;
 pub(crate) mod state;
 pub(crate) mod sync;

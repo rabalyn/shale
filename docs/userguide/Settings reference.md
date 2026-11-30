@@ -436,6 +436,10 @@ Settings → Help also has three buttons that keep nothing in the settings: **Op
 | `caches.broken_days` | forever (damaged mail index copies) | same |
 | `caches.debug_log_mb` | 10 | same |
 | `caches.undo_days` | 30 (undo steps of notes, days) | same |
+| `caches.zammad_months` | forever = off (Zammad tickets: months since the last update after which the retention acts) | same |
+| `caches.zammad_action` | `delete` (the note and its files go to the trash) or `anonymize` | same |
+| `caches.zammad_confirmed` | false (set by your yes on the Data usage row; a lower limit or the other action asks again) | the row in Data usage |
+| `caches.zammad_fetch_months` | all tickets (Zammad: tickets not updated within this many months are not fetched) | same |
 
 The Matrix media cache of each account (Data usage…, with Matrix support) has no setting in the file: the Matrix client keeps at most 1 GB, no file above 64 MB and nothing not looked at for 30 days (CHAT-423); **Clear** on its row empties it.
 

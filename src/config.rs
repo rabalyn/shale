@@ -313,6 +313,27 @@ pub struct CacheRetention {
     pub debug_log_mb: Option<u32>,
     /// Undo histories: days since a step was made (EDIT-022).
     pub undo_days: Option<u32>,
+    /// Zammad tickets: months by the ticket's last update after which the retention deletes or anonymizes a note (ZAM-046);
+    /// `None` ("forever") is off, which is the default.
+    pub zammad_months: Option<u32>,
+    /// What the Zammad retention does with a ticket note older than `zammad_months` (ZAM-047, ZAM-048).
+    pub zammad_action: ZammadAction,
+    /// The person said yes to the Zammad retention (ZAM-046): without it `zammad_months` does nothing.
+    pub zammad_confirmed: bool,
+    /// Zammad tickets: the data-collection window, months by the ticket's last update; an older ticket is not fetched
+    /// (ZAM-049). `None` ("all tickets") is the default.
+    pub zammad_fetch_months: Option<u32>,
+}
+
+/// What the Zammad retention does with a ticket that is older than its limit (ZAM-046).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ZammadAction {
+    /// The note and its files go to the vault's trash (ZAM-047).
+    #[default]
+    Delete,
+    /// The note stays as a skeleton without the people, its files go to the trash (ZAM-048).
+    Anonymize,
 }
 
 impl Default for CacheRetention {
@@ -328,6 +349,10 @@ impl Default for CacheRetention {
             broken_days: None,
             debug_log_mb: Some(10),
             undo_days: Some(30),
+            zammad_months: None,
+            zammad_action: ZammadAction::Delete,
+            zammad_confirmed: false,
+            zammad_fetch_months: None,
         }
     }
 }

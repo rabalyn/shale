@@ -224,7 +224,7 @@ fn open_side(path: &Path) -> Result<Option<Connection>, String> {
 pub fn stats_file(path: &Path) -> Result<crate::data_usage::CacheStats, String> {
     let Some(c) = open_side(path)? else { return Ok(Default::default()) };
     let (n, oldest): (i64, Option<i64>) = c.query_row("SELECT COUNT(*), MIN(stamp) FROM posts", [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?;
-    Ok(crate::data_usage::CacheStats { bytes: file_bytes(path), entries: n as u64, oldest })
+    Ok(crate::data_usage::CacheStats { bytes: file_bytes(path), entries: n as u64, oldest, due: 0 })
 }
 
 /// Empty the index of every account and compact the file (USE-011).

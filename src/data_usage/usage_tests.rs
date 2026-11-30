@@ -226,7 +226,7 @@ fn clear_asks_first_only_for_the_mail_index_the_damaged_copies_the_undo_historie
     for id in CacheId::ALL {
         u.confirm = None;
         let asked = dialog::clear_clicked(&mut u, id);
-        let slow = matches!(id, CacheId::MailIndex | CacheId::MailBroken | CacheId::UndoHistories | CacheId::TypstPackages);
+        let slow = matches!(id, CacheId::MailIndex | CacheId::MailBroken | CacheId::UndoHistories | CacheId::TypstPackages | CacheId::ZammadTickets | CacheId::ZammadState);
         assert_eq!(asked.is_none(), slow, "{id:?}");
         assert_eq!(u.confirm == Some(id), slow);
         assert_eq!(id.confirm_text().is_some(), slow);
@@ -335,7 +335,7 @@ fn saved_counts_the_vault_by_kind_its_largest_parts_and_the_data_outside() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(u.saved.as_ref().is_some_and(|s| s.is_ok()));
-    assert_eq!(u.stats[&CacheId::SocialPictures], Ok(CacheStats { bytes: 150, entries: 2, oldest: u.stats[&CacheId::SocialPictures].as_ref().unwrap().oldest }));
+    assert_eq!(u.stats[&CacheId::SocialPictures], Ok(CacheStats { bytes: 150, entries: 2, oldest: u.stats[&CacheId::SocialPictures].as_ref().unwrap().oldest, due: 0 }));
     assert!(u.total().unwrap() >= 150 + 20 + 20 + 30);
 }
 
@@ -661,4 +661,71 @@ fn chat_427_the_stores_of_the_matrix_accounts_are_lines_outside_the_vault_and_a_
     assert!(busy.info(&DataUsage::matrix_key("a1")).is_none() && busy.info(&DataUsage::matrix_key("b2")).is_some());
     assert!(u.saved.is_none(), "the numbers are counted again");
     assert_eq!(u.matrix_cleared("b2", Err("the store is locked".into()), || {}), "Matrix media cache of b2: could not clear it: the store is locked", "an account the count does not know is named by its id");
+}
+
+fn zammad_note(id: u64, number: &str, updated: &str) -> String {
+    format!("---\ntype: zammad-ticket\nzammad-account: Work\nzammad-id: {id}\nnumber: \"{number}\"\ncustomer: Max Mustermann\ncreated: 2024-01-05T10:00:00Z\nzammad-updated-at: \"{updated}\"\n---\n\n# T\n")
+}
+
+fn zammad_places(tag: &str) -> (Places, test_dir::TestDir) {
+    let d = temp(tag);
+    let mut p = Places::in_folder(&d);
+    let vault = d.join("vault");
+    write(&vault.join("Zammad-Tickets/2024/01/100 Old.md"), zammad_note(1, "100", "2024-01-06T10:00:00.000Z").as_bytes());
+    write(&vault.join("Zammad-Tickets/data/2024/01/100 files/1-1-a.txt"), &[1; 60]);
+    write(&vault.join("Zammad-Tickets/2026/11/200 New.md"), zammad_note(2, "200", "2026-11-15T10:00:00.000Z").as_bytes());
+    p.vault = Some(vault);
+    p.zammad = ZammadPlaces { accounts: vec![crate::zammad::retention::Place { account: "Work".into(), folder: "Zammad-Tickets".into() }], months: Some(12), action: crate::config::ZammadAction::Delete };
+    (p, d)
+}
+
+// spec: USE-029
+#[test]
+fn usage_029_the_zammad_tickets_are_a_cache_row_with_retention_settings_a_count_of_what_is_due_and_a_clear_that_only_runs_the_retention() {
+    let (p, _d) = zammad_places("zammad-row");
+    let s = stats(CacheId::ZammadTickets, &p).unwrap();
+    assert_eq!((s.entries, s.due), (2, 1), "{s:?}");
+    assert!(s.bytes > 60 && s.oldest.is_some());
+    assert!(!CacheId::ZammadTickets.kept_current() && CacheId::ZammadTickets.clear_is_prune() && CacheId::ZammadTickets.confirm_text().is_some());
+    let labels: Vec<_> = dialog::fields(CacheId::ZammadTickets).iter().map(|f| f.label).collect();
+    assert_eq!(labels, ["Keep tickets for", "Fetch tickets updated within"]);
+    // off by default: the scheduled cleanup and a Clear do nothing; confirmed, they run the retention and move the old note to the trash
+    let mut r = CacheRetention::default();
+    assert_eq!(prune(CacheId::ZammadTickets, &p, &r, 1_795_000_000), Ok(Freed::default()));
+    r.zammad_months = Some(12);
+    assert_eq!(prune(CacheId::ZammadTickets, &p, &r, 1_795_000_000), Ok(Freed::default()), "not confirmed");
+    r.zammad_confirmed = true;
+    let mut u = DataUsage::new(p.clone());
+    assert!(u.start(CacheId::ZammadTickets, Kind::Clear, &r, None, || {}));
+    for _ in 0..300 {
+        if !u.poll(|| {}).is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let vault = p.vault.clone().unwrap();
+    assert!(!vault.join("Zammad-Tickets/2024/01/100 Old.md").exists() && vault.join("Zammad-Tickets/2026/11/200 New.md").exists());
+    assert!(CacheId::ALL.iter().filter(|id| !id.kept_current()).any(|id| *id == CacheId::ZammadTickets), "the scheduled cleanup prunes it");
+    // the settings: range, sanitize and the defaults
+    let mut r = CacheRetention { zammad_months: Some(9999), zammad_fetch_months: Some(0), ..Default::default() };
+    dialog::sanitize(&mut r);
+    assert_eq!((r.zammad_months, r.zammad_fetch_months), (Some(120), Some(1)));
+}
+
+// spec: USE-030
+#[test]
+fn usage_030_the_zammad_sync_state_is_a_cache_that_clear_empties_and_the_retired_ids_are_saved_data_it_leaves_alone() {
+    let d = temp("zammad-state");
+    let p = Places::in_folder(&d);
+    write(&p.zammad_state.join("Work-aaaaaaaa-0123456789.json"), &[1; 30]);
+    write(&p.zammad_state.join("Work-aaaaaaaa-0123456789.retired.json"), &[2; 20]);
+    assert!(CacheId::ZammadState.kept_current() && dialog::fields(CacheId::ZammadState).is_empty());
+    let s = stats(CacheId::ZammadState, &p).unwrap();
+    assert_eq!((s.bytes, s.entries), (30, 1));
+    let saved = scan::outside(&p);
+    let retired = saved.iter().find(|l| l.label == scan::ZAMMAD_RETIRED_LABEL).expect("a line for the retired tickets");
+    assert_eq!((retired.files, retired.bytes), (1, 20));
+    assert_eq!(clear(CacheId::ZammadState, &p, None), Ok(Freed { bytes: 30, entries: 1 }));
+    assert!(p.zammad_state.join("Work-aaaaaaaa-0123456789.retired.json").exists());
+    assert_eq!(prune(CacheId::ZammadState, &p, &CacheRetention::default(), 0), Ok(Freed::default()));
 }
