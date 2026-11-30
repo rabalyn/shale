@@ -237,7 +237,7 @@ fn sec_060_the_helper_gets_its_token_through_the_channel_when_started_under_the_
         return;
     }
     // a channel in the folder that the policy names for it (the one `lease` uses), with a keyring of the test
-    let root = crate::fsutil::private_temp_root(ROOT_PREFIX).unwrap();
+    let root = root().unwrap();
     let work = TestDir::new("ap-hid");
     let dir = root.join(work.file_name().unwrap());
     let b = Broker::start(dir.clone(), |server: &str, user: &str| (server == "https://git.test" && user == "ada").then(|| Secret::new("tok-ada"))).unwrap();
@@ -258,4 +258,26 @@ fn sec_060_the_helper_gets_its_token_through_the_channel_when_started_under_the_
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(String::from_utf8_lossy(&o.stdout), "tok-ada\n", "the token reaches the helper through the socket that the policy allows");
     drop((lease, b));
+}
+
+// spec: SEC-060
+#[cfg(unix)]
+#[test]
+fn sec_060_the_folder_of_the_channel_is_one_where_the_socket_stays_even_when_the_temp_folder_is_long() {
+    // the policy of a remote operation names this folder and nothing else; a socket that the system moved to another folder
+    // (a path over the limit of a socket, as with a long `TMPDIR`) would be hidden from the helper
+    let own = root().unwrap();
+    assert!(crate::instance::socket::is_in(&own.join("0".repeat(16))), "{}", own.display());
+    let private = crate::fsutil::private_temp_root(ROOT_PREFIX).unwrap();
+    if crate::instance::socket::is_in(&private.join("0".repeat(16))) {
+        assert_eq!(own, private, "a short private folder is the one");
+    } else {
+        assert_eq!(own, crate::fsutil::private_temp_root_in(Path::new("/tmp"), ROOT_PREFIX).unwrap(), "a long one goes below /tmp");
+    }
+    // a lease of this process is made below it, and its socket is in the folder it names
+    let _only = GLOBAL_CHANNEL.lock().unwrap_or_else(|e| e.into_inner());
+    let lease = lease().unwrap();
+    let dir = std::path::PathBuf::from(&lease.env()[0].1);
+    assert_eq!(dir.parent(), Some(own.as_path()));
+    assert!(std::fs::read_dir(&dir).unwrap().next().is_some(), "the socket is in {}", dir.display());
 }

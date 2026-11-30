@@ -228,6 +228,18 @@ fn read_line(reader: &mut BufReader<Stream>) -> Option<String> {
 /// The broker of this process while a lease of it lives.
 static CURRENT: Mutex<Weak<Broker>> = Mutex::new(Weak::new());
 
+/// The folder that holds the sockets of the channel, one folder per process below it: the private folder of the runtime or temp
+/// folder, or, when a socket there would have a path too long for the system (a long `TMPDIR`), the same below `/tmp`. The
+/// socket is then where the policy of a remote operation names it (SEC-060, which hides `/tmp` and the temp folder and
+/// shows only that folder): a socket that the system moves elsewhere would be out of its reach.
+pub fn root() -> std::io::Result<PathBuf> {
+    let root = crate::fsutil::private_temp_root(ROOT_PREFIX)?;
+    if socket::is_in(&root.join("0".repeat(16))) {
+        return Ok(root);
+    }
+    crate::fsutil::private_temp_root_in(Path::new("/tmp"), ROOT_PREFIX)
+}
+
 /// The right of a git run that this process starts to ask for a token, with the socket of this
 /// process (started when no lease is alive). Err when there is no socket or no random number: the
 /// run then starts without the right, and the helper answers nothing.
@@ -236,7 +248,7 @@ pub fn lease() -> std::io::Result<Lease> {
     let broker = match current.upgrade() {
         Some(b) => b,
         None => {
-            let root = crate::fsutil::private_temp_root(ROOT_PREFIX)?;
+            let root = root()?;
             let b = Broker::start(root.join(&new_nonce()?[..16]), crate::secrets::git_token)?;
             *current = Arc::downgrade(&b);
             b
