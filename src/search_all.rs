@@ -1047,6 +1047,30 @@ mod tests {
         }
     }
 
+    // spec: QUERY-031, NAV-076
+    #[test]
+    fn query_031_the_words_leave_out_the_notes_below_the_source_folders() {
+        let dir = test_dir::TestDir::new("orphan-sources");
+        for (name, text) in [("Own.md", "mine\n"), ("Mail/Invoice.md", "mail\n"), ("Zammad-Tickets/T1.md", "ticket\n"), ("Chat/a/room/2026-11-03.md", "chat\n"), ("Adressbuch/Ada.md", "ada\n")] {
+            let f = dir.join(name);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, text).unwrap();
+        }
+        let mut v = Vault::open(&dir).unwrap();
+        let titles = |v: &Vault, q: &str| {
+            let mut t: Vec<String> = note_hits(v, &Query::sidebar(q)).into_iter().map(|h| h.title).collect();
+            t.sort();
+            t
+        };
+        assert_eq!(titles(&v, "orphan").len(), 5, "without the settings every note is an orphan");
+        let mut vdata = crate::vault_state::VaultData::load(&dir).0;
+        vdata.state.last_import_folder = "Mail".into();
+        v.set_source_folders(&crate::source_folders::source_folders(&vdata, &crate::config::Config::default()));
+        assert_eq!(titles(&v, "orphan"), ["Ada", "Own"]);
+        assert_eq!(titles(&v, "no-backlinks"), ["Ada", "Own"]);
+        assert_eq!(titles(&v, "orphan AND NOT no-backlinks"), Vec::<String>::new());
+    }
+
     // spec: QUERY-005
     #[test]
     fn query_005_a_prefix_still_chooses_the_sources_and_the_rest_is_the_language() {

@@ -337,7 +337,7 @@ impl<'a> Run<'a> {
                 // (one pass over the links when the snapshot has not made its linkage yet)
                 self.spend(FIELD_COST + if snapshot.linkage_made() { 0 } else { snapshot.notes.len() as u64 * FIELD_COST });
                 let linked = snapshot.linkage();
-                note.file.kind.is_note_or_drawing() && if matches!(kind, TermKind::Orphan) { linked.is_orphan(&note.file.rel) } else { linked.has_no_backlinks(&note.file.rel) }
+                note.file.kind.is_note_or_drawing() && !snapshot.in_source_folder(&note.file.rel) && if matches!(kind, TermKind::Orphan) { linked.is_orphan(&note.file.rel) } else { linked.has_no_backlinks(&note.file.rel) }
             }
             TermKind::Blocked | TermKind::Blocking => {
                 self.spend(snapshot.notes.len() as u64 * FIELD_COST);

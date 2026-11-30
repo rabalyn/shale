@@ -1,0 +1,146 @@
+//! The source folders of a vault (NAV-076, rabalyn/shale#891): the folders that Shale itself fills
+//! from an outside source, as the settings name them. **The one function that says which folders
+//! those are**, for every caller: the Unlinked notes view and the search words `orphan` and
+//! `no-backlinks` (QUERY-031) leave them out; the data usage and retention of external sources
+//! (#878) and the addons folder (#890) are meant to ask the same list.
+//!
+//! A person's own folders are never in it: the notes of their own address book (the people folder)
+//! are theirs.
+
+use crate::config::Config;
+use crate::gitsync::ignore::{clean_folder, ZAMMAD_CONTACTS, ZAMMAD_TICKETS};
+use crate::vault_state::{BookKind, VaultData};
+use std::path::Path;
+
+/// The folder a social post is saved to while the vault has remembered none (the Import dialog's default).
+pub const SOCIAL_FOLDER: &str = "Social";
+
+/// Which outside source fills a folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The saved and archived chats (`chat_archive_folder`, CHAT-412).
+    Chat,
+    /// The ticket notes of a Zammad account (its `folder`, or `Zammad-Tickets`, ZAM-001).
+    ZammadTickets,
+    /// The contacts of Zammad: `Zammad-Kontakte` and the folder of every address book of kind `zammad` (ZAM-060).
+    ZammadContacts,
+    /// The web clipper's folder, while the clip target is this vault (CLIP-057).
+    Clips,
+    /// The folder the last Import dialog wrote to (mails, events, files; IMP-001).
+    MailImport,
+    /// The folder of the saved posts (`Social` until another is used).
+    SocialImport,
+}
+
+/// One source folder: vault-relative with `/`, no slash at the ends, and the source that fills it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceFolder {
+    pub folder: String,
+    pub source: Source,
+}
+
+/// The source folders of the vault `vdata` is the data of, from its settings and the global ones,
+/// in a fixed order, each folder once (the first source that names it wins). A folder that is not
+/// a usable vault folder (empty, `..`, absolute) is left out. Reads settings only; the disk is
+/// touched only to tell whether the clip vault is this one.
+pub fn source_folders(vdata: &VaultData, config: &Config) -> Vec<SourceFolder> {
+    let mut out: Vec<SourceFolder> = Vec::new();
+    let mut add = |folder: &str, source: Source| {
+        let Some(folder) = clean_folder(folder) else { return };
+        if !out.iter().any(|o| o.folder == folder) {
+            out.push(SourceFolder { folder, source });
+        }
+    };
+    add(&config.chat_archive_folder, Source::Chat);
+    add(ZAMMAD_TICKETS, Source::ZammadTickets);
+    for e in &config.zammad_accounts {
+        add(&e.account.folder_or_default(), Source::ZammadTickets);
+    }
+    add(ZAMMAD_CONTACTS, Source::ZammadContacts);
+    for book in vdata.settings.books().iter().filter(|b| b.kind == BookKind::Zammad) {
+        add(&book.folder, Source::ZammadContacts);
+    }
+    if config.clipper.vault_path(&config.vaults).is_some_and(|v| is_same_vault(&v, &vdata.root)) {
+        add(config.clipper.folder(), Source::Clips);
+    }
+    add(&vdata.state.last_import_folder, Source::MailImport);
+    add(if vdata.state.last_social_folder.is_empty() { SOCIAL_FOLDER } else { &vdata.state.last_social_folder }, Source::SocialImport);
+    out
+}
+
+/// Whether two paths name the same vault folder (the clip target is kept as a canonical path).
+fn is_same_vault(a: &Path, b: &Path) -> bool {
+    a == b || crate::known_vaults::canonical(a) == crate::known_vaults::canonical(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vault_state::AddressBook;
+    use std::path::PathBuf;
+
+    fn data(dir: &Path) -> VaultData {
+        VaultData::load(dir).0
+    }
+
+    fn folders(list: &[SourceFolder]) -> Vec<(&str, Source)> {
+        list.iter().map(|f| (f.folder.as_str(), f.source)).collect()
+    }
+
+    // spec: NAV-076
+    #[test]
+    fn nav_076_the_default_settings_name_the_chat_the_zammad_and_the_social_folders_and_not_the_people_folder() {
+        let dir = test_dir::TestDir::new("srcfolders-default");
+        let list = source_folders(&data(&dir), &Config::default());
+        assert_eq!(folders(&list), [("Chat", Source::Chat), ("Zammad-Tickets", Source::ZammadTickets), ("Zammad-Kontakte", Source::ZammadContacts), ("Social", Source::SocialImport)]);
+    }
+
+    // spec: NAV-076
+    #[test]
+    fn nav_076_every_setting_that_names_a_folder_is_read_and_a_folder_named_twice_is_listed_once() {
+        let dir = test_dir::TestDir::new("srcfolders-all");
+        let mut vdata = data(&dir);
+        vdata.settings.address_books = vec![
+            AddressBook { name: "Mine".into(), folder: "Leute".into(), kind: BookKind::Own },
+            AddressBook { name: "Support".into(), folder: "/Kunden/Zammad/".into(), kind: BookKind::Zammad },
+            AddressBook { name: "Again".into(), folder: "Chat".into(), kind: BookKind::Zammad },
+        ];
+        vdata.state.last_import_folder = "Post/Eingang".into();
+        vdata.state.last_social_folder = "Feeds".into();
+        let mut config = Config::default();
+        config.chat_archive_folder = "Chat".into();
+        config.zammad_accounts = vec![crate::zammad::account::ZammadAccountEntry { account: crate::zammad::account::ZammadAccount { name: "A".into(), folder: "Tickets/A".into(), ..Default::default() }, secret: Default::default() }];
+        // the clip target is another vault: its folder is not one here
+        let other = PathBuf::from("/nowhere/else");
+        config.clipper.change(other, "Clips".into());
+        let list = source_folders(&vdata, &config);
+        assert_eq!(
+            folders(&list),
+            [
+                ("Chat", Source::Chat),
+                ("Zammad-Tickets", Source::ZammadTickets),
+                ("Tickets/A", Source::ZammadTickets),
+                ("Zammad-Kontakte", Source::ZammadContacts),
+                ("Kunden/Zammad", Source::ZammadContacts),
+                ("Post/Eingang", Source::MailImport),
+                ("Feeds", Source::SocialImport),
+            ],
+            "the own book Leute is not a source; Chat is named twice and listed once; the clips go to another vault"
+        );
+        // the clip target is this vault
+        config.clipper.change(dir.to_path_buf(), "Clips".into());
+        assert!(source_folders(&vdata, &config).contains(&SourceFolder { folder: "Clips".into(), source: Source::Clips }));
+    }
+
+    // spec: NAV-076
+    #[test]
+    fn nav_076_a_folder_that_is_no_vault_folder_is_left_out() {
+        let dir = test_dir::TestDir::new("srcfolders-bad");
+        let mut vdata = data(&dir);
+        vdata.state.last_import_folder = "../outside".into();
+        let mut config = Config::default();
+        config.chat_archive_folder = String::new();
+        let list = source_folders(&vdata, &config);
+        assert!(list.iter().all(|f| f.source != Source::Chat && f.source != Source::MailImport), "{list:?}");
+    }
+}

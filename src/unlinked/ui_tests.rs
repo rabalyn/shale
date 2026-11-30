@@ -191,7 +191,7 @@ fn nav_073_date_changed_is_modified_in_the_front_matter_else_the_file_time_and_t
             ("Draw.excalidraw", &drawing_json(), Some("2023-01-01T00:00:00")),
         ],
     );
-    let entries = without_backlinks(w.app.vault.as_ref().unwrap());
+    let entries = without_backlinks(w.app.vault.as_ref().unwrap()).entries;
     let changed = |n: &str| entries.iter().find(|e| e.name == n).unwrap().changed.unwrap();
     assert_eq!(changed("Old"), crate::note_props::parse_timestamp("2020-01-01T00:00:00").unwrap(), "modified: wins over the file time, which a sync would move");
     assert_eq!(changed("Mid"), crate::note_props::parse_timestamp("2022-06-01T00:00:00").unwrap(), "no modified: the file time");
@@ -248,4 +248,51 @@ fn nav_074_the_saved_names_of_the_switch_and_the_sort_round_trip_and_an_unknown_
     }
     let r = Unlinked::restored("no-backlinks", "bogus");
     assert_eq!((r.mode, r.sort), (Mode::NoBacklinks, Sort::ChangedDesc), "an unknown name is the default");
+}
+
+/// A vault with a mail import, a Zammad ticket, a chat day, a post, a Zammad contact and two notes of the person
+/// (one in the people folder): none of them has a link.
+fn sourced_vault(tag: &str) -> W {
+    let mut w = W::new(
+        tag,
+        &[
+            ("Own.md", "mine\n", Some("2021-01-01T00:00:00")),
+            ("Adressbuch/Ada.md", "---\ntype: person\n---\nAda\n", Some("2021-01-02T00:00:00")),
+            ("Mail/2026-11-01 Invoice.md", "mail\n", Some("2026-11-01T00:00:00")),
+            ("Zammad-Tickets/Ticket 7.md", "ticket\n", Some("2026-11-02T00:00:00")),
+            ("Zammad-Kontakte/Grace.md", "contact\n", Some("2026-11-02T00:00:00")),
+            ("Chat/acct/room/2026-11-03.md", "chat\n", Some("2026-11-03T00:00:00")),
+            ("Social/Post.md", "post\n", Some("2026-11-04T00:00:00")),
+        ],
+    );
+    w.app.vdata.state.last_import_folder = "Mail".into();
+    w.frame(vec![]);
+    w.frame(vec![]);
+    w
+}
+
+// spec: NAV-072, NAV-076
+#[test]
+fn nav_076_the_view_lists_only_the_notes_outside_the_source_folders_and_says_how_many_it_left_out() {
+    let mut w = sourced_vault("sources");
+    let names = ["Own", "Ada", "2026-11-01 Invoice", "Ticket 7", "Grace", "2026-11-03", "Post"];
+    assert_eq!(w.names(&names), ["Ada", "Own"], "the person's own notes, the people folder's too");
+    assert!(w.shows("5 notes in source folders are not listed"), "{:?}", w.texts);
+    assert!(w.shows("2 files"));
+    w.click("mode:no-backlinks");
+    w.frame(vec![]);
+    assert_eq!(w.names(&names), ["Ada", "Own"]);
+    assert!(w.shows("5 notes in source folders are not listed"));
+}
+
+// spec: NAV-076
+#[test]
+fn nav_076_a_changed_source_folder_makes_the_list_again_and_one_left_out_note_is_said_in_the_singular() {
+    let mut w = W::new("sources-one", &[("Own.md", "mine\n", None), ("Chat/a.md", "chat\n", None)]);
+    assert!(w.shows("1 note in source folders is not listed"), "{:?}", w.texts);
+    w.app.cfg.chat_archive_folder = "Elsewhere".into();
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(!w.shows("not listed"), "Chat is no source folder any more");
+    assert!(w.shows("2 files"));
 }
