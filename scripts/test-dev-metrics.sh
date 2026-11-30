@@ -14,6 +14,11 @@ git config --global user.email t@example.com
 git config --global user.name test
 git config --global commit.gpgsign false
 git config --global init.defaultBranch main
+# nothing of the real machine: no build-slot folder, no zram, no process table, a throwaway HOME;
+# the disk use is measured in the foreground (the section on the disk cache switches that off)
+mkdir -p "$TMP/home"
+export TZ=UTC HOME="$TMP/home" SHALE_BUILD_SLOT_DIR="$TMP/none" SHALE_ZRAM_SYSFS="$TMP/none" \
+  SHALE_METRICS_PROC="$TMP/none" SHALE_METRICS_DISK_SYNC=1
 
 ok() { N=$((N + 1)); if [ "$1" = 0 ]; then echo "ok $N - $2"; else echo "not ok $N - $2"; FAILED=1; fi; }
 PROM="$TMP/out/shale.prom"
@@ -115,7 +120,7 @@ cat > "$FAKE/tasks.txt" <<TASKS
 TASKS
 
 run() {
-  PATH="$FAKE/bin:$PATH" SHALE_METRICS_DIR="$TMP/out" SHALE_METRICS_LAND_DIR="$LAND" SHALE_METRICS_CACHE_DIR="$TMP/cache" \
+  PATH="$FAKE/bin:$PATH" SHALE_METRICS_DIR="$TMP/out" SHALE_METRICS_LAND_DIR="$LAND" SHALE_METRICS_CACHE_DIR="${RUN_CACHE:-$TMP/cache}" \
     SHALE_METRICS_NOW="$1" bash "$TMP/repo/scripts/dev-metrics.sh" 2>&1
 }
 
@@ -265,6 +270,176 @@ rm -f "$LAND/history.tsv"
 run $((NOW + 4004)) >/dev/null
 has 'shale_land_total{result="landed"} 0'
 hasnot 'shale_land_last_info'
+
+# --- build slots, their queue, the land lock queue, zram, the watchdog, disk use (#902) ----------------------
+# A fixture of /proc: SHALE_METRICS_PROC/<pid>/{stat,cmdline,cwd}, `stat` with btime and `locks`.
+CLK=$(getconf CLK_TCK 2>/dev/null || echo 100)
+PROCD="$TMP/proc"
+mkdir -p "$PROCD" "$TMP/home/proj \"q\"" "$TMP/other"
+echo "btime 946700000" > "$PROCD/stat"
+zeros=$(printf '0 %.0s' $(seq 17))
+# mkproc <pid> <ppid> <start in seconds after boot> <cwd> <arg>...
+mkproc() {
+  local pid=$1 ppid=$2 start=$3 cwd=$4
+  shift 4
+  mkdir -p "$PROCD/$pid"
+  printf '%s (a b) S %s %s%s 0\n' "$pid" "$ppid" "$zeros" "$((start * CLK))" > "$PROCD/$pid/stat"
+  printf '%s\0' "$@" > "$PROCD/$pid/cmdline"
+  [ -z "$cwd" ] || ln -sfn "$cwd" "$PROCD/$pid/cwd"
+}
+WT1="$TMP/repo/.claude/worktrees/one"
+mkproc 101 1 10 "$WT1" /bin/bash /h/build-slot.sh cargo test --locked --test x
+mkproc 103 1 20 "$TMP/home/proj \"q\"" /bin/bash /h/build-slot.sh scripts/land.sh --release dev/x
+# waiters: 202 is the oldest, 203 is a subshell of 201, 204 a shell wrapper, 206 only mentions it
+mkproc 201 1 5000 "$WT1" /bin/bash /h/build-slot.sh cargo clippy --all-targets
+mkproc 202 1 1000 "$TMP/home/proj \"q\"" /bin/bash /h/build-slot.sh scripts/land.sh dev/y
+mkproc 203 201 5000 "$WT1" /bin/bash /h/build-slot.sh cargo clippy --all-targets
+mkproc 204 1 100 "$WT1" /usr/bin/zsh -c 'x; /h/build-slot.sh cargo build'
+LONG=$(printf 'w%.0s' $(seq 100))
+mkproc 205 1 9000 "$TMP/other" /bin/bash /h/build-slot.sh cargo "$LONG"
+mkproc 206 1 100 "$WT1" grep build-slot.sh /tmp/x
+# land.sh runs blocked on flock: the `flock` child (301..303) and its land.sh (311..313)
+mkproc 311 1 2000 "" /bin/bash scripts/land.sh --release claude/b
+mkproc 301 311 2000 "" flock 9
+mkproc 312 1 3000 "" /bin/bash /x/scripts/land.sh claude/c claude/d
+mkproc 302 312 3000 "" flock 9
+mkproc 313 1 4000 "" /bin/bash scripts/land.sh --check-only 'dev/x"y'
+mkproc 303 313 4000 "" flock 9
+touch "$LAND/lock" "$LAND/check-lock"
+LINO=$(stat -c %i "$LAND/lock"); CINO=$(stat -c %i "$LAND/check-lock")
+cat > "$PROCD/locks" <<LOCKS
+1: FLOCK  ADVISORY  WRITE 11 00:19:$LINO 0 EOF
+1: -> FLOCK  ADVISORY  WRITE 301 00:19:$LINO 0 EOF
+1: -> FLOCK  ADVISORY  WRITE 302 00:19:$LINO 0 EOF
+2: -> FLOCK  ADVISORY  WRITE 303 00:19:$CINO 0 EOF
+3: -> FLOCK  ADVISORY  WRITE 304 00:19:7777777 0 EOF
+4: FLOCK  ADVISORY  WRITE 55 00:19:$CINO 0 EOF
+LOCKS
+
+BSD="$TMP/bs"
+mkdir -p "$BSD/build-slots"
+printf '101 10:00:00 %s :: cargo test --locked --test x\n' "$WT1" > "$BSD/build-slots/slot1.who"
+printf '998 10:00:00 %s :: cargo build\n' "$WT1" > "$BSD/build-slots/slot2.who"
+printf '103 10:00:01 %s/home/proj "q" :: scripts/land.sh --release dev/x\n' "$TMP" > "$BSD/build-slots/slot3.who"
+: > "$BSD/build-slots/slot4.who"
+: > "$BSD/build-slots/slot3.off"
+printf '2000-01-01T10:00:00+00:00 waited=10 run=100 rc=0 slot=1 cwd=/x target=- mold=yes landing=no :: cargo test\n' > "$BSD/timing.log"
+printf 'not a timing line\n' >> "$BSD/timing.log"
+printf '2000-01-01T11:00:00+00:00 waited=30 run=200 rc=1 slot=2 cwd=/x target=- mold=yes landing=no :: cargo build\n' >> "$BSD/timing.log"
+printf '2000-01-01T12:00:00+00:00 waited=0 run=60 rc=0 slot=3 cwd=/x target=- mold=yes landing=yes :: scripts/land.sh x\n' >> "$BSD/timing.log"
+printf '23:00:00 landing protection (avail 1 MiB, swap 2 MiB): stopping slot 1 run 5 22:00:00 /x :: cargo\n' > "$BSD/watchdog.log"
+printf '00:20:00 slot 3 open again\n' >> "$BSD/watchdog.log"
+printf '00:30:00 landing protection (avail 1 MiB, swap 2 MiB): stopping slot 2 run 6 00:10:00 /x :: cargo\n' >> "$BSD/watchdog.log"
+ZR="$TMP/zram"
+mkdir -p "$ZR/zram0" "$ZR/zram1"
+echo "8053403648 2387817548 3251757056 0 4730793984 78464 4443989 83481 638690" > "$ZR/zram0/mm_stat"
+echo 33408679936 > "$ZR/zram0/disksize"
+
+# the disk cache, precomputed (inside the TTL, so it is only read)
+T5=$((NOW + 5000))
+printf 'W\tone\tmain\t1234\nW\tt"wo\tfeature/x\t99\n' > "$TMP/cache/disk.tsv"
+printf 'C\tcache-target\t~/.cache/a-target\t5000000\nC\tseed\t~/.cache/shale-seed/key\t700\nC\tworktree-target\tone/target\t42\n' >> "$TMP/cache/disk.tsv"
+echo "$((T5 - 10))" > "$TMP/cache/disk.ts"
+
+export SHALE_BUILD_SLOT_DIR="$BSD" SHALE_ZRAM_SYSFS="$ZR" SHALE_METRICS_PROC="$PROCD"
+unset SHALE_METRICS_DISK_SYNC
+run "$T5" >/dev/null; ok $? "a run with build-slot fixtures succeeds"
+# slots
+has 'shale_build_slot_busy{slot="1"} 1'
+has 'shale_build_slot_busy{slot="2"} 0'
+has 'shale_build_slot_busy{slot="3"} 1'
+has 'shale_build_slot_busy{slot="4"} 0'
+has 'shale_build_slot_info{slot="1",folder="one",command="cargo test --locked --test x",landing="no"} 1'
+has 'shale_build_slot_info{slot="3",folder="~/proj \"q\"",command="scripts/land.sh --release dev/x",landing="yes"} 1'
+hasnot 'shale_build_slot_info{slot="2"'
+hasnot 'shale_build_slot_info{slot="4"'
+has 'shale_build_slot_started_timestamp_seconds{slot="1"} 946720800'
+has 'shale_build_slot_started_timestamp_seconds{slot="3"} 946720801'
+has 'shale_build_slot3_paused 1'
+# the queue: oldest first, no subshell, no shell wrapper, no holder
+has 'shale_build_queue_length 3'
+has "shale_build_queue_waiter_info{position=\"1\",folder=\"~/proj \\\"q\\\"\",command=\"scripts/land.sh dev/y\",landing=\"yes\"} $((946700000 + 1000))"
+has "shale_build_queue_waiter_info{position=\"2\",folder=\"one\",command=\"cargo clippy --all-targets\",landing=\"no\"} $((946700000 + 5000))"
+has "shale_build_queue_waiter_info{position=\"3\",folder=\"$TMP/other\",command=\"cargo ${LONG:0:71}...\",landing=\"no\"} $((946700000 + 9000))"
+# timing.log: three valid lines
+has 'shale_build_timing_recent_runs 3'
+has 'shale_build_timing_recent_waited_seconds_avg 13.3'
+has 'shale_build_timing_recent_waited_seconds_max 30'
+has 'shale_build_timing_recent_run_seconds_avg 120.0'
+has 'shale_build_timing_recent_run_seconds_max 200'
+has 'shale_build_timing_last_waited_seconds 0'
+has 'shale_build_timing_last_run_seconds 60'
+# the land lock queue; the count of the old metric is unchanged
+has "shale_land_queue_waiter_info{position=\"1\",branch=\"claude/b\",mode=\"land\"} $((946700000 + 2000))"
+has "shale_land_queue_waiter_info{position=\"2\",branch=\"claude/c,claude/d\",mode=\"land\"} $((946700000 + 3000))"
+has "shale_land_queue_waiter_info{position=\"1\",branch=\"dev/x\\\"y\",mode=\"check\"} $((946700000 + 4000))"
+hasnot 'position="3",branch'
+has 'shale_land_queue_waiting 3'
+# zram (the device without mm_stat is skipped) and the watchdog
+has 'shale_zram_orig_data_bytes{device="zram0"} 8053403648'
+has 'shale_zram_compressed_bytes{device="zram0"} 2387817548'
+has 'shale_zram_mem_used_bytes{device="zram0"} 3251757056'
+has 'shale_zram_disksize_bytes{device="zram0"} 33408679936'
+hasnot 'device="zram1"'
+has 'shale_build_watchdog_stops_total 2'
+has 'shale_build_watchdog_last_stop_timestamp_seconds 946773000'
+# disk use, from the cache
+has "shale_disk_measured_timestamp_seconds $((T5 - 10))"
+has 'shale_worktree_bytes{worktree="one",branch="main"} 1234'
+has 'shale_worktree_bytes{worktree="t\"wo",branch="feature/x"} 99'
+has 'shale_build_cache_bytes{path="~/.cache/a-target",kind="cache-target"} 5000000'
+has 'shale_build_cache_bytes{path="~/.cache/shale-seed/key",kind="seed"} 700'
+has 'shale_build_cache_bytes{path="one/target",kind="worktree-target"} 42'
+[ ! -e "$TMP/cache/disk.tsv.new" ]; ok $? "a fresh cache starts no measuring"
+
+# a stale cache with a measuring running: the old data stays, no second measuring starts
+echo 1 > "$TMP/cache/disk.ts"
+flock "$TMP/cache/disk.lock" sleep 30 >/dev/null 2>&1 &
+HOLD2=$!
+sleep 0.3
+run "$T5" >/dev/null
+has 'shale_disk_measured_timestamp_seconds 1'
+has 'shale_worktree_bytes{worktree="one",branch="main"} 1234'
+pkill -P "$HOLD2" 2>/dev/null; kill "$HOLD2" 2>/dev/null; wait "$HOLD2" 2>/dev/null
+
+# a stale cache and no measuring: the run does not wait for it (background job), which then writes the cache
+mkdir -p "$TMP/home/.cache/a-target" "$TMP/home/.cache/shale-seed/key" "$WT1/target-x"
+head -c 200000 /dev/zero | tr '\0' x > "$TMP/home/.cache/a-target/f"
+head -c 100000 /dev/zero | tr '\0' x > "$TMP/home/.cache/shale-seed/key/f"
+head -c 300000 /dev/zero | tr '\0' x > "$WT1/target-x/f"
+head -c 50000 /dev/zero | tr '\0' x > "$WT1/src.txt"
+echo 1 > "$TMP/cache/disk.ts"
+run "$T5" >/dev/null; ok $? "a stale disk cache does not fail the run"
+for _ in $(seq 100); do [ "$(cat "$TMP/cache/disk.ts")" = "$T5" ] && break; sleep 0.2; done
+[ "$(cat "$TMP/cache/disk.ts")" = "$T5" ]; ok $? "the background job measured and wrote the cache"
+sleep 0.3
+run "$((T5 + 1))" >/dev/null
+has "shale_disk_measured_timestamp_seconds $T5"
+# bytes: a sum at least as big as the files, the target folder not counted in the worktree
+hasre() {
+  N=$((N + 1))
+  if grep -Eq -- "$1" "$PROM"; then echo "ok $N - matches $1"; else echo "not ok $N - matches $1"; FAILED=1; fi
+}
+sizeof() { grep -F -- "$1" "$PROM" | sed 's/.* //'; }
+[ "$(sizeof 'shale_build_cache_bytes{path="~/.cache/a-target",kind="cache-target"}')" -ge 200000 ]; ok $? "a-target is measured (>= 200000 bytes)"
+[ "$(sizeof 'shale_build_cache_bytes{path="~/.cache/shale-seed/key",kind="seed"}')" -ge 100000 ]; ok $? "the seed is measured (>= 100000 bytes)"
+[ "$(sizeof 'shale_build_cache_bytes{path="one/target-x",kind="worktree-target"}')" -ge 300000 ]; ok $? "a target folder in a worktree is measured (>= 300000 bytes)"
+wb=$(sizeof 'shale_worktree_bytes{worktree="one",branch="main"}')
+[ "$wb" -ge 50000 ] && [ "$wb" -lt 250000 ]; ok $? "the worktree is measured without its target folder ($wb bytes)"
+hasre '^shale_worktree_bytes\{worktree="two",branch="main"\} [0-9]+$'
+rm -rf "$TMP/home/.cache" "$WT1/target-x" "$WT1/src.txt"
+
+# missing folders: no metric, no error
+OUT=$(SHALE_BUILD_SLOT_DIR="$TMP/none" SHALE_ZRAM_SYSFS="$TMP/none" SHALE_METRICS_PROC="$TMP/none" SHALE_METRICS_DISK_TTL=999999999 RUN_CACHE="$TMP/cache2" run "$T5"); ok $? "missing build-slot, zram and proc folders do not fail the run: $OUT"
+hasnot 'shale_build_slot'
+hasnot 'shale_build_queue'
+hasnot 'shale_build_timing'
+hasnot 'shale_build_watchdog'
+hasnot 'shale_zram'
+hasnot 'shale_land_queue_waiter_info{'
+hasnot 'shale_worktree_bytes'
+hasnot 'shale_disk_measured'
+has 'shale_land_queue_waiting 3'
 
 # --- the output directory is missing ------------------------------------------------------------------------------------------
 OUT=$(PATH="$FAKE/bin:$PATH" SHALE_METRICS_DIR="$TMP/nope" SHALE_METRICS_CACHE_DIR="$TMP/cache" bash "$TMP/repo/scripts/dev-metrics.sh" 2>&1); rc=$?
