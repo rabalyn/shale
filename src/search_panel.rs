@@ -22,7 +22,7 @@ pub struct SearchBox {
     check: search_all::query::Cache,
     /// the selected hit while the list is browsed with the keyboard (an index into the hits)
     pub sel: Option<usize>,
-    /// the hit chosen with the list keys while the box still has the keyboard (NAV-076): Enter opens it
+    /// the hit chosen with the list keys while the box still has the keyboard (NAV-077): Enter opens it
     pub box_sel: Option<usize>,
     /// scroll the selected hit into view on the next frame
     pub(crate) scroll: bool,
@@ -95,7 +95,7 @@ impl ShaleApp {
         // ↓ in the box goes into the result list (checked before the box sees the key)
         let box_focused = ui.ctx().memory(|m| m.has_focus(id));
         let down_from_box = box_focused && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown));
-        // the keys of the list windows (Ctrl+J / Ctrl+K) choose a hit with the keyboard staying in the box (NAV-076)
+        // the keys of the list windows (Ctrl+J / Ctrl+K) choose a hit with the keyboard staying in the box (NAV-077)
         let (box_next, box_prev) = if box_focused { ui.input_mut(|i| (self.keymap.take(i, KeyAction::ListNext), self.keymap.take(i, KeyAction::ListPrev))) } else { (false, false) };
         // Tab / Shift+Tab choose the source (NAV-055), in the box and while the list is browsed. They are
         // taken before the box is drawn: egui moves the focus on Tab, and the box must not get it.
@@ -133,7 +133,7 @@ impl ShaleApp {
             self.search.enter_wanted = false;
         }
         let enter_from_box = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        // Enter with a hit chosen from the box opens that hit (NAV-076)
+        // Enter with a hit chosen from the box opens that hit (NAV-077)
         let enter_open = if enter_from_box { self.search.box_sel.take() } else { None };
         if r.changed() || !(r.has_focus() || enter_from_box) {
             self.search.box_sel = None;
@@ -481,9 +481,9 @@ mod tests {
         assert!(matches!(app.actions.pop(), Some(Action::Open { rel, .. }) if rel == Path::new("apple notes.md")));
     }
 
-    // spec: NAV-076
+    // spec: NAV-077
     #[test]
-    fn nav_076_ctrl_j_k_choose_a_hit_from_the_search_box() {
+    fn nav_077_ctrl_j_k_choose_a_hit_from_the_search_box() {
         let (mut app, _d) = browse_app("boxjk");
         let ctx = egui::Context::default();
         let mut t = 0.0;
