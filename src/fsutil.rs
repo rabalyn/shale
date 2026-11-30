@@ -265,12 +265,16 @@ pub fn removable_folder(data: &Path, folder: &Path, allowed: &[PathBuf], what: &
 /// folder when there is one (already private), else in the system temp folder, where an existing
 /// path of that name that is not a folder of the current user is refused.
 pub fn private_temp_root(prefix: &str) -> io::Result<PathBuf> {
+    private_temp_root_in(&crate::userdirs::runtime_dir().unwrap_or_else(crate::userdirs::temp_dir), prefix)
+}
+
+/// [`private_temp_root`] below the folder `base`, which the caller picked (a short one, for a socket).
+pub fn private_temp_root_in(base: &Path, prefix: &str) -> io::Result<PathBuf> {
     #[cfg(unix)]
     let who = unsafe { libc::geteuid() }.to_string();
     // Windows: the system temp folder is the user's own (`%TEMP%` inside the profile, DATA-014)
     #[cfg(not(unix))]
     let who = String::from("user");
-    let base = crate::userdirs::runtime_dir().unwrap_or_else(crate::userdirs::temp_dir);
     let dir = base.join(format!("{prefix}-{who}"));
     if let Ok(m) = fs::symlink_metadata(&dir) {
         #[cfg(unix)]

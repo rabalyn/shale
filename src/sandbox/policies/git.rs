@@ -357,7 +357,7 @@ pub fn remote(run: &GitRun, remote: &Remote) -> Policy {
 /// Shale that started git for the token there), the socket that `SSH_AUTH_SOCK` names (the person's ssh-agent) and the
 /// sockets of the name lookup (it has the network).
 fn remote_sockets(run: &GitRun) -> Vec<PathBuf> {
-    let askpass = crate::fsutil::private_temp_root(crate::gitsync::askpass_channel::ROOT_PREFIX).ok();
+    let askpass = crate::gitsync::askpass_channel::root().ok();
     let agent = run.env("SSH_AUTH_SOCK").map(PathBuf::from).filter(|p| p.is_absolute());
     askpass.into_iter().chain(agent).chain(crate::sandbox::curl::resolver_sockets()).collect()
 }
