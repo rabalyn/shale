@@ -18,7 +18,9 @@
 #       `tests/ext-env/` (the Playwright tests of the browser extension, CLIP-016 to CLIP-031, in the pinned image with no network:
 #       `run` calls `tests/ext-env/ext-env.sh setup`, which fetches the image and the one npm package on the first run only, then
 #       `ext-suite`), not part of the "all" of the CI (the Forgejo runner has not been tried with the Chromium of the image; land.sh runs it
-#       whenever those files change), `matrix_env` for `src/matrix/`,
+#       whenever those files change), `ui_env` for `tests/ui-env/`, `tests/ui_env_script.rs`, `docs/screenshots/regen.sh` and the
+#       `setup-certs.sh` of the mail and CalDAV stacks (the fence and the fresh profile of the UI tests, DEV-064 to DEV-067: it builds the
+#       image of `tests/ui-env/` and needs no stack; not part of the "all" either), `matrix_env` for `src/matrix/`,
 #       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file); all six of the others when
 #       `.forgejo/workflows/ci.yml` or this script changes; scripts/land.sh runs those suites locally
 #       (FORGE-011, #447)
@@ -99,6 +101,7 @@ case "${1:-}" in
     if printf '%s\n' "$files" | grep -Eq '^(src/netshare_env_tests\.rs|src/fsutil\.rs|src/vault\.rs|tests/smb-env/)'; then out="$out smb_fuse_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(extension/|tests/ext-env/|scripts/extension-crx\.mjs)'; then out="$out extension_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/matrix/|tools/matrix-seed/|Cargo\.lock$)'; then out="$out matrix_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(tests/ui-env/|tests/ui_env_script\.rs|docs/screenshots/regen\.sh|tests/(mail|caldav)-env/setup-certs\.sh)'; then out="$out ui_env"; fi
     echo "${out# }"
     ;;
 
@@ -182,7 +185,7 @@ case "${1:-}" in
 
     # the suites to run: the list of `suites` (land.sh), unset = all (the tag CI)
     suites=${SHALE_ENV_TESTS_SUITES-calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env}
-    need_caldav=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no
+    need_caldav=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no; need_ui=no
     for suite in $suites; do
       case $suite in
         smb_fuse_env) need_smb=yes ;;
@@ -192,6 +195,7 @@ case "${1:-}" in
         forgejo_env) need_forgejo=yes ;;
         tex_env) need_tex=yes ;;
         matrix_env) need_matrix=yes ;;
+        ui_env) need_ui=yes ;;
         *) echo "SHALE_ENV_TESTS_SUITES names an unknown suite: '$suite'" >&2; exit 1 ;;
       esac
     done
@@ -215,6 +219,7 @@ case "${1:-}" in
     smb_sh=${SHALE_SMB_ENV_SH:-tests/smb-env/smb-env.sh}
     texenv=${SHALE_TEX_ENV_SH:-tests/tex-env/tex-env.sh}
     ext_sh=${SHALE_EXT_ENV_SH:-tests/ext-env/ext-env.sh}
+    ui_sh=${SHALE_UI_ENV_SH:-tests/ui-env/ui-env.sh}
 
     # the Matrix suite runs against the stack on the homelab: it needs no container engine and does not take the lock of the
     # podman stacks (two checkouts may sign in to the Matrix stack at once, every test signs out its own device)
@@ -309,6 +314,8 @@ case "${1:-}" in
       if [ "$need_mail" = yes ]; then sh "$mail_sh" reset >/dev/null 2>&1 || true; fi
       if [ "$need_forgejo" = yes ]; then sh "$forgejo_sh" reset >/dev/null 2>&1 || true; fi
       if [ "$need_smb" = yes ]; then sh "$smb_sh" reset >/dev/null 2>&1 || true; fi
+      # the internal network of the UI tests and its helper containers (the stacks above are only disconnected from it)
+      if [ "$need_ui" = yes ]; then bash "$ui_sh" down >/dev/null 2>&1 || true; fi
     }
     cleanup() {
       # an interrupt: a background job ignores SIGINT, so stop the jobs and what they started
@@ -338,6 +345,8 @@ case "${1:-}" in
     # the extension tests (CLIP-016 to CLIP-031, tests/ext-env/): the pinned image and the one npm package, fetched on the
     # first run only (`setup` does nothing when both are there); the tests themselves run with no network
     if [ "$need_ext" = yes ]; then start_job ext-setup sh "$ext_sh" setup; prepare="$prepare ext-setup"; fi
+    # the image of the UI tests (tests/ui-env/, DEV-066): built once here, the tests use it
+    if [ "$need_ui" = yes ]; then start_job ui-image bash "$ui_sh" image; prepare="$prepare ui-image"; fi
     # shellcheck disable=SC2086 # the names are words
     collect $prepare
     # shellcheck disable=SC2086
@@ -352,6 +361,10 @@ case "${1:-}" in
     fi
     if [ "$need_tex" = yes ] && [ -n "$(failed_of tex-build)" ]; then
       echo "the TeX image could not be built" >&2
+      exit 1
+    fi
+    if [ "$need_ui" = yes ] && [ -n "$(failed_of ui-image)" ]; then
+      echo "the image of the UI tests could not be built (tests/ui-env/ui-env.sh image)" >&2
       exit 1
     fi
     if [ "$need_ext" = yes ] && [ -n "$(failed_of ext-setup)" ]; then
