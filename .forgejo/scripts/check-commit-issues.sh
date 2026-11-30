@@ -1,7 +1,8 @@
 #!/bin/sh
 # Fails when a commit names no issue (spec FORGE-008): every commit in BASE..HEAD, merge commits
 # excepted, must contain an issue reference (`#N`, `Refs #N`, `Closes #N`, `raba/shale#N`) or its
-# message must start with `no-issue:`.
+# message must start with `no-issue:`. A security fix under embargo has no public issue yet: it may
+# name its security reference instead, `SEC-B<n>` (a batch) or `SEC-<nnn>` (a rule), as a word.
 #   sh .forgejo/scripts/check-commit-issues.sh <base> <head>
 # <base> is the commit before the change: the `before` of a push, the base of a pull request.
 # When it is empty, all zeros (a new branch) or not in the repository (a force push replaced it),
@@ -12,6 +13,8 @@
 # replaces it (the test does).
 set -u
 CUTOFF="${SHALE_ISSUE_CHECK_CUTOFF:-dbad07dfe05e8f34a137781c2d9b7277fd1c2b3e}"
+# `SEC-B13`, `SEC-060`: upper case, not part of a longer word (`RUSTSEC-2026-0001`, `SECTION-1`).
+SEC_REF='(^|[^A-Za-z0-9_-])SEC-(B[0-9]+|[0-9]{3})($|[^A-Za-z0-9_-])'
 BASE="${1:-}"
 HEAD_REV="${2:-}"
 [ -n "$HEAD_REV" ] || { echo "usage: check-commit-issues.sh <base> <head>" >&2; exit 2; }
@@ -37,11 +40,12 @@ for c in $(git rev-list --no-merges "$@"); do
   MSG=$(git log -1 --format=%B "$c")
   case "$MSG" in "no-issue:"*) continue ;; esac
   printf '%s\n' "$MSG" | grep -Eq '#[0-9]+' && continue
+  printf '%s\n' "$MSG" | grep -Eq "$SEC_REF" && continue
   echo "error: commit $(git rev-parse --short "$c") names no issue: $(git log -1 --format=%s "$c")" >&2
   BAD=1
 done
 if [ "$BAD" = 1 ]; then
-  echo "Name the issue in each commit (\"Refs #N\", \"Closes #N\", \"raba/shale#N\") or start the message with \"no-issue:\" (typo or formatting fixes only)." >&2
+  echo "Name the issue in each commit (\"Refs #N\", \"Closes #N\", \"raba/shale#N\"), a security reference (\"Refs SEC-B13\", \"SEC-060\"), or start the message with \"no-issue:\" (typo or formatting fixes only)." >&2
   exit 1
 fi
 echo "Commit check passed ($CHECKED commit(s) checked)."
