@@ -800,6 +800,13 @@ impl ShaleApp {
         app
     }
 
+    /// Tests: [`build_with`](Self::build_with) with a window's context (the vault is read in the background), and a
+    /// window that touches nothing of the machine. A test builds no window another way.
+    #[cfg(test)]
+    pub(crate) fn build_test_window(opts: Options, persist: bool, window: &egui::Context) -> Self {
+        Self::build_with(opts, persist, Some(window)).with_silent_machine()
+    }
+
     /// Tests: a window that touches nothing of the machine it runs on: no system file dialog, no system
     /// notifications and no sound, and no look at the clip spool of the person's data folder.
     #[cfg(test)]
