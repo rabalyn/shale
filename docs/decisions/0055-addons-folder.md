@@ -1,8 +1,8 @@
 # ADR-0055: One addons folder for everything a source brings into a vault, one dated layout, and an automatic one-time move of existing vaults
 
-- **Status**: Proposed (2026-11-30; the owner reviews this record before any code is written, #890)
+- **Status**: Accepted (2026-11-30, owner; the open questions are decided below, #890)
 - **Date**: 2026-11-30
-- **Specs**: ADDON-001 to ADDON-024 ([`docs/spec/addons.md`](../spec/addons.md), all SHOULD BE); the rows of existing spec files that change are listed in "Rows that change" below, not edited now
+- **Specs**: ADDON-001 to ADDON-030 ([`docs/spec/addons.md`](../spec/addons.md), all SHOULD BE); the rows of existing spec files that change are listed in "Rows that change" below, not edited now
 - **Issues**: #890 (this record, the specs, then the code); related: #875 (the dated folders of the Zammad sync), #878 (every source in data usage, caches, retention), #891 (the Unlinked notes view ignores source folders), #835 and #836 (personal-data guards)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md), [ADR-0003](0003-data-safety.md) (never lose a user's file), [ADR-0004](0004-link-resolution-and-paths.md) (paths, link rewriting), [ADR-0005](0005-where-state-lives.md), [ADR-0054](0054-zammad-tickets.md) (Zammad tickets as notes)
 - **Amends**: ADR-0054 §4 (where a ticket's note and files live) and the rule that the sync never moves anything (ZAM-036), for one move
@@ -70,15 +70,20 @@ addons/<source folder>/
 - `<YYYY>/<MM>` is the **item's own date** in local time, never the import or sync date, so an item
   stays in one place for its whole life: a mail, its `Date`; an event, its start; a ticket,
   `created_at` (a new article does not move it); a clip, its capture time; a chat archive day, that
-  day; a post, its date. An item with no usable date goes to the month of the import, once, and keeps
-  that place.
+  day; a post, its date. An item with no date of its own goes into the month Shale first wrote it, kept from then on.
 - A source's files go to its own `data/`, **not** to `z_media/`. `z_media/<YYYY>/<MM>/` stays for the
   person's own files (EDIT-003) and for what the person drops into a note.
 - The name of the note and of its files keeps the source's rule (IMP-003 `YYYY-MM-DD Subject`,
-  ZAM-050 `<number> <title>`); only the folder around it is new. The folder is made on first use.
+  ZAM-050 `<number> <title>`); only the folder around it is new. **On Windows, when the whole path
+  would pass 260 characters, only the title part of the file name is shortened** (to fit, link-safe);
+  the number or date part stays and the full title stays inside the note (its heading or property).
+- A **free subfolder** below the source folder stays possible (`addons/Mail/<free>/<YYYY>/<MM>/`, the
+  Import dialog's folder box, IMP-006); the date levels always follow it. The folder is made on first use.
 - A note is found by its identity (the `zammad-id`, the `message-id`, the `room-id`, the clip's source
   URL and time), anywhere below the source folder, as ZAM-050 does today, so a note the person moved
-  within the source folder is still the item's note, and the sync does not write a second one.
+  within the source folder is still the item's note, never moved back, and the sync does not write a
+  second one. A note the person drags **out of `addons/`** stays private by its type (the guards and
+  publishing look at the type, not only the folder), and Shale **says so** when it happens.
 - The chat archive keeps its own inner levels (`<account>/<room>/`) and puts the date levels below
   them (`Chat/<account>/<room>/<YYYY>/<MM>/<day>.md`); the account and room parts are not a second
   source.
@@ -87,8 +92,8 @@ addons/<source folder>/
 
 | Addon (folder below `addons/`) | Today's deviation |
 |---|---|
-| Zammad tickets | none after #875 (dated), but under `Zammad-Tickets/` at the root |
-| Zammad address book (`Zammad-Kontakte`) | flat, at the root; gets the dated layout by `created_at` of the user record, or the month of the first sync when Zammad gives none |
+| Zammad tickets | not released yet: ships in its final layout (see 5), no move |
+| Zammad address book (`Zammad-Kontakte`) | not released yet: ships in its final layout, dated by `created_at` of the user record, or the month Shale first wrote it when Zammad gives none |
 | Chat archive | undated per room, at the root |
 | Mail and event import | folder asked each time; files in `z_media/` |
 | Social import | folder used last; files in `z_media/` |
@@ -110,7 +115,7 @@ On the first start of the version that brings this, **per vault**, Shale finds t
 outside the addons folder and moves them into the layout:
 
 1. **Finding**: from the settings (the one function that names the source folders, shared with #891 and
-   #878), and by type (`zammad-ticket`, `chat-*`, `type: email`/`event` with an import folder, `social-post`)
+   #878), and by type (`chat-*`, `type: email`/`event` with an import folder, `social-post`)
    for notes the settings do not name. Anything the person's own people folder or `z_media/` holds is
    not touched, except a mail or clip picture that a moved note embeds: it goes to `data/` with the
    note **only when no other note embeds it** (otherwise it is copied, and the original stays).
@@ -120,20 +125,30 @@ outside the addons folder and moves them into the layout:
 3. **Each note** to its dated folder (3.), **its files** to `data/`, and **every link rewritten** that
    points to a moved note or file: wikilinks, Markdown links, embeds, properties that hold links
    (ADR-0004, VAULT-013, VAULT-016), in every note of the vault, with the same rewrite engine rename
-   uses. The settings that held the old folders are rewritten to the relative form.
+   uses. A source folder outside `addons/` today (`Archiv/Chat`, a clip folder at the root) is moved to `addons/<its last folder name>`; **its setting and the links to it are rewritten** too.
 4. **A file that cannot be moved** (locked, no permission, a name that the target cannot hold, a clash
    that the person's own file causes) **stays, is named in the result, and is tried again at the next
-   start**. A clash never overwrites (DATA-013): the second file gets a number. A move is a copy, a
+   start**; Settings → Vault also has a **Move now** button that runs the job again at once. A clash never overwrites (DATA-013): the second file gets a number. A move is a copy, a
    check of the size and hash, a removal of the original, per file, so a crash loses nothing (ADR-0003);
-   a journal in the vault's device-local state (`.shale/`-free, ADR-0005) lets the next start resume.
+   a journal in the vault's device-local state (`.shale/`-free, ADR-0005) lets the next start resume. **An interrupted move resumes before any sync of the vault runs**; the syncs of a vault wait for the move.
 5. **One commit** in the vault's history (the vault has git: one commit "Move source folders into
    addons/", containing only the move; a vault without git gets the same via the file history
    snapshot, HIST). Sync is paused while the move runs and the commit is made before the next sync, so
    a second device sees a rename, not a delete and a new tree.
 6. **Once**: the done state is a per-vault marker (`addons-moved` with a version in the vault's
    settings, so a second device of the same synced vault finds the files moved already and does
-   nothing). A source folder that appears outside `addons/` later (an old setting on a device that did
-   not update) is moved by the same job the next time it finds one.
+   nothing). The move happens **at once**, without waiting for other devices. A Shale that knows the
+   marker, on a device that did not move itself, **warns "update Shale" and stops writing into the
+   sources** until the device runs the new version. **An older Shale cannot know the marker, so it may
+   recreate the old source folders (and write new items there) until it updates.** For the released
+   sources (chat archive, mail and social imports, clips) the move **runs again at every start** (and
+   by Move now) and picks up whatever an older device wrote into an old folder, by the same job
+   (5.1 to 5.5).
+
+   **Zammad is not part of the move.** The Zammad sync has never been released (the owner's own local
+   tests are its only use), so no vault holds old-layout tickets or contacts. It ships in its final
+   layout (#875 plus #890) before its first release, and its tickets cannot be duplicated across the
+   old and the new place; there is no clash rule and no trash path for it.
 7. **The one exception** to the rule that a sync never moves anything: ZAM-036 and its siblings (the
    sync never deletes, trashes or moves a note, a folder or a file) get this single, named exception,
    scanned for the way ZAM-036's test scans: the move code is in one module (`addons/migrate.rs`), and
@@ -174,7 +189,7 @@ outside the addons folder and moves them into the layout:
 5. **Date by import time.** Rejected: an item would move when it is refreshed, and a re-import would
    write the same item twice.
 6. **Move only on request ("Move now" button).** Rejected by the owner: automatic, once, with a
-   result line. A button stays available to retry (open question 7).
+   result line. A **Move now** button stays available to retry (owner, Q7).
 7. **Fixed folder name `addons/`, not a setting.** A person who already has an `addons` folder of their
    own needs another name; a setting costs one row and the checks of 2. exist anyway.
 
@@ -185,50 +200,37 @@ outside the addons folder and moves them into the layout:
 - **Cost**: a large one-time move with link rewriting in every vault (the riskiest part: it touches
   notes the person wrote, because they link to moved notes); sync clients see a lot of renames once;
   a vault used on two devices needs both updated, or the older device recreates the old folders
-  (handled by the marker and the rerun in 5.6, but the older device's sync is held until it updates:
-  open question 8).
+  (the marker of 5.6 stops a Shale that knows it; an older Shale cannot know it and may recreate the
+  old folders until it updates, which the next new Shale moves again).
 - **Risk and its test**: link rewriting at the scale of a vault with thousands of mails; covered by a
   fixture vault with every source, the person's own notes linking in and out, a moved-and-edited note,
   a locked file, and a crash between copy and removal.
 - **Settings of existing users** keep working: an old absolute-looking or vault-relative source folder
-  setting is converted by the move; a setting that cannot be converted (open question 2) is named and
+  setting is converted by the move; a setting that cannot be converted is named and
   the source is paused, not written to a wrong place.
 - **Windows long paths**: `addons/<source>/<YYYY>/<MM>/<name>.md` plus `data/<YYYY>/<MM>/<item> files/<file>`
-  is deeper than today's paths (open question 4).
+  is deeper than today's paths: past 260 characters the title part of a name is shortened (3.).
 
-## Open questions for the owner
+## Decided by the owner (2026-11-30, comment on #890)
 
-1. **The setting's name and place**: `addons-folder` in the vault's `.shale/settings.json` (CFG-006) and
-   a field in Settings → Vault ("Folder for synced and imported sources")? And is `addons` the right
-   default, or something the person reads more easily (`Sources`, `Quellen`, `Import`)? The person's
-   language is not used for folder names elsewhere (`Zammad-Tickets`, `Chat`, `Adressbuch` mix them).
-2. **A source folder setting that points outside the new folder today** (the chat folder is `Archiv/Chat`,
-   the clip folder is the vault root, a mail folder is `Projects/Mail`): move it into `addons/<last part>`
-   (my proposal, keeping the person's last folder name), refuse and name it, or leave the source where it
-   is and add it to the "old folder not moved yet" list of #891 for good?
-3. **A person's manual moves inside `addons/`** (a ticket note dragged to another year, a mail moved
-   into a project folder below its source): found by identity and never moved back (my proposal, as
-   ZAM-050 does), or put back by the sync? And a note the person drags **out** of `addons/` into the
-   vault: it is no longer private by folder (the guards would not see it), so does Shale keep treating
-   it as private by its type, and say so?
-4. **Windows long paths**: the deepest path adds about 40 characters over today's. Refuse and name items
-   that pass 260 characters, shorten the title part of the file name (the ticket title is frozen at
-   creation, ZAM-050), or rely on the long-path setting where it is on?
-5. **The order of the move and a running sync**: my proposal is that the move starts before any sync of
-   the vault (the first start of the new version), the syncs wait for it, and nothing writes into the old
-   folders meanwhile; a source that fetches while the person opens the vault again after a killed move
-   resumes the journal first. Is waiting acceptable for a vault with a long move, or should a sync run
-   on while only the finished folders count?
-6. **Which of two `zammad-ticket` notes wins** when both the old and the new place hold the same
-   `zammad-id` (an older device synced a flat copy): keep the newer by `updated_at`, and the other goes to
-   the vault's trash (ZAM-047), or keep both and name the clash?
-7. **A "Move now" and "Check again" button** for a file the first run could not move (Settings → Vault),
-   or only the next start (as the issue says)?
-8. **A second device that still runs the old version** of a synced vault: should the move wait until
-   every device that last synced is known to be updated (a version marker in the vault, a banner on the
-   old device), or move at once and accept that the old device recreates folders until it updates?
-9. **Social and mail import folders** keep a free folder box in the Import dialog today (IMP-006). Should
-   the dialog stay free-form below the addons folder (a person who files mails by project:
-   `addons/Mail/Projects/X/<YYYY>/<MM>`), or is the source folder fixed and only the date levels follow?
-10. **A source whose items have no date of their own** (a chat room's info note, a Zammad user with no
-    `created_at`): the month of first use, as proposed in 3. and 4.?
+1. **The setting's name and place, and the default.** The default is `addons`, a vault setting in
+   Settings → Vault.
+2. **A source folder setting that points outside the new folder today.** The source is moved to
+   `addons/<its last folder name>`, and its setting and the links to it are rewritten (5.3).
+3. **A person's manual moves.** A note moved inside `addons/` is found by its id and never moved back.
+   A note dragged out of `addons/` stays private by its type (guards, publishing), and Shale says so (3.).
+4. **Windows paths over 260 characters.** Only the title part of the file name is shortened; the number
+   or date part stays, and the full title stays inside the note (3.).
+5. **The move and a running sync.** The syncs of a vault wait for the move; an interrupted move resumes
+   before any sync runs (5.4).
+6. **The same ticket in the old and the new place.** Dropped: the Zammad sync has never been
+   released, so no vault holds old-layout tickets. Zammad ships in its final layout (#875 plus #890)
+   before its first release and is not part of the move (5.6).
+7. **A file that could not be moved.** It is tried again at the next start, and Settings → Vault has a
+   **Move now** button (5.4).
+8. **A device on the old version.** The move happens at once and a version marker goes into the vault;
+   a Shale that knows it warns "update Shale" and stops writing into the sources; an older Shale cannot
+   know the marker and may recreate the old folders until it updates (5.6).
+9. **The Import dialog.** A free subfolder below the source folder stays possible
+   (`addons/Mail/<free>/<YYYY>/<MM>/`); the date levels always follow (3.).
+10. **An item with no date of its own.** It goes into the month Shale first wrote it, kept from then on (3.).
