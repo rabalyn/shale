@@ -720,6 +720,14 @@ pub(super) struct Entry {
     pub(super) dest: Option<Dest>,
     /// a part of a book is set in bold
     pub(super) bold: bool,
+    /// a long label goes on in further lines under the text after its first `: `, as LaTeX's lists of
+    /// figures do (PDF-032); else it is cut with an ellipsis
+    pub(super) wrap: bool,
+}
+
+/// The height of a list entry of `lines` lines: the first has the room of a contents line, the others are closer.
+fn contents_height(size: f32, lines: usize) -> f32 {
+    size * (CONTENTS_LINE + lines.saturating_sub(1) as f32 * 1.3)
 }
 
 /// `text` shortened with an ellipsis to fit `room` points.
@@ -868,12 +876,12 @@ impl<'a> Writer<'a> {
 
     /// [`Writer::reserve_contents`] with some more room above each line (in points).
     pub(super) fn reserve_contents_gapped(&mut self, gaps: &[f32]) -> Vec<(usize, f32)> {
-        self.reserve_list("Contents", gaps, self.opts.toc_break).1
+        self.reserve_list("Contents", gaps, &vec![1; gaps.len()], self.opts.toc_break).1
     }
 
     /// A titled list of lines whose page numbers are drawn later, as [`Writer::reserve_contents_gapped`]
     /// does for the contents; `new_page` starts a page after it. Gives where the title stands too.
-    pub(super) fn reserve_list(&mut self, title: &str, gaps: &[f32], new_page: bool) -> (Dest, Vec<(usize, f32)>) {
+    pub(super) fn reserve_list(&mut self, title: &str, gaps: &[f32], lines: &[usize], new_page: bool) -> (Dest, Vec<(usize, f32)>) {
         let base = self.opts.font_pt;
         if self.y > self.top + 0.5 {
             self.y += base * 0.8;
@@ -899,14 +907,15 @@ impl<'a> Writer<'a> {
         self.paragraph(&head, x, cw);
         self.y += base * 0.6;
         let mut slots = Vec::with_capacity(gaps.len());
-        for gap in gaps {
-            if self.y + gap + base * CONTENTS_LINE > self.h - self.bottom {
+        for (gap, n) in gaps.iter().zip(lines) {
+            let height = contents_height(base, *n);
+            if self.y + gap + height > self.h - self.bottom {
                 self.new_page();
             } else {
                 self.y += gap;
             }
             slots.push((self.page, self.y));
-            self.y += base * CONTENTS_LINE;
+            self.y += height;
         }
         if new_page {
             self.new_page();
@@ -931,22 +940,49 @@ impl<'a> Writer<'a> {
             let number = e.dest.map(|d| self.doc.page_label(d.page)).unwrap_or_default();
             let nw = crate::pdf::write::text_width(kind, size, &number);
             let style = |c| TextStyle { bold: e.bold, ..TextStyle::plain(kind, size, c) };
-            let room = right - x - nw - size * 1.5;
-            let label = fit_text(kind, &e.label, size, room);
-            let lw = crate::pdf::write::styled_width(&style(ink), &label) + if e.bold && restyle(kind, true, false).1 { size * 0.3 } else { 0.0 };
-            let base = top + size * 1.08;
-            let unit = crate::pdf::write::text_width(kind, size, ". ");
-            let dots = (((right - nw - size * 0.5) - (x + lw + size * 0.5)) / unit).floor().max(0.0) as usize;
+            // the lines of the label, the later ones indented by `hang` (PDF-032)
+            let (hang, lines) = if e.wrap { self.wrapped_label(&e.label, x) } else { (0.0, vec![fit_text(kind, &e.label, size, right - x - nw - size * 1.5)]) };
             let p = self.doc.page(*page);
-            p.text(style(ink), x, base, &label);
-            if dots > 0 {
-                p.text(style(grey), right - nw - size * 0.5 - dots as f32 * unit, base, &". ".repeat(dots));
-            }
-            if let Some(d) = e.dest {
-                p.text(style(ink), right - nw, base, &number);
-                p.jump(left, *top, right - left, size * CONTENTS_LINE, d);
+            let last = lines.len() - 1;
+            for (n, line) in lines.iter().enumerate() {
+                let lx = if n == 0 { x } else { x + hang };
+                let base = top + size * 1.08 + n as f32 * size * 1.3;
+                p.text(style(ink), lx, base, line);
+                if n == last {
+                    // the dots and the page number are on the last line
+                    let lw = crate::pdf::write::styled_width(&style(ink), line) + if e.bold && restyle(kind, true, false).1 { size * 0.3 } else { 0.0 };
+                    let unit = crate::pdf::write::text_width(kind, size, ". ");
+                    let dots = (((right - nw - size * 0.5) - (lx + lw + size * 0.5)) / unit).floor().max(0.0) as usize;
+                    if dots > 0 {
+                        p.text(style(grey), right - nw - size * 0.5 - dots as f32 * unit, base, &". ".repeat(dots));
+                    }
+                    if let Some(d) = e.dest {
+                        p.text(style(ink), right - nw, base, &number);
+                        p.jump(left, *top, right - left, contents_height(size, lines.len()), d);
+                    }
+                }
             }
         }
+    }
+
+    /// A long label of a list of figures or tables in lines: its prefix ("Figure 2: ") stands on the
+    /// first, the text after it goes on in the lines under itself. Gives the width of the prefix (the
+    /// indent of the later lines) and the text of each line, the first with the prefix. The room is the
+    /// same when the list is reserved and when it is drawn (a page number is taken as four digits), so the
+    /// lines agree.
+    pub(super) fn wrapped_label(&self, label: &str, x: f32) -> (f32, Vec<String>) {
+        let size = self.opts.font_pt;
+        let kind = self.opts.headings();
+        let (prefix, rest) = label.find(": ").map_or(("", label), |at| label.split_at(at + 2));
+        let hang = crate::pdf::write::text_width(kind, size, prefix);
+        let room = (self.left + self.cw() - x - hang - crate::pdf::write::text_width(kind, size, "0000") - size * 1.5).max(size);
+        let wrapped = wrap_pieces(&[Piece::plain(rest, size, Rgba(30, 30, 30, 255), false).in_font(kind)], room);
+        let mut lines: Vec<String> = wrapped.iter().map(|l| l.iter().map(|p| p.text.as_str()).collect::<String>().trim_end().to_string()).collect();
+        if lines.is_empty() {
+            lines.push(String::new());
+        }
+        lines[0] = format!("{prefix}{}", lines[0]);
+        (hang, lines)
     }
 
     /// Lay out pieces from `x0` with width `avail`; moves `y`.
@@ -1267,6 +1303,10 @@ impl<'a> Writer<'a> {
             if line_links.len() == 1 && line_links[0].embed && trimmed.len() == line_links[0].range.len() {
                 // alone on its line a formula SVG is display math, centred (PDF-042)
                 if let Some(svg) = crate::math::svg::embedded(&line_links[0].target).filter(|_| opts.embeds) {
+                    // with a figure label it is a figure: its number and caption above or below, its label lands (PDF-032)
+                    if let Some((v, entry)) = view.as_deref().and_then(|v| v.label_on(thesis::Kind::Figure, i).map(|e| (v, e))) {
+                        self.set_float(v, entry);
+                    }
                     self.display_math(&svg.tex, base, None);
                     i += 1;
                     continue;
@@ -1727,12 +1767,14 @@ impl<'a> Writer<'a> {
     }
 
     /// A formula alone on its lines (PDF-012): centred in display style, or its TeX as a code block
-    /// when it cannot be typeset (EDIT-049).
+    /// when it cannot be typeset (EDIT-049). A formula SVG with a figure label (PDF-032) has the caption
+    /// `set_float` made above or below it, kept on its page with it, and its label lands.
     fn display_math(&mut self, tex: &str, base: f32, number: Option<(String, String)>) {
         match crate::math::typeset(tex, base * crate::math::DISPLAY_SCALE, true) {
             Ok(f) => {
                 let l = &f.layout;
-                self.need(l.height() + base * 0.8);
+                self.need(l.height() + base * 0.8 + self.float_room());
+                self.begin_float();
                 let x = self.left + ((self.cw() - l.width) / 2.0).max(0.0);
                 let y = self.y + base * 0.4 + l.ascent;
                 let ink = print_color(theme::Palette::shale().text);
@@ -1745,14 +1787,18 @@ impl<'a> Writer<'a> {
                     self.p().text(TextStyle::plain(font, base, ink), at, y, &number);
                 }
                 self.y += l.height() + base * 0.8;
+                self.end_float();
             }
             Err(_) => {
                 if let Some((key, _)) = number {
                     self.land(key);
                 }
+                self.need(self.float_room() + base * 3.0);
+                self.begin_float();
                 let lines: Vec<&str> = tex.trim_matches('\n').lines().collect();
                 self.code_block("", &lines, base * 0.9);
                 self.y += base * 0.5;
+                self.end_float();
             }
         }
     }
@@ -2087,7 +2133,7 @@ fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpti
         Some(n) => format!("{n} {}", plain[&line]),
         None => plain[&line].clone(),
     };
-    let entries: Vec<Entry> = contents.iter().map(|(line, level, title, _)| Entry { level: *level, label: label(*line, title), dest: places.get(line).copied(), bold: false }).collect();
+    let entries: Vec<Entry> = contents.iter().map(|(line, level, title, _)| Entry { level: *level, label: label(*line, title), dest: places.get(line).copied(), bold: false, wrap: false }).collect();
     w.draw_contents(&entries, &slots);
     // the bookmarks of PDF readers: every # to ###### heading, nested by level
     for (line, level, title, _) in &heads {

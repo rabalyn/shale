@@ -286,3 +286,27 @@ fn pdf_041_the_marker_prints_the_list_sorted_with_the_heading_of_the_language_an
     assert!(!t.contains("List of Abbreviations") && !t.contains("shale:") && t.contains("@abbr:ml"), "{t}");
     assert!(warnings.iter().any(|w| w.contains("abbr:ml")), "{warnings:?}");
 }
+
+const LONG_CAPTION: &str = "This is an important formula, and the scholars already argue about the consequences of this truth for every later chapter.";
+
+// spec: PDF-032, PDF-042
+#[test]
+fn pdf_032_a_labelled_formula_svg_is_a_figure_with_number_caption_and_landing_in_the_list_of_figures() {
+    let note = format!("<!-- shale: list-of-figures -->\n\nSee @fig:formel.\n\n![[formula 1.svg | {LONG_CAPTION}]]{{#fig:formel}}\n\nAnd a plain one:\n\n![[formula 1.svg]]\n");
+    let svg = crate::math::svg::write("E = mc^2", false, "N.md").unwrap();
+    let (_, d) = vault_with("formula-figure", &[("N.md", &note)]);
+    std::fs::write(d.join("formula 1.svg"), svg).unwrap();
+    let v = Vault::open(&d).unwrap();
+    let (bytes, warnings) = export(&v, "N.md", &plain());
+    let t = drawn(&bytes);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    // the caption at the figure is trimmed (no space after the bar) and has its number
+    assert!(t.contains("Figure 1: This is an important formula"), "{t}");
+    assert_eq!(t.matches("Figure 1:").count(), 2, "the figure and the entry of the list: {t}");
+    assert!(t.contains("See Figure 1."), "{t}");
+    assert!(!t.contains("{#") && !t.contains("@fig") && !t.contains('…'), "{t}");
+    assert!(contents(&bytes).contains(" c "), "the formula is drawn as math");
+    // the list entry wraps: its text goes on in a line of its own and ends with the page number
+    let list = &t[t.find("List of Figures").unwrap()..];
+    assert!(list.contains("later chapter.") && list.trim_end().ends_with(" 1"), "the whole caption, then the dots and the page number: {list}");
+}

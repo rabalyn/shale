@@ -76,7 +76,7 @@ fn embeds(line: &str, resolve: &dyn Fn(&str) -> Option<String>, formula: &dyn Fn
         if let Some(inner) = rest.strip_prefix("![[").and_then(|r| r.split_once("]]").map(|(inner, _)| inner)) {
             let at = inner.find(['#', '|', '\\']).unwrap_or(inner.len());
             let end = i + 3 + inner.len() + 2;
-            if let Some(tex) = formula(&inner[..at]) {
+            if let Some(tex) = formula(inner[..at].trim()) {
                 let tex = crate::math::one_line(&tex);
                 if line.trim() == &line[i..end] {
                     out.push_str(&format!("$${tex}$$"));
@@ -90,7 +90,7 @@ fn embeds(line: &str, resolve: &dyn Fn(&str) -> Option<String>, formula: &dyn Fn
                 i = end;
                 continue;
             }
-            if let Some(path) = resolve(&inner[..at]).filter(|p| !p.contains(['#', '|', '[', ']'])) {
+            if let Some(path) = resolve(inner[..at].trim()).filter(|p| !p.contains(['#', '|', '[', ']'])) {
                 out.push_str(&format!("![[{path}{}]]", &inner[at..]));
                 i += 3 + inner.len() + 2;
                 continue;

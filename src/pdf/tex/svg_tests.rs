@@ -39,3 +39,18 @@ fn tex_066_an_svg_that_is_no_formula_svg_is_not_math_and_tex_that_cannot_be_type
     let b = body_of(&out.tex);
     assert!(!out.tex.contains("write18") && !b.contains("\\(") && !b.contains("\\["), "{}", out.tex);
 }
+
+// spec: TEX-066, TEX-045
+#[test]
+fn tex_066_a_labelled_formula_svg_is_a_figure_float_with_caption_and_label() {
+    let frac = formula_svg(r"\frac{a}{b}");
+    let files: Vec<(&str, &[u8])> = vec![("frac.svg", &frac)];
+    let note = "## S\nSee @fig:f.\n\n![[frac.svg | A long caption of the formula]]{#fig:f}\n\n![[frac.svg]]\n";
+    let out = doc_with(note, "pub", &ExportOptions::for_note(), &[("author", "A")], &files).unwrap();
+    let b = body_of(&out.tex);
+    let figure = b.split("\\begin{figure}").nth(1).expect("a figure float").split("\\end{figure}").next().unwrap();
+    assert!(figure.contains("\\[\n\\frac{a}{b}\n\\]") && !figure.contains("includegraphics"), "{figure}");
+    assert!(figure.find("\\frac").unwrap() < figure.find("\\caption{A long caption of the formula}\\label{fig:f}").unwrap(), "{figure}");
+    assert_eq!(b.matches("\\begin{figure}").count(), 1, "the unlabelled one is plain display math: {b}");
+    assert!(out.files.is_empty(), "{:?}", out.files);
+}
