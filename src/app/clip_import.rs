@@ -21,7 +21,8 @@ const LOOK_EVERY: Duration = Duration::from_secs(3);
 /// The state of the importer.
 #[derive(Default)]
 pub struct ClipImport {
-    /// The spool folder; None in tests and where Shale has no data folder.
+    /// The spool folder; None where Shale has no data folder (and in a test window, which must never read the
+    /// spool of the machine it runs on).
     pub spool: Option<PathBuf>,
     job: Option<(Receiver<Result<Report, String>>, Task)>,
     looked: Option<Instant>,
@@ -33,8 +34,7 @@ pub struct ClipImport {
 
 impl ClipImport {
     pub fn new() -> Self {
-        // a test must never read the spool of the machine it runs on
-        ClipImport { spool: if cfg!(test) { None } else { crate::clip::spool_dir() }, ..Default::default() }
+        ClipImport { spool: crate::clip::spool_dir(), ..Default::default() }
     }
 
     /// The next frame looks at the spool, not after the pause (the ping of the native host, CLIP-067).
@@ -155,5 +155,19 @@ impl ShaleApp {
             }
             self.clip_import.said = waiting;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: CLIP-009
+    #[test]
+    fn clip_009_the_importer_of_a_run_looks_at_the_spool_of_the_data_folder() {
+        // only the path is compared: the spool is not read
+        assert_eq!(ClipImport::new().spool, crate::clip::spool_dir());
+        // a test window has none, so that no test imports what waits in the spool of the machine it runs on
+        assert_eq!(ClipImport::default().spool, None);
     }
 }

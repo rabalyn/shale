@@ -230,7 +230,7 @@ impl Window {
     }
 
     pub(super) fn open_with(dir: &TestDir, signin_timeout: Duration) -> Window {
-        let handle = MatrixHandle::spawn_with(Config { root: dir.path().join("matrix"), signin_timeout }, || {}).unwrap();
+        let handle = MatrixHandle::spawn_with(Config::for_test(dir.path().join("matrix"), signin_timeout), || {}).unwrap();
         Window { handle, seen: Vec::new() }
     }
 
@@ -501,7 +501,7 @@ fn chat_201_a_wrong_target_is_refused_before_anything_is_made() {
 fn chat_230_without_a_keyring_nothing_is_signed_in() {
     let dir = TestDir::new("matrix-nokeyring");
     let (events, seen) = std::sync::mpsc::channel();
-    let hub = hub::Hub::new(Layout::new(dir.path().join("matrix")), hub::Out { events, notify: Arc::new(|| {}) }, WAIT);
+    let hub = hub::Hub::new(Layout::new(dir.path().join("matrix")), hub::Out { events, notify: Arc::new(|| {}) }, WAIT, true);
     crate::secrets::pretend_no_keyring(true);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(hub.sign_in("example.org", false));
