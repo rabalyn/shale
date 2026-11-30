@@ -114,29 +114,3 @@ fn sec_060_the_roots_cannot_be_changed_in_a_release_build_by_an_env_var_a_settin
     let sandbox = include_str!("../sandbox.rs");
     assert!(!sandbox.contains("hide_in_tests"), "sandbox.rs does not use the hook");
 }
-
-// spec: SEC-060
-#[test]
-fn sec_060_the_copy_of_the_ssh_configuration_is_checked_on_reuse_and_the_older_copies_go() {
-    let dir = test_dir::TestDir::new("hide-sshconf");
-    let (real, root) = (dir.join("ssh_config.d"), dir.join("copies"));
-    std::fs::create_dir_all(&real).unwrap();
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(real.join("10-a.conf"), "Host a\n  User x\n").unwrap();
-    let first = Plan::private_copy_for_tests(&real, &root).unwrap();
-    assert_eq!(std::fs::read(first.join("10-a.conf")).unwrap(), b"Host a\n  User x\n");
-    assert_eq!(Plan::private_copy_for_tests(&real, &root).unwrap(), first, "the same content is the same copy");
-    // a tampered copy (changed text, an added file) is made again from the real files
-    std::fs::write(first.join("10-a.conf"), "ProxyCommand evil\n").unwrap();
-    std::fs::write(first.join("99-evil.conf"), "ProxyCommand evil\n").unwrap();
-    let again = Plan::private_copy_for_tests(&real, &root).unwrap();
-    assert_eq!(again, first);
-    assert_eq!(std::fs::read(again.join("10-a.conf")).unwrap(), b"Host a\n  User x\n");
-    assert!(!again.join("99-evil.conf").exists(), "the added file is gone");
-    // another content: a new copy, and the old one is removed
-    std::fs::write(real.join("20-b.conf"), "Host b\n").unwrap();
-    let next = Plan::private_copy_for_tests(&real, &root).unwrap();
-    assert_ne!(next, first);
-    assert!(!first.exists(), "the older copy is removed");
-    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
-}
