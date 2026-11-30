@@ -361,8 +361,8 @@ fn contained(inv: &Invocation) -> Result<i32, String> {
     if !exe.is_absolute() {
         return Err("the program is not an absolute path".into());
     }
-    let profile = crate::userdirs::home_dir().unwrap_or_default();
-    appcontainer::check_grants(&spec.grants, &profile)?;
+    let profile = crate::userdirs::home_dir();
+    appcontainer::check_grants(&spec.grants, profile.as_deref())?;
     let sid = profile_sid()?;
     let mut caps: Vec<OwnedSid> = vec![];
     if spec.network {

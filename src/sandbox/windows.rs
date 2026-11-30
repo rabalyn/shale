@@ -82,14 +82,10 @@ pub fn mode_of(program: &OsStr, policy: &Policy) -> (Mode, Option<PathBuf>) {
     let profile = crate::userdirs::home_dir();
     let roots: Vec<PathBuf> = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
     let install = exe.as_deref().map(policies::install_dirs).unwrap_or_default();
-    let unavailable = match (container::profile_status(), &profile) {
-        (Err(e), _) => Some(e),
-        (Ok(()), None) => Some("the person's profile folder is not known".to_string()),
-        (Ok(()), Some(_)) => None,
-    };
+    let unavailable = container::profile_status().err();
     let facts = Facts {
         temp: &temp,
-        profile: profile.as_deref().unwrap_or(Path::new("")),
+        profile: profile.as_deref(),
         system_roots: &roots,
         exists: &|p| p.exists(),
         is_dir: &|p| p.is_dir(),
