@@ -144,15 +144,29 @@ the first use and reused (`ERROR_ALREADY_EXISTS` is "use it"); the SID is a func
 profile has no capabilities of its own and holds no data; it is never deleted (a reinstall of Shale finds it). That it
 could be made is looked at once per run of Shale (`container::profile_status`), and `sandbox::support()` says it.
 
-**Capabilities**: `internetClient` (`S-1-15-3-1`) for a policy that allows the network, none else
-(`appcontainer::capabilities`). The ports of a policy are not kept on Windows (Landlock and the macOS profile keep
-them; a container has no rule for a port). Two consequences, both on purpose: an AppContainer cannot connect to
-**this computer** (the loopback is closed to it) or to the **local network** (that is `privateNetworkClientServer`,
-not granted). A policy with the network and *no named ports* (an http address for this computer, a pretend server of a
-test) therefore stays at the low integrity level. **Open for the owner**: a CalDAV server on the local network is
-unreachable from a confined `curl` in the container (`calendar/dav.rs` uses the same `curl` policy for every server,
-which does not know whether the server is public); adding `privateNetworkClientServer` for a policy that names a private
-address is the way out, and was not done because the policy has no field for it yet.
+**Capabilities** (`appcontainer::capabilities`): none for a policy without the network. With the network, by the kind of
+address the connection goes to (`Policy::target`, below): `internetClient` (`S-1-15-3-1`) for the public internet,
+`privateNetworkClientServer` (`S-1-15-3-3`) **alone** for a server of the local network (least permission: it
+cannot then reach the internet, and the target is one address). The ports of a policy are not kept on Windows
+(Landlock and the macOS profile keep them; a container has no rule for a port). An AppContainer cannot connect to
+**this computer**: the loopback is closed to every container, and Microsoft's own guidance allows an app to use it only
+as a development exemption (`CheckNetIsolation.exe LoopbackExempt`, `NetworkIsolationSetAppContainerConfig`, "used for
+debugging purposes"): a setting of the whole computer's firewall that every program of that container would share and
+that is made with an elevated tool. Shale does **not** make a loopback exemption and nothing in it needs administrator
+rights. A policy with the network and *no named ports* (an http address for this computer, a pretend server of a
+test) stays at the low integrity level, as does one whose target is the loopback.
+
+**The target of a connection (`Policy::target`, SEC-060)**: `Public` (the default), `Private` or `Loopback`, set by the
+caller from **the address the request is pinned to**, never from the URL's text: `netguard::classify` (the same
+address classification as `is_public`, SEC-050: private, shared 100.64.0.0/10, link-local and unique local addresses
+are private, 127.0.0.0/8, `::1`, an IPv4 loopback in an IPv6 address and the unspecified address are the loopback). The
+requests for a stranger's address (`request_bytes_public`) are pinned to a public address and stay `Public`. The
+CalDAV and CardDAV requests to the person's own server are pinned on Windows to the address the server's name
+resolves to (`--resolve`, `netguard::pinned_target`, `dav::local_pin`), so the address that was classified is the one
+curl connects to, and a name that resolves to a private address is private only for that address. Not classified
+(`Public`, as before): a run behind a proxy (`https_proxy`, `all_proxy` ...: the connection goes to the proxy, whose address
+is not the server's) and a name with no address. **Linux and macOS ignore the field**: no pin is made there and nothing
+about their confinement changes (Landlock and the macOS profile name ports, not networks).
 
 **How the program is started**: through the existing trampoline, which now starts the program with `CreateProcessW`
 and `STARTUPINFOEX` with `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` (the profile's SID, the capabilities) and a
@@ -213,6 +227,8 @@ cannot be given (the path is gone, the file system keeps no permissions: FAT, so
 | Program | Windows | Why |
 |---|---|---|
 | `curl` (downloads, update check, CTAN, mirror probe) with a port | container, `internetClient` | reads the system and the person's certificate file (one file entry), writes its output folder only when that is a temporary folder |
+| `curl` of CalDAV/CardDAV, pinned to a private address (RFC 1918, shared, link-local, unique local) | container, `privateNetworkClientServer` only | the person's server on the local network (SEC-B14, `Policy::target`) |
+| `curl` of CalDAV/CardDAV, pinned to the loopback (127.0.0.1, `::1`) | low integrity ("its server is on this computer ...") | a container cannot connect to the loopback without an exemption that needs administrator rights, which Shale does not make |
 | `curl` with no named port (an http address for this computer) | low integrity | a container cannot connect to the loopback |
 | `tar` (TeX archives) | container, no capability | one archive file (read), the target folder (write, temporary) |
 | pandoc, the Word import and the version check | container, no capability | the Word file (one file entry), the filter, the install folder (read), the work folder (write) |
@@ -225,7 +241,7 @@ cannot be given (the path is gone, the file system keeps no permissions: FAT, so
 | a script (`.bat`, `.cmd`: the TeX Live installer) | low integrity or unconfined | needs `cmd.exe` and the files of the person |
 
 The decision is `appcontainer::decide(policy, facts)` (pure, tested on Linux with a made-up computer), made in the
-parent at `launch` time so the notice and `support()` agree with what runs. `Policy::desktop` is the only field this
+parent at `launch` time so the notice and `support()` agree with what runs. `Policy::desktop` and `Policy::target` are the only fields this
 adds; the rest is derived from `read`, `write`, `network`, `ports` and `unix_sockets`. A write folder outside the
 temporary folder still means **no confinement** (the permission would stay on a folder of the person's), a program
 that is not found or not an `.exe` goes low, and `/dev/null` (which the policies of the other systems put in `write`)

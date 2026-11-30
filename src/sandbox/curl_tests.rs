@@ -228,4 +228,15 @@ mod kernel {
         let (worked, _) = run(other);
         assert!(!worked, "a local server on another port is refused although it is there");
     }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_proxy_in_the_environment_is_seen() {
+        let env = |set: &'static [(&'static str, &'static str)]| move |n: &str| set.iter().find(|(k, _)| *k == n).map(|(_, v)| v.to_string());
+        assert!(!proxied(&no_env));
+        assert!(proxied(&env(&[("https_proxy", "http://proxy:3128")])));
+        assert!(proxied(&env(&[("ALL_PROXY", "socks5h://proxy")])));
+        assert!(!proxied(&env(&[("https_proxy", ""), ("no_proxy", "localhost")])), "an empty value and no_proxy alone name no proxy");
+        assert_eq!(curl_with(&fetch("https://example.org/", None), &no_env).target, Target::Public, "the default target of a curl policy");
+    }
 }

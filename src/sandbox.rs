@@ -62,6 +62,23 @@ pub struct Policy {
     /// it uses the desktop (the screen recorder's ffmpeg captures it). Windows cannot give that to an AppContainer, so
     /// such a program stays at the low integrity level there (ADR-0054, SEC-B14); no other system has a use for it
     pub desktop: bool,
+    /// where the network connection goes, from the address the request is pinned to and never from the URL text
+    /// (SEC-060, SEC-B14): only the Windows AppContainer reads it, to choose between the capabilities `internetClient`
+    /// and `privateNetworkClientServer` or the low integrity level; Linux and macOS ignore it (their confinement
+    /// names ports, not networks)
+    pub target: Target,
+}
+
+/// What kind of address a connection of a policy with a network goes to (SEC-060, ADR-0054 "AppContainer (SEC-B14)").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Target {
+    /// the public internet, or not known (the default): the `internetClient` capability
+    #[default]
+    Public,
+    /// a server of the local network (RFC 1918, shared 100.64.0.0/10, link-local, unique local): `privateNetworkClientServer`
+    Private,
+    /// this computer (127.0.0.0/8, `::1`, `0.0.0.0`): an AppContainer cannot connect to it without a loopback exemption that needs administrator rights
+    Loopback,
 }
 
 /// The limits of one run, set with `setrlimit` before the program starts (Unix). `None` leaves a limit as it is.

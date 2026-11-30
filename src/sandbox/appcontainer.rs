@@ -6,7 +6,7 @@
 //! carry the decisions out are in `sandbox/windows.rs`; only Windows uses this file outside the tests.
 
 use super::trampoline::{below_strictly, resolve};
-use super::{Policy, Support};
+use super::{Policy, Support, Target};
 use std::path::{Component, Path, PathBuf};
 
 /// The name of the one AppContainer profile of Shale (per user, made once, reused): 64 characters at most, of
@@ -22,6 +22,8 @@ const NULL_DEVICE: &str = "/dev/null";
 pub enum Capability {
     /// `internetClient`: outgoing connections to the internet (not to this computer, not to the local network)
     InternetClient,
+    /// `privateNetworkClientServer`: connections to the local network (home and work networks), not to the internet
+    PrivateNetworkClientServer,
 }
 
 impl Capability {
@@ -29,16 +31,20 @@ impl Capability {
     pub fn sid(self) -> &'static str {
         match self {
             Capability::InternetClient => "S-1-15-3-1",
+            Capability::PrivateNetworkClientServer => "S-1-15-3-3",
         }
     }
 }
 
-/// The capabilities `policy` needs: `internetClient` when it allows the network, none else.
+/// The capabilities `policy` needs (SEC-060): none without the network; with it `internetClient` for the public internet
+/// and `privateNetworkClientServer` (alone: least permission) for a server of the local network, by the address
+/// the request is pinned to (`policy.target`). A loopback target has no capability that helps; [`decide`] gives it the low
+/// integrity level before this is asked.
 pub fn capabilities(policy: &Policy) -> Vec<Capability> {
-    if policy.network {
-        vec![Capability::InternetClient]
-    } else {
-        vec![]
+    match (policy.network, policy.target) {
+        (false, _) => vec![],
+        (true, Target::Private) => vec![Capability::PrivateNetworkClientServer],
+        (true, Target::Public | Target::Loopback) => vec![Capability::InternetClient],
     }
 }
 
@@ -168,6 +174,9 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     }
     if !policy.unix_sockets.is_empty() {
         return low("it talks to a daemon of the person (an agent), whose socket on Windows is a loopback connection that an AppContainer cannot make");
+    }
+    if policy.network && policy.target == Target::Loopback {
+        return low("its server is on this computer (127.0.0.1, ::1), which an AppContainer cannot connect to without a loopback exemption that needs administrator rights");
     }
     if policy.network && policy.ports.is_empty() {
         return low("it may connect to any port, which includes this computer itself, and an AppContainer cannot connect to it");

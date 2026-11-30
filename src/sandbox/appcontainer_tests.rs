@@ -111,6 +111,38 @@ fn sec_060_a_run_with_the_network_gets_internet_client_and_nothing_else_and_a_ru
 
 // spec: SEC-060
 #[test]
+fn sec_060_the_network_capability_follows_the_kind_of_the_pinned_address() {
+    let pc = Pc::new("ac-target");
+    let exe = pc.file("windows/System32/curl.exe");
+    let to = |target: Target| Policy { network: true, ports: vec![5232], target, ..Policy::default() };
+    // public (and the default): internetClient only
+    assert_eq!(Target::default(), Target::Public);
+    assert_eq!(capabilities(&to(Target::Public)), vec![Capability::InternetClient]);
+    // a server of the local network: privateNetworkClientServer and no internetClient
+    assert_eq!(capabilities(&to(Target::Private)), vec![Capability::PrivateNetworkClientServer]);
+    assert_eq!(Capability::PrivateNetworkClientServer.sid(), "S-1-15-3-3");
+    assert!(matches!(pc.mode(&to(Target::Private), Some(&exe), &[], None), Mode::AppContainer { capabilities, .. } if capabilities == vec![Capability::PrivateNetworkClientServer]));
+    // the loopback: no capability reaches it and no exemption is made (it needs administrator rights), so the low integrity level
+    let why = low_reason(pc.mode(&to(Target::Loopback), Some(&exe), &[], None));
+    assert!(why.contains("on this computer") && why.contains("loopback exemption") && why.contains("administrator"), "{why}");
+    // no network: the target means nothing
+    for target in [Target::Public, Target::Private, Target::Loopback] {
+        assert!(capabilities(&Policy { target, ..Policy::default() }).is_empty(), "{target:?}");
+        assert!(matches!(pc.mode(&Policy { target, ..Policy::default() }, Some(&exe), &[], None), Mode::AppContainer { .. }), "{target:?}");
+    }
+    // the trampoline is told the capability by its own flag, and reads it back
+    let args = trampoline::encode_appcontainer(&to(Target::Private), &[]);
+    assert!(args.contains(&OsString::from("--private-net")) && !args.contains(&OsString::from("--net")), "{args:?}");
+    let mut full = args.clone();
+    full.extend(["prog"].map(OsString::from));
+    let got = trampoline::decode(&full).unwrap().unwrap();
+    assert!(got.spec.private_network && !got.spec.network && got.spec.appcontainer);
+    let args = trampoline::encode_appcontainer(&to(Target::Public), &[]);
+    assert!(args.contains(&OsString::from("--net")) && !args.contains(&OsString::from("--private-net")), "{args:?}");
+}
+
+// spec: SEC-060
+#[test]
 fn sec_060_a_write_folder_outside_the_temporary_folder_means_no_confinement_whatever_else_is_true() {
     let pc = Pc::new("ac-unconfined");
     let exe = pc.file("windows/System32/tar.exe");
