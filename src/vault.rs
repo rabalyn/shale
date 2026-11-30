@@ -263,6 +263,9 @@ pub struct Vault {
     /// The library folders of this device (`@Videos/…` links, MEDIA-014): not part of the vault but
     /// of the global settings, which the app hands over each frame ([`Vault::set_libraries`]).
     libraries: Vec<Library>,
+    /// The folders the settings name as filled from outside sources (NAV-076): the Unlinked notes view and the
+    /// words `orphan` and `no-backlinks` leave the notes below them out ([`Vault::set_source_folders`]).
+    source_folders: Vec<PathBuf>,
     /// What a search reads of the notes, kept while nothing changed (QUERY-015, [`Vault::search_snapshot`]).
     snapshot: crate::search_all::SnapCache,
 }
@@ -1190,6 +1193,23 @@ impl Vault {
         if self.libraries != libraries {
             self.libraries = libraries.to_vec();
         }
+    }
+
+    /// The source folders of the vault, as the settings name them (NAV-076, [`crate::source_folders::source_folders`]).
+    /// Nothing in the index depends on them; the search snapshot is made again when they change.
+    pub fn set_source_folders(&mut self, folders: &[crate::source_folders::SourceFolder]) {
+        let folders: Vec<PathBuf> = folders.iter().map(|f| PathBuf::from(&f.folder)).collect();
+        if self.source_folders != folders {
+            self.source_folders = folders;
+            self.snapshot.clear();
+            // the lists made from the vault (the Unlinked notes view) are made again
+            self.generation += 1;
+        }
+    }
+
+    /// The source folders last handed over ([`Vault::set_source_folders`]), vault-relative.
+    pub fn source_folders(&self) -> &[PathBuf] {
+        &self.source_folders
     }
 
     /// The library folders of this device (what [`Vault::set_libraries`] was given): the links that
