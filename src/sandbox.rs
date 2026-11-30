@@ -7,15 +7,20 @@
 //! installation, the template folders) and writes only in its work folder, and it cannot open a TCP connection (or
 //! only to the ports of the policy); it also gets a network namespace of its own where the system allows one, which
 //! closes what Landlock leaves open (UDP). On macOS the program runs under `sandbox-exec` with a profile built from
-//! the same policy. Where the system cannot confine (a kernel without Landlock, no `sandbox-exec`, Windows),
-//! [`support`] says so and the program runs as before; the person is told (SEC-037, SEC-061). On Windows Shale starts itself again as a trampoline that lowers its own token to
-//! the low integrity level and then starts the program (writes outside the policy's folders are refused; reads and the
-//! network are not confined yet, ADR-0054).
+//! the same policy. Where the system cannot confine (a kernel without Landlock, no `sandbox-exec`, no AppContainer),
+//! [`support`] says so and the program runs as before; the person is told (SEC-037, SEC-061). On Windows Shale starts
+//! itself again as a trampoline that starts the program in an AppContainer of Shale's own (reads, writes and the
+//! network confined) or, for a program that cannot run in one, at the low integrity level (writes outside the
+//! policy's folders are refused; reads and the network are not confined); see ADR-0054 "AppContainer (SEC-B14)".
 
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::Command;
 
+#[cfg(any(windows, test))]
+pub mod appcontainer;
+#[cfg(windows)]
+pub mod container;
 pub mod curl;
 #[cfg(target_os = "linux")]
 pub(crate) mod hide;
@@ -54,6 +59,9 @@ pub struct Policy {
     pub budget: Budget,
     /// which of Shale's environment variables it gets
     pub env: Env,
+    /// it uses the desktop (the screen recorder's ffmpeg captures it). Windows cannot give that to an AppContainer, so
+    /// such a program stays at the low integrity level there (ADR-0054, SEC-B14); no other system has a use for it
+    pub desktop: bool,
 }
 
 /// The limits of one run, set with `setrlimit` before the program starts (Unix). `None` leaves a limit as it is.
@@ -537,43 +545,51 @@ mod imp {
 
 #[cfg(windows)]
 mod imp {
-    use super::{trampoline, Launch, Policy, Support};
+    use super::appcontainer::{self, Mode};
+    use super::{container, trampoline, windows, Launch, Policy, Support};
     use std::ffi::OsStr;
     use std::process::Command;
 
-    /// Windows (ADR-0054): the program is started by Shale itself again (`--confine-exec`, the trampoline of
-    /// `sandbox/windows.rs`), which lowers its own token to the low integrity level first. That keeps writes out of
-    /// everything the person owns that has the medium level (and so every folder but those of the policy), not reads and not the network.
+    /// Windows (ADR-0054, SEC-B14): the program is started by Shale itself again (`--confine-exec`, the trampoline of
+    /// `sandbox/windows.rs`). In Shale's AppContainer (reads, writes and the network confined) where the policy allows it, else at
+    /// the low integrity level (writes only); `sandbox::appcontainer` decides, and says why when it is not the container.
     pub fn support() -> Support {
-        Support { files: true, network: false, how: "low integrity level, writes only".into(), missing: Some("reading files and the network are not confined: a program can read what the person can and use the network".into()) }
+        appcontainer::support_of(container::profile_status().as_ref().map(|_| ()).map_err(String::as_str))
     }
 
-    /// Why the trampoline is not used for `policy`, when it is not: the label of a write folder is permanent and lets
-    /// every low integrity process of the computer write there, so only a temporary folder may get it.
+    /// Why no confinement is used for `policy`, when it is not: the label (or permission) for a write folder stays on that
+    /// folder, so only a temporary folder may get it.
     pub fn unconfined_reason(policy: &Policy) -> Option<String> {
-        let temp = std::env::temp_dir();
-        (!trampoline::labels_allowed(&policy.write, &temp))
-            .then(|| "not confined: its write folder is not a temporary folder, and the low integrity label that lets it write there would stay on that folder for every program of low integrity".to_string())
+        appcontainer::write_reason(&appcontainer::meaningful(&policy.write), &std::env::temp_dir())
     }
 
     /// `<this program> --confine-exec … -- <program>`; the arguments the caller adds come after the program.
     pub fn launch(program: &OsStr, policy: &Policy) -> Launch {
-        if let Some(why) = unconfined_reason(policy) {
-            tracing::debug!(why, "the program runs unconfined");
-            return Launch { program: program.to_os_string(), args: vec![], wrapped: false };
-        }
+        let plain = || Launch { program: program.to_os_string(), args: vec![], wrapped: false };
         let Ok(exe) = std::env::current_exe() else {
             tracing::debug!("the path of Shale's own program is unknown: the program runs unconfined");
-            return Launch { program: program.to_os_string(), args: vec![], wrapped: false };
+            return plain();
         };
-        let mut args = trampoline::encode(policy);
-        args.push(program.to_os_string());
+        let (mode, file) = windows::mode_of(program, policy);
+        let (mut args, program) = match mode {
+            Mode::Unconfined { why } => {
+                tracing::debug!(why, "the program runs unconfined");
+                return plain();
+            }
+            Mode::LowIntegrity { why } => {
+                tracing::debug!(why, "the program runs at the low integrity level, not in the AppContainer");
+                (trampoline::encode(policy), program.to_os_string())
+            }
+            // the container starts the program as a file: the trampoline's environment is the program's, so it cannot search a PATH of its own
+            Mode::AppContainer { grants, .. } => (trampoline::encode_appcontainer(policy, &grants), file.map_or_else(|| program.to_os_string(), std::path::PathBuf::into_os_string)),
+        };
+        args.push(program);
         Launch { program: exe.into_os_string(), args, wrapped: true }
     }
 
     pub fn arm(_: &mut Command, policy: &Policy, wrapped: bool) -> bool {
-        if !policy.network {
-            tracing::debug!(ports = policy.ports.len(), "Windows cannot refuse the network to a program: the policy asks for none");
+        if !policy.ports.is_empty() {
+            tracing::debug!(ports = policy.ports.len(), "Windows cannot name the ports of a connection: the policy's ports are not kept");
         }
         wrapped
     }

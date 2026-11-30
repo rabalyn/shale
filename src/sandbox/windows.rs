@@ -19,14 +19,23 @@
 //! for writing. What it does not confine: reads (every file the person can read), the network, and the objects that
 //! are labelled low or have no label that forbids it. A restricted token proper (`CreateRestrictedToken`) cannot be
 //! applied to a running process, and `std::process::Command` cannot start one with a given token, which is why the
-//! trampoline lowers its own token. An AppContainer (reads and network) comes later (ADR-0054). Any step that fails
-//! stops the run with exit code [`FAILED`]: the program never starts less confined than the policy says.
+//! trampoline lowers its own token. Any step that fails stops the run with exit code [`FAILED`]: the program never
+//! starts less confined than the policy says.
+//!
+//! That is the **low integrity** path, which a program takes that cannot run in an AppContainer or where the container is
+//! not available (`--confine-exec` without `--appcontainer`). With `--appcontainer` the trampoline starts the program in
+//! Shale's AppContainer instead, which confines reads and the network too (`sandbox/container.rs`, ADR-0054
+//! "AppContainer (SEC-B14)"); `sandbox/appcontainer.rs` decides which path a policy takes.
 
+use super::appcontainer::{self, Facts, Mode};
+use super::container;
+use super::policies;
 use super::trampoline::{Invocation, Spec};
+use super::Policy;
 use crate::program::{self, Why};
 use std::ffi::{c_void, OsStr};
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE};
 use windows_sys::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW, SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT};
 use windows_sys::Win32::Security::{
@@ -42,6 +51,47 @@ use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken}
 /// The exit code of a trampoline that could not confine the program (the program was not started).
 pub const FAILED: i32 = 125;
 
+/// The program `program` as a file: a path as it is (with `.exe` when it has no extension), a bare name searched in
+/// the places Shale looks for programs (never in the current folder, SEC-049). `None` when there is no such file.
+pub fn resolve_program(program: &OsStr) -> Option<PathBuf> {
+    let path = Path::new(program);
+    if path.components().count() > 1 || path.is_absolute() {
+        if !path.is_absolute() {
+            return None;
+        }
+        let with_exe = path.extension().is_none().then(|| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(".exe");
+            PathBuf::from(name)
+        });
+        return std::iter::once(path.to_path_buf()).chain(with_exe).find(|c| c.is_file());
+    }
+    let name = program.to_str()?;
+    let dirs = program::search_dirs(&[]);
+    if path.extension().is_some() {
+        dirs.iter().filter(|d| d.is_absolute()).map(|d| d.join(name)).find(|c| c.is_file())
+    } else {
+        program::find_in(name, &dirs)
+    }
+}
+
+/// How `program` is confined under `policy` on this computer (see [`appcontainer::decide`]) and the program as a file.
+pub fn mode_of(program: &OsStr, policy: &Policy) -> (Mode, Option<PathBuf>) {
+    let exe = resolve_program(program);
+    let temp = std::env::temp_dir();
+    let profile = crate::userdirs::home_dir();
+    let roots: Vec<PathBuf> = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
+    let install = exe.as_deref().map(policies::install_dirs).unwrap_or_default();
+    let unavailable = match (container::profile_status(), &profile) {
+        (Err(e), _) => Some(e),
+        (Ok(()), None) => Some("the person's profile folder is not known".to_string()),
+        (Ok(()), Some(_)) => None,
+    };
+    let facts =
+        Facts { temp: &temp, profile: profile.as_deref().unwrap_or(Path::new("")), system_roots: &roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program: exe.as_deref(), install: &install, unavailable: unavailable.as_deref() };
+    (appcontainer::decide(policy, &facts), exe)
+}
+
 /// The mandatory label that gives a folder and what is made in it the low level and forbids writes from below it
 /// (`NW` = no write up, which is the default for the objects of the level above; the label SID is `LW`, low).
 const LOW_LABEL: &str = "S:(ML;OICI;NW;;;LW)";
@@ -50,7 +100,7 @@ const SE_GROUP_INTEGRITY: u32 = 0x20;
 /// The low mandatory level.
 const LOW_SID: &str = "S-1-16-4096";
 
-fn wide(s: &OsStr) -> Result<Vec<u16>, String> {
+pub(super) fn wide(s: &OsStr) -> Result<Vec<u16>, String> {
     let mut w: Vec<u16> = s.encode_wide().collect();
     if w.contains(&0) {
         return Err(format!("{} has a NUL in it", Path::new(s).display()));
@@ -59,12 +109,15 @@ fn wide(s: &OsStr) -> Result<Vec<u16>, String> {
     Ok(w)
 }
 
-fn last(what: &str) -> String {
+pub(super) fn last(what: &str) -> String {
     format!("{what}: {}", std::io::Error::last_os_error())
 }
 
 /// Run a trampoline start: confine this process, start the program, return its exit code.
 pub fn run(inv: Invocation) -> i32 {
+    if inv.spec.appcontainer {
+        return super::container::run(&inv);
+    }
     match confine(&inv.spec) {
         Ok(_job) => start(&inv),
         Err(e) => {
@@ -89,7 +142,7 @@ fn start(inv: &Invocation) -> i32 {
 
 /// The job (its handle is kept open until the trampoline ends, which is what kills the program's processes then).
 fn confine(spec: &Spec) -> Result<Job, String> {
-    let job = Job::new(spec)?;
+    let job = Job::new(spec, true)?;
     for folder in spec.write.iter().filter(|f| f.exists()) {
         label_low(folder)?;
     }
@@ -97,10 +150,10 @@ fn confine(spec: &Spec) -> Result<Job, String> {
     Ok(job)
 }
 
-struct Job(HANDLE);
+pub(super) struct Job(pub(super) HANDLE);
 
 impl Job {
-    fn new(spec: &Spec) -> Result<Job, String> {
+    pub(super) fn new(spec: &Spec, assign_self: bool) -> Result<Job, String> {
         // SAFETY: no security attributes and no name; the handle is closed in `drop`
         let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if handle.is_null() {
@@ -125,7 +178,7 @@ impl Job {
             return Err(last("SetInformationJobObject"));
         }
         // SAFETY: both handles are valid; the job outlives the call
-        if unsafe { AssignProcessToJobObject(job.0, GetCurrentProcess()) } == 0 {
+        if assign_self && unsafe { AssignProcessToJobObject(job.0, GetCurrentProcess()) } == 0 {
             return Err(last("AssignProcessToJobObject"));
         }
         Ok(job)
@@ -231,9 +284,11 @@ mod tests {
 
     // spec: SEC-061
     #[test]
-    fn sec_061_windows_says_it_confines_writes_and_not_reads_or_the_network() {
+    fn sec_061_windows_says_what_the_container_confines_or_why_it_is_not_there() {
         let s = sandbox::support();
-        assert!(s.files && !s.network, "{s:?}");
-        assert!(s.describe().starts_with("partly confined (low integrity level") && s.describe().contains("reading files and the network"), "{}", s.describe());
+        match super::container::profile_status() {
+            Ok(()) => assert!(s.files && s.network && s.how.starts_with("AppContainer") && s.describe().starts_with("partly confined (AppContainer"), "{}", s.describe()),
+            Err(e) => assert!(s.files && !s.network && s.describe().starts_with("partly confined (low integrity level") && s.describe().contains(&e), "{}", s.describe()),
+        }
     }
 }

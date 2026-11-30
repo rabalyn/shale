@@ -230,6 +230,8 @@ pub fn media(program: &Path, input: &Path) -> Policy {
 pub fn recorder(program: &Path, out: &Path) -> Policy {
     let mut p = base(program);
     p.write.push(std::path::absolute(out).unwrap_or_else(|_| out.to_path_buf()));
+    // the frames come from the screen (gdigrab on Windows), which an AppContainer cannot see
+    p.desktop = true;
     p
 }
 
