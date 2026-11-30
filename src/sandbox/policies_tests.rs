@@ -96,6 +96,60 @@ fn sec_060_the_install_folder_of_a_program_and_its_data_are_read_and_a_link_is_f
 
 // spec: SEC-060
 #[test]
+fn sec_060_the_data_folders_of_a_pandoc_are_found_for_a_relocatable_a_system_and_a_cabal_layout_and_none() {
+    let dir = test_dir::TestDir::new("policy-data-layouts");
+    // relocatable: <root>/bin/pandoc and <root>/share/pandoc
+    let reloc = dir.join("reloc");
+    std::fs::create_dir_all(reloc.join("bin")).unwrap();
+    std::fs::create_dir_all(reloc.join("share").join("pandoc")).unwrap();
+    assert_eq!(pandoc_data_under(&reloc), vec![reloc.join("share").join("pandoc")]);
+    // a prefix like /usr: share/pandoc is the data, a sibling folder of other programs is not
+    let prefix = dir.join("prefix");
+    std::fs::create_dir_all(prefix.join("share").join("pandoc").join("data")).unwrap();
+    std::fs::create_dir_all(prefix.join("share").join("doc").join("pandoc-extra")).unwrap();
+    assert_eq!(pandoc_data_under(&prefix), vec![prefix.join("share").join("pandoc")]);
+    // cabal and stack: share/<arch>-<os>-ghc-<version>/pandoc-<version>, and not a folder of another package
+    let cabal = dir.join("cabal");
+    let tuple = cabal.join("share").join("x86_64-linux-ghc-9.6.7");
+    std::fs::create_dir_all(tuple.join("pandoc-3.11")).unwrap();
+    std::fs::create_dir_all(tuple.join("other-1.0")).unwrap();
+    std::fs::create_dir_all(cabal.join("share").join("misc").join("pandoc-fake")).unwrap();
+    assert_eq!(pandoc_data_under(&cabal), vec![tuple.join("pandoc-3.11")]);
+    // none: a pandoc with its data embedded has no folder, and a missing root gives nothing
+    let bare = dir.join("bare");
+    std::fs::create_dir_all(bare.join("bin")).unwrap();
+    assert!(pandoc_data_under(&bare).is_empty());
+    assert!(pandoc_data_under(&dir.join("missing")).is_empty());
+    // the install folders of a program name them, for the binary of each layout
+    std::fs::create_dir_all(cabal.join("bin")).unwrap();
+    std::fs::write(cabal.join("bin").join("pandoc"), b"x").unwrap();
+    let dirs = install_dirs(&cabal.join("bin").join("pandoc"));
+    assert!(dirs.contains(&tuple.join("pandoc-3.11")), "{dirs:?}");
+    let dirs = install_dirs(&bare.join("bin").join("missing"));
+    assert!(!dirs.iter().any(|d| d.starts_with(bare.join("share"))), "{dirs:?}");
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_no_pandoc_policy_reads_a_user_data_folder_and_a_private_home_moves_it_into_the_work_folder() {
+    let dir = test_dir::TestDir::new("policy-user-data");
+    let pandoc = dir.join("bin").join("pandoc");
+    let user = dir.join("share").join("pandoc");
+    let (input, filter, work) = (dir.join("in.docx"), dir.join("f.lua"), dir.join("work"));
+    let policies = [pandoc_query(&pandoc), pandoc_import(&pandoc, &input, &filter, &work, MINUTE), pandoc_export(&pandoc, &dir.join("vault"), &[], &work, MINUTE)];
+    for p in &policies {
+        assert!(!p.read.iter().any(|r| user.starts_with(r) && !system_read().contains(r)), "{:?}", p.read);
+        assert!(!writes(p).iter().any(|w| user.starts_with(w)));
+    }
+    // the import and the export start pandoc with a private home: its user data folder is `<home>/pandoc`, in the work folder
+    let mut cmd = Command::new("x");
+    private_home(&mut cmd, &work.join("home"));
+    let xdg = cmd.get_envs().find(|(k, _)| *k == "XDG_DATA_HOME").and_then(|(_, v)| v).map(PathBuf::from);
+    assert_eq!(xdg, Some(work.join("home")));
+}
+
+// spec: SEC-060
+#[test]
 fn sec_060_a_private_home_is_the_home_and_the_temporary_folder_of_the_command() {
     let mut cmd = Command::new("x");
     private_home(&mut cmd, Path::new("/some/home"));
@@ -293,6 +347,54 @@ mod real {
         let closed = go(&media(&ffmpeg, &list));
         assert!(!closed.status.success(), "{}", String::from_utf8_lossy(&closed.stderr));
         assert!(closed.stdout.is_empty() || closed.stdout.len() < 100, "no sound of the file came out: {} bytes", closed.stdout.len());
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_confined_pandoc_uses_no_user_data_folder_of_the_person_and_its_private_home_holds_its_own() {
+        if !landlock() {
+            return;
+        }
+        let Some(pandoc) = pandoc() else { return };
+        let outer = test_dir::TestDir::new("policy-real-userdata");
+        let (vault, work, xdg) = (outer.join("vault"), outer.join("work"), outer.join("xdg"));
+        // the person's user data folder (`$XDG_DATA_HOME/pandoc`) with a template of theirs
+        let (user, own) = (xdg.join("pandoc"), work.join("home"));
+        for d in [&vault, &user.join("templates"), &own] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(user.join("templates").join("default.plain"), [CANARY, b" $body$\n"].concat()).unwrap();
+        std::fs::write(user.join("reference.docx"), CANARY).unwrap();
+        std::fs::write(work.join("note.md"), "Hello\n").unwrap();
+        // pandoc converts the note with its default template, with `XDG_DATA_HOME` as given (a private home or the person's)
+        let convert = |policy: &Policy, data_home: &Path| -> (Run, String) {
+            let out = work.join("out.txt");
+            let _ = std::fs::remove_file(&out);
+            let mut cmd = crate::program::confined(&pandoc, policy);
+            cmd.args([work.join("note.md").as_os_str(), "-s".as_ref(), "-t".as_ref(), "plain".as_ref(), "-o".as_ref(), out.as_os_str()]).current_dir(&work);
+            private_home(&mut cmd, &own);
+            cmd.env("XDG_DATA_HOME", data_home);
+            let run = proc::run(cmd, Duration::from_secs(60), None, |_| {}).unwrap();
+            (run, std::fs::read_to_string(&out).unwrap_or_default())
+        };
+        // control: with the person's folder readable and named, pandoc uses the template there
+        let mut open = pandoc_export(&pandoc, &vault, &[], &work, MINUTE);
+        open.read.push(user.clone());
+        let (run, text) = convert(&open, &xdg);
+        assert!(run.success() && text.contains("SHALE-CANARY"), "the control run reads the user data folder: {run:?} {text:?}");
+        // the export's policy and its private home: the person's folder is neither named nor readable
+        let closed = pandoc_export(&pandoc, &vault, &[], &work, MINUTE);
+        let (run, text) = convert(&closed, &own);
+        assert!(run.success() && text.contains("Hello") && !text.contains("SHALE-CANARY"), "{run:?} {text:?}");
+        // even when pandoc were pointed at the person's folder, the policy keeps it out
+        let (_, text) = convert(&closed, &xdg);
+        assert!(!text.contains("SHALE-CANARY"), "{text:?}");
+        // the default reference document of a query is pandoc's own, whatever the user data folder holds
+        let out = work.join("ref.docx");
+        let mut cmd = crate::program::confined(&pandoc, &pandoc_query(&pandoc));
+        cmd.args(["--print-default-data-file", "reference.docx"]).env("XDG_DATA_HOME", &xdg).current_dir(&work);
+        let printed = proc::run_to_file(cmd, std::fs::File::create(&out).unwrap(), Duration::from_secs(60), None).unwrap();
+        assert!(printed.success() && std::fs::read(&out).unwrap().starts_with(b"PK"), "{printed:?}");
     }
 
     // spec: SEC-060
