@@ -14,7 +14,6 @@ use std::path::{Component, Path, PathBuf};
 #[cfg(windows)]
 pub const PROFILE: &str = "Shale.Confined";
 
-
 /// A capability of the AppContainer's token. Only the network ones exist; there is no capability for files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Capability {
