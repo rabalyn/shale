@@ -38,13 +38,15 @@ pub struct Gnupg {
     /// `home` is a throw-away home that Shale made for reading a message ([`OfflineHome`]): its runs get the policy of
     /// [`crate::sandbox::policies::gnupg_verify`], the others that of `gnupg_own` (SEC-060).
     pub offline: bool,
+    /// The filled throw-away home of an OpenPGP check, kept while the person's keys are unchanged (SEC-063).
+    pub cache: std::sync::Arc<HomeCache>,
 }
 
 impl Gnupg {
     /// The machine's `gpg` and `gpgsm` against the person's own GnuPG home. Only the app itself
     /// (through `Default`) and the test kit's `TestHome` (with a home of its own) call it.
     pub fn system() -> Self {
-        Gnupg { home: None, offline: false, gpg: "gpg".into(), gpgsm: "gpgsm".into(), gpgconf: "gpgconf".into() }
+        Gnupg { home: None, offline: false, gpg: "gpg".into(), gpgsm: "gpgsm".into(), gpgconf: "gpgconf".into(), cache: Default::default() }
     }
 }
 
@@ -54,7 +56,7 @@ impl Default for Gnupg {
     fn default() -> Self {
         #[cfg(test)]
         {
-            Gnupg { home: None, offline: false, gpg: "/nonexistent/gpg".into(), gpgsm: "/nonexistent/gpgsm".into(), gpgconf: "/nonexistent/gpgconf".into() }
+            Gnupg { home: None, offline: false, cache: Default::default(), gpg: "/nonexistent/gpg".into(), gpgsm: "/nonexistent/gpgsm".into(), gpgconf: "/nonexistent/gpgconf".into() }
         }
         #[cfg(not(test))]
         {
@@ -803,7 +805,7 @@ impl Gnupg {
         let no_pinentry = home_text(&dir.path.join("no-pinentry")).to_string_lossy().into_owned();
         crate::fsutil::write_atomic_private(&dir.path.join("gpg-agent.conf"), format!("no-allow-mark-trusted\npinentry-program {no_pinentry}\n").as_bytes()).map_err(io)?;
         crate::fsutil::write_atomic_private(&dir.path.join("dirmngr.conf"), b"disable-http\ndisable-ldap\n").map_err(io)?;
-        let g = Gnupg { home: Some(dir.path.clone()), offline: true, ..self.clone() };
+        let g = Gnupg { home: Some(dir.path.clone()), offline: true, cache: Default::default(), ..self.clone() };
         let socket = g.dirs().socket;
         let home = OfflineHome { g, _dir: dir, socket };
         if keyboxd {
@@ -820,30 +822,164 @@ impl Gnupg {
 
 impl Gnupg {
     /// A throw-away home for checking an OpenPGP signature (SEC-B14, SEC-063): the person's public keys and their
-    /// ownertrust, exported from the real home by one confined run that sees no mail, imported into a fresh home. A
-    /// crafted message can then make `gpg` write (trustdb, imports, `random_seed`) only into this home, which is
-    /// dropped afterwards; the person's home is not named in the policy of the run that reads the message. The export
-    /// is made for every check and not kept: a key imported or revoked a moment ago must count at once, and the cost
-    /// is one local `--export`. A home that cannot be exported (no keys) is an empty home: every signer is unknown.
+    /// ownertrust, exported from the real home by one confined run that sees no mail, imported into a home of its own
+    /// (the filled home), and a fresh copy of that for each check. A crafted message can then make `gpg` write
+    /// (trustdb, imports, `random_seed`) only into the copy, which is dropped afterwards; the person's home is not
+    /// named in the policy of the run that reads the message. The filled home is kept (`HomeCache`) while the person's
+    /// keyring files are unchanged (size, modification time, inode of `pubring.kbx`, `pubring.gpg`, `trustdb.gpg`,
+    /// `gpg.conf`, and the files of `public-keys.d` of a keyboxd home), because exporting and importing a big keyring
+    /// takes seconds; a key imported, revoked or trusted a moment ago changes those files and so counts at once. A
+    /// home that cannot be exported (no keys) is an empty home: every signer is unknown.
     pub fn openpgp_offline_home(&self, cancel: &AtomicBool) -> Result<OfflineHome, GpgError> {
+        let real = self.real_home(cancel).map_err(|e| if matches!(e, GpgError::Missing(_)) { GpgError::Missing(CryptoStandard::OpenPgp) } else { e })?;
+        let key = HomeKey::of(&real, &self.gpg);
+        let mut slot = self.cache.slot.lock().unwrap_or_else(|p| p.into_inner());
+        if !slot.as_ref().is_some_and(|c| c.key == key) {
+            *slot = None;
+            let filled = self.fill_openpgp_home(&real, cancel)?;
+            *slot = Some(Cached { key, home: filled });
+        }
+        let filled = &slot.as_ref().expect("just filled").home;
+        let dir = TempDir::new()?;
+        copy_home(filled.dir_path(), &dir.path).map_err(|e| GpgError::Io(e.to_string()))?;
+        Ok(self.offline_over(dir))
+    }
+
+    /// The offline home of `dir`, whose files are already there.
+    fn offline_over(&self, dir: TempDir) -> OfflineHome {
+        let g = Gnupg { home: Some(dir.path.clone()), offline: true, cache: Default::default(), ..self.clone() };
+        let socket = g.dirs().socket;
+        OfflineHome { g, _dir: dir, socket }
+    }
+
+    /// The filled home: settings of a throw-away home, the trust settings of the person's `gpg.conf`, the public
+    /// keys with their local signatures and the ownertrust of `real`.
+    fn fill_openpgp_home(&self, real: &Path, cancel: &AtomicBool) -> Result<OfflineHome, GpgError> {
         let dir = TempDir::new()?;
         let io = |e: std::io::Error| GpgError::Io(e.to_string());
         let no_pinentry = home_text(&dir.path.join("no-pinentry")).to_string_lossy().into_owned();
         crate::fsutil::write_atomic_private(&dir.path.join("gpg-agent.conf"), format!("no-allow-mark-trusted\npinentry-program {no_pinentry}\n").as_bytes()).map_err(io)?;
         crate::fsutil::write_atomic_private(&dir.path.join("dirmngr.conf"), b"disable-http\ndisable-ldap\n").map_err(io)?;
-        let g = Gnupg { home: Some(dir.path.clone()), offline: true, ..self.clone() };
-        let socket = g.dirs().socket;
-        let home = OfflineHome { g, _dir: dir, socket };
+        let trust = trust_settings(&std::fs::read_to_string(real.join("gpg.conf")).unwrap_or_default());
+        if !trust.is_empty() {
+            crate::fsutil::write_atomic_private(&dir.path.join("gpg.conf"), trust.as_bytes()).map_err(io)?;
+        }
+        let home = self.offline_over(dir);
         let keys = self.run(CryptoStandard::OpenPgp, &["--export", "--export-options", "export-local-sigs"], b"", SHORT, cancel)?;
         if !keys.stdout.is_empty() {
             home.g.run(CryptoStandard::OpenPgp, &["--import", "--import-options", "import-local-sigs"], &keys.stdout, SHORT, cancel)?;
         }
-        let trust = self.run(CryptoStandard::OpenPgp, &["--export-ownertrust"], b"", SHORT, cancel)?;
-        if !trust.stdout.is_empty() {
-            home.g.run(CryptoStandard::OpenPgp, &["--import-ownertrust"], &trust.stdout, SHORT, cancel)?;
+        let owner = self.run(CryptoStandard::OpenPgp, &["--export-ownertrust"], b"", SHORT, cancel)?;
+        if !owner.stdout.is_empty() {
+            home.g.run(CryptoStandard::OpenPgp, &["--import-ownertrust"], &owner.stdout, SHORT, cancel)?;
         }
+        // nothing may keep running in the filled home: it is only a source of files
+        let _ = home.g.run_gpgconf(&["--kill", "all"], b"", Duration::from_secs(10), cancel);
         Ok(home)
     }
+
+    /// Drop the kept filled home (at exit, or when the person's keys are no longer needed).
+    pub fn forget_cached_home(&self) {
+        *self.cache.slot.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+}
+
+/// The filled throw-away home that [`Gnupg::openpgp_offline_home`] keeps, with what it was made from.
+#[derive(Default)]
+pub struct HomeCache {
+    slot: std::sync::Mutex<Option<Cached>>,
+}
+
+impl std::fmt::Debug for HomeCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HomeCache")
+    }
+}
+
+struct Cached {
+    key: HomeKey,
+    home: OfflineHome,
+}
+
+/// Size, modification time (nanoseconds) and inode of a file; None for a file that is not there.
+type FileStamp = Option<(u64, i128, u64)>;
+
+/// What the filled home depends on: the files of the person's home that hold keys, trust and trust settings.
+#[derive(PartialEq, Eq)]
+struct HomeKey {
+    program: String,
+    home: PathBuf,
+    files: Vec<(PathBuf, FileStamp)>,
+}
+
+impl HomeKey {
+    fn of(real: &Path, program: &str) -> HomeKey {
+        let mut names: Vec<PathBuf> = ["pubring.kbx", "pubring.gpg", "trustdb.gpg", "gpg.conf", "common.conf"].iter().map(|n| real.join(n)).collect();
+        // the keyboxd of the home keeps its keys in `public-keys.d` (a database with a write-ahead log beside it)
+        if let Ok(entries) = std::fs::read_dir(real.join("public-keys.d")) {
+            names.extend(entries.flatten().map(|e| e.path()));
+        }
+        names.sort();
+        let files = names.into_iter().map(|p| (p.clone(), stamp(&p))).collect();
+        HomeKey { program: program.to_string(), home: real.to_path_buf(), files }
+    }
+}
+
+fn stamp(path: &Path) -> FileStamp {
+    let m = std::fs::metadata(path).ok()?;
+    let nanos = m.modified().ok().map(|t| match t.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_nanos() as i128,
+        Err(e) => -(e.duration().as_nanos() as i128),
+    });
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&m);
+    #[cfg(not(unix))]
+    let inode = 0;
+    Some((m.len(), nanos.unwrap_or(0), inode))
+}
+
+/// A copy of the files of the home `from` in the home `to`, without sockets, lock files, the random seed and the
+/// private keys folder (nothing of a running daemon).
+fn copy_home(from: &Path, to: &Path) -> std::io::Result<()> {
+    for e in std::fs::read_dir(from)?.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with("S.") || name.ends_with(".lock") || name.starts_with(".#") || name == "random_seed" || name == "private-keys-v1.d" {
+            continue;
+        }
+        let t = e.file_type()?;
+        if t.is_dir() {
+            crate::fsutil::ensure_private_dir(&to.join(&name))?;
+            copy_home(&e.path(), &to.join(&name))?;
+        } else if t.is_file() {
+            crate::fsutil::write_atomic_private(&to.join(&name), &std::fs::read(e.path())?)?;
+        }
+    }
+    Ok(())
+}
+
+/// The only lines of the person's `gpg.conf` that go into a throw-away home (SEC-063): `trust-model` with one of
+/// the models that keep no state of their own, and `trusted-key` with one key id or fingerprint, so a verdict is the
+/// one the person's own `gpg` gives. Every other line (key servers, key rings, `homedir`, `load-extension`, `exec`
+/// options, anything unknown) is left out; a line with more or less than one argument is left out.
+pub(crate) fn trust_settings(conf: &str) -> String {
+    let mut out = String::new();
+    for line in conf.lines() {
+        let mut words = line.split_whitespace();
+        let (Some(name), Some(arg), None) = (words.next(), words.next(), words.next()) else { continue };
+        let name = name.strip_prefix("--").unwrap_or(name);
+        let ok = match name {
+            "trust-model" => matches!(arg, "pgp" | "classic" | "direct" | "always" | "auto"),
+            "trusted-key" => {
+                let id = arg.strip_prefix("0x").or_else(|| arg.strip_prefix("0X")).unwrap_or(arg);
+                matches!(id.len(), 8 | 16 | 32 | 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
+            }
+            _ => false,
+        };
+        if ok {
+            out.push_str(&format!("{name} {arg}\n"));
+        }
+    }
+    out
 }
 
 /// Does the GnuPG home `real` keep its certificates in keyboxd (`use-keyboxd` in its `common.conf`)?
@@ -852,6 +988,10 @@ fn uses_keyboxd(real: &Path) -> bool {
 }
 
 impl OfflineHome {
+    fn dir_path(&self) -> &Path {
+        &self._dir.path
+    }
+
     /// `gpgsm` with `args` here. The revocation lists that are cached are used; when the chain cannot be judged for
     /// want of one (nothing may be fetched), it is run again without revocation checks, which is what reading a mail
     /// does for a certificate whose list was never loaded. The signatures come with the addresses of their certificates.
@@ -1550,7 +1690,7 @@ mod tests {
     // spec: MAIL-170, BUILD-018
     #[test]
     fn a_missing_program_is_reported_in_words() {
-        let g = Gnupg { gpg: "/nonexistent/gpg-for-shale-tests".into(), gpgsm: "/nonexistent/gpgsm-for-shale-tests".into(), gpgconf: "/nonexistent/gpgconf-for-shale-tests".into(), home: None, offline: false };
+        let g = Gnupg { gpg: "/nonexistent/gpg-for-shale-tests".into(), gpgsm: "/nonexistent/gpgsm-for-shale-tests".into(), gpgconf: "/nonexistent/gpgconf-for-shale-tests".into(), home: None, offline: false, cache: Default::default() };
         let e = g.list_keys(CryptoStandard::OpenPgp, false, None, &no_cancel()).unwrap_err();
         assert_eq!(e, GpgError::Missing(CryptoStandard::OpenPgp));
         assert!(e.to_string().contains("not installed"), "{e}");
@@ -1587,7 +1727,7 @@ mod tests {
         let script = dir.path.join("fake-gpg");
         crate::test_exec::write_script(&script, "#!/bin/sh\necho \"home:${GNUPGHOME:-UNSET}\"\n");
         let program = script.to_string_lossy().into_owned();
-        let g = Gnupg { gpg: program.clone(), gpgsm: program, gpgconf: "gpgconf".into(), home: Some(dir.path.clone()), offline: false };
+        let g = Gnupg { gpg: program.clone(), gpgsm: program, gpgconf: "gpgconf".into(), home: Some(dir.path.clone()), offline: false, cache: Default::default() };
         for s in [CryptoStandard::OpenPgp, CryptoStandard::Smime] {
             assert_eq!(g.version(s).unwrap(), format!("home:{}", dir.path.display()));
         }
