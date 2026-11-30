@@ -184,3 +184,95 @@ fn sec_060_gpgsm_with_a_keyboxd_home_lists_its_certificates_when_confined_and_th
     let keys = h.g.list_keys(CryptoStandard::Smime, false, Some("boxed@example.org"), &no_cancel()).unwrap();
     assert_eq!(keys.first().map(|k| k.fingerprint.as_str()), Some(fpr.as_str()), "through the keyboxd of the home, confined");
 }
+
+/// Every regular file below `dir` with its bytes, by relative path (sockets and folders left out): what a run changed.
+fn snapshot(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    fn walk(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let t = e.file_type().unwrap();
+            if t.is_dir() {
+                walk(root, &e.path(), out);
+            } else if t.is_file() {
+                out.insert(e.path().strip_prefix(root).unwrap().to_path_buf(), std::fs::read(e.path()).unwrap());
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+// spec: SEC-063, SEC-043
+#[test]
+fn sec_063_openpgp_verification_leaves_the_persons_home_untouched_and_keeps_the_verdicts_and_trust() {
+    if !have_gnupg() || !landlock() {
+        return;
+    }
+    let (me, friend, stranger) = (TestHome::new(), TestHome::new(), TestHome::new());
+    let mine = me.gen_pgp("Me", "me@example.org", "never", None);
+    let theirs = friend.gen_pgp("Friend", "friend@example.org", "never", None);
+    friend.share_pgp_with(&me, &theirs);
+    let nobody = stranger.gen_pgp("Stranger", "stranger@example.org", "never", None);
+    // the friend is trusted by the person (ownertrust ultimate in the person's own home)
+    let mut set = me.cmd("gpg").args(["--batch", "--import-ownertrust"]).stdin(Stdio::piped()).spawn().unwrap();
+    std::io::Write::write_all(&mut set.stdin.take().unwrap(), format!("{theirs}:6:\n").as_bytes()).unwrap();
+    assert!(set.wait().unwrap().success());
+    let data = b"Content-Type: text/plain\r\n\r\nhello\r\n";
+    let (own_sig, friend_sig, stranger_sig) = (me.pgp_sign(&mine, data, None), friend.pgp_sign(&theirs, data, None), stranger.pgp_sign(&nobody, data, None));
+    // a crafted clear-signed message: valid structure around hostile text
+    let clear = b"-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\nhello\n-----BEGIN PGP SIGNATURE-----\n\ngarbage\n-----END PGP SIGNATURE-----\n";
+    let check = |g: &Gnupg| {
+        let v = |sig: &[u8], d: &[u8]| g.verify_detached(CryptoStandard::OpenPgp, sig, d, &no_cancel()).unwrap();
+        let out = (v(&own_sig, data), v(&friend_sig, data), v(&stranger_sig, data), v(&friend_sig, b"changed"));
+        let _ = g.verify_inline(CryptoStandard::OpenPgp, clear, &no_cancel());
+        let _ = g.extract_signed(CryptoStandard::OpenPgp, clear, &no_cancel());
+        out
+    };
+    let _ = check(&me.g); // the first call may start the agent and make the trust database
+    let before = snapshot(&me.dir);
+    let (a, b, c, d) = check(&me.g);
+    assert_eq!(snapshot(&me.dir), before, "verifying a message changed the person's GnuPG home");
+    assert_eq!((a[0].state, a[0].trust), (SigState::Good, Trust::Ultimate), "{a:?}");
+    assert_eq!((b[0].state, b[0].trust, b[0].fingerprint.as_str()), (SigState::Good, Trust::Ultimate, theirs.as_str()), "{b:?}");
+    assert_eq!(c[0].state, SigState::UnknownKey, "{c:?}");
+    assert_eq!(d[0].state, SigState::Bad, "{d:?}");
+    // the same verdicts as a run in the person's own home gives
+    let direct = |sig: &[u8]| {
+        let dir = TempDir::new().unwrap();
+        let sigf = dir.write("signature", sig).unwrap();
+        let run = me.g.run_reading(CryptoStandard::OpenPgp, &["--verify", &sigf.to_string_lossy(), "-"], std::slice::from_ref(&sigf), data, SHORT, &no_cancel()).unwrap();
+        signatures(&run.status)
+    };
+    for (sig, got) in [(&own_sig, &a), (&friend_sig, &b), (&stranger_sig, &c)] {
+        let want = direct(sig);
+        assert_eq!((want[0].state, want[0].trust, &want[0].fingerprint), (got[0].state, got[0].trust, &got[0].fingerprint));
+    }
+}
+
+// spec: SEC-063
+#[test]
+fn sec_063_the_run_that_reads_a_message_does_not_name_the_persons_home() {
+    if !have_gnupg() || !landlock() {
+        return;
+    }
+    let h = TestHome::new();
+    h.gen_pgp("Me", "me@example.org", "never", None);
+    let throw_away = h.g.openpgp_offline_home(&no_cancel()).unwrap();
+    let dirs = throw_away.g.dirs();
+    let temp = TempDir::new().unwrap();
+    let policy = policies::gnupg_verify(Path::new("gpg"), &dirs, &[], &temp.path);
+    assert!(!policy.write.iter().chain(&policy.read).any(|p| p.starts_with(&h.dir)), "the person's home is not named: {policy:?}");
+    assert_ne!(dirs.home.as_path(), &*h.dir);
+}
+
+// spec: SEC-063
+#[test]
+fn sec_063_a_cancelled_openpgp_verification_ends_with_cancelled() {
+    if !have_gnupg() || !landlock() {
+        return;
+    }
+    let h = TestHome::new();
+    let cancel = AtomicBool::new(true);
+    let r = h.g.verify_inline(CryptoStandard::OpenPgp, b"x", &cancel);
+    assert_eq!(r.unwrap_err(), GpgError::Cancelled);
+}
