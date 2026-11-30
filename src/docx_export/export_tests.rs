@@ -1830,6 +1830,17 @@ fn docx_019_an_embed_of_a_formula_svg_is_the_math_of_its_tex_inline_and_alone_on
     assert_eq!(prep("`![[f.svg]]` and\n```\n![[f.svg]]\n```\n"), "`![[f.svg]]` and\n```\n![[f.svg]]\n```\n", "not in code");
 }
 
+// spec: DOCX-019, DOCX-015
+#[test]
+fn docx_019_a_labelled_formula_svg_is_display_math_with_the_caption_paragraph_of_its_figure() {
+    // what the thesis step leaves of `![[f.svg | Cap]]{#fig:f}`: the embed and, under it, the mark of the caption
+    let thesis_text = "![[f.svg | The formula]]\n\n\u{E013}1\u{E011}\n";
+    let prepared = prepare_text_with(thesis_text, &resolver, &svg_tex);
+    assert_eq!(prepared, "$$\\frac{a}{b} + c$$\n\n\u{E013}1\u{E011}\n", "the math, then the caption paragraph: {prepared:?}");
+    // a space before or after the bar does not hide the target (#877)
+    assert_eq!(prepare_text_with("![[a b.png | Cap]]\n", &resolver, &svg_tex), "![[z_media/a b.png| Cap]]\n");
+}
+
 // spec: DOCX-019
 #[test]
 fn docx_019_the_word_file_has_word_math_of_the_formula_svg_and_no_picture() {

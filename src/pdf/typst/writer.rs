@@ -331,7 +331,7 @@ impl<'a> Writer<'a> {
         let image = format!("image({}, width: 80%)", self.picture(&link.target));
         match id {
             Some(id) => {
-                let caption = link.alias.as_deref().map(|a| format!(",\n  caption: [{}]", self.inline(a))).unwrap_or_default();
+                let caption = link.alias.is_some().then(|| format!(",\n  caption: [{}]", self.inline(&crate::caption::text(link)))).unwrap_or_default();
                 format!("#figure(\n  {image}{caption},\n) {}\n\n", self.label(RefKind::Figure, id))
             }
             None => format!("#align(center, {image})\n\n"),
