@@ -883,6 +883,8 @@ impl ShaleApp {
                 history: crate::gitsync::history::default_root(),
                 cleanup_file: crate::data_usage::cleanup::default_path(),
                 typst_packages: crate::userdirs::data_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("typst-packages"),
+                zammad_state: crate::zammad::state::dir(),
+                zammad: Default::default(),
                 vault: None,
                 linked: Default::default(),
                 #[cfg(feature = "matrix")]

@@ -41,7 +41,7 @@ from Zammad; it never writes to it. Back to [[Start here]]; every setting is in 
 - **One computer syncs.** The vault names it (`Settings → Zammad`, "Sync on this computer"; that computer
   needs the token). The others show "Synced on *name*, last at *time*" and never contact Zammad; the notes
   reach them by git sync or the shared folder like any note.
-- Nothing is **deleted**: a ticket that is gone in Zammad, a query you pause or remove and an account you
+- Nothing is **deleted** unless you switch the optional retention on (Settings → Data → How long caches are kept → Zammad tickets, or the row in Data usage; the account page has a button to it): then tickets not updated for N months are moved to the vault's trash or anonymized, only after you said yes there, and tickets older than that are not fetched again. Otherwise nothing is deleted: a ticket that is gone in Zammad, a query you pause or remove and an account you
   remove leave the notes as they are. Removing an account takes its token out of the keyring and its sync
   state off this computer, and says so.
 - The result of the last run (new, changed, unchanged, files, what the token could not read, errors) is under

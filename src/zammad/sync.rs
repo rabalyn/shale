@@ -4,7 +4,7 @@
 //! vault; the background task, the schedule and the device check are `job.rs`.
 //!
 //! What it leaves for later phases: the marks of a ticket that vanished or was merged (ZAM-042,
-//! ZAM-043), the retention (ZAM-046 to ZAM-049), the refresh of the known open tickets (ZAM-041)
+//! ZAM-043), the refresh of the known open tickets (ZAM-041)
 //! and the people's notes (ZAM-061 to ZAM-067). A ticket that the by-id call finds gone while it is
 //! being written is counted as `vanished` and its note is not touched.
 
@@ -28,11 +28,11 @@ const SAVE_EVERY: usize = 25;
 /// How many of the errors of a run the result keeps (it is shown in the settings).
 const KEEP_ERRORS: usize = 5;
 /// The most the front matter is read of a note when the folder is indexed.
-const HEADER_BYTES: usize = 16_384;
+pub(super) const HEADER_BYTES: usize = 16_384;
 /// How deep below the folder a note is looked for.
 const MAX_DEPTH: usize = 8;
 /// The part of the name of a conflict copy that says whose version it holds.
-const MY_EDIT: &str = " (my edit ";
+pub(super) const MY_EDIT: &str = " (my edit ";
 
 /// What a run did (ZAM-035). Nothing in it is a ticket's title or a name (ZAM-009).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -49,6 +49,8 @@ pub struct RunResult {
     pub too_big: u32,
     /// tickets that were gone when they were asked for (a later phase marks them)
     pub vanished: u32,
+    /// tickets left alone: older than the horizon, retired or anonymized (ZAM-049)
+    pub skipped: u32,
     /// conflict copies of notes the person had edited (ZAM-039)
     pub conflicts: u32,
     /// what the token could not read: "users", "tags", "attachments" (ZAM-008)
@@ -92,6 +94,9 @@ impl RunResult {
         if self.vanished > 0 {
             parts.push(format!("{} gone", self.vanished));
         }
+        if self.skipped > 0 {
+            parts.push(format!("{} skipped (older than the limit, or removed by the retention)", self.skipped));
+        }
         if self.conflicts > 0 {
             parts.push(format!("{} conflict copies", self.conflicts));
         }
@@ -121,10 +126,12 @@ pub(crate) struct Run<'a> {
     /// the person said yes to a seed over the limit
     pub(crate) confirmed: bool,
     pub(crate) cancel: &'a Cancel,
+    /// a ticket last updated before this time (seconds since 1970) is not fetched (ZAM-049); None: every ticket
+    pub(crate) horizon: Option<i64>,
 }
 
 /// The notes below a folder, the folders of the files (`data/`) left out; the folders are read in name order.
-fn notes_below(dir: &Path, top: bool, depth: usize, out: &mut Vec<PathBuf>) {
+pub(super) fn notes_below(dir: &Path, top: bool, depth: usize, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
     entries.sort();
@@ -219,6 +226,8 @@ enum Outcome {
     Changed,
     Unchanged,
     Vanished,
+    /// an anonymized note: the sync never rewrites it (ZAM-048)
+    Skipped,
 }
 
 struct Ctx<'a> {
@@ -241,6 +250,9 @@ impl Ctx<'_> {
             None => None,
         };
         let existing = old_text.as_deref().and_then(Existing::parse);
+        if existing.as_ref().is_some_and(|e| e.first(super::retention::ANONYMIZED).is_some()) {
+            return Ok(Outcome::Skipped);
+        }
         let known: Vec<String> = existing.as_ref().map(Existing::queries).unwrap_or_default();
         // the ticket is as the note has it (ZAM-034): only the queries that found it may be new
         let same = existing.as_ref().is_some_and(|e| !t.updated_at.is_empty() && e.updated_at() == t.updated_at);
@@ -400,6 +412,7 @@ pub(crate) fn run(run: &Run, mut progress: impl FnMut(usize, usize)) -> RunResul
     let dir = run.root.join(&folder);
     let mut ctx = Ctx { run, dir: dir.clone(), folder: folder.clone(), notes: index(&dir, &account.name), people: People::default(), extra: account.extra_fields.clone() };
     let total = hits.len();
+    let retired = super::retention::Retired::load(&super::retention::retired_path(run.state_path)).ids;
     // a query whose seed or run had a failed ticket does not move its points on (ZAM-032)
     let mut frozen: BTreeSet<String> = failed_queries.clone();
     let mut cursors: HashMap<String, u64> = HashMap::new();
@@ -409,9 +422,13 @@ pub(crate) fn run(run: &Run, mut progress: impl FnMut(usize, usize)) -> RunResul
             result.cancelled = true;
             break;
         }
-        match ctx.ticket(hit, &mut result) {
+        // a ticket older than the horizon, or one the retention deleted, is not fetched (ZAM-047, ZAM-049)
+        let old = run.horizon.is_some_and(|h| crate::zammad::client::parse_iso_utc(&hit.ticket.updated_at).is_some_and(|u| u < h));
+        let outcome = if old || retired.contains(&hit.ticket.id) { Ok(Outcome::Skipped) } else { ctx.ticket(hit, &mut result) };
+        match outcome {
             Ok(o) => {
                 match o {
+                    Outcome::Skipped => result.skipped += 1,
                     Outcome::New => result.new += 1,
                     Outcome::Changed => result.changed += 1,
                     Outcome::Unchanged => result.unchanged += 1,

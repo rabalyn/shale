@@ -78,6 +78,11 @@ impl ZammadState {
         self.running.iter().any(|r| r.account == account)
     }
 
+    /// A sync of any account runs (the retention waits for it, ZAM-049).
+    pub fn any_running(&self) -> bool {
+        !self.running.is_empty()
+    }
+
     /// Whether the account is due: never run in this vault in this session and "at start" is on, or
     /// its interval has passed since the start of the last run (ZAM-033).
     pub fn due(&mut self, account: &ZammadAccount, root: &Path, now: Instant) -> bool {
@@ -93,9 +98,9 @@ impl ZammadState {
         }
     }
 
-    /// Start a sync of the account into the vault at `root`. False when one of this account runs
-    /// already (ZAM-030). `notify` repaints the window when it ends.
-    pub fn start(&mut self, busy: &Busy, entry: &ZammadAccountEntry, root: &Path, confirmed: bool, notify: impl FnOnce() + Send + 'static) -> bool {
+    /// Start a sync of the account into the vault at `root`; `horizon` is the time before which a ticket is not
+    /// fetched (ZAM-049). False when one of this account runs already (ZAM-030). `notify` repaints the window when it ends.
+    pub fn start(&mut self, busy: &Busy, entry: &ZammadAccountEntry, root: &Path, confirmed: bool, horizon: Option<i64>, notify: impl FnOnce() + Send + 'static) -> bool {
         let name = entry.account.name.clone();
         self.started.insert((root.to_path_buf(), name.clone()), Instant::now());
         let Some(mut task) = busy.begin(ZAMMAD_SYNC.with(&name), format!("Syncing the Zammad tickets of “{name}”…")) else { return false };
@@ -113,7 +118,7 @@ impl ZammadState {
                     }
                 };
                 let state_path = state::path_for_run(&state::dir(), &e.account.name, &r);
-                sync::run(&Run { account: &e.account, client: &client, root: &r, state_path: &state_path, confirmed, cancel: &cancel }, |done, total| labeller.step(&format!("{done} of {total}")))
+                sync::run(&Run { account: &e.account, client: &client, root: &r, state_path: &state_path, confirmed, cancel: &cancel, horizon }, |done, total| labeller.step(&format!("{done} of {total}")))
             },
             notify,
         );

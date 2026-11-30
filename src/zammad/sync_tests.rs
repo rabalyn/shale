@@ -55,7 +55,7 @@ impl Rig {
     fn run_with(&self, confirmed: bool, cancel: &Cancel, progress: impl FnMut(usize, usize)) -> RunResult {
         let root = self.root();
         let state = self.state();
-        run(&Run { account: &self.account, client: &self.client, root: &root, state_path: &state, confirmed, cancel }, progress)
+        run(&Run { account: &self.account, client: &self.client, root: &root, state_path: &state, confirmed, cancel, horizon: None }, progress)
     }
 
     fn run(&self) -> RunResult {
@@ -613,4 +613,34 @@ fn zam_036_no_code_of_the_sync_deletes_trashes_or_moves_a_note_a_folder_or_a_fil
         scanned += 1;
     }
     assert!(scanned >= 8, "the scan looked at the module's files: {scanned}");
+}
+
+// spec: ZAM-048, ZAM-049
+#[test]
+fn zam_049_a_ticket_older_than_the_horizon_or_retired_is_not_fetched_and_an_anonymized_note_is_left_alone() {
+    let rig = Rig::new(3);
+    let (root, state, cancel) = (rig.root(), rig.state(), Cancel::default());
+    let go = |horizon: Option<i64>| (std::fs::remove_file(&state).ok(), run(&Run { account: &rig.account, client: &rig.client, root: &root, state_path: &state, confirmed: true, cancel: &cancel, horizon }, |_, _| {})).1;
+    // every ticket was updated 2026-11-28: a horizon after that skips them all
+    let after = crate::zammad::client::parse_iso_utc("2026-11-29T00:00:00.000Z");
+    let r = go(after);
+    assert_eq!((r.new, r.skipped), (0, 3));
+    assert!(r.line().contains("3 skipped"));
+    // a horizon before that fetches them
+    let r = go(crate::zammad::client::parse_iso_utc("2026-11-01T00:00:00.000Z"));
+    assert_eq!((r.new, r.skipped), (3, 0));
+    // a retired id is skipped
+    let mut retired = crate::zammad::retention::Retired::default();
+    retired.ids.insert(2);
+    retired.save(&crate::zammad::retention::retired_path(&state)).unwrap();
+    let r = go(None);
+    assert_eq!((r.unchanged, r.skipped), (2, 1));
+    // an anonymized note is never rewritten, even when Zammad has a newer ticket
+    let p = index(&root.join("Zammad-Tickets"), "Work").remove(&1).unwrap();
+    let text = std::fs::read_to_string(&p).unwrap().replacen("zammad-queries:", "zammad-anonymized: 2026-12-01\nzammad-queries:", 1);
+    std::fs::write(&p, &text).unwrap();
+    rig.fake.state.lock().unwrap().tickets[0]["updated_at"] = json!("2026-11-29T09:00:00.000Z");
+    let r = go(None);
+    assert!(r.skipped >= 2 && r.changed == 0, "{r:?}");
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
 }

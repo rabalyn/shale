@@ -111,7 +111,7 @@ impl Frames {
 
     fn frame(&mut self, u: &mut DataUsage, events: Vec<Event>) {
         self.t += 0.1;
-        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 1600.0))), time: Some(self.t), events, ..Default::default() };
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 2600.0))), time: Some(self.t), events, ..Default::default() };
         let mut r = CacheRetention::default();
         let asks = &mut self.asks;
         let mut out = self.ctx.run_ui(raw, |ui| asks.extend(dialog::show(ui, u, &mut r)));
@@ -169,9 +169,9 @@ fn every_cache_has_a_row_with_its_name_path_size_entries_age_last_cleanup_and_a_
     let (mut u, _d) = usage("dlg-rows");
     let now = crate::calendar::time::now();
     for id in CacheId::ALL {
-        u.stats.insert(id, Ok(CacheStats { bytes: 2048, entries: 3, oldest: Some(now - 3 * 86_400) }));
+        u.stats.insert(id, Ok(CacheStats { bytes: 2048, entries: 3, oldest: Some(now - 3 * 86_400), due: 0 }));
     }
-    u.stats.insert(CacheId::TagWords, Ok(CacheStats { bytes: 10, entries: 1, oldest: None }));
+    u.stats.insert(CacheId::TagWords, Ok(CacheStats { bytes: 10, entries: 1, oldest: None, due: 0 }));
     u.stats.remove(&CacheId::DebugLog);
     let mut f = Frames::new();
     f.frame(&mut u, vec![]);
@@ -185,7 +185,7 @@ fn every_cache_has_a_row_with_its_name_path_size_entries_age_last_cleanup_and_a_
     assert_eq!(count("counting\u{2026}"), 2, "the saved part and the cache that are not counted yet");
     assert_eq!(count("never cleaned"), CacheId::ALL.len(), "the last cleanup of each");
     // one button per cache: Clear, and Rebuild for the mail index
-    assert_eq!(count("Clear"), CacheId::ALL.len() - 1);
+    assert_eq!(count("Clear"), CacheId::ALL.len() - 2);
     assert_eq!(count("Rebuild"), 1);
     // Clear of a cache that is quick to build again asks for the clear at once, and is off while that clear runs
     f.click(&mut u, "Clear");
