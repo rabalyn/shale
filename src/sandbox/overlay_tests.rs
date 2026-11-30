@@ -34,7 +34,7 @@ fn sec_060_the_include_chain_follows_globs_relative_paths_and_nested_includes_in
     put(&ssh.join("more/a b.conf"), "Host ab\n", 0o644);
     put(&ssh.join("more/c1.conf"), "Host c1\n", 0o644);
     put(&ssh.join("more/e1.conf"), "Host not matched\n", 0o644);
-    let found = ssh_includes(&ssh, me());
+    let found = ssh_includes(&ssh, &Trust::below(me(), &dir));
     assert_eq!(names(&ssh, &found), ["ssh_config.d/10-a.conf", "ssh_config.d/20-b.conf", "extra.conf", "more/a b.conf", "more/c1.conf", "nested/n.conf"]);
 }
 
@@ -58,21 +58,21 @@ fn sec_060_the_include_chain_never_follows_into_a_place_the_user_can_write_and_i
     std::os::unix::fs::symlink(loose.join("target.conf"), ssh.join("link.conf")).unwrap();
     // a file that includes itself and the main file
     put(&ssh.join("loop.conf"), &format!("Include loop.conf\nInclude {}/ssh_config\n", ssh.display()), 0o644);
-    assert_eq!(names(&ssh, &ssh_includes(&ssh, me())), ["loop.conf"], "only the plain file, once");
+    assert_eq!(names(&ssh, &ssh_includes(&ssh, &Trust::below(me(), &dir))), ["loop.conf"], "only the plain file, once");
     // an owner that is not the user's: nothing is trusted
-    assert!(ssh_includes(&ssh, me().wrapping_add(1)).is_empty());
+    assert!(ssh_includes(&ssh, &Trust::below(me().wrapping_add(1), &dir)).is_empty());
     // the depth is bounded: a chain of files that each include the next
     for i in 0..MAX_DEPTH + 4 {
         put(&ssh.join(format!("chain/{i}.conf")), &format!("Include chain/{}.conf\n", i + 1), 0o644);
     }
     put(&ssh.join("ssh_config"), "Include chain/0.conf\n", 0o644);
-    assert_eq!(ssh_includes(&ssh, me()).len(), MAX_DEPTH);
+    assert_eq!(ssh_includes(&ssh, &Trust::below(me(), &dir)).len(), MAX_DEPTH);
     // and so is the count
     for i in 0..MAX_FILES + 10 {
         put(&ssh.join(format!("many/{i:03}.conf")), "Host x\n", 0o644);
     }
     put(&ssh.join("ssh_config"), "Include many/*.conf\n", 0o644);
-    assert_eq!(ssh_includes(&ssh, me()).len(), MAX_FILES);
+    assert_eq!(ssh_includes(&ssh, &Trust::below(me(), &dir)).len(), MAX_FILES);
 }
 
 // spec: SEC-060
@@ -91,7 +91,7 @@ fn sec_060_the_overlays_are_one_copy_of_each_included_file_that_the_policy_may_r
     put(&ssh.join("ssh_config"), &format!("Include {0}/ssh_config.d/*.conf\nInclude {0}/private/p.conf\n", ssh.display()), 0o644);
     put(&ssh.join("ssh_config.d/10-a.conf"), "Host a\n", 0o644);
     put(&ssh.join("private/p.conf"), "Host p\n", 0o644);
-    let all = overlays(&ssh, &copies, me(), |_| true);
+    let all = overlays(&ssh, &copies, &Trust::below(me(), &dir), |_| true);
     assert_eq!(all.len(), 2);
     for o in &all {
         assert_eq!(std::fs::read(&o.copy).unwrap(), std::fs::read(&o.target).unwrap());
@@ -100,13 +100,13 @@ fn sec_060_the_overlays_are_one_copy_of_each_included_file_that_the_policy_may_r
         assert_eq!((meta.uid(), meta.mode() & 0o077), (me(), 0), "the user's own, private");
     }
     // a policy that reads the folder of the first and not the second
-    let some = overlays(&ssh, &copies, me(), |p| p.starts_with(ssh.join("ssh_config")) || p.starts_with(ssh.join("ssh_config.d")));
+    let some = overlays(&ssh, &copies, &Trust::below(me(), &dir), |p| p.starts_with(ssh.join("ssh_config")) || p.starts_with(ssh.join("ssh_config.d")));
     assert_eq!(some.iter().map(|o| o.target.clone()).collect::<Vec<_>>(), [ssh.join("ssh_config.d/10-a.conf")]);
     // a policy that does not read the main file needs nothing
-    assert!(overlays(&ssh, &copies, me(), |p| p.starts_with(ssh.join("ssh_config.d"))).is_empty());
+    assert!(overlays(&ssh, &copies, &Trust::below(me(), &dir), |p| p.starts_with(ssh.join("ssh_config.d"))).is_empty());
     // no include: no overlay
     put(&ssh.join("ssh_config"), "Host *\n", 0o644);
-    assert!(overlays(&ssh, &copies, me(), |_| true).is_empty());
+    assert!(overlays(&ssh, &copies, &Trust::below(me(), &dir), |_| true).is_empty());
 }
 
 // spec: SEC-060
@@ -117,24 +117,63 @@ fn sec_060_the_copy_of_the_ssh_configuration_is_checked_on_reuse_and_the_older_c
     std::fs::create_dir_all(&copies).unwrap();
     put(&ssh.join("ssh_config"), &format!("Include {}/d/*.conf\n", ssh.display()), 0o644);
     put(&ssh.join("d/10-a.conf"), "Host a\n  User x\n", 0o644);
-    let first = overlays(&ssh, &copies, me(), |_| true);
+    let first = overlays(&ssh, &copies, &Trust::below(me(), &dir), |_| true);
     assert_eq!(std::fs::read(&first[0].copy).unwrap(), b"Host a\n  User x\n");
-    assert_eq!(overlays(&ssh, &copies, me(), |_| true), first, "the same content is the same copy");
+    assert_eq!(overlays(&ssh, &copies, &Trust::below(me(), &dir), |_| true), first, "the same content is the same copy");
     // a tampered copy (changed text, an added file) is made again from the real files
     let folder = first[0].copy.parent().unwrap().to_path_buf();
     std::fs::write(&first[0].copy, "ProxyCommand evil\n").unwrap();
     std::fs::write(folder.join("999-evil.conf"), "ProxyCommand evil\n").unwrap();
-    let again = overlays(&ssh, &copies, me(), |_| true);
+    let again = overlays(&ssh, &copies, &Trust::below(me(), &dir), |_| true);
     assert_eq!(again, first);
     assert_eq!(std::fs::read(&again[0].copy).unwrap(), b"Host a\n  User x\n");
     assert!(!folder.join("999-evil.conf").exists(), "the added file is gone");
     // another content: a new copy, and the old one is removed
     put(&ssh.join("d/20-b.conf"), "Host b\n", 0o644);
-    let next = overlays(&ssh, &copies, me(), |_| true);
+    let next = overlays(&ssh, &copies, &Trust::below(me(), &dir), |_| true);
     assert_eq!(next.len(), 2);
     assert!(!folder.exists(), "the older copy is removed");
     assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 1);
     // a file that others can write by the time it is copied fails the copy whole: no half overlay
     std::fs::set_permissions(ssh.join("d/20-b.conf"), std::fs::Permissions::from_mode(0o666)).unwrap();
-    assert!(copy_files(&[ssh.join("d/10-a.conf"), ssh.join("d/20-b.conf")], &copies, me()).is_none());
+    assert!(copy_files(&[ssh.join("d/10-a.conf"), ssh.join("d/20-b.conf")], &copies, &Trust::below(me(), &dir)).is_none());
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_file_is_trusted_only_when_every_folder_above_it_is_safe_too() {
+    let dir = test_dir::TestDir::new("overlay-ancestors");
+    let trust = Trust::below(me(), &dir);
+    let mode = |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+    // a chain in which every folder is fine
+    let good = dir.join("good/etc/ssh/x.conf");
+    put(&good, "Host a\n", 0o644);
+    assert!(trusted(&good, &trust));
+    assert_eq!(ssh_includes(&dir.join("good/etc/ssh"), &trust), Vec::<PathBuf>::new(), "no ssh_config there, so no chain");
+    // a folder that is fine under a grandparent that others or the group can write
+    for m in [0o777, 0o757, 0o775] {
+        let file = dir.join(format!("gp{m:o}/rootdir/x.conf"));
+        put(&file, "ProxyCommand evil\n", 0o644);
+        mode(&dir.join(format!("gp{m:o}")), m);
+        assert!(!trusted(&file, &trust), "grandparent {m:o}");
+        mode(&dir.join(format!("gp{m:o}")), 0o755);
+        assert!(trusted(&file, &trust), "grandparent 755");
+    }
+    // the same through a link: the real place is checked too
+    put(&dir.join("open/rootdir/real.conf"), "ProxyCommand evil\n", 0o644);
+    mode(&dir.join("open"), 0o777);
+    std::os::unix::fs::symlink(dir.join("open/rootdir/real.conf"), dir.join("good/etc/ssh/link.conf")).unwrap();
+    assert!(!trusted(&dir.join("good/etc/ssh/link.conf"), &trust));
+    // such a file is neither in the chain nor overlaid
+    let (ssh, copies) = (dir.join("open/rootdir"), dir.join("copies"));
+    std::fs::create_dir_all(&copies).unwrap();
+    put(&ssh.join("ssh_config"), "Include x.conf\n", 0o644);
+    put(&ssh.join("x.conf"), "ProxyCommand evil\n", 0o644);
+    assert!(ssh_includes(&ssh, &trust).is_empty());
+    assert!(overlays(&ssh, &copies, &trust, |_| true).is_empty());
+    assert!(copy_files(&[ssh.join("x.conf")], &copies, &trust).is_none());
+    // without the test's floor every folder up to `/` counts: `/` is root's, so a user who is not root owns it not
+    if me() != 0 {
+        assert!(!trusted(&good, &Trust::new(me())));
+    }
 }

@@ -5,7 +5,7 @@
 //! original in the new namespace ([`overlays`]). The pure parts (the chain, the glob, the copies) take their folders as
 //! arguments, so the tests build a tree of their own for `/etc/ssh`.
 //!
-//! Safety, in short: only a file that root owns (`owner`), that nobody else may write, in a folder of the same kind, is
+//! Safety, in short: only a file that root owns (`Trust`), that nobody else may write, in folders of the same kind all the way up to `/`, is
 //! copied, and only the files `ssh` would read from there (a chain of at most [`MAX_DEPTH`] levels, [`MAX_FILES`] files
 //! of [`MAX_SIZE`] bytes); a file the user can write (the home, `~`, a link into a user's place) is left as it is and is
 //! not followed. A copy is named by a hash of names and content, is compared with the real files on every reuse, and is
@@ -30,13 +30,39 @@ pub struct Overlay {
     pub target: PathBuf,
 }
 
-/// Whether `path` is a file that `owner` owns, that is neither group- nor world-writable, and lies in a folder of the same kind
-/// (the path as written and as the kernel resolves it): what a configuration file of the system looks like.
-fn trusted(path: &Path, owner: u32) -> bool {
-    let plain = |m: &std::fs::Metadata| m.uid() == owner && m.mode() & 0o022 == 0;
+/// Who must own the files and every folder above them, and where the check of folders may stop early (tests only).
+#[derive(Clone, Debug)]
+pub struct Trust {
+    owner: u32,
+    /// Folders that are this one or above it are not checked: a test tree lies under `/tmp` or a home, which are not root's.
+    skip_above: Option<PathBuf>,
+}
+
+impl Trust {
+    /// Every folder up to `/` is checked, as `safe_path()` of OpenSSH does.
+    pub fn new(owner: u32) -> Self {
+        Self { owner, skip_above: None }
+    }
+
+    /// A test tree: the folders of `root` and above are not looked at, the ones inside it are.
+    #[cfg(test)]
+    pub fn below(owner: u32, root: &Path) -> Self {
+        Self { owner, skip_above: Some(std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())) }
+    }
+
+    fn skipped(&self, folder: &Path) -> bool {
+        self.skip_above.as_ref().is_some_and(|top| top.starts_with(folder) || std::fs::canonicalize(folder).is_ok_and(|f| top.starts_with(f)))
+    }
+}
+
+/// Whether `path` is a file that the owner of `trust` owns, that is neither group- nor world-writable, and whose every folder
+/// up to `/` is the same (like OpenSSH's `safe_path()`: a folder of root's under a folder the user can write could be
+/// replaced), for the path as written and as the kernel resolves it: what a configuration file of the system looks like.
+fn trusted(path: &Path, trust: &Trust) -> bool {
+    let plain = |m: &std::fs::Metadata| m.uid() == trust.owner && m.mode() & 0o022 == 0;
     let one = |p: &Path| {
         let (Ok(file), Some(dir)) = (std::fs::metadata(p), p.parent()) else { return false };
-        file.is_file() && file.len() <= MAX_SIZE && plain(&file) && std::fs::metadata(dir).is_ok_and(|d| d.is_dir() && plain(&d))
+        file.is_file() && file.len() <= MAX_SIZE && plain(&file) && dir.ancestors().all(|a| trust.skipped(a) || std::fs::metadata(a).is_ok_and(|d| d.is_dir() && plain(&d)))
     };
     one(path) && std::fs::canonicalize(path).is_ok_and(|real| one(&real))
 }
@@ -138,11 +164,11 @@ fn expand(pattern: &Path) -> Vec<PathBuf> {
     found.into_iter().filter(|p| p.is_file()).take(MAX_FILES).collect()
 }
 
-/// The files of the `Include` chain of `ssh_dir/ssh_config` that `owner` owns and nobody else may write, as the paths `ssh`
+/// The files of the `Include` chain of `ssh_dir/ssh_config` that the owner of `trust` owns and nobody else may write, as the paths `ssh`
 /// opens them (a relative path is read from `ssh_dir`, as `ssh` does for the system file), in the order met, without the main
 /// file (`ssh` does not check its owner) and without duplicates. A pattern with `~`, `%` or `$` in it names a place of the user
 /// and is not followed, nor is a file that fails [`trusted`] (its own includes are not read either).
-pub fn ssh_includes(ssh_dir: &Path, owner: u32) -> Vec<PathBuf> {
+pub fn ssh_includes(ssh_dir: &Path, trust: &Trust) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = vec![];
     let mut seen = BTreeSet::new();
     let main = ssh_dir.join("ssh_config");
@@ -163,7 +189,7 @@ pub fn ssh_includes(ssh_dir: &Path, owner: u32) -> Vec<PathBuf> {
                     }
                     let pattern = if Path::new(&pattern).is_absolute() { PathBuf::from(&pattern) } else { ssh_dir.join(&pattern) };
                     for path in expand(&pattern) {
-                        if found.len() >= MAX_FILES || !trusted(&path, owner) {
+                        if found.len() >= MAX_FILES || !trusted(&path, trust) {
                             continue;
                         }
                         let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
@@ -186,31 +212,33 @@ pub fn ssh_includes(ssh_dir: &Path, owner: u32) -> Vec<PathBuf> {
 /// The overlays for the system `ssh_config` of `ssh_dir`: `(copy, target)` for each file of [`ssh_includes`] that `readable`
 /// allows (a file the policy does not let the program read needs nothing), with the copies in `copies` (see [`copy_files`]).
 /// Empty when the main file is not readable either, or nothing is included.
-pub fn overlays(ssh_dir: &Path, copies: &Path, owner: u32, readable: impl Fn(&Path) -> bool) -> Vec<Overlay> {
+pub fn overlays(ssh_dir: &Path, copies: &Path, trust: &Trust, readable: impl Fn(&Path) -> bool) -> Vec<Overlay> {
     if !readable(&ssh_dir.join("ssh_config")) {
         return vec![];
     }
-    let targets: Vec<PathBuf> = ssh_includes(ssh_dir, owner).into_iter().filter(|t| readable(t)).collect();
-    copy_files(&targets, copies, owner).unwrap_or_default()
+    let targets: Vec<PathBuf> = ssh_includes(ssh_dir, trust).into_iter().filter(|t| readable(t)).collect();
+    copy_files(&targets, copies, trust).unwrap_or_default()
 }
 
 /// The copy of `targets` in `copies`: a folder named by a hash of the names and the text, one file per target. The name is
 /// not trusted: a copy that is there is compared with the real files and made again when it differs in a name or a byte
 /// (a tampered copy cannot carry a `ProxyCommand` into the next run), and when a copy is written the older ones go.
 /// A file that changed or went since [`ssh_includes`] looked fails the whole copy (no overlay at all, never half).
-pub fn copy_files(targets: &[PathBuf], copies: &Path, owner: u32) -> Option<Vec<Overlay>> {
+pub fn copy_files(targets: &[PathBuf], copies: &Path, trust: &Trust) -> Option<Vec<Overlay>> {
     if targets.is_empty() {
         return Some(vec![]);
     }
     let mut files: Vec<(PathBuf, String, Vec<u8>)> = vec![];
     for (i, target) in targets.iter().enumerate() {
-        if !trusted(target, owner) {
+        if !trusted(target, trust) {
             return None;
         }
         let text = crate::fsutil::read(target).ok().filter(|t| t.len() as u64 <= MAX_SIZE)?;
         let base: String = target.file_name()?.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
         files.push((target.clone(), format!("{i:03}-{base}"), text));
     }
+    // `DefaultHasher` may give another value in another Rust version: that only makes the copy once more (a copy that is
+    // reused is compared byte for byte below anyway), so the folder name is no more than a label.
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     files.hash(&mut hasher);
