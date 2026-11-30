@@ -37,7 +37,7 @@ fn agent_pid(home: &Path) -> Option<u32> {
     String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.strip_prefix("D ")).and_then(|p| p.trim().parse().ok())
 }
 
-// spec: SEC-060, SEC-043
+// spec: SEC-060, SEC-043, SEC-062
 #[test]
 fn sec_060_a_confined_gpg_cannot_read_a_file_outside_its_home_and_the_control_run_can() {
     if !have_gnupg() || !landlock() {

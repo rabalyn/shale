@@ -23,10 +23,7 @@ only hid the console window on Windows), so nothing said which program was confi
 2. **`Why`** is a short list of reasons: `OpensForTheUser` (the opener hands a file to the person's own program),
    `InstallsShale` (the updater, the relaunch, `--instance start`), `UsersOwnTool` (`ssh-keygen`, `ssh-add`,
    `secret-tool`, the host key probe: the person's own home and keys are the point), `SystemSetting` (`reg`,
-   `xcode-select`, `taskkill`), `TestOnly` (test builds and test support only), `DevTool` (the benchmark harness, BUILD-038: developer tooling on its own scratch repositories), and **`NotYetConfined`** for the programs that should get
-   a policy and have none yet (`git`, `curl`, `pandoc`, `ffmpeg`, `gpg`, `tar`, `perl`, `tlmgr`). A test lists the
-   files that still say `NotYetConfined`; the later steps of SEC-B13 convert them one by one and shorten the list, and
-   a file cannot join it.
+   `xcode-select`, `taskkill`), `TestOnly` (test builds and test support only), `DevTool` (the benchmark harness, BUILD-038: developer tooling on its own scratch repositories). There is no reason for "not yet": every start has a policy or one of these reasons, and a test fails for one without.
 3. **The policy** (`sandbox::Policy`) is denied by default: `read`, `write`, `network`, plus `ports` (when the
    network is allowed, only these TCP ports), a `budget` (`cpu_secs`, `file_size`, `address_space` through
    `setrlimit` on Unix) and an `env` (`Inherit`, or `Clean(names)`: an empty environment with only the named
@@ -103,11 +100,20 @@ only hid the console window on Windows), so nothing said which program was confi
 ## Consequences
 
 - Every new start of a program has to decide; a plain `Command::new` or a bare `unconfined` fails a test.
-- `NotYetConfined` is a debt that is visible and counted. SEC-B13's later steps pay it down.
+- `NotYetConfined` was a debt that was visible and counted; SEC-B13's later steps paid it down and the variant is gone (see Status below).
 - The TeX policy and behaviour are unchanged; only the way the command is made moved into the chokepoint.
 - **Windows confines writes only, and only programs whose writes all go to temporary folders**, through the trampoline above: `support()` reports `files` true, `network` false
   and the missing reads and network, so Settings → Help says "partly confined". A program started with the
   trampoline costs one more process start (Shale's own executable, which does nothing but the steps above).
+
+## Status after SEC-B13
+
+Every start of a program in Shale's code now has a policy (`program::confined`) or a named `Why` (`program::unconfined`);
+`Why::NotYetConfined` is gone and `tests/no_console_window.rs` keeps it so. The importers have budgets and neutralisation
+(SEC-056 to SEC-059). The caller table, the tests and what stays open (Windows confines writes only, the macOS profiles are
+only text-tested, the fallback without user namespaces, abstract sockets below Landlock ABI 6, the programs that are
+unconfined by reason, the Matrix SDK's missing streaming cap) are the spec row
+[SEC-062](../spec/features.md), with SEC-060 and SEC-061 for the details.
 
 ## Alternatives
 

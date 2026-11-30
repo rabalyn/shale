@@ -258,7 +258,7 @@ mod tests {
         out
     }
 
-    // spec: SEC-059
+    // spec: SEC-059, SEC-062
     #[test]
     fn sec_059_a_file_over_the_cap_is_refused_before_it_is_read_and_a_file_at_the_cap_is_read() {
         let dir = test_dir::TestDir::new("limits-read-capped");

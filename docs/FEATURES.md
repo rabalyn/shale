@@ -1746,8 +1746,8 @@ Every external program Shale starts is started in one place (`program::confined`
 other people's data runs in a sandbox the kernel keeps: it reads only the folders its policy names, writes only in its work folder,
 may use the network only where the policy says (all of it, a few TCP ports, or none), is kept to a CPU, file-size and memory budget
 and can get an emptied environment (Linux: Landlock, a network namespace and a seccomp filter that refuses unix sockets, which Landlock cannot stop; a program that may use some socket (gpg, git remotes, anything with a network) sees only the sockets its policy names, because `/run`, `/tmp` and your home are replaced by an empty folder for it, with only its own folders put back, where user namespaces are on; macOS: `sandbox-exec`; SEC-060, SEC-037). A program
-with no policy names why in the code (the opener, the updater, the person's own SSH tools, a system setting) or is listed as not yet
-confined, and a test keeps that list from growing. Settings → Help shows "External programs: confined / partly confined / not
+with no policy names why in the code (the opener, the updater, the person's own SSH tools, a system setting), and a test fails
+for a start that has neither (SEC-062 lists every caller and what stays open). Settings → Help shows "External programs: confined / partly confined / not
 confined (why)" and the first start in a session that could not be confined shows a notice naming the program (SEC-061). On
 Windows, for a program whose write folders are all temporary folders, Shale starts itself again as a trampoline that lowers its own token to the low integrity level (and drops its privileges) before it starts the program: writes outside the policy's folders are refused, while reading files and the network are not confined yet (a job object ends the program with the trampoline and keeps the CPU and memory budget; an AppContainer is planned, ADR-0054).
 

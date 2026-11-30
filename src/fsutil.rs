@@ -1292,7 +1292,7 @@ mod tests {
         assert_eq!(ensure_no_links(&d, &outside.join("f")).unwrap_err().kind(), io::ErrorKind::InvalidInput, "a path outside the root");
     }
 
-    // spec: SEC-056
+    // spec: SEC-056, SEC-062
     #[test]
     fn sec_056_write_atomic_in_never_writes_into_what_a_link_points_at() {
         let d = tmp("writein");

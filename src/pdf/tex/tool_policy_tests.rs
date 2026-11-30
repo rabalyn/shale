@@ -188,7 +188,7 @@ mod kernel {
         let _ = cmd.output().expect("tar is there");
     }
 
-    // spec: SEC-060
+    // spec: SEC-060, SEC-062
     #[test]
     fn sec_060_tar_in_the_sandbox_cannot_write_outside_the_folder_it_unpacks_into() {
         if unconfined("tar", Why::TestOnly).arg("--version").output().is_err() || !crate::sandbox::available() {

@@ -140,7 +140,7 @@ mod kernel {
         (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
     }
 
-    // spec: SEC-060
+    // spec: SEC-060, SEC-062
     #[test]
     fn sec_060_a_confined_curl_cannot_read_a_file_of_the_person_even_when_curl_itself_would() {
         if !can_run(false) {
