@@ -5,8 +5,8 @@
 use super::draw;
 use super::helper::{Request, Response};
 use super::paint::PaintList;
+use super::run;
 use super::theme::Colors;
-use super::{fonts, run};
 use crate::theme;
 use eframe::egui::{self, Id, Sense, Ui};
 use std::collections::HashMap;
@@ -77,14 +77,7 @@ pub fn lookup_with(req: Request, work: impl FnOnce(&Request) -> Response + Send 
 pub fn lookup(ctx: &egui::Context, text: &str) -> State {
     let req = Request { text: text.to_string(), colors: Colors::from_palette(&theme::palette()) };
     let ctx = ctx.clone();
-    lookup_with(
-        req,
-        |req| match std::env::current_exe() {
-            Ok(exe) => run::run(&exe, req, &fonts::cache_home(), run::TIMEOUT),
-            Err(e) => Response::Failed(format!("the diagram could not be drawn: the path of Shale is not known: {e}")),
-        },
-        move || ctx.request_repaint(),
-    )
+    lookup_with(req, run::run_own, move || ctx.request_repaint())
 }
 
 /// What the reading view does with a `mermaid` block.

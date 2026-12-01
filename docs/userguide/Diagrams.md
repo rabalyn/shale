@@ -63,4 +63,11 @@ Two differences from Mermaid are not detected, the diagram is still the right di
 
 A diagram is close to Mermaid's own drawing, not identical: the layout is Shale's renderer's, and the text is measured with the fonts of your system, so a long label can be a little different on another computer. The font files the renderer measured with are copied to a cache folder of Shale's own, which you can see and clear under Settings → Data → Data usage ([[Data usage and caches]], "Mermaid fonts"); it is made again when needed.
 
-The editor shows the block as code. The exports (PDF, LaTeX, Typst, Word, the site) draw a diagram block as code until they learn it.
+The editor shows the block as code.
+
+# In exports
+
+- **PDF** (the built-in one): a diagram is printed as **vector** drawing and real text, not as a picture, so it stays sharp at any zoom. It is as big as it is on screen, made smaller to fit the width of the text and the height of the page, and it is always in the light colours of the paper, whatever theme you use. Its labels use the font of the PDF.
+- **Site** ([[Publishing a vault]]): each diagram is written as an **SVG file** below `media/diagrams/` (its name comes from a hash of the diagram, so it does not change between exports), and the page shows it as an image with the diagram's code as its alt text. It needs no JavaScript, is drawn in the light colours on a white card in a dark page too, and a link of the diagram is never part of the file.
+- A diagram that cannot be drawn is printed or published as its **code block**, and the export's warnings name the note and say why, as the line under the block does on screen.
+- LaTeX, Typst and Word still print a diagram block as code until they learn it.

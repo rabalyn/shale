@@ -616,7 +616,7 @@ impl ShaleApp {
                     self.import_calendar_event(drag, zone.map(|z| (z.folder, z.note)));
                 }
             } else if over_calendar {
-                self.paint_hint_text(&ctx, p, &format!("Event: {}\ndrag it onto a note, a folder or the editor to import it", drag.event.summary));
+                self.paint_hint_text(&ctx, p, &format!("Event: {}\ndrag it onto a note, a folder or the editor to import it\n(drop it on the calendar to move it)", drag.event.summary));
             } else {
                 let label = format!("Event: {}", if drag.event.summary.is_empty() { "(no title)" } else { &drag.event.summary });
                 self.paint_drop_hint(&ctx, p, zone.as_ref(), &label);

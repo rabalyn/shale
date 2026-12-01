@@ -555,8 +555,11 @@ section of Settings → Keybindings that holds them.
   `--x`, `-)` and `--)`, the invisible link `~~~`, the class annotation `<<...>>`) leave the **code block**, with one line under
   it that says why. `->` is drawn like `->>` and an `actor` like a participant, which is not detected.
 - Text is measured with the system fonts; the crate's font cache is a folder of Shale's own (`<cache folder>/shale/mermaid`), a row
-  in Data usage ("Mermaid fonts"), not a hidden `~/.cache/mmdr`. Every other diagram type is code for now; the exports show a
-  diagram block as code until they learn it (the next parts of #738).
+  in Data usage ("Mermaid fonts"), not a hidden `~/.cache/mmdr`. Every other diagram type is code for now.
+- **Exports** (MERM-010, MERM-014): the built-in PDF draws a diagram as vector paths and text in the light colours, scaled to
+  the text width and the page; the site export writes it as an SVG file below `media/diagrams/` (a name from a hash of the
+  diagram) shown as an image with the code as its alt text. A diagram that cannot be drawn stays the code block and the
+  export's warnings say why. LaTeX, Typst and Word follow in the next part of #738.
 
 ![A state diagram](userguide/z_media/screenshots/diagram-state.png)
 
@@ -1067,6 +1070,14 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   categories, reminders and notes. **Edit** and **Delete** work for local and CalDAV calendars. Delete asks first ("Delete
   “Title”?"), and a copy of the event is kept in `calendar-trash` in the data folder. A CalDAV
   save or delete that cannot be sure the server still has what Shale read is refused.
+- **Move and resize by dragging** (CAL-036 to CAL-040, #928): drag an event to another time or day (week and day views;
+  times snap to 15 minutes and the length stays) or to another day (month views), and drag the strip at the bottom edge of a
+  block to change its length (at least 15 minutes; all-day events go by whole days and have no edge). A plain drag that ends
+  in the calendar moves; a drag that ends on a note, a folder or the editor imports (see below), so no modifier key is
+  needed. Esc cancels. A repeating event asks **Only this date** (its own copy, RECURRENCE-ID) or **All repeats** (the series
+  moves with its skipped and changed dates). It is written like an edit (a CalDAV event with its version tag and the check
+  against the server, nothing read is lost); an event of a read-only calendar stays and says why. **Ctrl+Z** over the
+  calendar and the **↶** button of the header undo the last moves (20).
 - A repeating event asks what you mean: **Edit this date** or **Edit all repeats**, **Delete this
   date** or **Delete all repeats**. A date you change becomes its own entry next to the series; a
   date you delete is left out of the series.

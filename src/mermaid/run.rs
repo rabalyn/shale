@@ -106,6 +106,15 @@ pub fn run(exe: &Path, req: &Request, cache_home: &Path, timeout: Duration) -> R
     }
 }
 
+/// [`run`] with Shale's own executable, the fonts below [`fonts::cache_home`] and the time limit of [`TIMEOUT`]: what the
+/// screen and the exports ask.
+pub fn run_own(req: &Request) -> Response {
+    match std::env::current_exe() {
+        Ok(exe) => run(&exe, req, &fonts::cache_home(), TIMEOUT),
+        Err(e) => Response::Failed(format!("the diagram could not be drawn: the path of Shale is not known: {e}")),
+    }
+}
+
 #[cfg(test)]
 #[path = "run_tests.rs"]
 mod tests;

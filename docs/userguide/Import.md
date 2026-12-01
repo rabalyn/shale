@@ -10,6 +10,8 @@ Turn mails, events and files into notes. Back to [[Start here]].
   files (plans, PDFs, …) onto the window. The ribbon's Import button opens the same dialog; so
   do **Import to vault** in [[Mail]] and **Save to vault** in [[Feeds]]. A web page saved with the browser
   extension ([[Web clipper]]) comes to the same dialog when you ask for it (or when the vault is set to show it).
+  An event of Shale's own calendar is imported when you let go of it outside the calendar (on a note, a folder or the editor);
+  let go of it inside the calendar and it is moved instead ([[Calendar]]).
 - **Add files…** (below the list) opens the file picker: choose one file or several at once; the
   kinds of the import are the filters (mail, events, notes, pictures, PDFs, sounds and videos, Word
   files). Your system's own dialog opens first; see [[Vault settings]] for the picker. You can still
