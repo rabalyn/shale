@@ -1,6 +1,6 @@
 # ADR-0005: Where state lives — global settings vs. per-vault data
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01, owner decision on #923)
 - **Date**: 2026-11-14
 - **Specs**: CFG-001…CFG-005, VAULT-004
 

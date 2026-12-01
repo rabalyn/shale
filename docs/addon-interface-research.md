@@ -1,7 +1,15 @@
 # Source add-ons: research for a stable add-on interface
 
 Research for #810 (add-on / extension API) and #842 (sources as optional plugins), 2026-11-28.
-No code is changed. This is the input for an ADR. Every decision marked **Owner** is open.
+No code is changed. This is the input for an ADR.
+
+**Update 2026-12-01.** The owner decided the open points (ADR-0056, section "Decisions of 2026-12-01"; #810). Where this report
+disagrees, the ADR wins. In short: helper programs only (no WASM tier, no native libraries); extensions may describe panels
+declaratively that Shale draws; no `secret/get` in v1 (the host opens connections first); on macOS helpers only inside the app
+bundle; vault access only through the core, granted per extension and folder; v1 covers sources, engines and sinks (Typst
+moves out); first-party only; the OS sandboxes ship with the first extension; Flatpak is planned for. The installable
+package is called an **extension** in user-facing text (this report keeps "add-on" as written on 2026-11-28); the vault folder
+stays `addons/` (ADR-0058). Sections 4.3, 4.5, 4.6, 5 and 6 below are marked where they are superseded.
 
 Five research passes went into it:
 - an inventory of mail and calendar (with Zammad, #834);
@@ -18,7 +26,7 @@ Five research passes went into it:
    - The protocol is versioned on its own, apart from the Shale version. A `hello` handshake carries the protocol range and a list of features.
    - One Rust crate, `shale-source-protocol`, holds the types. An in-process transport of the same protocol lets us build and test the interface before any source leaves the binary.
 2. **Shale draws all UI.**
-   - Add-ons supply data and *declarative* contributions: a settings schema, sign-in flows, actions, compose forms. They never draw egui (no process or WASM guest can do that anyway).
+   - Add-ons supply data and *declarative* contributions: a settings schema, sign-in flows, actions, compose forms and (decided 2026-12-01) declarative panels of lists, text, buttons and fields that Shale draws. They never draw egui (no process can do that anyway) and get no webview.
    - The host draws **family views**: messages, events, conversations, posts, tickets. Each family has a typed payload in a standard format where one exists:
      - RFC 5322 for messages;
      - iCalendar for events;
@@ -33,7 +41,7 @@ Five research passes went into it:
    - The add-on holds the authoritative store (its SQLite, the Matrix crypto store, the `.eml` files).
    - The host keeps an index of envelopes and search text, so search, lists and notifications work offline and while the helper is stopped.
    - Sync is batched and token-based. This avoids the central-database failure of KDE Akonadi.
-5. **The boundary for third parties comes later and uses WASM; native libraries never.**
+5. **Superseded 2026-12-01: no WASM tier and no third parties for now; native libraries never.** (The original proposal follows.)
    - Third-party sources come later as WASI 0.3 components in wasmtime, on the *same* protocol semantics (a WIT world). They get network access only to hosts the manifest names.
    - That is not feasible for our own stack today: matrix-sdk, aws-lc-rs and IMAP STARTTLS do not run on WASI, and wasi-tls is Phase 1.
    - Native dynamic libraries (C ABI, abi_stable, stabby) are ruled out: no isolation, no stable Rust ABI, two tokio runtimes.
@@ -187,10 +195,10 @@ Task       progress{key, label, step, cancellable}; the host shows it in the bus
   - An add-on can read only its own entries, and only through a handle bound to the account.
   - The host runs OAuth (loopback listener, PKCE, refresh) and hands out only short-lived access tokens.
   - GPG stays host-side, as `crypto/sign|encrypt|decrypt` requests.
-  - Honest limit: IMAP LOGIN and the Matrix store passphrase must reach the helper in v1. Phase 2 is host-opened connections (see 4.5).
+  - Superseded 2026-12-01: there is no `secret/get` in v1. The host opens the connections (TLS, IMAP, ...) before the first extension ships, so no extension gets a password (see 4.5, step 5).
 - **Vault access.** The add-on never reads or writes the vault.
   - It *proposes* items, and the host's import pipeline decides with the existing consent rules: personal-data checks (#835, #836), the git-sync folders, purge and ADR-0047.
-  - A scoped *read* capability (for example "attach a note to a mail") is a separate, later feature. **Owner.**
+  - Decided 2026-12-01: vault access is needed (link and attach notes) and goes only through the core: the extension asks the usual way (search, link picker, "attach a note") and the core hands over the chosen note or file. The person grants it once per extension, optionally limited to folders, and revokes it in Settings.
 - **Family views, drawn by the host.** Message list and reader, calendar month/week/day, conversation timeline, feed timeline, ticket card. This UI code is in the core today anyway.
   - The views can grow by feature flags such as `reactions`, `threads` and `polls`, which the add-on announces in its capabilities.
 - **Host-owned index per add-on.** An FTS5 database written by the host from `changes`. It replaces the mail index file and `PostIndex` being read directly, and gives the search worker one generic path.
@@ -217,10 +225,11 @@ Task       progress{key, label, step, cancellable}; the host shows it in the bus
 2. **Linux:** Landlock limits the filesystem to the add-on's folder plus read-only system paths, and limits TCP to the manifest's *ports* (Landlock ABI 4+; it can only do ports, not host names). A seccomp filter blocks ptrace, `process_vm_*` and similar.
 3. **Windows:** AppContainer/LPAC with `internetClient` (crate `rappct`).
 4. **macOS:** only a helper inheriting the app's sandbox is documented. A stricter Seatbelt profile works but is deprecated.
-   - Today's ad-hoc signing (ADR-0023) is enough for helpers inside the app bundle. Helpers downloaded separately need Developer ID plus notarization. **Owner.**
+   - Today's ad-hoc signing (ADR-0023) is enough for helpers inside the app bundle. Decided 2026-12-01: no Developer ID for now, so on macOS helpers ship only inside the app bundle.
+   - Decided 2026-12-01: the Landlock, AppContainer and Seatbelt sandboxes ship with the first extension, not later.
 5. **Later: per-host network limits.** The helper has no network at all, and the host opens sockets only to hosts in the manifest (or the account's own server). It hands over the connected socket (SCM_RIGHTS, WSADuplicateSocket) or proxies the bytes.
    - This is also when the host can do SASL XOAUTH2 or bearer headers itself, so the add-on never sees a token.
-6. **Third-party tier: WASM.** Host-implemented `wasi:sockets`/`wasi:http`/`wasi-tls` with per-host grants, the private folder as the only preopen, and no programs.
+6. **Superseded 2026-12-01 (no third-party tier): WASM.** Host-implemented `wasi:sockets`/`wasi:http`/`wasi-tls` with per-host grants, the private folder as the only preopen, and no programs.
 
 **Threat model in brief**
 
@@ -238,20 +247,20 @@ Task       progress{key, label, step, cancellable}; the host shows it in the bus
 - **Index.** A signed `addons.json` with a `version` that only goes up, an `expires` date and the sha256 of each package. A lower version or an expired index is refused. This is the small form of TUF; a full TUF repository (`tough`) comes only with outside authors.
 - **First-party add-ons** are built and released together with Shale, from the same tag. The installer in Settings offers them as an option.
   - The auto-updater updates installed add-ons together with the app. A host that is not compatible keeps the old add-on version.
-- **Flatpak is not a target today** (BUILD-025). If that changes, add-ons become Flatpak extensions and the in-app installer is switched off.
+- **Flatpak** (decided 2026-12-01: plan for it). A Flatpak build offers extensions as Flatpak extensions and the in-app installer is switched off; the installer design leaves room for it. Installing is only from the signed index (no files, no URLs), only the owner's key signs, and extensions update with the app.
 - **A vault that needs a missing add-on.** Archived notes are plain Markdown and keep working. Deep links (`shale://source/<id>/…`) and saved tabs show "needs add-on X" with an install button. No data is lost.
 
 ### 4.7 Licence (GPL-3.0-or-later, ADR-0024)
 
 - First-party add-ons are GPL anyway.
 - Whether a third-party add-on that talks over pipes is a separate program depends on how intimate the exchange is (GPL FAQ, "plug-ins"), so it is a grey area.
-- If proprietary add-ons are to be allowed, the SDK and protocol crate need a permissive licence or an explicit GPL exception. **Owner.**
+- Decided 2026-12-01: the SDK and protocol crate are GPL-3.0-or-later like Shale; first-party only.
 
 ## 5. Migration order
 
 The core changes come first. They pay off even if no source ever leaves:
 
-0. **Measure.** The size report with `--features matrix`, and with and without `typst`, compared by crate (#842).
+0. **Measure** (decided 2026-12-01: not required before acceptance, it comes later). The size report with `--features matrix`, and with and without `typst`, compared by crate (#842).
 1. **Move the generic services out of the sources into the core** (table 2.2): `net::http` (the curl layer), `time`, `auth::oauth`, the small helpers, and a namespaced secrets API.
 2. **Turn the closed sets into registries** (2.3), still with the built-in sources registered from inside the binary.
 3. **Write the `shale-source-protocol` crate and a host runtime with an in-process transport.**
@@ -263,22 +272,24 @@ The core changes come first. They pay off even if no source ever leaves:
 7. **Mail**: the biggest piece. It tests IDLE, the outbox and undo, GPG through the host, and the move of the index.
 8. **New sources are written against the protocol from the start.**
    - Zammad (#834) is now being planned *in the core* (branches `claude/zammad-phase0-834` and `claude/zammad-client-834`).
-   - **Owner:** build Zammad in the core now and move it later, or make it the first source written against the protocol (that would wait for steps 1–3).
-9. **The third-party WASM tier**, once WASI 0.3 Rust guests are stable and wasi-tls has reached Phase 2. HTTP-only sources come first (RSS, CardDAV, JMAP, Zammad-like REST).
+   - Decided 2026-12-01: Zammad lands in the core as built, and is then the first source moved onto the protocol, before Matrix.
+9. **Dropped 2026-12-01: the third-party WASM tier.** (It was: once WASI 0.3 Rust guests are stable and wasi-tls has reached Phase 2.)
 
-Typst, LaTeX and git are not sources. They fit later add-on kinds: *engine* (export) and *sink* (sync, publish). The same transport and package rules can carry them, but the data model in 4.2 is for sources only.
+Typst, LaTeX and git are not sources. They are the *engine* (export) and *sink* (sync, publish) kinds. Decided 2026-12-01: v1 covers sources, engines and sinks, so Typst and the LaTeX templates (engines), git sync and the site publish (sinks) move out too, on the same transport and package rules. Mermaid (ADR-0057) is a core exception and stays built in. Also decided: host-opened connections come before the first extension, which moves step 1's "namespaced secrets API" out of the plan.
 
 ## 6. Decisions for the owner
 
-1. Agree to the boundary: helper processes for first-party add-ons, WASM later for third parties, never native libraries.
-2. Protocol format: JSON lines (recommended) or CBOR.
-3. Host-drawn family views only, with no add-on-drawn UI. Recommended.
-4. The projection index held by the host (recommended) or search delegated to the add-on.
-5. Secrets in v1: scoped `secret/get` for passwords and the store key, with host-opened connections later. Or wait for host-opened connections before the first release.
-6. Developer ID and notarization on macOS (needed for add-ons downloaded separately).
-7. Zammad: in the core now, or the first source on the protocol.
-8. Licence of the SDK and protocol crate if third-party (possibly proprietary) add-ons are wanted.
-9. Whether add-ons may ever *read* the vault (a scoped capability).
+All answered on 2026-12-01; the full list of the 20 answers is in ADR-0056, "Decisions of 2026-12-01". The nine questions of this report:
+
+1. Boundary: helper programs only; no WASM tier, no native libraries.
+2. Protocol format: JSON lines.
+3. Who draws: Shale, with declarative panels an extension may describe (no drawing code, no webview).
+4. Search: a host index per extension plus an optional `remote_search`.
+5. Secrets: wait for host-opened connections; no `secret/get` in v1.
+6. macOS: no Developer ID; helpers only inside the app bundle.
+7. Zammad: in the core as built, then the first source on the protocol.
+8. Licence: GPL-3.0-or-later; first-party only.
+9. Vault read access: needed, through the core only, granted per extension and folder.
 
 ## Sources
 

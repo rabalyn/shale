@@ -1,6 +1,6 @@
 # ADR-0009: Mail phase 2: writing to the server (flags, move, delete)
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01, owner decision on #923)
 - **Date**: 2026-11-14
 - **Specs**: MAIL-100… (docs/spec/mail.md); amends MAIL-009 and MAIL-023
 - **Extends**: [ADR-0007](0007-mail-client.md) (phase 2 row), [ADR-0003](0003-data-safety.md)
