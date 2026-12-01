@@ -41,7 +41,7 @@ features = ["mail", "secret", "secrets"]
 
 [[set]]
 name = "Calendar"
-features = ["calendar", "download", "netguard"]
+features = ["calendar", "download", "netguard", "http_curl"]
 
 [[set]]
 name = "Social"
