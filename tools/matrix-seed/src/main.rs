@@ -1,5 +1,5 @@
 //! Seeds the Matrix test stack (rabalyn/shale#757, epic #764). Subcommands: `seed [--force]`,
-//! `seed-notify`, `status`, `verify-responder`, `check-restore`, `scratch-room`, `scratch-send`, `scratch-edit`,
+//! `seed-notify`, `seed-send` (#862), `receipt-seen`, `status`, `verify-responder`, `check-restore`, `scratch-room`, `scratch-send`, `scratch-edit`,
 //! `scratch-redact`, `scratch-clean` (a room of bob's own for tests that change messages, rabalyn/shale#827); gaia-ansible runs it
 //! (`playbooks/matrix-test-seed.yml`).
 // matrix-sdk's futures nest deep enough for `tokio::spawn`'s Send check
@@ -12,6 +12,7 @@ mod mas;
 mod notify;
 mod scratch;
 mod seed;
+mod send;
 mod testfiles;
 mod verify;
 
@@ -49,6 +50,18 @@ enum Command {
     /// Add what is missing of the notification-settings rooms (a muted one and a mentions-only one, with alice's
     /// push rules) to a seeded stack, without a reset (`seed` includes them)
     SeedNotify,
+    /// Add what is missing for the env tests of sending (#862): a bob whom alice has verified, a second device of bob
+    /// that nobody signed, a second encrypted room and an unencrypted one (when the server allows it); `seed` includes it
+    SeedSend,
+    /// Bob waits for the public read receipt of alice on an event and prints `receipt: seen` or `receipt: none` (#862)
+    ReceiptSeen {
+        #[arg(long)]
+        room: String,
+        #[arg(long)]
+        event: String,
+        #[arg(long, default_value_t = 20)]
+        wait_secs: u64,
+    },
     /// Print what is seeded (room ids and names, no secrets)
     Status,
     /// Log in as the user's seeding device, accept a SAS verification from another device of the
@@ -141,6 +154,8 @@ async fn main() -> Result<()> {
     match cli.command {
         Command::Status => status(&dirs),
         Command::SeedNotify => notify::seed_notify(&envfile::Env::load(&env_file)?, &dirs).await,
+        Command::SeedSend => send::seed_send(&envfile::Env::load(&env_file)?, &dirs).await,
+        Command::ReceiptSeen { room, event, wait_secs } => send::receipt_seen(&envfile::Env::load(&env_file)?, &dirs, &room, &event, Duration::from_secs(wait_secs)).await,
         Command::Seed { force } => seed::seed(&envfile::Env::load(&env_file)?, &dirs, force).await,
         Command::VerifyResponder { user, timeout_secs, mode } => verify::responder(&envfile::Env::load(&env_file)?, &dirs, &user, Duration::from_secs(timeout_secs), mode).await,
         Command::VerifyRequest { user, mode, delay_secs } => verify::request(&envfile::Env::load(&env_file)?, &dirs, &user, mode, Duration::from_secs(delay_secs)).await,

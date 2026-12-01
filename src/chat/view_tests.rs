@@ -2256,10 +2256,51 @@ fn chat_533_edit_puts_the_text_in_the_box_and_saves_it_through_the_hold_as_one_e
     // an edit that the source could not take comes back with its reason
     h.st.composer.cancel_edit(&chat);
     h.st.composer.draft(&chat).text.clear();
-    s.push(ChatUpdate::EditNotSent { room: "!a".into(), item: "$mine:x".into(), message: Outgoing { body: "lost edit".into(), html: None }, why: "The message could not be edited: gone.".into() });
+    s.push(ChatUpdate::EditNotSent { timeline: TimelineId::room("!a"), item: "$mine:x".into(), message: Outgoing { body: "lost edit".into(), html: None }, why: "The message could not be edited: gone.".into() });
     h.frame(vec![]);
     assert_eq!(h.st.composer.text(&chat), "lost edit");
     assert!(h.st.composer.editing(&chat).is_some() && h.st.messages.iter().any(|m| m.contains("could not be edited") && m.contains("Your edit is back in the box")), "{:?}", h.st.messages);
+}
+
+// spec: CHAT-533, CHAT-536
+#[test]
+fn chat_536_the_menu_in_the_thread_panel_offers_edit_which_opens_in_the_threads_box_and_a_refused_edit_returns_there() {
+    let (mut h, s) = with_thread_open("chat-536-edit");
+    let chat = h.chat.clone().unwrap();
+    let thread_id = TimelineId::thread("!a", "$theirs:x");
+    let thread = super::composer::BoxRef::thread(&chat, "$theirs:x");
+    h.st.composer.settings.undo_seconds = 0;
+    h.st.composer.draft(&chat).text = "typed in the room".into();
+    // an own reply in the panel, and somebody else's
+    let (TimelineItem::Event(mut mine), TimelineItem::Event(mut theirs)) = (text_event("$tmine:x", 80, "my *thread* reply"), text_event("$ttheirs:x", 81, "their reply")) else { unreachable!() };
+    (mine.own, mine.thread_root) = (true, Some("$theirs:x".into()));
+    theirs.thread_root = Some("$theirs:x".into());
+    s.push(ChatUpdate::Timeline { id: thread_id.clone(), diffs: vec![TimelineDiff::Append(vec![TimelineItem::Event(mine), TimelineItem::Event(theirs)])] });
+    h.frame(vec![]);
+    // the menu offers Edit for the own reply only
+    open_menu(&mut h, "$tmine:x", "menu-edit");
+    assert!(h.rect("menu-edit:$tmine:x").is_some() && h.rect("menu-delete:$tmine:x").is_some(), "{:?}", h.text);
+    h.click("menu-edit:$tmine:x");
+    settle_thread_box(&mut h);
+    // the edit is in the thread's box, and the room's draft is where it was
+    assert_eq!((h.st.composer.text(&thread), h.st.composer.editing(&thread).map(|e| e.event.as_str()), h.st.composer.text(&chat), h.st.composer.editing(&chat).is_none()), ("my *thread* reply", Some("$tmine:x"), "typed in the room", true));
+    assert!(h.rect("in-thread-edit-strip").is_some() && h.rect("edit-strip").is_none(), "{:?}", h.text);
+    // saving gives one Edit command that names the thread's timeline
+    h.st.composer.draft(&thread).text = "my *new* thread reply".into();
+    settle_thread_box(&mut h);
+    h.click("in-thread-composer-send");
+    h.frame(vec![]);
+    let sent: Vec<(TimelineId, String)> = s.commands().into_iter().filter_map(|c| if let ChatCommand::Edit { timeline, item, .. } = c { Some((timeline, item)) } else { None }).collect();
+    assert_eq!(sent, [(thread_id.clone(), "$tmine:x".to_string())]);
+    // an edit that the source refuses goes back to the thread's box, in edit mode, not to the room's
+    s.push(ChatUpdate::EditNotSent { timeline: thread_id, item: "$tmine:x".into(), message: Outgoing { body: "lost thread edit".into(), html: None }, why: "The message could not be edited: gone.".into() });
+    h.frame(vec![]);
+    assert_eq!((h.st.composer.text(&thread), h.st.composer.editing(&thread).map(|e| e.event.as_str())), ("lost thread edit", Some("$tmine:x")));
+    assert_eq!((h.st.composer.text(&chat), h.st.composer.editing(&chat).is_none()), ("typed in the room", true));
+    // somebody else's reply has no Edit
+    h.frame(vec![key(egui::Key::Escape)]);
+    open_menu(&mut h, "$ttheirs:x", "menu-reply");
+    assert!(h.rect("menu-edit:$ttheirs:x").is_none() && h.rect("menu-delete:$ttheirs:x").is_none(), "{:?}", h.text);
 }
 
 fn deletes(s: &Script) -> Vec<(String, Option<String>)> {
