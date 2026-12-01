@@ -92,6 +92,8 @@ impl Walk<'_> {
             }
             (None, None) => String::new(),
         };
+        // text that looks like a label and is none: a warning naming the note, as the other exports say it (EDIT-192, #876)
+        self.warnings.extend(markdown::citations::malformed_labels(&text).iter().map(|m| m.warning(&text, Some(&title))));
         let mut blocks = blocks::parse_anchored(&text, &Default::default());
         let title_label = if role == Role::Intro { None } else { drop_title_heading(&mut blocks, &title) };
         let part = if role == Role::Chapter { Part::of_note(&text) } else { Part::Other };
