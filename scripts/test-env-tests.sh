@@ -123,7 +123,7 @@ suites_case() {
     FAILED=1
   fi
 }
-ALL="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env"
+ALL="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env"
 suites_case "CalDAV code" "calendar::env_tests" src/calendar/ui.rs
 suites_case "CalDAV environment" "calendar::env_tests" tests/caldav-env/caldav-env.sh
 suites_case "mail code (src/mail.rs)" "mail_env" src/mail.rs
@@ -140,7 +140,7 @@ suites_case "the publish of a vault" "forgejo_env" src/site_export/publish/env_t
 suites_case "the LFS code of git sync" "forgejo_env" src/gitsync/lfs.rs
 suites_case "other git sync code needs none" "" src/gitsync/detect.rs
 suites_case "CalDAV and TeX together, in a fixed order" "calendar::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
-suites_case "CalDAV, mail, TeX, Forgejo, Samba and Matrix together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f src/matrix/g.rs
+suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension and Matrix together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js src/matrix/g.rs
 suites_case "the SMB storage checks" "smb_fuse_env" src/netshare_env_tests.rs
 suites_case "the atomic save code" "smb_fuse_env" src/fsutil.rs
 suites_case "the vault code" "smb_fuse_env" src/vault.rs
@@ -155,8 +155,8 @@ suites_case "the Matrix env suite" "matrix_env" src/matrix/env_tests.rs
 suites_case "the Matrix seeding tool" "matrix_env" tools/matrix-seed/src/main.rs
 suites_case "the lock file (the SDK is in it)" "matrix_env" Cargo.lock
 suites_case "mail and the Matrix client together, in a fixed order" "mail_env matrix_env" src/matrix/a.rs src/mail/b.rs
-suites_case "the CI workflow runs all six" "$ALL" .forgejo/workflows/ci.yml
-suites_case "env-tests.sh itself runs all six" "$ALL" .forgejo/scripts/env-tests.sh
+suites_case "the CI workflow runs all of them" "$ALL" .forgejo/workflows/ci.yml
+suites_case "env-tests.sh itself runs all of them" "$ALL" .forgejo/scripts/env-tests.sh
 suites_case "another file needs none" "" src/editor/x.rs docs/a.md
 suites_case "another CI file needs none" "" .forgejo/scripts/check-coverage.sh
 
@@ -219,8 +219,6 @@ CAL_DOWN="caldav reset"
 MAIL_DOWN="mail reset"
 WARM="cargo test --locked --no-run"
 MATRIX_RUN="cargo test --locked -- --ignored matrix_env --test-threads=1"
-run_case "unset runs all six suites on the four stacks and builds the image" \
-  "$WARM,$SEED_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN"
 run_case "a Matrix list starts no stack and no image, builds the seeding tool, and builds and runs it like the others (CHAT-240)" \
   "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env"
 run_case "Matrix and mail: the mail stack only, no second build for Matrix" \
@@ -262,6 +260,25 @@ run_case "an extension list runs the environment's setup and its tests, and neit
   "ext setup,ext test" "SHALE_ENV_TESTS_SUITES=extension_env"
 run_case "the extension suite runs beside another one and the warm-up is for the other" \
   "$WARM,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MAIL_DOWN,ext setup,ext test" "SHALE_ENV_TESTS_SUITES=mail_env extension_env"
+run_case "unset runs every suite of the one list: the four stacks, the image, the extension and Matrix (#880)" \
+  "$WARM,$SEED_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test"
+# spec: DEV-011 (#880): `suites` for a change of the CI files and the default of `run` come from ONE list, and every suite the
+# `case` of `run` knows is in it (a suite added to `run` and forgotten in the list would not run when the CI files change)
+known=$(awk '/^  run\)/ {r=1} r && /for suite in \$suites; do/ {f=1} f && /^ +[a-z_:]+\) need_[a-z]+=yes/ {n=$1; sub(/\)$/, "", n); print n} f && /^    done/ {exit}' "$SCRIPT")
+git -C "$REPO" reset -q --hard "$BASE"
+mkdir -p "$REPO/.forgejo/workflows"
+echo "# x" >> "$REPO/.forgejo/workflows/ci.yml"
+git -C "$REPO" add -A
+git -C "$REPO" commit -q -m ci
+listed=$(cd "$REPO" && sh "$REPO_SCRIPT" suites "$BASE" HEAD)
+missing=""
+for k in $known; do case " $listed " in *" $k "*) ;; *) missing="$missing $k" ;; esac; done
+if [ -n "$known" ] && [ -z "$missing" ] && [ "$(printf '%s\n' $known | wc -l)" = "$(printf '%s\n' $listed | wc -l)" ]; then
+  echo "ok - dev_011: every suite of run is in the all-suites list, and the list holds no other"
+else
+  echo "not ok - dev_011: every suite of run is in the all-suites list (known '$known', listed '$listed', missing '$missing')"
+  FAILED=1
+fi
 # a failing extension test fails the suite, a run with no passed test too
 mkdir -p "$TMP/x1"
 OUT=$(SCENARIO="$TMP/x1" FAKE_EXT_FAIL=1 sh "$SCRIPT" ext-suite 2>&1); CODE=$?

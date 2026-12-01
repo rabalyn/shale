@@ -17,9 +17,8 @@
 #       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `assets/tex/` and `tests/tex-env/`, `extension_env` for `extension/`, `scripts/extension-crx.mjs` and
 #       `tests/ext-env/` (the Playwright tests of the browser extension, CLIP-016 to CLIP-031, in the pinned image with no network:
 #       `run` calls `tests/ext-env/ext-env.sh setup`, which fetches the image and the one npm package on the first run only, then
-#       `ext-suite`), not part of the "all" of the CI (the Forgejo runner has not been tried with the Chromium of the image; land.sh runs it
-#       whenever those files change), `matrix_env` for `src/matrix/`,
-#       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file); all six of the others when
+#       `ext-suite`), `matrix_env` for `src/matrix/`,
+#       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file); all seven when
 #       `.forgejo/workflows/ci.yml` or this script changes; scripts/land.sh runs those suites locally
 #       (FORGE-011, #447)
 #   env-tests.sh wanted <base> <head>
@@ -39,7 +38,7 @@
 #       prints "podman", "docker" or "none": which container engine the job container can use
 #   env-tests.sh run [podman|docker]
 #       uses the given engine (the one the detect step found; detected again when left out),
-#       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all six, as the
+#       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all seven, as the
 #       tag CI runs them; empty or an unknown name: `run` fails at once) and starts only the stacks they need
 #       (CalDAV for `calendar::env_tests`, mail for `mail_env`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which runs
 #       `cargo test --locked -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
@@ -75,6 +74,11 @@ cd "$(dirname "$0")/../.."
 # one checkout at a time uses the podman stacks (DEV-034, #420): `run` and `tex-suite` hold the machine-wide lock
 . tests/env-lock.sh
 
+# the one list of every suite `run` knows: what `suites` names when the CI files change, and what `run` runs when
+# SHALE_ENV_TESTS_SUITES is unset (DEV-011, #880). A new suite goes here and into the `case` of `run`;
+# scripts/test-env-tests.sh checks that every suite of that `case` is in this list.
+all_suites="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env"
+
 # the cargo output of a suite shows that tests ran and passed (a filter that matches nothing "passes")
 passed() { grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$1"; }
 # what TeX and luaotfload print when a font cannot be loaded: the image or its mirror, not the code (#327)
@@ -88,7 +92,7 @@ case "${1:-}" in
   suites)
     files=$(git diff --name-only "$2" "$3")
     if printf '%s\n' "$files" | grep -Eq '^\.forgejo/(workflows/ci\.yml|scripts/env-tests\.sh)$'; then
-      echo "calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env"
+      echo "$all_suites"
       exit 0
     fi
     out=""
@@ -181,7 +185,7 @@ case "${1:-}" in
     esac
 
     # the suites to run: the list of `suites` (land.sh), unset = all (the tag CI)
-    suites=${SHALE_ENV_TESTS_SUITES-calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env}
+    suites=${SHALE_ENV_TESTS_SUITES-$all_suites}
     need_caldav=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no
     for suite in $suites; do
       case $suite in
