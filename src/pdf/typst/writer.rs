@@ -99,11 +99,31 @@ pub(super) struct Writer<'a> {
     pub(super) base: usize,
     /// put before the name of every picture: the notes of a book are in different folders
     pub(super) image_prefix: String,
+    /// in a book: the vault, the note that is written now and the label of the heading of each note of the book, so that a `[[Note]]`
+    /// link to a note of the book is a link to its chapter (TYP-013)
+    pub(super) book_links: Option<BookLinks<'a>>,
+}
+
+/// Where the wiki links of a book go (TYP-013): the label of the heading of every note of the book.
+pub(super) struct BookLinks<'a> {
+    pub(super) vault: &'a crate::vault::Vault,
+    /// the note that is written now: a link is found from it
+    pub(super) from: Option<std::path::PathBuf>,
+    /// note -> its heading's label, as written (`<sec:intro>`)
+    pub(super) labels: std::collections::HashMap<std::path::PathBuf, String>,
+}
+
+impl BookLinks<'_> {
+    /// The label a wiki link goes to: that of the note's chapter, none for a note outside the book or for nothing.
+    fn label(&self, target: &str) -> Option<&str> {
+        let to = self.vault.resolve(target, self.from.as_deref())?;
+        self.labels.get(&to).map(String::as_str)
+    }
 }
 
 impl<'a> Writer<'a> {
     pub(super) fn new(opts: &'a Options<'a>, lang: Lang) -> Self {
-        Writer { opts, lang, notes: Default::default(), out: Output::default(), callouts: Vec::new(), glossary: Glossary::default(), seen: HashSet::new(), ns: String::new(), base: 0, image_prefix: String::new() }
+        Writer { opts, lang, notes: Default::default(), out: Output::default(), callouts: Vec::new(), glossary: Glossary::default(), seen: HashSet::new(), ns: String::new(), base: 0, image_prefix: String::new(), book_links: None }
     }
 
     /// The label `<kind:id>` with the namespace of the book of its own.
@@ -466,6 +486,10 @@ impl<'a> Writer<'a> {
             let used = l.range.end;
             if l.embed && crate::media::is_image(std::path::Path::new(&l.target)) {
                 return Some((format!("#box(height: 1em, image({}))", self.picture(&l.target)), used));
+            }
+            // a link to a note of the book is a link to its chapter (TYP-013); another one prints its text
+            if let Some(label) = self.book_links.as_ref().filter(|_| !l.embed).and_then(|b| b.label(&l.target)) {
+                return Some((format!("#link({label})[{}]", escape(&l.display())), used));
             }
             return Some((escape(&l.display()), used));
         }
