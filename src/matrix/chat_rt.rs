@@ -9,6 +9,7 @@
 //! setting says (off by default), so the SDK sends none by itself. What the sync itself writes is what end-to-end
 //! encryption needs (its device keys, one-time keys).
 
+use super::capped_media;
 use super::chat_map::{self, Ctx, DiffMapper};
 use super::chat_sdk;
 use super::hub::{Hub, Out};
@@ -179,6 +180,8 @@ fn trust_of(verification: &VerificationState, recovery: RecoveryState) -> TrustS
 
 impl ChatRt {
     async fn start(account: &str, client: Client, out: Out, policy: Arc<Mutex<SendPolicy>>) -> Result<Arc<ChatRt>, String> {
+        // every media file of the account, avatars and thumbnails too, is read within the cap (SEC-059)
+        capped_media::install(&client).await;
         let sync = SyncService::builder(client.clone()).with_offline_mode().build().await.map_err(|e| format!("The sync could not be set up: {e}"))?;
         let spaces = SpaceService::new(client.clone()).await;
         let display_name = client.user_id().map(|u| u.localpart().to_string()).unwrap_or_default();
@@ -363,8 +366,8 @@ impl ChatRt {
             ChatCommand::FetchMedia(key) => {
                 tokio::spawn(async move { rt.fetch(key).await });
             }
-            ChatCommand::ArchiveFile(key) => {
-                tokio::spawn(async move { rt.fetch_for_archive(key).await });
+            ChatCommand::ArchiveFile(key, max) => {
+                tokio::spawn(async move { rt.fetch_for_archive(key, max).await });
             }
             ChatCommand::ArchiveRefresh { room, events } => {
                 tokio::spawn(async move { rt.archive_refresh(room, events).await });
@@ -402,8 +405,8 @@ impl ChatRt {
             ChatCommand::Retry { room, item } => {
                 tokio::spawn(async move { rt.retry(room, item).await });
             }
-            ChatCommand::Edit { room, item, message } => {
-                tokio::spawn(async move { rt.edit(room, item, message).await });
+            ChatCommand::Edit { timeline, item, message } => {
+                tokio::spawn(async move { rt.edit(timeline, item, message).await });
             }
             ChatCommand::Delete { room, item, reason } => {
                 tokio::spawn(async move { rt.delete(room, item, reason).await });
@@ -572,7 +575,8 @@ impl ChatRt {
 
     /// An edit of an own message, after its hold (CHAT-533): the SDK sends the `m.replace`. When that is not possible the
     /// text goes back to the box, in edit mode, with the reason; it is never dropped.
-    async fn edit(self: Arc<Self>, room: String, item: String, message: Outgoing) {
+    async fn edit(self: Arc<Self>, timeline_id: TimelineId, item: String, message: Outgoing) {
+        let room = timeline_id.room.clone();
         let edited = async {
             let room_id = RoomId::parse(&room).map_err(|_| "This is not the address of a room.".to_string())?;
             let r = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
@@ -585,7 +589,7 @@ impl ChatRt {
         .await;
         match edited {
             Ok(()) => self.tell(ChatUpdate::Queued { room }),
-            Err(why) => self.tell(ChatUpdate::EditNotSent { room, item, message, why }),
+            Err(why) => self.tell(ChatUpdate::EditNotSent { timeline: timeline_id, item, message, why }),
         }
     }
 
@@ -685,12 +689,8 @@ impl ChatRt {
     async fn fetch(self: Arc<Self>, key: MediaKey) {
         let result = async {
             let source = chat_sdk::source_of(&key)?;
-            let bytes = self.client.media().get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, true).await.map_err(|e| format!("The file could not be loaded: {e}"))?;
-            // the SDK has no streaming limit, so the check is after the download but before the bytes go on (SEC-059)
-            if bytes.len() > crate::limits::MAX_CHAT_MEDIA_BYTES {
-                return Err("The file is too large to open here.".to_string());
-            }
-            Ok(bytes)
+            // the cap holds while the bytes stream in: the body is read in chunks and dropped at the cap (SEC-059)
+            capped_media::get(&self.client, &MediaRequestParameters { source, format: MediaFormat::File }, crate::limits::MAX_CHAT_MEDIA_BYTES as u64, true).await
         }
         .await;
         self.tell(ChatUpdate::Media { key, result });
@@ -698,11 +698,12 @@ impl ChatRt {
 
     /// A file for the automatic archive (CHAT-420): decrypted by the SDK like any, but **not** put into its
     /// cache of media (`use_cache` is false), so a large file leaves no second copy in the encrypted store.
-    /// The SDK has no streaming call, so the whole file is in memory until the window writes it to the vault.
-    async fn fetch_for_archive(self: Arc<Self>, key: MediaKey) {
+    /// The whole file is in memory until the window writes it to the vault, but no more bytes are read than
+    /// `max`, the size the message claims (it passed the limit of the settings, SEC-059): a longer body stops there.
+    async fn fetch_for_archive(self: Arc<Self>, key: MediaKey, max: u64) {
         let result = async {
             let source = chat_sdk::source_of(&key)?;
-            self.client.media().get_media_content(&MediaRequestParameters { source, format: MediaFormat::File }, false).await.map_err(|e| format!("The file could not be loaded: {e}"))
+            capped_media::get(&self.client, &MediaRequestParameters { source, format: MediaFormat::File }, max, false).await
         }
         .await;
         self.tell(ChatUpdate::ArchiveFile { key, result });

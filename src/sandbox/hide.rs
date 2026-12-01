@@ -251,10 +251,11 @@ impl Plan {
             let remount = (!p.write).then(|| libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | kept_flags(&target));
             binds.push(Bind { fd: AtomicI32::new(-1), source: target.clone(), target, dir: p.dir, remount });
         }
-        if let Some((source, target)) = Self::ssh_config_overlay(policy) {
-            // after the others: it lies outside every root, so nothing is made for it on a tmpfs
+        for over in Self::config_overlays(policy) {
+            // after the others: they lie outside every root, so nothing is made for them on a tmpfs
+            let (Some(source), Some(target)) = (cstring(&over.copy), cstring(&over.target)) else { continue };
             let kept = kept_flags(&source);
-            binds.push(Bind { fd: AtomicI32::new(-1), source, target, dir: true, remount: Some(libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | kept) });
+            binds.push(Bind { fd: AtomicI32::new(-1), source, target, dir: false, remount: Some(libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | kept) });
         }
         let steps = steps
             .into_iter()
@@ -269,67 +270,17 @@ impl Plan {
 
     /// A program in the user namespace sees every file of the real root as owned by nobody, and `ssh` refuses a configuration
     /// file it includes unless root or the user owns it: `/etc/ssh/ssh_config.d/*.conf` (a link into `/usr/lib/systemd` on a
-    /// system with systemd's ssh proxy) would end every ssh run with "Bad owner or permissions". Where the policy reads that
-    /// folder, a copy of its files made by the user (the same text, owned by the user, read only) goes over it in the new
-    /// namespace. The copy is named by a hash of its content and is made once; it is `(copy, folder)`, as C strings.
-    fn ssh_config_overlay(policy: &Policy) -> Option<(CString, CString)> {
-        let folder = Path::new("/etc/ssh/ssh_config.d");
-        if !policy.read.iter().any(|r| folder.starts_with(r)) {
-            return None;
+    /// system with systemd's ssh proxy) would end every ssh run with "Bad owner or permissions". Where the policy reads the
+    /// system `ssh_config`, a copy made by the user (the same text, owned by the user, read only) of each root-owned file of
+    /// its `Include` chain goes over the file in the new namespace (see [`super::overlay`]; the copies are made once, named by a
+    /// hash of their content, and kept in a private folder). Git and gpg check no owner of a system configuration file (SEC-060).
+    fn config_overlays(policy: &Policy) -> Vec<super::overlay::Overlay> {
+        let ssh_dir = Path::new("/etc/ssh");
+        if !policy.read.iter().any(|r| ssh_dir.join("ssh_config").starts_with(r)) {
+            return vec![];
         }
-        let root = crate::fsutil::private_temp_root("shale-sshconf").ok()?;
-        let copy = Self::private_copy_of(folder, &root)?;
-        Some((cstring(&copy)?, cstring(folder)?))
-    }
-
-    /// The copy of the files of `folder` in `root` (see [`Plan::ssh_config_overlay`]). The name is a hash of the content, but it
-    /// is not trusted: a copy that is there is compared with the real files and made again when it differs in a name or a byte
-    /// (a tampered copy cannot carry a `ProxyCommand` into the next run), and when a copy is written the older ones go.
-    fn private_copy_of(folder: &Path, root: &Path) -> Option<PathBuf> {
-        let mut files: Vec<(std::ffi::OsString, Vec<u8>)> = std::fs::read_dir(folder).ok()?.filter_map(Result::ok).filter_map(|e| crate::fsutil::read(e.path()).ok().map(|text| (e.file_name(), text))).collect();
-        if files.is_empty() {
-            return None;
-        }
-        files.sort();
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        files.hash(&mut hasher);
-        let copy = root.join(format!("{:016x}", hasher.finish()));
-        let same = || {
-            let mut have: Vec<(std::ffi::OsString, Vec<u8>)> = std::fs::read_dir(&copy).ok()?.filter_map(Result::ok).filter_map(|e| crate::fsutil::read(e.path()).ok().map(|text| (e.file_name(), text))).collect();
-            have.sort();
-            let count = std::fs::read_dir(&copy).ok()?.count();
-            Some(have == files && count == files.len())
-        };
-        if copy.is_dir() && same() == Some(true) {
-            return Some(copy);
-        }
-        let part = copy.with_extension(format!("part{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
-        let _ = std::fs::remove_dir_all(&part);
-        crate::fsutil::create_private_dir_new(&part).ok()?;
-        let written = files.iter().all(|(name, text)| crate::fsutil::write_atomic_private(&part.join(name), text).is_ok());
-        if !written {
-            let _ = std::fs::remove_dir_all(&part);
-            return None;
-        }
-        let _ = std::fs::remove_dir_all(&copy);
-        if crate::fsutil::rename_noreplace(&part, &copy).is_err() {
-            let _ = std::fs::remove_dir_all(&part);
-            return None;
-        }
-        // the older copies
-        for old in std::fs::read_dir(root).ok()?.filter_map(Result::ok) {
-            if old.path() != copy && !old.file_name().to_string_lossy().contains('.') {
-                let _ = std::fs::remove_dir_all(old.path());
-            }
-        }
-        Some(copy)
-    }
-
-    /// For the tests: [`Plan::private_copy_of`] with the folders given.
-    #[cfg(test)]
-    pub fn private_copy_for_tests(folder: &Path, root: &Path) -> Option<PathBuf> {
-        Self::private_copy_of(folder, root)
+        let Ok(copies) = crate::fsutil::private_temp_root("shale-sshconf") else { return vec![] };
+        super::overlay::overlays(ssh_dir, &copies, &super::overlay::Trust::new(0), |p| policy.read.iter().any(|r| p.starts_with(r)))
     }
 
     /// The places that are bound back, for the tests.

@@ -13,7 +13,7 @@
 
 use super::{BoxRef, Composer};
 use crate::chat::state::ChatState;
-use crate::chat::{ChatRef, Content, EventItem, MsgKind};
+use crate::chat::{ChatRef, Content, EventItem, MsgKind, TimelineId};
 use crate::theme;
 use eframe::egui::{self, Rect, RichText, Ui};
 
@@ -129,9 +129,9 @@ pub fn strip(ui: &mut Ui, st: &ChatState, chat: &BoxRef, rects: &mut Vec<(String
 pub const EARLIER_VERSIONS: &str = "Earlier versions stay visible to others";
 
 /// The entries of a message's menu for an own message (CHAT-533, CHAT-534): **Edit** and **Delete…**. What is asked
-/// is collected in `edit` and `delete` and done after the frame. `in_thread`: the thread's panel has no box yet, so it
-/// offers no Edit (CHAT-536).
-pub fn menu(ui: &mut Ui, e: &EventItem, in_thread: bool, edit: &mut Option<EditOf>, delete: &mut Option<String>, rects: &mut Vec<(String, Rect)>) {
+/// is collected in `edit` and `delete` and done after the frame. `timeline` is the one that is drawn: in a thread's panel
+/// the edit opens in the thread's box and goes back to it when refused (CHAT-536, #871).
+pub fn menu(ui: &mut Ui, e: &EventItem, timeline: &TimelineId, edit: &mut Option<(TimelineId, EditOf)>, delete: &mut Option<String>, rects: &mut Vec<(String, Rect)>) {
     let mut item = |ui: &mut Ui, name: &str, label: &str| -> bool {
         let r = crate::clickable::pointer(ui.button(label));
         rects.push((format!("{name}:{}", e.event_id), r.rect));
@@ -140,16 +140,16 @@ pub fn menu(ui: &mut Ui, e: &EventItem, in_thread: bool, edit: &mut Option<EditO
         }
         r.clicked()
     };
-    if editable(e) && !in_thread {
+    if editable(e) {
         ui.separator();
         if let Content::Message(m) = &e.content {
             if item(ui, "menu-edit", "Edit") {
-                *edit = Some(EditOf { event: e.event_id.clone(), original: m.body.clone() });
+                *edit = Some((timeline.clone(), EditOf { event: e.event_id.clone(), original: m.body.clone() }));
             }
         }
     }
     if deletable(e) {
-        if !editable(e) || in_thread {
+        if !editable(e) {
             ui.separator();
         }
         if item(ui, "menu-delete", "Delete…") {

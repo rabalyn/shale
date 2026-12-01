@@ -172,18 +172,30 @@ pub fn percent(current: usize, total: usize) -> u8 {
 
 /// The state a local echo is shown in (CHAT-510): `None` for an event the server has (a `Sent` echo is the event, and
 /// the remote echo replaces it).
-pub fn send_state(raw: RawSend) -> Option<SendState> {
+/// The people the dialog of CHAT-516 may offer are the failure's users without the sender (`own`): withdrawing the
+/// verification of oneself, or pinning one's own identity, is not what the row offers; the sender's own unsigned device
+/// is a different case (verify this device, CHAT-515).
+pub fn send_state(raw: RawSend, own: &str) -> Option<SendState> {
     match raw {
         RawSend::Sent => None,
         RawSend::NotSentYet => Some(SendState::Sending),
         RawSend::Uploading(percent) => Some(SendState::Uploading { percent }),
         RawSend::Failed { recoverable: true, .. } => Some(SendState::Waiting),
         RawSend::Failed { recoverable: false, failure } => {
-            let identity = match &failure {
-                RawFailure::InsecureDevices(users) | RawFailure::IdentityChanged(users) => users.first().cloned(),
-                _ => None,
+            let others = |users: &[String]| users.iter().filter(|u| *u != own).cloned().collect::<Vec<_>>();
+            // the words name the other people; a list of only the sender keeps its own words and offers nobody
+            let (failure, identities) = match failure {
+                RawFailure::InsecureDevices(users) => match others(&users) {
+                    o if o.is_empty() => (RawFailure::InsecureDevices(users), o),
+                    o => (RawFailure::InsecureDevices(o.clone()), o),
+                },
+                RawFailure::IdentityChanged(users) => match others(&users) {
+                    o if o.is_empty() => (RawFailure::IdentityChanged(users), o),
+                    o => (RawFailure::IdentityChanged(o.clone()), o),
+                },
+                other => (other, Vec::new()),
             };
-            Some(SendState::Failed { why: failure_words(&failure), identity })
+            Some(SendState::Failed { why: failure_words(&failure), identities })
         }
     }
 }
@@ -302,7 +314,7 @@ fn event(raw: RawEvent, ctx: &Ctx<'_>) -> Option<EventItem> {
         thread_root: raw.thread_root,
         thread: raw.thread.map(|t| ThreadSummary { reply_count: t.replies, latest_sender: t.latest_sender, latest_preview: t.latest_preview }),
         shield: raw.shield,
-        send: raw.send.and_then(send_state),
+        send: raw.send.and_then(|s| send_state(s, ctx.own_user)),
     })
 }
 
@@ -461,6 +473,7 @@ mod tests {
     use super::*;
     use matrix_sdk_ui::eyeball_im::Vector;
 
+    const ME: &str = "@me:x";
     const CTX: Ctx<'static> = Ctx { room_id: "!r:x", own_user: "@me:x" };
 
     fn person(n: &str) -> RawPerson {
@@ -731,19 +744,19 @@ mod tests {
     // spec: CHAT-528
     #[test]
     fn chat_528_a_local_echo_with_progress_is_uploading_with_its_percent() {
-        assert_eq!(send_state(RawSend::Uploading(40)), Some(SendState::Uploading { percent: 40 }));
+        assert_eq!(send_state(RawSend::Uploading(40), ME), Some(SendState::Uploading { percent: 40 }));
         assert_eq!((percent(0, 10), percent(4, 10), percent(10, 10), percent(12, 10), percent(5, 0)), (0, 40, 100, 100, 0), "never over 100, never a division by zero");
     }
 
     // spec: CHAT-510, CHAT-516, CHAT-515
     #[test]
     fn chat_510_each_send_state_of_a_local_echo_has_its_words() {
-        assert_eq!(send_state(RawSend::NotSentYet), Some(SendState::Sending));
-        assert_eq!(send_state(RawSend::Sent), None, "an event the server has carries no state");
+        assert_eq!(send_state(RawSend::NotSentYet, ME), Some(SendState::Sending));
+        assert_eq!(send_state(RawSend::Sent, ME), None, "an event the server has carries no state");
         // a recoverable failure waits for the connection by itself
-        assert_eq!(send_state(RawSend::Failed { recoverable: true, failure: RawFailure::Offline }), Some(SendState::Waiting));
-        let failed = |failure| match send_state(RawSend::Failed { recoverable: false, failure }) {
-            Some(SendState::Failed { why, identity }) => (why, identity),
+        assert_eq!(send_state(RawSend::Failed { recoverable: true, failure: RawFailure::Offline }, ME), Some(SendState::Waiting));
+        let failed = |failure| match send_state(RawSend::Failed { recoverable: false, failure }, ME) {
+            Some(SendState::Failed { why, identities }) => (why, identities),
             other => panic!("not failed: {other:?}"),
         };
         assert_eq!(failed(RawFailure::Offline).0, "The server could not be reached.");
@@ -757,13 +770,22 @@ mod tests {
         // a trust problem says whose device or identity it is, and names the person for the dialog (CHAT-516)
         let (why, who) = failed(RawFailure::InsecureDevices(vec!["@bob:x".into(), "@eve:x".into()]));
         assert!(why.starts_with("@bob:x, @eve:x has a device that is not signed") && why.contains("Withdraw"), "{why}");
-        assert_eq!(who.as_deref(), Some("@bob:x"));
+        assert_eq!(who, ["@bob:x", "@eve:x"], "every person it names");
         let (why, who) = failed(RawFailure::IdentityChanged(vec!["@bob:x".into()]));
         assert!(why.contains("changed their identity") && why.contains("pin their new identity"), "{why}");
-        assert_eq!(who.as_deref(), Some("@bob:x"));
+        assert_eq!(who, ["@bob:x"]);
+        // #919: the SDK's list may start with the sender (her own unsigned device): the sender is never offered, the words name the others
+        let (why, who) = failed(RawFailure::InsecureDevices(vec![ME.into(), "@bob:x".into()]));
+        assert!(why.starts_with("@bob:x has a device") && !why.contains(ME), "{why}");
+        assert_eq!(who, ["@bob:x"], "Bob, never the sender");
+        let (why, who) = failed(RawFailure::IdentityChanged(vec![ME.into(), "@bob:x".into()]));
+        assert!(why.starts_with("@bob:x has changed") && who == ["@bob:x"], "{why} {who:?}");
+        // a list of only the sender offers nobody
+        let (why, who) = failed(RawFailure::InsecureDevices(vec![ME.into()]));
+        assert!(why.starts_with(ME) && who.is_empty(), "{why} {who:?}");
         // anything else says the SDK's text, and nothing here can hold the message
         let (why, who) = failed(RawFailure::Other("boom".into()));
-        assert_eq!((why.as_str(), who), ("Something else went wrong: boom", None));
+        assert_eq!((why.as_str(), who.is_empty()), ("Something else went wrong: boom", true));
         // a local echo comes through the mapping with its state; the remote echo has none
         let echo = RawEvent { send: Some(RawSend::NotSentYet), ..text("txn1", "ada", "hi") };
         let Some(TimelineItem::Event(e)) = item(RawItem::Event(Box::new(echo)), &CTX) else { panic!("an event") };

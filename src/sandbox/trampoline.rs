@@ -1,9 +1,13 @@
 //! The command line of the Windows trampoline (SEC-060, ADR-0055): `shale --confine-exec [--write <folder>]…
-//! [--memory <bytes>] [--cpu <seconds>] -- <program> <arguments…>`. `std::process::Command` cannot start a program
+//! [--memory <bytes>] [--cpu <seconds>] -- <program> <arguments…>` for the low integrity level, and
+//! `shale --confine-exec --appcontainer [--net] [--grant <kind> <path>]… [--memory <bytes>] [--cpu <seconds>] --
+//! <program> <arguments…>` for the AppContainer (ADR-0055, SEC-B14: the permissions the container's SID gets, and
+//! whether it has the network). `std::process::Command` cannot start a program
 //! with a token of its own, so [`crate::program::confined`] starts Shale again with these arguments and the
 //! trampoline lowers its own token before it starts the program (`sandbox/windows.rs`). Pure text and paths, so
 //! every system tests the encoding; only Windows uses it outside the tests.
 
+use super::appcontainer::{self, Grant};
 use super::Policy;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -15,6 +19,14 @@ pub const FLAG: &str = "--confine-exec";
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Spec {
     pub write: Vec<PathBuf>,
+    /// run in the AppContainer (and not at the low integrity level)
+    pub appcontainer: bool,
+    /// the AppContainer has the `internetClient` capability
+    pub network: bool,
+    /// the AppContainer has the `privateNetworkClientServer` capability (a server of the local network)
+    pub private_network: bool,
+    /// the permissions the AppContainer's SID gets for the run
+    pub grants: Vec<Grant>,
     /// the memory one process may commit, in bytes
     pub memory: Option<u64>,
     /// the CPU seconds all processes of the job may use up
@@ -34,14 +46,19 @@ pub struct Invocation {
 /// process of low integrity write there (a browser's renderer, say), so a folder of the person's (the vault, the
 /// keys, a TeX tree) never gets it. A folder that does not exist yet counts by its nearest existing parent.
 pub fn labels_allowed(write: &[PathBuf], temp: &Path) -> bool {
+    write.iter().all(|w| below_strictly(w, temp))
+}
+
+/// Whether `path` lies below `temp` and is not `temp` itself, by canonical paths (see [`labels_allowed`]).
+pub fn below_strictly(path: &Path, temp: &Path) -> bool {
     let Ok(temp) = temp.canonicalize() else { return false };
     let temp = crate::fsutil::plain_path(temp);
-    write.iter().all(|w| resolve(w).is_some_and(|r| r != temp && r.starts_with(&temp)))
+    resolve(path).is_some_and(|r| r != temp && r.starts_with(&temp))
 }
 
 /// `path` as the system sees it: canonical, or its nearest existing parent canonical with the rest after it. `None`
 /// for a path whose rest holds a `..` (or a root or empty path with nothing to resolve).
-fn resolve(path: &Path) -> Option<PathBuf> {
+pub fn resolve(path: &Path) -> Option<PathBuf> {
     let (mut rest, mut cur) = (Vec::new(), path.to_path_buf());
     loop {
         if let Ok(real) = cur.canonicalize() {
@@ -62,19 +79,48 @@ pub fn windows_writes(write: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// The arguments for `policy` up to and including the `--` (the program follows, then the caller's arguments).
-/// `read` and `network` have no part in it: low integrity confines neither.
+/// `read` and `network` have no part in it: low integrity confines neither. A write path that is no Windows path
+/// (`/dev/null`) is left out.
 pub fn encode(policy: &Policy) -> Vec<OsString> {
     let mut args = vec![OsString::from(FLAG)];
     for w in windows_writes(&policy.write) {
         args.extend([OsString::from("--write"), w.into_os_string()]);
     }
+    args.extend(limits(policy));
+    args.push("--".into());
+    args
+}
+
+/// The arguments for an AppContainer start of `policy` with the permissions `grants` and the capabilities that the
+/// policy's network needs, up to and including the `--`.
+pub fn encode_appcontainer(policy: &Policy, grants: &[Grant]) -> Vec<OsString> {
+    let mut args = vec![OsString::from(FLAG), "--appcontainer".into()];
+    for c in appcontainer::capabilities(policy) {
+        args.push(
+            match c {
+                appcontainer::Capability::InternetClient => "--net",
+                appcontainer::Capability::PrivateNetworkClientServer => "--private-net",
+            }
+            .into(),
+        );
+    }
+    for g in grants {
+        args.extend([OsString::from("--grant"), g.kind().into(), g.path.clone().into_os_string()]);
+    }
+    args.extend(limits(policy));
+    args.push("--".into());
+    args
+}
+
+/// The job object's limits of the budget.
+fn limits(policy: &Policy) -> Vec<OsString> {
+    let mut args = vec![];
     if let Some(n) = policy.budget.address_space {
         args.extend([OsString::from("--memory"), n.to_string().into()]);
     }
     if let Some(n) = policy.budget.cpu_secs {
         args.extend([OsString::from("--cpu"), n.to_string().into()]);
     }
-    args.push("--".into());
     args
 }
 
@@ -94,6 +140,31 @@ fn parse(args: &[OsString]) -> Result<Invocation, String> {
         if opt == "--" {
             let program = args.get(i + 1).ok_or("no program after --")?;
             return Ok(Invocation { spec, program: program.clone(), args: args[i + 2..].to_vec() });
+        }
+        match opt {
+            "--appcontainer" => {
+                spec.appcontainer = true;
+                i += 1;
+                continue;
+            }
+            "--private-net" => {
+                spec.private_network = true;
+                i += 1;
+                continue;
+            }
+            "--net" => {
+                spec.network = true;
+                i += 1;
+                continue;
+            }
+            "--grant" => {
+                let kind = args.get(i + 1).and_then(|k| k.to_str()).ok_or("--grant has no kind")?;
+                let path = args.get(i + 2).ok_or("--grant has no path")?;
+                spec.grants.push(Grant::from_kind(kind, PathBuf::from(path)).ok_or_else(|| format!("unknown kind of grant {kind}"))?);
+                i += 3;
+                continue;
+            }
+            _ => {}
         }
         let value = args.get(i + 1).ok_or_else(|| format!("{opt} has no value"))?;
         let number = || value.to_str().and_then(|v| v.parse::<u64>().ok()).ok_or_else(|| format!("{opt} needs a number"));
@@ -128,7 +199,7 @@ mod tests {
         args.push("prog name".into());
         args.extend(awkward.iter().map(OsString::from));
         let got = decode(&args).expect("a trampoline start").expect("valid");
-        assert_eq!(got.spec, Spec { write: vec![a, b], memory: Some(1 << 30), cpu_secs: Some(20) });
+        assert_eq!(got.spec, Spec { write: vec![a, b], memory: Some(1 << 30), cpu_secs: Some(20), ..Spec::default() });
         assert_eq!(got.program, OsString::from("prog name"));
         assert_eq!(got.args, os(&awkward), "the caller's arguments come through untouched, also those that look like options");
     }
