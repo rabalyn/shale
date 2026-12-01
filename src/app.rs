@@ -1168,8 +1168,22 @@ impl ShaleApp {
                 self.show_view(View::SettingsFile, false);
             }
             Some("keybindings") => self.open_settings(SettingsTab::Keybindings),
+            // Settings → Data: the tickets' retention switched on (months, what happens to older tickets, the yes it waits for) and a fetch window
+            Some("settings-data") => {
+                self.cfg.caches.zammad_months = Some(18);
+                self.cfg.caches.zammad_fetch_months = Some(24);
+                self.open_settings(SettingsTab::Data);
+            }
             // the Data usage dialog with made-up cache files in the temporary folders
             Some("data-usage") => {
+                // a made-up Zammad account with a few ticket notes in the vault, so its rows show numbers, and a retention that waits for its yes
+                self.cfg.zammad_accounts = vec![crate::zammad::account::ZammadAccountEntry {
+                    account: crate::zammad::account::ZammadAccount { name: "Support".into(), url: "https://helpdesk.example.com".into(), ..Default::default() },
+                    secret: crate::secret::Secret::new("demo"),
+                }];
+                self.cfg.caches.zammad_months = Some(12);
+                self.usage.places.vault = self.vault.as_ref().map(|v| v.root.clone());
+                self.usage.places.zammad.accounts = crate::zammad::retention::places(&self.cfg.zammad_accounts);
                 if let Err(e) = crate::data_usage::seed_demo(&self.usage.places) {
                     eprintln!("could not make the demo caches: {e}");
                 }

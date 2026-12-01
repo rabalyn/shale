@@ -76,6 +76,27 @@ pub fn sanitize(r: &mut CacheRetention) {
     }
 }
 
+/// The data-collection windows that are fixed in the program, not `caches` settings: the id used in [`sources::SOURCES`], the source and
+/// what it says in Settings -> Data -> "How long caches are kept" and on the row of its index (USE-032).
+pub fn fixed_windows() -> Vec<(&'static str, &'static str, String)> {
+    let years = crate::mail::imap_sync::SyncOptions::default().window_years;
+    let (back, ahead) = (crate::calendar::store::SYNC_DAYS_BACK, crate::calendar::store::SYNC_DAYS_AHEAD);
+    vec![
+        ("mail_first_sync", "Mail", format!("The first sync of a folder fetches the last {years} years, newest first (fixed); mail that arrives later is always fetched.")),
+        (
+            "caldav_range",
+            "Calendar (CalDAV)",
+            format!("Events are fetched from {back} days (4 months) back to {ahead} days (13 months) ahead of today (fixed); the range moves with the days. Shale keeps no copy of them on disk: they are loaded again at every start."),
+        ),
+    ]
+}
+
+/// The fixed data-collection window of the source that this cache belongs to, where it has one that is no setting (USE-032).
+pub fn window_text(id: CacheId) -> Option<String> {
+    let word = (id == CacheId::MailIndex).then_some("mail_first_sync")?;
+    fixed_windows().into_iter().find(|w| w.0 == word).map(|w| w.2)
+}
+
 /// The retention fields of one cache; returns whether one changed.
 pub fn retention_ui(ui: &mut Ui, id: CacheId, r: &mut CacheRetention) -> bool {
     if id.kept_current() {
@@ -85,6 +106,9 @@ pub fn retention_ui(ui: &mut Ui, id: CacheId, r: &mut CacheRetention) -> bool {
             _ => "Kept current: no retention setting",
         };
         crate::theme::prose(ui, muted(text).size(12.0));
+        if let Some(w) = window_text(id) {
+            crate::theme::prose(ui, muted(w).size(12.0));
+        }
         return false;
     }
     let mut changed = false;
@@ -192,6 +216,20 @@ fn saved_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
         if let Some(l) = &saved.zammad {
             egui::Grid::new("usage-zammad").num_columns(3).show(ui, |ui| {
                 size_row(ui, l).on_hover_text("The notes that the Zammad sync made and the files in their attachment folders. These are counted in the lines above too, and there is no button to delete them: they are your notes, and neither the sync nor anything else deletes them unless you switched the retention on (Caches → Zammad tickets).");
+            });
+        }
+        if let Some(l) = &saved.social {
+            egui::Grid::new("usage-social").num_columns(3).show(ui, |ui| {
+                size_row(ui, l).on_hover_text(
+                    "The notes that Save to vault made from social posts and the files in the media folder that they link. These are counted in the lines above too, and there is no button to delete them: they are your notes.",
+                );
+            });
+        }
+        if let Some(l) = &saved.clips {
+            egui::Grid::new("usage-clips").num_columns(3).show(ui, |ui| {
+                size_row(ui, l).on_hover_text(
+                    "The notes that the web clipper made and the files in the media folder that they link. These are counted in the lines above too, and there is no button to delete them: they are your notes. The clipper keeps no cache.",
+                );
             });
         }
         egui::CollapsingHeader::new(format!("Largest {} files", scan::LARGEST)).id_salt("usage-largest-files").show_pointer(ui, |ui| {
