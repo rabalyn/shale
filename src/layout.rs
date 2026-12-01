@@ -1328,7 +1328,8 @@ impl ShaleApp {
     }
 
     pub fn paint_toasts(&mut self, ui: &mut Ui) {
-        self.toasts.retain(|(_, t)| t.elapsed().as_secs_f32() < 3.5);
+        let life = crate::app::toast_life();
+        self.toasts.retain(|(_, t)| t.elapsed() < life);
         if self.toasts.is_empty() {
             return;
         }

@@ -12,10 +12,12 @@ struct Fx {
     app: ShaleApp,
     hl: Headless,
     _dir: test_dir::TestDir,
+    _clock: crate::ui_test_support::HeldClock,
 }
 
 impl Fx {
     fn new(tag: &str, text: &str) -> Fx {
+        let _clock = crate::ui_test_support::HeldClock::new();
         let dir = test_dir::TestDir::new(&format!("hlevels-{tag}"));
         crate::userguide::write_demo_vault(&dir).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
@@ -24,7 +26,7 @@ impl Fx {
         hl.frames(&mut app, 4);
         app.notes.get_mut(Path::new(NOTE)).unwrap().text = text.to_string();
         hl.frames(&mut app, 3);
-        Fx { app, hl, _dir: dir }
+        Fx { app, hl, _dir: dir, _clock }
     }
 
     fn text(&self) -> String {
