@@ -1,18 +1,18 @@
-# ADR-0056: An add-on API as a versioned Shale Source Protocol between the host and helper executables
+# ADR-0056: An extension API as a versioned Shale Source Protocol between the host and helper executables
 
-- **Status**: Proposed (2026-12-01; nothing is decided until the owner answers the questions at the end)
+- **Status**: Proposed (2026-12-01; the owner answered the 20 open questions on 2026-12-01, recorded at the end; the owner accepts the record separately)
 - **Date**: 2026-12-01
-- **Specs**: EXT-001 to EXT-032 ([`docs/spec/addon-api.md`](../spec/addon-api.md), all SHOULD BE)
+- **Specs**: EXT-001 to EXT-039 ([`docs/spec/addon-api.md`](../spec/addon-api.md), all SHOULD BE)
 - **Issues**: #810 (the epic); related: #842 (size and sources as optional plugins), #662 (the CLI and action layer), #705 (Typst), #729 (catalogue licences), #834 (Zammad), #870 (Paperless-ngx), #890 (the addons folder)
 - **Report**: [`docs/addon-interface-research.md`](../addon-interface-research.md) (the inventory, the prior art, the threat model; written 2026-11-28)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md), [ADR-0023](0023-auto-update.md) (updates), [ADR-0024](0024-gpl-licence.md) (GPL-3.0-or-later), [ADR-0037](0037-signed-release-files.md) (SSHSIG signed release files), [ADR-0050](0050-cli.md) (the instance socket and action layer), [ADR-0053](0053-typst-engine.md) (Typst built in, until this epic)
-- **Related**: ADR-0055 (the addons folder in a vault, `docs/decisions/0055-addons-folder.md` on the batch branch `dev/batch-2026-11-28`; see "Relation to ADR-0055")
+- **Related**: [ADR-0058](0058-addons-folder.md) (the addons folder in a vault; see "Relation to ADR-0058"), [ADR-0057](0057-mermaid-diagrams.md) (Mermaid, a core exception), [ADR-0054](0054-zammad-tickets.md) (Zammad)
 
 ## Context
 
 Shale carries large optional features inside one binary: Matrix, mail (IMAP/SMTP), CalDAV, Mastodon,
 Bluesky, Typst, LaTeX templates, git sync and the site publish. The owner (#810, 2026-11-27) wants them
-mappable onto a generic add-on API and shippable as separate packages, so that people choose which
+mappable onto a generic extension API and shippable as separate packages (called **extensions** in user-facing text, decision 10), so that people choose which
 code they run. The research ([`docs/addon-interface-research.md`](../addon-interface-research.md))
 found:
 
@@ -31,158 +31,192 @@ found:
    download another build; every combination is its own release. No isolation, no choice at runtime.
 2. **Native dynamic libraries with a C ABI** (`abi_stable`, `stabby`). No isolation, no stable Rust ABI,
    two tokio runtimes in one process, a frozen domain model. Ruled out by the research.
-3. **Out-of-process helper executables speaking a versioned protocol** (this proposal). Isolation by
+3. **Out-of-process helper executables speaking a versioned protocol** (chosen). Isolation by
    process, crash safety, any language, reuses the JSON-RPC line framing of the instance socket
    (ADR-0050) and the action layer (#662). Costs a host runtime, a protocol crate and the
    registries.
-4. **WASM components (WASI 0.3, wasmtime).** The right boundary for third parties (capability
-   grants, one `.wasm` for every OS). Not feasible for our own stack today: matrix-sdk, aws-lc-rs and
+4. **WASM components (WASI 0.3, wasmtime).** Would suit third parties (capability
+   grants, one `.wasm` for every OS). Ruled out by the owner for now (first-party only, decision 1). Not feasible for our own stack today: matrix-sdk, aws-lc-rs and
    IMAP STARTTLS do not run on WASI, and `wasi-tls` is at Phase 1.
 
 ## Decision (proposed)
 
-Option 3 for first-party add-ons, option 4 later for third parties on the same semantics, never
-option 2.
+Option 3, and nothing else: **helper programs over a protocol**. No WASM tier and no native dynamic
+libraries. The owner's answers of 2026-12-01 (listed in "Decisions of 2026-12-01" below) shape it as
+follows. In this record an installable package is an **extension**; the vault folder `addons/` keeps its
+name (ADR-0058).
 
-1. **The Shale Source Protocol (SSP).** Each source is an executable `shale-source-<id>` that the host
-   starts lazily and supervises (heartbeat, restart with backoff, a banner on a crash loop). They speak
-   JSON-RPC 2.0, one JSON object per line (the limits of the instance socket), in both directions. The
-   protocol is versioned (`MAJOR.MINOR`) apart from Shale's version; a `hello` carries the protocol
-   range and a feature list, the highest common major wins, and a feature is used only when both sides
-   list it. Within a major only additive changes are allowed; the host keeps an adapter for the
-   previous major for 12 months or two minors, whichever is longer. One crate, `shale-source-protocol`,
-   holds the types; an in-process transport of the same protocol lets the interface be built and
-   tested before any source leaves the binary.
-2. **Shale draws all UI.** Add-ons supply data and declarative contributions (a settings schema, sign-in
-   step flows, actions, compose forms). The host draws family views: message, event, conversation,
-   post, ticket, and (from #870) **document**. Payloads use standards where they exist (RFC 5322,
-   iCalendar, vCard); an unknown family still gets a generic list, detail, search and notifications.
-3. **The host keeps the dangerous powers:** the keyring (namespaced `shale-addon/<id>/<account>/<name>`,
-   readable only through a handle bound to the account), OAuth with its loopback listener, GPG, the
-   browser, and **every write to the vault**. An add-on never reads or writes the vault: it *proposes*
-   items, and the import pipeline and its consent rules decide. Blobs never travel in messages; they
-   pass as handles to files in a host spool.
-4. **Each add-on owns its data; the host keeps a projection.** The authoritative store (SQLite, the
-   Matrix crypto store, `.eml` files) is the add-on's, in `<data>/shale/addons/<id>/`. The host keeps an
-   index of envelopes and search text from batched, token-based `changes`, so lists, search and
-   notifications work offline and while the helper is stopped.
-5. **Two additions from the Paperless-ngx work (#870):**
-   - a **link-completion contribution point**: an add-on's `remote_search` feeds `[[` completion behind
-     a prefix (`link_assist`), next to the search-picker `Kind` registry;
+1. **The Shale Source Protocol (SSP).** Each extension is an executable `shale-source-<id>` (the
+   name is kept for engines and sinks too) that the host starts lazily and supervises (heartbeat,
+   restart with backoff, a banner on a crash loop). They speak JSON-RPC 2.0, one JSON object per line
+   (JSON lines; the limits of the instance socket), in both directions. The protocol is versioned
+   (`MAJOR.MINOR`) apart from Shale's version; a `hello` carries the protocol range and a feature
+   list, the highest common major wins, and a feature is used only when both sides list it. Within a
+   major only additive changes are allowed; the host keeps an adapter for the previous major for
+   **12 months or two minors, whichever is longer**. One crate, `shale-source-protocol`, holds the
+   types and is GPL-3.0-or-later like Shale; an in-process transport of the same protocol lets the
+   interface be built and tested before any source leaves the binary.
+2. **Shale draws all UI; an extension may describe a panel declaratively.** An extension supplies data
+   and declarative contributions: a settings schema, sign-in step flows, actions, compose forms, and
+   **panels** (lists, text, buttons, fields) that Shale draws with its own widgets, keymap and theme.
+   An extension never runs drawing code of its own and never gets a webview. The host draws the family
+   views: message, event, conversation, post, ticket and (from #870) **document**. Payloads use standards
+   where they exist (RFC 5322, iCalendar, vCard); an unknown family still gets a generic list, detail,
+   search and notifications.
+3. **The host keeps the dangerous powers:** OAuth with its loopback listener, GPG, the browser, the
+   keyring and **every write to the vault**. **v1 has no `secret/get`: an extension never gets a
+   password.** The host opens the connections (TLS, IMAP, HTTP, ...) and hands the extension an open
+   stream or does the authentication itself, and this is built **before the first extension ships**
+   (it is migration step 1). Blobs never travel in messages; they pass as handles to files in a host
+   spool.
+4. **Vault access goes only through the core.** An extension never opens vault files itself. Where it
+   must link to or attach notes (mail, Matrix), it asks the core the usual way (search, the link picker,
+   "attach a note") and the core hands over the note or file the person chose. The person grants this
+   **once per extension, optionally limited to folders**, and revokes it in Settings. What an extension
+   writes into the vault it *proposes*; the import pipeline and its consent rules decide, and the first
+   write per extension asks (the grant then covers later ones).
+5. **Each extension owns its data; the host keeps an index.** The authoritative store (SQLite, the
+   Matrix crypto store, `.eml` files) is the extension's, in `<data>/shale/addons/<id>/`. The host keeps
+   a **search and list index per extension**, fed by batched, token-based `changes`, so lists, search
+   and notifications work offline and while the helper is stopped; an extension may add `remote_search`.
+6. **Scope of v1: sources, engines and sinks.** Sources (mail, CalDAV, Matrix, Mastodon, Bluesky,
+   Zammad, Paperless-ngx), **engines** (Typst, the LaTeX templates) and **sinks** (git sync, site
+   publish). Typst (ADR-0053) therefore moves out into an extension. **Exception, kept in the core for
+   good: Mermaid** (ADR-0057) is a small pure-Rust renderer that the reading view and the editor preview
+   need everywhere, so it is not an extension and has no cargo feature.
+7. **Two additions from the Paperless-ngx work (#870):**
+   - a **link-completion contribution point**: an extension's `remote_search` feeds `[[` completion
+     behind a prefix (`link_assist`) its manifest declares. On a prefix clash the second extension still
+     installs and the person picks another prefix for it, changeable in Settings;
    - a **document family**: a stored file with title, created date, correspondent, type and tags, fetched
-     as a blob that the host writes into the vault, and an `upload` action that takes a host-provided
-     blob handle, so the add-on never reads the vault.
-6. **Packages.** `shale-addon-<id>-<ver>-<os>-<arch>.tar.gz` with `manifest.toml`, `.sha256` and an
-   SSHSIG `.sig` (`update/sshsig.rs`, namespace `shale-addon/<id>/<ver>/<target>`), listed in a signed
-   `addons.json` whose version only goes up and that expires. First-party add-ons are built from the
-   same tag as Shale and updated with it.
-7. **Security layers, built up over time:** process isolation and a cleaned environment first (every
-   OS); Landlock and seccomp on Linux; AppContainer on Windows; host-opened, per-host network
-   grants later; WASM for third parties.
-8. **Migration order** (each step pays off even if no source leaves):
-   0. measure the size (#842: `--features matrix`, with and without `typst`);
-   1. move the generic services (HTTP, time, OAuth, small helpers, a namespaced secrets API) into the core;
-   2. turn the closed enums into registries;
-   3. the protocol crate and a host runtime with an in-process transport, chat/Matrix first;
-   4. Matrix out of process;
-   5. Mastodon and Bluesky;
-   6. CalDAV;
-   7. mail;
-   8. new sources (Zammad, Paperless-ngx) are written against the protocol from the start, once 1 to 3 exist;
-   9. the third-party WASM tier.
+     as a blob that the host writes into the vault (this needs consent like mail import: the first write
+     per extension asks, then the grant covers it), and an `upload` action that takes a host-provided
+     blob handle, so the extension never reads the vault.
+8. **Packages and installing.** `shale-addon-<id>-<ver>-<os>-<arch>.tar.gz` with `manifest.toml`,
+   `.sha256` and an SSHSIG `.sig` (`update/sshsig.rs`, namespace `shale-addon/<id>/<ver>/<target>`),
+   listed in a signed `addons.json` whose version only goes up and that expires. **Index-only install:**
+   Settings → Extensions lists the packages of the signed index; there is no install from a file or a URL.
+   **First-party only:** only the owner's key signs packages; no third-party extensions for now.
+   Extensions are built from the same tag as Shale and **update together with the app**.
+9. **A vault that needs a missing extension.** Archived notes stay plain Markdown. Deep links
+   (`shale://source/<id>/...`) and saved tabs show "needs extension X" with an install button. The
+   vault records the extensions it uses in a **`requires` list** in `.shale/settings.json`, so a second
+   device offers them. Nothing installs without a click.
+10. **Naming.** The installable packages are called **"extensions"** in user-facing text (Settings →
+    Extensions) and in the specs and comments of this epic. The vault folder stays `addons/` (ADR-0058),
+    and so do the package file names and the `addons.json` index. The folder below it for a new extension
+    comes from the manifest as the default and the person can rename it in Settings.
+11. **macOS.** There is no Apple Developer ID for now. On macOS the first-party helpers ship **only
+    inside the app bundle** (ad-hoc signing as in ADR-0023); separate downloads exist only on Linux and
+    Windows.
+12. **Security layers.** Process isolation and a cleaned environment (every OS), **and the OS sandboxes
+    ship with the first extension**, not later: Landlock (with seccomp) on Linux, AppContainer on
+    Windows, Seatbelt on macOS. Process isolation alone is not enough. Host-opened network grants per
+    host come with the host-opened connections of decision 3.
+13. **Flatpak is planned for.** The installer is designed behind a trait so that a Flatpak build can
+    offer extensions as Flatpak extensions and switch the in-app installer off (BUILD-025 is revisited
+    when that build is made).
+14. **Migration order** (each step pays off even if no source leaves):
+    1. move the generic services (HTTP, time, OAuth, small helpers) into the core, and build the
+       **host-opened connections** (no `secret/get`);
+    2. turn the closed enums into registries;
+    3. the protocol crate and a host runtime with an in-process transport, plus the sandboxes;
+    4. **Zammad (#834) is the first source moved onto the protocol**, before Matrix (it lands in the core
+       as built first, with batch `dev/batch-2026-11-28`);
+    5. Matrix out of process;
+    6. Mastodon and Bluesky;
+    7. CalDAV;
+    8. mail;
+    9. Paperless-ngx (#870) and other new sources are written against the protocol from the start;
+    10. the engines (Typst, LaTeX templates) and sinks (git sync, site publish).
 
-   Typst, LaTeX, git sync and the site publish are not sources (an *engine* and a *sink* kind); the
-   transport and package rules can carry them later, the data model of this record is for sources only.
-9. **No code until the owner gives the go** (#810). This record and its rows change no behaviour.
+    There is **no size measurement before acceptance** (#842 measures later).
+15. **No code until the owner gives the go** (#810). This record and its rows change no behaviour.
 
-## Relation to ADR-0055 (the addons folder)
+## Relation to ADR-0058 (the addons folder)
 
-ADR-0055 (Accepted 2026-11-30, #890; on the batch branch `dev/batch-2026-11-28`, not landed when this
-was written) puts **everything a source brings into a vault** below one folder, `addons/` by default,
-in one dated layout. It is about **where notes and files land in the vault**; this record is about
-**how a source's code is packaged, started and talked to**. They fit together:
+ADR-0058 (Accepted 2026-11-30, #890) puts **everything a source brings into a vault** below one folder,
+`addons/` by default, in one dated layout. It is about **where notes and files land in the vault**; this
+record is about **how an extension's code is packaged, started and talked to**. They fit together:
 
-- The notes and files an add-on proposes are written by the host into that source's folder below the
-  vault's addons folder, with ADR-0055's checks (no escape, resolved paths, VAULT-026 names) applied by
-  the host, not trusted to the add-on. The folder name (`Mail`, `Zammad-Tickets`, ...) would come from
-  the manifest as the default (ADR-0055 1.3 lists the built-in ones).
-- An add-on's own store is **not** in the vault: `<data>/shale/addons/<id>/` (device-local, ADR-0005),
+- The notes and files an extension proposes are written by the host into that source's folder below the
+  vault's addons folder, with ADR-0058's checks (no escape, resolved paths, VAULT-026 names) applied by
+  the host, not trusted to the extension. The folder name (`Mail`, `Zammad-Tickets`, ...) comes from the
+  manifest as the default and the person can rename it in Settings.
+- An extension's own store is **not** in the vault: `<data>/shale/addons/<id>/` (device-local, ADR-0005),
   so it is not synced, indexed or published.
-- ADR-0055's rules for ignore, push check, publishing and personal data ("below the addons folder")
-  then apply to add-ons without per-add-on code, which is the reason the two records agree.
-- **A word clash.** ADR-0055 calls the content of one source an "addon" (`ADDON-*` rows, the setting
-  "addons folder"). This record calls the installable package an "add-on". The specs use different
-  prefixes (`ADDON-` there, `EXT-` here) and the user guide must use one word for each; see question 16.
+- ADR-0058's rules for ignore, push check, publishing and personal data ("below the addons folder")
+  then apply to extensions without per-extension code, which is the reason the two records agree.
+- **One word for each thing** (decision 10). ADR-0058 calls the content of one source an "addon" (`ADDON-*`
+  rows, the setting "addons folder"). The installable package is an **extension** (`EXT-*` rows), so the
+  user guide uses "extension" for the package and "addons folder" only for the vault folder.
 
 ## Consequences
 
 - **Good:** isolation and crash safety for parsers of hostile input (MIME, IMAP, Matrix); optional
-  features become optional downloads; one place where new sources plug in; the rows of ADR-0055 hold
-  for add-ons without extra code; the protocol can be tested with a fake host and the existing podman
+  features become optional downloads; one place where new sources plug in; the rows of ADR-0058 hold
+  for extensions without extra code; the protocol can be tested with a fake host and the existing podman
   stacks.
 - **Cost:** a large refactor before any gain (steps 1 to 3 are most of the work); the total download
   *grows* (each helper carries its own std, TLS and SQLite); a protocol is a long promise (the
-  versioning rules above are how it is kept); signing and packaging scripts; macOS needs Developer ID
-  and notarization for helpers downloaded apart from the app (question 6).
+  versioning rules above are how it is kept); signing and packaging scripts; on macOS the helpers
+  ship only inside the app bundle, so an extension there updates only with the app (decision 11); the
+  three sandboxes all ship with the first extension.
 - **Risk:** the closed sets (research 2.3) touch nearly every module; the order above makes each step a
-  shippable refactor on its own. IMAP LOGIN and the Matrix store key must reach the helper in v1 (the
-  honest limit of the secrets broker, question 5).
+  shippable refactor on its own. With no `secret/get` the host must open TLS, IMAP and
+  similar connections itself before the first extension, which is real work (migration step 1).
 
-## Open questions for the owner
+## Decisions of 2026-12-01
 
-Each is answerable; the recommendation is the research's.
+The owner's answers to the 20 open questions (the "Owner decision" comment on #810, 2026-12-01). This
+record stays **Proposed**; the owner accepts it separately. Where an answer differs from the
+recommendation, it says so.
 
-1. **The boundary.** Helper executables for first-party add-ons, WASM components later for third
-   parties, native dynamic libraries never: yes or no? (Recommended: yes.)
-2. **The wire format of v1.** JSON lines (debuggable, matches the socket and MCP) or CBOR (smaller, binary
-   blobs inline)? (Recommended: JSON.)
-3. **Who draws.** Only the host draws, in family views, and add-ons never ship UI: yes or no? If no, which
-   surface may an add-on draw (a panel, a webview)? (Recommended: host only.)
-4. **Search and lists.** The host keeps a projection index per add-on fed by `changes` (works offline, one
-   search path), or search is delegated to the add-on? (Recommended: host index, plus optional
-   `remote_search`.)
-5. **Secrets in v1.** Ship a scoped `secret/get` (the add-on sees its own IMAP password and store key) and
-   move to host-opened connections later, or wait for host-opened connections before the first add-on
-   release? (Recommended: scoped `secret/get` first.)
-6. **macOS and separately downloaded helpers.** Buy Developer ID and notarize helpers, or ship the
-   first-party helpers only inside the app bundle (today's ad-hoc signing, ADR-0023) and not as separate
-   downloads on macOS? (Recommended: Developer ID before the first separate download.)
-7. **Zammad (#834).** Finish it in the core now and move it onto the protocol later, or hold it as the
-   first source written against the protocol (it then waits for migration steps 1 to 3)?
-8. **Licence of the SDK and the `shale-source-protocol` crate.** GPL-3.0-or-later like Shale, GPL with a
-   linking exception, or a permissive licence (MIT or Apache-2.0) so that proprietary third-party
-   add-ons are possible? Are proprietary add-ons wanted at all?
-9. **Vault read access.** Never, or a scoped read capability later (for example "attach a note to a mail"),
-   granted per add-on and per folder?
-10. **Discovery, install and update.** A Settings page "Add-ons" listing the packages of the signed index,
-    with install, update and remove: yes? Are first-party add-ons updated together with the app
-    (recommended) or independently? May a user add a package from a file or a URL (a developer mode), or
-    only from the signed index?
-11. **A vault that needs a missing add-on.** Archived notes stay plain Markdown. Deep links
-    (`shale://source/<id>/...`) and saved tabs show "needs add-on X" with an install button
-    (recommended). Should a vault also record the add-ons it uses (a `requires` list in
-    `.shale/settings.json`) so that a second device offers to install them?
-12. **Scope of the epic.** Sources only for now (recommended), or do the engine kind (Typst, LaTeX
-    templates) and the sink kind (git sync, site publish) belong to the first protocol version? Does
-    Typst (ADR-0053) move out at all, given that it is a library and not a source?
-13. **Paperless-ngx (#870) contribution points.** (a) Is `link_assist` keyed by a prefix the add-on's
-    manifest declares, and what happens on a clash between two add-ons (first installed wins, the user
-    remaps, or the install is refused)? (b) Is the document family as drawn here enough: title, created
-    date, correspondent, type, tags, a downloaded blob that the host writes into the vault, an `upload`
-    action on a host blob handle? (c) May the host write a fetched document into the vault only after a
-    consent step, as for mail import?
-14. **The compatibility window.** Keep the previous protocol major for 12 months or two Shale minors,
-    whichever is longer: agreed, or another period?
-15. **Measure first.** Run the size report with `--features matrix` and with and without `typst` (migration
-    step 0) before this record is Accepted, so the decision knows what leaves the binary?
-16. **One word for each thing.** ADR-0055's "addon" is the content a source puts into a vault; this
-    record's "add-on" is the installable package. Rename one in user-facing text (for example "source
-    folders" for the first, or "extensions" for the second), or keep both and say so in the guide?
-17. **Sandbox timeline.** Is process isolation plus a cleaned environment enough for the first release of
-    an add-on, with Landlock and AppContainer as later work (recommended), or must the Linux and Windows
-    sandboxes ship with the first one?
-18. **Third parties.** Are third-party add-ons wanted at all? If so, who signs: only the owner's key
-    (recommended at first), or also keys the user chooses to trust?
-19. **Flatpak.** Stay a non-target (BUILD-025), so the in-app installer is on everywhere?
-20. **Source folder names.** The default folder below the addons folder (ADR-0055 1.3) for a new
-    add-on comes from its manifest, and the user may change it in Settings: agreed?
+1. **Boundary:** helper programs over the protocol, and nothing else. No WASM tier and no native dynamic
+   libraries. (Changes the proposal: WASM for third parties is dropped.)
+2. **Wire format:** JSON lines.
+3. **Who draws:** an extension may describe a **panel declaratively** (lists, text, buttons, fields).
+   Shale draws it with its own widgets, keymap and theme. Extensions never run drawing code of their own
+   and never get a webview. (Changes the "host only" proposal.)
+4. **Search:** the host keeps an index per extension, fed by its change stream, plus an optional
+   `remote_search`.
+5. **Secrets:** wait for host-opened connections. An extension never gets a password; there is no
+   `secret/get` in v1, so the host opens the connections (TLS, IMAP, ...) before the first extension
+   ships. (Changes the proposal: no scoped `secret/get` first.)
+6. **macOS:** no Apple Developer ID for now. On macOS the first-party helpers ship only inside the app
+   bundle (ad-hoc signing as in ADR-0023); separate downloads only on Linux and Windows. (Changes the
+   proposal.)
+7. **Zammad (#834):** land it in the core as built (with batch `dev/batch-2026-11-28`). Once the protocol
+   exists, Zammad is the first source moved onto it, before Matrix.
+8. **SDK licence:** GPL-3.0-or-later, like Shale.
+9. **Vault access:** needed, because extensions must link to and attach notes (mail, Matrix). In v1 an
+   extension asks the core for notes or files the usual way (search, link picker, "attach a note"), and
+   the core hands over the chosen note or file. The person grants this once per extension, optionally
+   limited to folders, and can revoke it in Settings. (Changes the "never" proposal.)
+10. **Install and update:** a Settings page for the packages of the signed index. Extensions update
+    together with the app. Install only from the signed index: no files, no URLs.
+11. **Missing extension:** show "needs X" with an install button, and record the extensions a vault uses
+    (a `requires` list in `.shale/settings.json`), so a second device offers them. Nothing installs
+    without a click.
+12. **Scope:** v1 covers sources, engines and sinks: Typst and the LaTeX templates (engines), git sync
+    and site publish (sinks). Typst moves out as an engine too. (Changes the "sources only" proposal.)
+13. **Paperless-ngx (#870):** (a) on a prefix clash the second extension installs and the person picks
+    another prefix for it, changeable in Settings; (b) the document family as drawn; (c) writing a
+    fetched document into the vault needs consent like mail import (the first write per extension asks,
+    then the grant covers it).
+14. **Compatibility window:** 12 months or two minor releases, whichever is longer.
+15. **Measure first:** not required. This record can be accepted without the size report; the
+    measurement (#842) comes later.
+16. **Naming:** installable packages are called "extensions" in user-facing text (Settings →
+    Extensions). The vault folder stays `addons/` (the owner's answer cites ADR-0055 for it; that record
+    is now ADR-0058, #890).
+17. **Sandbox:** the OS sandboxes ship with the first extension: Landlock on Linux, AppContainer on
+    Windows, Seatbelt on macOS. Process isolation alone is not enough. (Changes the proposal.)
+18. **Third parties:** first-party only for now. Only the owner's key signs packages.
+19. **Flatpak:** plan for it. The installer design leaves room for a Flatpak build to use Flatpak
+    extensions instead of the in-app installer. (Changes the "non-target" proposal.)
+20. **Source folder names:** the default comes from the manifest, and the person can rename it in
+    Settings.
+
+Also decided with the Mermaid record (ADR-0057, #738): Mermaid stays in the core for good and is never
+an extension.
