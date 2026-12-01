@@ -1,0 +1,526 @@
+#!/usr/bin/env bash
+# The runner of Shale's UI tests (DEV-088 .. DEV-093, #885): runs scenarios of tests/ui/<area>.conf, each in the fence of
+# tests/ui-env/ui-env.sh (DEV-084 .. DEV-086), and writes a report with the spec coverage. How to write a scenario: tests/ui/README.md.
+#
+#   scripts/ui-tests.sh [options] [AREA | NAME | SPEC-ID]...
+#       Without a selection every scenario runs; each argument picks more: an area (`mail` = tests/ui/mail.conf), the name of a
+#       scenario, or a spec ID (the scenarios whose `spec` names it). An argument that matches nothing is an error (exit 2).
+#   Options:
+#       --list            print the picked scenarios (area, name, stacks, spec IDs; tab separated, one per line) and run nothing
+#       --coverage        print the spec coverage (markdown) of all scenarios and run nothing
+#       --repeat N        run each picked scenario N times (to hunt a flake; nothing is ever retried on its own)
+#       --shale FILE      the binary (default: $SHALE, else target/release/shale, else target/debug/shale); nothing is built here
+#       --out DIR         the report folder (default target/ui-report/); it is emptied first, when it is empty or holds a report
+#       --time-limit N    seconds after which a run is stopped and counts as failed (default 120)
+#   Exit code: 0 every run passed (or --list, --coverage), 1 a run failed, 2 a usage or scenario error.
+#
+# The report folder holds junit.xml, report.md, report.html and, per run, <name>.log, <name>.json, <name>.png and (on a failure)
+# <name>-failed.png. Needs bash 4, jq, and podman (through ui-env.sh).
+#
+# Environment (for the tests of this script, which use stand-ins):
+#   SHALE_UI_TESTS_UI_ENV         the fence script (default tests/ui-env/ui-env.sh)
+#   SHALE_UI_TESTS_STACK_MAIL, SHALE_UI_TESTS_STACK_CALDAV, SHALE_UI_TESTS_STACK_FORGEJO
+#                                 the scripts of the test stacks, called with up, reset and down (default tests/<s>-env/<s>-env.sh)
+#   SHALE_UI_TESTS_PODMAN         the engine that tells which stacks run already (default $SHALE_UI_ENV_PODMAN, else podman)
+#   SHALE_UI_TESTS_DIR            the folder of the scenarios and their fixtures/ (default tests/ui)
+#   SHALE_UI_TESTS_SPEC_DIR       the folder of the spec files (default docs/spec)
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/.." && pwd)
+ui_env=${SHALE_UI_TESTS_UI_ENV:-$root/tests/ui-env/ui-env.sh}
+engine=${SHALE_UI_TESTS_PODMAN:-${SHALE_UI_ENV_PODMAN:-podman}}
+scenario_dir=${SHALE_UI_TESTS_DIR:-$root/tests/ui}
+spec_dir=${SHALE_UI_TESTS_SPEC_DIR:-$root/docs/spec}
+STACKS="mail caldav forgejo"
+FAKE_NOW=2026-11-15T10:00:00
+
+die() { echo "ui-tests: $*" >&2; exit 2; }
+usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+# ---- options -----------------------------------------------------------------------------------------------------------------
+do_list=no
+do_coverage=no
+repeat=1
+shale=""
+out="$root/target/ui-report"
+time_limit=120
+picks=()
+while [ $# -gt 0 ]; do
+    case $1 in
+        --list) do_list=yes; shift ;;
+        --coverage) do_coverage=yes; shift ;;
+        --repeat) repeat=${2:-}; shift 2 || usage ;;
+        --shale) shale=${2:?--shale needs a file}; shift 2 ;;
+        --out) out=${2:?--out needs a folder}; shift 2 ;;
+        --time-limit) time_limit=${2:-}; shift 2 || usage ;;
+        -h | --help) usage ;;
+        --) shift; picks+=("$@"); break ;;
+        -*) echo "ui-tests: unknown option $1" >&2; usage ;;
+        *) picks+=("$1"); shift ;;
+    esac
+done
+case $repeat in '' | *[!0-9]* | 0) die "--repeat needs a number of 1 or more, got '$repeat'" ;; esac
+case $time_limit in '' | *[!0-9]* | 0) die "--time-limit needs a number of seconds of 1 or more, got '$time_limit'" ;; esac
+
+# ---- the spec rows (DEV-093): ID of every `| ID | ...` line of the spec files ---------------------------------------------------
+declare -A known_row=() # ID -> 1
+declare -A covered=()   # ID -> 1 (a scenario names it)
+spec_files=()           # the spec files with rows, by file name
+declare -A file_rows=() # file name -> "ID ID ..." in order
+shopt -s nullglob
+for f in "$spec_dir"/*.md; do
+    ids=$(sed -n 's/^| \([A-Z][A-Z]*-[0-9][0-9]*\) |.*/\1/p' "$f" | tr '\n' ' ')
+    [ -n "$ids" ] || continue
+    spec_files+=("$(basename "$f")")
+    file_rows[$(basename "$f")]=$ids
+    for id in $ids; do known_row[$id]=1; done
+done
+shopt -u nullglob
+
+# ---- the scenarios (DEV-088) -------------------------------------------------------------------------------------------------
+# one entry per scenario, in the order of the files (by name) and of the sections
+S_AREA=() S_NAME=() S_STEPS=() S_VIEW=() S_SIZE=() S_VAULT=() S_ENV=() S_STACKS=() S_SPEC=() S_RESET=()
+declare -A seen_name=() # name -> "file:line"
+errors=()
+err() { errors+=("$1:$2: $3"); }
+
+# the words of a list, one space between them
+normalize() { local w=($1); echo "${w[*]}"; }
+
+parse_file() {
+    local file=$1 area line n=0 cur=-1 key val i rest
+    area=$(basename "$file" .conf)
+    local rel="${file#"$root"/}"
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        line=${line%$'\r'}
+        if [[ $line =~ ^[[:space:]]*(#.*)?$ ]]; then continue; fi
+        if [[ $line =~ ^\[(.*)\][[:space:]]*$ ]]; then
+            local name=${BASH_REMATCH[1]}
+            if [[ ! $name =~ ^[A-Za-z0-9-]+$ ]]; then
+                err "$rel" "$n" "the scenario name '$name' has other characters than letters, digits and -"
+            elif [ -n "${seen_name[$name]:-}" ]; then
+                err "$rel" "$n" "the scenario '$name' is already defined at ${seen_name[$name]}"
+            else
+                seen_name[$name]="$rel:$n"
+            fi
+            # a section in error is still read, so the mistakes inside it are listed too
+            cur=${#S_NAME[@]}
+            S_AREA+=("$area") S_NAME+=("$name") S_STEPS+=("") S_VIEW+=("") S_SIZE+=("1360x840") S_VAULT+=("") S_ENV+=("")
+            S_STACKS+=("") S_SPEC+=("") S_RESET+=("no")
+            S_LINE[$cur]="$rel:$n"
+            continue
+        fi
+        if [[ $line != *=* ]]; then
+            err "$rel" "$n" "not a [name] line, a key = value line or a comment: '$line'"
+            continue
+        fi
+        if [ "$cur" -lt 0 ]; then
+            err "$rel" "$n" "a key outside a [name] section (or in one that is an error)"
+            continue
+        fi
+        key=${line%%=*}
+        val=${line#*=}
+        key=${key#"${key%%[![:space:]]*}"}; key=${key%"${key##*[![:space:]]}"}
+        val=${val#"${val%%[![:space:]]*}"}; val=${val%"${val##*[![:space:]]}"}
+        case $key in
+            steps)
+                if [ -z "$val" ]; then err "$rel" "$n" "steps is empty"; else S_STEPS[$cur]=$val; fi
+                ;;
+            view) S_VIEW[$cur]=$val ;;
+            size)
+                if [[ $val =~ ^[0-9]+x[0-9]+$ ]]; then S_SIZE[$cur]=$val; else err "$rel" "$n" "size '$val' is not WxH (such as 1360x840)"; fi
+                ;;
+            vault)
+                if [[ -z $val || $val == /* || $val == *..* || $val == *\\* ]]; then
+                    err "$rel" "$n" "vault '$val' is not a folder below tests/ui/fixtures/"
+                elif [ ! -d "$scenario_dir/fixtures/$val" ]; then
+                    err "$rel" "$n" "vault '$val': there is no folder tests/ui/fixtures/$val"
+                else
+                    S_VAULT[$cur]=$val
+                fi
+                ;;
+            env)
+                local w bad=""
+                for w in $val; do [[ $w =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || bad=$w; done
+                if [ -n "$bad" ]; then err "$rel" "$n" "env word '$bad' is not NAME=value"; else S_ENV[$cur]=$val; fi
+                ;;
+            stacks)
+                local s badstack=""
+                for s in ${val//,/ }; do case " $STACKS " in *" $s "*) ;; *) badstack=$s ;; esac; done
+                if [ -n "$badstack" ]; then err "$rel" "$n" "unknown stack '$badstack' (known: $STACKS)"; else S_STACKS[$cur]=$(normalize "${val//,/ }"); fi
+                ;;
+            spec)
+                local sp badspec=""
+                for sp in ${val//,/ }; do [ -n "${known_row[$sp]:-}" ] || badspec=$sp; done
+                if [ -n "$badspec" ]; then err "$rel" "$n" "spec ID '$badspec' is no row of docs/spec/"; else S_SPEC[$cur]=$(normalize "${val//,/ }"); fi
+                ;;
+            reset)
+                case $val in yes | no) S_RESET[$cur]=$val ;; *) err "$rel" "$n" "reset is yes or no, not '$val'" ;; esac
+                ;;
+            *) err "$rel" "$n" "unknown key '$key'" ;;
+        esac
+    done <"$file"
+}
+
+declare -A S_LINE=()
+conf_files=()
+shopt -s nullglob
+for f in "$scenario_dir"/*.conf; do conf_files+=("$f"); done
+shopt -u nullglob
+for f in "${conf_files[@]}"; do parse_file "$f"; done
+# a scenario without steps or spec (checked once its section has been read)
+for ((i = 0; i < ${#S_NAME[@]}; i++)); do
+    [ -n "${S_STEPS[$i]}" ] || errors+=("${S_LINE[$i]}: the scenario '${S_NAME[$i]}' has no steps")
+    [ -n "${S_SPEC[$i]}" ] || errors+=("${S_LINE[$i]}: the scenario '${S_NAME[$i]}' has no spec (at least one spec ID it covers)")
+done
+if [ ${#errors[@]} -gt 0 ]; then
+    printf 'ui-tests: %s\n' "${errors[@]}" >&2
+    exit 2
+fi
+for ((i = 0; i < ${#S_NAME[@]}; i++)); do
+    for id in ${S_SPEC[$i]}; do covered[$id]=1; done
+done
+
+# ---- the coverage table, as markdown (DEV-093) -------------------------------------------------------------------------------
+# prints, per spec file: rows, rows with a scenario, the IDs of the rest. Fields are separated by tabs.
+coverage_rows() {
+    local f id total hit missing
+    for f in "${spec_files[@]}"; do
+        total=0 hit=0 missing=""
+        for id in ${file_rows[$f]}; do
+            total=$((total + 1))
+            if [ -n "${covered[$id]:-}" ]; then hit=$((hit + 1)); else missing="$missing $id"; fi
+        done
+        printf '%s\t%s\t%s\t%s\n' "$f" "$total" "$hit" "${missing# }"
+    done
+}
+
+coverage_md() {
+    echo "## Spec coverage"
+    echo
+    echo "Every scenario of tests/ui/ counts, whatever was picked for this run."
+    echo
+    echo "| spec file | rows | with a scenario | rows without a scenario |"
+    echo "|---|---|---|---|"
+    local f total hit missing
+    while IFS=$'\t' read -r f total hit missing; do
+        echo "| $f | $total | $hit | ${missing:-none} |"
+    done < <(coverage_rows)
+}
+
+if [ "$do_coverage" = yes ]; then
+    coverage_md
+    exit 0
+fi
+
+# ---- the selection (DEV-089) -------------------------------------------------------------------------------------------------
+picked=()
+if [ ${#picks[@]} -eq 0 ]; then
+    for ((i = 0; i < ${#S_NAME[@]}; i++)); do picked+=("$i"); done
+else
+    declare -A is_picked=()
+    for p in "${picks[@]}"; do
+        found=no
+        for ((i = 0; i < ${#S_NAME[@]}; i++)); do
+            hit=no
+            if [ "${S_AREA[$i]}" = "$p" ] || [ "${S_NAME[$i]}" = "$p" ]; then hit=yes; fi
+            case " ${S_SPEC[$i]} " in *" $p "*) hit=yes ;; esac
+            if [ "$hit" = yes ]; then found=yes; is_picked[$i]=1; fi
+        done
+        [ "$found" = yes ] || errors+=("'$p' is no area, scenario or spec ID of a scenario")
+    done
+    if [ ${#errors[@]} -gt 0 ]; then
+        printf 'ui-tests: %s\n' "${errors[@]}" >&2
+        exit 2
+    fi
+    for ((i = 0; i < ${#S_NAME[@]}; i++)); do [ -n "${is_picked[$i]:-}" ] && picked+=("$i"); done
+fi
+
+if [ "$do_list" = yes ]; then
+    for i in "${picked[@]}"; do
+        printf '%s\t%s\t%s\t%s\n' "${S_AREA[$i]}" "${S_NAME[$i]}" "${S_STACKS[$i]:--}" "${S_SPEC[$i]}"
+    done
+    exit 0
+fi
+
+# ---- preparation of the run --------------------------------------------------------------------------------------------------
+command -v jq >/dev/null || die "jq is missing (it reads the result files of the runs)"
+[ -f "$ui_env" ] || die "the fence script $ui_env is missing"
+if [ -z "$shale" ]; then
+    shale=${SHALE:-}
+    if [ -z "$shale" ]; then
+        for c in "$root/target/release/shale" "$root/target/debug/shale"; do
+            [ -x "$c" ] && shale=$c && break
+        done
+    fi
+fi
+[ -n "$shale" ] && [ -f "$shale" ] || die "no shale binary (build one, or --shale FILE, or SHALE=FILE); this runner builds nothing"
+shale=$(realpath -- "$shale")
+
+out=$(realpath -m -- "$out")
+if [ -e "$out" ]; then
+    [ -d "$out" ] || die "$out is not a folder"
+    if [ -n "$(ls -A "$out")" ] && [ ! -f "$out/report.md" ] && [ ! -f "$out/junit.xml" ]; then
+        die "$out is not empty and holds no report of this runner: it would not be emptied (pick another --out)"
+    fi
+    find "$out" -mindepth 1 -delete
+fi
+mkdir -p "$out"
+work=$(mktemp -d)
+
+stack_script() {
+    case $1 in
+        mail) echo "${SHALE_UI_TESTS_STACK_MAIL:-$root/tests/mail-env/mail-env.sh}" ;;
+        caldav) echo "${SHALE_UI_TESTS_STACK_CALDAV:-$root/tests/caldav-env/caldav-env.sh}" ;;
+        forgejo) echo "${SHALE_UI_TESTS_STACK_FORGEJO:-$root/tests/forgejo-env/forgejo-env.sh}" ;;
+    esac
+}
+
+# is the stack running now? (the same compose projects as ui-env.sh attaches)
+stack_running() {
+    local project
+    case $1 in
+        mail) project=shale-mail-env ;;
+        caldav) project=shale-caldav-env ;;
+        forgejo) project=shale-forgejo-env ;;
+    esac
+    [ -n "$("$engine" ps --filter "label=com.docker.compose.project=$project" --format '{{.Names}}' 2>/dev/null | head -n 1)" ]
+}
+
+# ---- the stacks (DEV-090) ----------------------------------------------------------------------------------------------------
+declare -A started=() # stacks this runner started (and stops at the end)
+declare -A dirty=()   # stacks that an earlier scenario with reset = yes changed
+
+cleanup() {
+    local rc=$? s
+    trap - EXIT
+    for s in $STACKS; do
+        if [ -n "${started[$s]:-}" ]; then
+            echo "ui-tests: stopping the $s stack" >&2
+            bash "$(stack_script "$s")" down >/dev/null 2>&1 || echo "ui-tests: the $s stack did not stop (tests/$s-env/$s-env.sh down)" >&2
+        fi
+    done
+    rm -rf "$work"
+    exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+start_stack() {
+    local s=$1
+    echo "ui-tests: starting the $s stack" >&2
+    bash "$(stack_script "$s")" up >&2 || { echo "ui-tests: the $s stack did not come up" >&2; exit 1; }
+    started[$s]=1
+}
+
+needed=""
+for i in "${picked[@]}"; do
+    for s in ${S_STACKS[$i]}; do case " $needed " in *" $s "*) ;; *) needed="$needed $s" ;; esac; done
+done
+for s in $STACKS; do
+    case " $needed " in *" $s "*) ;; *) continue ;; esac
+    if stack_running "$s"; then
+        echo "ui-tests: the $s stack is running already, it stays up" >&2
+    else
+        start_stack "$s"
+    fi
+done
+
+# ---- the runs (DEV-090, DEV-091) ---------------------------------------------------------------------------------------------
+R_IDX=() R_STEM=() R_LABEL=() R_OK=() R_REASON=() R_STEP=() R_MSG=() R_TIME=() R_FAILPNG=() R_PNG=()
+one_line() { tr '\n\t\r' '   ' | tr -d '\000-\010\013\014\016-\037' | sed 's/ *$//' | cut -c1-2000; }
+
+run_one() {
+    local i=$1 run=$2
+    local name=${S_NAME[$i]} stem label
+    stem=$name
+    label=$name
+    if [ "$repeat" -gt 1 ]; then stem="$name.r$run"; label="$name#$run"; fi
+    local s
+    # a stack an earlier scenario changed is made again from its seeded data (reset, then up)
+    for s in ${S_STACKS[$i]}; do
+        if [ -n "${dirty[$s]:-}" ]; then
+            echo "ui-tests: resetting the $s stack" >&2
+            bash "$(stack_script "$s")" reset >&2 || { echo "ui-tests: the $s stack did not reset" >&2; exit 1; }
+            bash "$(stack_script "$s")" up >&2 || { echo "ui-tests: the $s stack did not come up again" >&2; exit 1; }
+            unset "dirty[$s]"
+        fi
+    done
+    local args=(run)
+    [ -z "${S_STACKS[$i]}" ] || args+=(--stacks "${S_STACKS[$i]}")
+    local vault_arg=()
+    if [ -n "${S_VAULT[$i]}" ]; then
+        # a fresh copy of the fixture; `dot-git` and `dot-gitignore` become `.git` and `.gitignore` (a repository cannot hold them)
+        local vdir="$work/vault-$stem"
+        rm -rf "$vdir"
+        mkdir -p "$vdir"
+        cp -R "$scenario_dir/fixtures/${S_VAULT[$i]}/." "$vdir/"
+        [ ! -d "$vdir/dot-git" ] || mv "$vdir/dot-git" "$vdir/.git"
+        [ ! -f "$vdir/dot-gitignore" ] || mv "$vdir/dot-gitignore" "$vdir/.gitignore"
+        args+=(--vault "$vdir")
+        vault_arg=(--vault /vault)
+    fi
+    args+=(--out "$out" --shale "$shale" --env TZ=UTC --env "SHALE_FAKE_NOW=$FAKE_NOW")
+    local w
+    for w in ${S_ENV[$i]}; do
+        val=${w#*=}
+        args+=(--env "${w%%=*}=${val//_/ }")
+    done
+    args+=(-- --screenshot "/out/$stem.png" --result "/out/$stem.json" --size "${S_SIZE[$i]}")
+    [ -z "${S_VIEW[$i]}" ] || args+=(--view "${S_VIEW[$i]}")
+    args+=("${vault_arg[@]}" --keys "${S_STEPS[$i]}")
+
+    echo "== ${S_AREA[$i]}/$label" >&2
+    local t0=$EPOCHREALTIME rc=0
+    timeout --kill-after=10 "$time_limit" bash "$ui_env" "${args[@]}" >"$out/$stem.log" 2>&1 || rc=$?
+    local t1=$EPOCHREALTIME
+    rm -rf "$work/vault-$stem"
+    [ "${S_RESET[$i]}" != yes ] || for s in ${S_STACKS[$i]}; do dirty[$s]=1; done
+
+    local ok=no reason="" step="" msg="" result="$out/$stem.json" json_ok="" have=no
+    if [ -s "$result" ]; then
+        if json_ok=$(jq -r '.ok' "$result" 2>/dev/null) && [ -n "$json_ok" ]; then have=yes; fi
+    fi
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+        reason="time limit (${time_limit} s)"
+    elif [ "$have" = yes ] && [ "$json_ok" != true ]; then
+        step=$(jq -r '[(.steps // [])[] | select(.ok == false)] | last | if . == null then "" else "step \(.index) `\(.step)`" end' "$result" | one_line)
+        msg=$(jq -r '.failure // ""' "$result" | one_line)
+        reason="${step:+$step failed}${step:+: }${msg:-the result says the run failed}"
+    elif [ "$rc" -ne 0 ]; then
+        case $rc in
+            2) reason="exit code 2: the script does not parse" ;;
+            3) reason="exit code 3: a pointer label is not drawn" ;;
+            4) reason="exit code 4: a check failed" ;;
+            *) reason="exit code $rc (a crash)" ;;
+        esac
+        [ "$have" = yes ] || reason="$reason, no result file"
+    elif [ "$have" != yes ]; then
+        reason="no result file"
+    else
+        ok=yes
+    fi
+    local failpng=no png=no
+    [ -f "$out/$stem-failed.png" ] && failpng=yes
+    [ -f "$out/$stem.png" ] && png=yes
+    R_IDX+=("$i") R_STEM+=("$stem") R_LABEL+=("$label") R_OK+=("$ok") R_REASON+=("$reason") R_STEP+=("$step") R_MSG+=("$msg")
+    R_TIME+=("$(awk -v a="${t0/[.,]/}" -v b="${t1/[.,]/}" 'BEGIN { printf "%.2f", (b - a) / 1000000 }')")
+    R_FAILPNG+=("$failpng") R_PNG+=("$png")
+    if [ "$ok" = yes ]; then echo "   passed" >&2; else echo "   FAILED: $reason" >&2; fi
+}
+
+for i in "${picked[@]}"; do
+    for ((run = 1; run <= repeat; run++)); do run_one "$i" "$run"; done
+done
+
+# ---- the report (DEV-092, DEV-093) -------------------------------------------------------------------------------------------
+xml_esc() { printf '%s' "$1" | tr -d '\000-\010\013\014\016-\037' | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e "s/'/\&#39;/g"; }
+
+total=${#R_IDX[@]}
+failed=0
+for ok in "${R_OK[@]}"; do [ "$ok" = yes ] || failed=$((failed + 1)); done
+passed=$((total - failed))
+sum_time=0
+for t in "${R_TIME[@]}"; do sum_time=$(awk -v a="$sum_time" -v b="$t" 'BEGIN { printf "%.2f", a + b }'); done
+
+# junit.xml: one testsuite per area, one testcase per run
+{
+    echo '<?xml version="1.0" encoding="UTF-8"?>'
+    echo "<testsuites name=\"shale-ui-tests\" tests=\"$total\" failures=\"$failed\" time=\"$sum_time\">"
+    areas=()
+    for i in "${picked[@]}"; do case " ${areas[*]:-} " in *" ${S_AREA[$i]} "*) ;; *) areas+=("${S_AREA[$i]}") ;; esac; done
+    for a in "${areas[@]}"; do
+        n=0 f=0 tt=0
+        for ((k = 0; k < total; k++)); do
+            [ "${S_AREA[${R_IDX[$k]}]}" = "$a" ] || continue
+            n=$((n + 1))
+            [ "${R_OK[$k]}" = yes ] || f=$((f + 1))
+            tt=$(awk -v x="$tt" -v y="${R_TIME[$k]}" 'BEGIN { printf "%.2f", x + y }')
+        done
+        echo "  <testsuite name=\"$(xml_esc "$a")\" tests=\"$n\" failures=\"$f\" time=\"$tt\">"
+        for ((k = 0; k < total; k++)); do
+            [ "${S_AREA[${R_IDX[$k]}]}" = "$a" ] || continue
+            echo "    <testcase classname=\"$(xml_esc "$a")\" name=\"$(xml_esc "${R_LABEL[$k]}")\" time=\"${R_TIME[$k]}\">"
+            if [ "${R_OK[$k]}" != yes ]; then
+                echo "      <failure message=\"$(xml_esc "${R_REASON[$k]}")\" type=\"failure\">$(xml_esc "${R_STEP[$k]:+failed step: ${R_STEP[$k]}; }${R_MSG[$k]:-${R_REASON[$k]}}")</failure>"
+            fi
+            echo "    </testcase>"
+        done
+        echo "  </testsuite>"
+    done
+    echo "</testsuites>"
+} >"$out/junit.xml"
+
+# report.md
+{
+    echo "# UI test report"
+    echo
+    echo "$total run(s): $passed passed, $failed failed; $sum_time s."
+    echo
+    echo "| area | scenario | result | seconds | spec |"
+    echo "|---|---|---|---|---|"
+    for ((k = 0; k < total; k++)); do
+        i=${R_IDX[$k]}
+        res=passed
+        [ "${R_OK[$k]}" = yes ] || res=FAILED
+        echo "| ${S_AREA[$i]} | ${R_LABEL[$k]} | $res | ${R_TIME[$k]} | ${S_SPEC[$i]} |"
+    done
+    if [ "$failed" -gt 0 ]; then
+        echo
+        echo "## Failures"
+        for ((k = 0; k < total; k++)); do
+            [ "${R_OK[$k]}" = yes ] && continue
+            echo
+            echo "### ${S_AREA[${R_IDX[$k]}]} / ${R_LABEL[$k]}"
+            echo
+            echo "- reason: ${R_REASON[$k]}"
+            [ -z "${R_STEP[$k]}" ] || echo "- failed step: ${R_STEP[$k]}"
+            [ -z "${R_MSG[$k]}" ] || echo "- expected and seen: ${R_MSG[$k]}"
+            [ "${R_FAILPNG[$k]}" != yes ] || echo "- picture: [${R_STEM[$k]}-failed.png](${R_STEM[$k]}-failed.png)"
+            echo "- log: [${R_STEM[$k]}.log](${R_STEM[$k]}.log)"
+        done
+    fi
+    echo
+    coverage_md
+} >"$out/report.md"
+
+# report.html: static, no script, nothing loaded from outside
+{
+    echo '<!DOCTYPE html>'
+    echo '<html lang="en"><head><meta charset="utf-8"><title>UI test report</title>'
+    echo '<style>body{font-family:sans-serif;margin:2em}table{border-collapse:collapse}td,th{border:1px solid #888;padding:.25em .6em;text-align:left;vertical-align:top}.fail{color:#a00;font-weight:bold}.pass{color:#060}img{max-width:40em;border:1px solid #888}</style>'
+    echo '</head><body>'
+    echo '<h1>UI test report</h1>'
+    echo "<p>$total run(s): $passed passed, $failed failed; $sum_time s.</p>"
+    echo '<table><tr><th>area</th><th>scenario</th><th>result</th><th>seconds</th><th>spec</th><th>log</th></tr>'
+    for ((k = 0; k < total; k++)); do
+        i=${R_IDX[$k]}
+        if [ "${R_OK[$k]}" = yes ]; then cls=pass res=passed; else cls=fail res=FAILED; fi
+        echo "<tr><td>$(xml_esc "${S_AREA[$i]}")</td><td>$(xml_esc "${R_LABEL[$k]}")</td><td class=\"$cls\">$res</td><td>${R_TIME[$k]}</td><td>$(xml_esc "${S_SPEC[$i]}")</td><td><a href=\"$(xml_esc "${R_STEM[$k]}").log\">log</a></td></tr>"
+    done
+    echo '</table>'
+    if [ "$failed" -gt 0 ]; then
+        echo '<h2>Failures</h2>'
+        for ((k = 0; k < total; k++)); do
+            [ "${R_OK[$k]}" = yes ] && continue
+            echo "<h3>$(xml_esc "${S_AREA[${R_IDX[$k]}]}") / $(xml_esc "${R_LABEL[$k]}")</h3><ul>"
+            echo "<li>reason: $(xml_esc "${R_REASON[$k]}")</li>"
+            [ -z "${R_STEP[$k]}" ] || echo "<li>failed step: <code>$(xml_esc "${R_STEP[$k]}")</code></li>"
+            [ -z "${R_MSG[$k]}" ] || echo "<li>expected and seen: $(xml_esc "${R_MSG[$k]}")</li>"
+            echo "<li>log: <a href=\"$(xml_esc "${R_STEM[$k]}").log\">$(xml_esc "${R_STEM[$k]}").log</a></li></ul>"
+            [ "${R_FAILPNG[$k]}" != yes ] || echo "<p><img src=\"$(xml_esc "${R_STEM[$k]}")-failed.png\" alt=\"the window when the run failed\"></p>"
+        done
+    fi
+    echo '<h2>Spec coverage</h2>'
+    echo '<p>Every scenario of tests/ui/ counts, whatever was picked for this run.</p>'
+    echo '<table><tr><th>spec file</th><th>rows</th><th>with a scenario</th><th>rows without a scenario</th></tr>'
+    while IFS=$'\t' read -r f t h m; do
+        echo "<tr><td>$(xml_esc "$f")</td><td>$t</td><td>$h</td><td>$(xml_esc "${m:-none}")</td></tr>"
+    done < <(coverage_rows)
+    echo '</table></body></html>'
+} >"$out/report.html"
+
+echo "ui-tests: $total run(s), $passed passed, $failed failed; report in $out/report.html" >&2
+[ "$failed" -eq 0 ]
