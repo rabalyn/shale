@@ -35,7 +35,7 @@ pub struct Out {
     /// a click on Retry of a message that failed (CHAT-510)
     pub retry: Vec<String>,
     /// a click on Edit in the menu of an own message (CHAT-533)
-    pub edit: Option<super::composer::edit::EditOf>,
+    pub edit: Option<(super::TimelineId, super::composer::edit::EditOf)>,
     /// a click on Delete in the menu of an own message: its event id (CHAT-534)
     pub delete: Option<String>,
     /// a click on Reply or Reply in thread in the menu of a message (CHAT-535, CHAT-536)
@@ -266,7 +266,7 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
         }
         super::archive::ui::message_menu(ui, e, in_thread, &super::archive::ui::MenuCx { start, selected, links: cx.links }, &mut cx.out.archive, &mut cx.out.rects);
         // Edit and Delete of an own message (CHAT-533, CHAT-534)
-        super::composer::edit::menu(ui, e, in_thread, &mut cx.out.edit, &mut cx.out.delete, &mut cx.out.rects);
+        super::composer::edit::menu(ui, e, cx.timeline, &mut cx.out.edit, &mut cx.out.delete, &mut cx.out.rects);
     });
     cx.out.rects.push((format!("item:{}", e.event_id), Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), egui::pos2(ui.min_rect().right(), ui.cursor().min.y))));
 }
@@ -376,7 +376,7 @@ fn send_line(ui: &mut Ui, e: &EventItem, state: &SendState, cx: &mut Cx) {
                     cx.out.cancel.push(id.clone());
                 }
             }
-            SendState::Failed { why, identity } => {
+            SendState::Failed { why, identities } => {
                 let l = ui.label(RichText::new(format!("Not sent: {why}")).size(12.0).color(pal.link_missing));
                 cx.out.rects.push((format!("send-state:{id}"), l.rect));
                 if button(ui, "retry", "Retry", cx.out) {
@@ -385,11 +385,14 @@ fn send_line(ui: &mut Ui, e: &EventItem, state: &SendState, cx: &mut Cx) {
                 if button(ui, "discard", "Discard", cx.out) {
                     cx.out.cancel.push(id.clone());
                 }
-                if let Some(user) = identity {
-                    if button(ui, "withdraw", "Withdraw verification…", cx.out) {
+                // one button pair per person the failure names, never the sender (#919); with several, each says whose
+                let many = identities.len() > 1;
+                for user in identities {
+                    let (withdraw, pin, whose) = if many { (format!("withdraw {user}"), format!("pin {user}"), format!(" of {user}")) } else { ("withdraw".into(), "pin".into(), String::new()) };
+                    if button(ui, &withdraw, &format!("Withdraw verification{whose}…"), cx.out) {
                         cx.out.identity = Some((user.clone(), IdentityAction::Withdraw));
                     }
-                    if button(ui, "pin", "Pin the new identity…", cx.out) {
+                    if button(ui, &pin, &format!("Pin the new identity{whose}…"), cx.out) {
                         cx.out.identity = Some((user.clone(), IdentityAction::Pin));
                     }
                 }

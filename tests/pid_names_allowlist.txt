@@ -41,3 +41,5 @@ src/fsutil.rs | let link_name = format!("shale-s{}-{}", std::process::id() | tes
 src/fsutil.rs | starts_with(&format!("shale-s{}-", std::process::id()) | test of the link name above, not a test folder
 tests/test_dir_sweep.rs | let me = std::process::id(); | test data: the pid in the name of a folder of this very process, which the sweep must keep (the folder is made by `aged` below a TestDir)
 src/sandbox_tests.rs | format!("/proc/{}/root{}", std::process::id() | test data: the /proc path of this process, a way round the hidden roots that must be refused, not a folder name
+src/sandbox/container.rs | let lease = Lease { pid: std::process::id() | production: the process the lease file of a confined run names, so a later run can tell a dead run's leftover permissions (SEC-B14), not a path
+src/sandbox/windows.rs | let unique = format!("shale-test-{}", std::process::id()) | test data: a folder name below the real profile's AppData\Local (`Installed::new`), where a TestDir cannot be placed; one test uses it and removes it on drop

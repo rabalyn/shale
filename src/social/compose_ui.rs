@@ -314,7 +314,7 @@ fn pictures_in(ctx: &egui::Context, st: &mut SocialState, c: &mut Compose, info:
         return;
     }
     for img in pictures::take_pasted(ctx, crate::media::clipboard_image) {
-        c.error = c.attach_pasted(&img, info).err();
+        c.error = img.and_then(|img| c.attach_pasted(&img, info)).err();
     }
     let Some(r) = rect else { return };
     let mut dropped = std::mem::take(&mut st.intake.queued);
