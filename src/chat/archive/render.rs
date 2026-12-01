@@ -59,7 +59,7 @@ pub fn saved_link(line: &str) -> Option<std::path::PathBuf> {
     }
     let target = inner.split(['|', '#']).next().unwrap_or("").trim();
     let parts: Vec<&str> = target.split('/').collect();
-    if parts.iter().any(|p| p.is_empty() || *p == ".." || *p == ".") {
+    if target.contains(['\\', '\0']) || parts.iter().any(|p| p.is_empty() || *p == ".." || *p == ".") {
         return None;
     }
     let in_media = parts.len() > 1 && parts[0] == crate::media::MEDIA_DIR;
@@ -447,6 +447,7 @@ pub(crate) mod tests {
             "[[a/data/2026/11/x files/a]] and [[b]]",
             "[[z_media]]",
             "see [[z_media/a.png]]",
+            "[[addons/Chat/data/2026/11/x files/a\\b.png]]",
         ] {
             assert_eq!(saved_link(no), None, "{no}");
         }
