@@ -910,6 +910,11 @@ fn grid_start(y: i32, m: u32, monday_first: bool) -> i64 {
 
 /// A "📅" button that opens one month to pick the day from. Returns true when a day was picked; the text field stays typeable.
 pub(crate) fn date_picker(ui: &mut Ui, key: &str, text: &mut String, monday_first: bool, rects: &mut Vec<(String, Rect)>) -> bool {
+    date_picker_from(ui, key, text, monday_first, t::today(), rects)
+}
+
+/// [`date_picker`] with the day whose month it opens on when the field holds no date (the pick stays marked on `today`).
+pub(crate) fn date_picker_from(ui: &mut Ui, key: &str, text: &mut String, monday_first: bool, empty_opens_on: i64, rects: &mut Vec<(String, Rect)>) -> bool {
     let id = ui.scope_id().with(("date-picker", key));
     let mut picked = false;
     // only a click on a day closes it, so "‹" and "›" must not
@@ -918,7 +923,7 @@ pub(crate) fn date_picker(ui: &mut Ui, key: &str, text: &mut String, monday_firs
         let sel = t::parse_ymd(text);
         let today = t::today();
         let (mut y, mut m) = ui.data(|d| d.get_temp::<(i32, u32)>(id)).unwrap_or_else(|| {
-            let (y, m, _) = t::civil_from_days(sel.unwrap_or(today));
+            let (y, m, _) = t::civil_from_days(sel.unwrap_or(empty_opens_on));
             (y, m)
         });
         let mut found: Vec<(String, Rect)> = Vec::new();
@@ -970,7 +975,7 @@ pub(crate) fn date_picker(ui: &mut Ui, key: &str, text: &mut String, monday_firs
     rects.push((format!("pick:{key}"), button.rect));
     if button.clicked() {
         // open on the month of the date in the field
-        let (y, m, _) = t::civil_from_days(t::parse_ymd(text).unwrap_or_else(t::today));
+        let (y, m, _) = t::civil_from_days(t::parse_ymd(text).unwrap_or(empty_opens_on));
         ui.data_mut(|d| d.insert_temp(id, (y, m)));
     }
     if let Some(inner) = inner {
@@ -1126,7 +1131,8 @@ pub fn show_event(ui: &mut Ui, d: &mut EventDialog, store: &mut CalendarStore) -
                         EndMode::Never => {}
                         EndMode::Until => {
                             rec("until", ui.add(egui::TextEdit::singleline(&mut d.until).hint_text("2026-12-31").desired_width(96.0)));
-                            date_picker(ui, "until", &mut d.until, monday_first, &mut picks);
+                            let from = t::parse_ymd(&d.start_date).unwrap_or_else(t::today);
+                            date_picker_from(ui, "until", &mut d.until, monday_first, from, &mut picks);
                         }
                         EndMode::Count => {
                             rec("count", ui.add(egui::TextEdit::singleline(&mut d.count).desired_width(36.0)));
@@ -1153,7 +1159,8 @@ pub fn show_event(ui: &mut Ui, d: &mut EventDialog, store: &mut CalendarStore) -
                     ui.horizontal(|ui| {
                         let r = rec("skip-date", ui.add(egui::TextEdit::singleline(&mut d.skip_date).hint_text("2026-11-13").desired_width(96.0)));
                         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        if date_picker(ui, "skip-date", &mut d.skip_date, monday_first, &mut picks) {
+                        let from = t::parse_ymd(&d.start_date).unwrap_or_else(t::today);
+                        if date_picker_from(ui, "skip-date", &mut d.skip_date, monday_first, from, &mut picks) {
                             d.skip();
                         }
                         if rec("skip-add", ui.button("Skip this date")).on_hover_text("The event does not happen on that date").clicked() || enter {
@@ -1868,7 +1875,7 @@ mod tests {
         d.days[6] = true;
         h.frame(vec![], |ui| show_event_all(ui, &mut d, &mut store));
         h.click(rect(&d.rects, "pick:skip-date"), |ui| show_event_all(ui, &mut d, &mut store));
-        h.click(rect(&d.rects, "pick-next"), |ui| show_event_all(ui, &mut d, &mut store));
+        assert!(d.rects.iter().any(|r| r.0 == "pick-day:2026-12-20"), "an empty field opens on the month of the event's start (December), not today's");
         h.click(rect(&d.rects, "pick-day:2026-12-27"), |ui| show_event_all(ui, &mut d, &mut store));
         assert_eq!(d.skipped.iter().map(|r| date_text(r.day)).collect::<Vec<_>>(), vec!["2026-12-27"], "{:?}", d.error);
         // last day of the repeat
@@ -1888,6 +1895,22 @@ mod tests {
         h.click(rect(&d.rects, "pick:start-date"), |ui| show_event_all(ui, &mut d, &mut store));
         let first = rect(&d.rects, "pick-day:2026-11-29").min.x;
         assert!(d.rects.iter().filter(|r| r.0.starts_with("pick-day:")).all(|r| r.1.min.x >= first - 0.5), "Sunday is the first column");
+    }
+
+    // spec: CAL-015
+    #[test]
+    fn empty_skip_date_picker_opens_on_the_month_of_the_event() {
+        let dir = test_dir::TestDir::new("evdlg-pick-empty");
+        let mut store = CalendarStore::new(vec![], dir.to_path_buf());
+        let src = store.new_local_source("Home", &[]);
+        store.set_sources(vec![src.clone()]);
+        let mut d = EventDialog::new_at(src.id.clone(), t::local_to_utc(t::days_from_civil(2031, 3, 14), 9 * 3600));
+        d.repeat = RepeatMode::Every(Freq::Weekly);
+        assert!(d.skip_date.is_empty());
+        let mut h = H { ctx: egui::Context::default(), t: 0.0 };
+        h.frame(vec![], |ui| show_event_all(ui, &mut d, &mut store));
+        h.click(rect(&d.rects, "pick:skip-date"), |ui| show_event_all(ui, &mut d, &mut store));
+        assert!(d.rects.iter().any(|r| r.0 == "pick-day:2031-03-14"), "the month of the start date, whatever today is");
     }
 
     /// A pretend server whose first PROPFIND waits for the test: it says it is there and answers
