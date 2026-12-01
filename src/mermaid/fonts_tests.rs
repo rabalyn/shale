@@ -53,3 +53,15 @@ fn merm_021_the_crates_cache_file_names_follow_the_hash_of_its_key() {
     assert_eq!(cache_stem("ShaleTest Serif"), cache_stem(" ShaleTest Serif "));
     assert_ne!(cache_stem("ShaleTest Serif"), cache_stem("ShaleTest Other"));
 }
+
+// spec: MERM-021
+#[test]
+fn merm_021_on_windows_the_cache_home_is_below_the_temporary_folder_and_elsewhere_below_the_cache_folder() {
+    let dir = test_dir::TestDir::new("mermaid-cache-home");
+    let (cache, temp) = (dir.join("cache"), dir.join("temp"));
+    let tail = Path::new("shale").join("mermaid");
+    assert_eq!(cache_home_in(true, Some(cache.clone()), temp.clone()), temp.join(&tail));
+    assert_eq!(cache_home_in(false, Some(cache.clone()), temp.clone()), cache.join(&tail));
+    assert_eq!(cache_home_in(true, None, temp.clone()), temp.join(&tail), "Windows needs no cache folder");
+    assert!(cache_home_in(false, None, temp).starts_with(crate::userdirs::no_home_dir()), "no cache folder: an error place, not the temporary folder");
+}
