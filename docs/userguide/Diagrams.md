@@ -4,7 +4,7 @@ language: en
 features:
   - Diagrams (Mermaid)
 ---
-A fenced block whose language is `mermaid` is a **diagram**, as in Obsidian: a flowchart, a state diagram, a pie chart, a sequence diagram, a class diagram or an ER diagram written as text. The **reading view** ([[Reading view]]) shows the picture instead of the block; the text stays the text of the note and nothing is written to the vault when a diagram is drawn. Back to [[Start here]]; the code block itself is described in [[Editor]].
+A fenced block whose language is `mermaid` is a **diagram**, as in Obsidian: a flowchart, a state diagram, a pie chart, a sequence diagram, a class diagram or an ER diagram written as text. The **reading view** ([[Reading view]]) and the editor's Markdown preview show the picture instead of the block; the text stays the text of the note and nothing is written to the vault when a diagram is drawn. Back to [[Start here]]; the code block itself is described in [[Editor]].
 
 ![[diagram-flowchart.png]]
 
@@ -63,4 +63,8 @@ Two differences from Mermaid are not detected, the diagram is still the right di
 
 A diagram is close to Mermaid's own drawing, not identical: the layout is Shale's renderer's, and the text is measured with the fonts of your system, so a long label can be a little different on another computer. The font files the renderer measured with are copied to a cache folder of Shale's own, which you can see and clear under Settings → Data → Data usage ([[Data usage and caches]], "Mermaid fonts"); it is made again when needed.
 
-The editor shows the block as code. The exports (PDF, LaTeX, Typst, Word, the site) draw a diagram block as code until they learn it.
+# In the editor
+
+With the **Markdown preview** on ([[Editor]]), the editor draws a diagram in place of its block while the cursor is somewhere else, as it draws a table as a grid; put the cursor in the block (a click on the diagram does it) and you see and edit the code. While a diagram is being drawn, when it cannot be drawn (the line that says why stands in the row of the opening fence) and while its closing fence is not typed yet, you see the code. A diagram in a **list item**, a **callout** or a **quote** is drawn the same way, in the reading view and in the editor; a table cell cannot hold a block, so there is none. The search finds the words of a diagram as the text of the note they are.
+
+The exports (PDF, LaTeX, Typst, Word, the site) draw a diagram block as code until they learn it.
