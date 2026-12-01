@@ -103,6 +103,14 @@ pub const SOURCES: &[Source] = &[
         window: Point::NotApplicable("downloaded on request"),
     },
     Source {
+        name: "Mermaid diagrams",
+        saved: Point::NotApplicable("a cache only: the font copies are made again when a diagram is drawn"),
+        caches: Point::Has(&["mermaid_fonts"]),
+        retention: Point::NotApplicable("made again on demand and kept until cleared (USE-035)"),
+        cleanup: Point::NotApplicable("kept until cleared (USE-035): the scheduled cleanup does not touch it"),
+        window: Point::NotApplicable("nothing is fetched"),
+    },
+    Source {
         name: "Web clipper",
         saved: Point::Has(&["Web clips"]),
         caches: Point::NotApplicable("the clipper keeps no cache: the spool is a queue that import empties (CLIP-089)"),

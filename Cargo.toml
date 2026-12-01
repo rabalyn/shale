@@ -46,6 +46,8 @@ two-face = { version = "0.5.2", default-features = false, features = ["syntect-f
 # the reader of `.base` files (QUERY-044), already built for hayagriva; used in `bases/read.rs` only, which is where a swap would go
 serde_yaml = "=0.9.34"
 toml = { version = "1", default-features = false, features = ["parse", "display", "serde"] }
+# the Mermaid parser and layout (MERM-001, ADR-0057): always built in, no cargo feature; `default-features = false` leaves out its CLI and PNG output. Pinned: 0.x, one maintainer
+mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
 fontdb = { version = "0.24", default-features = false, features = ["fs", "memmap", "fontconfig"] }
 # spans that mark the steps of a flow (DEV-026); no subscriber is installed outside tests, so they cost nothing
 tracing = { version = "0.1", default-features = false, features = ["std"] }

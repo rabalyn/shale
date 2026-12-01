@@ -558,6 +558,27 @@ fn usage_028_the_typst_templates_are_a_cache_of_folders_that_asks_before_it_is_c
     assert!(!p.typst_packages.exists());
 }
 
+// spec: USE-035
+#[test]
+fn usage_035_the_mermaid_fonts_are_a_cache_of_the_font_copies_that_is_made_again_and_has_no_retention() {
+    let d = temp("mermaid-fonts");
+    let p = Places::in_folder(&d);
+    assert!(CacheId::ALL.contains(&CacheId::MermaidFonts) && CacheId::MermaidFonts.name() == "Mermaid fonts");
+    assert_eq!(stats(CacheId::MermaidFonts, &p).map(|s| (s.bytes, s.entries)), Ok((0, 0)), "nothing measured yet");
+    for (name, n) in [("a.font", 100), ("a.meta", 1), ("b.font", 200), ("b.meta", 1)] {
+        let file = crate::mermaid::fonts::font_cache(&p.mermaid).join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, vec![b'x'; n]).unwrap();
+    }
+    assert_eq!(stats(CacheId::MermaidFonts, &p).map(|s| (s.bytes, s.entries)), Ok((302, 4)));
+    assert_eq!(p.location(CacheId::MermaidFonts), crate::mermaid::fonts::font_cache(&p.mermaid).display().to_string());
+    assert!(CacheId::MermaidFonts.kept_current() && dialog::fields(CacheId::MermaidFonts).is_empty(), "no retention setting");
+    assert_eq!(prune(CacheId::MermaidFonts, &p, &CacheRetention::default(), 0), Ok(Freed::default()), "the scheduled cleanup keeps it");
+    assert!(CacheId::MermaidFonts.confirm_text().is_some_and(|t| t.contains("made again")));
+    assert_eq!(clear(CacheId::MermaidFonts, &p, None), Ok(Freed { bytes: 302, entries: 4 }));
+    assert_eq!(stats(CacheId::MermaidFonts, &p).map(|s| s.entries), Ok(0));
+}
+
 // spec: CHAT-427, CHAT-424
 #[test]
 fn chat_427_the_chat_archive_is_its_notes_and_the_media_files_they_link_each_counted_once() {

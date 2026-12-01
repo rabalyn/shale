@@ -1275,6 +1275,18 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     i += 1;
                 }
                 i += 1;
+                // a Mermaid diagram instead of its block (MERM-007); while it is pending, when it failed and when the person
+                // opened its code, the block below is shown, with the reason under it
+                let mut mermaid_note = None;
+                if word == "mermaid" && !frame.as_ref().is_some_and(|f| f.view.badges.binary_search_by_key(&open, |b| b.0).is_ok()) {
+                    match crate::mermaid::view::reader_block(ui, ui.scope_id().with(("mermaid", rel, open)), &code, base) {
+                        crate::mermaid::view::Shown::Diagram => {
+                            ui.add_space(6.0);
+                            break 'line;
+                        }
+                        crate::mermaid::view::Shown::Code(note) => mermaid_note = note,
+                    }
+                }
                 // the box of EDIT-080: a border, and the language (or "code") in a badge at the top right
                 let folded = frame.as_ref().and_then(|f| f.view.badges.binary_search_by_key(&open, |b| b.0).ok().map(|k| (f.view.badges[k].1, f.mail)));
                 egui::Frame::new().fill(theme::palette().code_bg).stroke(egui::Stroke::new(1.0, theme::palette().border)).corner_radius(CornerRadius::same(6)).inner_margin(10).show(ui, |ui| {
@@ -1314,6 +1326,9 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                         }
                     }
                 });
+                if let Some(note) = mermaid_note {
+                    ui.label(egui::RichText::new(format!("Not drawn as a diagram: {note}.")).size((base * 0.8).max(9.0)).color(theme::palette().faint));
+                }
                 ui.add_space(6.0);
                 break 'line;
             }
