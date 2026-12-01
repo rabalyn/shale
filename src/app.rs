@@ -705,8 +705,6 @@ pub struct ShaleApp {
     pub link_preview: crate::link_preview::LinkPreview,
 }
 
-/// A pinned Chat tab pins the chat, not one room: a step from one Chat view to another stays inside
-/// it, for opening a room and for Back and Forward (CHAT-109, NAV-062).
 /// How long an edited note rests before the autosave writes it.
 fn autosave_wait() -> Duration {
     #[cfg(test)]
@@ -725,6 +723,8 @@ pub(crate) fn toast_life() -> Duration {
     Duration::from_millis(3500)
 }
 
+/// A pinned Chat tab pins the chat, not one room: a step from one Chat view to another stays inside
+/// it, for opening a room and for Back and Forward (CHAT-109, NAV-062).
 fn chat_in_chat(from: &View, to: &View) -> bool {
     matches!(from, View::Chat(_)) && matches!(to, View::Chat(_))
 }

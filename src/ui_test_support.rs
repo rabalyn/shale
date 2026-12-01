@@ -7,12 +7,12 @@ use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, 
 use std::time::{Duration, Instant};
 
 thread_local! {
-    static CLOCK_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CLOCK_HELD: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether this test thread holds the wall-clock timers of the window ([`HeldClock`]).
 pub(crate) fn clock_held() -> bool {
-    CLOCK_HELD.with(|c| c.get())
+    CLOCK_HELD.with(|c| c.get() > 0)
 }
 
 /// Holds the wall-clock timers of the window (the autosave wait, the life of a toast) for this
@@ -23,14 +23,14 @@ pub(crate) struct HeldClock;
 
 impl HeldClock {
     pub(crate) fn new() -> HeldClock {
-        CLOCK_HELD.with(|c| c.set(true));
+        CLOCK_HELD.with(|c| c.set(c.get() + 1));
         HeldClock
     }
 }
 
 impl Drop for HeldClock {
     fn drop(&mut self) {
-        CLOCK_HELD.with(|c| c.set(false));
+        CLOCK_HELD.with(|c| c.set(c.get() - 1));
     }
 }
 
