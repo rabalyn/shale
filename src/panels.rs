@@ -165,6 +165,10 @@ impl ShaleApp {
                     self.actions.push(Action::RestoreTrashed);
                     ui.close();
                 }
+                if ui.button("Trash…").on_hover_text("What is in the trash of this vault, to put back").clicked() {
+                    self.actions.push(Action::OpenTrash);
+                    ui.close();
+                }
             });
         });
     }
@@ -218,14 +222,15 @@ impl ShaleApp {
         } else {
             cur
         };
-        let (path, is_dir) = (rows[new].rel.clone(), rows[new].is_folder());
+        let (path, is_dir, is_link) = (rows[new].rel.clone(), rows[new].is_folder(), rows[new].link.is_some());
         self.tree.scroll |= new != cur;
         self.tree.sel = Some(path.clone());
         if (space || enter) && is_dir {
             if !self.tree.expanded.remove(&path) {
                 self.tree.expanded.insert(path);
             }
-        } else if enter {
+        } else if enter && !is_link {
+            // a symbolic link is never opened (VAULT-008)
             self.actions.push(Action::Open { rel: path, new_tab: false });
             self.focus_editor();
         } else if esc {
@@ -270,6 +275,8 @@ impl ShaleApp {
         for row in &rows[first..end] {
             if row.is_folder() {
                 self.tree_folder(ui, row);
+            } else if let Some(link) = &row.link {
+                self.tree_link(ui, row, link);
             } else {
                 self.tree_file(ui, row, current.as_deref() == Some(row.rel.as_path()));
             }
@@ -283,7 +290,7 @@ impl ShaleApp {
         {
             let f = row.rel.clone();
             let open = self.tree.expanded.contains(&f);
-            let resp = tree_row(ui, row.depth, &row.name, Some(open), false, theme::palette().text, "");
+            let resp = tree_row(ui, row.depth, &row.name, Lead::Folder(open), false, theme::palette().text, "");
             self.mark_tree_sel(ui, &f, &resp);
             self.drag.add_drop_zone(resp.rect.intersect(ui.clip_rect()), f.clone(), None);
             self.drag.tree_targets.push((resp.rect.intersect(ui.clip_rect()), f.clone(), !open));
@@ -335,11 +342,31 @@ impl ShaleApp {
         }
     }
 
+    /// A symbolic link (VAULT-008): the row says "not followed" and where the link points. It is not
+    /// opened, dragged or dropped on, and has no menu that changes anything: Shale never goes
+    /// through a link.
+    fn tree_link(&mut self, ui: &mut Ui, row: &Row, link: &crate::tree_rows::LinkRow) {
+        let resp = tree_row(ui, row.depth, &row.name, Lead::Link, false, theme::palette().muted, &row.badge);
+        self.mark_tree_sel(ui, &row.rel, &resp);
+        let note = link.note();
+        let resp = resp.on_hover_text(note.clone());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{}. {note}", row.name)));
+        resp.context_menu(|ui| {
+            ui.label(note.clone());
+            if let Some(t) = &link.target {
+                if ui.button("Copy target").clicked() {
+                    ui.ctx().copy_text(t.display().to_string());
+                    ui.close();
+                }
+            }
+        });
+    }
+
     fn tree_file(&mut self, ui: &mut Ui, row: &Row, active: bool) {
         {
             let (rel, kind) = (row.rel.clone(), row.kind.unwrap_or(FileKind::Other));
             let color = if kind == FileKind::Other { theme::palette().muted } else { theme::palette().text };
-            let resp = tree_row(ui, row.depth, &row.name, None, active, color, &row.badge);
+            let resp = tree_row(ui, row.depth, &row.name, Lead::File, active, color, &row.badge);
             self.mark_tree_sel(ui, &rel, &resp);
             // dropping on a file puts the dragged thing next to it
             self.drag.tree_targets.push((resp.rect.intersect(ui.clip_rect()), rel.parent().map(|p| p.to_path_buf()).unwrap_or_default(), false));
@@ -1017,6 +1044,7 @@ impl ShaleApp {
             | Modal::Social(_)
             | Modal::DataUsage
             | Modal::History
+            | Modal::Trash
             | Modal::Changes
             | Modal::Conflict(_)
             | Modal::SyncWizard => {}
@@ -1141,6 +1169,9 @@ impl ShaleApp {
         }
         if let Modal::History = &modal {
             keep = self.history_dialog(&ctx);
+        }
+        if let Modal::Trash = &modal {
+            keep = self.trash_dialog(&ctx);
         }
         if let Modal::Changes = &modal {
             keep = self.history_changes_dialog(&ctx);
@@ -1418,7 +1449,17 @@ pub(crate) const EMPTY_LIST_SPACE: &str = "Empty space below the file list (righ
 /// How far above and below the view rows are drawn too, so a scroll step finds them ready.
 const TREE_MARGIN: f32 = 150.0;
 
-fn tree_row(ui: &mut Ui, depth: usize, name: &str, open: Option<bool>, active: bool, color: egui::Color32, badge: &str) -> egui::Response {
+/// What a row of the file list starts with.
+#[derive(Clone, Copy)]
+enum Lead {
+    /// the arrow of a folder, open or closed
+    Folder(bool),
+    File,
+    /// the chain of a symbolic link, not followed (VAULT-008)
+    Link,
+}
+
+fn tree_row(ui: &mut Ui, depth: usize, name: &str, lead: Lead, active: bool, color: egui::Color32, badge: &str) -> egui::Response {
     let h = TREE_ROW_H;
     // click to open, drag to move into another folder
     let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click_and_drag());
@@ -1436,13 +1477,19 @@ fn tree_row(ui: &mut Ui, depth: usize, name: &str, open: Option<bool>, active: b
         ui.painter().line_segment([Pos2::new(gx, r.min.y), Pos2::new(gx, r.max.y)], egui::Stroke::new(1.0, theme::palette().border));
     }
     let mut tx = x;
-    if let Some(o) = open {
+    if let Lead::Folder(o) = lead {
         let c = Pos2::new(x + 6.0, r.center().y);
         let pts = if o { vec![c + Vec2::new(-4.0, -2.0), c + Vec2::new(0.0, 2.5), c + Vec2::new(4.0, -2.0)] } else { vec![c + Vec2::new(-2.0, -4.0), c + Vec2::new(2.5, 0.0), c + Vec2::new(-2.0, 4.0)] };
         ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.4, theme::palette().muted)));
         tx += 16.0;
     } else {
         tx += 4.0;
+    }
+    if matches!(lead, Lead::Link) {
+        // a chain: this row is a symbolic link, not followed (VAULT-008)
+        let ir = Rect::from_center_size(Pos2::new(tx + 7.0, r.center().y), Vec2::splat(14.0));
+        paint_icon(ui.painter(), ir, Icon::Link, theme::palette().muted);
+        tx += 18.0;
     }
     let fg = if active { theme::palette().text_strong } else { color };
     let galley = ui.painter().layout_no_wrap(name.to_string(), FontId::proportional(13.5), fg);
@@ -1453,7 +1500,6 @@ fn tree_row(ui: &mut Ui, depth: usize, name: &str, open: Option<bool>, active: b
         ui.painter().rect_filled(br, CornerRadius::same(4), theme::palette().bg_hover);
         ui.painter().text(br.center(), egui::Align2::CENTER_CENTER, badge, FontId::proportional(10.5), theme::palette().muted);
     }
-    let _ = paint_icon;
     resp
 }
 
@@ -1609,6 +1655,36 @@ mod tree_key_tests {
     use std::path::{Path, PathBuf};
 
     const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
+
+    // spec: VAULT-008
+    #[test]
+    fn vault_008_enter_on_a_link_row_opens_nothing() {
+        let d = test_dir::TestDir::new("tree-keys-link");
+        std::fs::write(d.join("a.md"), "x\n").unwrap();
+        crate::fsutil::must_link(Path::new("a.md"), &d.join("b link.md"));
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
+        app.side.left = LeftPanel::Files;
+        app.open(Path::new("a.md"), false);
+        let rows = app.tree_rows();
+        assert_eq!(rows.iter().map(|r| r.rel.clone()).collect::<Vec<_>>(), [PathBuf::from("a.md"), PathBuf::from("b link.md")]);
+        assert!(rows[1].link.is_some());
+        let ctx = egui::Context::default();
+        app.focus_sidebar(&ctx);
+        app.tree.sel = Some(PathBuf::from("b link.md"));
+        app.actions.clear();
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 600.0))),
+            time: Some(0.1),
+            events: vec![Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.file_explorer(ui));
+        });
+        out.textures_delta.clear();
+        assert!(!app.actions.iter().any(|a| matches!(a, Action::Open { .. })), "a link is never opened");
+        assert_eq!(app.tree.sel, Some(PathBuf::from("b link.md")), "the keyboard stays in the list");
+    }
 
     // spec: NAV-010, NAV-011, NAV-012
     #[test]

@@ -230,6 +230,7 @@ section of Settings → Keybindings that holds them.
   file, and the empty space for the vault) shows the item in the system's file manager: a folder is opened, a file
   is selected in its folder (Finder, Explorer, and on Linux any file manager with the `FileManager1` D-Bus service,
   otherwise its folder is opened). Only items inside the vault; a failure is a message.
+- **Symbolic links** (VAULT-007, VAULT-008, #925): a link in the vault (on Windows also a junction) is shown in the file list with a link icon, the badge "link" and a note "not followed" with its target (hover or right-click); Shale never follows it, opens it or writes through it.
 - Drag notes, drawings, files and folders in the file list to move them into another folder.
   Links that point to them by path are updated.
 
@@ -343,9 +344,14 @@ section of Settings → Keybindings that holds them.
   heading is a `#` that says the same as the title, the separate title is left out, PDF-008; a note's
   properties set how it is printed, see below), insert a
   new drawing, rename the note (links in other notes are updated: wikilinks, embeds of notes and files, Markdown links and links in properties, also when a file or folder is moved or renamed from the title line; one history step), or move it to the trash. The
-  trash keeps the original folder (`.trash/<date>/<path>`) and nothing in it is replaced or
-  emptied; right-click the empty space of the file list and choose "Restore last deleted" to put
-  the last item you trashed back.
+  trash keeps the original folder (`.trash/<date>/<path>`) and nothing in it is replaced;
+  right-click the empty space of the file list and choose "Restore last deleted" to put
+  the last item you trashed back, or **Trash…** (VAULT-056, VAULT-057, VAULT-058, CFG-092, #927) for the Trash view:
+  everything in the trash of the vault, newest first, with **Restore**, which puts an item back at its original path
+  (never over a file that is there, and the links that named it find it again). Days of the trash older than 30 days are
+  emptied for good, once a day and when the vault opens; Settings → Vault → Trash changes the number of days or turns it off.
+
+  ![The Trash view](userguide/z_media/screenshots/trash-view.png)
 
   ![The PDF export dialog](userguide/z_media/screenshots/pdf-export-dialog.png)
   ![The font fields of the export dialog, with a font of the vault and one that is missing](userguide/z_media/screenshots/pdf-export-fonts.png)

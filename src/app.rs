@@ -227,6 +227,7 @@ mod remote;
 mod remote_tests;
 #[cfg(test)]
 mod script_check_tests;
+mod trash_ui;
 pub(crate) use outside_copy::OUTSIDE_COPY;
 mod chat;
 mod chat_archive;
@@ -246,6 +247,8 @@ mod tex_newdoc;
 mod tex_setup;
 mod thesis_bar;
 mod thread_ui;
+#[cfg(all(test, target_os = "linux"))]
+mod trash_ui_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod tree_ui_tests;
 mod usage;
@@ -306,6 +309,8 @@ pub enum Modal {
     DataUsage,
     /// the deleted notes (SYNC-040); its state is `ShaleApp::history.deleted`
     History,
+    /// the Trash view of the vault (VAULT-056); its state is `ShaleApp::trash_view`
+    Trash,
     /// the comparison of two versions of a note (HIST-008); its state is `ShaleApp::history.changes`
     Changes,
     /// a conflict copy next to its original (NET-015)
@@ -514,6 +519,8 @@ pub enum Action {
     Trash(PathBuf),
     /// put the item moved to the trash last (in this session) back where it was (VAULT-020)
     RestoreTrashed,
+    /// open the Trash view (VAULT-056)
+    OpenTrash,
     NewFolder(PathBuf),
     OpenVault(PathBuf),
     /// close the vault in this folder: forget it, and remove the Shale files `remove` names (VAULT-035, VAULT-036)
@@ -691,6 +698,9 @@ pub struct ShaleApp {
     pub toasts: Vec<(String, Instant)>,
     /// What this session moved to the trash, newest last: where it is in `.trash/` (VAULT-020).
     pub trashed: Vec<PathBuf>,
+    /// The Trash view and the automatic emptying of the trash (VAULT-056, VAULT-058).
+    pub trash_view: crate::trash::View,
+    trash_auto: trash_ui::Auto,
     rescan: rescan::RescanState,
     /// When the session state was last looked at for a change to write, and what the file was
     /// then (NAV-041).
@@ -1026,6 +1036,8 @@ impl ShaleApp {
             actions: vec![],
             toasts: vec![],
             trashed: vec![],
+            trash_view: Default::default(),
+            trash_auto: Default::default(),
             rescan: rescan::RescanState::new(),
             state_tick: (Instant::now(), None),
             // (the start screen of a screenshot shows no real home folder)
@@ -2421,7 +2433,7 @@ impl ShaleApp {
                     t.back.retain(|b| !b.path().map(|p| p.starts_with(rel)).unwrap_or(false));
                     t.fwd.retain(|b| !b.path().map(|p| p.starts_with(rel)).unwrap_or(false));
                 }
-                self.toast(format!("Moved “{}” to the vault's .trash folder. Right-click the empty space in the file list and choose “Restore last deleted” to put it back", rel_to_string(rel)));
+                self.toast(format!("Moved “{}” to the vault's .trash folder. Right-click the empty space in the file list and choose “Trash…” to put it back (or “Restore last deleted”)", rel_to_string(rel)));
                 self.remember_open_files();
             }
             Err(e) => self.toast(format!("Could not move to trash: {e}")),
@@ -3277,6 +3289,7 @@ impl ShaleApp {
                 Action::KeepConflict { copy, this: true } => self.conflict_keep_this(&copy),
                 Action::KeepConflict { copy, this: false } => self.conflict_keep_other(&copy),
                 Action::RestoreTrashed => self.restore_trashed(),
+                Action::OpenTrash => self.open_trash(),
                 Action::NewFolder(parent) => self.modal = Some(Modal::NewFolder { parent, name: String::new() }),
                 Action::OpenVault(p) => self.open_vault_in_background(&p, vault_load::After::Nothing),
                 Action::CloseVault { path, remove } => self.close_vault(&path, remove),
@@ -3924,6 +3937,7 @@ impl ShaleApp {
         self.publish_tick(&ctx);
         self.vault_leave_tick();
         self.history_tick(&ctx);
+        self.trash_tick(&ctx);
         self.mail_tick(&ctx);
         self.zammad_tick(&ctx);
         self.notify_tick(&ctx);
