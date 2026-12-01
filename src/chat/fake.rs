@@ -1271,7 +1271,7 @@ mod tests {
         assert!(matches!(&got[..], [ChatUpdate::EditNotSent { timeline, .. }] if *timeline == thread), "{got:?}");
     }
 
-    // spec: CHAT-510, CHAT-516
+    // spec: CHAT-510, CHAT-516, CHAT-531
     #[test]
     fn chat_510_the_made_up_source_echoes_fails_and_retries() {
         let (mut s, mut tl) = open_dev();
