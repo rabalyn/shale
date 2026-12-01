@@ -20,8 +20,8 @@
 //! are never used. The client ID (and a client secret, where a provider wants one) is a setting
 //! of the account.
 
-use crate::calendar::dav::{self, Origin};
 use crate::config::{MailAccount, OAuthProvider};
+use crate::http_curl::{self, Origin};
 use crate::mail::imap_client::{base64_encode, Authenticator};
 use crate::secret::Secret;
 use crate::secrets::{self, MailSecret};
@@ -560,8 +560,8 @@ pub fn parse_token_response(status: u16, body: &str, refreshing: bool) -> Result
 fn post_form(cfg: &OAuthConfig, params: &[(&str, &str)], refreshing: bool) -> Result<Tokens, OAuthError> {
     check_endpoint(&cfg.token_url, cfg.allow_local_http()).map_err(OAuthError::Config)?;
     let body = form_body(params);
-    let nobody = dav::Account { url: String::new(), username: String::new(), password: Secret::default() };
-    let r = dav::request_opts("POST", &cfg.token_url, &["Content-Type: application/x-www-form-urlencoded", "Accept: application/json"], &body, &nobody, false).map_err(OAuthError::Network)?;
+    let nobody = http_curl::Account { url: String::new(), username: String::new(), password: Secret::default() };
+    let r = http_curl::request_opts("POST", &cfg.token_url, &["Content-Type: application/x-www-form-urlencoded", "Accept: application/json"], &body, &nobody, false).map_err(OAuthError::Network)?;
     // the answer holds the tokens: its text is wiped once read
     let answer = Zeroizing::new(r.body);
     parse_token_response(r.status, &answer, refreshing)

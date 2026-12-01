@@ -623,7 +623,7 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
                     if !c.description.trim().is_empty() {
                         ui.add(egui::Label::new(RichText::new(short(&c.description, 200)).size(crate::fonts::px(12.5)).color(theme::palette().muted)).wrap());
                     }
-                    ui.label(RichText::new(crate::calendar::dav::host_of(&c.url)).size(crate::fonts::px(11.5)).color(theme::palette().faint));
+                    ui.label(RichText::new(crate::http_curl::host_of(&c.url)).size(crate::fonts::px(11.5)).color(theme::palette().faint));
                 });
                 if r.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&c.url).clicked() {
                     open_web(&c.url);

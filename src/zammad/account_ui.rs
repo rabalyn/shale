@@ -220,7 +220,7 @@ fn account_row(ui: &mut Ui, e: &ZammadAccountEntry, view: &View, editing: bool, 
             ui,
             format!(
                 "{} · {} · {}",
-                crate::calendar::dav::host_of(&a.base()),
+                crate::http_curl::host_of(&a.base()),
                 match a.queries.len() {
                     0 => "no query".to_string(),
                     1 => "1 query".to_string(),

@@ -1,7 +1,7 @@
 //! The tests of the client, all against the pretend Zammad server of `fake_server.rs` (ZAM-086).
 
 use super::*;
-use crate::calendar::dav::tests::closed_port;
+use crate::http_curl::tests::closed_port;
 use crate::property_test_support;
 use crate::zammad::fake_server::{FakeZammad, TOKEN};
 use proptest::prelude::*;

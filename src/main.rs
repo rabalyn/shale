@@ -106,6 +106,7 @@ mod heading_levels;
 #[cfg(test)]
 mod heading_levels_ui_tests;
 mod history;
+mod http_curl;
 mod import;
 #[cfg(test)]
 mod inline_picture_ui_tests;

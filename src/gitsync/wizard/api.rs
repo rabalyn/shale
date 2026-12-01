@@ -4,7 +4,7 @@
 //! named; the HTTP client is the one of the CalDAV code. Every call is slow: run it in a job.
 
 use super::provider::Server;
-use crate::calendar::dav::{self, Account};
+use crate::http_curl::{self, Account};
 use crate::secret::Secret;
 use zeroize::Zeroizing;
 
@@ -59,7 +59,7 @@ fn call(server: &Server, method: &str, path: &str, token: &Secret, body: &str) -
     auth.push_str(token.expose());
     let headers = [auth.as_str(), "Accept: application/json", "Content-Type: application/json", "User-Agent: Shale"];
     let account = Account { url: String::new(), username: String::new(), password: Secret::default() };
-    let r = dav::request_with(method, &url, &headers, body, &account).map_err(ApiError::Network)?;
+    let r = http_curl::request_with(method, &url, &headers, body, &account).map_err(ApiError::Network)?;
     Ok((r.status, r.body))
 }
 

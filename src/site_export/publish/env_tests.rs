@@ -5,11 +5,11 @@
 #![cfg(target_os = "linux")]
 
 use super::*;
-use crate::calendar::dav::{self, Account};
 use crate::gitsync::wizard::diagnose::{self, Facts};
 use crate::gitsync::wizard::diagnose_tests::{make_key, public_of};
 use crate::gitsync::wizard::forgejo_env_tests::{make_token, new_repo, register_key, server, ssh_remote, unique, Stack, PORT};
 use crate::gitsync::wizard::test_sync::Problem;
+use crate::http_curl::{self, Account};
 use crate::secret::Secret;
 use crate::site_export::test_support::Fixture;
 
@@ -52,7 +52,7 @@ fn lfs_holds(token: &Secret, repo: &str, oid: &str, size: usize) -> bool {
     let account = Account { url: String::new(), username: "shale".into(), password: token.clone() };
     let body = serde_json::json!({"operation": "download", "transfers": ["basic"], "objects": [{"oid": oid, "size": size}]}).to_string();
     let url = format!("http://127.0.0.1:{PORT}/shale/{repo}.git/info/lfs/objects/batch");
-    let r = dav::request_with("POST", &url, &["Content-Type: application/vnd.git-lfs+json", "Accept: application/vnd.git-lfs+json"], &body, &account).unwrap();
+    let r = http_curl::request_with("POST", &url, &["Content-Type: application/vnd.git-lfs+json", "Accept: application/vnd.git-lfs+json"], &body, &account).unwrap();
     assert_eq!(r.status, 200, "{}", r.body);
     let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
     v["objects"][0]["actions"]["download"].is_object()

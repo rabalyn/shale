@@ -20,8 +20,8 @@
 //! go to `secret-tool` and come back from it are zeroed after use (SEC-017); the pipes and the
 //! keyring process itself are out of reach (SEC-020).
 
-use crate::calendar::dav;
 use crate::calendar::store::{CalendarSource, SourceKind};
+use crate::http_curl;
 use crate::secret::Secret;
 use eframe::egui;
 use std::collections::HashMap;
@@ -33,7 +33,7 @@ fn account_of(s: &CalendarSource) -> Option<(String, String)> {
     if username.is_empty() {
         return None;
     }
-    let o = dav::Origin::parse(url).ok()?;
+    let o = http_curl::Origin::parse(url).ok()?;
     Some((format!("{}://{}:{}", o.scheme, o.host, o.port), username.clone()))
 }
 
