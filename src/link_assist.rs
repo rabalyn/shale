@@ -663,7 +663,7 @@ impl LinkAssist {
             if !qt.is_empty()
                 && !list.iter().any(|(n, _)| crate::vault::name_key(n) == crate::vault::name_key(qt))
                 && !vault.all_aliases().iter().any(|(a, _)| crate::vault::name_key(a) == crate::vault::name_key(qt))
-                && !titles.iter().any(|(t, _)| crate::vault::name_key(t) == crate::vault::name_key(qt))
+                && !vault.all_titles().iter().any(|(t, _)| crate::vault::name_key(t) == crate::vault::name_key(qt))
             {
                 list.push((qt.to_string(), false));
                 labels.push(format!("＋ Create “{qt}”"));
