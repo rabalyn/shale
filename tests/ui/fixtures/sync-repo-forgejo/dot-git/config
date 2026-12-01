@@ -4,5 +4,5 @@
 	bare = false
 	logallrefupdates = true
 [remote "origin"]
-	url = http://shale:shale-forgejo-test-1@forgejo:3000/shale/none.git
+	url = http://forgejo:3000/shale/none.git
 	fetch = +refs/heads/*:refs/remotes/origin/*
