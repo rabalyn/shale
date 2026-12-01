@@ -657,6 +657,8 @@ pub struct ShaleApp {
     pub busy: crate::busy::Busy,
     /// the check of the vault's names for other systems (VAULT-028)
     pub vault_check: crate::vault_check::VaultCheck,
+    /// the field of the addons folder on the Settings → Vault page (ADDON-008)
+    pub addons_field: crate::addons::setting::FolderField,
     /// Settings → Publishing: the publish of the vault as a site and its page (SITE-065).
     pub publishing: crate::site_export::job::PublishState,
     /// the LaTeX page of the settings: the TeX found, the managed TeX Live and its jobs (TEX-001)
@@ -1045,6 +1047,7 @@ impl ShaleApp {
             outside_opens: Vec::new(),
             busy: Default::default(),
             vault_check: Default::default(),
+            addons_field: Default::default(),
             publishing: Default::default(),
             tex: crate::pdf::tex::settings_ui::TexState::new(persist, &tag),
             notify: crate::notify::Notifier::new(if persist { crate::notify::default_path() } else { None }).0,

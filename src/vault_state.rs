@@ -339,6 +339,11 @@ pub struct VaultSettings {
     pub print_font_sans: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub print_font_mono: String,
+    /// The addons folder (ADDON-001, ADR-0058 §1): the folder below the vault root that holds
+    /// everything a source syncs, imports or caches into the vault; `addons` by default. Left out
+    /// of the file while it is the default.
+    #[serde(skip_serializing_if = "crate::addons::is_default_folder")]
+    pub addons_folder: String,
     pub sync: SyncSettings,
     /// The vault's own callout types (EDIT-162): a name, a colour, an icon and aliases each; left
     /// out of the file while the list is empty.
@@ -414,6 +419,7 @@ impl Default for VaultSettings {
             print_font: String::new(),
             print_font_sans: String::new(),
             print_font_mono: String::new(),
+            addons_folder: crate::addons::DEFAULT_FOLDER.into(),
             sync: SyncSettings::default(),
             callout_types: Vec::new(),
             property_types: Default::default(),
