@@ -165,6 +165,10 @@ impl ShaleApp {
                     self.actions.push(Action::RestoreTrashed);
                     ui.close();
                 }
+                if ui.button("Trash…").on_hover_text("What is in the trash of this vault, to put back").clicked() {
+                    self.actions.push(Action::OpenTrash);
+                    ui.close();
+                }
             });
         });
     }
@@ -1040,6 +1044,7 @@ impl ShaleApp {
             | Modal::Social(_)
             | Modal::DataUsage
             | Modal::History
+            | Modal::Trash
             | Modal::Changes
             | Modal::Conflict(_)
             | Modal::SyncWizard => {}
@@ -1164,6 +1169,9 @@ impl ShaleApp {
         }
         if let Modal::History = &modal {
             keep = self.history_dialog(&ctx);
+        }
+        if let Modal::Trash = &modal {
+            keep = self.trash_dialog(&ctx);
         }
         if let Modal::Changes = &modal {
             keep = self.history_changes_dialog(&ctx);

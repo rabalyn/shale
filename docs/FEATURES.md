@@ -337,9 +337,14 @@ section of Settings → Keybindings that holds them.
   heading is a `#` that says the same as the title, the separate title is left out, PDF-008; a note's
   properties set how it is printed, see below), insert a
   new drawing, rename the note (links in other notes are updated: wikilinks, embeds of notes and files, Markdown links and links in properties, also when a file or folder is moved or renamed from the title line; one history step), or move it to the trash. The
-  trash keeps the original folder (`.trash/<date>/<path>`) and nothing in it is replaced or
-  emptied; right-click the empty space of the file list and choose "Restore last deleted" to put
-  the last item you trashed back.
+  trash keeps the original folder (`.trash/<date>/<path>`) and nothing in it is replaced;
+  right-click the empty space of the file list and choose "Restore last deleted" to put
+  the last item you trashed back, or **Trash…** (VAULT-053, VAULT-054, VAULT-055, CFG-091, #927) for the Trash view:
+  everything in the trash of the vault, newest first, with **Restore**, which puts an item back at its original path
+  (never over a file that is there, and the links that named it find it again). Days of the trash older than 30 days are
+  emptied for good, once a day and when the vault opens; Settings → Vault → Trash changes the number of days or turns it off.
+
+  ![The Trash view](userguide/z_media/screenshots/trash-view.png)
 
   ![The PDF export dialog](userguide/z_media/screenshots/pdf-export-dialog.png)
   ![The font fields of the export dialog, with a font of the vault and one that is missing](userguide/z_media/screenshots/pdf-export-fonts.png)

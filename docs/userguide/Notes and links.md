@@ -121,6 +121,22 @@ Export to PDF ([[PDF]]), export to Word ([[Import#Export to Word]]), insert a ne
 the original folder (`.trash/<date>/<path>`), and "Restore last deleted" in the file list's
 context menu brings the last item back.
 
+# The trash
+
+Right-click the empty space of the file list and choose **Trash…** to see what is in the trash of the vault: newest first, each
+item with its original path, how long ago it was moved and when it is emptied, and a **Restore** button.
+
+![[trash-view.png]]
+
+**Restore** puts the item back where it was, makes the folders it was in again and never replaces a file that is
+there now: then the item stays in the trash and the window says why. The links of other notes that named it find it again, because
+nothing was rewritten while it was in the trash. A folder you trashed is listed by its files; each file goes back to its own place.
+
+Shale empties the trash by itself: a day of it (`.trash/<date>/`) that is 30 days old or older is removed for good, once a day while
+Shale runs and when the vault opens, and a message says which days. Settings → Vault → **Trash** changes the number of days or
+turns the emptying off (**Empty the trash after**, [[Settings reference]]). The text of a deleted note stays in the file history for
+longer ([[File history]]).
+
 # Go back and forward
 
 Mouse side buttons or Alt+← / Alt+→ (macOS: Cmd+[ / Cmd+]). Sort the file list by name, date modified or date

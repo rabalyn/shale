@@ -372,7 +372,7 @@ pub fn rel_to_string(p: &Path) -> String {
     p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
 }
 
-/// The vault's trash folder. Shale never empties it.
+/// The vault's trash folder. Shale empties the date folders in it that are older than the vault setting `trash_empty_days` (VAULT-055), and nothing else in it.
 pub const TRASH_DIR: &str = ".trash";
 
 /// `rel` with ` (n)` before the extension of its name (a folder: at the end); `n` 1 is `rel`.
@@ -2039,7 +2039,8 @@ impl Vault {
     }
 
     /// Put an entry of the dated trash (`.trash/<date>/<path>`) back at its original path
-    /// (VAULT-020). Never replaces: if something is there, it stays and nothing moves.
+    /// (VAULT-020, VAULT-054). Never replaces: if something is there, it stays and nothing moves.
+    /// The folders it leaves empty in the trash are removed.
     /// Returns the restored path, relative to the vault.
     pub fn restore(&mut self, trash_rel: &Path) -> io::Result<PathBuf> {
         let orig = trash_origin(trash_rel).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "that is not an entry of the dated trash"))?;
@@ -2053,6 +2054,10 @@ impl Vault {
         }
         match fsutil::rename_noreplace(&self.abs(trash_rel), &to) {
             Ok(()) => {
+                // the folders the item was in, in the trash, are empty now (the day itself too, when it was the last): they go
+                let day_dir = self.abs(trash_rel.components().take(2).collect::<PathBuf>().as_path());
+                let mut dir = self.abs(trash_rel);
+                while dir.pop() && dir.starts_with(&day_dir) && fs::remove_dir(&dir).is_ok() {}
                 self.rescan();
                 Ok(orig)
             }
