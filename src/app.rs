@@ -4542,14 +4542,16 @@ pub(crate) mod tests {
         app.social.save(&ctx, &entry, "home", &post);
         wait_for_dialog(&mut app);
         let Some(Modal::Import(mut dlg)) = app.modal.take() else { panic!() };
-        assert_eq!((dlg.items.len(), dlg.folder.as_str(), dlg.items[0].kind().as_ref()), (1, "Social", "Thread (3 posts)"));
+        assert_eq!((dlg.items.len(), dlg.folder.as_str(), dlg.items[0].kind().as_ref()), (1, "", "Thread (3 posts)"));
         assert!(dlg.items[0].include && dlg.items[0].already.is_none() && dlg.link_into.is_none());
         assert!(app.import_action(&mut dlg, crate::import::dialog::ImportAction::Import));
-        assert_eq!(app.vdata.state.last_social_folder, "Social");
+        assert!(app.vdata.state.last_social_folder.is_empty(), "the memory is the free subfolder below addons/Social: none");
         assert!(app.vdata.state.last_import_folder.is_empty(), "posts have their own last folder");
-        let rel = d.join("Social").read_dir().unwrap().flatten().find(|f| f.file_name().to_string_lossy().ends_with(".md")).unwrap().path();
+        // the note is below addons/Social/<YYYY>/<MM>/, by the date of the post (ADDON-009)
+        let rel = app.actions.iter().find_map(|a| if let Action::Open { rel, .. } = a { Some(d.join(rel)) } else { None }).expect("the new note is opened");
+        assert!(rel.starts_with(d.join("addons/Social")) && rel.extension().is_some_and(|e| e == "md"), "{rel:?}");
         let text = std::fs::read_to_string(&rel).unwrap();
-        assert!(text.contains("## Thread") && text.contains("\nurl: ") && !text.contains("**Source:**") && text.contains("![[z_media/"), "{text}");
+        assert!(text.contains("## Thread") && text.contains("\nurl: ") && !text.contains("**Source:**") && text.contains("![[addons/Social/data/"), "{text}");
         assert!(app.actions.iter().any(|a| matches!(a, Action::Open { .. })), "the new note is opened");
         // the same post again: offered, but marked as imported before
         app.rescan();

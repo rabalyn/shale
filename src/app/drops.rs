@@ -100,6 +100,25 @@ impl ShaleApp {
         f
     }
 
+    /// The vault-relative source folder of an addon for the Import dialog (`addons/Mail`), checked on
+    /// the resolved path now (ADDON-006); empty when the setting is refused (the import then says why).
+    pub fn import_source_dir(&self, source: crate::source_folders::Source) -> String {
+        let Some(v) = &self.vault else { return String::new() };
+        crate::addons::source_path(&v.root, &self.vdata.settings, source, "").map(|p| rel_to_string(p.as_path())).unwrap_or_default()
+    }
+
+    /// Where the last mail or event import (`last_import_folder`) or the last saved post
+    /// (`last_social_folder`) went, as a vault folder below its source folder (the memory holds only
+    /// the free subfolder below it, IMP-006, SOC-012).
+    pub fn last_addon_folder(&self, source: crate::source_folders::Source) -> PathBuf {
+        let free = if source == crate::source_folders::Source::SocialImport { &self.vdata.state.last_social_folder } else { &self.vdata.state.last_import_folder };
+        let dir = PathBuf::from(self.import_source_dir(source));
+        match crate::addons::path::check_relative(free) {
+            Ok(f) if !dir.as_os_str().is_empty() => dir.join(f.as_path()),
+            _ => dir,
+        }
+    }
+
     /// Tags to offer: the recently used ones, then the vault's most used ones.
     pub fn tag_choices(&self) -> Vec<String> {
         let mut out: Vec<String> = self.vdata.state.recent_tags.clone();
@@ -141,10 +160,11 @@ impl ShaleApp {
         if let Some(Modal::Import(mut d)) = self.modal.take() {
             let first_new = d.items.len();
             d.items.extend(items);
+            d.follow_mode();
             import::apply_skip_signatures(&mut d.items[first_new..], d.skip_signatures);
             d.notes.extend(notes);
             if let Some((folder, note)) = zone {
-                d.folder = rel_to_string(&folder);
+                d.folder = if d.mode.is_some() { import::addon::free_of(d.source_dir(), &rel_to_string(&folder)) } else { rel_to_string(&folder) };
                 d.folder_follows = false;
                 if note.is_some() {
                     d.link_into = note;
@@ -162,7 +182,12 @@ impl ShaleApp {
             Some((f, note)) => (rel_to_string(&f), note.clone(), note.is_some()),
             None => {
                 let open_note = self.current_path().filter(|p| p.extension().map(|e| e == "md").unwrap_or(false));
-                let mut folder = if self.vdata.state.last_import_folder.is_empty() { rel_to_string(&self.current_folder()) } else { self.vdata.state.last_import_folder.clone() };
+                // the box is a free subfolder of the source folder when every item is a mail, event or post (IMP-006); else a vault folder
+                let mut folder = match import::addon::of_items(&items) {
+                    Some(source) => rel_to_string(&self.last_addon_folder(source)),
+                    None if self.vdata.state.last_own_folder.is_empty() => rel_to_string(&self.current_folder()),
+                    None => self.vdata.state.last_own_folder.clone(),
+                };
                 // not into the contacts because a contact note happens to be open
                 let in_book = self.vdata.settings.book_folders().iter().map(|b| b.to_lowercase()).any(|pd| folder.to_lowercase() == pd || folder.to_lowercase().starts_with(&format!("{pd}/")));
                 if in_book {
@@ -171,7 +196,15 @@ impl ShaleApp {
                 (folder, open_note, false)
             }
         };
+        let mode = import::addon::of_items(&items);
+        let (mail_dir, social_dir) = (self.import_source_dir(crate::source_folders::Source::MailImport), self.import_source_dir(crate::source_folders::Source::SocialImport));
+        // a folder of the drop or of the last import, below the source folder: its free part only
+        let folder = match mode {
+            Some(source) => import::addon::free_of(if source == crate::source_folders::Source::SocialImport { &social_dir } else { &mail_dir }, &folder),
+            None => folder,
+        };
         let mut d = Box::new(ImportDialog::new(items, notes, folder, String::new(), link_into, link_on).with_busy(&self.busy));
+        (d.mail_dir, d.social_dir) = (mail_dir, social_dir);
         d.people_dir = self.vdata.settings.new_contact_folder();
         d.root = v.root.clone();
         d.header_list = self.cfg.import_header_list;
@@ -272,17 +305,29 @@ impl ShaleApp {
                 false
             }
             ImportAction::Import => {
-                let folder = match import::clean_folder(&d.folder) {
+                // the box is the free subfolder of a source folder when every ticked item is a mail, event or post, else a vault folder
+                let mode = import::addon::of_items(&d.items);
+                let free = d.folder.trim().trim_matches('/').to_string();
+                let folder = match mode {
+                    Some(_) if free.is_empty() => Ok(PathBuf::new()),
+                    Some(m) => crate::addons::path::check_relative(&free).map(|p| p.into_path_buf()).map_err(|r| format!("{}: {r}", m.setting_name())),
+                    None => import::clean_folder(&d.folder),
+                };
+                let folder = match folder {
                     Ok(f) => f,
                     Err(e) => {
                         d.error = Some(e);
                         return false;
                     }
                 };
+                let free = rel_to_string(&folder);
                 let tags = import::parse_tags(&d.tags);
-                let social_only = d.items.iter().filter(|i| i.include).all(|i| matches!(i.source, import::Source::Social { .. }));
+                let source_dir = d.source_dir().to_string();
                 let opts = import::Options {
-                    folder: folder.clone(),
+                    folder: if mode.is_some() { PathBuf::new() } else { folder.clone() },
+                    addons_folder: self.vdata.settings.addons_folder.clone(),
+                    mail_free: if mode == Some(crate::source_folders::Source::MailImport) { free.clone() } else { String::new() },
+                    social_free: if mode == Some(crate::source_folders::Source::SocialImport) { free.clone() } else { String::new() },
                     tags: tags.clone(),
                     keep_original: d.keep_original,
                     keep_docx: d.keep_docx,
@@ -351,10 +396,11 @@ impl ShaleApp {
                 {
                     self.cfg.social_replies = on;
                 }
-                if social_only {
-                    self.vdata.state.last_social_folder = rel_to_string(&folder);
-                } else if !made.is_empty() {
-                    self.vdata.state.last_import_folder = rel_to_string(&folder);
+                match mode {
+                    Some(crate::source_folders::Source::SocialImport) => self.vdata.state.last_social_folder = free.clone(),
+                    Some(_) => self.vdata.state.last_import_folder = free.clone(),
+                    None if !made.is_empty() => self.vdata.state.last_own_folder = rel_to_string(&folder),
+                    None => {}
                 }
                 for t in tags.iter().rev().filter(|_| !made.is_empty()) {
                     self.vdata.state.recent_tags.retain(|o| !o.eq_ignore_ascii_case(t));
@@ -362,7 +408,9 @@ impl ShaleApp {
                 }
                 self.vdata.state.recent_tags.truncate(30);
                 self.save_config();
-                let place = if folder.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(&folder)) };
+                // a mail, event or post is in the dated folders below its source folder (and the free subfolder)
+                let place_folder = if mode.is_some() { PathBuf::from(source_dir).join(&folder) } else { folder.clone() };
+                let place = if place_folder.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(&place_folder)) };
                 let note_text = match made.len() {
                     0 => String::new(),
                     1 => format!("Imported 1 note into {place}"),
@@ -388,7 +436,11 @@ impl ShaleApp {
                     }
                 }
                 // the folder of the notes, or the folder of the first file (none for files that stay outside)
-                let shown = if !made.is_empty() { Some(folder.clone()) } else { files.first().map(|f| f.parent().unwrap_or(Path::new("")).to_path_buf()) };
+                let shown = if let Some(first) = made.first() {
+                    Some(if mode.is_some() { first.parent().unwrap_or(Path::new("")).to_path_buf() } else { folder.clone() })
+                } else {
+                    files.first().map(|f| f.parent().unwrap_or(Path::new("")).to_path_buf())
+                };
                 if let Some(shown) = shown {
                     self.tree.expanded.insert(shown.clone());
                     let mut p = shown.parent();

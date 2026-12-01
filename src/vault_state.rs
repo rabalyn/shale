@@ -456,10 +456,14 @@ pub struct VaultState {
     pub panes: Vec<SavedPane>,
     /// The index of the pane that had the focus.
     pub focused_pane: usize,
-    /// The folder used for the last import (vault-relative).
+    /// The free subfolder used for the last import of mails and events, **relative to the mail source
+    /// folder** (`addons/Mail`, IMP-006, ADDON-013); empty: none. An older Shale kept a vault folder here.
     pub last_import_folder: String,
-    /// The folder used for the last saved post (vault-relative); empty: "Social".
+    /// The free subfolder used for the last saved post, relative to the social source folder
+    /// (`addons/Social`, SOC-012); empty: none.
     pub last_social_folder: String,
+    /// The folder used for the last import of the person's own files and notes (vault-relative).
+    pub last_own_folder: String,
     /// Tags used for imports, most recent first.
     pub recent_tags: Vec<String>,
     /// What the note export dialog had last: the engine and the LaTeX set and kind (TEX-016).
@@ -545,6 +549,7 @@ impl Default for VaultState {
             focused_pane: 0,
             last_import_folder: String::new(),
             last_social_folder: String::new(),
+            last_own_folder: String::new(),
             recent_tags: vec![],
             latex_export: LatexExport::default(),
             folds: BTreeMap::new(),
