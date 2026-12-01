@@ -238,6 +238,7 @@ mod outside_open;
 pub mod panes;
 mod pick;
 mod rescan;
+mod rescan_watch;
 mod screenshot;
 mod social;
 pub(crate) mod sync;

@@ -258,6 +258,7 @@ mod vault_path;
 #[cfg(test)]
 mod vault_path_tests;
 mod vault_state;
+mod vault_watch;
 mod vim;
 mod virtual_list;
 mod web_images;

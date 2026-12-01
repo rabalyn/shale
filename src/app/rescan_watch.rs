@@ -1,0 +1,233 @@
+//! When the vault is scanned (NET-020, NET-021, VAULT-005, #926): the system's file watching says
+//! "something changed" and the scan starts after a short quiet time; a slow poll stays behind it,
+//! and the poll of 3 s remains where no watcher can run (a network share, a watcher that cannot
+//! start or that fails). The scan itself is the one of NET-013.
+
+use crate::gitsync::detect;
+use crate::jobs;
+use crate::vault_watch::{self, Signal, Sink};
+use eframe::egui;
+use std::any::Any;
+use std::path::Path;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// The wait between scans while a watcher runs (NET-021).
+pub const RESCAN_SLOW: Duration = Duration::from_secs(30);
+
+/// A scan starts when no event has come for this long (NET-020) ...
+pub const QUIET: Duration = Duration::from_millis(250);
+
+/// ... or when this long has passed since the first event of a burst.
+pub const QUIET_MAX: Duration = Duration::from_secs(2);
+
+/// What keeps a watcher alive.
+type Guard = Box<dyn Any + Send>;
+
+/// Where the vault is watched from: whether the folder is on a network share, and how a watcher is
+/// started. Tests replace both.
+#[derive(Clone)]
+pub(super) struct Source {
+    /// Why the folder cannot be watched (a network share), or None
+    network: Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>,
+    start: Arc<dyn Fn(&Path, Sink) -> Result<Guard, String> + Send + Sync>,
+}
+
+impl Source {
+    /// The system's file watching, on a folder that is not on a network file system (SYNC-059; a
+    /// plain `fuse` counts as one, the safe side).
+    pub(super) fn system() -> Source {
+        Source {
+            network: Arc::new(|root| detect::detect_real(root).into_iter().find(|f| f.is_network()).map(|f| format!("the vault is on {}", f.what()))),
+            start: Arc::new(|root, sink| vault_watch::start(root, sink).map(|w| Box::new(w) as Guard)),
+        }
+    }
+
+    /// No watching: the 3 s poll only. What the headless tests use unless they test the watching.
+    pub(super) fn off() -> Source {
+        Source { network: Arc::new(|_| Some("watching is off".into())), start: Arc::new(|_, _| Err("watching is off".into())) }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with(network: impl Fn(&Path) -> Option<String> + Send + Sync + 'static, start: impl Fn(&Path, Sink) -> Result<Guard, String> + Send + Sync + 'static) -> Source {
+        Source { network: Arc::new(network), start: Arc::new(start) }
+    }
+}
+
+/// A watcher that has started and the signals it sends.
+type Armed = Result<(Guard, Receiver<Signal>), String>;
+
+enum Mode {
+    /// Nothing is known of the vault yet
+    Unarmed,
+    /// The check and the start run on a worker (never the frame)
+    Arming {
+        uid: u64,
+        rx: Receiver<Result<Armed, String>>,
+    },
+    Watching {
+        uid: u64,
+        _guard: Guard,
+        rx: Receiver<Signal>,
+    },
+    /// No watcher: a network share, one that did not start, one that failed (NET-021)
+    Polling {
+        uid: u64,
+    },
+}
+
+/// The watcher of the open vault and what it has said since the last scan started.
+pub(super) struct Watch {
+    source: Source,
+    mode: Mode,
+    /// First and last event of the burst that has not been scanned yet
+    pending: Option<(Instant, Instant)>,
+    /// A scan is wanted now (an overflow, a watcher that has just started)
+    urgent: bool,
+}
+
+impl Watch {
+    pub(super) fn new() -> Self {
+        // the headless tests of the app do not start system watchers, unless one tests the watching
+        let source = if cfg!(test) { Source::off() } else { Source::system() };
+        Self { source, mode: Mode::Unarmed, pending: None, urgent: false }
+    }
+
+    /// The vault was closed or another one opened: the watcher goes (VAULT-037).
+    pub(super) fn reset(&mut self) {
+        self.mode = Mode::Unarmed;
+        self.pending = None;
+        self.urgent = false;
+    }
+
+    /// A watcher runs: the scans wait 30 s, not 3 s (NET-021).
+    pub(super) fn watching(&self) -> bool {
+        matches!(self.mode, Mode::Watching { .. })
+    }
+
+    /// Take in what the watcher said, start it for a vault that has none yet, and ask for a
+    /// repaint when the quiet time of a burst is still running.
+    pub(super) fn tick(&mut self, uid: u64, root: &Path, ctx: &egui::Context) {
+        let current = match &self.mode {
+            Mode::Unarmed => None,
+            Mode::Arming { uid, .. } | Mode::Watching { uid, .. } | Mode::Polling { uid, .. } => Some(*uid),
+        };
+        if current != Some(uid) {
+            self.reset();
+            self.arm(uid, root, ctx);
+        }
+        if let Mode::Arming { rx, uid } = &self.mode {
+            let uid = *uid;
+            match rx.try_recv() {
+                Ok(Ok(Ok((guard, rx)))) => {
+                    self.mode = Mode::Watching { uid, _guard: guard, rx };
+                    // what changed between the opening and the start was not seen
+                    self.urgent = true;
+                }
+                Ok(Ok(Err(_))) | Ok(Err(_)) | Err(TryRecvError::Disconnected) => self.mode = Mode::Polling { uid },
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        let mut failed = false;
+        if let Mode::Watching { rx, .. } = &self.mode {
+            loop {
+                match rx.try_recv() {
+                    Ok(Signal::Changed(_)) => {
+                        let now = Instant::now();
+                        let first = self.pending.map_or(now, |(first, _)| first);
+                        self.pending = Some((first, now));
+                    }
+                    Ok(Signal::Rescan) => self.urgent = true,
+                    Ok(Signal::Failed(_)) => failed = true,
+                    Err(_) => break,
+                }
+            }
+        }
+        if failed {
+            // the poll of 3 s takes over (NET-021); what was seen so far is scanned
+            self.mode = Mode::Polling { uid };
+            self.urgent = true;
+        }
+        if self.pending.is_some() && !self.is_due() {
+            ctx.request_repaint_after(QUIET);
+        }
+    }
+
+    fn arm(&mut self, uid: u64, root: &Path, ctx: &egui::Context) {
+        let (source, root, ctx) = (self.source.clone(), root.to_path_buf(), ctx.clone());
+        let repaint = ctx.clone();
+        let rx = jobs::spawn(
+            move || -> Armed {
+                if let Some(why) = (source.network)(&root) {
+                    return Err(why);
+                }
+                let (tx, rx) = channel();
+                let sink: Sink = Arc::new(move |s| {
+                    let _ = tx.send(s);
+                    ctx.request_repaint();
+                });
+                (source.start)(&root, sink).map(|guard| (guard, rx))
+            },
+            move || repaint.request_repaint(),
+        );
+        self.mode = Mode::Arming { uid, rx };
+    }
+
+    /// A scan is wanted now because of what the watcher said (NET-020, NET-021).
+    pub(super) fn is_due(&self) -> bool {
+        self.is_due_at(Instant::now())
+    }
+
+    /// [`Watch::is_due`] at the time `now`.
+    pub(super) fn is_due_at(&self, now: Instant) -> bool {
+        let since = |t: Instant| now.saturating_duration_since(t);
+        self.urgent || self.pending.is_some_and(|(first, last)| since(last) >= QUIET || since(first) >= QUIET_MAX)
+    }
+
+    /// A scan has started: it covers everything said so far.
+    pub(super) fn scan_started(&mut self) {
+        self.pending = None;
+        self.urgent = false;
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_source(&mut self, source: Source) {
+        self.source = source;
+    }
+
+    /// First and last event of the burst that waits for its scan.
+    #[cfg(test)]
+    pub(super) fn burst(&self) -> Option<(Instant, Instant)> {
+        self.pending
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_burst(&mut self, first: Instant, last: Instant) {
+        self.pending = Some((first, last));
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_pending(&self) -> bool {
+        self.pending.is_some() || self.urgent
+    }
+
+    /// The quiet time of the events so far is over.
+    #[cfg(test)]
+    pub(super) fn settle(&mut self) {
+        if let Some((first, last)) = self.pending.as_mut() {
+            *first -= QUIET;
+            *last -= QUIET;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn mode_name(&self) -> &'static str {
+        match self.mode {
+            Mode::Unarmed => "unarmed",
+            Mode::Arming { .. } => "arming",
+            Mode::Watching { .. } => "watching",
+            Mode::Polling { .. } => "polling",
+        }
+    }
+}
