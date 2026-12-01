@@ -33,8 +33,10 @@ computer and removes `.git` from the vault, after checking the copy.
 
 # What to avoid
 
-- **Links (symbolic links, junctions) inside the vault.** Shale does not list them and does not
-  write through them: a new note, a saved picture, the trash, the vault settings or a sync's
+- **Links (symbolic links, junctions) inside the vault.** Shale shows them in the file list, with a
+  link icon, the badge "link" and where they point, but does not follow them: what is behind a link
+  is no note of the vault, is not searched and is not opened from the list. It does not write
+  through them either: a new note, a saved picture, the trash, the vault settings or a sync's
   conflict copy in a linked folder stops with an error instead of landing outside the vault. Put
   the real folder in the vault, or open the linked folder as a vault of its own.
 

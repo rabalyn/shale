@@ -230,6 +230,7 @@ section of Settings → Keybindings that holds them.
   file, and the empty space for the vault) shows the item in the system's file manager: a folder is opened, a file
   is selected in its folder (Finder, Explorer, and on Linux any file manager with the `FileManager1` D-Bus service,
   otherwise its folder is opened). Only items inside the vault; a failure is a message.
+- **Symbolic links** (VAULT-007, VAULT-008, #925): a link in the vault (on Windows also a junction) is shown in the file list with a link icon, the badge "link" and a note "not followed" with its target (hover or right-click); Shale never follows it, opens it or writes through it.
 - Drag notes, drawings, files and folders in the file list to move them into another folder.
   Links that point to them by path are updated.
 

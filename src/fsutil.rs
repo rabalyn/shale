@@ -968,6 +968,27 @@ pub(crate) fn try_link(target: &Path, link: &Path) -> bool {
 }
 
 #[cfg(test)]
+/// A symbolic link `link` to `target`, or a failed test that says why it could not be made: on
+/// Windows that needs Developer Mode or an administrator. Never a silent skip (DEV-049).
+pub(crate) fn must_link(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let made = if link.parent().unwrap_or(Path::new("")).join(target).is_dir() { std::os::windows::fs::symlink_dir(target, link) } else { std::os::windows::fs::symlink_file(target, link) };
+    if let Err(e) = made {
+        panic!("this test needs a symbolic link from {} to {}, which this system does not let it make ({e}); on Windows turn on Developer Mode or run as an administrator", link.display(), target.display());
+    }
+}
+
+#[cfg(test)]
+/// A junction `link` to the folder `target` (Windows: no privilege is needed for one), or a failed test.
+#[cfg(windows)]
+pub(crate) fn must_junction(target: &Path, link: &Path) {
+    let out = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(target).output().expect("cmd runs");
+    assert!(out.status.success(), "mklink /J failed: {}", String::from_utf8_lossy(&out.stdout));
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashSet;
