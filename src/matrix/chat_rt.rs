@@ -402,8 +402,8 @@ impl ChatRt {
             ChatCommand::Retry { room, item } => {
                 tokio::spawn(async move { rt.retry(room, item).await });
             }
-            ChatCommand::Edit { room, item, message } => {
-                tokio::spawn(async move { rt.edit(room, item, message).await });
+            ChatCommand::Edit { timeline, item, message } => {
+                tokio::spawn(async move { rt.edit(timeline, item, message).await });
             }
             ChatCommand::Delete { room, item, reason } => {
                 tokio::spawn(async move { rt.delete(room, item, reason).await });
@@ -572,7 +572,8 @@ impl ChatRt {
 
     /// An edit of an own message, after its hold (CHAT-533): the SDK sends the `m.replace`. When that is not possible the
     /// text goes back to the box, in edit mode, with the reason; it is never dropped.
-    async fn edit(self: Arc<Self>, room: String, item: String, message: Outgoing) {
+    async fn edit(self: Arc<Self>, timeline_id: TimelineId, item: String, message: Outgoing) {
+        let room = timeline_id.room.clone();
         let edited = async {
             let room_id = RoomId::parse(&room).map_err(|_| "This is not the address of a room.".to_string())?;
             let r = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
@@ -585,7 +586,7 @@ impl ChatRt {
         .await;
         match edited {
             Ok(()) => self.tell(ChatUpdate::Queued { room }),
-            Err(why) => self.tell(ChatUpdate::EditNotSent { room, item, message, why }),
+            Err(why) => self.tell(ChatUpdate::EditNotSent { timeline: timeline_id, item, message, why }),
         }
     }
 

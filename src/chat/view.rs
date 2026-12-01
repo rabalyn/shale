@@ -362,8 +362,8 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
         st.retry_message(&chat.account, &chat.room, &item);
     }
     // Edit and Delete of the menu of a message (CHAT-533, CHAT-534)
-    if let Some(of) = out.edit.take() {
-        st.begin_edit(chat, of);
+    if let Some((tid, of)) = out.edit.take() {
+        st.begin_edit(&composer::BoxRef { chat: chat.clone(), thread: tid.thread }, of);
     }
     if let Some(event) = out.delete.take() {
         st.ask_delete(chat, &event);
