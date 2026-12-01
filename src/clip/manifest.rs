@@ -301,19 +301,19 @@ mod windows {
 
     impl Registry for Reg {
         fn get(&self, key: &str) -> Option<String> {
-            let out = crate::program::command("reg").args(["query", &full(key), "/ve"]).output().ok()?;
+            let out = crate::program::unconfined("reg", crate::program::Why::SystemSetting).args(["query", &full(key), "/ve"]).output().ok()?;
             let text = String::from_utf8_lossy(&out.stdout);
             let line = text.lines().find(|l| l.contains("REG_SZ"))?;
             line.split("REG_SZ").nth(1).map(|v| v.trim().to_string())
         }
 
         fn set(&mut self, key: &str, value: &str) -> io::Result<()> {
-            let status = crate::program::command("reg").args(["add", &full(key), "/ve", "/t", "REG_SZ", "/d", value, "/f"]).status()?;
+            let status = crate::program::unconfined("reg", crate::program::Why::SystemSetting).args(["add", &full(key), "/ve", "/t", "REG_SZ", "/d", value, "/f"]).status()?;
             status.success().then_some(()).ok_or_else(|| io::Error::other("the registry could not be changed"))
         }
 
         fn delete(&mut self, key: &str) -> io::Result<()> {
-            let status = crate::program::command("reg").args(["delete", &full(key), "/f"]).status()?;
+            let status = crate::program::unconfined("reg", crate::program::Why::SystemSetting).args(["delete", &full(key), "/f"]).status()?;
             status.success().then_some(()).ok_or_else(|| io::Error::other("the registry could not be changed"))
         }
     }

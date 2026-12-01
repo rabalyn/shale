@@ -285,7 +285,11 @@ pub fn show(ui: &mut Ui, d: &mut KeyDialog, keys: &mut Keymap) -> bool {
         for scope in Scope::ALL.into_iter().filter(|s| shown.iter().any(|d| d.scope == *s)) {
             ui.allocate_space(egui::vec2(0.0, 8.0));
             ui.end_row();
-            ui.label(RichText::new(scope.label()).strong());
+            // a long heading wraps like the names below it, so that it does not widen the first column past the dialog
+            ui.scope(|ui| {
+                ui.set_max_width(180.0);
+                ui.add(egui::Label::new(RichText::new(scope.label()).strong()).wrap());
+            });
             ui.end_row();
             for def in shown.iter().filter(|d| d.scope == scope) {
                 // long names wrap: the page sits next to the tab list of the settings

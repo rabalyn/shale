@@ -11,6 +11,7 @@
 //! start once. The time limit still holds for such a pandoc.
 
 use crate::pdf::tex::proc::{Ending, Run};
+use crate::sandbox::Policy;
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -40,18 +41,18 @@ fn set_limit(cmd: &mut Command, heap: &str) {
     cmd.env("GHCRTS", value);
 }
 
-/// Start pandoc: `setup` adds the arguments (and the folder) to the command made for `pandoc`, and `go` runs it (for
-/// example with `proc::run`). The command has the memory limit; if this pandoc refuses runtime options, `go` is called
-/// again with a command without it.
-pub fn run(pandoc: &Path, setup: impl Fn(&mut Command), go: impl Fn(Command) -> io::Result<Run>) -> io::Result<Run> {
-    run_with(pandoc, MAX_HEAP, setup, go)
+/// Start pandoc in the sandbox of `policy` (SEC-060; [`crate::sandbox::policies`] makes it): `setup` adds the arguments
+/// (and the folder) to the command made for `pandoc`, and `go` runs it (for example with `proc::run`). The command has
+/// the memory limit; if this pandoc refuses runtime options, `go` is called again with a command without it.
+pub fn run(pandoc: &Path, policy: &Policy, setup: impl Fn(&mut Command), go: impl Fn(Command) -> io::Result<Run>) -> io::Result<Run> {
+    run_with(pandoc, policy, MAX_HEAP, setup, go)
 }
 
 /// [`run`] with another limit (the tests use a tiny one).
-pub fn run_with(pandoc: &Path, heap: &str, setup: impl Fn(&mut Command), go: impl Fn(Command) -> io::Result<Run>) -> io::Result<Run> {
+pub fn run_with(pandoc: &Path, policy: &Policy, heap: &str, setup: impl Fn(&mut Command), go: impl Fn(Command) -> io::Result<Run>) -> io::Result<Run> {
     let limited = !REFUSED.lock().unwrap_or_else(|e| e.into_inner()).contains(pandoc);
     let make = |limit: bool| {
-        let mut cmd = crate::program::command(pandoc);
+        let mut cmd = crate::program::confined(pandoc, policy);
         setup(&mut cmd);
         if limit {
             set_limit(&mut cmd, heap);

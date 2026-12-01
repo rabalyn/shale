@@ -14,15 +14,17 @@ fn read(file: &str) -> String {
 #[test]
 fn build_046_the_pages_workflow_deploys_the_checked_in_page_with_pinned_actions_and_least_permissions() {
     let wf = read(".github/workflows/pages.yml");
-    // main (which the mirror job pushes) and by hand, and nothing else
+    // main (which the mirror job pushes) and by hand, and nothing else (a release starts it by hand on main, BUILD-051)
     assert!(wf.contains("on:\n  push:\n    branches: [main]\n") && wf.contains("  workflow_dispatch:\n"));
     assert!(!wf.contains("pull_request"), "Pages never deploys a pull request");
-    // no permission by default; the one job may write Pages and ask for the token, nothing else
+    // no permission by default; the one job may write Pages, ask for the token and open the size issue, nothing else
     assert!(wf.contains("\npermissions: {}\n"));
-    assert!(wf.contains("      pages: write") && wf.contains("      id-token: write") && wf.contains("      contents: read"));
+    assert!(wf.contains("      pages: write") && wf.contains("      id-token: write") && wf.contains("      contents: read") && wf.contains("      issues: write"));
     assert!(!wf.contains("contents: write"));
-    // the page that is deployed is the one a test keeps up to date, alone, as index.html
-    assert!(wf.contains("cp docs/keymap/index.html _site/index.html") && wf.contains("path: _site"));
+    // the keymap page that a test keeps up to date goes in alone, as the root index.html (the template is not copied), with the guide below it
+    assert!(wf.contains("--keymap docs/keymap/index.html") && wf.contains("path: _site"));
+    let assemble = read("scripts/pages-assemble.sh");
+    assert!(assemble.contains(r#"cp "$keymap" "$out/index.html""#) && assemble.contains("<!doctype html>"));
     assert!(wf.contains("uses: actions/upload-pages-artifact@") && wf.contains("uses: actions/deploy-pages@"));
     // every action is pinned to a commit with its version in a comment, like the other workflows
     for line in wf.lines().filter(|l| l.trim_start().starts_with("- uses:") || l.trim_start().starts_with("uses:")) {
@@ -40,12 +42,12 @@ fn build_046_the_pages_workflow_deploys_the_checked_in_page_with_pinned_actions_
 fn build_047_every_release_carries_the_keymap_page_with_its_checksum_and_attestation() {
     let gh = read(".github/workflows/build.yml");
     assert!(gh.contains(r#"KEYMAP="shale-keymap-${LABEL}.html""#) && gh.contains(r#"cp docs/keymap/index.html "release/$KEYMAP""#), "the page is not versioned");
-    assert!(gh.contains(r#"for f in "$ASSET" "$GUIDE" "$PDF" "$KEYMAP" "$EXT_CHROMIUM" "$EXT_FIREFOX"; do sha256sum"#), "the page has no checked .sha256 file");
+    assert!(gh.contains(r#"for f in "$ASSET" "$GUIDE" "$PDF" "$KEYMAP" "$GUIDE_SITE" "$EXT_CHROMIUM" "$EXT_FIREFOX"; do sha256sum"#), "the page has no checked .sha256 file");
     assert!(gh.contains(r#"echo "keymap=shale-keymap-${LABEL}.html" >> "$GITHUB_OUTPUT""#), "its name is not passed on to the release job");
-    assert!(gh.contains("outputs.pdf }} ${{ steps.files.outputs.keymap }}"), "the release job does not check the file");
-    assert!(gh.contains(r#"test "$(ls | wc -l)" = 16"#), "the release holds sixteen files (BUILD-048 added the extension packages)");
+    assert!(gh.contains("outputs.pdf }} ${{ steps.files.outputs.keymap }} "), "the release job does not check the file");
+    assert!(gh.contains(r#"test "$(ls | wc -l)" = 18"#), "the release holds eighteen files (BUILD-048 added the extension packages, BUILD-050 the guide site)");
     assert!(gh.contains("release/${{ steps.files.outputs.keymap }}\n") && gh.contains("release/${{ steps.files.outputs.keymap }}.sha256\n"), "the page and its checksum are not attested");
-    assert!(gh.contains(r#""$KEYMAP" "$KEYMAP.sha256"; do"#), "the page and its checksum are not verified against the attestation");
+    assert!(gh.contains(r#""$KEYMAP" "$KEYMAP.sha256" "#), "the page and its checksum are not verified against the attestation");
     assert_eq!(gh.matches("KEYMAP: ${{ steps.files.outputs.keymap }}").count(), 2, "the verify and publish steps do not know the page");
     assert!(gh.contains("## Keymap"), "the release notes do not name the page");
     // the release uploads everything in release/

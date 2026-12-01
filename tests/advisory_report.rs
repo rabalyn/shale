@@ -458,9 +458,18 @@ fn build_021_a_missing_setting_or_bad_input_fails_before_any_request() {
     let ran = fake.script_with(&one_vuln(), |c| {
         c.env_remove("GH_TOKEN");
     });
-    assert_error(&ran, "MIRROR_DEPLOY_KEY");
+    assert_error(&ran, "ADVISORY_ISSUES_TOKEN");
     let ran = fake.script_with(&json!({"no": "audit"}), |_| {});
     assert_error(&ran, "not the JSON of cargo audit --json");
+    assert!(fake.state.lock().unwrap().log.is_empty(), "a request was made");
+}
+
+// spec: BUILD-021, FORGE-025: the JSON comes from a job that ran other code, so an odd id reports nothing
+#[test]
+fn forge_024_an_unusual_advisory_id_fails_before_any_request() {
+    let fake = Fake::start();
+    let ran = fake.script_with(&audit(vec![advisory("RUSTSEC-2026-0001 <!-- x -->", "ring", "0.17.1")], vec![]), |_| {});
+    assert_error(&ran, "unusual advisory id");
     assert!(fake.state.lock().unwrap().log.is_empty(), "a request was made");
 }
 
@@ -472,7 +481,7 @@ fn build_021_a_token_that_may_not_write_issues_names_the_secret() {
         c.env("GH_TOKEN", "a-token-github-does-not-know");
     });
     assert_error(&ran, "401");
-    assert!(ran.out.contains("MIRROR_DEPLOY_KEY") && !ran.out.contains("a-token-github"), "{}", ran.out);
+    assert!(ran.out.contains("ADVISORY_ISSUES_TOKEN") && !ran.out.contains("a-token-github"), "{}", ran.out);
 }
 
 // spec: BUILD-021

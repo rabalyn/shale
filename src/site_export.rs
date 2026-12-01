@@ -16,6 +16,8 @@ pub(crate) mod callout;
 pub(crate) mod cli;
 pub(crate) mod front;
 pub(crate) mod job;
+pub(crate) mod personal;
+pub(crate) mod personal_ui;
 pub(crate) mod plan;
 pub(crate) mod publish;
 pub(crate) mod rules;

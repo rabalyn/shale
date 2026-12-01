@@ -1,0 +1,250 @@
+//! The Windows backend of the sandbox (SEC-060, SEC-061, ADR-0055): the trampoline. Shale started again as
+//! `shale --confine-exec … -- <program> <arguments>` (`sandbox/trampoline.rs`) does, before anything else of the
+//! app, in this order:
+//!
+//! 1. puts itself in a **job object** that kills every process of the job when the trampoline ends (also when it is
+//!    killed) and keeps the memory and CPU limits of the policy's budget;
+//! 2. gives each existing **write folder** of the policy a **low integrity label** (still with the person's medium
+//!    token: lowering a label needs write access to the folder's security descriptor, which the owner has). The
+//!    label is `(ML;OICI;NW;;;LW)`: new files and folders below inherit it; files that were there before keep their
+//!    medium label and stay unwritable. The label stays after the run, so the folders to label are the policy's own
+//!    work and temporary folders, never a folder of the person's that holds their documents;
+//! 3. lowers its own token to the **low integrity level** (`S-1-16-4096`; lowering one's own level is allowed and
+//!    cannot be undone) and disables every privilege the token has;
+//! 4. starts the program with `std::process::Command`, so it inherits the low token, the job, the standard streams,
+//!    the environment and the working directory; waits and ends with its exit code.
+//!
+//! What this confines: **writes**. A process of low integrity cannot write an object of a higher level (the default
+//! for files, registry keys and processes of the person is medium) and cannot open a process of a higher level
+//! for writing. What it does not confine: reads (every file the person can read), the network, and the objects that
+//! are labelled low or have no label that forbids it. A restricted token proper (`CreateRestrictedToken`) cannot be
+//! applied to a running process, and `std::process::Command` cannot start one with a given token, which is why the
+//! trampoline lowers its own token. An AppContainer (reads and network) comes later (ADR-0055). Any step that fails
+//! stops the run with exit code [`FAILED`]: the program never starts less confined than the policy says.
+
+use super::trampoline::{Invocation, Spec};
+use crate::program::{self, Why};
+use std::ffi::{c_void, OsStr};
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
+use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE};
+use windows_sys::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW, SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT};
+use windows_sys::Win32::Security::{
+    AdjustTokenPrivileges, GetLengthSid, GetSecurityDescriptorSacl, SetTokenInformation, TokenIntegrityLevel, ACL, LABEL_SECURITY_INFORMATION, SID_AND_ATTRIBUTES, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_PRIVILEGES, TOKEN_MANDATORY_LABEL,
+    TOKEN_QUERY,
+};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_JOB_TIME, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+/// The exit code of a trampoline that could not confine the program (the program was not started).
+pub const FAILED: i32 = 125;
+
+/// The mandatory label that gives a folder and what is made in it the low level and forbids writes from below it
+/// (`NW` = no write up, which is the default for the objects of the level above; the label SID is `LW`, low).
+const LOW_LABEL: &str = "S:(ML;OICI;NW;;;LW)";
+/// `SE_GROUP_INTEGRITY`: the attribute of the SID of an integrity level in a token.
+const SE_GROUP_INTEGRITY: u32 = 0x20;
+/// The low mandatory level.
+const LOW_SID: &str = "S-1-16-4096";
+
+fn wide(s: &OsStr) -> Result<Vec<u16>, String> {
+    let mut w: Vec<u16> = s.encode_wide().collect();
+    if w.contains(&0) {
+        return Err(format!("{} has a NUL in it", Path::new(s).display()));
+    }
+    w.push(0);
+    Ok(w)
+}
+
+fn last(what: &str) -> String {
+    format!("{what}: {}", std::io::Error::last_os_error())
+}
+
+/// Run a trampoline start: confine this process, start the program, return its exit code.
+pub fn run(inv: Invocation) -> i32 {
+    match confine(&inv.spec) {
+        Ok(_job) => start(&inv),
+        Err(e) => {
+            eprintln!("shale: cannot confine {}: {e}", Path::new(&inv.program).display());
+            FAILED
+        }
+    }
+}
+
+fn start(inv: &Invocation) -> i32 {
+    let mut cmd = program::unconfined(&inv.program, Why::InsideTrampoline);
+    cmd.args(&inv.args);
+    match program::spawn(&mut cmd).and_then(|mut child| child.wait()) {
+        // a program that was ended by the system has no code
+        Ok(status) => status.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("shale: cannot start {}: {e}", Path::new(&inv.program).display());
+            FAILED
+        }
+    }
+}
+
+/// The job (its handle is kept open until the trampoline ends, which is what kills the program's processes then).
+fn confine(spec: &Spec) -> Result<Job, String> {
+    let job = Job::new(spec)?;
+    for folder in spec.write.iter().filter(|f| f.exists()) {
+        label_low(folder)?;
+    }
+    lower_token()?;
+    Ok(job)
+}
+
+struct Job(HANDLE);
+
+impl Job {
+    fn new(spec: &Spec) -> Result<Job, String> {
+        // SAFETY: no security attributes and no name; the handle is closed in `drop`
+        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if handle.is_null() {
+            return Err(last("CreateJobObject"));
+        }
+        let job = Job(handle);
+        // SAFETY: the struct is plain data for which all zero is "no limit"
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if let Some(bytes) = spec.memory {
+            info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+            info.ProcessMemoryLimit = usize::try_from(bytes).unwrap_or(usize::MAX);
+        }
+        if let Some(secs) = spec.cpu_secs {
+            info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_TIME;
+            // in 100 nanosecond ticks
+            info.BasicLimitInformation.PerJobUserTimeLimit = i64::try_from(secs.saturating_mul(10_000_000)).unwrap_or(i64::MAX);
+        }
+        // SAFETY: `info` is a live struct of the size given
+        let set = unsafe { SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, std::ptr::from_ref(&info).cast::<c_void>(), std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) };
+        if set == 0 {
+            return Err(last("SetInformationJobObject"));
+        }
+        // SAFETY: both handles are valid; the job outlives the call
+        if unsafe { AssignProcessToJobObject(job.0, GetCurrentProcess()) } == 0 {
+            return Err(last("AssignProcessToJobObject"));
+        }
+        Ok(job)
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        // SAFETY: the handle is ours and closed once
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// Give `folder` the low label of [`LOW_LABEL`].
+fn label_low(folder: &Path) -> Result<(), String> {
+    let name = wide(folder.as_os_str())?;
+    let sddl = wide(OsStr::new(LOW_LABEL))?;
+    let mut descriptor: *mut c_void = std::ptr::null_mut();
+    // SAFETY: `sddl` is a NUL-terminated string; the descriptor it returns is freed with `LocalFree` below
+    if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut descriptor, std::ptr::null_mut()) } == 0 {
+        return Err(last("ConvertStringSecurityDescriptorToSecurityDescriptor"));
+    }
+    let (mut present, mut defaulted) = (0, 0);
+    let mut sacl: *mut ACL = std::ptr::null_mut();
+    // SAFETY: `descriptor` is the valid descriptor made above; the outputs are live locals
+    let got = unsafe { GetSecurityDescriptorSacl(descriptor, &mut present, &mut sacl, &mut defaulted) };
+    let result = if got == 0 || present == 0 {
+        Err(last("GetSecurityDescriptorSacl"))
+    } else {
+        // SAFETY: `name` is NUL-terminated; `sacl` points into `descriptor`, which is alive until the `LocalFree` below
+        let code = unsafe { SetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, LABEL_SECURITY_INFORMATION, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null(), sacl) };
+        if code == ERROR_SUCCESS {
+            Ok(())
+        } else {
+            Err(format!("SetNamedSecurityInfo {}: {}", folder.display(), std::io::Error::from_raw_os_error(code as i32)))
+        }
+    };
+    // SAFETY: allocated by the conversion with `LocalAlloc`
+    unsafe { LocalFree(descriptor) };
+    result
+}
+
+/// Lower the token of this process to the low integrity level and disable its privileges.
+fn lower_token() -> Result<(), String> {
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: the pseudo handle of the process is always valid; the token is closed below
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) } == 0 {
+        return Err(last("OpenProcessToken"));
+    }
+    let result = lower(token);
+    // SAFETY: the handle was opened above
+    unsafe { CloseHandle(token) };
+    result
+}
+
+fn lower(token: HANDLE) -> Result<(), String> {
+    // all privileges off first: nothing is left to do with them once the level is low
+    // SAFETY: `DisableAllPrivileges` ignores the new state, which may then be null
+    if unsafe { AdjustTokenPrivileges(token, 1, std::ptr::null(), 0, std::ptr::null_mut(), std::ptr::null_mut()) } == 0 {
+        return Err(last("AdjustTokenPrivileges"));
+    }
+    let sid_text = wide(OsStr::new(LOW_SID))?;
+    let mut sid = std::ptr::null_mut();
+    // SAFETY: `sid_text` is NUL-terminated; the SID is freed below
+    if unsafe { ConvertStringSidToSidW(sid_text.as_ptr(), &mut sid) } == 0 {
+        return Err(last("ConvertStringSidToSid"));
+    }
+    let label = TOKEN_MANDATORY_LABEL { Label: SID_AND_ATTRIBUTES { Sid: sid, Attributes: SE_GROUP_INTEGRITY } };
+    // SAFETY: `label` and the SID it points to are alive; the length is that of the struct plus the SID, as the documentation gives
+    let set = unsafe { SetTokenInformation(token, TokenIntegrityLevel, std::ptr::from_ref(&label).cast::<c_void>(), std::mem::size_of::<TOKEN_MANDATORY_LABEL>() as u32 + GetLengthSid(sid)) };
+    let result = if set == 0 { Err(last("SetTokenInformation")) } else { Ok(()) };
+    // SAFETY: allocated by the conversion with `LocalAlloc`
+    unsafe { LocalFree(sid) };
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::sandbox::{self, trampoline, Policy};
+    use std::ffi::OsString;
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_confined_command_starts_shale_as_the_trampoline_with_the_program_after_the_dashes() {
+        let dir = test_dir::TestDir::new("trampoline-launch");
+        let policy = Policy { write: vec![dir.join("work")], ..Policy::default() };
+        let cmd = crate::program::confined("tool.exe", &policy);
+        assert_eq!(cmd.get_program(), std::env::current_exe().unwrap().as_os_str());
+        let args: Vec<OsString> = cmd.get_args().map(OsString::from).collect();
+        let got = trampoline::decode(&args).expect("the trampoline flag").expect("valid");
+        assert_eq!((got.program, got.spec.write), (OsString::from("tool.exe"), policy.write));
+        assert!(got.args.is_empty());
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_write_folder_outside_the_temporary_folder_keeps_the_program_unconfined_with_a_reason() {
+        let policy = Policy { write: vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))], ..Policy::default() };
+        let cmd = crate::program::confined("tool.exe", &policy);
+        assert_eq!(cmd.get_program(), "tool.exe");
+        assert!(sandbox::unconfined_reason(&policy).contains("not a temporary folder"));
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_the_dev_null_of_the_policies_does_not_keep_a_program_with_temporary_write_folders_unconfined() {
+        // `policies::base` lists `/dev/null` beside the write folders; on Windows it is no folder and no reason
+        let work = std::env::temp_dir().join("shale-devnull-work");
+        let policy = Policy { write: vec![std::path::PathBuf::from("/dev/null"), work], ..Policy::default() };
+        let cmd = crate::program::confined("tool.exe", &policy);
+        assert_eq!(cmd.get_program(), std::env::current_exe().unwrap().as_os_str(), "the program is wrapped in the trampoline");
+        assert!(!sandbox::unconfined_reason(&policy).contains("not a temporary folder"));
+    }
+
+    // spec: SEC-061
+    #[test]
+    fn sec_061_windows_says_it_confines_writes_and_not_reads_or_the_network() {
+        let s = sandbox::support();
+        assert!(s.files && !s.network, "{s:?}");
+        assert!(s.describe().starts_with("partly confined (low integrity level") && s.describe().contains("reading files and the network"), "{}", s.describe());
+    }
+}

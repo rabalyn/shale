@@ -42,7 +42,7 @@ macro_rules! osv {
 
 /// Where the histories of the vaults without `.git` live: `<data folder>/shale/history`.
 pub fn default_root() -> PathBuf {
-    crate::userdirs::data_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("history")
+    crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("history")
 }
 
 /// The vault's ID, relative to the vault: 128 random bits in hex, one line. Synced with the vault
@@ -212,7 +212,7 @@ pub struct Repo {
 
 impl Repo {
     /// `git -C <vault> [--git-dir=… --work-tree=…] args…`, not started.
-    pub(crate) fn command(&self, args: &[OsString]) -> std::process::Command {
+    pub(crate) fn command(&self, args: &[OsString]) -> super::GitCommand {
         let mut all: Vec<OsString> = vec![];
         if let Some(gd) = &self.git_dir {
             let mut a = OsString::from("--git-dir=");
@@ -299,7 +299,7 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 /// [`ID_FILE`]), and so does a copy of a vault whose original still exists with the same ID.
 /// The repository itself is made by [`ensure`].
 pub fn locate(git: &Git, vault: &Path, history_root: &Path) -> Result<Repo, String> {
-    if super::is_repo(vault) {
+    if super::uses_repo(vault) {
         return Ok(Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None });
     }
     Ok(Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: Some(local_git_dir(vault, history_root)?) })
@@ -328,11 +328,12 @@ pub fn local_git_dir(vault: &Path, history_root: &Path) -> Result<PathBuf, Strin
 }
 
 fn write_id(vault: &Path, id: &str) -> Result<(), String> {
-    let p = vault.join(ID_FILE);
+    // `.shale` as a link would send the write out of the vault (SEC-047)
+    let p = crate::vault::write_path(vault, &vault.join(ID_FILE)).map_err(|e| format!("could not write {}: {e}", vault.join(ID_FILE).display()))?;
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("could not make {}: {e}", d.display()))?;
     }
-    crate::fsutil::write_atomic(&p, format!("{id}\n").as_bytes()).map_err(|e| format!("could not write {}: {e}", p.display()))
+    crate::fsutil::write_atomic_in(vault, &p, format!("{id}\n").as_bytes()).map_err(|e| format!("could not write {}: {e}", p.display()))
 }
 
 /// Make the repository of a local-only history when it is not there, and say where it works

@@ -27,6 +27,12 @@ pub fn bind(dir: &Path) -> io::Result<Listener> {
     imp::bind(dir)
 }
 
+/// Whether the socket of `dir` is made in `dir` itself. A path too long for a socket goes to a folder of `/tmp` instead,
+/// which a sandbox that hides `/tmp` does not show unless its policy names it (SEC-060).
+pub fn is_in(dir: &Path) -> bool {
+    imp::is_in(dir)
+}
+
 /// Connect to the Shale of `dir`, trying for up to `timeout` while it is busy.
 pub fn connect(dir: &Path, timeout: Duration) -> io::Result<Stream> {
     imp::connect(dir, timeout)
@@ -123,6 +129,10 @@ mod imp {
         PathBuf::from("/tmp").join(format!("shale-{}-{:016x}", own_uid(), name_hash(&dir.to_string_lossy()))).join(NAME)
     }
 
+    pub fn is_in(dir: &Path) -> bool {
+        socket_path(dir) == dir.join(NAME)
+    }
+
     /// Make the folder of the socket, ours and for us alone. A folder that is there but is someone
     /// else's, or a link, is never adopted (`/tmp` is shared).
     fn private_folder(folder: &Path) -> io::Result<()> {
@@ -203,6 +213,11 @@ mod imp {
     fn last() -> io::Error {
         // SAFETY: no arguments
         io::Error::from_raw_os_error(unsafe { GetLastError() } as i32)
+    }
+
+    /// A named pipe has no path to be too long.
+    pub fn is_in(_dir: &Path) -> bool {
+        true
     }
 
     fn pipe_name(dir: &Path) -> io::Result<Vec<u16>> {

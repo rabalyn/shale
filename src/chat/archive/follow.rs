@@ -336,7 +336,7 @@ mod tests {
     fn archived(tag: &str, events: &[EventItem]) -> (Vault, test_dir::TestDir, ChatAccountEntry, PathBuf) {
         let (mut v, d) = vault(tag);
         let mut entry = consenting();
-        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0 });
+        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0, attachments: None });
         let w = sync_room(&mut v, &room(&entry), events).unwrap();
         (v, d, entry, w[0].path.clone())
     }
@@ -578,6 +578,24 @@ mod tests {
         // a second answer changes nothing and queues nothing more
         assert!(apply(&mut v, &entry, &[gone(&pic)]).unwrap().is_empty());
         assert_eq!(crate::gitsync::purge::pending(&NoteIo::purge_store(&v).unwrap()).len(), 1);
+    }
+
+    // spec: CHAT-444, SEC-033
+    #[test]
+    fn a_members_text_that_names_a_file_of_the_vault_is_text_and_its_deletion_removes_none_of_the_owners_files() {
+        let mut all = crate::chat::fake::FakeData::demo(super::super::render::tests::BASE).events[DEV].clone();
+        let (mut v, d) = vault("chat-follow-sec033");
+        let mine = crate::media::save_bytes(&v.root.clone(), "mine.png", b"the owner's own picture", (2026, 11, 20)).unwrap();
+        let named = said(&all[0], &format!("see\n![[{}]]\n[[{}|file]]", crate::vault::rel_to_string(&mine), crate::vault::rel_to_string(&mine)));
+        all[0] = named.clone();
+        let mut entry = consenting();
+        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0, attachments: None });
+        let w = sync_room(&mut v, &room(&entry), &all).unwrap();
+        let t = text(&v, &w[0].path);
+        assert!(t.contains("\\[[") && !t.contains("\n![[z_media") && !t.contains("\n[[z_media"), "the sender's links are text: {t}");
+        apply(&mut v, &entry, &[gone(&named)]).unwrap();
+        assert!(v.root.join(&mine).exists(), "the owner's file is still there");
+        drop(d);
     }
 
     // spec: CHAT-444

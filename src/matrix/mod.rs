@@ -32,6 +32,7 @@ mod chat_follow;
 mod chat_map;
 mod chat_rt;
 mod chat_sdk;
+mod chat_send;
 mod chat_trust;
 pub mod cli;
 #[cfg(test)]
@@ -45,7 +46,7 @@ mod target;
 mod tests;
 pub mod usage;
 
-use crate::chat::{ChatCommand, ChatUpdate};
+use crate::chat::{ChatCommand, ChatUpdate, SendPolicy};
 use accounts::{Layout, Method, Record};
 use hub::{Hub, Out};
 use std::fmt;
@@ -87,9 +88,12 @@ pub enum Command {
     ChatStop { account: String },
     /// Empty the SDK's cache of media of an account, and only that (CHAT-426): [`Event::MediaCacheCleared`].
     ClearMediaCache { account: String },
-    /// A command of the chat view for an account's chat (read-only, CHAT-100): it waits for [`Command::ChatStart`]
+    /// A command of the chat view for an account's chat (CHAT-100, CHAT-501): it waits for [`Command::ChatStart`]
     /// to be through when that is still under way.
     Chat { account: String, command: ChatCommand },
+    /// The sending settings (CHAT-516, CHAT-517), sent before the first account starts and when they change: a changed
+    /// key recipient strategy ends the running clients and builds them again; the chats say [`ChatUpdate::Restarted`].
+    SetPolicy(SendPolicy),
 }
 
 /// An account as the window shows it: no secret in it.
@@ -184,6 +188,7 @@ impl Command {
             Command::ChatStop { .. } => "stop chat",
             Command::Chat { .. } => "chat",
             Command::ClearMediaCache { .. } => "clear media cache",
+            Command::SetPolicy(_) => "sending settings",
         }
     }
 }
@@ -284,6 +289,13 @@ impl Drop for MatrixHandle {
 async fn serve(mut commands: UnboundedReceiver<Input>, hub: Arc<Hub>) {
     while let Some(Input::Command(command)) = commands.recv().await {
         let hub = hub.clone();
+        // the settings are stored at once, before any command after them runs: a client that is built next has them
+        if let Command::SetPolicy(new) = &command {
+            let old = std::mem::replace(&mut *hub.policy.lock().unwrap_or_else(|e| e.into_inner()), *new);
+            let new = *new;
+            tokio::spawn(async move { hub.policy_changed(old, new).await });
+            continue;
+        }
         tokio::spawn(async move { run(&hub, command).await });
     }
     hub.cancel_signin();
@@ -321,6 +333,7 @@ async fn run(hub: &Hub, command: Command) {
         Command::ChatStart { account } => hub.chat_start(&account).await,
         Command::ChatStop { account } => hub.chat_stop(&account).await,
         Command::Chat { account, command } => hub.chat_command(&account, command).await,
+        Command::SetPolicy(_) => {}
         Command::ClearMediaCache { account } => {
             let result = match hub.record(&account) {
                 Ok(record) => hub.clear_media(&record).await.map(|freed| (record.id, freed)),

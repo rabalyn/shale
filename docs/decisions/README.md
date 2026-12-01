@@ -59,6 +59,8 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0051](0051-typed-properties.md) | Typed properties: widgets for the front matter, edited in place, the YAML kept as written | Accepted |
 | [0052](0052-obsidian-queries-bases-and-canvas.md) | Obsidian's search embeds, Bases and Canvas: read what a vault has, on the query worker and the renderer of #664 | Proposed |
 | [0053](0053-typst-engine.md) | Typst as a second template engine: embed the compiler behind a cargo feature, one block model and two writers, templates as data built in by default (#705, owner decision 2026-11-27) | Accepted |
+| [0054](0054-zammad-tickets.md) | Zammad tickets as notes: configured queries, an incremental sync that never deletes, ticket cards, quote bars, a contacts address book linked to the own one, guards against publishing and syncing personal data | Accepted |
+| [0055](0055-confinement-at-the-program-chokepoint.md) | Confinement at the program chokepoint: every start of a program has a policy or names why not; per-system backends, Windows restricted token with low integrity (SEC-B13, owner decision 2026-11-29) | Accepted |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.

@@ -329,6 +329,71 @@ mod tests {
         assert_eq!(notes::anchors(&text(&v, &note)), anchors_before);
     }
 
+    // spec: CHAT-538, CHAT-405, CHAT-408, CHAT-410, CHAT-511
+    #[test]
+    fn chat_538_an_own_reply_a_thread_reply_a_reaction_and_an_edit_reach_the_note_by_the_sync_like_any_other() {
+        use crate::chat::{Reaction, ReplyTo, Sender};
+        let (mut v, _d) = vault("chat-538");
+        let entry = consenting();
+        let plan = demo_events("Release plan", "Release plan").remove(0);
+        let ada = Sender { user_id: crate::chat::fake::ADA.into(), name: "Ada Demo".into(), avatar: None };
+        let plan_ts = plan.ts;
+        let mine = |id: &str, body: &str, secs: i64| {
+            let mut e = later(0, id, body);
+            e.sender = ada.clone();
+            e.own = true;
+            e.ts = plan_ts + secs;
+            e
+        };
+        let plan_body = match &plan.content {
+            Content::Message(m) => m.body.clone(),
+            _ => unreachable!("a message"),
+        };
+        // an own reply with its quote, an own thread reply of the plan's thread, an own reaction on the plan
+        let mut reply = mine("$own-reply:x", "Yes, I will review it.", 60);
+        reply.in_reply_to = Some(ReplyTo { event_id: plan.event_id.clone(), sender: "Ben Weber".into(), preview: Some(plan_body.clone()) });
+        let mut thread_reply = mine("$own-thread:x", "A thread reply of mine.", 120);
+        thread_reply.thread_root = Some(plan.event_id.clone());
+        let mut plan = plan;
+        plan.reactions = vec![Reaction { key: "👍".into(), senders: vec!["Ada Demo".into()], own: true }];
+        let mut events = vec![plan.clone(), reply.clone(), thread_reply.clone()];
+        sync_room(&mut v, &room(&entry, 0), &events).unwrap();
+        let note = day_note(&v, &plan);
+        let t = text(&v, &note);
+        assert!(t.contains("Yes, I will review it.") && t.contains("A thread reply of mine."), "{t}");
+        assert!(t.contains("> ↩ **Ben Weber**: [[") && t.contains("Release plan"), "the reply has its quote line with a link to the archived message: {t}");
+        assert!(t.contains("> ↳ in thread: [["), "the thread reply says it is one, with a link to the root: {t}");
+        assert!(t.contains("Reactions: 👍 1 (Ada Demo)"), "{t}");
+        let anchors = notes::anchors(&t);
+        assert_eq!(anchors.len(), 3, "one block each: {t}");
+        // a reply to a message that is not archived is a quote without a link
+        let mut stray = mine("$own-stray:x", "An answer to an old one.", 240);
+        stray.in_reply_to = Some(ReplyTo { event_id: "$not-archived:x".into(), sender: "Carla Ruiz".into(), preview: Some("an old question".into()) });
+        events.push(stray);
+        sync_room(&mut v, &room(&entry, 0), &events).unwrap();
+        let t = text(&v, &note);
+        assert!(t.contains("> ↩ **Carla Ruiz**: an old question"), "{t}");
+        // taking the own reaction back and editing the reply rewrite the blocks where they are
+        events[0].reactions.clear();
+        if let Content::Message(m) = &mut events[1].content {
+            m.body = "Yes, I will review it today.".into();
+            m.edited = true;
+        }
+        sync_room(&mut v, &room(&entry, 0), &events).unwrap();
+        let t2 = text(&v, &note);
+        assert!(!t2.contains("Reactions:") && t2.contains("Yes, I will review it today.") && t2.contains("*(edited)*") && !t2.contains("review it.\n"), "{t2}");
+        assert!(t2.contains("> ↩ **Ben Weber**: [["), "the quote stays: {t2}");
+        assert_eq!(notes::anchors(&t2).len(), 4, "in place, nothing doubled: {t2}");
+        // saved as a thread, the own reply is a message of the thread note like another sender's, with the root as thread-id
+        let (mut v, _d) = vault("chat-538-thread");
+        let thread = vec![events[0].clone(), thread_reply];
+        let no_bytes = |_: &crate::chat::Attachment| None;
+        let job = super::super::save::Job { entry: &entry, room_id: DEV, room_name: "Development", folder: Path::new("Chat"), scope: super::super::save::Scope::Thread, thread_root: Some(&plan.event_id), events: &thread, bytes: &no_bytes };
+        let saved = super::super::save::save(&mut v, &job).unwrap();
+        let t = text(&v, saved.note.as_ref().unwrap());
+        assert!(t.contains("type: chat-thread\n") && t.contains(&format!("thread-id: \"{}\"\n", plan.event_id)) && t.contains("A thread reply of mine.") && t.contains("messages: 2\n"), "{t}");
+    }
+
     // spec: CHAT-410
     #[test]
     fn the_file_a_person_saved_stays_linked_when_the_message_changes() {

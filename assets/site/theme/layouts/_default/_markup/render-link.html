@@ -1,2 +1,8 @@
 {{- $d := .Destination -}}{{- if and (strings.HasPrefix $d "/") (not (strings.HasPrefix $d "//")) }}{{ $d = relURL (strings.TrimPrefix "/" $d) }}{{ end -}}
-<a href="{{ $d | safeURL }}"{{ with .Title }} title="{{ . }}"{{ end }}>{{ .Text | safeHTML }}</a>{{- /* no space after the link */ -}}
+{{- /* only a web address, a mail or phone address or a path on this site is a link; any other scheme (`javascript:`, `data:`, ...) is the text alone (SITE-047) */ -}}
+{{- if or (findRE `(?i)^(https?|mailto|tel):` .Destination) (findRE `^[^:/?#\x00-\x20]*([/?#]|$)` .Destination) -}}
+<a href="{{ $d | safeURL }}"{{ with .Title }} title="{{ . }}"{{ end }}>{{ .Text | safeHTML }}</a>
+{{- else -}}
+{{ .Text | safeHTML }}
+{{- end -}}
+{{- /* no space after the link */ -}}

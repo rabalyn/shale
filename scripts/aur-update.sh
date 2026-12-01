@@ -1,6 +1,6 @@
 #!/bin/sh
 # Bumps packaging/aur/shale-bin (BUILD-026, raba/shale#337) to a released version: pkgver, pkgrel=1,
-# the sha256 of the Linux download from the release's own .sha256 file, and a fresh .SRCINFO.
+# the sha256 of the Linux download (checked against its signature, FORGE-028), and a fresh .SRCINFO.
 # Usage: scripts/aur-update.sh [VERSION]   (default: the version in Cargo.toml)
 # It never touches the AUR: publishing is the owner's step, printed at the end.
 set -eu
@@ -37,27 +37,59 @@ if ! command -v makepkg >/dev/null 2>&1; then
   exit 1
 fi
 
-file=shale-$ver-linux-x86_64.tar.gz.sha256
+archive=shale-$ver-linux-x86_64.tar.gz
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
-if command -v gh >/dev/null 2>&1; then
-  gh release download "v$ver" -R "$repo" -p "$file" -D "$tmp" >/dev/null 2>&1 || true
-fi
-if [ ! -s "$tmp/$file" ] && command -v curl >/dev/null 2>&1; then
-  curl -fsSL -o "$tmp/$file" "https://github.com/$repo/releases/download/v$ver/$file" 2>/dev/null || true
-fi
-if [ ! -s "$tmp/$file" ]; then
-  echo "error: release v$ver or its checksum file $file was not found on GitHub ($repo)" >&2
+# fetch NAME: the release's file into $tmp, by gh or else by curl; true when it is there
+fetch() {
+  if command -v gh >/dev/null 2>&1; then
+    gh release download "v$ver" -R "$repo" -p "$1" -D "$tmp" >/dev/null 2>&1 || true
+  fi
+  if [ ! -s "$tmp/$1" ] && command -v curl >/dev/null 2>&1; then
+    curl -fsSL -o "$tmp/$1" "https://github.com/$repo/releases/download/v$ver/$1" 2>/dev/null || true
+  fi
+  [ -s "$tmp/$1" ]
+}
+
+# The checksum comes from the signed archive itself, never from the unsigned .sha256 file alone: the
+# archive is downloaded, its signature (scripts/sign-release.sh, UPD-022) is checked against the key
+# built into Shale, and the .sha256 file has to agree (FORGE-028).
+for f in "$archive.sha256" "$archive" "$archive.sig"; do
+  fetch "$f" || {
+    echo "error: release v$ver or its file $f was not found on GitHub ($repo)" >&2
+    [ "$f" != "$archive.sig" ] || echo "       (a release has its signatures only after the owner ran scripts/sign-release.sh)" >&2
+    exit 1
+  }
+done
+
+listed=$(awk '{print $1; exit}' "$tmp/$archive.sha256")
+case "$listed" in
+  *[!0-9a-f]*) listed= ;;
+esac
+if [ "${#listed}" -ne 64 ]; then
+  echo "error: $archive.sha256 does not start with a sha256 checksum" >&2
   exit 1
 fi
 
-sum=$(awk '{print $1; exit}' "$tmp/$file")
-case "$sum" in
-  *[!0-9a-f]*) sum= ;;
-esac
-if [ "${#sum}" -ne 64 ]; then
-  echo "error: $file does not start with a sha256 checksum" >&2
+if ! command -v ssh-keygen >/dev/null 2>&1; then
+  echo "error: ssh-keygen is needed to check the signature of the download" >&2
+  exit 1
+fi
+pub=$root/src/update/release-signing.pub
+printf 'shale %s\n' "$(awk 'NF >= 2 { print $1 " " $2; exit }' "$pub")" >"$tmp/allowed_signers"
+if ! ssh-keygen -Y verify -f "$tmp/allowed_signers" -I shale -n "shale-release/$archive" -s "$tmp/$archive.sig" <"$tmp/$archive" >/dev/null 2>&1; then
+  echo "error: the signature of $archive is not valid for the release key built into Shale: nothing is written" >&2
+  exit 1
+fi
+
+if command -v sha256sum >/dev/null 2>&1; then
+  sum=$(sha256sum "$tmp/$archive" | awk '{print $1}')
+else
+  sum=$(shasum -a 256 "$tmp/$archive" | awk '{print $1}')
+fi
+if [ "$sum" != "$listed" ]; then
+  echo "error: $archive does not match its .sha256 file: nothing is written" >&2
   exit 1
 fi
 

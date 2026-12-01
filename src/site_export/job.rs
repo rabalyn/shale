@@ -66,7 +66,7 @@ impl Lists {
 }
 
 /// What the notes chosen by the rules were worked out for.
-type ChoiceKey = (u64, u64, PublishSettings, String);
+type ChoiceKey = (u64, u64, PublishSettings, Vec<String>);
 
 /// The state of Settings → Publishing and of the publish.
 #[derive(Default)]
@@ -78,6 +78,11 @@ pub struct PublishState {
     pub last: Option<(String, Result<Summary, String>)>,
     /// The question of SITE-074 that waits for the person's answer.
     pub(crate) takeover: Option<Takeover>,
+    /// The address and branch that this computer has not confirmed yet (SEC-030): the publish
+    /// waits for the person's answer.
+    pub(crate) confirm: Option<(String, String)>,
+    /// What looks like personal data in the notes to publish, while the dialog of SITE-092 asks (the publish waits).
+    pub(crate) personal: Option<Vec<crate::personal_data::Finding>>,
     look: Option<busy::Job<Looked>>,
     /// What the target held when it was looked at: the address and branch asked and the answer.
     pub target: Option<TargetLook>,
@@ -92,7 +97,7 @@ pub struct PublishState {
     /// What the checks found when an SSH sign-in failed (SYNC-077), read where the error is shown.
     facts: Arc<Mutex<Facts>>,
     pub lists: Lists,
-    chosen: Option<(ChoiceKey, Vec<PathBuf>)>,
+    chosen: Option<(ChoiceKey, super::plan::Choice)>,
     /// The list of the chosen notes is open.
     pub list_open: bool,
 }
@@ -126,13 +131,23 @@ impl ShaleApp {
     /// The notes the rules of the open vault choose now, in path order (SITE-058): the same notes
     /// as `shale export-site --dry-run` lists. Worked out again only when the vault or the rules change.
     pub(crate) fn publish_chosen(&mut self) -> &[PathBuf] {
-        let Some(v) = self.vault.as_ref() else { return &[] };
-        let key = (v.uid, v.generation, self.vdata.settings.publish.clone(), self.vdata.settings.people_dir.clone());
+        &self.publish_choice().chosen
+    }
+
+    /// The private notes the rules would choose but hold back (SITE-056, SITE-058, ZAM-081).
+    pub(crate) fn publish_held_back(&mut self) -> &[PathBuf] {
+        &self.publish_choice().held_back
+    }
+
+    fn publish_choice(&mut self) -> &super::plan::Choice {
+        static NONE: std::sync::OnceLock<super::plan::Choice> = std::sync::OnceLock::new();
+        let Some(v) = self.vault.as_ref() else { return NONE.get_or_init(Default::default) };
+        let key = (v.uid, v.generation, self.vdata.settings.publish.clone(), self.vdata.settings.book_folders());
         if self.publishing.chosen.as_ref().is_none_or(|(k, _)| *k != key) {
-            let notes = super::plan::chosen_notes(v, &self.vdata.settings);
-            self.publishing.chosen = Some((key, notes));
+            let choice = super::plan::choice(v, &self.vdata.settings);
+            self.publishing.chosen = Some((key, choice));
         }
-        self.publishing.chosen.as_ref().map_or(&[], |(_, n)| n.as_slice())
+        self.publishing.chosen.as_ref().map_or_else(|| NONE.get_or_init(Default::default), |(_, c)| c)
     }
 
     /// What a failed publish or look says in plain words (SYNC-077…SYNC-081), as for git sync; None
@@ -143,7 +158,7 @@ impl ShaleApp {
     }
 
     /// The folder of the publish repositories (SITE-063): below the data folder, as the managed git is.
-    fn publish_base(&self) -> PathBuf {
+    pub(crate) fn publish_base(&self) -> PathBuf {
         self.sync.managed.data.as_deref().map_or_else(crate::device_local::default_base, |d| d.join("shale").join("vaults"))
     }
 
@@ -160,7 +175,13 @@ impl ShaleApp {
             self.toast(e);
             return;
         }
+        // the address comes with the vault's settings: this computer confirms it once (SEC-030)
+        if let Some(target) = publish::unconfirmed_target(&root, &self.publish_base()) {
+            self.publishing.confirm = Some(target);
+            return;
+        }
         self.publishing.takeover = None;
+        self.publishing.personal = None;
         let (git, libraries, base, device) = (self.sync.git.clone(), self.cfg.media_libraries.clone(), self.publish_base(), crate::gitsync::host_name());
         let (step, facts, home, ctx, job_root) = (self.publishing.step.clone(), self.publishing.facts.clone(), self.sync.setup.home().unwrap_or_default(), self.ctx.clone(), root.clone());
         if let Ok(mut s) = step.lock() {
@@ -178,7 +199,7 @@ impl ShaleApp {
                         c.request_repaint();
                     }
                 };
-                let r = publish::publish(&git, &Request { vault: &job_root, libraries: &libraries, base: &base, device: &device, take_over }, cancel, &say);
+                let r = publish::publish(&git, &Request { vault: &job_root, libraries: &libraries, base: &base, device: &device, take_over, checked: false }, cancel, &say);
                 // a failed sign-in with an SSH key is looked at here, off the frame (SYNC-077)
                 let found = match &r {
                     Err(Failure::Error(e)) => diagnose::gather(&git, &job_root, &home, e),
@@ -216,6 +237,10 @@ impl ShaleApp {
             return;
         }
         self.publishing.looked_once = true;
+        // an address that this computer has not confirmed is not contacted by itself (SEC-030)
+        if publish::unconfirmed_target(&root, &self.publish_base()).is_some() {
+            return;
+        }
         let (git, base, facts, home, ctx) = (self.sync.git.clone(), self.publish_base(), self.publishing.facts.clone(), self.sync.setup.home().unwrap_or_default(), self.ctx.clone());
         self.publishing.look = self.busy.spawn_cancellable_quiet(
             PUBLISH_LOOK,
@@ -276,7 +301,42 @@ impl ShaleApp {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.publishing.look = None,
             }
         }
+        self.publish_confirm_dialog(ctx);
         self.publish_takeover_dialog(ctx);
+        self.publish_personal_dialog(ctx);
+    }
+
+    /// The question of SEC-030: publish to this address? Asked once per address and branch.
+    fn publish_confirm_dialog(&mut self, ctx: &egui::Context) {
+        let Some((url, branch)) = self.publishing.confirm.clone() else { return };
+        let mut answer = None;
+        let resp = crate::dialog::Dialog::new("site-confirm-target", "Publish to this address?").width(480.0).show(ctx, |ui| {
+            crate::theme::paragraph(ui, publish::unconfirmed_words(&url, &branch));
+            crate::theme::paragraph(ui, "Publishing sends the site, the notes you chose as web pages, there. Only continue if the address is yours.");
+            ui.horizontal(|ui| {
+                if ui.button(egui::RichText::new("Publish there").strong()).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if answer.is_none() && resp.should_close() {
+            answer = Some(false);
+        }
+        match answer {
+            Some(true) => {
+                self.publishing.confirm = None;
+                let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+                match publish::confirm_target(&root, &self.publish_base(), &url, &branch) {
+                    Ok(()) => self.start_publish(false),
+                    Err(e) => self.toast(e),
+                }
+            }
+            Some(false) => self.publishing.confirm = None,
+            None => {}
+        }
     }
 
     fn publish_done(&mut self, root: &std::path::Path, r: Outcome) {
@@ -292,6 +352,7 @@ impl ShaleApp {
                 self.publishing.last = Some((now_hhmm(), Ok(done.summary)));
             }
             Err(Failure::Takeover(t)) => self.publishing.takeover = Some(t),
+            Err(Failure::Personal(found)) => self.publishing.personal = Some(found),
             Err(Failure::Cancelled) => {
                 self.publishing.last = Some((now_hhmm(), Err(Failure::Cancelled.words())));
             }
@@ -330,6 +391,6 @@ impl ShaleApp {
 
     /// The question is on screen: the keyboard belongs to it.
     pub(crate) fn publish_ask_shown(&self) -> bool {
-        self.publishing.takeover.is_some()
+        self.publishing.takeover.is_some() || self.publishing.confirm.is_some() || self.publishing.personal.is_some()
     }
 }

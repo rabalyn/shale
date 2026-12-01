@@ -24,10 +24,11 @@ mod recipe_tests;
 
 pub use message::{local, Meta};
 
-use super::{plan, rules, write};
+use super::{personal, plan, rules, write};
 use crate::busy::Cancel;
 use crate::gitsync::{self, history, lfs, Git};
 use crate::media::outside::Library;
+use crate::personal_data::Finding;
 use crate::vault::Vault;
 use crate::vault_state::PublishSettings;
 use process::{ok, run};
@@ -50,6 +51,9 @@ pub enum Failure {
     /// The target's last commit is not this vault's: the publish waits for the person to confirm
     /// that this vault takes the target over (SITE-074).
     Takeover(Takeover),
+    /// The notes to publish hold what looks like personal data and nobody has checked it yet
+    /// (SITE-092): the publish waits for the person (the window's dialog, or a command line flag).
+    Personal(Vec<Finding>),
     /// What went wrong, in git's words or Shale's.
     Error(String),
 }
@@ -66,6 +70,13 @@ impl Failure {
         match self {
             Failure::Cancelled => "The publish was stopped; the target was not changed.".into(),
             Failure::Takeover(t) => format!("{} Publish again with --take-over to replace it.", t.words()),
+            Failure::Personal(found) => {
+                let list: Vec<String> = found.iter().map(|f| format!("  {}", f.words())).collect();
+                format!(
+                    "The notes to publish hold what looks like personal data:\n{}\nCheck them, then publish again with --personal-data-checked; or exclude the notes in Settings → Publishing (or add them to exclude_notes in .shale/settings.json).",
+                    list.join("\n")
+                )
+            }
             Failure::Error(e) => e.clone(),
         }
     }
@@ -137,6 +148,8 @@ pub struct Request<'a> {
     pub device: &'a str,
     /// The person confirmed that this vault takes the target over (SITE-074).
     pub take_over: bool,
+    /// The person checked the personal data in the notes (SITE-092): the check is not made.
+    pub checked: bool,
 }
 
 /// The publish repository of the vault with this ID (SITE-063).
@@ -185,6 +198,57 @@ pub fn target(s: &PublishSettings) -> Result<(String, String), String> {
     Ok((url.to_string(), branch.to_string()))
 }
 
+/// The file that lists what this computer confirmed for the vault with this ID (SEC-030): one
+/// line per publish address and branch. It lives with the publish repository, in the data folder,
+/// never in the vault, so settings that come with the vault cannot confirm themselves.
+fn confirmed_file(base: &Path, id: &str) -> PathBuf {
+    base.join(id).join("publish-targets")
+}
+
+/// What the confirmation of an address and branch is stored as: a digest, one line.
+fn target_line(url: &str, branch: &str) -> String {
+    crate::pdf::tex::archive::sha256_hex(format!("{}\n{branch}", url.trim()).as_bytes())
+}
+
+/// The address and branch of the vault's publish settings when this computer has not confirmed
+/// them yet (SEC-030): the settings travel with the vault, so a vault from elsewhere can name an
+/// address of its own. None: confirmed, or nothing to publish to (the publish says why). A vault
+/// whose ID cannot be read or made counts as not confirmed.
+pub fn unconfirmed_target(vault: &Path, base: &Path) -> Option<(String, String)> {
+    let settings = rules::read_settings(vault).ok()?;
+    if !settings.publish.enabled {
+        return None;
+    }
+    let (url, branch) = target(&settings.publish).ok()?;
+    // no ID to look the confirmation up by: not confirmed (the confirmation then says why it fails)
+    let Ok(id) = history::ensure_vault_id(vault) else { return Some((url, branch)) };
+    let line = target_line(&url, &branch);
+    let known = crate::fsutil::read_to_string(confirmed_file(base, &id)).is_ok_and(|t| t.lines().any(|l| l.trim() == line));
+    (!known).then_some((url, branch))
+}
+
+/// The person confirmed that this vault publishes to this address and branch (SEC-030).
+pub fn confirm_target(vault: &Path, base: &Path, url: &str, branch: &str) -> Result<(), String> {
+    let id = history::ensure_vault_id(vault)?;
+    let file = confirmed_file(base, &id);
+    let mut text = crate::fsutil::read_to_string(&file).unwrap_or_default();
+    let line = target_line(url, branch);
+    if text.lines().any(|l| l.trim() == line) {
+        return Ok(());
+    }
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
+    }
+    text.push_str(&line);
+    text.push('\n');
+    crate::fsutil::write_atomic(&file, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", file.display()))
+}
+
+/// The words of a publish that waits for the confirmation of its address (SEC-030).
+pub fn unconfirmed_words(url: &str, branch: &str) -> String {
+    format!("This computer has not confirmed yet that this vault publishes to {url} (branch {branch}). The address is part of the vault's settings, which can come from another computer.")
+}
+
 /// An address without what does not make it another one: letter case, a trailing slash, `.git`.
 fn same_address(a: &str, b: &str) -> bool {
     let plain = |s: &str| s.trim().trim_end_matches('/').trim_end_matches(".git").trim_end_matches('/').to_ascii_lowercase();
@@ -206,6 +270,8 @@ fn prepare_repo(git: &Git, dir: &Path, url: &str, branch: &str, cancel: &Cancel)
     if !dir.join(".git").exists() {
         ok(git, dir, a!["init", "--quiet"], cancel)?;
     }
+    // Shale's own repository in the data folder: trusted, whatever an older version left (SEC-029)
+    gitsync::known::trust(dir).map_err(|e| format!("could not remember the repository of the publish: {e}"))?;
     ok(git, dir, a!["symbolic-ref", "HEAD", format!("refs/heads/{branch}")], cancel)?;
     let has_origin = run(git, dir, a!["remote", "get-url", gitsync::REMOTE], cancel)?.ok;
     ok(git, dir, a!["remote", if has_origin { "set-url" } else { "add" }, gitsync::REMOTE, url], cancel)?;
@@ -297,6 +363,13 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
     let name = plan::vault_name(&vault);
     if cancel.is_cancelled() {
         return Err(Failure::Cancelled);
+    }
+    if !req.checked {
+        step("Looking for personal data…");
+        let found = personal::check(&vault, &export, &settings);
+        if !found.is_empty() {
+            return Err(Failure::Personal(found));
+        }
     }
 
     step("Writing the site…");

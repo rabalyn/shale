@@ -378,6 +378,7 @@ fn sync_080_a_failed_test_sync_says_the_diagnosis_and_links_the_guide_section() 
     t.app.sync.last = Some(("12:00".into(), Err("git@x: Permission denied (publickey).".into())));
     *t.app.sync.facts.lock().unwrap() = Facts { key_encrypted: true, agent: Agent::Running, agent_has_key: false };
     assert!(std::process::Command::new("git").args(["init", "--quiet"]).arg(&t.vault).envs(hermetic().env.iter().cloned()).status().unwrap().success());
+    crate::gitsync::known::trust(&t.vault).unwrap();
     t.app.sync.remote = Some("git@x:ada/notes.git".into());
     t.open_sync_settings();
     assert!(t.shows("Last sync 12:00 failed: Your SSH key is protected by a passphrase"), "{:?}", t.painted());

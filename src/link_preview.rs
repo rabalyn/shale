@@ -231,17 +231,18 @@ pub fn fetchable(url: &str) -> String {
     }
 }
 
-/// Download a page and read it (blocking: run it in a job). Plain https (http for this computer only,
-/// `dav::check_url`), no login, 30 seconds, at most `MAX_PAGE_BYTES`.
+/// Download a page and read it (blocking: run it in a job). https only, no login, 30 seconds, at most
+/// `MAX_PAGE_BYTES`, and only servers of the public internet: a link can name this computer or its
+/// network, which a hover must not reach (SEC-058, `netguard::pin` on each hop).
 pub fn fetch_page(url: &str) -> Result<WebPage, String> {
     let url = fetchable(url);
     if url.to_ascii_lowercase().starts_with("mailto:") {
         return Err("this is a mail address, not a web page".into());
     }
     let _flow = tracing::info_span!("flow.link_preview", peer = "preview").entered();
-    let acct = dav::Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() };
+    // the address is a stranger's (a link of a note, a mail, a post): only servers of the public internet, each hop checked (SEC-058)
     let r = tracing::info_span!("flow.link_preview.request_page", peer = "web")
-        .in_scope(|| dav::request_bytes("GET", &url, &["Accept: text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5", "User-Agent: Shale link preview"], "", &acct, MAX_PAGE_BYTES))?;
+        .in_scope(|| dav::request_bytes_public("GET", &url, &["Accept: text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5", "User-Agent: Shale link preview"], MAX_PAGE_BYTES))?;
     match r.status {
         200..=299 => {}
         404 | 410 => return Err(format!("the page was not found ({})", r.status)),
@@ -1000,6 +1001,22 @@ mod tests {
         assert!(from_heading(&big, None).1.chars().count() <= MAX_NOTE_CHARS + 1);
         assert_eq!(fetchable("www.example.org"), "https://www.example.org");
         assert_eq!(fetchable("http://a.b"), "http://a.b");
+    }
+
+    // spec: SEC-058, SEC-050, SEC-062
+    #[test]
+    fn sec_058_the_preview_of_a_link_to_this_computer_or_its_network_is_refused_before_anything_is_asked() {
+        crate::netguard::ENFORCE.with(|e| e.set(true));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let closed = crate::calendar::dav::tests::closed_port();
+        for url in [format!("http://127.0.0.1:{port}/"), format!("http://127.0.0.1:{}/", closed.port), "https://192.168.1.5/".into(), "https://[::1]/".into()] {
+            let e = fetch_page(&url).unwrap_err();
+            assert!(e.contains("not on the internet"), "{url}: {e}");
+        }
+        assert!(listener.accept().is_err(), "nothing connected to the server on this computer");
+        crate::netguard::ENFORCE.with(|e| e.set(false));
     }
 
     // spec: DEV-031

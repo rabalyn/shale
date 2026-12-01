@@ -31,6 +31,26 @@ impl Default for Git {
     }
 }
 
+/// A git command with the right of its run to ask for a token (SEC-054): the right ends when this
+/// is dropped, so keep it until the child has ended. It is used as the [`Command`] it holds.
+pub(crate) struct GitCommand {
+    cmd: Command,
+    _lease: Option<askpass_channel::Lease>,
+}
+
+impl std::ops::Deref for GitCommand {
+    type Target = Command;
+    fn deref(&self) -> &Command {
+        &self.cmd
+    }
+}
+
+impl std::ops::DerefMut for GitCommand {
+    fn deref_mut(&mut self) -> &mut Command {
+        &mut self.cmd
+    }
+}
+
 /// The result of a command that ran.
 #[derive(Debug)]
 pub(crate) struct Out {
@@ -47,17 +67,39 @@ impl Out {
 
 impl Git {
     /// `git -C <dir> args…` with stdin closed, no prompts and no inherited repository variables.
-    pub(crate) fn command(&self, dir: &Path, args: &[&OsStr]) -> Command {
-        let mut c = crate::program::command(&self.program);
+    pub(crate) fn command(&self, dir: &Path, args: &[&OsStr]) -> GitCommand {
+        // SEC-060: git, and whatever a repository's own configuration makes it start, runs inside a sandbox
+        let mut c = crate::program::confined(&self.program, &confine::policy(self, dir, args));
+        if refuses(dir, args) {
+            // SEC-029: nothing runs in a repository that is not trusted; git is pointed at a
+            // folder that is none, and fails
+            c.arg("--git-dir").arg(no_hooks_dir().join("not-a-repository")).args(["rev-parse", "--git-dir"]);
+            return GitCommand { cmd: self.finish_command(c), _lease: None };
+        }
+        c.args(hardening(args.first().is_some_and(|a| *a == "lfs") && args.get(1).is_some_and(|a| *a == "install")));
         c.arg("-C").arg(dir);
         // hidden git-lfs (tests): `git lfs …` becomes an unknown git command, which fails everywhere
         #[cfg(test)]
         if args.first().is_some_and(|a| *a == "lfs") && self.env.iter().any(|(k, _)| k == NO_LFS) {
             c.arg("lfs-is-hidden-by-the-test");
-            return self.finish_command(c);
+            return GitCommand { cmd: self.finish_command(c), _lease: None };
         }
         c.args(args);
-        self.finish_command(c)
+        self.leased(self.finish_command(c))
+    }
+
+    /// `c` as the run of a git that asks Shale for passwords gets it: with the nonce and the channel
+    /// of this run in its environment, valid until the returned value is dropped (SEC-054). A
+    /// `Git` without the helper (SYNC-054), or a process that cannot make a channel, gets none.
+    fn leased(&self, mut c: Command) -> GitCommand {
+        let asks = self.env.iter().any(|(k, v)| k == credentials::ASKPASS_ENV && v == "1");
+        let lease = asks.then(askpass_channel::lease).and_then(Result::ok);
+        if let Some(lease) = &lease {
+            c.envs(lease.env());
+            #[cfg(test)]
+            lease.keyring_of(&self.env);
+        }
+        GitCommand { cmd: c, _lease: lease }
     }
 
     fn finish_command(&self, mut c: Command) -> Command {
@@ -65,6 +107,7 @@ impl Git {
         for v in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_NAMESPACE"] {
             c.env_remove(v);
         }
+        c.env("TMPDIR", confine::temp_dir());
         c.env("GIT_TERMINAL_PROMPT", "0");
         c.env("GIT_MERGE_AUTOEDIT", "no");
         c.env("LC_ALL", "C");
@@ -75,7 +118,12 @@ impl Git {
     }
 
     pub(crate) fn run(&self, dir: &Path, args: &[&OsStr]) -> Result<Out, String> {
+        // a repository that Shale makes itself is one it trusts (SYNC-004, SYNC-076)
+        let makes = args.first().is_some_and(|a| *a == "init") && !is_repo(dir);
         let o: Output = self.command(dir, args).output().map_err(|e| format!("git could not be started ({}): {e}", self.program.display()))?;
+        if makes && o.status.success() {
+            known::trust(dir).map_err(|e| e.to_string())?;
+        }
         Ok(Out { ok: o.status.success(), stdout: o.stdout, stderr: hide_passwords(String::from_utf8_lossy(&o.stderr).trim()) })
     }
 
@@ -92,7 +140,7 @@ impl Git {
 
     /// The installed git's version line, or None without git (SYNC-003).
     pub fn version(&self) -> Option<String> {
-        let mut c = crate::program::command(&self.program);
+        let mut c = crate::program::confined(&self.program, &crate::sandbox::policies::git::probe(&self.program, None));
         c.arg("--version");
         let o = self.finish_command(c).output().ok()?;
         o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
@@ -109,9 +157,64 @@ pub fn is_repo(vault: &Path) -> bool {
     vault.join(".git").exists()
 }
 
+/// The vault uses its own `.git`: it has one, and the person said to use it or Shale made it
+/// (SYNC-076, SEC-029). A `.git` that is not trusted is left alone, as if there were none: the
+/// history goes to the separate store (SYNC-030) and nothing syncs.
+pub fn uses_repo(vault: &Path) -> bool {
+    is_repo(vault) && known::is_trusted(vault)
+}
+
+/// A folder in Shale's data folder that is no repository, for the calls that need a folder to run in.
+pub(crate) fn no_hooks_dir() -> &'static Path {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("no-hooks");
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    })
+}
+
+/// What every git call gets as `core.hooksPath` (SEC-029): a path below a plain file, so it names no
+/// folder, no hook is found there, and nothing (git-lfs writes its hooks into that folder when a
+/// filter runs) can make one.
+fn hooks_blocker() -> &'static Path {
+    static FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    FILE.get_or_init(|| {
+        let file = no_hooks_dir().join("not-a-folder");
+        let _ = std::fs::write(&file, b"core.hooksPath of every git call of Shale points below this file\n");
+        file.join("hooks")
+    })
+}
+
+/// Settings every git call gets on its command line, which beat those of a repository's own
+/// `config` (SEC-029): no file system monitor, no hooks, no signing, no untracked cache, and no symbolic
+/// links: one in the repository is checked out as a plain file holding its target (SEC-056).
+fn hardening(keep_hooks_folder: bool) -> Vec<OsString> {
+    let mut hooks = OsString::from("core.hooksPath=");
+    hooks.push(hooks_blocker());
+    let mut out = vec![];
+    let mut settings = vec![OsString::from("core.fsmonitor=false"), OsString::from("commit.gpgsign=false"), OsString::from("core.untrackedCache=false"), OsString::from("core.symlinks=false")];
+    // `git lfs install` writes its hooks into the folder `core.hooksPath` names: for the person who uses git by hand, they belong in the repository's own
+    if !keep_hooks_folder {
+        settings.push(hooks);
+    }
+    for setting in settings {
+        out.push(OsString::from("-c"));
+        out.push(setting);
+    }
+    out
+}
+
+/// A call in a folder whose own `.git` is not trusted, and that does not name another git
+/// directory (the separate history store does): it is not started (SEC-029).
+fn refuses(dir: &Path, args: &[&OsStr]) -> bool {
+    let named = args.first().is_some_and(|a| a.to_string_lossy().starts_with("--git-dir"));
+    !named && is_repo(dir) && !known::is_trusted(dir)
+}
+
 /// The URL of `origin`, if there is one.
 pub fn remote_url(git: &Git, vault: &Path) -> Option<String> {
-    if !is_repo(vault) {
+    if !uses_repo(vault) {
         return None;
     }
     let o = git.run(vault, args!["remote", "get-url", REMOTE]).ok()?;
@@ -128,17 +231,28 @@ pub fn hide_passwords(text: &str) -> String {
         out.push_str(head);
         let end = tail.find(|c: char| matches!(c, '/' | '?' | '#' | '\\' | '\'' | '"') || c.is_whitespace()).unwrap_or(tail.len());
         let (authority, after) = tail.split_at(end);
+        let web = head.to_ascii_lowercase().ends_with("http://") || head.to_ascii_lowercase().ends_with("https://");
         match authority.rsplit_once('@') {
             Some((userinfo, host)) if userinfo.contains(':') => {
                 let user = userinfo.split(':').next().unwrap_or("");
                 out.push_str(&format!("{user}:***@{host}"));
             }
+            // a token as the user name (SEC-031)
+            Some((userinfo, host)) if web && looks_like_token(userinfo) => out.push_str(&format!("***@{host}")),
             _ => out.push_str(authority),
         }
         rest = after;
     }
     out.push_str(rest);
     out
+}
+
+/// A user name in a web address that is a secret token (`https://ghp_…@github.com/…`): the usual
+/// prefixes of the big hosts, or a long run of letters and digits (SEC-031).
+fn looks_like_token(user: &str) -> bool {
+    let lower = user.to_ascii_lowercase();
+    ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "gldt-", "glptt-"].iter().any(|p| lower.starts_with(p))
+        || (user.len() >= 32 && user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && user.chars().any(|c| c.is_ascii_digit()) && user.chars().any(|c| c.is_ascii_alphabetic()))
 }
 
 /// An absolute folder path as a remote: a Unix path, or on every system a Windows one (`C:\…`,
@@ -175,6 +289,9 @@ pub fn check_url(url: &str) -> Result<(), String> {
         if userinfo.contains(':') {
             return Err("The address has a password in it. Remove it and use a git credential helper or an SSH key instead; a password in the address is stored in plain text.".into());
         }
+        if (scheme == "https" || scheme == "http") && looks_like_token(userinfo) {
+            return Err("The address has an access token in it. Remove it and keep the token in Shale's token field or a git credential helper; a token in the address is stored in plain text.".into());
+        }
         if scheme == "http" || scheme == "git" {
             let host = if host_port.starts_with('[') { host_port.split_inclusive(']').next().unwrap_or("") } else { host_port.split(':').next().unwrap_or("") };
             if !["localhost", "127.0.0.1", "[::1]"].contains(&host) {
@@ -209,8 +326,11 @@ pub fn connect(git: &Git, vault: &Path, url: &str) -> Result<(), String> {
     let url = url.trim();
     if !is_repo(vault) {
         git.ok(vault, args!["init", "--quiet"])?;
+        // (`Git::run` trusts a repository it made, before anything else runs in it)
         // media files go to LFS from the first commit on (SYNC-017)
         lfs::prepare_new(git, vault)?;
+    } else if !known::is_trusted(vault) {
+        return Err("This folder's own git repository is not trusted yet. Answer the question about it first (Settings → Sync).".into());
     }
     let has_origin = git.run(vault, args!["remote", "get-url", REMOTE])?.ok;
     if has_origin {
@@ -218,8 +338,6 @@ pub fn connect(git: &Git, vault: &Path, url: &str) -> Result<(), String> {
     } else {
         git.ok(vault, args!["remote", "add", REMOTE, url])?;
     }
-    // a repository Shale made or was told to use: opening the vault does not ask about it (SYNC-076)
-    known::mark_known(vault).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -248,6 +366,9 @@ pub struct Options {
     pub stamp: String,
     /// The holding window of the chat archive (CHAT-443): what it holds is not committed yet.
     pub holding: Option<holding::Holding>,
+    /// The folders whose files may hold personal data (the folders of Shale's default ignore rules, SYNC-089): with a
+    /// remote, a file in one of them that the person has not checked is not pushed (SYNC-092).
+    pub private_folders: Vec<String>,
 }
 
 impl Options {
@@ -271,6 +392,8 @@ pub struct Report {
     pub remote: bool,
     /// The local branch is now on the remote.
     pub pushed: bool,
+    /// Files that may hold personal data and wait for the person's check: the push did not happen (SYNC-092).
+    pub blocked: Vec<guard::Finding>,
 }
 
 impl Report {
@@ -289,6 +412,8 @@ impl Report {
         }
         if !self.remote {
             parts.push("no remote (local history only)".into());
+        } else if !self.blocked.is_empty() {
+            parts.push(guard::summary(&self.blocked));
         } else if self.pushed {
             parts.push("up to date with the remote".into());
         }
@@ -364,6 +489,9 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
     if !is_repo(vault) {
         return Err("The vault is not a git repository".into());
     }
+    if !known::is_trusted(vault) {
+        return Err("The vault's git repository is not trusted: nothing was synced (Settings → Sync asks about it)".into());
+    }
     let inspect = tracing::info_span!("flow.git_sync.inspect", peer = "git").entered();
     let mut branch = ensure_idle(git, vault)?;
     let ident = identity(git, vault)?;
@@ -378,10 +506,17 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
     // 1. commit everything (SYNC-006)
     let commit_local = tracing::info_span!("flow.git_sync.commit_local", peer = "git").entered();
     let held = opts.holding.as_ref().map(|h| holding::held(vault, h)).unwrap_or_default();
-    let mut add: Vec<OsString> = ["add", "-A", "--", ".", ":(exclude,glob)**/.shale-tmp-*", ":(exclude).shale/undo"].iter().map(OsString::from).collect();
+    let mut add: Vec<OsString> = ["add", "-A", "--", ".", ":(exclude,glob)**/.shale-tmp-*", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json"].iter().map(OsString::from).collect();
     add.extend(held.iter().map(|p| literal_exclude(p)));
     let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
     git.ok(vault, &add)?;
+    // SYNC-092: with a remote, a file that may hold personal data and was not checked is not committed
+    let has_remote = git.run(vault, args!["remote", "get-url", REMOTE])?.ok;
+    if has_remote {
+        let held_back = guard::findings(git, vault, &opts.private_folders, &guard::staged(git, vault)?, false);
+        guard::hold_back(git, vault, &held_back)?;
+        report.blocked = held_back;
+    }
     let staged = git.ok(vault, args!["diff", "--cached", "--name-only", "-z"])?;
     report.committed = staged.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).count();
     if report.committed > 0 {
@@ -391,7 +526,7 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
     drop(commit_local);
 
     // 2. with a remote: fetch, merge, push (SYNC-007), a few times if the remote moves on
-    if !git.run(vault, args!["remote", "get-url", REMOTE])?.ok {
+    if !has_remote {
         return Ok(report);
     }
     report.remote = true;
@@ -403,6 +538,7 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
         }
         let remote_ref = format!("refs/remotes/{REMOTE}/{branch}");
         let remote_tip = rev(git, vault, &remote_ref)?;
+        let push_base = remote_tip.clone();
         if let Some(theirs) = remote_tip.as_ref().filter(|t| rev(git, vault, "HEAD").ok().flatten().as_ref() != Some(*t)) {
             // another device rewrote the history to remove deleted chat messages (CHAT-449)
             let repo = history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
@@ -420,6 +556,16 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
         }
         if rev(git, vault, "HEAD")?.is_none() {
             // an empty repository and an empty remote: nothing to push yet
+            return Ok(report);
+        }
+        // SYNC-092: what the push would send, checked for personal data; the files already committed are found here
+        let unpushed = guard::unpushed(git, vault, push_base.as_deref())?;
+        for f in guard::findings(git, vault, &opts.private_folders, &unpushed, true) {
+            if !report.blocked.iter().any(|b| b.path == f.path) {
+                report.blocked.push(f);
+            }
+        }
+        if !report.blocked.is_empty() {
             return Ok(report);
         }
         // SYNC-021: the files first, so the pointers never reach the remote without them
@@ -607,18 +753,20 @@ fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &m
             }
         };
         let (ours, theirs) = (blob(2)?, blob(3)?);
-        let abs = vault.join(path);
+        // a link in the way (also in a folder of the path) is never written through (SEC-047)
+        let abs = crate::vault::write_path(vault, &vault.join(path)).map_err(|e| e.to_string())?;
         match (ours, theirs) {
             (Some(o), Some(t)) => {
                 if path == STATE_PATH {
-                    crate::fsutil::write_atomic(&abs, &o).map_err(|e| e.to_string())?;
+                    crate::fsutil::write_atomic_in(vault, &abs, &o).map_err(|e| e.to_string())?;
                 } else {
                     // a pointer whose file this repository holds is written as the file, so a
                     // copy of an LFS file is playable and goes back into LFS (SYNC-022)
-                    crate::fsutil::write_atomic(&abs, &lfs::expand(git, vault, t.clone())).map_err(|e| e.to_string())?;
+                    crate::fsutil::write_atomic_in(vault, &abs, &lfs::expand(git, vault, t.clone())).map_err(|e| e.to_string())?;
                     if o != t {
-                        let copy = conflict_name(Path::new(path), &opts.stamp, |p| vault.join(p).exists() || taken.iter().any(|x| x == p));
-                        crate::fsutil::write_atomic(&vault.join(&copy), &lfs::expand(git, vault, o)).map_err(|e| e.to_string())?;
+                        let copy = conflict_name(Path::new(path), &opts.stamp, |p| std::fs::symlink_metadata(vault.join(p)).is_ok() || taken.iter().any(|x| x == p));
+                        let copy_abs = crate::vault::write_path(vault, &vault.join(&copy)).map_err(|e| e.to_string())?;
+                        crate::fsutil::write_atomic_in(vault, &copy_abs, &lfs::expand(git, vault, o)).map_err(|e| e.to_string())?;
                         add.push(copy.to_string_lossy().into_owned());
                         report.conflicts.push((PathBuf::from(path), copy.clone()));
                         taken.push(copy);
@@ -626,7 +774,7 @@ fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &m
                 }
             }
             // one side deleted it, the other changed it: keep the changed version
-            (Some(c), None) | (None, Some(c)) => crate::fsutil::write_atomic(&abs, &c).map_err(|e| e.to_string())?,
+            (Some(c), None) | (None, Some(c)) => crate::fsutil::write_atomic_in(vault, &abs, &c).map_err(|e| e.to_string())?,
             // both deleted (renamed apart): nothing to keep at this path
             (None, None) => {
                 git.ok(vault, args!["rm", "--quiet", "--cached", "--ignore-unmatch", "--", format!(":(literal){path}")])?;
@@ -707,10 +855,14 @@ pub fn host_name() -> String {
     "this computer".into()
 }
 
+pub mod askpass_channel;
+mod confine;
 pub mod credentials;
 pub mod detect;
+pub mod guard;
 pub mod history;
 pub mod holding;
+pub mod ignore;
 pub mod install;
 pub mod install_ui;
 pub mod known;
@@ -719,6 +871,7 @@ pub mod managed;
 pub mod movein;
 pub mod moveout;
 pub mod purge;
+pub mod scan;
 pub mod sources;
 pub mod status;
 pub mod wizard;
@@ -760,11 +913,19 @@ pub fn hide_lfs(git: &mut Git) {
 
 // the fake programs are shell scripts: these run on Unix
 #[cfg(test)]
+pub(crate) mod askpass_channel_tests;
+#[cfg(test)]
 mod credentials_tests;
+#[cfg(test)]
+mod decisions_tests;
 #[cfg(test)]
 mod detect_tests;
 #[cfg(test)]
+mod guard_tests;
+#[cfg(test)]
 mod holding_tests;
+#[cfg(test)]
+mod ignore_tests;
 #[cfg(all(test, unix))]
 mod install_tests;
 #[cfg(all(test, unix))]
@@ -783,3 +944,5 @@ mod purge_tests;
 mod sources_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, unix))]
+mod trust_tests;

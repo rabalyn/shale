@@ -51,6 +51,8 @@ fontdb = { version = "0.24", default-features = false, features = ["fs", "memmap
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 # names and paths of links are compared in NFC (NET-014)
 unicode-normalization = { version = "0.1", default-features = false }
+# the emoji table of the chat's input box (CHAT-521): Unicode's emoji list with the gemoji shortcodes; (MIT OR Apache-2.0) AND Unicode-3.0, already in the tree through matrix-sdk-ui
+emojis = "0.9"
 # the native file dialog of the compose box (SOC-058): the xdg-desktop-portal on Linux (no GTK, and no
 # Wayland handle code: the dialog has no parent window), the system dialog on macOS and Windows
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
@@ -61,6 +63,9 @@ biblatex = "0.12"
 hayagriva = { version = "0.10", default-features = false, features = ["biblatex"] }
 # the reader of those CSL files (the one of hayagriva; patched below)
 citationberg = "0.7"
+# the CommonMark reader of the chat's input box (CHAT-503, #847): Shale's own walk over its events writes the HTML subset
+# of the Matrix spec, so no markup it does not know can come out; without the `html` writer and the command-line parser
+pulldown-cmark = { version = "0.13", default-features = false }
 # the length of a post in graphemes, as Bluesky counts it (SOC-052)
 unicode-segmentation = "1"
 # the Typst engine (ADR-0053, #705): the feature `typst`, on by default
@@ -78,6 +83,8 @@ matrix-sdk-ui = { version = "0.20", default-features = false, features = ["rustl
 # the SDK's base types: the reason a message cannot be decrypted (`crypto::types::events::UtdCause`), which the SDK's
 # own crates do not re-export
 matrix-sdk-base = { version = "0.20", default-features = false, features = ["e2e-encryption"], optional = true }
+# the MIME type that `Timeline::send_attachment` takes (CHAT-528): already in the tree through the SDK, the same 0.3
+mime = { version = "0.3", optional = true }
 # the streams of the room list and of the timelines (`StreamExt`)
 futures-util = { version = "0.3", default-features = false, optional = true }
 
@@ -93,7 +100,7 @@ typst = ["dep:typst", "dep:typst-layout", "dep:typst-pdf"]
 # The embedded Matrix client (CHAT-001, ADR-0045). On by default (owner decision, #843; the sources become optional
 # plugins later, #842); `--no-default-features --features typst` builds without it, and `scripts/land.sh` and
 # `scripts/cross-check.sh` check that build too, so the `cfg(feature = "matrix")` gate keeps compiling (CHAT-008).
-matrix = ["dep:matrix-sdk", "dep:matrix-sdk-base", "dep:matrix-sdk-ui", "dep:futures-util", "dep:tokio"]
+matrix = ["dep:matrix-sdk", "dep:matrix-sdk-base", "dep:matrix-sdk-ui", "dep:futures-util", "dep:tokio", "dep:mime"]
 
 [dev-dependencies]
 # unique temp folders for tests (DEV-052)
@@ -186,7 +193,9 @@ security-framework = "3.7"
 security-framework-sys = "2.17"
 
 # PDF rendering (hayro) needs crates that are not in the offline build cache;
-# their unmodified sources are kept in vendor/ (licences: MIT / Apache-2.0 / BSD-3-Clause).
+# their sources are kept in vendor/ (licences: MIT / Apache-2.0 / BSD-3-Clause). Most are the crates.io
+# sources unmodified; the few changes (also vendor/PATCHES.md) are listed in vendor/CHECKSUMS, which scripts/check-vendor.sh
+# checks file by file (FORGE-029).
 [patch.crates-io]
 brotli = { path = "vendor/brotli-8.0.4" }
 # the CSL reader of hayagriva with quick-xml 0.41 for 0.38.4, which RUSTSEC-2026-0194 and RUSTSEC-2026-0195 hit (#646)

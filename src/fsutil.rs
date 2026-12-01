@@ -41,32 +41,98 @@ enum Perms {
 /// Replace `path` with `bytes` in one step (see the module comment). Makes no folders.
 /// An existing file keeps its permissions; a new one gets the default for new files.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_atomic_with(path, Perms::Normal, |f| f.write_all(bytes))
+    write_atomic_with(path, Perms::Normal, true, |f| f.write_all(bytes))
+}
+
+/// [`write_atomic`] for a file inside the vault `root` (SEC-056): a link at `path`, or in a folder
+/// of it below `root`, is an error (`ensure_no_links`) and is never followed. Should a link appear
+/// at `path` after the check, the write replaces the link itself and writes nothing into what it
+/// pointed at.
+pub fn write_atomic_in(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    ensure_no_links(root, path)?;
+    write_atomic_with(path, Perms::Normal, false, |f| f.write_all(bytes))
 }
 
 /// Like [`write_atomic`], for files only the owner may read (settings, tokens): the file is
 /// created with mode 0600, so it is never readable by others, not even for a moment.
 pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_atomic_with(path, Perms::Private, |f| f.write_all(bytes))
+    write_atomic_with(path, Perms::Private, true, |f| f.write_all(bytes))
 }
 
 /// Create `path` with `bytes`; fails with `AlreadyExists` if something is there already.
 /// The file appears complete or not at all, and an existing file is never clobbered.
 pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    create_new_with(path, |f| f.write_all(bytes))
+    create_new_with(path, Perms::Normal, |f| f.write_all(bytes))
+}
+
+/// [`create_new`] for a file only the owner may read (mode 0600, SEC-048): saved chats, for one.
+pub fn create_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    create_new_with(path, Perms::Private, |f| f.write_all(bytes))
 }
 
 /// Copy the file `src` to `dest`, which must not exist (`AlreadyExists` otherwise). Atomic like
-/// [`create_new`]; the copy keeps the permissions of the original.
+/// [`create_new`]; the copy keeps the read and execute bits of the original, but never a setuid,
+/// setgid or sticky bit, nor write access for group and others, and never more than the umask
+/// allowed for a new file (SEC-049).
 pub fn copy_new(src: &Path, dest: &Path) -> io::Result<()> {
     let mut from = File::open(src).map_err(|e| named(src, e))?;
-    create_new_with(dest, |f| io::copy(&mut from, f).map(|_| ()))?;
+    create_new_with(dest, Perms::Normal, |f| io::copy(&mut from, f).map(|_| ()))?;
     #[cfg(unix)]
     {
+        use std::os::unix::fs::PermissionsExt;
         // best effort: the content is safely in place, a failure here is not worth an error
-        let _ = from.metadata().and_then(|m| fs::set_permissions(dest, m.permissions()));
+        if let (Ok(from_meta), Ok(made)) = (from.metadata(), fs::metadata(dest)) {
+            let _ = fs::set_permissions(dest, fs::Permissions::from_mode(copied_mode(from_meta.permissions().mode(), made.permissions().mode())));
+        }
     }
     Ok(())
+}
+
+/// The mode of a copy: the owner, group and other bits of `src`, without setuid, setgid, sticky and
+/// the write bits of group and others, and only what the freshly made file (`made`, which the umask
+/// shaped: `0666 & !umask`) allows; the execute bits are kept for the classes that may read it.
+#[cfg(unix)]
+fn copied_mode(src: u32, made: u32) -> u32 {
+    let mut mode = src & 0o755;
+    for shift in [3, 0] {
+        // the umask took the read bit of this class from a new file: it gets no access at all
+        if made >> shift & 0o4 == 0 {
+            mode &= !(0o7 << shift);
+        }
+    }
+    mode
+}
+
+/// Refuse a link in the way of a write: an error when `path` or any folder of it below `root` is a
+/// symbolic link (or, on Windows, a junction or other reparse point), so that a write cannot leave
+/// the vault through a link another program, or a synced folder, put there (SEC-047). Components
+/// that do not exist yet are fine (they are made by the caller, as plain folders); `root` itself and
+/// what is above it are not looked at. `path` must be below `root`, else it is refused.
+pub fn ensure_no_links(root: &Path, path: &Path) -> io::Result<()> {
+    let rest = path.strip_prefix(root).map_err(|_| named(path, io::Error::new(io::ErrorKind::InvalidInput, "outside the folder")))?;
+    let mut cur = root.to_path_buf();
+    for c in rest.components() {
+        cur.push(c);
+        match fs::symlink_metadata(&cur) {
+            Ok(m) if is_link(&m) => return Err(named(&cur, io::Error::new(io::ErrorKind::PermissionDenied, "a link: Shale does not write through links in a vault"))),
+            Ok(_) => {}
+            // nothing here yet: nothing below can be a link either
+            Err(_) => break,
+        }
+    }
+    Ok(())
+}
+
+/// Is this a symbolic link, or on Windows a junction or any reparse point?
+fn is_link(m: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        m.file_type().is_symlink() || m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    m.file_type().is_symlink()
 }
 
 /// Open a file for reading. On Windows a file that is being replaced at that moment (by an
@@ -199,12 +265,16 @@ pub fn removable_folder(data: &Path, folder: &Path, allowed: &[PathBuf], what: &
 /// folder when there is one (already private), else in the system temp folder, where an existing
 /// path of that name that is not a folder of the current user is refused.
 pub fn private_temp_root(prefix: &str) -> io::Result<PathBuf> {
+    private_temp_root_in(&crate::userdirs::runtime_dir().unwrap_or_else(crate::userdirs::temp_dir), prefix)
+}
+
+/// [`private_temp_root`] below the folder `base`, which the caller picked (a short one, for a socket).
+pub fn private_temp_root_in(base: &Path, prefix: &str) -> io::Result<PathBuf> {
     #[cfg(unix)]
     let who = unsafe { libc::geteuid() }.to_string();
     // Windows: the system temp folder is the user's own (`%TEMP%` inside the profile, DATA-014)
     #[cfg(not(unix))]
     let who = String::from("user");
-    let base = crate::userdirs::runtime_dir().unwrap_or_else(crate::userdirs::temp_dir);
     let dir = base.join(format!("{prefix}-{who}"));
     if let Ok(m) = fs::symlink_metadata(&dir) {
         #[cfg(unix)]
@@ -510,6 +580,36 @@ fn renameat2_noreplace(_: &Path, _: &Path) -> Option<io::Result<()>> {
     None
 }
 
+/// What names this very file or folder, not only its path: the device and inode, on Windows the
+/// volume and file index. Two paths with the same identity are the same thing; a folder that was
+/// replaced by a copy has another one. None when the system cannot say (SEC-029).
+#[cfg(unix)]
+pub fn entry_identity(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let m = fs::metadata(path).ok()?;
+    Some(format!("unix:{}:{}", m.dev(), m.ino()))
+}
+
+#[cfg(windows)]
+pub fn entry_identity(path: &Path) -> Option<String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS};
+    // backup semantics: a folder can be opened like this
+    let file = fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path).ok()?;
+    // SAFETY: the handle is open for the whole call, and the structure is plain data.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return None;
+    }
+    Some(format!("win:{:x}:{:x}:{:x}", info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow))
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn entry_identity(_path: &Path) -> Option<String> {
+    None
+}
+
 /// A path as people and Windows programs write it: `canonicalize` makes `\\?\C:\x` of `C:\x`, and
 /// Shale never stores or shows that prefix. On other systems the path is returned as it is.
 pub fn plain_path(path: PathBuf) -> PathBuf {
@@ -664,8 +764,8 @@ pub fn rename_replace(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
-fn write_atomic_with(path: &Path, perms: Perms, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
-    let target = resolve(path)?;
+fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    let target = if follow_link { resolve(path)? } else { path.to_path_buf() };
     let existing = match fs::metadata(&target) {
         Ok(m) if m.is_dir() => return Err(named(path, io::Error::other("is a folder"))),
         Ok(m) => Some(m.permissions()),
@@ -678,11 +778,11 @@ fn write_atomic_with(path: &Path, perms: Perms, fill: impl FnOnce(&mut File) -> 
     Ok(())
 }
 
-fn create_new_with(path: &Path, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+fn create_new_with(path: &Path, perms: Perms, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     if fs::symlink_metadata(path).is_ok() {
         return Err(named(path, io::Error::new(io::ErrorKind::AlreadyExists, "the file exists")));
     }
-    let (_guard, tmp) = write_temp(path, Perms::Normal, None, fill)?;
+    let (_guard, tmp) = write_temp(path, perms, None, fill)?;
     // the guard removes the temporary name whether the move worked (it is gone then) or not
     rename_noreplace(&tmp, path).map_err(|e| named(path, e))?;
     sync_dir(path.parent().unwrap_or(Path::new(".")));
@@ -844,6 +944,16 @@ pub(crate) fn eventually(mut check: impl FnMut() -> bool) -> bool {
         }
         ok
     })
+}
+
+#[cfg(test)]
+/// A symbolic link `link` to `target`, or false when this system does not let the test make one.
+pub(crate) fn try_link(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let made = if target.is_dir() { std::os::windows::fs::symlink_dir(target, link) } else { std::os::windows::fs::symlink_file(target, link) };
+    made.is_ok()
 }
 
 #[cfg(test)]
@@ -1166,6 +1276,71 @@ mod tests {
         assert!(copy_new(&d.join("missing"), &d.join("other")).is_err());
         assert!(!d.join("other").exists());
         assert_eq!(names(&d), vec!["dest", "src"]);
+    }
+
+    // spec: SEC-047
+    #[cfg(unix)]
+    #[test]
+    fn sec_047_a_link_in_the_path_below_the_root_is_refused() {
+        let d = tmp("nolinks");
+        let outside = tmp("nolinks-outside");
+        fs::create_dir_all(d.join("a/b")).unwrap();
+        fs::write(outside.join("f"), "x").unwrap();
+        std::os::unix::fs::symlink(&*outside, d.join("a/link")).unwrap();
+        std::os::unix::fs::symlink(outside.join("f"), d.join("a/filelink")).unwrap();
+        ensure_no_links(&d, &d.join("a/b/new/deeper.md")).unwrap();
+        ensure_no_links(&d, &d).unwrap();
+        for bad in [d.join("a/link"), d.join("a/link/x.md"), d.join("a/link/x/y.md"), d.join("a/filelink")] {
+            assert_eq!(ensure_no_links(&d, &bad).unwrap_err().kind(), io::ErrorKind::PermissionDenied, "{}", bad.display());
+        }
+        assert_eq!(ensure_no_links(&d, &outside.join("f")).unwrap_err().kind(), io::ErrorKind::InvalidInput, "a path outside the root");
+    }
+
+    // spec: SEC-056, SEC-062
+    #[test]
+    fn sec_056_write_atomic_in_never_writes_into_what_a_link_points_at() {
+        let d = tmp("writein");
+        let outside = tmp("writein-outside");
+        fs::write(outside.join("f"), "outside").unwrap();
+        if !super::try_link(&outside.join("f"), &d.join("note.md")) {
+            println!("sec_056: no link can be made here, skipped");
+            return;
+        }
+        let err = write_atomic_in(&d, &d.join("note.md"), b"new").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read_to_string(outside.join("f")).unwrap(), "outside", "the target of the link is untouched");
+        // a plain file, or none, is written
+        write_atomic_in(&d, &d.join("plain.md"), b"one").unwrap();
+        write_atomic_in(&d, &d.join("plain.md"), b"two").unwrap();
+        assert_eq!(fs::read_to_string(d.join("plain.md")).unwrap(), "two");
+    }
+
+    // spec: SEC-049
+    #[cfg(unix)]
+    #[test]
+    fn sec_049_a_copy_has_no_special_bits_and_no_write_access_for_others() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("copymode");
+        fs::write(d.join("src"), "x").unwrap();
+        fs::set_permissions(d.join("src"), fs::Permissions::from_mode(0o6777)).unwrap();
+        copy_new(&d.join("src"), &d.join("dest")).unwrap();
+        let mode = fs::metadata(d.join("dest")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o7000, 0, "no setuid, setgid or sticky bit: {mode:o}");
+        assert_eq!(mode & 0o022, 0, "no write access for group and others: {mode:o}");
+        assert_eq!(mode & 0o700, 0o700, "the owner keeps what the original gave: {mode:o}");
+        assert_eq!(copied_mode(0o777, 0o600), 0o700, "a umask of 077 leaves nothing to group and others");
+        assert_eq!(copied_mode(0o664, 0o644), 0o644);
+    }
+
+    // spec: SEC-048
+    #[cfg(unix)]
+    #[test]
+    fn sec_048_a_private_new_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("newprivate");
+        create_new_private(&d.join("chat.md"), b"hi").unwrap();
+        assert_eq!(fs::metadata(d.join("chat.md")).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(create_new_private(&d.join("chat.md"), b"again").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
     }
 
     // spec: DATA-004, DATA-013
@@ -1531,7 +1706,8 @@ mod tests {
                 let p = e.path();
                 if p.is_dir() {
                     // the benchmark harness (BUILD-038) writes generated data into temporary folders and its own result files: no user data
-                    if p.file_name().is_some_and(|n| n != "bench") {
+                    // a folder `x_tests` holds the submodules of `x_tests.rs`: test code like it
+                    if p.file_name().is_some_and(|n| n != "bench" && !n.to_string_lossy().ends_with("_tests")) {
                         stack.push(p);
                     }
                     continue;

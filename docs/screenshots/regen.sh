@@ -111,6 +111,14 @@ while IFS=$'\001' read -r name size view steps vault env; do
         rm -rf "$tmp/vault-$name"
         mkdir -p "$tmp/vault-$name"
         cp -r "$here/$vault" "$tmp/vault-$name/"
+        # a fixture cannot hold a `.git` folder (a repository inside a repository): it has `dot-git`, which becomes `.git` here
+        if [ -d "$tmp/vault-$name/$(basename "$vault")/dot-git" ]; then
+            mv "$tmp/vault-$name/$(basename "$vault")/dot-git" "$tmp/vault-$name/$(basename "$vault")/.git"
+        fi
+        # likewise a `.gitignore` would apply to the fixture folder inside this repository: `dot-gitignore`
+        if [ -f "$tmp/vault-$name/$(basename "$vault")/dot-gitignore" ]; then
+            mv "$tmp/vault-$name/$(basename "$vault")/dot-gitignore" "$tmp/vault-$name/$(basename "$vault")/.gitignore"
+        fi
         args+=(--vault "$tmp/vault-$name/$(basename "$vault")")
     fi
     echo "== $name"

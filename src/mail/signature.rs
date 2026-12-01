@@ -62,12 +62,15 @@ fn signature_start(html: &str) -> Option<usize> {
     best
 }
 
+/// The longest content id that is read; a reference is short, and a text of `cid:cid:cid:` is not read to its end from each.
+const MAX_CID: usize = 256;
+
 /// The `cid:` references of the HTML with their positions, lowercase.
 fn cid_refs(html: &str) -> Vec<(String, usize)> {
     let low = html.to_ascii_lowercase();
     low.match_indices("cid:")
         .map(|(i, _)| {
-            let id: String = low[i + 4..].chars().take_while(|c| !matches!(c, '"' | '\'' | ')' | '>' | ' ' | '\n' | '\r' | '<')).collect();
+            let id: String = low[i + 4..].chars().take(MAX_CID).take_while(|c| !matches!(c, '"' | '\'' | ')' | '>' | ' ' | '\n' | '\r' | '<')).collect();
             (id, i)
         })
         .collect()
@@ -95,5 +98,22 @@ pub fn classify(attachments: &mut [Attachment], html: Option<&str>) {
         if !in_body && (in_signature || (a.data.len() < SMALL_PICTURE && typical_name(&a.name))) {
             a.kind = AttKind::SignatureImage;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: SEC-046
+    #[test]
+    fn sec_046_content_ids_are_read_up_to_a_length_so_a_run_of_references_stays_linear() {
+        let html = "cid:".repeat(200_000);
+        let started = std::time::Instant::now();
+        let refs = cid_refs(&html);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert_eq!(refs.len(), 200_000);
+        assert!(refs.iter().all(|(id, _)| id.len() <= MAX_CID));
+        assert_eq!(cid_refs("<img src=\"cid:Logo@x\">"), [("logo@x".to_string(), 10)]);
     }
 }

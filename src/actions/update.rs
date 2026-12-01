@@ -14,7 +14,7 @@ use std::sync::atomic::AtomicBool;
 #[derive(Clone, Debug)]
 pub struct Installing {
     pub kind: InstallKind,
-    /// the folder of the downloads (`<cache>/shale/updates`)
+    /// the folder of the downloads (`<data>/shale/updates`)
     pub staging: PathBuf,
     /// the system and processor whose file is wanted
     pub platform: (&'static str, &'static str),

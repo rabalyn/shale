@@ -64,6 +64,8 @@ with `apt install ffmpeg` (Linux), `brew install ffmpeg` (macOS) or `winget inst
 (Windows), or get them from https://ffmpeg.org/download.html. Shale finds them by itself; open
 the note again after installing.
 
+ffmpeg and ffprobe run confined where your system can (see Settings reference → Programs run confined): they can read the one file they play and nothing else of yours, write no file and use no network, so a crafted video cannot make them read another file.
+
 Sounds that Shale cannot decode itself (opus, ADPCM in a WAV file, other odd formats) are played
 through ffmpeg too when it is installed.
 
@@ -84,7 +86,10 @@ players, in the editor, the preview, the [[Reading view]] and the [[PDF]] export
   and the rest of the path must stay inside the library folder (no `..`).
 - **A file link**, written `![](<file:///home/ada/Videos/a.mp4>)`, also with `%20` for a space and
   as `file:///C:/Users/ada/a.mp4` on Windows. It is the form Obsidian writes, and it names one file on
-  this computer only.
+  this computer only. A link that names another computer (`file:////nas/share/a.mp4`, `\\nas\share\…`,
+  `/net/nas/…`) or a device path is never opened or looked up: it shows "points to another computer",
+  because opening it would contact that computer. Put such files in a library folder
+  instead (it is your own setting).
 
 If the file is not there the note says "Not found:" with its path; if the library is not set up on
 this computer it says "Library “Videos” is not set up on this device". Nothing is created. A click

@@ -30,14 +30,17 @@ in code, in a link, in a web address or on a heading (`# Title`).
 
 ![[people-picker.png]]
 
-Contact notes live in the **people folder** (default `Adressbuch`; this guide uses `People`,
-set in its `.shale/settings.json`; change it in Settings → Vault → People). An example is
+Contact notes live in the **address books** of the vault. Settings → Vault → Address books is a list of
+books, each with a name and a folder; **Add address book** adds one, **Remove book** takes one off the list
+(its notes stay in the vault; the last book stays). The first book is the **people folder** (default
+`Adressbuch`; this guide uses `People`, set in its `.shale/settings.json`), where new contacts are made. A
+vault from before the list shows its old people folder as one book called "People". An example is
 [[Ada Example]].
 
-- Type `[[p ` and a name to pick a person. The link that is written is a normal `[[Name]]`
+- Type `[[p ` and a name to pick a person from any of the books. The link that is written is a normal `[[Name]]`
   link, so other markdown tools understand it too. "New contact" makes a note from a template
   (e-mail, phone, organization, notes).
-- When importing ([[Import]]), the sender, recipients, organizer and attendees are matched to
+- When importing ([[Import]]) and when writing a mail, every book is used: the sender, recipients, organizer and attendees are matched to
   contact notes (by e-mail address, else by name; "Müller, Hans" is "Hans Müller"). For ticked
   people without a note one is made, and the imported note gets a `people` property, so each contact
   note's backlinks show every mail and meeting with that person.

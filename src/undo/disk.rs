@@ -105,7 +105,7 @@ pub(super) fn write(root: &Path, rel: &Path, h: &mut History, now: u64, keep_day
         return remove_file(&path).map(|()| true);
     }
     let f = UndoFile { path: key(rel), undo: h.undo.iter().cloned().collect(), redo: h.redo.clone(), known: h.known.clone(), ..UndoFile::default() };
-    vault_state::save(&path, &f, true).map(|_| true)
+    vault_state::save_private(&path, &f, true).map(|_| true)
 }
 
 fn remove_file(path: &Path) -> std::io::Result<()> {

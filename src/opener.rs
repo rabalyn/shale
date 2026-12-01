@@ -294,7 +294,7 @@ fn run_commands(commands: &[RevealCommand], start: &dyn Fn(&RevealCommand) -> St
 
 #[cfg(not(test))]
 fn start_reveal(c: &RevealCommand) -> Started {
-    let mut command = crate::program::command(c.program);
+    let mut command = crate::program::unconfined(c.program, crate::program::Why::OpensForTheUser);
     for a in &c.args {
         #[cfg(windows)]
         if c.raw {
@@ -360,8 +360,26 @@ impl Drop for RevealRecorder {
 }
 
 /// Save `data` (a mail attachment, say) as `name` in Shale's private temp folder and open that
-/// copy. Each call uses a fresh folder, so same-named attachments never clash.
+/// copy, when it is a document or media type (SEC-034). Each call uses a fresh folder, so
+/// same-named attachments never clash. What would ask first ([`judge_attachment`]) is refused here;
+/// [`open_temp_copy_asked`] is for after the person said yes.
 pub fn open_temp_copy(name: &str, data: &[u8]) -> Result<(), String> {
+    match judge_attachment(name, data) {
+        Opening::Allowed => open_checked_copy(name, data),
+        Opening::Ask(_) => Err("Not opened: this type of file is opened only after you confirm".into()),
+        Opening::Refused(why) => Err(why),
+    }
+}
+
+/// [`open_temp_copy`] for a file the person confirmed: every type but programs.
+pub fn open_temp_copy_asked(name: &str, data: &[u8]) -> Result<(), String> {
+    match judge_attachment(name, data) {
+        Opening::Refused(why) => Err(why),
+        _ => open_checked_copy(name, data),
+    }
+}
+
+fn open_checked_copy(name: &str, data: &[u8]) -> Result<(), String> {
     let path = save_temp_copy(name, data)?;
     let checked = match check_temp_file(&path) {
         Ok(p) => p,
@@ -387,7 +405,9 @@ pub fn discard_temp_copy(path: &Path) {
 }
 
 /// The address to open, or why it is refused. Control characters (which could smuggle in a
-/// second line or option) and unknown schemes are refused.
+/// second line or option), blanks inside the address, a user name or password in a web address
+/// (`https://shop.example@other.example/` reads like the first host and goes to the second), a
+/// `mailto:` that attaches a file and unknown schemes are refused (SEC-036).
 pub fn check_url(url: &str) -> Result<String, String> {
     let url = url.trim();
     if url.is_empty() {
@@ -396,15 +416,48 @@ pub fn check_url(url: &str) -> Result<String, String> {
     if url.chars().any(|c| c.is_control()) {
         return Err("Not opened: the address contains control characters".into());
     }
-    let lower = url.to_ascii_lowercase();
-    if lower.starts_with("www.") {
-        return Ok(format!("https://{url}"));
+    if url.chars().any(|c| c.is_whitespace() || is_invisible(c)) {
+        return Err("Not opened: the address contains blanks or invisible characters".into());
     }
+    let lower = url.to_ascii_lowercase();
+    let url = if lower.starts_with("www.") { format!("https://{url}") } else { url.to_string() };
+    let lower = url.to_ascii_lowercase();
     let scheme = lower.split_once(':').map(|(s, _)| s).unwrap_or("");
     match scheme {
-        "http" | "https" | "mailto" => Ok(url.to_string()),
+        "http" | "https" => {
+            let rest = &url[scheme.len() + 1..];
+            let authority = rest.strip_prefix("//").map(|r| r.split(['/', '?', '#']).next().unwrap_or("")).unwrap_or("");
+            if authority.contains('@') {
+                return Err("Not opened: the address has a user name or password in front of the host".into());
+            }
+            Ok(url)
+        }
+        "mailto" => {
+            let query = lower.split_once('?').map(|(_, q)| q).unwrap_or("");
+            if query.split('&').any(|kv| kv.split('=').next().is_some_and(|k| k.starts_with("attach"))) {
+                return Err("Not opened: the mail address would attach a file".into());
+            }
+            Ok(url)
+        }
         _ => Err(format!("Not opened: only web and mail addresses are opened, not “{}”", url.chars().take(40).collect::<String>())),
     }
+}
+
+/// A character that shows nothing or changes the direction of the text around it (Unicode
+/// "format" characters: zero-width, bidi marks and overrides, the byte order mark, tags), which a
+/// file name or address may use to look like something else. Removed before a name is checked.
+pub(crate) fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{0600}'..='\u{0605}' | '\u{061C}' | '\u{06DD}' | '\u{070F}' | '\u{08E2}' | '\u{180E}'
+        | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}'
+        | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E007F}')
+}
+
+/// A file name as the system will read it: invisible characters removed, and the dots and blanks
+/// at the end that Windows drops (`a.exe.` is `a.exe` there).
+pub fn clean_name(name: &str) -> String {
+    let no_invisible: String = name.chars().filter(|c| !is_invisible(*c)).collect();
+    no_invisible.trim_end_matches(['.', ' ']).to_string()
 }
 
 /// File types that start a program or script. Never opened, whoever offers them.
@@ -475,6 +528,47 @@ const PROGRAM_EXTENSIONS: &[&str] = &[
     "appref-ms",
     "vb",
     "ws",
+    // more types that run code or mount something when opened (SEC-034)
+    "pyw",
+    "theme",
+    "themepack",
+    "library-ms",
+    "search-ms",
+    "searchconnector-ms",
+    "settingcontent-ms",
+    "iso",
+    "img",
+    "vhd",
+    "vhdx",
+    "rdp",
+    "appinstaller",
+    "appx",
+    "appxbundle",
+    "msix",
+    "msixbundle",
+    "xll",
+    "xlam",
+    "ppam",
+    "docm",
+    "dotm",
+    "xlsm",
+    "xltm",
+    "pptm",
+    "potm",
+    "sldm",
+    "mht",
+    "mhtml",
+    "tool",
+    "inetloc",
+    "fileloc",
+    "mobileconfig",
+    "wsc",
+    "ocx",
+    "sys",
+    "drv",
+    "diagcab",
+    "slk",
+    "xbap",
 ];
 
 /// Document types that are safe to open even if the file system marks them executable (where
@@ -489,12 +583,106 @@ fn extension(path: &Path) -> String {
     path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
 
-/// Why this file must not be handed to another program, if so: a program type, or marked
-/// executable (documents excepted).
+/// File types of a mail attachment that open without asking: documents, pictures, sound and video
+/// that cannot carry macros or scripts. Everything else asks first, with "No" as the default
+/// (SEC-034); a program never opens at all.
+const ATTACHMENT_EXTENSIONS: &[&str] = &[
+    "pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt", "md", "csv", "docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "mp3", "mp4", "m4v", "m4a", "wav", "ogg", "oga", "opus", "flac", "mkv", "webm", "mov", "avi", "eml", "ics",
+    "vcf", "epub",
+];
+
+/// Plain text types: a first line like `#!` is only text there.
+const TEXT_EXTENSIONS: &[&str] = &["txt", "md", "csv"];
+
+/// How many bytes of a file are looked at to tell a program from a document.
+const SNIFF_LEN: usize = 512;
+
+/// What kind of program the first bytes of a file are, whatever its name says: Windows (`MZ`),
+/// ELF, Mach-O, a script with a `#!` line, a `.desktop` or internet shortcut file (SEC-034).
+fn sniff_program(head: &[u8], ext: &str) -> Option<&'static str> {
+    let text = TEXT_EXTENSIONS.contains(&ext);
+    if head.starts_with(b"\x7fELF") {
+        return Some("a program");
+    }
+    if [[0xFE, 0xED, 0xFA, 0xCE], [0xFE, 0xED, 0xFA, 0xCF], [0xCE, 0xFA, 0xED, 0xFE], [0xCF, 0xFA, 0xED, 0xFE], [0xCA, 0xFE, 0xBA, 0xBE], [0xBE, 0xBA, 0xFE, 0xCA]].iter().any(|m| head.starts_with(m)) {
+        return Some("a program");
+    }
+    if !text && head.starts_with(b"MZ") {
+        return Some("a Windows program");
+    }
+    if !text && head.starts_with(b"#!") {
+        return Some("a script");
+    }
+    let trimmed = head.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(head);
+    let trimmed = &trimmed[trimmed.iter().position(|b| !b.is_ascii_whitespace()).unwrap_or(trimmed.len())..];
+    if trimmed.starts_with(b"[Desktop Entry]") || trimmed.starts_with(b"[InternetShortcut]") || trimmed.starts_with(b"[Shortcut]") {
+        return Some("a shortcut that starts a program");
+    }
+    None
+}
+
+/// What may be done with a mail attachment (SEC-034).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opening {
+    /// A document or media type: opens at once.
+    Allowed,
+    /// Not a type Shale opens by itself: the person is asked first (the question's text is here).
+    Ask(String),
+    /// A program, whatever the name says: never opened (the reason is here).
+    Refused(String),
+}
+
+/// Judge an attachment from its name and its first bytes: a program type or program content is
+/// refused (the content wins over the extension, and invisible and bidi characters and the dots
+/// and blanks Windows drops at the end of a name are taken out first), a document or media type
+/// is allowed, anything else asks.
+pub fn judge_attachment(name: &str, data: &[u8]) -> Opening {
+    let clean = clean_name(name);
+    let ext = extension(Path::new(&clean));
+    if PROGRAM_EXTENSIONS.contains(&ext.as_str()) {
+        return Opening::Refused(format!("Not opened: “.{ext}” files can run programs"));
+    }
+    if let Some(what) = sniff_program(&data[..data.len().min(SNIFF_LEN)], &ext) {
+        return Opening::Refused(format!("Not opened: the file is {what}, whatever its name says"));
+    }
+    if ATTACHMENT_EXTENSIONS.contains(&ext.as_str()) {
+        return Opening::Allowed;
+    }
+    let kind = if ext.is_empty() { "a file without a type".to_string() } else { format!("a “.{ext}” file") };
+    let shown = Path::new(&clean).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| clean.clone());
+    Opening::Ask(format!("“{shown}” is {kind}. Shale opens only documents, pictures, sound and video without asking; another program would open this one."))
+}
+
+/// What program the first bytes of a file are when its name does not say so (`report.pdf` that is an
+/// ELF file, a script or a shortcut), so that an importer can save it under a harmless name
+/// (SEC-058). A name that already says program (`.sh`, `.exe`) is not a disguise: `None`.
+pub fn disguised_program(name: &str, head: &[u8]) -> Option<&'static str> {
+    let ext = extension(Path::new(&clean_name(name)));
+    if PROGRAM_EXTENSIONS.contains(&ext.as_str()) {
+        return None;
+    }
+    sniff_program(&head[..head.len().min(SNIFF_LEN)], &ext)
+}
+
+/// The first bytes of a file (empty when it cannot be read).
+fn head_of(path: &Path) -> Vec<u8> {
+    use std::io::Read;
+    let mut buf = vec![0u8; SNIFF_LEN];
+    let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut buf)).unwrap_or(0);
+    buf.truncate(n);
+    buf
+}
+
+/// Why this file must not be handed to another program, if so: a program type, program content
+/// (by its first bytes, whatever the name), or marked executable (documents excepted).
 fn refuse_program(path: &Path) -> Result<(), String> {
-    let ext = extension(path);
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = extension(Path::new(&clean_name(&name)));
     if PROGRAM_EXTENSIONS.contains(&ext.as_str()) {
         return Err(format!("Not opened: “.{ext}” files can run programs"));
+    }
+    if let Some(what) = sniff_program(&head_of(path), &ext) {
+        return Err(format!("Not opened: the file is {what}, whatever its name says"));
     }
     #[cfg(unix)]
     {
@@ -533,6 +721,10 @@ pub fn check_vault_file(path: &Path, vault_root: &Path) -> Result<PathBuf, Strin
 /// program), a regular file, after resolving links: the files of outside links are opened with no
 /// vault around them, so the kind of file is the check (MEDIA-017).
 pub fn check_outside_media(path: &Path) -> Result<PathBuf, String> {
+    // before the disk is asked at all: a path on another computer or a device path is never touched (SEC-036)
+    if let Some(host) = crate::media::outside::network_host(path) {
+        return Err(format!("Not opened: the file is on another computer or a device ({host})"));
+    }
     let real = real_file(path)?;
     if crate::media::media_kind(path).is_none() || crate::media::media_kind(&real).is_none() {
         return Err("Not opened: only pictures, PDFs, sounds and videos are opened from outside the vault".into());
@@ -580,14 +772,65 @@ fn temp_root() -> Result<PathBuf, String> {
     crate::fsutil::private_temp_root("shale-open").map_err(|e| if e.kind() == std::io::ErrorKind::PermissionDenied { "Not opened: the temp folder is not ours".to_string() } else { format!("Could not make the temp folder: {e}") })
 }
 
-/// A file name that is safe to create: no folders in it, nothing hidden, not empty.
+/// A file name that is safe to create: no folders in it, no invisible or bidi characters, no
+/// characters Windows forbids (`:` would name a stream of another file), nothing hidden, no
+/// dots or blanks at the end, no device name (`CON`), not empty.
 fn safe_name(name: &str) -> String {
-    let clean: String = name.chars().map(|c| if c.is_control() || matches!(c, '/' | '\\' | '\0') { '_' } else { c }).collect();
+    let clean: String = name.chars().filter(|c| !is_invisible(*c)).map(|c| if c.is_control() || matches!(c, '/' | '\\' | '\0' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c }).collect();
     let clean = clean.trim().trim_start_matches('.').chars().take(120).collect::<String>();
+    let clean = clean.trim_end_matches(['.', ' ']).to_string();
+    let stem = clean.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit());
     if clean.is_empty() {
         "file".into()
+    } else if device {
+        format!("_{clean}")
     } else {
         clean
+    }
+}
+
+/// What `com.apple.quarantine` is set to for a file Shale saved from outside: flags `0083` (a
+/// downloaded file, the user may open it after the system's question), the time in hex, the
+/// program and an id; Gatekeeper then asks before it runs anything.
+#[cfg(any(target_os = "macos", test))]
+fn quarantine_value(now_secs: u64) -> String {
+    format!("0083;{now_secs:x};Shale;{now_secs:016x}")
+}
+
+/// The text of the `Zone.Identifier` stream Windows keeps for a file from the internet
+/// (`ZoneId=3`): Explorer, Office and SmartScreen treat the file as downloaded.
+#[cfg(any(windows, test))]
+const ZONE_IDENTIFIER: &str = "[ZoneTransfer]\r\nZoneId=3\r\n";
+
+/// Mark a file Shale saved from a mail or a server as coming from outside (Mark of the Web, SEC-035):
+/// Windows gets the `Zone.Identifier` stream, macOS the `com.apple.quarantine` attribute; Linux has
+/// no such mark. A file system without streams or attributes fails; callers go on without the mark.
+pub fn mark_downloaded(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let mut stream = path.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        std::fs::write(stream, ZONE_IDENTIFIER)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let value = quarantine_value(now);
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+        // SAFETY: both strings are NUL-terminated and outlive the call; the value is passed with its length.
+        let r = unsafe { libc::setxattr(c_path.as_ptr(), c"com.apple.quarantine".as_ptr(), value.as_ptr().cast(), value.len(), 0, 0) };
+        if r == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = path;
+        Ok(())
     }
 }
 
@@ -601,6 +844,8 @@ pub fn save_temp_copy(name: &str, data: &[u8]) -> Result<PathBuf, String> {
     crate::fsutil::ensure_private_dir(&dir).map_err(|e| format!("Could not make the temp folder: {e}"))?;
     let path = dir.join(safe_name(name));
     crate::fsutil::create_new(&path, data).map_err(|e| format!("Could not save the file: {e}"))?;
+    // a copy of what a mail brought is marked as from outside, so the system asks before it runs anything (SEC-035)
+    let _ = mark_downloaded(&path);
     Ok(path)
 }
 
@@ -704,7 +949,7 @@ fn launch_program(target: &std::ffi::OsStr) -> Result<(), String> {
         let program = "xdg-open";
         #[cfg(target_os = "macos")]
         let program = "open";
-        let mut command = crate::program::command(program);
+        let mut command = crate::program::unconfined(program, crate::program::Why::OpensForTheUser);
         // tests: a recording fake on this thread only (`FakeXdgOpen`), so parallel tests never see it
         #[cfg(test)]
         if let Some(fake) = fake_opener_command() {
@@ -1102,6 +1347,137 @@ mod tests {
         assert!(safe_name(&"x".repeat(500)).len() <= 120);
     }
 
+    // spec: SEC-034
+    #[test]
+    fn names_lose_invisible_characters_windows_only_characters_and_device_names() {
+        assert_eq!(safe_name("report\u{202E}fdp.exe"), "reportfdp.exe", "a direction override is taken out");
+        assert_eq!(safe_name("a.exe\u{200B}"), "a.exe");
+        assert_eq!(safe_name("a.exe. "), "a.exe", "dots and blanks at the end are dropped by Windows, so here");
+        assert_eq!(safe_name("a.png:evil.exe"), "a.png_evil.exe", "no stream of another file");
+        assert_eq!(safe_name("CON"), "_CON");
+        assert_eq!(safe_name("com1.txt"), "_com1.txt");
+        assert_eq!(safe_name("console.txt"), "console.txt");
+        assert_eq!(clean_name("x\u{FEFF}.\u{200B}exe"), "x.exe");
+    }
+
+    // spec: SEC-034
+    #[test]
+    fn an_attachment_is_allowed_asked_or_refused_by_its_type_and_its_first_bytes() {
+        let pdf = b"%PDF-1.4 hello".as_slice();
+        for name in ["a.pdf", "A.PNG", "b.docx", "c.mp3", "d.ics", "e.eml"] {
+            assert_eq!(judge_attachment(name, pdf), Opening::Allowed, "{name}");
+        }
+        // not on the list: asks (a macro-capable Office type, a web page, an archive, no type at all)
+        for name in ["a.doc", "a.xls", "a.html", "a.svg", "a.zip", "a.7z", "readme", "a.unknownthing"] {
+            assert!(matches!(judge_attachment(name, pdf), Opening::Ask(_)), "{name}");
+        }
+        // programs and the types the old list missed
+        for name in
+            ["a.exe", "a.pyw", "a.theme", "a.themepack", "a.library-ms", "a.search-ms", "a.iso", "a.vhdx", "a.rdp", "a.appinstaller", "a.msix", "a.xll", "a.docm", "a.xlsm", "a.tool", "a.inetloc", "a.fileloc", "a.mobileconfig", "a.mht"]
+        {
+            assert!(matches!(judge_attachment(name, pdf), Opening::Refused(_)), "{name}");
+        }
+        // a name made to hide its type
+        for name in ["a.exe\u{200B}", "a.\u{200B}exe", "a.exe.", "a.exe ", "rep\u{202E}fdp.exe", "a.pdf.exe"] {
+            assert!(matches!(judge_attachment(name, pdf), Opening::Refused(_)), "{name:?}");
+        }
+        // what the file is wins over what it is called
+        let program: [&[u8]; 7] = [b"MZ\x90\x00", b"\x7fELF\x02", &[0xCF, 0xFA, 0xED, 0xFE, 7], &[0xCA, 0xFE, 0xBA, 0xBE, 0], b"#!/bin/sh\n", b"[Desktop Entry]\nExec=x", b"[InternetShortcut]\nURL=x"];
+        for head in program {
+            for name in ["a.pdf", "a.png", "a", "a.txt"] {
+                let text_only = name == "a.txt" && (head.starts_with(b"MZ") || head.starts_with(b"#!"));
+                let verdict = judge_attachment(name, head);
+                if text_only {
+                    assert_eq!(verdict, Opening::Allowed, "{name} with text that only looks like a program");
+                } else {
+                    assert!(matches!(verdict, Opening::Refused(_)), "{name} {head:?}");
+                }
+            }
+        }
+    }
+
+    // spec: SEC-034
+    #[test]
+    fn a_confirmed_attachment_opens_but_never_a_program_and_an_unconfirmed_one_never() {
+        let fake = FakeXdgOpen::install();
+        assert!(open_temp_copy("page.html", b"<html>").is_err(), "asks first: not opened by the plain call");
+        assert!(open_temp_copy_asked("setup.exe", b"x").is_err(), "a program stays refused after a yes");
+        assert!(open_temp_copy_asked("a.pdf", b"MZ\x90\x00").is_err(), "so does a program in a document's clothes");
+        assert!(fake.recorded().is_empty(), "{:?}", fake.recorded());
+        open_temp_copy_asked("page.html", b"<html>").unwrap();
+        let calls = fake.calls(1);
+        let _ = fs::remove_dir_all(PathBuf::from(&calls[0][0]).parent().unwrap());
+    }
+
+    // spec: SEC-034
+    #[test]
+    fn files_of_the_vault_are_refused_by_their_first_bytes_too() {
+        let root = tmp("sniff");
+        let note = root.join("pic.png");
+        fs::write(&note, b"MZ\x90\x00").unwrap();
+        assert!(check_vault_file(&note, &root).is_err());
+        fs::write(&note, b"\x89PNG\r\n").unwrap();
+        assert!(check_vault_file(&note, &root).is_ok());
+        let named = root.join("run.tool");
+        fs::write(&named, b"x").unwrap();
+        assert!(check_vault_file(&named, &root).is_err());
+    }
+
+    // spec: SEC-035
+    #[test]
+    fn the_marks_for_a_file_from_outside_are_what_windows_and_macos_read() {
+        assert_eq!(ZONE_IDENTIFIER, "[ZoneTransfer]\r\nZoneId=3\r\n");
+        let q = quarantine_value(0x6745_1234);
+        let parts: Vec<&str> = q.split(';').collect();
+        assert_eq!(parts.len(), 4, "{q}");
+        assert_eq!((parts[0], parts[1], parts[2]), ("0083", "67451234", "Shale"));
+        // on Windows the stream is there; elsewhere the call is harmless
+        let dir = tmp("motw");
+        let f = dir.join("a.pdf");
+        fs::write(&f, b"x").unwrap();
+        let marked = mark_downloaded(&f);
+        #[cfg(windows)]
+        {
+            marked.unwrap();
+            let mut stream = f.as_os_str().to_owned();
+            stream.push(":Zone.Identifier");
+            assert_eq!(fs::read_to_string(stream).unwrap(), ZONE_IDENTIFIER);
+        }
+        #[cfg(not(windows))]
+        let _ = marked;
+        assert_eq!(fs::read(&f).unwrap(), b"x", "the file itself is untouched");
+    }
+
+    // spec: SEC-036
+    #[test]
+    fn an_address_has_no_blanks_no_user_name_and_a_mail_address_attaches_nothing() {
+        for bad in [
+            "https://exa mple.com",
+            "https://example.com/a b",
+            "https://shop.example.com@evil.example/",
+            "http://user:pw@example.com/",
+            "www.a.com@evil.example",
+            "https://example.com\u{200B}.evil.example",
+            "https://example.com\u{202E}/x",
+            "mailto:a@b.c?attach=/home/x/secret",
+            "MAILTO:a@b.c?subject=x&Attachment=/etc/hosts",
+        ] {
+            assert!(check_url(bad).is_err(), "{bad:?}");
+        }
+        for ok in ["https://example.com/a@b", "https://example.com/?u=a@b", "https://example.com#x@y", "mailto:a@b.c?subject=hi&body=text", "mailto:a@b.c"] {
+            assert!(check_url(ok).is_ok(), "{ok}");
+        }
+    }
+
+    // spec: SEC-036
+    #[test]
+    fn a_path_on_another_computer_is_refused_before_the_disk_is_asked() {
+        for p in [r"\\nas\share\a.mp4", r"\\?\UNC\nas\share\a.mp4", r"\\?\C:\a.mp4", r"\\.\PhysicalDrive0", "/net/nas/a.mp4", "/Network/Servers/nas/a.mp4"] {
+            let e = check_outside_media(Path::new(p)).unwrap_err();
+            assert!(e.contains("another computer"), "{p}: {e}");
+        }
+    }
+
     // spec: SEC-006, SEC-005, SEC-022
     #[test]
     fn no_other_code_starts_an_opener() {
@@ -1274,7 +1650,7 @@ mod real_opener_tests {
             ("mailto:ada@example.com?subject=Hi%20there", "mailto:ada@example.com?subject=Hi%20there"),
             ("  https://example.com/trimmed  ", "https://example.com/trimmed"),
             ("www.example.com", "https://www.example.com"),
-            ("https://example.com/a b;rm -rf $HOME `x`", "https://example.com/a b;rm -rf $HOME `x`"),
+            ("https://example.com/a%20b;rm%20-rf%20$HOME%20`x`", "https://example.com/a%20b;rm%20-rf%20$HOME%20`x`"),
         ] {
             open_url(given).unwrap_or_else(|e| panic!("{given}: {e}"));
             want.push(vec![passed.to_string()]);

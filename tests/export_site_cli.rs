@@ -8,6 +8,11 @@ fn shale(dir: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_shale"));
     // no display at all: a run that tried to open a window would fail; and the settings of this computer are not read
     c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_DATA_HOME", dir.join("data")).env("HOME", dir.join("home"));
+    // nor is a running Shale asked: its socket is in the session's runtime folder (CLI-015)
+    c.env_remove("XDG_RUNTIME_DIR");
+    // the program's private temp folders go into the test's own folder, not the run's (DEV-055)
+    std::fs::create_dir_all(dir.join("tmp")).unwrap();
+    c.env("TMPDIR", dir.join("tmp"));
     c
 }
 
@@ -108,7 +113,10 @@ fn export_site_publish_pushes_the_site_to_the_target_of_the_settings_and_says_wh
     // with one it pushes: the summary on stdout, one commit on the branch of the settings
     let settings = serde_json::json!({"version": 1, "publish": {"enabled": true, "include_tags": ["pub"], "url": remote.to_string_lossy(), "branch": "site"}});
     std::fs::write(dir.join("vault/.shale/settings.json"), settings.to_string()).unwrap();
+    // an address that came with the vault's settings waits for this computer's confirmation (SEC-030)
     let run = shale(&dir).args(["publish", "site", "--vault"]).arg(dir.join("vault")).output().unwrap();
+    assert!(!run.status.success() && stderr(&run).contains("--confirm-target"), "{}", stderr(&run));
+    let run = shale(&dir).args(["publish", "site", "--confirm-target", "--vault"]).arg(dir.join("vault")).output().unwrap();
     assert!(run.status.success(), "{}", stderr(&run));
     assert_eq!(stdout(&run).lines().last(), Some("Published 2 notes, 0 media files and 1 link; 1 link became plain text."));
     assert!(stderr(&run).contains("shale: Publishing…"), "{}", stderr(&run));

@@ -58,10 +58,20 @@ panes has the keyboard and is framed; Ctrl+H / Ctrl+L (macOS: Cmd+Shift+H / Cmd+
 or `f` flag, `d` delete, Shift+D delete the local copy of a mail deleted on the server, `m` move, `i` import to the vault ([[Import]]). All mail keys are in
 [[Keyboard shortcuts]] and can be changed in Settings → Keybindings.
 
+**Opening an attachment.** **Open** opens a document, picture, sound or video (PDF, Word, Excel and
+PowerPoint files of the newer kinds, text, OpenDocument, mp3, mp4 and the like) at once, from a private
+temporary copy. Any other type (an archive, a web page, an older Office file that can hold macros, a
+file with no type) first asks "Open this attachment?"; **Cancel** is the default (Esc is No, Enter does not
+confirm), **Open anyway** goes on. A program or script (`.exe`, `.bat`, `.sh`, a shortcut,
+a disk image, an Office file with macros, …) is never opened, and neither is a file that is a program
+inside whatever its name says, or whose name hides its type behind invisible or right-to-left
+characters. On Windows and macOS the copy (and a file you **Save to vault**) is marked as coming from
+the internet (Mark of the Web, quarantine), so the system asks again before it runs anything.
+
 **Sounds in a mail.** An attached sound (mp3, ogg, oga, opus, m4a, aac, wav or flac, also a `.wav` that the
 sender's program called a plain file) gets the same player as in your notes ([[Sounds and videos]]) under its
 line in the message, next to **Open** and **Save to vault**. It plays from a private temporary copy that is
-removed when you open another message; nothing is fetched from the internet and nothing starts by itself. A
+removed when you open another message; nothing is fetched from the internet and nothing starts by itself. A file whose content is not a sound (whatever it is called) gets no player, only **Open** and **Save to vault**. A
 mail you send with a sound attached tells the receiver that it is a sound (`audio/wav`, `audio/mpeg`, …).
 
 After a restart a Mail tab comes back on the folder and the message you had open (the first folder if
@@ -71,7 +81,8 @@ that folder or account is gone), without asking for anything. See [[Tabs]].
 
 - `c` compose, `r` reply, `Shift+R` reply all, `Shift+F` forward. Plain text, with attachments
   (a file, a file of the vault or a note). To, Cc and Bcc complete from your people notes
-  ([[Tags and people]]). **Ctrl+Enter** sends.
+  ([[Tags and people]]) and from the people you wrote to (the mail in your Sent folder), not from
+  everybody who wrote to you. **Ctrl+Enter** sends.
 - Set up sending in the account settings ("Sending (SMTP)": TLS 465 or STARTTLS 587, your name,
   address and signature). The wait before sending ("Undo send", 10 seconds) is set there too.
 - **Never lost, never twice.** Drafts are saved as you type. **Send** puts the mail into the
@@ -97,6 +108,19 @@ key of an account in Accounts…, "Signing and encrypting".
 **Read this first:** with encryption switched on, **encrypted mails will always be stored decrypted locally**, next
 to the encrypted original. It is on only after you type `I agree to decrypted local storage`
 in Accounts…, Encryption. Without it nothing is decrypted.
+
+**Reading S/MIME mail asks nothing.** A signature is checked in a private, throw-away copy of your
+GnuPG settings, so opening a mail never asks you to trust a certificate authority, never adds the
+certificates of the mail to your keyring and never fetches anything from the network (revocation
+lists that GnuPG already has are used; when it has none, the signature strip says that revocation was not checked). This also works when GnuPG keeps your certificates in keyboxd (`use-keyboxd`). To trust an authority or to write encrypted mail to
+somebody, import the certificate yourself with `gpgsm --import`; a certificate counts for
+encrypting only when its chain leads to an authority you trust.
+
+**GnuPG runs in a sandbox** (Linux: Landlock, macOS: `sandbox-exec`; Settings, Help says whether your system can). `gpg`, `gpgsm` and `gpgconf` may read only the system and their own program folders and write only in your GnuPG home (the one folder with your keys), its socket folder and a private temporary folder, and they have no network connection of their own. Reading a mail does not touch your home at all: it uses the throw-away copy above. The passphrase dialog is not affected: Shale starts your `gpg-agent` (and `dirmngr`, `keyboxd`) as you would, outside the sandbox, and the sandboxed `gpg` only talks to it. Where the system cannot confine a program, GnuPG runs as before and Shale says so once.
+
+**Answering an encrypted mail.** Reply, Reply all and Forward of a mail that was decrypted start
+with Encrypt on. If you send such an answer unencrypted, Shale asks first, because it quotes what
+was kept secret.
 
 The subject and addresses of an encrypted mail are not encrypted. Without GnuPG installed Shale
 says so and everything else works.

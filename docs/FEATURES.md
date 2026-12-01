@@ -19,7 +19,7 @@ section of Settings → Keybindings that holds them.
   Every shown embed has its link as a one-line caption below it (the words of an alias,
   `![[photo.png|Sea at dusk]]`, else the file's link); a click on the caption opens the file.
   A picture embedded inside a line of text (`an icon ![[icon.png]] here`) is drawn in the line in the reading view and the
-  PDF export, 0.9 of the line high and set a little below its baseline like a letter, as in the LaTeX export; the editor shows it as a picture of its own size.
+  PDF export, 0.9 of the line high and set a little below its baseline like a letter, as in the LaTeX export; the editor shows it as a picture of its own size (unless its link gives it a small size, see below).
 - **Comments** (#735, EDIT-154 to EDIT-157): `%%inline%%` and `%%` blocks over several lines (as in Obsidian) are not shown in the
   reading view, dimmed in the editor, and in no export: the built-in PDF, LaTeX, Word, the Hugo site and a book all read the note
   through one pass first (`prepare_for_export`: PDF-043, TEX-067, DOCX-020, SITE-085, BOOK-023). Code and a `%%` that is not closed stay
@@ -76,6 +76,15 @@ section of Settings → Keybindings that holds them.
 
 ![A picture with its resize buttons](userguide/z_media/screenshots/image-resize.png)
 
+- **Small icons stay in the line** (EDIT-191): a picture with a small size in its link and text around it on its line
+  (`![[icon.png|18]]`, `![[icon.png|alt|18]]` or `![[icon.png|18x18]]`, up to one and a half lines high) is drawn inside the line at that
+  size, in the reading view and in the editor, so the words around it flow as one line; a picture alone on its line, or with
+  a larger size, is a block as before. The web clipper writes the icons of a page this way.
+
+![Two small icons in a line, in the reading view](userguide/z_media/screenshots/inline-icons-reading.png)
+
+![The same note in the editor](userguide/z_media/screenshots/inline-icons-editor.png)
+
 - **Syntax highlighting**: a fenced code block is coloured by the language on its opening fence
   (```` ```js ````, ```` ```rust ````, `python`, `ts`, `toml`, `sh`, `json`, `yaml`, `c++`, … about 140 languages, with the usual aliases) in the
   editor and the reading view; a block without a language or with an unknown one stays plain.
@@ -98,6 +107,13 @@ section of Settings → Keybindings that holds them.
   `▸ Properties · email · Anna Müller · 2026-11-12` (the setting "Properties in the editor": folded, or card, which draws the reading view's typed card there instead of the line; raw leaves it
   open); the cursor moving into it opens the YAML and folds it again when it leaves, whoever opened it (no fold marker: the raw lines are for editing). A tall card is clipped after a few lines; its marker switches between the clipped and the full card (EDIT-084). In a **mail note**
   (`type: email`) the quotes (`… n quoted lines`) and the signature start folded too.
+- **Quote levels** (ZAM-020 to ZAM-023, #834): a quote inside a quote (`> >` or `>>`) is drawn with **one bar per level**, each in its own
+  colour (six hues of the theme, lifted until they read on the background in every light and dark theme, ZAM-021) and width, in the
+  reading view (indented by the level) and in the editor's Markdown preview (at the left of the text); a plain quote keeps its one bar.
+  Each level folds with everything inside it (the ▾ marker at its first line; the badge `… n lines`), and a note of the type
+  `zammad-ticket` starts with the levels from the second up folded (`… n quoted lines`).
+![Nested quotes in the reading view](userguide/z_media/screenshots/quotes-reading.png)
+![Nested quotes in the editor](userguide/z_media/screenshots/quotes-editor.png)
 - **Folding in the reading view** (EDIT-095 to EDIT-099, rabalyn/shale#364): the reading view folds the same blocks with
   the same folds as the editor of the note (fold in one, it is folded in the other; kept across restarts, never written into the note).
   Hover a block's first line and click the ▾ marker left of it, or the `… n lines` badge under a folded block (a folded code block is one row with its badge in the box, EDIT-103);
@@ -281,7 +297,8 @@ section of Settings → Keybindings that holds them.
   graph and not offered by "Fix link". Only these four kinds of file are opened this way, and nothing
   outside the vault is ever written. Outside files are not synced or kept in the file history
   (MEDIA-023): Settings → Sync says how many files the vault links from outside, and the caption of such
-  a file says "Outside the vault: not synced" on hover.
+  a file says "Outside the vault: not synced" on hover. A published site copies such a file only when
+  **Settings → Publishing → Include files from outside the vault** is ticked (off by default).
   **Settings → Import → Files from outside the vault** says what a pick with `[!`, a paste or an import
   does with a picture, PDF, sound or video that is not in the vault: **Ask** (the start value), **Copy
   into the vault** or **Link where they are** (MEDIA-019); the library folders of this computer (a name
@@ -968,6 +985,15 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   the original**, which moves your copy aside as `userguide-<version>.edited-<date>` and unpacks the original
   (DEV-050). Settings → Help also has **Restore user guide…** and **Open user guide in…**, which unpacks the guide
   into an empty folder you choose and opens it there as a known vault (DEV-051, #687).
+  **Online** (#831, BUILD-050 to BUILD-053, SITE-088): every release also has the guide as a website,
+  `shale-userguide-site-<version>.tar.gz` (the program's own site export of the guide with its publishing settings,
+  built by Hugo with Pagefind search), and GitHub Pages serves every version that is not archived at
+  <https://rabalyn.github.io/shale/guide/<version>/> (`/guide/` and `/guide/latest/` lead to the newest, the keymap page
+  stays at <https://rabalyn.github.io/shale/> and links to the guide, which links back). The pages have a version
+  switcher in the top bar that reads `/guide/versions.json` when the page is viewed (the same note in another version,
+  else its start page). At 80 % of the 1 GB Pages limit an issue names the oldest versions to archive in
+  `docs/userguide-versions.toml`; above the limit the deployment stops; nothing is removed by itself. A landing checks
+  that the guide builds as a website (`scripts/userguide-site.sh --check`, DEV-062).
 
 ![The right sidebar split into two views: Backlinks above, Calendar below](userguide/z_media/screenshots/sidebar-split.png)
 
@@ -1038,8 +1064,9 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   is no unencrypted option.
 - **No HTML, no tracking.** The message text comes from the plain text part, or from the HTML
   turned into text. Nothing is rendered, no pictures are fetched, no scripts run. An attachment
-  is opened from a private temporary copy through your default program (never a program or
-  script), or saved into the vault's media folder. A sound (every format of the media list, also a
+  is opened from a private temporary copy through your default program (documents, pictures,
+  sound and video at once, any other type after a question that defaults to No, never a program or
+  script, whatever its name or first bytes say; marked as from the internet on Windows and macOS), or saved into the vault's media folder. A sound (every format of the media list, also a
   `.wav` sent as a plain file) gets the player of the notes under its line in the reading pane,
   playing from a private temporary copy and never by itself; sounds you attach go out with their
   `audio/*` type.
@@ -1095,6 +1122,14 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   `.eml` file: attachments, people and tags work the same, a mail that was imported before is
   recognised, and nothing is written until you press Import. Mark several mails (x or
   Ctrl+click) to import them together.
+  Text of others (mails, posts, chat messages) is written inert: `[[…]]`, `![[…]]` and `file:` addresses
+  do not link or embed anything, imported notes carry `source: email` / `source: social`, and a Markdown
+  attachment is saved as `name.md.txt`, not as a note (SEC-041, SEC-042). The same holds for events,
+  saved posts (handles, ids and addresses on one line) and Word files (only their own pictures stay
+  embeds, at most 256 MB and 2000 extracted files); a program called like a document is saved as
+  `name.pdf.bin`, and a link preview reaches the public internet only (SEC-057, SEC-058).
+  Imports are read within a budget: a PDF or Word file over 256 MiB, an iCalendar file or canvas over 32 MiB, or a drawing with more
+  than 100 000 elements is refused with a message ("too large to open"), and a chat file longer than its message says is not saved (SEC-059).
 - **Keyboard first.** One of the three panes has the keyboard and is framed in the accent
   colour; Ctrl+H / Ctrl+L (Cmd+Shift+H / Cmd+Shift+L on macOS; the keys that go between the file list and the editor) move it between
   folders, list and message, and from the folders on into the left sidebar. The three panes keep
@@ -1176,8 +1211,11 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   the mail: a valid signature (who, which key, how far you trust it), a **bad** one (the mail was changed
   or forged), a signer whose key you do not have, an expired or revoked key, a mail that is signed only in
   part, a signature by somebody other than the sender, and inline OpenPGP (signed text in the body), which
-  is marked as weaker. Checking a signature needs no setting and stores nothing. A body text that says
-  "Good signature from…" is just text and shows no strip.
+  is marked as weaker. Checking a signature needs no setting and stores nothing. An S/MIME signature is checked in a throw-away
+  copy of your GnuPG home (your public certificates and trust list, an agent that never asks, no network), so
+  opening a mail never asks you to trust an authority, never imports what the mail brings and never fetches a
+  revocation list; only certificates whose chain leads to a root you trust are offered for encrypting. A body text that says
+  "Good signature from…" is just text and shows no strip. `gpg`, `gpgsm` and `gpgconf` run in a sandbox: only your GnuPG home, its socket folder and a private temporary folder are writable, there is no network, and your agent (with its passphrase dialog) is started outside it.
 - **Encrypted mail** needs one decision first. In **Accounts…, Encryption** a red banner says
   **"ENCRYPTED MAILS WILL ALWAYS BE STORED DECRYPTED LOCALLY"**: a decrypted mail is kept next to the encrypted
   original (`<number>.decrypted.eml`) and its text goes into the search index, unencrypted, in the mail folder
@@ -1190,6 +1228,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   encrypted part with other parts or text is not decrypted and says so; decrypted text is shown as its own
   message and never joined with anything else of the mail; there is no HTML and no link is followed or
   made clickable. Signed-and-encrypted mail works in both orders and when OpenPGP does both at once.
+- **Answers to encrypted mail.** Reply, Reply all and Forward of a decrypted mail start with Encrypt on;
+  sending such an answer unencrypted asks first.
 - **Writing.** Set the key of an account in Accounts…, the account, *Signing and encrypting* (the lists come
   from `gpg --list-secret-keys` and `gpgsm --list-secret-keys`), plus "sign new mail by default" and the
   preferred standard. In a new mail: **Sign**, **Encrypt** and (with both kinds of key) the standard. For
@@ -1280,7 +1320,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   scripts, styles, frames, canvas and everything typed into a form field or editable area is never taken, by construction. The pictures that the page lets the extension read
   (same origin, CORS, `data:`, `blob:`) travel with the clip; with the optional all-sites permission the extension also fetches the other pictures that the page showed. The result
   is shown in the popup and on the toolbar button (saved, or why not: Shale's browser integration missing, the host's refusal, a full spool). The IDs the native host checks are fixed now
-  (the Chromium one follows from the `key` of the manifest). Its tests run in a real Chromium in a podman image (`tests/ext-env/`); the settings page and the first run are described next.
+  (the Chromium one follows from the `key` of the manifest). Its tests run in a real Chromium and in a real Firefox (geckodriver, CLIP-076) in a podman image (`tests/ext-env/`); the settings page and the first run are described next.
 - **The web clipper's settings page and first run** (CLIP-050 to CLIP-055, CLIP-059 to CLIP-062, CLIP-064, CLIP-065, rabalyn/shale#618): when the extension is installed it opens its
   settings page in a tab (also reachable from the toolbar popup and from the browser's add-on manager). The page explains what is read, what is sent and where it goes, shows both image
   modes with an example of each, lists what affects the result and the known limits, and says **Shale connected**, or "Not connected yet" with how to install the integration.
@@ -1291,6 +1331,14 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   The user guide's note "Web clipper" (CLIP-069, CLIP-070) explains installing it, the entries, the clip target, what a clip contains and leaves out and the known limits.
   ![The web clipper settings of Shale](userguide/z_media/screenshots/clipper-settings.png)
   ![A saved web page as a note](userguide/z_media/screenshots/web-clip-note.png)
+- **The web clipper takes the article, folds and boxes, and keeps small pictures small** (CLIP-078 to CLIP-085, rabalyn/shale#858): a page save takes the **Article** by default (the
+  main content, found by Mozilla's Readability 0.6.0, Apache-2.0, vendored unchanged in `extension/vendor/` with its SHA-256 checked by the lint, run on a copy of the page and used only
+  to say which elements of the live page to keep, so the same allowlist walk reads them) or the **Whole page**, chosen in the popup or on the settings page; a page without an article is saved
+  whole and the result says so, a selection is unchanged. A note whose body starts with the page's title as a heading has it once. A `<details>` and an accordion whose button names a hidden
+  panel (`aria-expanded`, `aria-controls`) become collapsible callouts `> [!note]- Title` with their content, also when closed; an `<aside>`, a `role="note"` box or a box with an icon and a bold
+  title becomes `> [!note] Title` or `> [!warning] Title`. The extension sends the size each picture is drawn at; a picture drawn at most 64 by 32 pixels is written `![[…|18x18]]`
+  (EDIT-165), so a spell icon in a line of text stays small. A row of short items that the page draws side by side (a stat priority with arrows between the items, breadcrumbs) is one line
+  `Hit Chance › Expertise › Intellect` (CLIP-086, CLIP-087). See the user guide's note "Web clipper".
 - **The web clipper extension in the release** (BUILD-048, BUILD-049, rabalyn/shale#620): every release carries `shale-web-clipper-<version>-chromium.zip` and `shale-web-clipper-<version>-firefox.zip`
   (the second without the Chromium-only `key`), made by `scripts/extension-pack.sh` from `extension/` with the same bytes on every run, with checksums and the build attestation like the other files.
   The stores sign what they publish (accounts and uploads are the owner's); a signed Chromium file for download outside the store is made only on the owner's computer from a private key
@@ -1323,7 +1371,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   `scripts/validate-docx.sh <file.docx>…` checks a Word file against Microsoft's WordprocessingML schema (the export tests do it for every file they
   write) and `scripts/docx-corpus.sh` runs the round trip, the schema check and a page count on 50 real-world Word files (developer tools). A Word
   file whose XML is nested more than 256 levels is refused at import with a message instead of crashing the program. Every pandoc run of
-  the import and the export is stopped after 120 seconds and when it needs more than 2 GB of memory (`GHCRTS=-M2g`), with a message and nothing written.
+  the import and the export is stopped after 120 seconds and when it needs more than 2 GB of memory (`GHCRTS=-M2g`), with a message and nothing written. pandoc, ffmpeg and ffprobe (the video and sound player) and the screen recorder's ffmpeg also run **confined** where the system can (Linux with Landlock, macOS `sandbox-exec`; Settings → Help says whether it does): they read only the system's folders, their own install folder and the file they are given (the export: the vault), write only in a temporary folder (the recorder: the folder of its clip) and open no network connection, so a crafted Word or video file cannot make them read another file of yours (SEC-060).
 
 - Choose the folder (one per project, for example) and tags. Small pictures from signatures are
   left out by default, and each attachment can be ticked on or off. The signature files of a signed
@@ -1517,17 +1565,34 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 
 - Try it without an account: `shale --screenshot out.png --view social` shows made-up posts.
 
-## Chat: read Matrix rooms (read-only)
+## Chat: Matrix rooms
 
 Matrix chat in one feature: sign in (any homeserver with a browser login, OAuth or older single sign-on), verify the
 device and unlock the old encrypted history with the recovery key, read spaces, rooms, threads, pictures and files,
-save messages and archive rooms into the vault, and search them. Phase 1 is read-only. It is the cargo feature `matrix`
+save messages and archive rooms into the vault, and search them, and write: messages, replies, thread replies, reactions, edits and deletions of your own messages, with guards against sending by accident. It is the cargo feature `matrix`
 (on by default, in the release builds and in `cargo build` from source; `--no-default-features --features typst` leaves it out, CHAT-001). The guide has a walk-through for
 TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): *Matrix at TU Darmstadt*.
 
 ![The rooms of a Matrix account](userguide/z_media/screenshots/chat-rooms.png)
 
 ![A room with a thread beside it](userguide/z_media/screenshots/chat-thread.png)
+
+![The input box with a draft and its preview](userguide/z_media/screenshots/chat-compose.png)
+
+![The emoji picker of the input box](userguide/z_media/screenshots/chat-emoji.png)
+
+![The `[[` list of the input box: the notes editor's list of notes and files](userguide/z_media/screenshots/chat-link-list.png)
+
+![The question about a file that a link in the box names: the room, that it is encrypted, who receives it, the file and its size, and what the personal-data check found](userguide/z_media/screenshots/chat-confirm.png)
+![The box while one of your own messages is edited](userguide/z_media/screenshots/chat-edit.png)
+
+![The question before one of your own messages is deleted](userguide/z_media/screenshots/chat-delete.png)
+
+![The box answering a message of someone else: the strip names the message](userguide/z_media/screenshots/chat-reply.png)
+
+![A thread's panel with a box of its own](userguide/z_media/screenshots/chat-thread-box.png)
+
+![The hover bar of a message: six quick emoji and the picker, over the reaction chips](userguide/z_media/screenshots/chat-react.png)
 
 ![The menu of a message: save it, a file or a thread into the vault, or select a range](userguide/z_media/screenshots/chat-archive.png)
 
@@ -1554,13 +1619,19 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 - The real account's rooms, spaces (with their rooms), direct messages and timelines come from the Matrix server
   by sync, read-only: no message, reaction, read receipt or typing notice is sent (CHAT-100, CHAT-150).
 - **Notification settings** (CHAT-170 to CHAT-173): each room's setting from the account's push rules (all
-  messages, mentions and keywords only, muted) is read and kept current, never changed. The unread count of a
+  messages, mentions and keywords only, muted) is read and kept current, and changed from Shale (below). The unread count of a
   room, of a group (space, direct messages, other rooms) and of the account follows it: mentions-only counts
   the mentions, a muted room has no count and a crossed-out speaker, a mention is shown as `@1`. One decision,
   `chat::notify::should_notify`, says whether a new message notifies (mode, mention, own message, room open and
   focused); a new message of an open room that notifies is announced by the notification center (CHAT-176: the
   room and the sender, never the text; a click opens the room scrolled to the message; Settings →
   Notifications → Chat messages).
+- **Change a room's notification mode** (CHAT-530, CHAT-174, #800): the **⋯** menu of a room's header and the room
+  list's context menu have **Notifications** with *All messages*, *Mentions and keywords only* and *Mute*, the current
+  one ticked. A pick writes the account's push rule for that room (the one write of the chat so far:
+  `matrix/chat_send.rs`, reached only through `ChatCommand::SetNotifyMode`, CHAT-501) and the room says "Saving…"
+  until the settings subscription reports the mode; a failure says why and changes nothing. No keyword or global rule
+  is touched.
 - The **Chat** view is laid out like a chat app: the rooms of every account on the left (spaces with their
   rooms, then direct messages, then the other rooms, with unread counts; a resizable panel that scrolls), the
   chosen room on the right with its name, topic and "Encrypted", the connection ("Up to date", "Sync problem: …")
@@ -1576,6 +1647,9 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   browser), **replies** with the quoted message, "(edited)", "Message deleted", reactions with their
   counts (who reacted on hover), emotes, notices, short lines for joins and room changes, and
   "Unable to decrypt" with the reason. Scrolling to the top loads older messages (CHAT-102, CHAT-106).
+- **Messages that cannot be vouched for are marked** (CHAT-539): in an encrypted room a message from an unverified sender or device,
+  from an unknown or mismatching device, or sent unencrypted has a badge by its time ("⚠ unverified", "⚠ not trusted",
+  "⚠ not encrypted") with the reason on hover, and a saved chat gets a `> [!caution]` line under it.
 - **Verify this device** (CHAT-300 to CHAT-311): under each account in Settings → Matrix and in a banner above a room: the
   state of the device and of the key backup, the account's devices, **Use another device** (the seven pictures of a SAS
   comparison with their names; a request of another device pops up to accept or decline) and **Enter recovery key or
@@ -1608,17 +1682,55 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   with a largest file of 250 MB; waiting and failed files are shown with a Retry; a larger file is saved by hand, CHAT-420 … CHAT-424).
   Nothing is written before you type the same consent as for decrypted mail (once per account, Settings → Matrix, where it
   is withdrawn and the folder is set). The notes are found by the normal search (`type:chat-messages`, `network:matrix`), and
+  A right click on a room in the room list (the Chat tab and the sidebar pane) opens its archive menu (CHAT-461, #845): Archive this room automatically, Save attachments (On / Off / As the account: the room's own say overrules the setting of the account for that room), Search this room's history, Open the room's archive folder (when it has one) and Archive settings….
   **Search this room's history** in the ⋯ menu (Ctrl+F) searches the room's loaded messages and its saved notes (CHAT-435; `in:` and `room-id:` find one room's notes, CHAT-436), the loaded ones in memory only, and so do the sidebar search and the picker
   (a fourth source Chat: prefix `c:`, fields `from:` and `in:`; a click opens the room, #775); the notes are private for a published site.
+- **Sending (#847, #800; specified in CHAT-501 to CHAT-538; built so far: the input box, the Markdown converter, the preview and the send key (part 2a-1), and the guards on real accounts (part 2a-2: the undo window with Undo and Send now, the message as the SDK's local echo with Sending…, Waiting for the connection…, Not sent with Retry and Discard, the warning in an unencrypted room, the hint for a device that is not verified, Element X's strategy for who gets the keys with the opt-in "exclude insecure devices" and the choice of Withdraw verification or Pin the new identity, read receipts and typing notices as settings that are off, and the chat archive that stays read-only toward the server); part 2b: the formatting bar and the emoji picker; part 2e: **Edit** and **Delete…** in the menu of your own messages: an edit goes back into the box with "Editing your message" and **Save** and passes the undo window, a deletion asks first, names the room and the limits, and the vault's copies are purged when the server's deletion comes back with the sync; part 2d: files as attachments (a `[[link]]` to a file of the vault, one dialog per file, the personal-data check of a note, the upload as a task with progress and Cancel); part 2f: **Reply**, **Reply in thread** and **React…** in the menu of every message you can read, a box in the thread's panel, a hover bar with six quick emoji beside the picker, and reaction chips you click to take your own back)**: an input box under a room's timeline
+  with a Markdown preview that shows what other clients will show (the HTML subset of the Matrix spec; callouts, `[[links]]`,
+  embeds and math are not passed on as if they rendered), emoji (picker and `:shortcode:`), a formatting bar that inserts
+  Markdown, `[[` completion with the notes editor's list of notes and files (only what a chip would accept; a thread's box lists notes as plain links, CHAT-540, #874), and vault files as attachments through `[[links]]` (only the linked file, a confirmation per attachment naming the
+  room, its encryption, the file and its size, and the personal-data check of #835). Guards: Enter or Ctrl+Enter to send, a few
+  seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, Element X's behaviour for who gets the
+  keys of your messages (with its opt-in "exclude insecure devices"), and the chat archive stays read-only toward the server.
+  You can edit and delete your own messages (CHAT-533, CHAT-534; a deletion is purged from the vault as in CHAT-443 to CHAT-450 when the
+  server's deletion comes back); you can reply (CHAT-535: a strip "Replying to Ben: …" above the box, the quote in the timeline, the person you answer is mentioned), reply in a thread
+  (CHAT-536: the thread's panel has a box of its own with its own drafts, and a message with no thread gets one by its first reply) and react (CHAT-537: hover a
+  message for six quick emoji and the full picker, or **React…** in its menu; a click on a chip toggles your own reaction, with no undo window and no question).
+  The vault's notes follow all of it as they follow other people's messages (CHAT-538). A room's notification mode
+  (all messages, mentions only, mute) can be changed from the room's menu.
+- **Files as attachments** (CHAT-524 to CHAT-529, #847): a `[[link]]` in the box that names **exactly one file of the vault**
+  becomes a chip under the box (name, kind, size, a cross to take it out); a link that names none, several or a folder is shown
+  in red with the reason and goes as plain text. Pressing Send asks about **every** file in a dialog of its own, one after the
+  other: the room, whether it is encrypted ("NOT encrypted: the server and its administrators can read it" in the warning
+  colour), how many people receive it, the file and its size, and what the personal-data check of the publishing guard found in a
+  note; **Cancel has the focus**, nothing is remembered, and Cancel leaves the text and the chips as they were. A note with a
+  finding, a note of the chat archive and a note of guarded data (address books, tickets) must be opened from the dialog first
+  ("Send anyway (I checked)"); a note that cannot be checked is not sent. The file is read through the vault's checked path (no
+  `..`, no absolute path, no symbolic link out, nothing hidden such as `.shale/`), goes as `m.file` or `m.image` with its name
+  only, **after** the text, and again only if it is the file that was confirmed. The upload is a task in the indicator ("Sending
+  ‹name›…" with its progress, Cancel), the timeline says "Uploading ‹name› 40 %", and a file larger than the server takes, or than
+  25 MB whatever the server states, is refused naming the file and the limit.
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
+
+## Zammad: tickets of your helpdesk as notes
+
+![Settings, Zammad](userguide/z_media/screenshots/settings-zammad.png)
+
+- **An account** (Settings → Zammad, ZAM-001, ZAM-002): a name, the address of the Zammad server (`https`, or `http` on this computer), the token (a personal access token with `ticket.agent`; it is kept in the system keyring like the other accounts' secrets and never in a log or on a command line), the vault folder (default `Zammad-Tickets`), the queries and the sync settings. **Check the account** says who the token is, whether it may read tickets (a token without `ticket.agent` is not refused by Zammad, so the right is found by asking for another user) and whether the search has an index. Saving makes the computer the one that syncs the vault.
+- **Only configured queries are synced** (ZAM-013 to ZAM-017): named queries in the syntax of Zammad's search box, with examples to start from (tag, group, state, title, own tickets, a time range, a text in articles), a preview (the count and the first five titles) and a pause switch. A ticket that several queries find is one note that names them all.
+- **The sync** (ZAM-030 to ZAM-040): the first run of a query fetches everything in order of the ticket ids with progress and Cancel, resumes after a stop and asks first above 2000 tickets; later runs ask `(<query>) AND updated_at:[<last good start minus a day> TO *]` (the range form is the one that works), fetch only the tickets whose `updated_at` differs from the note's `zammad-updated-at`, and never record a run that had a failed page or ticket. One task per account in the busy registry, by hand, at start and every hour by default (off, at start, 1, 3, 6, 24 hours). It **never deletes**: nothing of a vanished ticket, a removed query or a removed account leaves the vault.
+- **One computer syncs** (ZAM-044): the vault names it (`zammad.sync-device` in its settings, "Sync on this computer"); the others show "Synced on …, last at …" and never contact the server.
+- **A note per ticket** (ZAM-050 to ZAM-057): `<number> <title>.md` (the title part is frozen at creation), the properties of the ticket (state, priority, group, owner, customer, people, organisation, tags as `zammad/<tag>`, dates, the queries, `zammad-id`, `zammad-url`, `zammad-updated-at`, a fingerprint), the title, and each article as a heading with a `zammad-article` block and its text as Markdown (nested quotes kept, the signature as the line `-- `). Attachments go to `<number> files/` (25 MB cap, a larger one is linked back to Zammad; a tiny signature logo that repeats is left out); custom ticket attributes named in the account are written as `zammad-<name>`. The same ticket gives the same bytes, a new article is appended and the others are not touched.
+- **Your text survives** (ZAM-038, ZAM-039): other properties, your own tags and everything from `## My notes` on are kept byte for byte; an edit of what the sync owns is kept as a conflict copy `<name> (my edit <date time>).md` when the ticket changes.
+- **Removing an account** (ZAM-010) clears its token and its sync state and keeps every note and attachment it made. Data usage lists the tickets of the vault (ZAM-085).
 
 ## People (contact notes)
 
 ![People list](userguide/z_media/screenshots/people-picker.png)
 
-- Contact notes live in the **people folder** (default `Adressbuch`, changeable in Settings).
-- Type `[[p ` and a name to pick a person from that folder. The link that is written is a normal
+- Contact notes live in the **address books** of the vault: a named list of folders (Settings → Vault → Address books: add, rename, remove). The first book of your own is the people folder (default `Adressbuch`), where new contacts are made; an old vault with only a people folder shows it as one book "People".
+- Type `[[p ` and a name to pick a person from any of the books. The link that is written is a normal
   `[[Name]]` link, so other markdown tools understand it too. "New contact" makes a contact note
   from a template (e-mail, phone, organization, notes).
 - When importing, the sender, recipients, organizer and attendees are found and matched to
@@ -1722,6 +1834,30 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 - On the first start after the upgrade, the people folder, open notes, import folder and recent
   tags move from the old global settings into the vault you open.
 
+## Programs run confined
+
+Every external program Shale starts is started in one place (`program::confined` or `program::unconfined`). A program that reads
+other people's data runs in a sandbox the kernel keeps: it reads only the folders its policy names, writes only in its work folder,
+may use the network only where the policy says (all of it, a few TCP ports, or none), is kept to a CPU, file-size and memory budget
+and can get an emptied environment (Linux: Landlock, a network namespace and a seccomp filter that refuses unix sockets, which Landlock cannot stop; a program that may use some socket (gpg, git remotes, anything with a network) sees only the sockets its policy names, because `/run`, `/tmp` and your home are replaced by an empty folder for it, with only its own folders put back, where user namespaces are on; macOS: `sandbox-exec`; SEC-060, SEC-037). A program
+with no policy names why in the code (the opener, the updater, the person's own SSH tools, a system setting), and a test fails
+for a start that has neither (SEC-062 lists every caller and what stays open). Settings → Help shows "External programs: confined / partly confined / not
+confined (why)" and the first start in a session that could not be confined shows a notice naming the program (SEC-061). On
+Windows, for a program whose write folders are all temporary folders, Shale starts itself again as a trampoline that lowers its own token to the low integrity level (and drops its privileges) before it starts the program: writes outside the policy's folders are refused, while reading files and the network are not confined yet (a job object ends the program with the trampoline and keeps the CPU and memory budget; an AppContainer is planned, ADR-0055).
+
+git on a vault runs confined too (SEC-060), local steps and remote steps alike. A repository comes from outside, so a filter, an
+alias, a pager or a diff program in its settings runs in git's sandbox: a local step reads the system, git's own folders and your git
+settings and writes only the vault (with its history folder), a private temporary folder and `/dev/null`, with no network; a step
+that talks to a remote also reads `~/.ssh`, may add to `known_hosts` and connects to the remote's port (and 443 and 80 for LFS), or to
+any port when a proxy or a per-host ssh setting could send it elsewhere. Your environment (`GIT_SSH_COMMAND`, `SSH_AUTH_SOCK`,
+proxies) reaches git unchanged, and so do the credential helpers of your `PATH`.
+
+`curl` (the update check, downloads, CalDAV, link previews, the TeX Live and CTAN mirrors) runs in the sandbox with no home
+and no `.curlrc`, writes only the folder of its output file, connects only to the port of its address (and of a proxy), and has an
+emptied environment; the unpacking of the TeX Live installer, the installer itself, `tlmgr` and the TeX probes (`kpsewhich`,
+`luaotfload-tool`, docstrip) run confined too: they write the tree they install into and a private temporary folder, and the
+installer and `tlmgr` connect to the mirror only (SEC-060).
+
 ## Data usage and caches
 
 ![The Data usage dialog](userguide/z_media/screenshots/data-usage.png)
@@ -1739,6 +1875,11 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   lines, CHAT-424, CHAT-427). Nothing in this part can be deleted here.
 - With Matrix support, each account has a **Matrix media cache** row among the caches (size, **Clear**): Clear empties
   the Matrix client's cache of pictures and files only, never the keys, the rooms or the sign-in (CHAT-426, CHAT-427).
+- With Matrix support, each Matrix account also has a **Matrix message cache** row (**Clear message cache**: the
+  stored messages load from the server again; keys, notes and sign-in stay, CHAT-456, CHAT-457), and Settings → Data →
+  "How long caches are kept" has a block **Matrix @you:server** per account (CHAT-451…CHAT-460): the limits of the media
+  cache, **Forget the messages of rooms not opened for N days** (off by default), and **Archive history back to** (the
+  current month, N months, or everything) for the rooms that are archived automatically.
 - **Caches** are what Shale can build or fetch again: social pictures, the social post index,
   the mail index, its daily backups, damaged copies of the mail index, the learned tag words, the
   undo histories of the notes of the open vault and the keyboard debug log. Each row shows its size, entries, oldest entry and last cleanup, and
@@ -1876,10 +2017,18 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   is the web server's.
 
   ![Settings → Publishing](userguide/z_media/screenshots/settings-publishing.png)
+- **Personal-data check before publishing** (#835, SITE-090 to SITE-095, ZAM-083): before a publish pushes anything, the notes the rules choose and
+  the vault files the site copies are scanned on this computer, offline, for e-mail addresses, phone numbers, IBANs and card numbers, postal
+  addresses, the front matter of contact notes and notes and attachments that come from imported mail, events, posts, chats, tickets and the
+  people folder. A dialog lists the findings per note and offers **Open the note**, **Exclude this note** or **Exclude the folder**, and
+  **Publish anyway (I checked)**, which is remembered per finding until the note changes. `shale publish site` stops and prints the list unless
+  `--personal-data-checked` is given. The scan is one function (`personal_data::scan_files`) that git sync reuses.
+
+  ![The check before publishing](userguide/z_media/screenshots/publish-personal-data.png)
 - **Opt-in and private by default** (SITE-001 to SITE-010, SITE-051 to SITE-057): a vault publishes no note (only a generated hello-world page, with nothing of the vault, to show that publishing works) until
   `publish.enabled` is on in its `.shale/settings.json`. The rules choose notes by folder, by tag (a nested tag
-  matches its parent) or all notes; an exclude rule wins; "all notes" leaves out mail, events, posts and people unless
-  their type is ticked; a note's own `publish: true` or `false` wins over every rule. Nothing of a note that is not
+  matches its parent) or all notes; an exclude rule wins; a private note (mail, events, posts, chats, people, tickets) is chosen by no rule, "all notes", a folder and a tag alike (SITE-056, ZAM-080), unless
+  its type is ticked, and the Publishing page counts the ones it holds back (SITE-058, ZAM-081); a note's own `publish: true` or `false` wins over every rule. Nothing of a note that is not
   chosen is written, not its text, name, tags, links or backlinks; a link to one is its text. Hidden files,
   conflict copies, sync debris and mail originals are never written, and a picture or file is written only when a
   chosen note embeds or links it.
@@ -1921,7 +2070,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   `~/.ssh` or makes an ed25519 key and shows the public key with a **Copy** button and a link to the provider's "add a key"
   page). The token is kept in the system keyring (the Secret Service, the Keychain or the Credential Manager), never in a file, in
   `.git/config`, in the address or on a command line; git gets it from Shale's own helper (`GIT_ASKPASS`, the Shale program started
-  without a window). Where the provider has an API (Forgejo, Gitea, GitHub) the wizard lists your repositories and creates a private
+  without a window, which only the Shale that started that git run answers, SEC-054). Where the provider has an API (Forgejo, Gitea, GitHub) the wizard lists your repositories and creates a private
   one; elsewhere it links to the provider's website and takes the address. Before the first sync it says what will happen
   (an empty repository gets your notes, a repository with notes comes down, both with notes are merged and nothing is deleted),
   and the **test sync** is one real sync with the result in plain words (it worked, wrong user name or token, no network, no
@@ -1943,6 +2092,20 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   (`https://…`, `ssh://…`, `git@host:notes.git` or a folder path, which may have spaces in its name, like `…/Dropbox/My notes.git` or `C:\Users\Ada\OneDrive - Company\notes.git`) and press Connect (an address with a password in it, and plain `http://` or `git://` except on this computer, are refused: use the wizard's token or an SSH key), or run
   `git init` in the vault folder yourself. Shale then syncs on its own: when the vault opens,
   every few minutes (default 5, changeable) and on "Sync now".
+- **What is not synced (`.gitignore`).** Settings → Sync has an editor of the vault's `.gitignore`: Shale's rules for personal
+  data (the address-book folders, `Zammad-Kontakte/`, `Zammad-Tickets/` and the chat archive, with their attachments) in a block
+  of their own that is **on from the start** when sync is turned on and has a tick box each, your own rules with **Add** and
+  **Remove**, a list of the vault's folders to add one, **Show files** (the files a rule matches, asked of `git check-ignore`
+  itself, so the list is what git does), and **Edit .gitignore as text…**. Shale changes only its own block and the lines you
+  add. **A push that would send personal data is blocked until you check it:** a file in those folders, or a note of the type
+  `email`, `event`, `post` or `person`, is not committed or pushed and is listed with the reason; **Exclude them** adds a rule,
+  **Push anyway (I checked)** lets it through and is remembered per file until the file changes (`.shale/push-checked.json`).
+  Files that git tracks already but a rule ignores now are listed; **Stop tracking these files…** (`git rm --cached`) says that
+  they stay in the remote's history. On GitHub, GitLab, Codeberg and other services with public repositories a stronger warning
+  says that Shale cannot tell from the address whether the repository is public.
+
+  ![Settings → Sync: what is not synced](userguide/z_media/screenshots/settings-ignore.png)
+
 - **A repository inside a synced folder.** A vault with a `.git` folder inside a folder another app syncs or on a network share
   gets a warning in Settings → Sync; when it has no server, **Move the repository out** copies it to the history place on this
   computer, checks the copy and only then removes `.git` from the vault. With a server nothing is offered.
@@ -1981,9 +2144,12 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   `Shale-Device:` (the name of the computer), after the optional suffix. The sync pushes the version commits of File
   history as they are: no squash, no rewrite.
 - **A folder with its own `.git`** (SYNC-076). When one is opened or added as a vault, Shale asks whether to use git sync
-  with it and syncs nothing before the answer. **Use git sync** keeps `sync.enabled` on, **Don't sync** turns it off in
-  the vault's `.shale/settings.json`; Esc asks again the next time. A `.git` Shale made itself, the user guide and the
-  demo vault do not ask. The answer is remembered in a file inside `.git`, which is never committed.
+  with it and syncs nothing before the answer; the question shows the remote and the settings and hooks of the
+  repository that start programs (SEC-029). **Use git sync** trusts the repository and keeps `sync.enabled` on, **Don't
+  sync** turns it off in the vault's `.shale/settings.json` and runs no git in that `.git`; Esc asks again the next
+  time. A `.git` Shale made itself, the user guide and the demo vault do not ask. The answer is remembered in Shale's
+  data folder for that very `.git`, never inside the vault. Shale runs no hook, file system monitor or signing program
+  of any repository. Publishing asks once before it sends to an address of the vault's settings (SEC-030).
 - **Media in Git LFS.** Audio and video files are large, so they do not belong in the git history.
   With `git-lfs` installed, a repository Shale creates (Connect on a folder that is no repository
   yet) stores media with Git LFS from the start, and for an existing repository Settings → Sync
@@ -2108,7 +2274,7 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
 ## Keyboard
 
 Ctrl is Cmd on macOS. No default key is one that the system reserves (the app menu's Cmd+H, AltGr on Windows, the workspace keys of the Linux desktops), so macOS has other keys for six actions, named in the rows below; a key you set yourself is never refused for that reason. The keys below are the defaults of the shortcuts that can be changed in **Settings → Keybindings** (Change replaces the keys of an action, Add gives it one more, Clear leaves it without a key)
-(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode; a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the one exception is Ctrl+H, which is Find and replace in the editor and "keyboard one place to the left" everywhere else, and the Keybindings tab says so under both rows).
+(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode, the chat's input box (text box has the keyboard); a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the one exception is Ctrl+H, which is Find and replace in the editor and "keyboard one place to the left" everywhere else, and the Keybindings tab says so under both rows).
 Text editing keys and vim keys are fixed.
 The user guide's [glossary](userguide/Glossary.md) lists every feature from A to Z with its keys and the Keybindings section they are in.
 
@@ -2147,6 +2313,7 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+Alt+V (macOS: Cmd+Opt+V; Windows: no key, bind one in Settings → Keybindings) | Paste as Markdown: the web page on the clipboard goes in at the cursor as Markdown (Ctrl+Shift+V stays a plain paste) |
 | Ctrl+F, F3 / Shift+F3 | Find in the open note: opens the find bar between the toolbar and the text (macOS: Cmd+F, and Cmd+G / Cmd+Shift+G because F3 is Mission Control); Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous one, Esc closes the bar and leaves the cursor on the match |
 | Ctrl+H (macOS: Cmd+Opt+F) | Find and replace in the open note, only while the text box has the keyboard (the scope Editor): opens the find bar with a second row, the field Replace and the buttons Replace and Replace all. **Replace** (or Enter in the field) replaces the current match and goes to the next one; **Replace all** (Ctrl+Enter) replaces every match in one undo step, inside the selected lines when In selection (the `[ ]` button) is on. With Regular expression on, `$1`, `${name}`, `$&`, `$$`, `\n` and `\t` work in the replacement. Elsewhere (file list, reading view, a note that cannot be changed) Ctrl+H keeps putting the keyboard one place to the left |
+| Ctrl+B, Ctrl+I, Ctrl+E, Ctrl+K | The formatting bar of the chat's input box, only while that box has the keyboard (the scope Chat input box): Bold `**x**`, Italic `*x*`, Code `` `x` `` and Link `[text](https://)`; they write Markdown only, and Ctrl+E is the code button there and not the reading view |
 | Alt+V, Alt+P, Alt+D, Alt+N | The buttons of the view header and tab bar of a note: edit / reading view, Markdown preview, the ⋯ menu (opens it), New tab |
 | Alt+1, Alt+2, Alt+3, Alt+4, Alt+5, Alt+6, Alt+7, Alt+8, Alt+9, Alt+0 | The ribbon items by position: the first ten icons of the ribbon, as shown (also after you reordered or removed some) |
 | Alt+, / Alt+. | Show or hide the left / right sidebar |

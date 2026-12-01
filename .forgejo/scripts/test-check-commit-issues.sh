@@ -48,6 +48,22 @@ commit -m "no-issue: fix a typo"
 GOOD=$(git rev-parse HEAD)
 expect "commits naming an issue or starting with no-issue: pass" pass "5 commit(s)" "$CUT" "$GOOD"
 
+# a security fix under embargo names its security reference instead of an issue
+commit -m "Refs SEC-B13: harden a parser"
+commit -m "Harden a limit (SEC-060)"
+commit -m "Fix" -m "Refs SEC-B13, SEC-056"
+SECGOOD=$(git rev-parse HEAD)
+expect "SEC-B<n> and SEC-<nnn> references pass" pass "3 commit(s)" "$GOOD" "$SECGOOD"
+commit -m "Mentions SECTION-1 only"
+expect "SECTION-1 is not a security reference" fail "names no issue: Mentions SECTION-1" "$SECGOOD" HEAD
+git reset -q --hard "$SECGOOD"
+commit -m "Lower case sec-b13 and a long SEC-0601 and SEC-B"
+expect "lower case or malformed references fail" fail "names no issue: Lower case" "$SECGOOD" HEAD
+git reset -q --hard "$SECGOOD"
+commit -m "A message with nothing"
+expect "a message with no reference fails" fail "names no issue: A message with nothing" "$SECGOOD" HEAD
+git reset -q --hard "$GOOD"
+
 # a branch with a commit without an issue, merged: merge commits are not checked
 git checkout -q -b side
 commit -m "Side work without an issue"

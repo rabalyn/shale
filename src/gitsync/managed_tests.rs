@@ -135,7 +135,7 @@ fn the_managed_git_runs_under_the_rules_of_a_git_run() {
     let g = selected_git(GitChoice::Managed, Some(&data), None);
     let c = g.command(Path::new("/vault"), &[std::ffi::OsStr::new("status")]);
     let args: Vec<_> = c.get_args().collect();
-    assert_eq!(args, ["-C", "/vault", "status"], "an argument list, no shell");
+    assert_eq!(args[args.len() - 3..], ["-C", "/vault", "status"], "an argument list, no shell");
     let envs: Vec<_> = c.get_envs().collect();
     let var = |k: &str| envs.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
     assert_eq!(var("GIT_TERMINAL_PROMPT"), Some(Some(std::ffi::OsStr::new("0"))));

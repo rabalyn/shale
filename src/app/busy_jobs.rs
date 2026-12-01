@@ -23,6 +23,7 @@ impl ShaleApp {
             ("a close or switch waiting for the sync", self.pending_leave.is_some()),
             ("the look for git, an install or an update of it", self.sync.managed.busy()),
             ("git sync", self.sync.running() || self.sync.lfs_job_running()),
+            ("the look at the .gitignore rules", self.sync.ignore.running()),
             ("the purge of deleted chat messages from the history", self.sync.purge.running()),
             ("the publish of the site", self.publishing.running()),
             ("the pandoc look-up", self.word.running()),
@@ -33,6 +34,7 @@ impl ShaleApp {
             ("the search", self.search_worker.busy()),
             ("the opening of the mail index", matches!(self.mail.store, crate::mail::ui::StoreState::Opening)),
             ("the loading of the calendars", self.calendar.is_loading()),
+            ("the Zammad accounts", self.zammad.busy()),
             ("the loading of the feeds", self.social.feeds.values().any(|f| matches!(f, crate::social::state::FeedsState::Loading)) || self.social.timelines.values().any(|t| t.loading || t.checking || t.filling)),
         ];
         jobs.into_iter().filter(|(_, busy)| *busy).map(|(name, _)| name).collect()

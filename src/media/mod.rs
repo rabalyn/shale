@@ -162,8 +162,10 @@ pub fn percent_decode(s: &str) -> String {
 }
 
 /// The path of a `file://` address (`file://localhost/…` too, and `file:///C:/…` on Windows), `%XX` decoded; None for any other address.
+/// None for a path on another computer or a device path (`file:////host/share/…`, SEC-036): the code that
+/// reads or writes files never gets one from an address (`outside::spot` keeps it, only to say so).
 pub fn file_uri_path(uri: &str) -> Option<PathBuf> {
-    file_uri_path_for(uri, cfg!(windows))
+    file_uri_path_for(uri, cfg!(windows)).filter(|p| outside::network_host(p).is_none())
 }
 
 /// [`file_uri_path`] for Windows (`windows`) or for any other system, so that both forms can be tested everywhere.
@@ -443,22 +445,32 @@ pub fn import_file(vault_root: &Path, src: &Path, date: (i32, u32, u32)) -> io::
     }
     let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| io::Error::other("not a file"))?;
     // a name taken in the meantime (AlreadyExists) is never overwritten: pick the next one
-    loop {
+    for _ in 0..MAX_NAME_TRIES {
         let rel = free_media_path(vault_root, &name, date)?;
         match crate::fsutil::copy_new(src, &vault_root.join(&rel)) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             r => return r.map(|_| rel),
         }
     }
+    Err(io::Error::other("no free name for the file"))
 }
+
+/// How many numbered names are tried before a save gives up with an error (SEC-056).
+const MAX_NAME_TRIES: u32 = 10_000;
 
 /// A media path for `name` that isn't taken yet (a number is added if needed); makes the folder.
 /// The file name is portable (VAULT-027) and at most 127 bytes with its date prefix and number.
 fn free_media_path(vault_root: &Path, name: &str, date: (i32, u32, u32)) -> io::Result<PathBuf> {
     let mut i = 0;
     let mut rel = numbered_media_path(name, date, i);
-    while vault_root.join(&rel).exists() {
+    // the media folder is never reached through a link (SEC-047)
+    crate::vault::write_path(vault_root, vault_root.join(&rel).parent().unwrap_or(vault_root))?;
+    // a name is taken by anything, a dangling link too (`exists` follows the link and says no, SEC-056)
+    while fs::symlink_metadata(vault_root.join(&rel)).is_ok() {
         i += 1;
+        if i > MAX_NAME_TRIES {
+            return Err(io::Error::other("no free name for the file"));
+        }
         rel = numbered_media_path(name, date, i);
     }
     if let Some(p) = vault_root.join(&rel).parent() {
@@ -491,16 +503,20 @@ fn numbered_media_path(name: &str, date: (i32, u32, u32), i: u32) -> PathBuf {
 /// left behind (CHAT-425). `.0` is the path, `.1` is true when it was already there.
 pub fn save_bytes_reusing(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<(PathBuf, bool)> {
     let mut i = 0;
+    // a link is no file to reuse (SEC-056): it is stepped over like anything else that is there
     loop {
         let rel = numbered_media_path(name, date, i);
         let abs = vault_root.join(&rel);
-        match fs::metadata(&abs) {
+        if i > MAX_NAME_TRIES {
+            return Err(io::Error::other("no free name for the file"));
+        }
+        match fs::symlink_metadata(&abs) {
             Ok(m) if m.is_file() && m.len() == data.len() as u64 && fs::read(&abs)? == data => return Ok((rel, true)),
             Ok(_) => i += 1,
             Err(_) => break,
         }
     }
-    save_bytes(vault_root, name, data, date).map(|p| (p, false))
+    save_bytes_with(vault_root, name, data, date, true).map(|p| (p, false))
 }
 
 /// Where a new formula SVG made in the note `note` is written (VAULT-048): `z_media/YYYY/MM/
@@ -512,7 +528,8 @@ pub fn save_bytes_reusing(vault_root: &Path, name: &str, data: &[u8], date: (i32
 pub fn formula_svg_path(vault_root: &Path, note: &Path, date: (i32, u32, u32)) -> io::Result<PathBuf> {
     for n in 1..=u32::MAX {
         let rel = media_rel_path(&formula_svg_name(note, n), date);
-        if !vault_root.join(&rel).exists() {
+        crate::vault::write_path(vault_root, vault_root.join(&rel).parent().unwrap_or(vault_root))?;
+        if fs::symlink_metadata(vault_root.join(&rel)).is_err() {
             if let Some(p) = vault_root.join(&rel).parent() {
                 fs::create_dir_all(p)?;
             }
@@ -559,15 +576,30 @@ pub fn renamed_formula_name(file: &str, old: &Path, new: &Path, taken: impl Fn(&
 
 /// Store data (an e-mail attachment, a message) in the media folder under `name`.
 pub fn save_bytes(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
-    let clean: String = name.chars().map(|c| if matches!(c, '/' | '\\' | '\0') { '_' } else { c }).collect();
+    save_bytes_with(vault_root, name, data, date, false)
+}
+
+/// [`save_bytes`] for a file only the owner may read (mode 0600): the pictures and files of a saved
+/// chat, like its notes (SEC-048).
+pub fn save_bytes_private(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
+    save_bytes_with(vault_root, name, data, date, true)
+}
+
+fn save_bytes_with(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32), private: bool) -> io::Result<PathBuf> {
+    let clean: String = name.chars().filter(|c| !crate::opener::is_invisible(*c)).map(|c| if matches!(c, '/' | '\\' | '\0') { '_' } else { c }).collect();
     let clean = clean.trim().trim_start_matches('.');
-    loop {
+    // a file that came from outside is a file, never a note of the vault: `.md` (and a drawing) get `.txt` (SEC-041)
+    let clean = if crate::vault::kind_of(Path::new(clean)).is_note_or_drawing() { format!("{clean}.txt") } else { clean.to_string() };
+    let clean = clean.as_str();
+    for _ in 0..MAX_NAME_TRIES {
         let rel = free_media_path(vault_root, if clean.is_empty() { "file" } else { clean }, date)?;
-        match crate::fsutil::create_new(&vault_root.join(&rel), data) {
+        let made = if private { crate::fsutil::create_new_private(&vault_root.join(&rel), data) } else { crate::fsutil::create_new(&vault_root.join(&rel), data) };
+        match made {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             r => return r.map(|_| rel),
         }
     }
+    Err(io::Error::other("no free name for the file"))
 }
 
 /// The markdown to insert: images, sounds and videos are embedded `![[…]]` (so they show a picture or
@@ -583,6 +615,42 @@ pub fn link_for(rel: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    // spec: SEC-056
+    #[test]
+    fn sec_056_a_dangling_link_as_the_next_free_name_does_not_loop() {
+        let d = test_dir::TestDir::new("media-dangling");
+        let date = (2026, 1, 2);
+        let first = super::numbered_media_path("pic.png", date, 0);
+        std::fs::create_dir_all(d.join(&first).parent().unwrap()).unwrap();
+        let gone = d.join("gone");
+        if !crate::fsutil::try_link(&gone, &d.join(&first)) {
+            println!("sec_056: no link can be made here, skipped");
+            return;
+        }
+        let rel = super::save_bytes(&d, "pic.png", b"x", date).unwrap();
+        assert_ne!(rel, first, "the link's name is taken");
+        assert!(!gone.exists(), "nothing was written behind the link");
+        assert_eq!(std::fs::read(d.join(&rel)).unwrap(), b"x");
+        let (again, reused) = super::save_bytes_reusing(&d, "pic.png", b"x", date).unwrap();
+        assert!(reused && again == rel, "the file next to the link is reused");
+        let free = super::free_media_path(&d, "pic.png", date).unwrap();
+        assert_ne!(free, first);
+    }
+
+    // spec: SEC-048
+    #[cfg(unix)]
+    #[test]
+    fn sec_048_a_chat_file_is_saved_readable_by_the_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = test_dir::TestDir::new("media-private");
+        let mode = |rel: &std::path::Path| std::fs::metadata(d.join(rel)).unwrap().permissions().mode() & 0o777;
+        let rel = super::save_bytes_private(&d, "pic.png", b"x", (2026, 1, 2)).unwrap();
+        assert_eq!(mode(&rel), 0o600);
+        let (again, reused) = super::save_bytes_reusing(&d, "other.png", b"y", (2026, 1, 2)).unwrap();
+        assert!(!reused);
+        assert_eq!(mode(&again), 0o600);
+    }
+
     // spec: EDIT-019
     #[test]
     fn only_a_lone_img_tag_is_a_browser_picture_paste() {
@@ -917,5 +985,17 @@ mod tests {
         assert!(name.len() <= 127 && name.ends_with(" formula 12.svg") && name.starts_with("261125_nnn"), "{name} is {} bytes", name.len());
         // and the name made for the long note is found again when that note is renamed
         assert_eq!(renamed_formula_name(&name, Path::new(&long), Path::new("Short.md"), |_| false).as_deref(), Some("261125_Short formula 12.svg"));
+    }
+
+    // spec: SEC-041
+    #[test]
+    fn a_saved_markdown_file_from_outside_is_a_file_and_not_a_note() {
+        let d = test_dir::TestDir::new("media-md-attachment");
+        let rel = save_bytes(&d, "plan\u{202E}.md", b"# x", (2026, 11, 12)).unwrap();
+        assert!(rel.to_string_lossy().ends_with("plan.md.txt"), "{rel:?}");
+        assert_eq!(crate::vault::kind_of(&rel), crate::vault::FileKind::Other);
+        let rel = save_bytes(&d, "Sketch.excalidraw.md", b"x", (2026, 11, 12)).unwrap();
+        assert_eq!(crate::vault::kind_of(&rel), crate::vault::FileKind::Other, "{rel:?}");
+        assert!(save_bytes(&d, "a.pdf", b"x", (2026, 11, 12)).unwrap().to_string_lossy().ends_with("a.pdf"));
     }
 }

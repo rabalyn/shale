@@ -9,7 +9,7 @@
 
 use crate::markdown::citations::{key_len, reserved_prefix};
 use biblatex::{Bibliography, ChunksExt, DateValue, PermissiveType};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -80,6 +80,9 @@ pub struct Parsed {
 /// Read the text of a `.bib` file: all of it at once when it is whole, else entry by entry.
 pub fn parse(src: &str) -> Parsed {
     let src = src.strip_prefix('\u{feff}').unwrap_or(src);
+    if super::limits::refusal(src).is_some() {
+        return Parsed { entries: Vec::new(), skipped: 0 };
+    }
     if let Ok(bib) = Bibliography::parse(src) {
         return Parsed { entries: bib.iter().map(entry_of).collect(), skipped: 0 };
     }
@@ -102,6 +105,9 @@ fn pieces(src: &str) -> Vec<&str> {
 
 fn parse_piecewise(src: &str) -> Parsed {
     let (mut strings, mut good) = (String::new(), String::new());
+    // the `@string` pieces in the order of the file, and where each name is defined
+    let mut defs: Vec<&str> = Vec::new();
+    let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
     let mut candidates = Vec::new();
     for piece in pieces(src) {
         let word: String = piece[1..].chars().take_while(char::is_ascii_alphabetic).collect::<String>().to_ascii_lowercase();
@@ -109,6 +115,10 @@ fn parse_piecewise(src: &str) -> Parsed {
             "string" => {
                 strings.push_str(piece);
                 strings.push('\n');
+                if let Some(name) = super::limits::string_name(piece) {
+                    by_name.entry(name).or_default().push(defs.len());
+                }
+                defs.push(piece);
             }
             "preamble" | "comment" => {}
             _ => candidates.push(piece),
@@ -117,7 +127,9 @@ fn parse_piecewise(src: &str) -> Parsed {
     let (mut skipped, mut seen) = (0, HashSet::new());
     let mut alone = Vec::new();
     for piece in candidates {
-        match Bibliography::parse(&format!("{strings}\n{piece}")) {
+        // an entry is read with the strings it uses (and those they use), not with all of them: with
+        // every string for every entry the work is strings times entries
+        match Bibliography::parse(&format!("{}\n{piece}", strings_used(piece, &defs, &by_name))) {
             Ok(bib) if !bib.is_empty() => {
                 // a key that an earlier entry has is a duplicate: the first one stays
                 if bib.iter().all(|e| !seen.contains(&e.key)) {
@@ -139,6 +151,23 @@ fn parse_piecewise(src: &str) -> Parsed {
         Err(_) => alone,
     };
     Parsed { entries, skipped }
+}
+
+/// The `@string` definitions that `piece` uses, directly or through each other, in the order of the file.
+fn strings_used(piece: &str, defs: &[&str], by_name: &HashMap<String, Vec<usize>>) -> String {
+    if defs.is_empty() {
+        return String::new();
+    }
+    let mut taken: BTreeSet<usize> = BTreeSet::new();
+    let mut todo: Vec<&str> = super::limits::words(piece).collect();
+    while let Some(word) = todo.pop() {
+        for &i in by_name.get(&word.to_ascii_lowercase()).into_iter().flatten() {
+            if taken.insert(i) {
+                todo.extend(super::limits::words(defs[i]));
+            }
+        }
+    }
+    taken.into_iter().map(|i| defs[i]).collect::<Vec<_>>().join("\n")
 }
 
 fn entry_of(e: &biblatex::Entry) -> Entry {
@@ -190,8 +219,15 @@ fn year_in(s: &str) -> Option<i32> {
 /// Read a file into its index. `Err` is the sentence for the person: the file cannot be read, or
 /// holds no entry (so it is no bibliography).
 pub fn read_file(path: &Path, modified: Option<SystemTime>) -> Result<Arc<FileIndex>, String> {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > crate::limits::MAX_BIB_FILE_BYTES as u64) {
+        return Err("is too large to read as a bibliography".into());
+    }
     let bytes = crate::fsutil::read(path).map_err(|e| format!("cannot be read: {e}"))?;
-    let parsed = parse(&String::from_utf8_lossy(&bytes));
+    let text = String::from_utf8_lossy(&bytes);
+    if let Some(why) = super::limits::refusal(text.strip_prefix('\u{feff}').unwrap_or(&text)) {
+        return Err(why);
+    }
+    let parsed = parse(&text);
     if parsed.entries.is_empty() {
         return Err(if parsed.skipped > 0 { format!("holds no entry that can be read ({} skipped)", parsed.skipped) } else { "holds no entries (is it a BibTeX or BibLaTeX file?)".into() });
     }

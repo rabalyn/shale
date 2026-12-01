@@ -48,7 +48,7 @@ pub fn diagnose(error: &str, facts: &Facts) -> Problem {
 /// that has none and fails with "incorrect passphrase" for one that has; any other failure (no such
 /// file, not a key) is None.
 pub fn key_encrypted(git: &Git, key: &Path) -> Option<bool> {
-    let mut c = crate::program::command("ssh-keygen");
+    let mut c = crate::program::unconfined("ssh-keygen", crate::program::Why::UsersOwnTool);
     c.args(["-y", "-P", "", "-f"]).arg(key).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     path_of(git, &mut c);
     let o = c.output().ok()?;
@@ -61,7 +61,7 @@ pub fn key_encrypted(git: &Git, key: &Path) -> Option<bool> {
 /// The agent's keys, one public key per line (`ssh-add -L`), with the environment git runs with
 /// (`SSH_AUTH_SOCK`). None: no agent, or it cannot be reached. An agent with no keys is `Some("")`.
 pub fn agent_keys(git: &Git) -> Option<String> {
-    let mut c = crate::program::command("ssh-add");
+    let mut c = crate::program::unconfined("ssh-add", crate::program::Why::UsersOwnTool);
     c.arg("-L").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     path_of(git, &mut c);
     if let Some((_, v)) = git.env.iter().find(|(k, _)| k == "SSH_AUTH_SOCK") {
