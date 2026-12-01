@@ -89,6 +89,7 @@ impl ShaleApp {
         changed |= self.media_folder_ui(ui);
         changed |= self.callout_types_ui(ui);
         changed |= self.export_fonts_ui(ui);
+        changed |= self.trash_setting_ui(ui);
         self.names_check_ui(ui);
         self.outside_check_ui(ui);
         changed
@@ -233,6 +234,34 @@ impl ShaleApp {
                 crate::theme::hint(ui, "Looking up fonts...");
             }
         });
+        changed
+    }
+
+    /// The trash of the vault: whether and when it is emptied (CFG-092, VAULT-058). True when the setting changed.
+    fn trash_setting_ui(&mut self, ui: &mut Ui) -> bool {
+        crate::theme::section(ui, "Trash");
+        let mut changed = false;
+        anchor(ui, "vault.trash", |ui| {
+            ui.horizontal(|ui| {
+                let mut on = self.vdata.settings.trash_empty_days > 0;
+                let r = crate::clickable::pointer(ui.checkbox(&mut on, "Empty the trash after"));
+                if r.on_hover_text("On: the date folders of the vault's .trash that are this many days old or older are removed for good, once a day and when the vault opens. Off: nothing in the trash is removed by Shale.").changed() {
+                    self.vdata.settings.trash_empty_days = if on { crate::trash::DEFAULT_KEEP_DAYS } else { 0 };
+                    changed = true;
+                }
+                if on {
+                    let mut days = self.vdata.settings.trash_empty_days;
+                    if ui.add(egui::DragValue::new(&mut days).range(1..=3650).suffix(" days")).changed() {
+                        self.vdata.settings.trash_empty_days = days;
+                        changed = true;
+                    }
+                }
+            });
+        });
+        crate::theme::hint(
+            ui,
+            "What you delete goes to .trash/<date>/ in the vault. Right-click the empty space of the file list and choose Trash… to see it and put things back. Days older than this setting are emptied for good (30 days by default).",
+        );
         changed
     }
 

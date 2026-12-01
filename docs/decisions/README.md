@@ -121,7 +121,6 @@ basis for the specs and ADRs.
 | Per frame: `all_tasks()` and `backlinks()`; the rescan is O(n²) | low | PERF-001/002 |
 | `ShaleApp` is a god object with ~50 fields, its `impl` is spread over 3 files, and 38 modules sit flat | low | ADR-0006 §6 |
 | No spec layer; `IMPLEMENTATION.md` mixes four jobs and has drifted (stale backlog, dependency list, test count, sandbox notes, two keyboard tables) | process | ADR-0001, ADR-0002 |
-| Symlinks are skipped silently; the trash forgets where things came from | low | VAULT-007/019 |
 
 ### Where the reviewers disagreed
 

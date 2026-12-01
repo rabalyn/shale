@@ -169,7 +169,7 @@ mod tests {
 
     // spec: VAULT-053
     #[test]
-    fn vault_050_the_default_is_z_media_dated() {
+    fn vault_053_the_default_is_z_media_dated() {
         let m = MediaFolder::default();
         assert_eq!((m.dir.as_str(), m.dated), ("z_media", true));
         assert_eq!(m.rel_dir((2026, 11, 5)), Path::new("z_media").join("2026").join("11"));
@@ -179,7 +179,7 @@ mod tests {
 
     // spec: VAULT-053
     #[test]
-    fn vault_050_a_chosen_folder_dated_or_not_is_read_from_the_settings() {
+    fn vault_053_a_chosen_folder_dated_or_not_is_read_from_the_settings() {
         let d = vault_with("media-folder-load", &[(".shale/settings.json", r#"{"version": 1, "media": {"folder": "Attachments/pics", "dated": false}}"#)]);
         let m = MediaFolder::load(&d);
         assert_eq!((m.dir.as_str(), m.dated), ("Attachments/pics", false));
@@ -192,7 +192,7 @@ mod tests {
 
     // spec: VAULT-053
     #[test]
-    fn vault_050_a_bad_value_in_the_file_is_read_as_the_default() {
+    fn vault_053_a_bad_value_in_the_file_is_read_as_the_default() {
         for text in [r#"{"media": {"folder": "../out"}}"#, r#"{"media": {"folder": ".shale"}}"#, r#"{"media": "x"}"#, "not json", r#"{"media": {"folder": ""}}"#] {
             let d = vault_with("media-folder-bad", &[(".shale/settings.json", text)]);
             assert_eq!(MediaFolder::load(&d), MediaFolder::default(), "{text}");
@@ -201,7 +201,7 @@ mod tests {
 
     // spec: VAULT-053
     #[test]
-    fn vault_050_a_settings_file_over_the_limit_is_not_read() {
+    fn vault_053_a_settings_file_over_the_limit_is_not_read() {
         let big = format!(r#"{{"media": {{"folder": "Pics"}}, "pad": "{}"}}"#, "x".repeat(2 << 20));
         let d = vault_with("media-folder-big", &[(".shale/settings.json", &big)]);
         assert_eq!(MediaFolder::load(&d), MediaFolder::default());
@@ -209,7 +209,7 @@ mod tests {
 
     // spec: VAULT-053
     #[test]
-    fn vault_050_check_accepts_a_vault_folder() {
+    fn vault_053_check_accepts_a_vault_folder() {
         assert_eq!(check("Attachments"), Ok("Attachments".into()));
         assert_eq!(check("  assets/img/ "), Ok("assets/img".into()));
         assert_eq!(check("Bilder und Töne"), Ok("Bilder und Töne".into()));
@@ -218,7 +218,7 @@ mod tests {
 
     // spec: VAULT-053, DEV-049
     #[test]
-    fn vault_050_check_refuses_what_leaves_the_vault_or_hides_or_breaks_on_windows() {
+    fn vault_053_check_refuses_what_leaves_the_vault_or_hides_or_breaks_on_windows() {
         for bad in [
             "",
             "  ",
@@ -261,7 +261,7 @@ mod tests {
 
     // spec: VAULT-053
     #[test]
-    fn vault_050_holds_the_chosen_and_the_old_default_folder() {
+    fn vault_053_holds_the_chosen_and_the_old_default_folder() {
         let m = MediaFolder { dir: "Pics".into(), dated: false };
         assert!(m.holds(Path::new("Pics/a.png")) && m.holds(Path::new("z_media/2026/11/a.png")));
         assert!(m.holds(Path::new("Pics")) && !m.holds_below(Path::new("Pics")) && !m.holds_below(Path::new("z_media")) && m.holds_below(Path::new("Pics/a")));
@@ -272,7 +272,7 @@ mod tests {
 
     // spec: VAULT-054
     #[test]
-    fn vault_051_a_plain_obsidian_attachment_folder_is_suggested_undated() {
+    fn vault_054_a_plain_obsidian_attachment_folder_is_suggested_undated() {
         let d = vault_with("media-folder-obs", &[(".obsidian/app.json", r#"{"attachmentFolderPath": "Attachments/"}"#)]);
         assert_eq!(obsidian_suggestion(&d), Some(ObsidianSuggestion { folder: "Attachments".into() }));
         let d = vault_with("media-folder-obs2", &[(".obsidian/app.json", r#"{"alwaysUpdateLinks": true, "attachmentFolderPath": "assets/img"}"#)]);
@@ -281,7 +281,7 @@ mod tests {
 
     // spec: VAULT-054
     #[test]
-    fn vault_051_the_special_values_of_obsidian_are_not_suggested() {
+    fn vault_054_the_special_values_of_obsidian_are_not_suggested() {
         for value in ["/", ".", "./", "./sub", "./sub/", "../x", "", "   "] {
             let d = vault_with("media-folder-obs-special", &[(".obsidian/app.json", &format!(r#"{{"attachmentFolderPath": "{value}"}}"#))]);
             assert_eq!(obsidian_suggestion(&d), None, "{value:?}");
@@ -290,7 +290,7 @@ mod tests {
 
     // spec: VAULT-054
     #[test]
-    fn vault_051_nothing_is_suggested_without_a_usable_file() {
+    fn vault_054_nothing_is_suggested_without_a_usable_file() {
         let none = vault_with("media-folder-obs-none", &[]);
         assert_eq!(obsidian_suggestion(&none), None, "no .obsidian");
         for text in ["{}", "not json", r#"{"attachmentFolderPath": 5}"#, r#"{"attachmentFolderPath": ".shale"}"#, r#"{"attachmentFolderPath": "a:b"}"#, "[]"] {

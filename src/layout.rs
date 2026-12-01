@@ -53,6 +53,8 @@ pub enum Icon {
     Unlinked,
     /// the vault switcher (VAULT-030)
     Vault,
+    /// a symbolic link in the file list: two links of a chain (VAULT-008)
+    Link,
     /// the icon of a callout type (EDIT-161)
     Callout(crate::callout::Kind),
 }
@@ -100,6 +102,12 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
                 }
             }
             p.line_segment([cx + Vec2::new(-w * 0.22, w * 0.12), cx + Vec2::new(w * 0.22, w * 0.12)], s);
+        }
+        Icon::Link => {
+            for dx in [-0.17f32, 0.17] {
+                let b = Rect::from_center_size(cx + Vec2::new(w * dx, 0.0), Vec2::new(w * 0.5, w * 0.3));
+                p.rect_stroke(b, CornerRadius::same((w * 0.15) as u8), s, StrokeKind::Middle);
+            }
         }
         Icon::Unlinked => {
             // two notes with a broken line between them

@@ -45,10 +45,12 @@ pub enum CacheId {
     ZammadTickets,
     /// the sync state of the Zammad accounts on this computer (USE-030, ZAM-031)
     ZammadState,
+    /// the copies of the system fonts that the Mermaid layout helper measured text with (USE-035, MERM-021)
+    MermaidFonts,
 }
 
 impl CacheId {
-    pub const ALL: [CacheId; 12] = [
+    pub const ALL: [CacheId; 13] = [
         CacheId::SocialPictures,
         CacheId::WebPictures,
         CacheId::PostIndex,
@@ -61,6 +63,7 @@ impl CacheId {
         CacheId::TypstPackages,
         CacheId::ZammadTickets,
         CacheId::ZammadState,
+        CacheId::MermaidFonts,
     ];
 
     pub fn name(self) -> &'static str {
@@ -77,6 +80,7 @@ impl CacheId {
             CacheId::TypstPackages => "Typst templates",
             CacheId::ZammadTickets => "Zammad tickets",
             CacheId::ZammadState => "Zammad sync state",
+            CacheId::MermaidFonts => "Mermaid fonts",
         }
     }
 
@@ -98,6 +102,7 @@ impl CacheId {
             ),
             CacheId::MailBroken => Some("The damaged copies of the mail index are deleted. They cannot be made again; Shale never needs them, they were kept in case you want to look into them."),
             CacheId::UndoHistories => Some("The undo history of every note of this vault is deleted, with the damaged copies of history files. u has nothing to undo afterwards, in the open notes too. They cannot be made again."),
+            CacheId::MermaidFonts => Some("The copies of the fonts that Mermaid diagrams were measured with are deleted. They are made again from the fonts of your system when a diagram is drawn next."),
             CacheId::TypstPackages => Some("The Typst template packages that were downloaded are deleted. A template is downloaded again when you press Install in the PDF dialog."),
             CacheId::ZammadTickets => Some("The retention runs now: ticket notes older than the limit are moved to the vault's trash or anonymized, as the setting says, and nothing younger is touched. Git history and backups keep the older copies. Nothing happens while the retention is off or not confirmed."),
             CacheId::ZammadState => Some("What this computer remembers of the Zammad syncs is deleted: the next run of every account is a first run that asks Zammad for all the tickets of its queries again (a note that is the same is not rewritten). The tickets that the retention deleted stay retired."),
@@ -125,7 +130,7 @@ impl CacheId {
 
     /// The caches with no retention setting: they mirror current data (USE-020).
     pub fn kept_current(self) -> bool {
-        matches!(self, CacheId::MailIndex | CacheId::TagWords | CacheId::TypstPackages | CacheId::ZammadState)
+        matches!(self, CacheId::MailIndex | CacheId::TagWords | CacheId::TypstPackages | CacheId::ZammadState | CacheId::MermaidFonts)
     }
 
     /// The caches whose Clear is the prune: Clear never removes more than the retention allows (the notes of the person, USE-029).
@@ -175,6 +180,8 @@ pub struct Places {
     pub typst_packages: PathBuf,
     /// `<data folder>/shale/zammad`: the sync state of the Zammad accounts and the ids of the tickets the retention deleted (USE-029, USE-030)
     pub zammad_state: PathBuf,
+    /// `<cache folder>/shale/mermaid`: the cache home of the Mermaid layout helper, whose `mmdr/font-cache` holds the fonts it measured text with (USE-035)
+    pub mermaid: PathBuf,
     /// the Zammad accounts and their retention, for the open vault (USE-029); set by the window
     pub zammad: ZammadPlaces,
     /// the open vault
@@ -202,6 +209,7 @@ impl Places {
             cleanup_file: root.join("cache-cleanup.json"),
             typst_packages: root.join("typst-packages"),
             zammad_state: root.join("zammad"),
+            mermaid: root.join("mermaid"),
             zammad: ZammadPlaces::default(),
             vault: None,
             linked: Default::default(),
@@ -233,6 +241,7 @@ impl Places {
                 }
             }
             CacheId::ZammadState => self.zammad_state.clone(),
+            CacheId::MermaidFonts => crate::mermaid::fonts::font_cache(&self.mermaid),
         };
         p.display().to_string()
     }
@@ -287,6 +296,7 @@ pub fn stats(id: CacheId, places: &Places) -> Result<CacheStats, String> {
             None => CacheStats::default(),
         },
         CacheId::ZammadState => files::stats(&zammad_state_files(&places.zammad_state)),
+        CacheId::MermaidFonts => files::tree_stats(&crate::mermaid::fonts::font_cache(&places.mermaid)),
     })
 }
 
@@ -329,6 +339,7 @@ pub fn clear(id: CacheId, places: &Places, mail: Option<(&MailStore, &Cancel)>) 
         // (the ticket notes are never cleared: `start` runs the retention for their Clear, USE-029)
         CacheId::ZammadTickets => Ok(Freed::default()),
         CacheId::ZammadState => files::remove(&zammad_state_files(&places.zammad_state)),
+        CacheId::MermaidFonts => files::tree_clear(&crate::mermaid::fonts::font_cache(&places.mermaid)),
     }
 }
 
@@ -383,7 +394,7 @@ pub fn prune(id: CacheId, places: &Places, r: &CacheRetention, now: i64) -> Resu
             Some(v) => crate::zammad::retention::run(v, &places.zammad.accounts, &places.zammad_state, r, now),
             None => Ok(Freed::default()),
         },
-        CacheId::MailIndex | CacheId::TagWords | CacheId::TypstPackages | CacheId::ZammadState => Ok(Freed::default()),
+        CacheId::MailIndex | CacheId::TagWords | CacheId::TypstPackages | CacheId::ZammadState | CacheId::MermaidFonts => Ok(Freed::default()),
     }
 }
 

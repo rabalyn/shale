@@ -33,6 +33,8 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   LaTeX (`$…$`) or Insert as SVG; opened on a formula SVG it rewrites that file in place and says where that file is used ("3 uses in 2 notes"), with
   Previous and Next through the uses in the peek. A right click on a
   formula copies it as text or as an image (PNG), or opens it in the builder.
+- **Diagrams**: a fenced `mermaid` block is drawn as a flowchart, state, pie, sequence, class or ER diagram in the reading view, by
+  Shale itself (a Rust crate, always built in; no Node.js, no browser) in the theme's colours; what it cannot draw stays code, with a line that says why.
 - **Comments**: `%%a remark%%` and `%%` blocks are hidden in the reading view, dimmed in the editor and left out of every export
   (PDF, LaTeX, Word, the Hugo site, a book), as in Obsidian.
 - **Callouts**: `> [!note] Title` and the other types are drawn as boxes in the reading view, with an icon, a colour per type and
