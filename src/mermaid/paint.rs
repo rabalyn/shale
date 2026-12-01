@@ -158,6 +158,21 @@ pub fn arc_points(cx: f32, cy: f32, rx: f32, ry: f32, start: f32, end: f32, step
         .collect()
 }
 
+/// The outline of a rectangle with corners rounded by `radius` (at most half of a side), as points: for a writer that
+/// has only polygons (the PDF).
+pub fn rounded_rect_points(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Vec<[f32; 2]> {
+    let r = radius.min(w / 2.0).min(h / 2.0);
+    if r < 0.5 {
+        return vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+    }
+    let pi = std::f32::consts::PI;
+    let mut out = Vec::new();
+    for (cx, cy, from) in [(x + w - r, y + r, -pi / 2.0), (x + w - r, y + h - r, 0.0), (x + r, y + h - r, pi / 2.0), (x + r, y + r, pi)] {
+        out.extend(arc_points(cx, cy, r, r, from, from + pi / 2.0, 6));
+    }
+    out
+}
+
 #[cfg(test)]
 #[path = "paint_tests.rs"]
 mod tests;

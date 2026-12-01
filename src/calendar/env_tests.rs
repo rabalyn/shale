@@ -30,6 +30,8 @@ const PASSWORD: &str = "shale-test-pw";
 const SCRATCH_PREFIX: &str = "caldav-env-";
 const CALENDARS: [&str; 3] = ["work", "private", "moves"];
 
+mod drag;
+
 static TURN: Mutex<()> = Mutex::new(());
 
 fn cal(name: &str) -> String {

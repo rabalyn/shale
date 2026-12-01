@@ -2498,7 +2498,7 @@ impl NoteEditor {
                 syntax_gen: if s.contains("```") || s.contains("~~~") { crate::syntax::generation() } else { 0 },
                 palette_gen: crate::theme::generation(),
             };
-            let laid = layout_cache.get(key, settled.is_some(), |key, formats| {
+            let laid = layout_cache.get(key, settled.is_some(), |key, formats, stitcher| {
                 // The cached links belong to the text from the start of the frame; if the text box
                 // changed it this frame, find them again (cheap for normal notes).
                 let fresh;
@@ -2518,7 +2518,8 @@ impl NoteEditor {
                 let numbers = make_room_for_numbers(ui, &mut job, fonts, numbered_default, preview.as_ref(), book_numbers.as_ref());
                 callout_ui::make_room(ui, &mut job, fonts, preview.as_ref());
                 job.wrap.max_width = wrap_width;
-                let galley = ctx.fonts_mut(|f| f.layout_job(job));
+                // laid out block by block and stitched: a typed key lays out the one block it is in (EDIT-193)
+                let galley = stitcher.layout(ctx, job, formats.blocks(), key.font_set);
                 crate::editor_cache::Laid { galley, formulas: Arc::new(formulas), numbers: Arc::new(numbers) }
             });
             *cite_marks.borrow_mut() = marks;
