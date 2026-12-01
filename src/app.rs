@@ -222,6 +222,8 @@ mod purge;
 mod remote;
 #[cfg(test)]
 mod remote_tests;
+#[cfg(test)]
+mod script_check_tests;
 pub(crate) use outside_copy::OUTSIDE_COPY;
 mod chat;
 mod chat_archive;
@@ -791,6 +793,11 @@ impl ShaleApp {
         }
     }
 
+    /// Testing aid (`--result`): where the report of the scripted run is written (DEV-083).
+    pub fn set_script_result(&mut self, path: Option<PathBuf>) {
+        self.shot.result = path;
+    }
+
     /// Set up the app without a window. `persist` = read/write the user's config file.
     #[cfg(any(test, feature = "bench"))]
     pub fn build(opts: Options, persist: bool) -> Self {
@@ -994,7 +1001,7 @@ impl ShaleApp {
             sf: crate::settings_file::SettingsFile::new(),
             fonts: crate::fonts::FontState::new(),
             themes: crate::themes::ThemeState::new(persist),
-            script: crate::script::ScriptRun::new(opts.keys.as_deref().map(|k| crate::script::parse(k).unwrap_or_default().into()).unwrap_or_default()),
+            script: crate::script::ScriptRun::new(opts.keys.as_deref().map(|k| crate::script::parse(k).unwrap_or_default().into()).unwrap_or_default(), opts.keys.as_deref().unwrap_or_default()),
             recovery: crate::recovery::RecoveryState { root: recovery_root, notice: vec![] },
             link_preview: Default::default(),
             usage: crate::data_usage::DataUsage::new(places),
@@ -3453,6 +3460,10 @@ impl ShaleApp {
         let Some(path) = self.shot.path.clone() else { return };
         ui.ctx().request_repaint();
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+        if self.script.report.failed_step().is_some() {
+            self.failed_tick(ui, &path);
+            return;
+        }
         if self.shot.recording() {
             self.record_tick(ui, path);
             self.send_close_when_done(ui);
@@ -3460,34 +3471,43 @@ impl ShaleApp {
         }
         if self.frames >= 120 && self.script.steps.is_empty() && self.frames >= self.script.last_frame + 12 && !self.shot.requested {
             self.shot.requested = true;
+            self.write_report();
             let done = self.shot.done.clone();
             ui.ctx().request_screenshot(move |img| {
-                let [w, h] = img.size;
-                let mut bytes = Vec::with_capacity(w * h * 4);
-                for p in &img.pixels {
-                    bytes.extend_from_slice(&p.to_srgba_unmultiplied());
-                }
-                if let Some(dir) = path.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                }
-                let saved = screenshot::encode_png(w as u32, h as u32, &bytes).and_then(|png| crate::fsutil::write_atomic(&path, &png).map_err(|e| e.to_string()));
-                if let Err(e) = saved {
-                    eprintln!("could not save screenshot: {e}");
-                }
+                screenshot::save_png(&img, &path);
                 done.store(true, Ordering::SeqCst);
             });
         }
         if self.shot.done.load(Ordering::SeqCst) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        if self.frames > 900 {
+        // a stall (the waits and checks have their own timeouts, which the limit allows for)
+        if self.frames > self.script.last_frame + 900 + 60 * self.script.timeout.as_secs().min(3600) as u32 {
             eprintln!("screenshot timed out");
+            self.script.report.fail_run("the run timed out".into());
+            self.write_report();
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 }
 
 impl ShaleApp {
+    /// Testing aid (`--keys`): print the texts drawn in the last frame, with their places.
+    fn dump_texts(&self) {
+        for (t, r) in &self.script.texts {
+            eprintln!("script: {:?} at {:.0},{:.0}", t.chars().take(60).collect::<String>(), r.center().x, r.center().y);
+        }
+    }
+
+    /// A check of the script failed (DEV-082): say which, with the drawn texts, write the report,
+    /// and leave the rest to `screenshot_tick`, which saves the picture and ends the run.
+    fn script_failed(&mut self, step: &crate::script::Step, message: &str) {
+        let (index, text) = self.script.report.failed_step().map(|s| (s.index, s.step.clone())).unwrap_or((0, format!("{step:?}")));
+        self.dump_texts();
+        eprintln!("script: step {index} `{text}` failed: {message}");
+        self.write_report();
+    }
+
     /// Testing aid (`--keys`): add the next scripted step to this frame's input.
     fn feed_script(&mut self, raw: &mut egui::RawInput) {
         use crate::script::{Button, Step};
@@ -3495,14 +3515,16 @@ impl ShaleApp {
         if self.script.steps.is_empty() || self.frames < 30 || !self.frames.is_multiple_of(6) || self.vault_load.is_loading() {
             return;
         }
-        // waiting for a text to be drawn (a view that fills in later) holds the whole script
-        if let Some(Step::WaitFor(l, n)) = self.script.steps.front() {
-            if crate::script::find_label(&self.script.texts, l, *n).is_none() {
-                return;
-            }
-        }
-        let Some(step) = self.script.steps.pop_front() else { return };
+        let Some(step) = self.script.pop() else { return };
         self.script.last_frame = self.frames;
+        // a wait (a view that fills in later) holds the whole script until its text is drawn, a check
+        // fails the run when it does not hold in time (DEV-080, DEV-081)
+        let vault = self.vault.as_ref().map(|v| v.root.clone());
+        match self.script.check(&step, vault.as_deref()) {
+            Some(crate::script::Verdict::Fail(message)) => return self.script_failed(&step, &message),
+            Some(_) => return,
+            None => {}
+        }
         let key_event = |name: &str| {
             // "ctrl+shift+F": any number of modifiers before the key
             let mut mods = Modifiers::NONE;
@@ -3548,7 +3570,7 @@ impl ShaleApp {
                 let at = |f: f32| crate::script::Target::At(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f);
                 let steps = [Step::Down(at(0.0)), Step::Move(at(0.1)), Step::Move(at(0.5)), Step::Move(at(1.0)), Step::Up(at(1.0))];
                 for s in steps.into_iter().rev() {
-                    self.script.steps.push_front(s);
+                    self.script.push_front(s);
                 }
             }
             Step::Scroll(dy) => {
@@ -3557,10 +3579,11 @@ impl ShaleApp {
             }
             Step::Wait(n) => {
                 if *n > 1 {
-                    self.script.steps.push_front(Step::Wait(n - 1));
+                    self.script.push_front(Step::Wait(n - 1));
                 }
             }
-            Step::WaitFor(..) => {}
+            Step::WaitFor(..) | Step::Expect(..) | Step::Absent(..) | Step::ExpectFile(..) | Step::AbsentFile(..) => {}
+            Step::Timeout(secs) => self.script.timeout = Duration::from_secs(u64::from(*secs)),
             Step::Drop(at, paths) => match at {
                 // files dropped at a place by another program: a file list at the pointer, the
                 // way `wl_drop` delivers it (IMP-002, BUILD-007)
@@ -3597,11 +3620,7 @@ impl ShaleApp {
                 #[cfg(not(target_os = "linux"))]
                 let _ = rest;
             }
-            Step::Dump => {
-                for (t, r) in &self.script.texts {
-                    eprintln!("script: {:?} at {:.0},{:.0}", t.chars().take(60).collect::<String>(), r.center().x, r.center().y);
-                }
-            }
+            Step::Dump => self.dump_texts(),
             Step::FocusEnd => {
                 if let (Some(t), Some(p)) = (self.tabbar.tabs.get(self.tabbar.active), self.current_path()) {
                     let n = self.notes.get(&p).map(|d| d.text.chars().count()).unwrap_or(0);
