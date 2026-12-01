@@ -208,6 +208,9 @@ mod social;
 mod source_folders;
 #[cfg(test)]
 mod start_dialog_tests;
+mod stitch;
+#[cfg(test)]
+mod stitch_tests;
 mod syntax;
 #[cfg(test)]
 mod tab_keys_ui_tests;
