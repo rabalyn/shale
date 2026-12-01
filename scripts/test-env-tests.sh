@@ -281,6 +281,16 @@ else
   echo "not ok - dev_011: every suite of run is in the all-suites list (known '$known', listed '$listed', missing '$missing')"
   FAILED=1
 fi
+# spec: DEV-011 (#855): the tag CI names its suites explicitly (narrower than the default of `run`); every one must be a suite `run` knows
+ci_list=$(sed -n 's/^ *SHALE_ENV_TESTS_SUITES: *\(calendar::env_tests .*\)$/\1/p' "$(dirname "$SCRIPT")/../workflows/ci.yml")
+ci_bad=""
+for k in $ci_list; do case " $(printf "%s " $known) " in *" $k "*) ;; *) ci_bad="$ci_bad $k" ;; esac; done
+if [ -n "$ci_list" ] && [ -z "$ci_bad" ]; then
+  echo "ok - dev_011: every suite of the tag CI's list in ci.yml is a known suite of run"
+else
+  echo "not ok - dev_011: the tag CI's list in ci.yml ('$ci_list') names unknown suites:$ci_bad"
+  FAILED=1
+fi
 # a failing extension test fails the suite, a run with no passed test too
 mkdir -p "$TMP/x1"
 OUT=$(SCENARIO="$TMP/x1" FAKE_EXT_FAIL=1 sh "$SCRIPT" ext-suite 2>&1); CODE=$?
