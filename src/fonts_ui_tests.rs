@@ -6,6 +6,7 @@ use crate::config::testing::TestConfig;
 use crate::fonts::{Area, FontsCfg};
 use crate::ui_test_support::Headless;
 use eframe::egui::{self, Event, FontFamily, Key, Modifiers, PointerButton, TextStyle};
+use std::path::PathBuf;
 
 struct F {
     app: ShaleApp,
@@ -16,7 +17,23 @@ struct F {
     _t: TestConfig,
 }
 
+/// The window's background jobs end before the fields go: `app` drops before `_dir`, and a job that was
+/// still running (the file history writes `.shale/history-id` into the vault) wrote into the folder
+/// `TestDir` had just removed and made it again (DEV-055, #898).
+impl Drop for F {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.finish();
+        }
+    }
+}
+
 impl F {
+    /// Frames until no job of the window is left.
+    fn finish(&mut self) {
+        self.hl.settle(&mut self.app);
+    }
+
     fn new(tag: &str) -> F {
         let t = TestConfig::new(tag);
         let dir = test_dir::TestDir::new(&format!("fonts-{tag}"));
@@ -373,4 +390,25 @@ fn cfg_041_dragging_the_border_sets_the_width_when_the_drag_ends_and_a_double_cl
     f.hl.click(&mut f.app, b, PointerButton::Primary);
     assert_eq!(f.app.cfg.settings_tab_width, None);
     assert_eq!(f.tab("Vault").width(), auto);
+}
+
+// spec: DEV-055
+#[test]
+fn dev_055_dropping_the_fixture_ends_the_jobs_before_its_folder_goes() {
+    // the file history writes `.shale/history-id` into the vault from a thread of its own (it makes a new one
+    // when the file is gone); `app` drops before `_dir`, so a job still running then wrote into the folder
+    // `TestDir` had removed and made it again (#898)
+    let mut f = F::new("leak");
+    let dir = f._dir.to_path_buf();
+    f.hl.settle(&mut f.app);
+    std::fs::remove_file(dir.join(crate::gitsync::history::ID_FILE)).unwrap();
+    let note = std::fs::read_dir(&dir).unwrap().flatten().map(|e| PathBuf::from(e.file_name())).find(|p| p.extension().is_some_and(|e| e == "md")).expect("a note in the demo vault");
+    f.app.history.note_saved(&note);
+    f.frames(1);
+    // the frame started the job and has not taken its result in yet, so it is certainly running or waiting to be collected
+    assert!(f.app.busy_jobs().contains(&"the file history"), "{:?}", f.app.busy_jobs());
+    f.finish();
+    assert!(f.app.busy_jobs().is_empty(), "the fixture waits for every job: {:?}", f.app.busy_jobs());
+    drop(f);
+    assert!(!dir.exists(), "the folder is gone and stays gone");
 }
