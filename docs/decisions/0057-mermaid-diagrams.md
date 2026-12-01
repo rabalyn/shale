@@ -1,11 +1,11 @@
-# ADR-0057: Mermaid diagrams: a native Rust renderer, a small first scope, the code block as the fallback
+# ADR-0057: Mermaid diagrams: mermaid-rs-renderer in the core, painted with egui, six diagram types first, the code block as the fallback
 
-- **Status**: Proposed (2026-12-01; the owner decided "no Node, no `mmdc`, no external runtime, a native Rust renderer" on 2026-11-26 and asked to agree the scope first; nothing is built until the questions below are answered)
+- **Status**: Proposed (2026-12-01; the owner decided "no Node, no `mmdc`, no external runtime, a native Rust renderer" on 2026-11-26 and answered the 12 open questions on 2026-12-01, recorded at the end; the owner accepts the record separately; nothing is built)
 - **Date**: 2026-12-01
-- **Specs**: MERM-001 to MERM-016 ([`docs/spec/mermaid.md`](../spec/mermaid.md), all SHOULD BE); EDIT-032 points to them
+- **Specs**: MERM-001 to MERM-017 ([`docs/spec/mermaid.md`](../spec/mermaid.md), all SHOULD BE); EDIT-032 points to them
 - **Issues**: #738
-- **Builds on**: [ADR-0001](0001-spec-driven-development.md), [ADR-0024](0024-gpl-licence.md) (GPL-3.0-or-later), [ADR-0042](0042-formula-svgs-and-the-formula-builder.md) (a picture the editor draws itself), [ADR-0053](0053-typst-engine.md) (a cargo feature that is on by default)
-- **Related**: #810 and [ADR-0056](0056-addon-api-source-protocol.md) (a heavy optional feature may later be an add-on)
+- **Builds on**: [ADR-0001](0001-spec-driven-development.md), [ADR-0024](0024-gpl-licence.md) (GPL-3.0-or-later), [ADR-0042](0042-formula-svgs-and-the-formula-builder.md) (a picture the editor draws itself), [ADR-0053](0053-typst-engine.md) (Typst, which is a cargo feature; Mermaid has none)
+- **Related**: #810 and [ADR-0056](0056-addon-api-source-protocol.md) (the extension API; Mermaid is its one core exception and never becomes an extension)
 
 ## Context
 
@@ -16,7 +16,7 @@ see source text where they had a picture (found by the Obsidian-compatibility re
 
 The owner's decision (#738, 2026-11-26): **no Node.js, no `mmdc`, no other external runtime**; Shale
 gets its own native Rust renderer; **the scope** (which diagram types, which syntax) **is agreed with
-the owner before anything is built**. This record proposes options and a first scope.
+the owner before anything is built**. The owner agreed the scope on 2026-12-01 (below).
 
 What the code base gives us today (checked 2026-12-01):
 
@@ -24,7 +24,7 @@ What the code base gives us today (checked 2026-12-01):
   rasterizer of its own; formulas are laid out and painted by Shale's own code (`math::typeset`, EDIT-146).
 - With the `typst` feature (default), `Cargo.lock` already holds `resvg` and `usvg` 0.47 and `krilla-svg`
   (Typst's own SVG image support), and Typst embeds an SVG as an image. Without that feature there is no
-  SVG reader.
+  SVG reader (the painted path below does not need one for the screen).
 - Exports: the built-in PDF writer (PDF-001...) draws its own vectors and pictures; the LaTeX and Typst
   writers (TEX, TYP) write `\includegraphics` and `image(...)` of files; the Word export goes through
   pandoc; the site export copies pictures and writes HTML.
@@ -47,115 +47,151 @@ No crate is "the" Mermaid renderer; there are a dozen, all young (the oldest is 
 A throwaway probe (`merman =0.11.0`, `default-features = false`, `svg`, `diagram-flowchart`,
 `diagram-sequence`) resolved to about 130 packages before sharing with our lock file (among them
 `dugong`, `kurbo`, `cssparser`, `html5ever`, `quick-xml`, three MPL-2.0 ones and the ICU crates we
-mostly have already). The binary size of the first scope is **not measured**; question 7 asks to
-measure it before the choice is final.
+mostly have already). That probe was for `merman`, which the owner did not choose. The binary size of
+`mermaid-rs-renderer` is **not measured**, and the owner decided that none is needed before acceptance.
 
-## How a diagram would be drawn
+## How a diagram is drawn
 
-1. **SVG, then a picture.** The renderer returns an SVG string (every crate above does). Shale turns it
-   into pixels with `resvg` (already in the lock file through Typst) and shows the texture in egui.
-   Easy, and the same SVG serves the exports. Costs: a raster at the zoom the screen has (sharpness at
-   zoom, a re-render on resize or theme change), text drawn by `resvg` with its own fonts, and SVG
-   features Mermaid uses that `resvg` does not draw (HTML labels in `<foreignObject>`; merman has an
-   SVG-text mode for hosts that cannot, which the first scope would use).
-2. **The layout as data, painted by Shale.** `merman-render` also produces the layout (nodes, edges
-   with their points, labels) before it makes SVG. Shale paints that with the egui painter, as it paints
-   math: sharp at any scale, in the theme's colours (CFG-061), text in the editor font, selectable
-   labels. More code, and it ties Shale to a crate's internal model that is not a promise.
-3. **Both.** Painter for the screen, SVG for the exports. The most work; the best result.
+**Decided (question 8): painted with egui** from the layout, not rasterised from SVG. The renderer's
+pipeline is public in stages (`parse_mermaid`, `compute_layout`, `render_svg`; verified 2026-12-01 in
+the crate's `lib.rs`), so Shale takes the layout (nodes, edges, labels) after the layout stage and
+paints it with the egui painter, as it paints math (EDIT-146): sharp at any zoom, in the theme's colours
+(CFG-061), text in the editor font. The crate also has an optional `scene` feature, a vector display
+list (fill paths, clips, layers) made from its SVG by `usvg`; whether that or the layout structs are the
+better source for painting is the first thing the plan must find out.
 
-For the exports:
+**The risk, recorded:** `mermaid-rs-renderer` exposes **less layout data** than `merman` (whose layout
+model is a public stage). Its layout structs may not give every edge point, label box, shape and
+decoration that painting needs, and the crate calls its own output "early development" with quality that
+"may not yet match mermaid-cli". If the layout structs prove too thin, the fallbacks, in order, are: the
+`scene` display list; parsing the crate's SVG (a small subset: paths, rects, text) into paint commands
+ourselves; an SVG raster through `resvg` for that diagram type only. This is found out in a spike before
+the painter is written (see the decision). Because painting is Shale's own code, the render path does not
+need `resvg` or `usvg` for the screen, and the crate is used with `default-features = false` (no `cli`,
+no `png`).
 
-- **Built-in PDF:** the SVG goes through `usvg` into vector paths the PDF writer can draw, or is placed as
-  a raster; the vector form keeps the text sharp but needs a path converter in the PDF writer.
-- **LaTeX:** a PDF or PNG file next to the `.tex` and `\includegraphics` (the TeX Live of ADR-0019 reads
-  both); a vector PDF needs the PDF export of the renderer (`merman`'s `pdf` feature, via krilla) or a
-  conversion; a PNG needs none.
-- **Typst:** Typst reads SVG itself (`image(..., format: "svg")`); it has no `<foreignObject>`.
-- **Word (pandoc):** a PNG (Word's SVG support through pandoc is poor).
-- **Site (Hugo):** the SVG as a file, `<img>` in the page (the way formula SVGs are, ADR-0042 §5);
-  no client script, so the published site needs no JavaScript Mermaid either.
+For the exports, **all five are in the first change** (question 9). Each writer takes the same layout
+and, where it needs a file, the crate's SVG:
+
+- **Built-in PDF:** the layout is drawn with the PDF writer's own vector primitives (paths and text),
+  so it stays vector.
+- **LaTeX:** a PDF file made by the same vector path next to the `.tex` and an `\includegraphics`
+  (TeX Live reads it).
+- **Typst:** `image(..., format: "svg")` of the crate's SVG; Typst has no `<foreignObject>`.
+- **Word (pandoc):** a PNG (Word's SVG support through pandoc is poor); the PNG is rasterised from the
+  SVG, which needs `resvg` (already in the lock file through Typst, or the crate's `png` feature) for
+  this export only.
+- **Site (Hugo):** the SVG as a file, `<img>` in the page (the way formula SVGs are, ADR-0042 §5); no
+  client script.
 - **A diagram that fails** (a syntax error, a type outside the scope, a size over the limit) is drawn as
   the code block it is today, with one line saying why in the editor, and as a code block in every export.
 
 ## Options
 
 1. **Do nothing.** A `mermaid` fence stays code. Zero cost; the Obsidian gap stays.
-2. **Embed `merman`, limited by cargo features to the agreed diagram families, SVG into `resvg` for the
-   screen and the exports** (recommended). The most complete and best maintained crate, MIT OR Apache-2.0,
-   one cargo feature (`mermaid`) behind which the dependency sits, like `typst` (ADR-0053). Risks: one
-   maintainer, MSRV equal to our compiler, an ELK licence that needs a decision, a 0.x API.
-3. **Embed `mermaid-rs-renderer` (MIT).** Smaller, faster, fewer layout choices, less parity, "early
-   development" by its own README, and a lower-quality look than the parity port.
-4. **Write our own parser and layout for a few types** (flowchart, sequence), painted by the egui
-   painter as the layout of the formula builder is. The most control, no dependency, and a long, hard
-   job to get a flowchart layout (layered graph drawing) right; every later diagram type is another job.
-   `dugong` (a Dagre port, MIT OR Apache-2.0) could do the layered layout alone.
-5. **An add-on later** (ADR-0056): Mermaid as an optional package, if the size warrants it. Not before
-   #810 is decided; compatible with option 2 (the cargo feature is the first cut).
+2. **Embed `merman`.** The most complete and best maintained crate, but one maintainer, MSRV equal to our
+   compiler, an ELK licence (EPL-2.0) to decide, and a 0.x API. (Proposed first; the owner chose
+   otherwise.)
+3. **Embed `mermaid-rs-renderer` (MIT)** (chosen). Smaller and very fast; covers the six first-scope
+   types and more (see below); exposes less layout data; "early development" by its own README.
+4. **Write our own parser and layout.** The most control, no dependency, and a long, hard job (layered
+   graph drawing) that repeats for every diagram type.
+5. **An extension later** (ADR-0056): ruled out by the owner. Mermaid stays in the core.
 
 ## Decision (proposed)
 
-Option 2, in this order, each step its own change after the owner's go:
+Option 3: **`mermaid-rs-renderer`**, always built in, in the core for good. Each step its own change
+after the owner accepts this record:
 
-1. **First scope: flowchart (`flowchart` and `graph`, `TD` `TB` `LR` `RL` `BT`, the node shapes, edge
-   kinds and labels, subgraphs, `classDef` / `style`) and sequence diagrams.** They cover most diagrams
-   in notes (and the sequence diagrams of `docs/dataflow/`), they are the best covered by the crate, and
-   they need only the Dagre layout, so **ELK (EPL-2.0) is not enabled** (question 5).
-2. **Second wave, if the first lives well:** state, class, ER, pie, gantt, journey, mindmap, timeline,
-   git graph; chosen by the owner one by one, each its own cargo feature in the crate.
-3. **Everything else** (the 34 families of the crate, architecture, C4, sankey, ZenUML, ...) stays code.
-4. **The screen:** SVG into a texture with `resvg` first (option 1 of "How a diagram would be drawn"),
-   the painted layout later if sharpness or the theme asks for it (question 8).
-5. **The theme:** the diagram uses the colours of the current Shale theme (CFG-061), not Mermaid's
-   default blue, light and dark.
-6. **No scripts and no network:** the renderer gets the text of one block, a size limit and a time
-   limit, and runs on a background job (JOB-001) with a cache keyed by the text and the theme; an
-   `href`, `click` or `<script>` of a diagram is never followed or run, and the SVG is cleaned of
-   anything but drawing elements before it is shown or written. Diagrams are hostile input like any
-   imported file.
-7. **The fallback is the code block**, everywhere, for every failure and every type outside the scope.
+1. **First scope: flowchart (`flowchart` and `graph`, `TD` `TB` `LR` `RL` `BT`, node shapes, edge kinds
+   and labels, subgraphs, `classDef` and `style`), sequence, state, class, ER and pie.** Every other
+   diagram type stays a code block for now and **all of them are wanted later** (gantt, mindmap,
+   timeline, git graph, C4 and the rest of the crate's 23).
+2. **Engine and build: `mermaid-rs-renderer`, MIT**, with no cargo feature: always built in, so a
+   `mermaid` fence is drawn in every build. **It stays in the core for good** and never becomes an
+   extension under #810 (the owner's exception to "engines move out", ADR-0056). The `merman` ELK
+   licence question does not arise.
+3. **Where:** the reading view shows the diagram instead of the block. The editor keeps the code and
+   shows a diagram preview while the cursor is outside the block, as for math and tables (EDIT-016,
+   EDIT-047).
+4. **On screen: painted with egui** from the layout, not an SVG raster. A spike first finds out how to
+   get nodes, edges and labels out of the crate (the risk above); its result is noted on #738 and in
+   the plan before the painter is built.
+5. **Exports: all five in the first change:** the built-in PDF (vector), the site (an SVG file), Typst,
+   LaTeX and Word (PNG).
+6. **The theme:** the Shale theme (CFG-061) by default, light and dark. A block's
+   `%%{init: {theme: ...}}%%` directive is **honoured** when present (it overrides the Shale theme for
+   that block), and `classDef` and `style` apply.
+7. **Limits and hostile input:** about **200 nodes and 2 s** per diagram, a fixed limit with no
+   measurement behind it; beyond it the code block is shown with a line saying why. The renderer gets
+   one block's text, a size limit and a time limit and runs on a background job (JOB-001) with a cache
+   keyed by the text, the theme and the init directive; an `href`, `click` or `<script>` is never
+   followed or run. Diagrams are hostile input like any imported file.
+8. **The fallback is the code block**, everywhere, for every failure and every type outside the scope.
+9. **Docs:** `docs/dataflow/` and the specs keep their fenced `mermaid` blocks; no generated SVG files.
+10. **No size measurement** before acceptance; the build can start once the owner accepts this record.
 
 ## Consequences
 
-- **Good:** parity with Obsidian for the two most used diagram types, no external runtime, the same
-  SVG for the screen, the PDF, the Typst, the LaTeX and the site export, and a one-feature switch to
-  leave it out.
-- **Cost:** a dependency of about 130 packages (many shared), a texture and `resvg` path in the editor
-  (EDIT-146 has the painted-math path as the nearest model), five export writers to teach, and a
-  rendering that is "close to Mermaid", not identical; documented as such.
-- **Risk:** a young, single-maintainer crate; the EPL licence of ELK if enabled; text measurement
-  differs from a browser, so a label can be wider than its box; large diagrams are slow (limits).
+- **Good:** parity with Obsidian for the six most used diagram types, no external runtime, a small
+  pure-Rust dependency (its own regular dependencies are `anyhow`, `fontdb`, `json5`, `once_cell`,
+  `regex`, `serde`, `serde_json`, `thiserror` and `ttf-parser`), sharp themed diagrams on screen and in
+  the vector PDF, and one place where Mermaid lives.
+- **Cost:** a painter for six diagram types (flowchart nodes and edges, sequence lifelines, state,
+  class, ER and pie sectors), five export writers to teach, and a rendering that is "close to
+  Mermaid", not identical; documented as such. No cargo feature means no build without it; the size
+  is paid by every build (not measured).
+- **Risk:** a young crate with one maintainer (7 releases, MIT) whose layout data is thinner than
+  `merman`'s (spike first; fallbacks above); its lib sets `#![allow(clippy::...)]` for its own code, which
+  does not touch our `-D warnings`; text measurement differs from a browser, so a label can be wider
+  than its box; large diagrams are slow (the 200 node, 2 s limits).
 
-## Open questions for the owner
+## Decisions of 2026-12-01
 
-1. **Agree the first scope?** Flowchart and sequence only (recommended), or also state, class, ER and
-   pie in the first change, or a different set (name the types and the syntax you rely on, for example
-   `classDef`, `click`, `%%{init}%%` directives, markdown strings in labels, Font Awesome icons)?
-2. **Which diagrams do you actually use** in your vaults (a list helps decide the second wave: gantt,
-   journey, mindmap, git graph, timeline, C4, architecture...)?
-3. **Which engine?** Embed `merman` (recommended), `mermaid-rs-renderer`, or our own parser and layout for
-   flowchart and sequence only (more work, no young dependency)?
-4. **A cargo feature `mermaid`, on by default** like `typst` (ADR-0053), so a build without it stays
-   possible, or always built in?
-5. **The licence of ELK.** `merman`'s default features include an EPL-2.0 port of ELK; the proposal
-   leaves it out (Dagre only). Is a Dagre-only layout acceptable, and may the dependency tree contain the
-   MPL-2.0 packages it brings (they are compatible with the GPL)?
-6. **Where the diagram is drawn.** Replace the code block by the diagram in the reading view and keep the
-   code in the editor with a preview next to it, as for tables and math (EDIT-016, EDIT-047)? Or a
-   diagram only in the reading view, with a button to open the code?
-7. **Measure first?** Build the probe into the size report (`scripts/size-report.sh`) before this record is
-   accepted, so the decision has the binary size of the first scope and of all families?
-8. **Painter or picture?** Start with the SVG as a texture (recommended, least code; blurry when
-   zoomed, a re-render on a theme change), or paint the layout with egui straight away (sharp, themed,
-   more code)?
-9. **The exports.** Which of the writers must draw the diagram in the first change: the built-in PDF,
-   LaTeX, Typst, Word, the site (all, or a subset and the others keep the code block)? Vector or
-   raster in the PDF (vector is more work)?
-10. **Colours.** The theme's colours always (recommended), or Mermaid's own default theme as an option,
-    or the `%%{init: {theme: ...}}` directive of the block honoured?
-11. **Size and time limits.** Is a limit of about 200 nodes and 2 seconds per diagram, falling back to the
-    code block with a line saying why, acceptable?
-12. **A second source of truth for docs.** Once it renders, should `docs/dataflow/` and the specs that
-    hold Mermaid text keep it as fenced `mermaid` (drawn by GitHub and by Shale), or be rendered to SVG
-    files at build time?
+The owner's answers to the 12 open questions (the "Owner decision" comment on #738, 2026-12-01). This
+record stays **Proposed**; the owner accepts it separately.
+
+1. **First scope:** flowchart and sequence, plus state, class, ER and pie, in the first change.
+2. **Diagram types in use** (second wave): gantt, mindmap, timeline, state/class/ER, git graph, C4 and
+   others. All of them are wanted later.
+3. **Engine:** `mermaid-rs-renderer` (MIT), not `merman`. This changes the proposal. It covers the six
+   first-scope types (checked, see "What was verified"). With it, the ELK/EPL question (5) does not
+   arise.
+4. **Build:** always built in, with no cargo feature. Mermaid stays in the core for good: it never
+   becomes an extension under #810 (the owner's exception to "engines move out").
+5. **ELK licence:** does not apply (no `merman`).
+6. **Where:** the reading view shows the diagram. The editor keeps the code, with a diagram preview
+   while the cursor is outside the block, as for math and tables.
+7. **Measure first:** no. The record can be accepted without the size report.
+8. **On screen:** painted with egui from the layout (sharp at any zoom, themed), not an SVG raster. This
+   changes the proposal. `mermaid-rs-renderer` exposes less layout data than `merman`, so the plan has to
+   find out how to get nodes, edges and labels from it.
+9. **Exports in the first change:** all of them: built-in PDF (vector), site (SVG file), Typst, LaTeX and
+   Word (PNG).
+10. **Colours:** the Shale theme by default, and a block's `%%{init: {theme: ...}}%%` directive is
+    honoured when it is there. `classDef` and `style` apply.
+11. **Limits:** about 200 nodes and 2 s per diagram. Beyond that the code block is shown, with a line
+    saying why. Diagrams are hostile input.
+12. **Docs:** `docs/dataflow/` and the specs keep fenced `mermaid` blocks; no generated SVG files.
+
+## What was verified (2026-12-01)
+
+Checked on 2026-12-01 against crates.io (its API), the crate's repository and its `Cargo.toml`, `lib.rs`
+and README:
+
+- **Name and version:** `mermaid-rs-renderer` 0.3.1 (released 2026-07-06; 0.3.0 on 2026-07-03, 0.2.x
+  from 2026-03), about 342k downloads, repository `1jehuang/mermaid-rs-renderer`, binary name `mmdr`.
+- **Licence:** MIT (compatible with GPL-3.0-or-later, ADR-0024). Edition 2024; no `rust-version` is
+  declared.
+- **Diagram types:** 23 by its description; its `lib.rs` lists flowchart (`flowchart`/`graph`, TD, TB, LR,
+  RL, BT), sequence, class, state (`stateDiagram-v2`), ER, pie, XY chart, quadrant, gantt, timeline,
+  journey, mindmap and git graph; the README adds Sankey, Kanban, C4, Block, Architecture, Requirement,
+  ZenUML, Packet, Radar and Treemap. **All six first-scope types are supported.** Whether each
+  syntax feature we list (subgraphs, `classDef`, `%%{init}%%`, every shape) is complete was **not**
+  tested; the spike and the tests of the first change do that.
+- **Features:** `default = ["cli", "png"]`, `scene` (a vector display list through `usvg`) and
+  `benchmark`; `cli` adds `clap`, `png` adds `resvg` and `usvg`. Shale would use `default-features =
+  false`. Whether `scene` is in the published 0.3.1 or only in the repository was not checked.
+- **Pipeline:** `parse_mermaid`, `compute_layout`, `render_svg` are public stages (its documentation).
+- **Not verified:** binary size, build time, the exact fields of the layout structs, rendering quality
+  against Mermaid, behaviour on hostile or huge input.
