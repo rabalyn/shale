@@ -39,7 +39,7 @@ impl OutsideFiles {
     pub fn tip(self) -> &'static str {
         match self {
             OutsideFiles::Ask => "Every time, a small question: copy it or link it. In the Import dialog each file has the choice itself",
-            OutsideFiles::Copy => "A copy goes to the media folder (z_media/) of the vault and is synced with it",
+            OutsideFiles::Copy => "A copy goes to the media folder of the vault (Settings → Vault) and is synced with it",
             OutsideFiles::Link => "The note links the file where it is: nothing is copied, and the file is not synced with the vault",
         }
     }

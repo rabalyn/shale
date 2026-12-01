@@ -86,6 +86,7 @@ impl ShaleApp {
         });
         crate::theme::hint(ui, "A BibLaTeX or BibTeX file of the vault, as Zotero, JabRef or Citavi export it: a path, a file name or [[refs.bib]]. A note's own property bibliography: wins.");
         self.bibliography_status_ui(ui);
+        changed |= self.media_folder_ui(ui);
         changed |= self.callout_types_ui(ui);
         changed |= self.export_fonts_ui(ui);
         self.names_check_ui(ui);
@@ -125,6 +126,53 @@ impl ShaleApp {
         if changed {
             self.vdata.settings.address_books = books;
             self.vdata.settings.sync_people_dir();
+        }
+        changed
+    }
+
+    /// The media folder of the vault (VAULT-053, CFG-091): the folder, whether it has year and month folders, what
+    /// a change does and does not do, and the attachment folder of an Obsidian vault as a suggestion (VAULT-054).
+    /// True when the setting changed.
+    fn media_folder_ui(&mut self, ui: &mut Ui) -> bool {
+        use crate::media::folder;
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return false };
+        crate::theme::section(ui, "Media folder");
+        let mut changed = false;
+        anchor(ui, "vault.media_folder", |ui| {
+            let id = egui::Id::unique(("media-folder-text", root.clone()));
+            let mut typed: String = ui.data_mut(|d| d.get_temp_mut_or_insert_with(id, || self.vdata.settings.media.dir.clone()).clone());
+            ui.horizontal(|ui| {
+                ui.label("Folder");
+                let r = ui
+                    .add(egui::TextEdit::singleline(&mut typed).hint_text(folder::DEFAULT_DIR).desired_width(220.0))
+                    .on_hover_text("Where pasted, dropped and imported files, mail attachments, formula pictures, the files of saved chats and the pictures of clips are saved: a folder of the vault.");
+                if r.changed() {
+                    if let Ok(dir) = folder::check(&typed) {
+                        self.vdata.settings.media.dir = dir;
+                        changed = true;
+                    }
+                    ui.data_mut(|d| d.insert_temp(id, typed.clone()));
+                }
+            });
+            if let Err(why) = folder::check(&typed) {
+                ui.colored_label(crate::theme::palette().warn, format!("{why}. The folder in use stays {}.", self.vdata.settings.media.effective().dir));
+            }
+            changed |= crate::clickable::pointer(ui.checkbox(&mut self.vdata.settings.media.dated, "Year and month folders (Folder/2026/11/)"))
+                .on_hover_text("On: a file goes to Folder/<year>/<month>/, for the month it is saved in. Off: to Folder itself. The file name keeps its date in front either way.")
+                .changed();
+        });
+        crate::theme::hint(ui, "A change moves nothing: the files that are there stay where they are, and their links keep working. Only files saved from now on go to the new place.");
+        let root_key = egui::Id::unique(("media-folder-obsidian", root.clone()));
+        let suggestion: Option<folder::ObsidianSuggestion> = ui.data_mut(|d| d.get_temp_mut_or_insert_with(root_key, || folder::obsidian_suggestion(&root)).clone());
+        if let Some(s) = suggestion.filter(|s| s.folder != self.vdata.settings.media.effective().dir || self.vdata.settings.media.dated) {
+            ui.horizontal(|ui| {
+                crate::theme::hint(ui, &format!("Obsidian keeps its attachments in {} (.obsidian/app.json).", s.folder));
+                if ui.button("Use this folder").on_hover_text("Sets the folder to the one of Obsidian, without year and month folders").clicked() {
+                    self.vdata.settings.media = crate::media::MediaFolder { dir: s.folder.clone(), dated: false };
+                    ui.data_mut(|d| d.insert_temp(egui::Id::unique(("media-folder-text", root.clone())), s.folder));
+                    changed = true;
+                }
+            });
         }
         changed
     }

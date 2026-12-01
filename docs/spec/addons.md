@@ -23,11 +23,11 @@ Every row is SHOULD BE; nothing of this is built. The rows of other spec files t
 |---|---|---|---|---|
 | ADDON-009 | **Each addon has `<source>/<YYYY>/<MM>/<note>.md` for its notes and `<source>/data/<YYYY>/<MM>/<item> files/` for their attachments and pictures.** (#890) | SHOULD BE | `addons/layout.rs` | — |
 | ADDON-010 | **`<YYYY>/<MM>` is the item's own date** in local time, never the import or sync date: a mail its date, an event its start, a ticket its `created_at`, a clip its capture time, a chat archive day that day, a post its date; an item with no date of its own goes into the month Shale first wrote it, kept from then on. (#890, #875) | SHOULD BE | `addons/layout.rs` | — |
-| ADDON-011 | **A source's files go to its own `data/`, not to `z_media/`;** `z_media/<YYYY>/<MM>/` stays for the person's own files (EDIT-003). (#890) | SHOULD BE | `addons/layout.rs`, `import.rs` | — |
+| ADDON-011 | (The media folder is the vault's setting, VAULT-053; `z_media/<YYYY>/<MM>/` is its default.) **A source's files go to its own `data/`, not to `z_media/`;** `z_media/<YYYY>/<MM>/` stays for the person's own files (EDIT-003). (#890) | SHOULD BE | `addons/layout.rs`, `import.rs` | — |
 | ADDON-012 | **An item stays in one place for its whole life:** a refresh, a new article or a re-import writes the same note; an item is found by its identity (`zammad-id`, `message-id`, `room-id`, clip source and time) anywhere below its source folder, so a note the person moved there is still the item's note and is never moved back. (#890, ZAM-050) | SHOULD BE | `addons/layout.rs` | — |
 | ADDON-013 | **The names keep their source's rule** (IMP-003, ZAM-050); only the folders around them are new, and a taken name gets a number (DATA-013). A free subfolder below the source folder stays possible (`addons/Mail/<free>/<YYYY>/<MM>/`); the date levels always follow it. (#890) | SHOULD BE | `addons/layout.rs` | — |
 | ADDON-014 | **The chat archive keeps its account and room levels** and puts the date levels below them, `<account>/<room>/<YYYY>/<MM>/`. (#890, CHAT-412) | SHOULD BE | `chat/archive/` | — |
-| ADDON-015 | **The people folder is not an addon:** the person's own address book, their notes and `z_media/` are never moved by the addons code, and nothing below them is counted as a source folder. (#890, PPL-001) | SHOULD BE | `addons/mod.rs` | — |
+| ADDON-015 | (The media folder is the vault's setting, VAULT-053; `z_media/<YYYY>/<MM>/` is its default.) **The people folder is not an addon:** the person's own address book, their notes and `z_media/` are never moved by the addons code, and nothing below them is counted as a source folder. (#890, PPL-001) | SHOULD BE | `addons/mod.rs` | — |
 
 ## The sources (ADDON-016 to ADDON-019)
 

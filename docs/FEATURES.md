@@ -251,9 +251,16 @@ section of Settings → Keybindings that holds them.
   (EDIT-169). A `!` at the start of a line (after blanks only) opens a menu of insert actions: image
   carousel, callout, embed a file; never for the `!` at the end of a sentence (EDIT-170). The toolbar
   has an image carousel button (`note.carousel`, no default key).
+- **The media folder is a vault setting** (VAULT-053, VAULT-054, CFG-091, #924): where Shale saves the files it makes for a note
+  (a pasted picture, a picked, dropped or imported file, mail attachments, formula pictures, the files of saved chats, the
+  pictures of clips) and whether it has year and month folders. Settings → Vault → Media folder has the folder (a path inside
+  the vault: no `..`, nothing hidden such as `.shale`, no name Windows forbids; the default is `z_media`) and a check box for
+  `<folder>/<year>/<month>/`; it is stored as `media` in `.shale/settings.json`. A change moves nothing and every link to the old
+  files keeps working. A vault from Obsidian is offered the `attachmentFolderPath` of its `.obsidian/app.json` (a plain vault
+  folder only, taken without year and month folders; Obsidian's `/`, `./` and `./sub` have no counterpart and are not offered).
 - Type `[!` (outside a quote) to pick a file: `/` starts at the vault, `~/` at your home folder, and Tab completes
   like a shell; ↑/↓ or Ctrl+J/Ctrl+K choose, Enter or a click picks. A file from outside the vault is
-  copied to `z_media/<year>/<month>/`, or (a picture, PDF, sound or video) linked where it is, or
+  copied to the media folder (`z_media/<year>/<month>/` unless the vault chose another one, below), or (a picture, PDF, sound or video) linked where it is, or
   asked about, as Settings → Import → Files from outside the vault says; the last line of the picker
   shows what a pick does and **Alt+Shift+L** changes it for this pick (MEDIA-019).
 - Paste a picture (Ctrl+V, or `p` in vim mode) and it is saved in the media folder as

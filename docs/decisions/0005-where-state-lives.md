@@ -40,7 +40,7 @@ Because of this:
 - Vaults become self-contained; a synced vault behaves the same on every machine.
 - Writing into `.shale/` changes the vault folder. Users who keep vaults in git may want
   `.shale/state.json` in `.gitignore`; FEATURES must say so.
-- **Open**: should the media folder name (`z_media`) become a setting at all? (OPEN-004)
+- The media folder (`z_media` by default) **is a vault setting**, `media` in `.shale/settings.json` (OPEN-004, decided 2026-12-01, #924, VAULT-053).
 
 ## Decisions
 

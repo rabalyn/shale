@@ -245,10 +245,11 @@ pub fn apply(io: &mut dyn NoteIo, entry: &ChatAccountEntry, events: &[EventItem]
 /// messages that could not be read (CHAT-439). True when the note changed.
 fn rewrite_block(io: &mut dyn NoteIo, rel: &Path, e: &EventItem) -> io::Result<bool> {
     let id = anchor(&e.event_id);
+    let media = crate::media::MediaFolder::load(&io.vault().root);
     io.edit(rel, &|text| {
         let doc = transcript::parse(text);
         let old = doc.msgs.iter().find(|m| m.anchor == id)?;
-        let new = Msg { body: render::refreshed(&old.body, e)?, ..old.clone() };
+        let new = Msg { body: render::refreshed(&old.body, e, &media)?, ..old.clone() };
         let changed = notes::replace_message(text, &new);
         let done = notes::track_undecrypted(changed.as_deref().unwrap_or(text), &[(e.event_id.as_str(), false)]);
         (done != text).then_some(done)

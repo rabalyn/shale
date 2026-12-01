@@ -118,7 +118,7 @@ A link to a file outside the vault can become an ordinary file of the vault at a
 - **The whole note**: ⋯ → **Copy outside media into the vault** copies every outside file the note
   links, whose file is there.
 
-The files are copied to `z_media/<year>/<month>/` like any other file you add (a file that is linked
+The files are copied to the media folder (`z_media/<year>/<month>/` unless you chose another) like any other file you add (a file that is linked
 twice, or in both forms, is copied once), and the links in the note then point at the copies: an
 embed keeps its width (`![[…|300]]`), its words and its form. In the editor this is one step for
 Ctrl+Z, which brings the outside links back (the copies stay in `z_media`). The copying runs in the

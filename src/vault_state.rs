@@ -359,6 +359,10 @@ pub struct VaultSettings {
     /// out of the file while unset.
     #[serde(skip_serializing_if = "ZammadVault::is_default")]
     pub zammad: ZammadVault,
+    /// Where Shale saves the files it makes for a note and whether that folder has year and month folders
+    /// (VAULT-053, CFG-091); left out of the file while it is the default, `z_media`, dated.
+    #[serde(skip_serializing_if = "crate::media::MediaFolder::is_default")]
+    pub media: crate::media::MediaFolder,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -420,6 +424,7 @@ impl Default for VaultSettings {
             publish: PublishSettings::default(),
             clipper: Default::default(),
             zammad: ZammadVault::default(),
+            media: crate::media::MediaFolder::default(),
             other: Map::new(),
         }
     }
