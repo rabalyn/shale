@@ -166,7 +166,7 @@ impl ShaleApp {
         let suggestion: Option<folder::ObsidianSuggestion> = ui.data_mut(|d| d.get_temp_mut_or_insert_with(root_key, || folder::obsidian_suggestion(&root)).clone());
         if let Some(s) = suggestion.filter(|s| s.folder != self.vdata.settings.media.effective().dir || self.vdata.settings.media.dated) {
             ui.horizontal(|ui| {
-                crate::theme::hint(ui, &format!("Obsidian keeps its attachments in {} (.obsidian/app.json).", s.folder));
+                crate::theme::hint(ui, format!("Obsidian keeps its attachments in {} (.obsidian/app.json).", s.folder));
                 if ui.button("Use this folder").on_hover_text("Sets the folder to the one of Obsidian, without year and month folders").clicked() {
                     self.vdata.settings.media = crate::media::MediaFolder { dir: s.folder.clone(), dated: false };
                     ui.data_mut(|d| d.insert_temp(egui::Id::unique(("media-folder-text", root.clone())), s.folder));
