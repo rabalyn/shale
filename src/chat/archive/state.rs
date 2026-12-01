@@ -388,7 +388,7 @@ mod tests {
             st.poll();
         };
         // in flight, waiting and failed: in no note, and the search does not find it either
-        for state in [SendState::Sending, SendState::Waiting, SendState::Failed { why: "no".into(), identity: None }] {
+        for state in [SendState::Sending, SendState::Waiting, SendState::Failed { why: "no".into(), identities: Vec::new() }] {
             pushed(&mut st, TimelineDiff::Append(vec![echo(Some(state), "txn-1")]));
             assert_eq!(loaded_events(&st, &chat).len(), count, "a local echo is not an event of the archive");
             pushed(&mut st, TimelineDiff::Remove { index: at });

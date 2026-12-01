@@ -1870,14 +1870,14 @@ fn chat_510_a_message_in_flight_says_sending_a_failed_one_offers_retry_and_disca
     h.frame(vec![]);
     assert!(h.has("Waiting for the connection…") && h.rect("cancel:txn-1").is_some(), "{:?}", h.text);
     // failed: the reason, Retry and Discard; a trust problem names the person and offers the two ways on
-    push(TimelineDiff::Set { index: at, item: local_echo("txn-1", SendState::Failed { why: "The room is gone.".into(), identity: None }) });
+    push(TimelineDiff::Set { index: at, item: local_echo("txn-1", SendState::Failed { why: "The room is gone.".into(), identities: Vec::new() }) });
     h.frame(vec![]);
     assert!(h.has("Not sent: The room is gone.") && h.rect("retry:txn-1").is_some() && h.rect("discard:txn-1").is_some() && h.rect("withdraw:txn-1").is_none(), "{:?}", h.text);
     h.click("retry:txn-1");
     assert!(s.commands().contains(&ChatCommand::Retry { room: "!a".into(), item: "txn-1".into() }));
     h.click("discard:txn-1");
     assert_eq!(s.commands().iter().filter(|c| matches!(c, ChatCommand::Cancel { .. })).count(), 2, "Discard is the same abort");
-    push(TimelineDiff::Set { index: at, item: local_echo("txn-1", SendState::Failed { why: "@bob:x has changed their identity.".into(), identity: Some("@bob:x".into()) }) });
+    push(TimelineDiff::Set { index: at, item: local_echo("txn-1", SendState::Failed { why: "@bob:x has changed their identity.".into(), identities: vec!["@bob:x".into()] }) });
     h.frame(vec![]);
     // nothing is done before the person confirms, and the question names the person
     h.click("withdraw:txn-1");
@@ -1891,6 +1891,14 @@ fn chat_510_a_message_in_flight_says_sending_a_failed_one_offers_retry_and_disca
     assert!(h.has_part("@bob:x has changed their identity"), "{:?}", h.text);
     h.click("identity-confirm");
     assert!(s.commands().contains(&ChatCommand::ResolveIdentity { user: "@bob:x".into(), action: IdentityAction::Pin }), "{:?}", s.commands());
+    // two people named (#919): each has a pair of buttons that says whose, and the click asks about that person
+    push(TimelineDiff::Set { index: at, item: local_echo("txn-1", SendState::Failed { why: "@bob:x, @eve:x have a device.".into(), identities: vec!["@bob:x".into(), "@eve:x".into()] }) });
+    h.frame(vec![]);
+    assert!(h.rect("withdraw @bob:x:txn-1").is_some() && h.rect("withdraw @eve:x:txn-1").is_some() && h.rect("withdraw:txn-1").is_none(), "{:?}", h.text);
+    h.click("withdraw @eve:x:txn-1");
+    h.frame(vec![]);
+    assert!(h.has_part("You verified @eve:x"), "{:?}", h.text);
+    h.click("identity-cancel");
     // the server has it: the remote echo replaces the local one, with no state and an event id
     let TimelineItem::Event(real) = text_event("$real:x", 70, "mine") else { unreachable!() };
     push(TimelineDiff::Set { index: at, item: TimelineItem::Event(Box::new(EventItem { own: true, ..*real })) });

@@ -1773,9 +1773,9 @@ fn matrix_env_send_to_a_bob_that_alice_verified_fails_naming_him_while_he_has_an
     let text = unique("to a verified Bob");
     duo.alice_sends(&room, &text, None);
     // Bob's sign-in here and SEEDBOB2 are devices that Bob did not sign: Element X's default stops the send
-    // (the SDK lists every verified person with an unsigned device, and the dialog names the first of them: alice's
-    // own devices are in it too, so the words must name Bob, which person comes first does not matter)
-    let failed = |a: &Watch| a.events(&id).iter().any(|e| e.own && matches!(&e.send, Some(SendState::Failed { identity: Some(_), why }) if why.contains(&bob) && why.contains("Withdraw")));
+    // (the SDK lists every verified person with an unsigned device, and Alice's own devices may be in it too:
+    // the failure names Bob and offers only Bob, never the sender, whichever comes first, #919)
+    let failed = |a: &Watch| a.events(&id).iter().any(|e| e.own && matches!(&e.send, Some(SendState::Failed { identities, why }) if why.contains(&bob) && why.contains("Withdraw") && *identities == [bob.clone()]));
     duo.until("the send failed naming Bob", |a, _| failed(a));
     duo.listen(5);
     assert!(!has_text(duo.wb.events(&id), &text), "Bob never got it");
