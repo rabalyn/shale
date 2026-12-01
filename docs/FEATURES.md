@@ -540,11 +540,15 @@ section of Settings → Keybindings that holds them.
 
 ![A flowchart in the reading view](userguide/z_media/screenshots/diagram-flowchart.png)
 
-- A fenced block whose language is `mermaid` is a **diagram** in the reading view (MERM-001, ADR-0057, #738): a flowchart
+- A fenced block whose language is `mermaid` is a **diagram** in the reading view and, away from the cursor, in the editor's Markdown preview (MERM-001, MERM-007, ADR-0057, #738): a flowchart
   (`flowchart` and `graph`, all five directions, node shapes, edge kinds and labels, subgraphs, `classDef`, `style` and
   `linkStyle`), a state, pie, sequence, class or ER diagram. The renderer is a Rust crate (`mermaid-rs-renderer`, MIT) that is
   always built in: no Node.js, no browser, no network. The text stays the note's text; nothing is written when a diagram is
-  drawn, and **Show code** under a diagram opens it.
+  drawn, and **Show code** under a diagram opens it. In the editor the cursor in the block shows its code (a click on the diagram
+  puts it there); a diagram in a list item, a callout or a quote is drawn too (MERM-008).
+
+![A diagram in the editor's Markdown preview](userguide/z_media/screenshots/diagram-editor.png)
+
 - It is painted by Shale with the editor's own drawing code (sharp at any zoom, in the theme's colours, light or dark, drawn
   again when the theme changes), from a renderer-neutral list of shapes and text that the exports will read too. A block's
   `%%{init: {theme: ..., themeVariables: ...}}%%` is applied by Shale (the library ignores it); the slices of a pie chart have a
@@ -554,7 +558,7 @@ section of Settings → Keybindings that holds them.
   is not tried. A syntax error, an empty diagram, a timeout and what the renderer cannot do yet (the sequence messages `-x`,
   `--x`, `-)` and `--)`, the invisible link `~~~`, the class annotation `<<...>>`) leave the **code block**, with one line under
   it that says why. `->` is drawn like `->>` and an `actor` like a participant, which is not detected.
-- Text is measured with the system fonts; the crate's font cache is a folder of Shale's own (`<cache folder>/shale/mermaid`), a row
+- Text is measured with the system fonts; the crate's font cache is a folder of Shale's own (`<cache folder>/shale/mermaid`, on Windows `<temp folder>/shale/mermaid` so that the helper is confined there too), a row
   in Data usage ("Mermaid fonts"), not a hidden `~/.cache/mmdr`. Every other diagram type is code for now.
 - **Exports** (MERM-010, MERM-014): the built-in PDF draws a diagram as vector paths and text in the light colours, scaled to
   the text width and the page; the site export writes it as an SVG file below `media/diagrams/` (a name from a hash of the

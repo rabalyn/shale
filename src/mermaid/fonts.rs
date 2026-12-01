@@ -1,7 +1,7 @@
 //! The fonts of the layout helper (MERM-021, USE-035). The crate measures text with the system fonts and keeps a copy of
 //! each font it used in `$XDG_CACHE_HOME/mmdr/font-cache/` (else `$HOME/.cache/mmdr/font-cache/`, a hidden folder of the
 //! person's that Shale does not manage). Shale sets `XDG_CACHE_HOME` for the helper to `<cache folder>/shale/mermaid/`, the
-//! same on every system, so the crate's cache is a cache row of Shale's data usage and the one place the helper writes.
+//! same on Linux and macOS and below the temporary folder on Windows (MERM-021), so the crate's cache is a cache row of Shale's data usage and the one place the helper writes.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,9 +9,17 @@ use std::process::Command;
 /// The variable that the crate reads to find its cache.
 pub const CACHE_ENV: &str = "XDG_CACHE_HOME";
 
-/// The folder Shale gives the crate as its cache home (`<cache folder>/shale/mermaid`).
+/// The folder Shale gives the crate as its cache home: `<cache folder>/shale/mermaid`, and on Windows
+/// `<temp folder>/shale/mermaid`, because the confinement of ADR-0055 writes only below the temporary folder there, so
+/// a cache anywhere else would run the helper unconfined; the system may clean it, and the fonts are measured again.
 pub fn cache_home() -> PathBuf {
-    crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("mermaid")
+    cache_home_in(cfg!(windows), crate::userdirs::cache_dir(), crate::userdirs::temp_dir())
+}
+
+/// [`cache_home`] for a system (`windows`), with the cache folder (when it has one) and the temporary folder given.
+pub fn cache_home_in(windows: bool, cache: Option<PathBuf>, temp: PathBuf) -> PathBuf {
+    let base = if windows { temp } else { cache.unwrap_or_else(crate::userdirs::no_home_dir) };
+    base.join("shale").join("mermaid")
 }
 
 /// Where the crate writes the fonts it measured with, below the cache home it was given.
