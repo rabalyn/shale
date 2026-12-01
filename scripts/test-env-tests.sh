@@ -150,6 +150,9 @@ suites_case "the atomic save code" "smb_fuse_env" src/fsutil.rs
 suites_case "the vault code" "smb_fuse_env" src/vault.rs
 suites_case "the UI test environment (ui_env, DEV-084)" "ui_env" tests/ui-env/ui-env.sh
 suites_case "the screenshot script (ui_env, DEV-087)" "ui_env" docs/screenshots/regen.sh
+suites_case "the UI test runner (ui_env, DEV-089)" "ui_env" scripts/ui-tests.sh
+suites_case "the scenarios of the UI tests (ui_env, DEV-088)" "ui_env" tests/ui/smoke.conf
+suites_case "the tests of the UI test runner (ui_env)" "ui_env" tests/ui_tests_script.rs
 suites_case "the Samba environment" "smb_fuse_env" tests/smb-env/smb-env.sh
 suites_case "the extension" "extension_env" extension/background.js
 suites_case "the extension's test environment" "extension_env" tests/ext-env/lib.mjs
