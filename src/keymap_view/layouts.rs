@@ -1,4 +1,4 @@
-//! The keyboard layouts of the keymap view (KEY-063, rabalyn/shale#896). A shortcut is bound to the
+//! The keyboard layouts of the keymap view (KEY-064, rabalyn/shale#896). A shortcut is bound to the
 //! **logical** key (the letter or sign the key types, `keys::Chord::key`), the picture draws
 //! **positions**: so each layout is a table that says which character a position types, plain, with
 //! Shift and with AltGr, and `Layout::place` finds the position (and the way to type it) of a logical key.
@@ -295,9 +295,9 @@ mod tests {
     use crate::keymap_view::layout;
     use crate::keymap_view::model::System;
 
-    // spec: KEY-063
+    // spec: KEY-064
     #[test]
-    fn key_063_every_table_has_a_cell_for_every_position_and_the_keys_the_picture_draws() {
+    fn key_064_every_table_has_a_cell_for_every_position_and_the_keys_the_picture_draws() {
         for l in Layout::ALL {
             assert_eq!(l.slots().len(), POSITIONS.len(), "{l:?} has a cell for each position");
             for iso in [false, true] {
@@ -323,9 +323,9 @@ mod tests {
         }
     }
 
-    // spec: KEY-063
+    // spec: KEY-064
     #[test]
-    fn key_063_the_layouts_have_ids_and_names_and_the_default_keyboard_shape() {
+    fn key_064_the_layouts_have_ids_and_names_and_the_default_keyboard_shape() {
         for l in Layout::ALL {
             assert_eq!(Layout::from_id(l.id()), Some(l));
             assert!(!l.name().is_empty() && !l.about().is_empty());
@@ -335,9 +335,9 @@ mod tests {
         assert_eq!(Layout::ALL.len(), 8);
     }
 
-    // spec: KEY-063
+    // spec: KEY-064
     #[test]
-    fn key_063_a_logical_key_is_placed_where_the_layout_types_it() {
+    fn key_064_a_logical_key_is_placed_where_the_layout_types_it() {
         let p = |l: Layout, k: Key| l.place(k).unwrap();
         // QWERTZ: Z is on the position of US Y, and Y on that of US Z
         assert_eq!(p(Layout::German, Key::Z).pos, Key::Y);
@@ -365,9 +365,9 @@ mod tests {
         assert_eq!(Layout::Us.place(Key::Questionmark).map(|p| p.pos), Some(Key::Slash));
     }
 
-    // spec: KEY-063
+    // spec: KEY-064
     #[test]
-    fn key_063_the_legends_are_what_the_key_types() {
+    fn key_064_the_legends_are_what_the_key_types() {
         assert_eq!(Layout::German.legend(Key::Y).as_deref(), Some("Z"));
         assert_eq!(Layout::French.legend(Key::Num1).as_deref(), Some("& 1"));
         assert_eq!(Layout::Us.legend(Key::Num1).as_deref(), Some("1"));

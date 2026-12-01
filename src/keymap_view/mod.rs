@@ -7,8 +7,8 @@
 //!   (KEY-060, rabalyn/shale#712).
 //! * `layout`: the rows of keys of an ANSI and an ISO keyboard and the block of the navigation keys.
 //! * `layouts`: the tables of the keyboard layouts (US, UK, German, French, …) that say which sign a key
-//!   types, so a shortcut is drawn on the key that types its letter (KEY-063, KEY-064, rabalyn/shale#896);
-//!   `default_layout`: the layout the view starts with, from the system or the language (KEY-065).
+//!   types, so a shortcut is drawn on the key that types its letter (KEY-064, KEY-065, rabalyn/shale#896);
+//!   `default_layout`: the layout the view starts with, from the system or the language (KEY-066).
 //! * `ui`: the widget, used by the Keybindings tab of the Settings (List | Keyboard) and by the
 //!   Keymap tab of the main area.
 

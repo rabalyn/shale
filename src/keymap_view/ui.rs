@@ -16,11 +16,11 @@ const GAP: f32 = 0.07;
 pub struct State {
     pub system: System,
     pub iso: bool,
-    /// The layout of the key labels (KEY-063): the global setting `keyboard_layout` (KEY-065); the view takes it from the
+    /// The layout of the key labels (KEY-064): the global setting `keyboard_layout` (KEY-066); the view takes it from the
     /// settings before each frame and `picked` tells the caller that a button changed it.
     pub layout: Layout,
     pub picked: bool,
-    /// The layout a screenshot view names (`keymap:linux:none:de`), KEY-066.
+    /// The layout a screenshot view names (`keymap:linux:none:de`), KEY-067.
     pub view_layout: Option<Layout>,
     /// The layer the buttons chose (holding keys shows another one meanwhile).
     pub layer: Layer,
@@ -50,7 +50,7 @@ impl Default for State {
 
 impl State {
     /// The view a screenshot starts with: `keymap`, or `keymap:<system>:<layer>` such as `keymap:macos:cmd-shift`
-    /// (KEY-059), with a layout after it (`keymap:linux:ctrl:de`, KEY-066: the keyboard of that layout, ISO or ANSI as it usually is, and
+    /// (KEY-059), with a layout after it (`keymap:linux:ctrl:de`, KEY-067: the keyboard of that layout, ISO or ANSI as it usually is, and
     /// `:iso` or `:ansi` after the layout to choose the shape); anything it does not know stays as it is. A picture
     /// without a layout is the US one, whatever the system the screenshot is made on has.
     pub fn from_view(view: &str) -> State {
@@ -66,12 +66,12 @@ impl State {
         State { system, layer, layout, iso, view_layout: Some(layout), ..State::default() }
     }
 
-    /// Take the layout from the settings (`keyboard_layout`, else the default of the machine, KEY-065): called before each frame.
+    /// Take the layout from the settings (`keyboard_layout`, else the default of the machine, KEY-066): called before each frame.
     pub fn sync_in(&mut self, cfg: &crate::config::Config, default: Layout) {
         self.layout = cfg.keyboard_layout(default);
     }
 
-    /// Put a layout the user chose into the settings, saved only when it differs from the default (KEY-065); true when the settings changed.
+    /// Put a layout the user chose into the settings, saved only when it differs from the default (KEY-066); true when the settings changed.
     pub fn sync_out(&mut self, cfg: &mut crate::config::Config, default: Layout) -> bool {
         if !std::mem::take(&mut self.picked) {
             return false;
@@ -171,7 +171,7 @@ pub fn show(ui: &mut Ui, st: &mut State, keymap: &Keymap) -> Option<Action> {
             }
         }
     });
-    // the layout of the labels (KEY-063); a new one brings the shape the keyboards of that layout usually have
+    // the layout of the labels (KEY-064); a new one brings the shape the keyboards of that layout usually have
     crate::settings::anchor::anchor(ui, "keybindings.keyboard_layout", |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Layout").color(t.muted));
@@ -411,7 +411,7 @@ impl Paint<'_> {
                 let text = if e.sequence { format!("» {}", e.short) } else { e.short.clone() };
                 p.with_clip_rect(chip.shrink2(Vec2::new(1.0, 0.0))).text(Pos2::new(chip.left() + 6.0, chip.center().y), Align2::LEFT_CENTER, text, font.clone(), t.text);
             }
-            // a key the layout does not type plainly: a mark in the corner (KEY-064)
+            // a key the layout does not type plainly: a mark in the corner (KEY-065)
             if let Some(mark) = mark_of(&shown, st.system) {
                 p.text(Pos2::new(rect.right() - 0.06 * u, rect.top() + 0.05 * u), Align2::RIGHT_TOP, mark, FontId::proportional((0.19 * u).max(7.0)), t.accent);
             }
@@ -438,7 +438,7 @@ impl Paint<'_> {
 }
 
 /// The mark in the corner of a key whose actions the layout types with Shift, with AltGr or with a dead key
-/// (KEY-064): `⇧`, `AltGr` (`Option` on a Mac), `dead`, and `✕ AltGr` where Windows cannot press it.
+/// (KEY-065): `⇧`, `AltGr` (`Option` on a Mac), `dead`, and `✕ AltGr` where Windows cannot press it.
 fn mark_of(shown: &[&Entry], system: System) -> Option<String> {
     let e = shown.iter().find(|e| e.reach != Reach::Plain || e.dead)?;
     Some(match e.reach {
@@ -503,7 +503,7 @@ fn detail(ui: &mut Ui, st: &mut State, model: &Model, layer: Layer, t: &Tokens) 
         });
         let note = if e.note.is_empty() { String::new() } else { format!(" · {}", e.note) };
         ui.label(RichText::new(format!("{} · {} · {}{note}", e.cat.name(), e.scope.label(), e.text)).small().color(t.muted));
-        // where the layout does not type the key plainly: how to reach it, or that it cannot be (KEY-064)
+        // where the layout does not type the key plainly: how to reach it, or that it cannot be (KEY-065)
         if let Some(how) = e.how_to_type(st.system, st.layout) {
             ui.label(RichText::new(how).small().color(if e.unusable(st.system) { t.sys } else { t.accent }));
         }

@@ -1,7 +1,7 @@
 //! The settings file as text (CFG-009): TOML with a description comment above every setting.
 //! The file is written by `to_toml` and read by `decode`; `Config` itself is still serde, so the
 //! file goes through the same versioned loading as the vault's JSON files (CFG-004, CFG-007).
-//! Every setting has a description, the keyboard layout of the keymap too (KEY-065, CFG-009).
+//! Every setting has a description, the keyboard layout of the keymap too (KEY-066, CFG-009).
 
 use super::Config;
 use serde_json::{Map, Value};

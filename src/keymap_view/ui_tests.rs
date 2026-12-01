@@ -405,9 +405,9 @@ fn key_059_the_recipes_make_a_picture_per_system_and_main_layer() {
     assert!(text.contains("[keymap-linux-none-light]") && text.contains("[keymap-macos-cmd-light]"), "and a light picture of two");
 }
 
-// spec: KEY-063, KEY-064, KEY-065
+// spec: KEY-064, KEY-065, KEY-066
 #[test]
-fn key_065_the_layout_buttons_set_the_global_setting_and_it_is_left_out_when_it_is_the_default() {
+fn key_066_the_layout_buttons_set_the_global_setting_and_it_is_left_out_when_it_is_the_default() {
     let mut w = W::new("layout");
     w.open_keyboard_in_settings();
     assert_eq!(w.board().layout, Layout::Us, "the default of the tests");
@@ -435,9 +435,9 @@ fn key_065_the_layout_buttons_set_the_global_setting_and_it_is_left_out_when_it_
     assert!(w.app.cfg.keyboard_layout.is_none(), "the default layout is left out of the file");
 }
 
-// spec: KEY-064
+// spec: KEY-065
 #[test]
-fn key_064_a_key_the_layout_types_with_altgr_is_marked_and_its_panel_says_how_to_reach_it() {
+fn key_065_a_key_the_layout_types_with_altgr_is_marked_and_its_panel_says_how_to_reach_it() {
     let mut w = W::new("altgr");
     w.app.cfg.keyboard_layout = Some("de".into());
     // Back on Ctrl+[ (a key of the user: its default on Linux is Alt+Left)
@@ -458,9 +458,9 @@ fn key_064_a_key_the_layout_types_with_altgr_is_marked_and_its_panel_says_how_to
     assert!(!w.shows("needs AltGr"), "{:?}", w.texts);
 }
 
-// spec: KEY-066
+// spec: KEY-067
 #[test]
-fn key_066_a_screenshot_view_names_its_layout_and_the_shape_follows_it() {
+fn key_067_a_screenshot_view_names_its_layout_and_the_shape_follows_it() {
     let s = State::from_view("keymap:linux:ctrl:de");
     assert_eq!((s.layout, s.iso, s.view_layout), (Layout::German, true, Some(Layout::German)));
     let s = State::from_view("keymap:linux:ctrl:de:ansi");

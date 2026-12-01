@@ -50,7 +50,7 @@ fn reserved(table: &[Reserved]) -> Vec<Value> {
         .collect()
 }
 
-/// The keyboard layouts (KEY-063, KEY-066): for each the cells of its table in the order of `positions` (plain, Shift, AltGr; an empty
+/// The keyboard layouts (KEY-064, KEY-067): for each the cells of its table in the order of `positions` (plain, Shift, AltGr; an empty
 /// string for none), the legends of the key caps and the dead keys. The page places a key as `Layout::place` does and has no table of its own.
 fn layouts() -> Vec<Value> {
     Layout::ALL
@@ -76,7 +76,7 @@ fn keychars() -> Value {
     json!(map)
 }
 
-/// The layout the language of the browser starts with (KEY-065): the languages and regions `default_layout::from_locale` knows.
+/// The layout the language of the browser starts with (KEY-066): the languages and regions `default_layout::from_locale` knows.
 fn langs() -> Value {
     let codes = ["en", "en_GB", "en_IE", "en_AU", "en_NZ", "de", "fr", "fr_CH", "es", "es_US", "es_MX", "it", "sv", "fi", "nb", "nn", "no", "da"];
     let map: std::collections::BTreeMap<&str, &str> = codes.into_iter().filter_map(|c| from_locale(c).map(|l| (c, l.id()))).collect();
@@ -136,7 +136,7 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
     }
 
-    // spec: KEY-060, KEY-066
+    // spec: KEY-060, KEY-067
     #[test]
     fn key_060_the_page_is_made_from_the_tables_and_is_checked_in() {
         let page = page();
@@ -196,9 +196,9 @@ mod tests {
         assert!(page.starts_with("<!doctype html>") && page.trim_end().ends_with("</html>"));
     }
 
-    // spec: KEY-066
+    // spec: KEY-067
     #[test]
-    fn key_066_the_page_gets_every_layout_from_the_tables_of_the_program_and_has_none_of_its_own() {
+    fn key_067_the_page_gets_every_layout_from_the_tables_of_the_program_and_has_none_of_its_own() {
         let page = page();
         assert_eq!(page.matches("\"legends\":").count(), Layout::ALL.len());
         for l in Layout::ALL {
@@ -217,9 +217,9 @@ mod tests {
         assert!(page.contains("\"OpenBracket\":\"[\"") && page.contains("\"Plus\":\"+\""));
     }
 
-    // spec: KEY-066
+    // spec: KEY-067
     #[test]
-    fn key_066_the_guide_and_the_keymap_note_show_the_layout_pictures() {
+    fn key_067_the_guide_and_the_keymap_note_show_the_layout_pictures() {
         let keymap = std::fs::read_to_string(root().join("docs/KEYMAP.md")).unwrap();
         let guide = std::fs::read_to_string(root().join("docs/userguide/Keyboard shortcuts.md")).unwrap();
         let features = std::fs::read_to_string(root().join("docs/FEATURES.md")).unwrap();

@@ -1,4 +1,4 @@
-//! The layout the keymap view starts with (KEY-065, rabalyn/shale#896): read from the system where
+//! The layout the keymap view starts with (KEY-066, rabalyn/shale#896): read from the system where
 //! that is reliable, else from the language of the system, else US. Reading it costs a few small files and
 //! variables, once per run, and starts no program.
 //!
@@ -120,9 +120,9 @@ mod tests {
         default_with(&Probe { system, env: &|k| env.get(k).cloned(), file: &|k| files.get(k).cloned() })
     }
 
-    // spec: KEY-065
+    // spec: KEY-066
     #[test]
-    fn key_065_the_default_layout_is_the_systems_then_the_languages_then_us() {
+    fn key_066_the_default_layout_is_the_systems_then_the_languages_then_us() {
         // nothing at all: US
         assert_eq!(probe(System::Linux, &[], &[]), Layout::Us);
         // the language alone
@@ -148,9 +148,9 @@ mod tests {
         assert_eq!(probe(System::MacOs, &[], &[]), Layout::Us);
     }
 
-    // spec: KEY-065
+    // spec: KEY-066
     #[test]
-    fn key_065_the_names_of_xkb_and_of_languages_are_the_layouts_of_the_view() {
+    fn key_066_the_names_of_xkb_and_of_languages_are_the_layouts_of_the_view() {
         for (xkb, l) in [
             ("us", Layout::Us),
             ("us(intl)", Layout::UsIntl),

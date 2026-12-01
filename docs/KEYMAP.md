@@ -11,7 +11,7 @@ it, filter the list of all shortcuts, and paste the `[keybindings]` section of y
 also a download of every release (`shale-keymap-<version>.html`, it works offline). Its data is made from the program's own tables
 (`src/keymap_view/export.rs`), so it cannot drift from the keys the program has.
 
-**Layouts** (KEY-063): the key labels follow the keyboard layout (US QWERTY, UK, German QWERTZ, French AZERTY, Spanish, Italian, Nordic, US International), chosen in the program (Settings → Keybindings → Keyboard, or the Keymap tab) and on the page; a shortcut sits on the key that types its letter or sign, and a key that needs Shift, AltGr or a dead key has a mark and a line in its panel. The pictures of the three layout families are at the end.
+**Layouts** (KEY-064): the key labels follow the keyboard layout (US QWERTY, UK, German QWERTZ, French AZERTY, Spanish, Italian, Nordic, US International), chosen in the program (Settings → Keybindings → Keyboard, or the Keymap tab) and on the page; a shortcut sits on the key that types its letter or sign, and a key that needs Shift, AltGr or a dead key has a mark and a line in its panel. The pictures of the three layout families are at the end.
 
 The layers can be opened one after the other below; the user guide has the same pictures as carousels (note *Keyboard shortcuts*).
 

@@ -608,7 +608,7 @@ pub struct ShaleApp {
     pub boards: crate::board::Boards,
     /// The keyboard view of the Keymap tab (KEY-058).
     pub keymap_view: crate::keymap_view::State,
-    /// The layout the keymap view starts with (KEY-065): `new`, the real start, reads it from the machine, `build` gives US.
+    /// The layout the keymap view starts with (KEY-066): `new`, the real start, reads it from the machine, `build` gives US.
     pub default_layout: crate::keymap_view::Layout,
     /// The mode and sort of the Unlinked notes tab and its list (NAV-072).
     pub unlinked: crate::unlinked::Unlinked,
@@ -753,7 +753,7 @@ impl ShaleApp {
         // the window reads the vault on a worker thread (NET-019); the start screen shows it
         // (a screenshot run has no one to wait for the load: it reads the vault here)
         let mut app = Self::build_with(opts, persist, persist.then_some(&cc.egui_ctx));
-        // the one place the machine is read for the keyboard layout (KEY-065): `build`, which the tests use, has US
+        // the one place the machine is read for the keyboard layout (KEY-066): `build`, which the tests use, has US
         app.default_layout = crate::keymap_view::default_layout();
         if scripted {
             // icon buttons tell the script their tooltips (BUILD-007), kept in this window's context
@@ -1161,7 +1161,7 @@ impl ShaleApp {
             // the keyboard of the Keymap tab: `keymap`, or `keymap:<system>:<layer>` (KEY-059)
             Some(v) if v == "keymap" || v.starts_with("keymap:") => {
                 self.keymap_view = crate::keymap_view::State::from_view(v);
-                // a picture names its layout (the US one without), whatever the machine has (KEY-066)
+                // a picture names its layout (the US one without), whatever the machine has (KEY-067)
                 self.cfg.keyboard_layout = self.keymap_view.view_layout.map(|l| l.id().to_string());
                 self.show_view(View::Keymap, false);
             }

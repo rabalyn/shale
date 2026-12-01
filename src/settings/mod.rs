@@ -296,7 +296,7 @@ impl ShaleApp {
                         if edited {
                             self.cfg.keybindings = self.keymap.overrides();
                         }
-                        // the layout of the keyboard view is a global setting (KEY-065)
+                        // the layout of the keyboard view is a global setting (KEY-066)
                         let layout = keys.board.sync_out(&mut self.cfg, self.default_layout);
                         edited || layout
                     }

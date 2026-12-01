@@ -427,7 +427,7 @@ pub struct Config {
     pub link_preview_height: u32,
     /// How long the pointer rests on a link to a note until its preview opens, in milliseconds; 0: off (EDIT-168, CFG-086).
     pub peek_hover_delay_ms: u32,
-    /// The keyboard layout of the keymap view's key labels (KEY-065, rabalyn/shale#896): its id (`de`, `fr`, …); none: the default of
+    /// The keyboard layout of the keymap view's key labels (KEY-066, rabalyn/shale#896): its id (`de`, `fr`, …); none: the default of
     /// the machine (read from the system, else its language, else US), so the file has the key only when the choice differs from it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keyboard_layout: Option<String>,
@@ -801,7 +801,7 @@ fn legacy_json_path(current: &Path) -> PathBuf {
 }
 
 impl Config {
-    /// The layout of the key labels of the keymap view: the setting, else `default`, the one the app read at startup (KEY-065).
+    /// The layout of the key labels of the keymap view: the setting, else `default`, the one the app read at startup (KEY-066).
     pub fn keyboard_layout(&self, default: crate::keymap_view::Layout) -> crate::keymap_view::Layout {
         self.keyboard_layout.as_deref().and_then(crate::keymap_view::Layout::from_id).unwrap_or(default)
     }
@@ -993,7 +993,7 @@ mod tests {
         assert_eq!(Config::load().0.fonts, c.fonts);
     }
 
-    // spec: CFG-001, CFG-083, CFG-088, CFG-042, CFG-043, CFG-050, CFG-053, EDIT-016, EDIT-017, EDIT-018, EDIT-026, EDIT-030, KEY-065
+    // spec: CFG-001, CFG-083, CFG-088, CFG-042, CFG-043, CFG-050, CFG-053, EDIT-016, EDIT-017, EDIT-018, EDIT-026, EDIT-030, KEY-066
     #[test]
     fn old_config_files_still_load() {
         let (c, newer) = crate::vault_state::parse::<Config>(br#"{"vault": "/tmp/v"}"#).unwrap();

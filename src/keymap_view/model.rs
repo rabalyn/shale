@@ -334,14 +334,14 @@ pub enum Kind {
 /// One action on one key of one layer.
 #[derive(Clone, Debug)]
 pub struct Entry {
-    /// The layer the key is pressed on: the layer of the chord, and Shift where the layout types the key with Shift (KEY-064).
+    /// The layer the key is pressed on: the layer of the chord, and Shift where the layout types the key with Shift (KEY-065).
     pub layer: Layer,
-    /// The **position** the key is on (the key of the US keyboard that sits there, KEY-063): the logical key as the layout types it.
+    /// The **position** the key is on (the key of the US keyboard that sits there, KEY-064): the logical key as the layout types it.
     pub key: Key,
     /// The logical key of the chord, the letter or sign it types, and its layer as it was bound.
     pub logical: Key,
     pub bound: Layer,
-    /// How the layout types it: plain, with Shift or with AltGr (KEY-064).
+    /// How the layout types it: plain, with Shift or with AltGr (KEY-065).
     pub reach: Reach,
     /// The key is a dead key on the layout.
     pub dead: bool,
@@ -400,12 +400,12 @@ struct Resolved {
 }
 
 impl Entry {
-    /// Does Windows make this key unusable: AltGr is Ctrl+Alt there, so a shortcut with Ctrl or Alt on a key typed with AltGr cannot be pressed (KEY-064).
+    /// Does Windows make this key unusable: AltGr is Ctrl+Alt there, so a shortcut with Ctrl or Alt on a key typed with AltGr cannot be pressed (KEY-065).
     pub fn unusable(&self, system: System) -> bool {
         self.reach == Reach::AltGr && system == System::Windows && (self.bound.ctrl || self.bound.alt)
     }
 
-    /// How to reach the key where the layout does not type it plainly, or that it cannot be typed (KEY-064).
+    /// How to reach the key where the layout does not type it plainly, or that it cannot be typed (KEY-065).
     pub fn how_to_type(&self, system: System, layout: Layout) -> Option<String> {
         let sign = key_text(self.logical);
         let pos = layout.pos_name(self.key);
@@ -431,7 +431,7 @@ impl Model {
 
     /// The model for `system` from the live keymap: the user's changes are in it, the defaults are
     /// those of the system (KEY-019), so another system than the running one gets the changes on its own
-    /// defaults. Each action sits on the position where `layout` types the key of its chord (KEY-064).
+    /// defaults. Each action sits on the position where `layout` types the key of its chord (KEY-065).
     pub fn with_layout(live: &Keymap, system: System, layout: Layout) -> Model {
         let other;
         let km = if live.is_mac() == system.is_mac() && live.is_windows() == (system == System::Windows) {
@@ -605,7 +605,7 @@ pub fn chord_text(system: System, layer: Layer, key: Key) -> String {
     parts.join("+")
 }
 
-/// `Ctrl+Shift+Z` for the key at a position on a layout: the character the position types plain (KEY-064).
+/// `Ctrl+Shift+Z` for the key at a position on a layout: the character the position types plain (KEY-065).
 pub fn chord_text_at(system: System, layout: Layout, layer: Layer, pos: Key) -> String {
     let mut parts: Vec<String> = [Mod::Super, Mod::Ctrl, Mod::Alt, Mod::Shift].into_iter().filter(|m| layer.has(*m)).map(|m| system.name_of(m).to_string()).collect();
     parts.push(layout.pos_name(pos));

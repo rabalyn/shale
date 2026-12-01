@@ -421,7 +421,7 @@ mod tests {
         ids
     }
 
-    // spec: CFG-071, FOCUS-012, KEY-065
+    // spec: CFG-071, FOCUS-012, KEY-066
     #[test]
     fn cfg_071_every_row_of_the_table_has_an_anchor_in_the_code_and_every_anchor_a_row() {
         let drawn = anchored();

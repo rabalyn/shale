@@ -249,9 +249,9 @@ fn on(layout: Layout, system: System) -> Model {
     Model::with_layout(&if system.is_mac() { mac() } else { linux() }, system, layout)
 }
 
-// spec: KEY-064
+// spec: KEY-065
 #[test]
-fn key_064_a_qwertz_fixture_shows_ctrl_z_on_the_position_of_us_y() {
+fn key_065_a_qwertz_fixture_shows_ctrl_z_on_the_position_of_us_y() {
     let us = on(Layout::Us, System::Linux);
     assert!(us.at(Layer::CTRL, Key::Z).iter().any(|e| e.label == "Undo"), "US: Undo is on Z");
     let de = on(Layout::German, System::Linux);
@@ -265,9 +265,9 @@ fn key_064_a_qwertz_fixture_shows_ctrl_z_on_the_position_of_us_y() {
     assert_eq!(chord_text_at(System::Linux, Layout::German, Layer::CTRL, Key::Y), "Ctrl+Z");
 }
 
-// spec: KEY-064
+// spec: KEY-065
 #[test]
-fn key_064_azerty_swaps_a_and_q_and_the_digits_need_shift() {
+fn key_065_azerty_swaps_a_and_q_and_the_digits_need_shift() {
     let fr = on(Layout::French, System::Linux);
     let has = |layer, key, label: &str| fr.at(layer, key).iter().any(|e| e.label == label);
     assert!(has(Layer::CTRL, Key::Q, "Select all"), "Ctrl+A is on the position of US Q");
@@ -280,9 +280,9 @@ fn key_064_azerty_swaps_a_and_q_and_the_digits_need_shift() {
     assert!(fr.at(Layer::ALT, Key::Num1).iter().all(|e| e.action != Some(Action::RibbonSlot1)));
 }
 
-// spec: KEY-064
+// spec: KEY-065
 #[test]
-fn key_064_an_action_on_a_bracket_is_marked_on_qwertz_and_cannot_be_typed_with_ctrl_on_windows() {
+fn key_065_an_action_on_a_bracket_is_marked_on_qwertz_and_cannot_be_typed_with_ctrl_on_windows() {
     // Back on Ctrl+[ (the default on a Mac, a key of the user on Linux and Windows): on QWERTZ the bracket is AltGr+8
     let bracket = |mut k: Keymap| {
         k.set(Action::Back, Binding::parse("Ctrl+[").unwrap()).unwrap();
@@ -310,9 +310,9 @@ fn key_064_an_action_on_a_bracket_is_marked_on_qwertz_and_cannot_be_typed_with_c
     assert!(intl.entries().iter().filter(|e| e.logical == Key::Quote).all(|e| e.dead && e.how_to_type(System::Linux, Layout::UsIntl).unwrap().contains("dead key")));
 }
 
-// spec: KEY-064
+// spec: KEY-065
 #[test]
-fn key_064_the_keys_the_system_keeps_are_on_the_position_the_layout_types_them_at() {
+fn key_065_the_keys_the_system_keeps_are_on_the_position_the_layout_types_them_at() {
     // Cmd+Q quits on a Mac: on AZERTY it is the position of A
     let fr = on(Layout::French, System::MacOs);
     assert!(fr.reserved(Layer::CTRL, Key::A).is_some_and(|r| r.contains("Quit")));
@@ -322,9 +322,9 @@ fn key_064_the_keys_the_system_keeps_are_on_the_position_the_layout_types_them_a
     assert!(fr.layers_of(Key::A).iter().any(|l| l.layer == Layer::CTRL && l.reserved.is_some()));
 }
 
-// spec: KEY-064
+// spec: KEY-065
 #[test]
-fn key_064_the_us_layout_changes_nothing_for_the_plain_keys_and_a_sign_the_layout_lacks_is_on_no_key() {
+fn key_065_the_us_layout_changes_nothing_for_the_plain_keys_and_a_sign_the_layout_lacks_is_on_no_key() {
     let m = on(Layout::Us, System::Linux);
     assert!(m.at(Layer::CTRL, Key::O).iter().any(|e| e.action == Some(Action::QuickSwitcher)));
     // a sign the layout has no key for is on no key
