@@ -16,6 +16,16 @@ struct W {
     _cfg: TestConfig,
 }
 
+/// The window's jobs end before the fields go: `app` drops before `base`, and a job still running (the file
+/// history writes `.shale/history-id` into a vault) made the folder again after `TestDir` removed it (DEV-055, #898).
+impl Drop for W {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.hl.settle(&mut self.app);
+        }
+    }
+}
+
 impl W {
     /// A window with no vault and a settings file of its own; the folders `plain` (no git),
     /// `repo` (its own `.git`), `made` (a `.git` Shale made) and `parent/child` (inside a
