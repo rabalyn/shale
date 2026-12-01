@@ -188,7 +188,11 @@ enum TestRef {
 /// first part ends in `.rs` is a path reference (`path.rs::name`, `path.rs::name_prefix*`); a token
 /// without `::` that is a path ending in `.rs` or `.sh` is a file reference; a token of lowercase
 /// letters, digits and `_` with at least one `_` is a bare name. Everything else (a folder, a
-/// command line, a type, a program) is not a reference and is ignored.
+/// command line, a type, a program) is not a reference and is ignored. A name written **outside**
+/// backticks counts too when it is a long `snake_case` word (lowercase, digits and at least two
+/// `_`, as `matrix_env_send_bob_reads_...`): a test named in the prose of the cell is still named
+/// (#922: such a name was never looked at, and a test that was planned and never written stayed in
+/// an IS NOW row).
 fn test_refs(cell: &str) -> Vec<TestRef> {
     let ident = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     let file_name = |s: &str| (s.ends_with(".rs") || s.ends_with(".sh")) && s.chars().all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c));
@@ -205,6 +209,13 @@ fn test_refs(cell: &str) -> Vec<TestRef> {
             refs.push(TestRef::File(token.to_string()));
         } else if token.starts_with(|c: char| c.is_ascii_lowercase()) && token.contains('_') && token.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
             refs.push(TestRef::Bare(token.to_string()));
+        }
+    }
+    for prose in cell.split('`').step_by(2) {
+        for word in prose.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')) {
+            if word.starts_with(|c: char| c.is_ascii_lowercase()) && word.matches('_').count() >= 2 {
+                refs.push(TestRef::Bare(word.to_string()));
+            }
         }
     }
     refs
@@ -593,7 +604,9 @@ fn dev_033_references_are_read_from_a_test_cell() {
     assert_eq!(test_refs("`pointer.rs::pointer_*`"), [TestRef::InFile { file: "pointer.rs".into(), name: "pointer_".into(), prefix: true }]);
     assert_eq!(test_refs("`tests/spec_x.rs`, `scripts/test-y.sh`"), [TestRef::File("tests/spec_x.rs".into()), TestRef::File("scripts/test-y.sh".into())]);
     // not references: a folder, a command line, a type, a bare glob, a plain word, text outside backticks
-    assert!(test_refs("`docs/perf/`, `cargo test -- --ignored mail_env`, `ShaleApp`, `dev_026_*`, `coverage`, `Cargo.toml`, plain_text").is_empty());
+    assert!(test_refs("`docs/perf/`, `cargo test -- --ignored mail_env`, `ShaleApp`, `dev_026_*`, `coverage`, `Cargo.toml`, plain_text, Some_Words_Here, two_words").is_empty());
+    // a long snake_case name in the prose of the cell is a reference too (#922)
+    assert_eq!(test_refs("`a_b` part 2 adds the env test matrix_env_x_y, then more."), [TestRef::Bare("a_b".into()), TestRef::Bare("matrix_env_x_y".into())]);
     assert!(test_refs("`ShaleApp::run`, `a.rs::bad-name`, `import::tb_store::fixture_tests::*`").is_empty());
 }
 

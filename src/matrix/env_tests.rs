@@ -1536,7 +1536,7 @@ fn message_bodies(events: &[crate::chat::EventItem]) -> Vec<String> {
     events.iter().filter_map(|e| if let crate::chat::Content::Message(m) = &e.content { Some(m.body.clone()) } else { None }).collect()
 }
 
-// spec: CHAT-509, CHAT-510, CHAT-515
+// spec: CHAT-509, CHAT-510, CHAT-515, CHAT-503
 #[test]
 #[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
 fn matrix_env_send_undo_within_the_window_sends_nothing_and_after_it_bob_gets_the_message() {
@@ -1708,7 +1708,12 @@ fn has_text(events: Vec<crate::chat::EventItem>, text: &str) -> bool {
     events.iter().any(|e| matches!(&e.content, crate::chat::Content::Message(m) if m.body == text))
 }
 
-// spec: CHAT-531, CHAT-514, CHAT-516
+/// Whether a message with this `body` carries exactly this `formatted_body`.
+fn has_formatted(events: Vec<crate::chat::EventItem>, text: &str, html: &str) -> bool {
+    events.iter().any(|e| matches!(&e.content, crate::chat::Content::Message(m) if m.body == text && m.formatted.as_deref() == Some(html)))
+}
+
+// spec: CHAT-531, CHAT-514, CHAT-516, CHAT-503
 #[test]
 #[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
 fn matrix_env_send_the_seeded_stack_has_a_second_room_an_unsigned_second_device_of_bob_and_names_its_unencrypted_room_or_the_gap() {
@@ -1726,8 +1731,10 @@ fn matrix_env_send_the_seeded_stack_has_a_second_room_an_unsigned_second_device_
     // Alice writes in it, Bob reads: a seeded room instead of a scratch room
     let id = duo.open(&second);
     let text = unique("to the second room");
-    duo.alice_sends(&second, &text, None);
+    let html = format!("<p>{text} <strong>bold</strong></p>");
+    duo.alice_sends(&second, &text, Some(&html));
     duo.until("Bob has it", |_, b| has_text(b.events(&id), &text));
+    assert!(has_formatted(duo.wb.events(&id), &text, &html), "Bob reads body and formatted_body in the encrypted room (CHAT-503)");
     // the room without encryption (CHAT-514): there when the server lets one be made; otherwise the seeder says it cannot be
     match seed["rooms"]["send_open"]["room_id"].as_str() {
         Some(open) => {
@@ -1735,8 +1742,10 @@ fn matrix_env_send_the_seeded_stack_has_a_second_room_an_unsigned_second_device_
             assert_eq!(duo.wa.rooms.get(open).map(|r| r.encryption), Some(Encryption::Plain), "{:?}", duo.wa.rooms.get(open));
             let open_id = duo.open(open);
             let text = unique("to the room without encryption");
-            duo.alice_sends(open, &text, None);
+            let html = format!("<p>{text} <em>plain</em></p>");
+            duo.alice_sends(open, &text, Some(&html));
             duo.until("Bob has it", |_, b| has_text(b.events(&open_id), &text));
+            assert!(has_formatted(duo.wb.events(&open_id), &text, &html), "Bob reads body and formatted_body in the room without encryption (CHAT-503)");
         }
         None => {
             let gap = seed["rooms"]["send_second"]["notes"]["unencrypted_room"].as_str();
@@ -1764,9 +1773,9 @@ fn matrix_env_send_to_a_bob_that_alice_verified_fails_naming_him_while_he_has_an
     let text = unique("to a verified Bob");
     duo.alice_sends(&room, &text, None);
     // Bob's sign-in here and SEEDBOB2 are devices that Bob did not sign: Element X's default stops the send
-    // (the SDK lists every verified person with an unsigned device, and the dialog names the first of them: alice's
-    // own devices are in it too, so the words must name Bob, which person comes first does not matter)
-    let failed = |a: &Watch| a.events(&id).iter().any(|e| e.own && matches!(&e.send, Some(SendState::Failed { identity: Some(_), why }) if why.contains(&bob) && why.contains("Withdraw")));
+    // (the SDK lists every verified person with an unsigned device, and Alice's own devices may be in it too:
+    // the failure names Bob and offers only Bob, never the sender, whichever comes first, #919)
+    let failed = |a: &Watch| a.events(&id).iter().any(|e| e.own && matches!(&e.send, Some(SendState::Failed { identities, why }) if why.contains(&bob) && why.contains("Withdraw") && *identities == [bob.clone()]));
     duo.until("the send failed naming Bob", |a, _| failed(a));
     duo.listen(5);
     assert!(!has_text(duo.wb.events(&id), &text), "Bob never got it");

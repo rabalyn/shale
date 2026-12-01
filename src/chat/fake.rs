@@ -508,10 +508,10 @@ impl FakeSource {
                         (Flavor::Fails, false) => {
                             let file = matches!(&e.event.content, Content::Message(Message { attachment: Some(_), .. }));
                             let why = if file { "The made-up server refused this file because its name has the word fail." } else { "The made-up server refused this message because its text has the word fail." };
-                            Some(SendState::Failed { why: why.into(), identity: None })
+                            Some(SendState::Failed { why: why.into(), identities: Vec::new() })
                         }
                         (Flavor::Untrusted, _) if !resolved_identity => {
-                            Some(SendState::Failed { why: format!("{BEN} has a device that is not signed by them, and you verified them. Withdraw your verification of them, then try again."), identity: Some(BEN.into()) })
+                            Some(SendState::Failed { why: format!("{BEN} has a device that is not signed by them, and you verified them. Withdraw your verification of them, then try again."), identities: vec![BEN.into()] })
                         }
                         (Flavor::Offline, false) => Some(SendState::Waiting),
                         _ => None,
@@ -1084,7 +1084,7 @@ mod tests {
         send(&mut s, "this will FAIL");
         apply(&mut tl, collect(&mut s, |g| g.iter().filter(|u| matches!(u, ChatUpdate::Timeline { .. })).count() >= 2));
         let failed = echoes_of(&tl);
-        assert!(matches!(&failed[..], [(_, Some(SendState::Failed { why, identity: None }))] if why.contains("the word fail")), "{failed:?}");
+        assert!(matches!(&failed[..], [(_, Some(SendState::Failed { why, identities }))] if why.contains("the word fail") && identities.is_empty()), "{failed:?}");
         // a room that is not there is an error, a room that is not open gets no echo
         s.command(ChatCommand::Send { room: "!nope:demo.test".into(), message: Outgoing { body: "x".into(), html: None } });
         let got = collect(&mut s, |g| !g.is_empty());
@@ -1297,8 +1297,8 @@ mod tests {
         send(&mut s, "to the unverified one");
         apply(&mut tl, collect(&mut s, |g| g.iter().filter(|u| matches!(u, ChatUpdate::Timeline { .. })).count() >= 2));
         let found = echoes_of(&tl);
-        let [(txn, Some(SendState::Failed { identity: Some(who), .. }))] = &found[..] else { panic!("{found:?}") };
-        assert_eq!(who, BEN);
+        let [(txn, Some(SendState::Failed { identities, .. }))] = &found[..] else { panic!("{found:?}") };
+        assert_eq!(identities, &[BEN.to_string()]);
         let txn = txn.clone();
         s.command(ChatCommand::Retry { room: DEV.into(), item: txn.clone() });
         apply(&mut tl, collect(&mut s, |g| g.iter().filter(|u| matches!(u, ChatUpdate::Timeline { .. })).count() >= 2));

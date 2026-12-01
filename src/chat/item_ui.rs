@@ -376,7 +376,7 @@ fn send_line(ui: &mut Ui, e: &EventItem, state: &SendState, cx: &mut Cx) {
                     cx.out.cancel.push(id.clone());
                 }
             }
-            SendState::Failed { why, identity } => {
+            SendState::Failed { why, identities } => {
                 let l = ui.label(RichText::new(format!("Not sent: {why}")).size(12.0).color(pal.link_missing));
                 cx.out.rects.push((format!("send-state:{id}"), l.rect));
                 if button(ui, "retry", "Retry", cx.out) {
@@ -385,11 +385,14 @@ fn send_line(ui: &mut Ui, e: &EventItem, state: &SendState, cx: &mut Cx) {
                 if button(ui, "discard", "Discard", cx.out) {
                     cx.out.cancel.push(id.clone());
                 }
-                if let Some(user) = identity {
-                    if button(ui, "withdraw", "Withdraw verification…", cx.out) {
+                // one button pair per person the failure names, never the sender (#919); with several, each says whose
+                let many = identities.len() > 1;
+                for user in identities {
+                    let (withdraw, pin, whose) = if many { (format!("withdraw {user}"), format!("pin {user}"), format!(" of {user}")) } else { ("withdraw".into(), "pin".into(), String::new()) };
+                    if button(ui, &withdraw, &format!("Withdraw verification{whose}…"), cx.out) {
                         cx.out.identity = Some((user.clone(), IdentityAction::Withdraw));
                     }
-                    if button(ui, "pin", "Pin the new identity…", cx.out) {
+                    if button(ui, &pin, &format!("Pin the new identity{whose}…"), cx.out) {
                         cx.out.identity = Some((user.clone(), IdentityAction::Pin));
                     }
                 }
