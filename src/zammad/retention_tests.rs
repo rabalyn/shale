@@ -196,3 +196,25 @@ fn zam_048_a_pseudonym_is_stable_for_one_salt_ignores_case_and_spaces_and_differ
     assert_ne!(p, pseudonym("salt-a", "Erika Muster"));
     assert!(p.starts_with("Person-") && p.len() == "Person-".len() + 6 && p["Person-".len()..].chars().all(|c| c.is_ascii_hexdigit()));
 }
+
+// spec: ZAM-053, ZAM-046
+#[test]
+fn zam_053_the_files_folder_of_a_ticket_is_found_by_its_number_whatever_the_note_is_called() {
+    let v = Vault::new();
+    v.write("Zammad-Tickets/Mine/Renamed by me.md", note_text(3, "300", "2024-01-06T10:00:00.000Z").as_bytes());
+    v.write("Zammad-Tickets/data/2024/01/300 Printer files/1-2-plan.png", &[1; 20]);
+    v.write("Zammad-Tickets/data/2024/01/3000 Other files/1-2-plan.png", &[1; 20]);
+    let found = notes(&v.root(), &place()[0]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].file_dirs(&v.root(), &place()[0]), [v.root().join("Zammad-Tickets/data/2024/01/300 Printer files")], "not the folder of ticket 3000");
+}
+
+// spec: ZAM-045, ADDON-006
+#[test]
+fn zam_045_the_places_are_below_the_addons_folder_and_an_account_whose_folder_is_refused_is_left_out() {
+    let v = Vault::new();
+    let entry = |name: &str, folder: &str| crate::zammad::account::ZammadAccountEntry { account: crate::zammad::account::ZammadAccount { name: name.into(), folder: folder.into(), ..Default::default() }, secret: Default::default() };
+    let accounts = [entry("A", ""), entry("B", "Tickets/B"), entry("C", "../out")];
+    let got = places(&v.root(), &crate::vault_state::VaultSettings::default(), &accounts);
+    assert_eq!(got, [Place { account: "A".into(), folder: "addons/Zammad-Tickets".into() }, Place { account: "B".into(), folder: "addons/Tickets/B".into() }]);
+}

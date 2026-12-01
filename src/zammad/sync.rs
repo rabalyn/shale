@@ -14,8 +14,12 @@ use super::client::{Client, Error, Ticket};
 use super::note::{self, ArticleIn, Att, Existing, TicketIn};
 use super::query::{self, Hit};
 use super::state::{AccountState, QueryState};
+use crate::addons::layout::{self, Month};
+use crate::addons::source_path;
 use crate::busy::Cancel;
 use crate::fsutil;
+use crate::source_folders::Source;
+use crate::vault_state::VaultSettings;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::io::Read as _;
@@ -121,6 +125,8 @@ pub(crate) struct Run<'a> {
     pub(crate) account: &'a ZammadAccount,
     pub(crate) client: &'a Client,
     pub(crate) root: &'a Path,
+    /// the vault's settings: they name the addons folder, below which the account's folder lies (ADDON-002)
+    pub(crate) settings: &'a VaultSettings,
     /// where this device keeps the state of the account in this vault
     pub(crate) state_path: &'a Path,
     /// the person said yes to a seed over the limit
@@ -232,7 +238,6 @@ enum Outcome {
 
 struct Ctx<'a> {
     run: &'a Run<'a>,
-    dir: PathBuf,
     folder: String,
     notes: HashMap<u64, PathBuf>,
     people: People,
@@ -265,6 +270,7 @@ impl Ctx<'_> {
         let tags: Option<Vec<String>>;
         let articles: Vec<ArticleIn>;
         let (mut owner, mut customer) = (None, None);
+        let mut new_path: Option<PathBuf> = None;
         // (when only the list of queries changes, the articles, the tags and the names stay as they are)
         if !same {
             let list = match self.run.client.articles(t.id) {
@@ -281,15 +287,23 @@ impl Ctx<'_> {
                 Err(Error::Status { code: 404, .. } | Error::Removed) => return Ok(Outcome::Vanished),
                 Err(e) => return Err(e),
             };
-            let month = note::month_dir(t.raw["created_at"].as_str().unwrap_or(""));
-            let files = Files { client: self.run.client, root: self.run.root, folder: &self.folder, month: &month, max_bytes: self.run.account.max_file_bytes() };
-            let mut seen = attachments::logos_seen(&attachments::dir_of(self.run.root, &self.folder, &month, &t.number).0);
+            // the note's place comes first: its files folder is named like it (ADR-0058 §3)
+            let month = Self::month(t);
+            let place = match &existing_path {
+                Some(p) => p.clone(),
+                None => self.new_path(t, month, attachments::longest_file(&list)),
+            };
+            let note_name = place.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let (files_dir, files_rel) = attachments::dir_of(self.run.root, &self.folder, month, &t.number, &note_name);
+            let files = Files { client: self.run.client, root: self.run.root, dir: &files_rel, max_bytes: self.run.account.max_file_bytes() };
+            let mut seen = attachments::logos_seen(&files_dir);
+            new_path = Some(place);
             let mut built = Vec::new();
             for a in list {
                 let atts: Vec<Att> = if existing.as_ref().is_some_and(|e| e.has_current(&a)) {
                     vec![]
                 } else {
-                    let f = files.article(t.id, &t.number, &a, &mut seen)?;
+                    let f = files.article(t.id, &a, &mut seen)?;
                     result.files += f.files;
                     result.logos += f.logos;
                     result.too_big += f.too_big;
@@ -313,9 +327,10 @@ impl Ctx<'_> {
         if old_text.as_deref() == Some(text.as_str()) {
             return Ok(Outcome::Unchanged);
         }
-        let path = match existing_path {
-            Some(p) => p,
-            None => self.new_path(t),
+        // (a ticket without a note is always fetched above, so its place is made there)
+        let path = match (existing_path, new_path) {
+            (Some(p), _) | (None, Some(p)) => p,
+            (None, None) => self.new_path(t, Self::month(t), 0),
         };
         // the person changed what the sync owns: their version is kept as a copy (ZAM-039)
         if let (Some(old), Some(e)) = (&old_text, &existing) {
@@ -333,18 +348,25 @@ impl Ctx<'_> {
         Ok(if old_text.is_some() { Outcome::Changed } else { Outcome::New })
     }
 
-    /// The path of the note of a ticket that has none: `<YYYY>/<MM>/<number> <title>.md` of its creation
-    /// month, a number added when the name is taken (ZAM-050).
-    fn new_path(&self, t: &Ticket) -> PathBuf {
+    /// The month of the ticket's creation, which dates its note and its files (ZAM-050, ADDON-010); a ticket
+    /// without a readable creation time (Zammad always gives one) has no date of its own: the month it is first written in (`kept_month`).
+    fn month(t: &Ticket) -> Month {
+        note::month_of_created(t.raw["created_at"].as_str().unwrap_or("")).unwrap_or_else(|| layout::kept_month(None, crate::calendar::time::now()))
+    }
+
+    /// The path of the note of a ticket that has none: `<folder>/<YYYY>/<MM>/<number> <title>.md` of its creation
+    /// month, a number added when the name is taken (ZAM-050, ADDON-013). On Windows only the title is shortened
+    /// when the path of the note or of its longest file would pass 260 characters (ADDON-026); `longest_file` is
+    /// the length of that file's name.
+    fn new_path(&self, t: &Ticket, month: Month, longest_file: usize) -> PathBuf {
         let title = t.title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>();
-        let stem = fsutil::portable_name(&format!("{} {}", t.number, title.trim()), fsutil::MADE_NAME_MAX - 3);
-        let stem = if stem.trim().is_empty() { format!("ticket {}", t.id) } else { stem };
-        let month = note::month_dir(t.raw["created_at"].as_str().unwrap_or(""));
-        let first = self.dir.join(&month).join(format!("{stem}.md"));
-        if !first.exists() {
-            return first;
-        }
-        crate::gitsync::numbered_name(&first, "2", |p| p.exists())
+        let number = fsutil::portable_name(&t.number, 40);
+        let prefix = if number.trim().is_empty() { format!("ticket {} ", t.id) } else { format!("{number} ") };
+        let title = fsutil::portable_name(title.trim(), fsutil::MADE_NAME_MAX.saturating_sub(3 + prefix.len()));
+        let dir = Path::new(&self.folder);
+        let notes = self.run.root.join(layout::notes_dir(dir, None, month).unwrap_or_else(|_| dir.to_path_buf()));
+        let name = if title.trim().is_empty() { format!("{}.md", prefix.trim_end()) } else { layout::fit_name(layout::platform_limit(), &notes, &self.run.root.join(layout::data_dir(dir, month)), longest_file, &prefix, &title, ".md") };
+        notes.join(layout::free_name(&notes, &name, false))
     }
 }
 
@@ -359,12 +381,15 @@ pub(crate) fn run(run: &Run, mut progress: impl FnMut(usize, usize)) -> RunResul
             return result;
         }
     };
-    let folder = account.folder_or_default();
-    if let Err(e) = crate::vault_path::VaultPath::parse(&folder) {
-        // a folder that escapes the vault is refused (ZAM-045, VAULT-018)
-        result.stopped = Some(format!("The folder of the account is not inside the vault: {e}"));
-        return result;
-    }
+    // the folder is below the addons folder and checked on every run, on the resolved path: a folder that escapes it
+    // (a name with `..`, a link that leads out) stops the run, names the setting and writes nothing (ZAM-045, ADDON-006)
+    let folder = match source_path(run.root, run.settings, Source::ZammadTickets, &account.folder) {
+        Ok(p) => crate::vault::rel_to_string(p.as_path()),
+        Err(e) => {
+            result.stopped = Some(e.to_string());
+            return result;
+        }
+    };
     let mut state = AccountState::load(run.state_path);
     // a seed that would fetch many tickets asks first (ZAM-031)
     if !run.confirmed && account.ask_above > 0 {
@@ -410,7 +435,7 @@ pub(crate) fn run(run: &Run, mut progress: impl FnMut(usize, usize)) -> RunResul
     let mut hits = query::merge_hits(found);
     hits.sort_by_key(|h| h.ticket.id);
     let dir = run.root.join(&folder);
-    let mut ctx = Ctx { run, dir: dir.clone(), folder: folder.clone(), notes: index(&dir, &account.name), people: People::default(), extra: account.extra_fields.clone() };
+    let mut ctx = Ctx { run, folder: folder.clone(), notes: index(&dir, &account.name), people: People::default(), extra: account.extra_fields.clone() };
     let total = hits.len();
     let retired = super::retention::Retired::load(&super::retention::retired_path(run.state_path)).ids;
     // a query whose seed or run had a failed ticket does not move its points on (ZAM-032)

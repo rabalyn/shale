@@ -1,9 +1,10 @@
-//! The files of the articles (ZAM-053, ZAM-054): saved in `<folder>/data/<YYYY>/<MM>/<number> files/`
-//! (the ticket's creation month, ZAM-050) as `<article>-<attachment>-<name>`, never overwritten, not
+//! The files of the articles (ZAM-053, ZAM-054): saved in `<folder>/data/<YYYY>/<MM>/<number> <title> files/`
+//! (the ticket's creation month, ZAM-050; the folder is named like the note, ADR-0058 §3) as `<article>-<attachment>-<name>`, never overwritten, not
 //! downloaded twice, nothing over the cap, and a tiny signature logo that came before is not saved again.
 
 use super::client::{Article, Attachment, Client, Error};
 use super::note::Att;
+use crate::addons::layout::{self, Month};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -27,14 +28,12 @@ pub(crate) struct Fetched {
     pub(crate) lacked: bool,
 }
 
-/// The files of the tickets of one account in one folder of the vault.
+/// The files of one ticket.
 pub(crate) struct Files<'a> {
     pub(crate) client: &'a Client,
     pub(crate) root: &'a Path,
-    /// the vault folder of the notes (`Zammad-Tickets`)
-    pub(crate) folder: &'a str,
-    /// the ticket's creation month, `2026/11` (ZAM-050); empty when the ticket has no creation time
-    pub(crate) month: &'a str,
+    /// the vault folder of the ticket's files, `<folder>/data/<YYYY>/<MM>/<number> <title> files` ([`dir_of`])
+    pub(crate) dir: &'a str,
     pub(crate) max_bytes: u64,
 }
 
@@ -53,11 +52,38 @@ fn safe_name(name: &str) -> String {
     }
 }
 
-/// The folder of the files of a ticket, below the vault root, and the same folder as a vault path:
-/// `<folder>/data/<YYYY>/<MM>/<number> files` (ZAM-053), `month` being `2026/11` or empty.
-pub(crate) fn dir_of(root: &Path, folder: &str, month: &str, number: &str) -> (PathBuf, String) {
-    let name = format!("{} files", crate::fsutil::portable_name(number, 40));
-    let rel = if month.is_empty() { format!("{folder}/{DATA}/{name}") } else { format!("{folder}/{DATA}/{month}/{name}") };
+/// The name of the saved file of an attachment: `<article>-<attachment>-<name>` (link-safe).
+fn file_name(article: u64, a: &Attachment) -> String {
+    let name = if a.filename.trim().is_empty() { format!("file-{}", a.id) } else { a.filename.trim().to_string() };
+    format!("{article}-{}-{}", a.id, safe_name(&name))
+}
+
+/// The length in UTF-16 units (what Windows counts) of the longest file name the articles bring (ADDON-026).
+pub(crate) fn longest_file(articles: &[Article]) -> usize {
+    articles.iter().flat_map(|art| art.attachments.iter().map(|a| file_name(art.id, a).encode_utf16().count())).max().unwrap_or(0)
+}
+
+/// The folder of the files that the ticket `number` has in the data folder of `month` below `folder`, when one is
+/// there: a name that starts with the number and ends with ` files` (the title between them is the note's; the
+/// folder is found by the number, so it is still found when the person renamed the note).
+pub(crate) fn find_dir(root: &Path, folder: &str, month: Month, number: &str) -> Option<String> {
+    let number = crate::fsutil::portable_name(number, 40);
+    let abs = root.join(layout::data_dir(Path::new(folder), month));
+    let mut names: Vec<String> = std::fs::read_dir(abs).ok()?.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names.into_iter().find(|n| n.strip_prefix(number.as_str()).is_some_and(|rest| rest == " files" || (rest.starts_with(' ') && rest.ends_with(" files"))))
+}
+
+/// The folder of the files of a ticket below the vault root, and the same folder as a vault path:
+/// `<folder>/data/<YYYY>/<MM>/<number> <title> files` (ZAM-053): the one that is there for the ticket
+/// (found by its number), else the one named like the note `note_name`.
+pub(crate) fn dir_of(root: &Path, folder: &str, month: Month, number: &str, note_name: &str) -> (PathBuf, String) {
+    let source = Path::new(folder);
+    let rel = match find_dir(root, folder, month, number) {
+        Some(name) => layout::data_dir(source, month).join(name),
+        None => layout::item_files_dir(source, month, note_name),
+    };
+    let rel = crate::vault::rel_to_string(&rel);
     (root.join(&rel), rel)
 }
 
@@ -83,8 +109,8 @@ pub(crate) fn logos_seen(dir: &Path) -> HashSet<String> {
 impl Files<'_> {
     /// Save the files of an article. A repeated logo is left out (`seen` holds the hashes of the
     /// logos of the ticket, and grows); a file over the cap is not downloaded.
-    pub(crate) fn article(&self, ticket: u64, number: &str, article: &Article, seen: &mut HashSet<String>) -> Result<Fetched, Error> {
-        let (dir, rel_dir) = dir_of(self.root, self.folder, self.month, number);
+    pub(crate) fn article(&self, ticket: u64, article: &Article, seen: &mut HashSet<String>) -> Result<Fetched, Error> {
+        let (dir, rel_dir) = (self.root.join(self.dir), self.dir.to_string());
         let mut out = Fetched::default();
         for a in &article.attachments {
             let name = if a.filename.trim().is_empty() { format!("file-{}", a.id) } else { a.filename.trim().to_string() };
@@ -94,7 +120,7 @@ impl Files<'_> {
                 continue;
             }
             // a file that is there with its size is not downloaded again
-            let file = format!("{}-{}-{}", article.id, a.id, safe_name(&name));
+            let file = file_name(article.id, a);
             if std::fs::metadata(dir.join(&file)).is_ok_and(|m| m.len() == a.size) {
                 out.atts.push(Att::Saved { id: a.id, rel: format!("{rel_dir}/{file}"), name, image: is_image(a) });
                 continue;

@@ -67,7 +67,7 @@ impl ShaleApp {
             }
             if self.zammad.due(account, &root, now) {
                 let (entry, c) = (self.cfg.zammad_accounts[i].clone(), ctx.clone());
-                self.zammad.start(&self.busy, &entry, &root, false, horizon, move || c.request_repaint());
+                self.zammad.start(&self.busy, &entry, &root, &self.vdata.settings, false, horizon, move || c.request_repaint());
             }
         }
         if self.cfg.zammad_accounts.iter().any(|e| self.zammad.is_running(&e.account.name)) {
@@ -213,7 +213,7 @@ impl ShaleApp {
             return;
         }
         let horizon = crate::zammad::retention::horizon(&self.cfg.caches, crate::calendar::time::now());
-        if !self.zammad.start(&self.busy, &e, &root, confirmed, horizon, move || c.request_repaint()) {
+        if !self.zammad.start(&self.busy, &e, &root, &self.vdata.settings, confirmed, horizon, move || c.request_repaint()) {
             self.toast(format!("The sync of “{name}” is running already"));
         }
     }

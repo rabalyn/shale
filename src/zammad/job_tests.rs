@@ -1,6 +1,7 @@
 //! The tests of the tasks of the accounts (ZAM-030, ZAM-031, ZAM-033, ZAM-035, ZAM-044).
 
 use super::*;
+use crate::vault_state::VaultSettings;
 use crate::zammad::fake_server::{FakeZammad, TOKEN};
 use crate::zammad::query::Query;
 use serde_json::json;
@@ -16,6 +17,19 @@ fn rig(n: u64) -> (FakeZammad, ZammadAccountEntry, test_dir::TestDir) {
     }
     let account = ZammadAccount { name: "Work".into(), url: fake.address(), queries: vec![Query { name: "all".into(), text: "*".into(), paused: false }], ..ZammadAccount::default() };
     (fake, ZammadAccountEntry { account, secret: Secret::new(TOKEN) }, test_dir::TestDir::new("zammad-job"))
+}
+
+/// The markdown files below a folder.
+fn md_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.path().is_dir() {
+            out.extend(md_files(&e.path()));
+        } else if e.path().extension().is_some_and(|x| x == "md") {
+            out.push(e.path());
+        }
+    }
+    out
 }
 
 /// Waits until `f` gives a value.
@@ -39,12 +53,12 @@ fn zam_030_a_sync_is_one_task_per_account_with_progress_and_no_second_run_at_the
     let busy = Busy::default();
     let mut st = ZammadState::default();
     let guard = fake.state.lock().unwrap(); // the pretend server holds the answers back while the test looks
-    assert!(st.start(&busy, &entry, vault.path(), true, None, || {}));
+    assert!(st.start(&busy, &entry, vault.path(), &VaultSettings::default(), true, None, || {}));
     assert!(st.is_running("Work") && st.busy());
     let task = busy.info(&ZAMMAD_SYNC.with("Work")).expect("the sync is a task of the registry");
     assert_eq!(task.label, "Syncing the Zammad tickets of “Work”…");
     assert!(task.cancellable, "with Cancel");
-    assert!(!st.start(&busy, &entry, vault.path(), true, None, || {}), "not twice at the same time");
+    assert!(!st.start(&busy, &entry, vault.path(), &VaultSettings::default(), true, None, || {}), "not twice at the same time");
     assert!(busy.info(&ZAMMAD_SYNC.with("Other")).is_none(), "another account has its own key");
     drop(guard);
     let done = finished(&mut st);
@@ -53,7 +67,7 @@ fn zam_030_a_sync_is_one_task_per_account_with_progress_and_no_second_run_at_the
     assert_eq!((r.new, r.failed), (3, 0), "{r:?}");
     assert!(!st.is_running("Work") && !st.busy() && busy.info(&ZAMMAD_SYNC.with("Work")).is_none(), "the task ends before the result can be taken");
     assert_eq!(st.results["Work"], r, "kept for the page");
-    assert!(vault.path().join("Zammad-Tickets").is_dir());
+    assert!(vault.path().join("addons/Zammad-Tickets").is_dir());
 }
 
 // spec: ZAM-030
@@ -63,14 +77,16 @@ fn zam_030_cancel_stops_the_run_after_the_ticket_it_writes_and_every_note_is_com
     let busy = Busy::default();
     let mut st = ZammadState::default();
     let guard = fake.state.lock().unwrap();
-    st.start(&busy, &entry, vault.path(), true, None, || {});
+    st.start(&busy, &entry, vault.path(), &VaultSettings::default(), true, None, || {});
     st.cancel("Work");
     st.cancel("Nobody");
     drop(guard);
     let r = finished(&mut st).result.unwrap();
     assert!(r.cancelled && r.new < 30, "{r:?}");
-    for f in std::fs::read_dir(vault.path().join("Zammad-Tickets")).into_iter().flatten().flatten() {
-        let text = std::fs::read_to_string(f.path()).unwrap();
+    // (the rig's tickets have no creation time: their notes are in the month folder of now, ADDON-010)
+    let notes = md_files(&vault.path().join("addons/Zammad-Tickets"));
+    for f in notes {
+        let text = std::fs::read_to_string(&f).unwrap();
         assert!(text.ends_with("## My notes\n") && text.starts_with("---\n"), "complete: {text}");
     }
 }
@@ -82,12 +98,12 @@ fn zam_031_a_big_first_sync_waits_for_a_yes_and_a_yes_runs_it() {
     entry.account.ask_above = 2;
     let busy = Busy::default();
     let mut st = ZammadState::default();
-    st.start(&busy, &entry, vault.path(), false, None, || {});
+    st.start(&busy, &entry, vault.path(), &VaultSettings::default(), false, None, || {});
     let r = finished(&mut st).result.unwrap();
     assert_eq!(r.ask, Some(4));
     assert_eq!(st.asks, [("Work".to_string(), 4)]);
-    assert!(!vault.path().join("Zammad-Tickets").exists());
-    st.start(&busy, &entry, vault.path(), true, None, || {});
+    assert!(!vault.path().join("addons/Zammad-Tickets").exists());
+    st.start(&busy, &entry, vault.path(), &VaultSettings::default(), true, None, || {});
     let r = finished(&mut st).result.unwrap();
     assert_eq!(r.new, 4);
     assert!(st.asks.is_empty(), "the question is gone once it ran");
@@ -100,7 +116,7 @@ fn zam_035_a_token_that_is_not_in_the_entry_stops_the_run_in_words_and_a_panic_i
     entry.secret = Secret::default();
     let busy = Busy::default();
     let mut st = ZammadState::default();
-    st.start(&busy, &entry, vault.path(), true, None, || {});
+    st.start(&busy, &entry, vault.path(), &VaultSettings::default(), true, None, || {});
     let r = finished(&mut st).result.unwrap();
     assert!(r.stopped.as_deref().unwrap().contains("token"), "{r:?}");
     assert!(r.failed_run() && !r.clean);

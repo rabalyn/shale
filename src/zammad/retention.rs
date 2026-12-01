@@ -16,7 +16,8 @@ use super::sync::{notes_below, HEADER_BYTES, MY_EDIT};
 use crate::calendar::time;
 use crate::config::{CacheRetention, ZammadAction};
 use crate::data_usage::Freed;
-use crate::vault_state::Versioned;
+use crate::source_folders::Source;
+use crate::vault_state::{VaultSettings, Versioned};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -30,16 +31,24 @@ const SALT_FILE: &str = "zammad-salt";
 /// The fence of the metadata block of an article (ZAM-051).
 const FENCE: &str = "```zammad-article";
 
-/// One Zammad account and the vault folder of its notes: where the retention looks.
+/// One Zammad account and the vault folder of its notes (below the addons folder): where the retention looks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Place {
     pub account: String,
     pub folder: String,
 }
 
-/// The accounts of the settings with their folders (`folder_or_default` is the one place that says them, ZAM-001).
-pub fn places(accounts: &[ZammadAccountEntry]) -> Vec<Place> {
-    accounts.iter().map(|e| Place { account: e.account.name.clone(), folder: e.account.folder_or_default() }).collect()
+/// The accounts of the settings with their folders below the addons folder of the vault at `root`, checked now on the
+/// resolved path (`addons::source_path`, ZAM-001, ADDON-006): an account whose folder is refused is left out, so the
+/// retention and the count never touch a folder that leaves the addons folder.
+pub fn places(root: &Path, settings: &VaultSettings, accounts: &[ZammadAccountEntry]) -> Vec<Place> {
+    accounts
+        .iter()
+        .filter_map(|e| {
+            let folder = crate::addons::source_path(root, settings, Source::ZammadTickets, &e.account.folder).ok()?;
+            Some(Place { account: e.account.name.clone(), folder: crate::vault::rel_to_string(folder.as_path()) })
+        })
+        .collect()
 }
 
 /// `months` calendar months before `now`, in seconds since 1970 (the 31st becomes the last day of a shorter month).
@@ -148,17 +157,17 @@ pub(crate) fn notes(root: &Path, place: &Place) -> Vec<TicketNote> {
 const ZAMMAD_ACCOUNT: &str = "zammad-account";
 
 impl TicketNote {
-    /// The folders of the files of the ticket that exist: `<folder>/data/<YYYY>/<MM>/<number> files` (ZAM-053) and one
-    /// next to a note that the person moved.
+    /// The folder of the files of the ticket, when it exists: `<folder>/data/<YYYY>/<MM>/<number> <title> files`
+    /// (ZAM-053), found by the number, so a note that the person renamed or moved has its files found too.
     pub(crate) fn file_dirs(&self, root: &Path, place: &Place) -> Vec<PathBuf> {
-        let name = format!("{} files", crate::fsutil::portable_name(&self.number, 40));
-        let mut dirs = vec![attachments::dir_of(root, &place.folder, &note::month_dir(&self.created), &self.number).0];
-        if let Some(next_to) = self.path.parent().map(|d| d.join(&name)) {
-            dirs.push(next_to);
+        let Some(month) = note::month_of_created(&self.created) else { return vec![] };
+        let Some(name) = attachments::find_dir(root, &place.folder, month, &self.number) else { return vec![] };
+        let dir = root.join(crate::addons::layout::data_dir(Path::new(&place.folder), month)).join(name);
+        if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+            vec![dir]
+        } else {
+            vec![]
         }
-        dirs.dedup();
-        dirs.retain(|d| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()));
-        dirs
     }
 
     /// Whether the retention touches the note: older than the limit, and not an anonymized note that it would only anonymize again.
