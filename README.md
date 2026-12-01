@@ -165,7 +165,7 @@ What differs from Linux:
   For git, Settings → Sync can install one with a button (Windows: MinGit and git-lfs from the official releases into
   Shale's data folder; macOS: Apple's command line tools; Linux: it shows your distribution's install command), after
   you agree and with the SHA-256 checked; the system's git is used when there is one.
-- **Media files in git sync** (audio and video, stored with Git LFS) need `git-lfs` as well
+- **Media files in git sync** (audio, video, PDFs and pictures, stored with Git LFS) need `git-lfs` as well
   (<https://git-lfs.com>; `apt install git-lfs`, `brew install git-lfs`; Git for Windows brings it; Settings → Sync can
   also download it into Shale's data folder). Without it Shale
   says so in the settings and everything else works; a vault that already stores media with LFS is not synced on a

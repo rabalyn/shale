@@ -488,7 +488,7 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `sync.interval_minutes` | 5 (1 to 1440) | Git sync, "Every … minutes" |
 | `sync.commit_prefix` | empty | Git sync, "Commit message prefix" |
 | `sync.commit_suffix` | empty | Git sync, "suffix" |
-| `sync.lfs_download` | `on_demand` (a media file stored with Git LFS is downloaded when you play or open it; `always`: after every sync) | Git sync, "Download media files after every sync" (shown only when `git-lfs` is installed) |
+| `sync.lfs_download` | `on_demand` (a file stored with Git LFS (sounds, videos, PDFs, pictures) is downloaded when you play or open it; `always`: after every sync) | Git sync, "Download media files after every sync" (shown only when `git-lfs` is installed) |
 | `publish` | the group of the keys below; it is not in the file while all of them are default | Settings → Publishing ([[Publishing a vault]]) |
 | `publish.enabled` | off (nothing is published; `shale export site` writes only the hello-world page) | Settings → Publishing, "Publish this vault as a website" |
 | `publish.all_notes` | off (on: every note but the private notes) | Settings → Publishing, "All notes" |

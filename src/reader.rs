@@ -1825,6 +1825,11 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
             }
             FileKind::Other if crate::pdf::view::is_pdf(target) => {
                 let w = ui.available_width();
+                // still a Git LFS pointer: "Not downloaded (12 MB) — Download" (SYNC-020, SYNC-096)
+                if crate::media::widget::show_not_downloaded(ui, caches.media, abs).is_some() {
+                    ui.add_space(6.0);
+                    return;
+                }
                 match crate::pdf::view::pdf_pages(ui.ctx(), abs, ask.page.unwrap_or(50)) {
                     crate::pdf::view::PdfState::Ready { pages, total } => {
                         // `#page=3` shows that page only (the last one when the file has fewer), `#height=400` at most that high (PDF-045)

@@ -2176,7 +2176,10 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   time. A `.git` Shale made itself, the user guide and the demo vault do not ask. The answer is remembered in Shale's
   data folder for that very `.git`, never inside the vault. Shale runs no hook, file system monitor or signing program
   of any repository. Publishing asks once before it sends to an address of the vault's settings (SEC-030).
-- **Media in Git LFS.** Audio and video files are large, so they do not belong in the git history.
+- **Media in Git LFS.** Audio, video, PDF and picture files are large, so they do not belong in the git history
+  (#930: PDFs and pictures (pdf, png, jpg, jpeg, webp, gif, bmp) go to LFS too, small ones as well; SVG stays plain git;
+  pictures and PDFs already committed as plain files stay so until they change, SYNC-096, SYNC-097; the block of a vault
+  set up by an older Shale is brought up to date by its next sync, SYNC-098).
   With `git-lfs` installed, a repository Shale creates (Connect on a folder that is no repository
   yet) stores media with Git LFS from the start, and for an existing repository Settings → Sync
   has the button **Store media with Git LFS**. The settings show whether git-lfs is installed

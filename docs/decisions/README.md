@@ -22,7 +22,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0012](0012-social-feeds.md) | Social feeds: Mastodon and Bluesky, saved as notes | Accepted, amended by 0045 |
 | [0013](0013-forgejo-and-issue-tracking.md) | Forgejo is the home of development; its issues track all work; GitHub builds and distributes releases | Accepted, amended by 0017 |
 | [0014](0014-sidebar-layout.md) | The sidebar layout: one list of icons per menubar, stacked views on the right | Accepted, amended by 0033 |
-| [0015](0015-media-playback-and-storage.md) | Media playback in notes (own audio engine, ffmpeg for video) and media files in Git LFS | Accepted |
+| [0015](0015-media-playback-and-storage.md) | Media playback in notes (own audio engine, ffmpeg for video) and media files in Git LFS | Accepted, amended by 0059 |
 | [0016](0016-local-landing.md) | Changes land locally: merged, checked and pushed by `scripts/land.sh`; CI checks `main` afterwards | Accepted, amended by 0018 |
 | [0017](0017-github-issues-forgejo-ci.md) | GitHub is the public home and holds the issues (numbers kept); Forgejo keeps git and CI; GitHub builds only releases | Accepted, amended by 0018 and 0025 |
 | [0018](0018-tag-only-ci.md) | Forgejo CI runs for tags only; `make-tag.sh` makes pre-release check tags, `make-release.sh` releases; `land.sh` moves the local `main` | Accepted |
@@ -64,6 +64,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0056](0056-addon-api-source-protocol.md) | An extension API as a versioned Shale Source Protocol between the host and helper executables: sources, engines and sinks, helpers only (no WASM), host-drawn views and declarative panels, no secret/get in v1, vault access only through the core, OS sandboxes from the first extension, first-party signed packages (#810) | Accepted |
 | [0057](0057-mermaid-diagrams.md) | Mermaid diagrams: mermaid-rs-renderer always built in and in the core for good, painted with egui, first scope flowchart, sequence, state, class, ER and pie, all five exports, the code block as the fallback (#738) | Accepted |
 | [0058](0058-addons-folder.md) | One addons folder for everything a source brings into a vault: no-escape checks, one dated layout (`<YYYY>/<MM>/` and `data/`), the web clipper brought in line, an automatic one-time move of existing vaults (#890) | Accepted |
+| [0059](0059-lfs-for-pdfs-and-pictures.md) | PDFs and pictures go to Git LFS too: the vault's block grows, SVG stays plain, old plain files are left, an older block is refreshed by the next sync, a site repository stays media-only (#930) | Accepted |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.
