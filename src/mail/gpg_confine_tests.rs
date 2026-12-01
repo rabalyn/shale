@@ -281,7 +281,7 @@ fn sec_063_a_cancelled_openpgp_verification_ends_with_cancelled() {
 /// --release -- --ignored sec_063_bench`.
 // spec: SEC-063
 #[test]
-#[ignore]
+#[ignore = "a one-off measurement: needs SHALE_BENCH_KEYS, a file of exported public keys"]
 fn sec_063_bench_one_check_against_a_big_keyring() {
     let Some(path) = std::env::var_os("SHALE_BENCH_KEYS") else { return };
     let h = TestHome::new();
