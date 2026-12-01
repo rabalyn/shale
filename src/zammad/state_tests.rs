@@ -17,6 +17,17 @@ fn zam_031_the_cursor_and_the_sync_points_are_saved_and_read_back_and_a_missing_
     assert_eq!(back.version, 1, "versioned like the other files");
 }
 
+// spec: SEC-048
+#[test]
+fn sec_048_without_a_data_folder_the_state_folder_is_not_in_the_shared_temp_folder() {
+    let none = dir_in(None);
+    assert!(none.starts_with(crate::userdirs::no_home_dir()), "the folder that cannot be made: {}", none.display());
+    assert!(!none.starts_with(std::env::temp_dir()), "never the shared temp folder");
+    assert!(std::fs::create_dir_all(&none).is_err(), "so a run reports an error instead of writing");
+    let base = test_dir::TestDir::new("zammad-state-dir");
+    assert_eq!(dir_in(Some(base.path().to_path_buf())), base.path().join("shale").join("zammad"));
+}
+
 // spec: ZAM-085
 #[test]
 fn zam_085_the_state_of_an_account_lives_in_the_data_folder_per_vault_and_account_and_never_in_the_vault() {
