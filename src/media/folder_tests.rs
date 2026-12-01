@@ -16,9 +16,12 @@ fn vault(tag: &str, choice: Option<(&str, bool)>) -> TestDir {
     d
 }
 
+/// A tag, the setting (folder and whether dated) and the folder a file of `DATE` goes to.
+type Case = (&'static str, Option<(&'static str, bool)>, PathBuf);
+
 /// The settings a vault can have: the default, a dated folder of its own and an undated one: (tag, setting, the folder
 /// a file of `DATE` goes to).
-fn settings() -> Vec<(&'static str, Option<(&'static str, bool)>, PathBuf)> {
+fn settings() -> Vec<Case> {
     vec![
         ("default", None, Path::new("z_media").join("2026").join("11")),
         ("dated", Some(("Files/Pics", true)), Path::new("Files").join("Pics").join("2026").join("11")),
