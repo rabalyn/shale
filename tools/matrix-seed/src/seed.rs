@@ -68,6 +68,11 @@ pub(crate) async fn new_room(who: &Who, name: &str, topic: &str, invite: &[&Who]
         let encryption = InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::with_recommended_defaults());
         request.initial_state = vec![encryption.to_raw_any()];
     }
+    create(who, request, name).await
+}
+
+/// Makes the room of `request` as `who`.
+pub(crate) async fn create(who: &Who, request: CreateRoom, name: &str) -> Result<Room> {
     // The server limits how fast one user makes rooms (Synapse `rc_room_creation`: a burst, then about one a minute) and
     // says when to come back (`retry_after_ms`): wait as it asks, for at most `MAX_RATE_LIMIT_WAIT` in all.
     let mut waited = Duration::ZERO;
@@ -319,6 +324,10 @@ pub async fn seed(env: &Env, dirs: &Dirs, force: bool) -> Result<()> {
     step("notification rooms (muted, mentions only)");
     crate::notify::add_rooms(a, b, &mut rooms).await?;
 
+    step("sending tests (verified bob, second device, second room, unencrypted room)");
+    let mut extra_users: BTreeMap<String, UserEntry> = BTreeMap::new();
+    crate::send::add(env, &mas, dirs, a, b, &mut extra_users, &mut rooms).await?;
+
     step("letting alice receive everyone's room keys and back them up");
     settle(&all).await?;
     a.client().encryption().backups().wait_for_steady_state().await.context("key backup upload")?;
@@ -332,7 +341,7 @@ pub async fn seed(env: &Env, dirs: &Dirs, force: bool) -> Result<()> {
         homeserver: env.homeserver.clone(),
         server_name: env.server_name.clone(),
         seeded_at_unix: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
-        users: people.iter().map(|w| (w.name.to_string(), UserEntry { user_id: w.opened.user_id.clone(), device_id: w.opened.device_id.clone() })).collect(),
+        users: people.iter().map(|w| (w.name.to_string(), UserEntry { user_id: w.opened.user_id.clone(), device_id: w.opened.device_id.clone() })).chain(extra_users).collect(),
         rooms,
         notes: vec![
             "All messages are sent before any Shale test device signs in; a device must get the keys from the key backup (recovery key file).".into(),
@@ -340,6 +349,7 @@ pub async fn seed(env: &Env, dirs: &Dirs, force: bool) -> Result<()> {
             "Room `backup_only`: written by alice's device SEEDALICETMP, which was deleted afterwards; no device can forward its keys.".into(),
             "Alice's seeding device SEEDALICE stays for `matrix-seed verify-responder`.".into(),
             crate::notify::NOTE.into(),
+            crate::send::NOTE.into(),
         ],
     };
     manifest.write(&dirs.manifest())?;

@@ -399,8 +399,8 @@ pub enum SendState {
     /// the queue waits for the connection or for the account to come back, and sends by itself
     Waiting,
     /// the queue gave up on it until the person says so: `why` is in words and never holds the message's text;
-    /// `identity` is the person whose device or identity stopped the send (CHAT-516)
-    Failed { why: String, identity: Option<String> },
+    /// `identities` are the other people whose device or identity stopped the send, never the sender (CHAT-516, #919)
+    Failed { why: String, identities: Vec<String> },
 }
 
 /// One event of a timeline. The ids stay on the item: archiving needs them (#762).
@@ -509,10 +509,11 @@ pub enum ChatCommand {
     Cancel { room: String, item: String },
     /// try a message that failed again (CHAT-510)
     Retry { room: String, item: String },
-    /// an edit of an own message of the box, whose hold is over (CHAT-533): `item` is the event id of the message; the
+    /// an edit of an own message of the box, whose hold is over (CHAT-533): `timeline` is the one the box is under (the room's, or
+    /// a thread's panel, #871), `item` the event id of the message; the
     /// message is the text as typed after the rewrite of CHAT-505 and its HTML subset, like a new one. The real source
     /// gives it to `Timeline::edit`, which sends the `m.replace`.
-    Edit { room: String, item: String, message: Outgoing },
+    Edit { timeline: TimelineId, item: String, message: Outgoing },
     /// delete an own sent message for everyone (CHAT-534), after the dialog that named the room; `reason` is the
     /// redaction's. The purge of the archive follows the redaction that the sync brings, not this command (CHAT-438).
     Delete { room: String, item: String, reason: Option<String> },
@@ -684,7 +685,7 @@ pub enum ChatUpdate {
     UploadLimit(Option<u64>),
     /// an edit could not be handed to the SDK (CHAT-533): the text goes back to the box, in edit mode, with the reason
     EditNotSent {
-        room: String,
+        timeline: TimelineId,
         item: String,
         message: Outgoing,
         why: String,
@@ -738,7 +739,7 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::FileQueued { room, name } => f.debug_struct("FileQueued").field("room", room).field("name", name).finish(),
             ChatUpdate::FileNotSent { room, name, why } => f.debug_struct("FileNotSent").field("room", room).field("name", name).field("why", why).finish(),
             ChatUpdate::UploadLimit(l) => f.debug_tuple("UploadLimit").field(l).finish(),
-            ChatUpdate::EditNotSent { room, item, message, why } => f.debug_struct("EditNotSent").field("room", room).field("item", item).field("message", message).field("why", why).finish(),
+            ChatUpdate::EditNotSent { timeline, item, message, why } => f.debug_struct("EditNotSent").field("timeline", timeline).field("item", item).field("message", message).field("why", why).finish(),
             ChatUpdate::DeleteFailed { room, item, why } => f.debug_struct("DeleteFailed").field("room", room).field("item", item).field("why", why).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
         }

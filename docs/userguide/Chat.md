@@ -225,7 +225,7 @@ that you know who can read it.
   is a box like the room's (its own draft per thread, the same key, undo window, warnings and states, and the same **Reply**
   for a message inside the thread); what you write there is a reply in the thread, shown in the panel, and as the count and the
   latest reply under the root in the room. If the thread's first message was deleted, the box says so and is off. In the panel
-  your own messages can be deleted but not edited yet.
+  your own replies can be deleted and edited like in the room: **Edit** opens the reply in the panel's box, and an edit that cannot be handed over goes back to that box.
 ![[chat-thread-box.png]]
 - **React to a message**: move the pointer over a message: a bar at its top right offers six emoji (👍 ❤ 😂 😮 😢 🎉) and a button for the
   whole emoji picker; **React…** in the message's menu opens the same picker. A click on an emoji puts your reaction on the message; a click on a
