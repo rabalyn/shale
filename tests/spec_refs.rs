@@ -675,7 +675,7 @@ fn dev_033_a_cell_without_a_test_starts_with_an_allowed_word() {
     );
 }
 
-// ---- DEV-090: spec IDs in test names exist, `untested` says why ----
+// ---- DEV-096: spec IDs in test names exist, `untested` says why ----
 
 /// The area prefixes of the rows (`KEY` for `KEY-001`), lower case.
 fn area_prefixes(rows: &BTreeSet<&str>) -> BTreeSet<String> {
@@ -731,9 +731,9 @@ fn read_specs(root: &Path) -> Vec<(String, String)> {
     paths.iter().map(|p| (p.display().to_string(), fs::read_to_string(p).unwrap())).collect()
 }
 
-// spec: DEV-090
+// spec: DEV-096
 #[test]
-fn dev_090_every_test_name_with_a_spec_id_names_an_existing_row() {
+fn dev_096_every_test_name_with_a_spec_id_names_an_existing_row() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let texts = read_specs(root);
     let rows: BTreeSet<&str> = texts.iter().flat_map(|(_, t)| rows_in(t)).collect();
@@ -749,9 +749,9 @@ fn dev_090_every_test_name_with_a_spec_id_names_an_existing_row() {
     assert!(bad.is_empty(), "test functions named for a spec row that does not exist ({}): rename the test to the row it checks, or fix the spec\n{}", bad.len(), bad.join("\n"));
 }
 
-// spec: DEV-090
+// spec: DEV-096
 #[test]
-fn dev_090_a_test_name_is_read_for_its_spec_id() {
+fn dev_096_a_test_name_is_read_for_its_spec_id() {
     let rows: BTreeSet<&str> = ["DEV-039", "KEY-001"].into();
     let areas = area_prefixes(&rows);
     assert_eq!(areas, BTreeSet::from(["dev".to_string(), "key".to_string()]));
@@ -766,9 +766,9 @@ fn dev_090_a_test_name_is_read_for_its_spec_id() {
     assert_eq!(test_names_with_unknown_ids("tests/a.rs", text, &rows, &areas), ["tests/a.rs:2: fn key_002_gone names KEY-002, which is no row of docs/spec/", "tests/a.rs:3: fn dev_999 names DEV-999, which is no row of docs/spec/"]);
 }
 
-// spec: DEV-090
+// spec: DEV-096
 #[test]
-fn dev_090_every_untested_row_says_why() {
+fn dev_096_every_untested_row_says_why() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let texts = read_specs(root);
     let specs: Vec<(&str, &str)> = texts.iter().map(|(f, t)| (f.as_str(), t.as_str())).collect();

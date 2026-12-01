@@ -175,12 +175,14 @@ pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
 /// Read a small text file: `None` when it cannot be read, is not valid UTF-8 text or is `limit`
 /// bytes or more (a file that big is not read whole into memory).
 pub fn read_small_to_string(path: impl AsRef<Path>, limit: usize) -> Option<String> {
+    String::from_utf8(read_small(path, limit)?).ok()
+}
+
+/// Read a small file whole: `None` when it cannot be read or is `limit` bytes or more.
+pub fn read_small(path: impl AsRef<Path>, limit: usize) -> Option<Vec<u8>> {
     let mut buf = Vec::new();
     open_retrying(path.as_ref()).ok()?.take(limit as u64).read_to_end(&mut buf).ok()?;
-    if buf.len() >= limit {
-        return None;
-    }
-    String::from_utf8(buf).ok()
+    (buf.len() < limit).then_some(buf)
 }
 
 /// Open a file for reading (for files too big or too odd to read whole, such as mailboxes).
