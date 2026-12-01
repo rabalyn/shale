@@ -236,6 +236,12 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
         files.push(OutFile { path: path.clone(), content: Content::Text(svg.clone()) });
         media.push(path);
     }
+    // the pictures of the diagrams that pages hold (MERM-014)
+    for (name, (svg, _)) in &st.diagrams {
+        let path = format!("static/{}", body::diagram_path(name));
+        files.push(OutFile { path: path.clone(), content: Content::Text(svg.clone()) });
+        media.push(path);
+    }
     for (path, abs) in &st.outside_media {
         let path = format!("static/{path}");
         files.push(OutFile { path: path.clone(), content: Content::Copy(abs.clone()) });

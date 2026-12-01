@@ -8,6 +8,7 @@
 pub mod blocks;
 pub mod build;
 pub mod draw;
+pub mod export;
 pub mod fonts;
 pub mod gaps;
 pub mod helper;
@@ -15,5 +16,6 @@ pub mod init;
 pub mod limits;
 pub mod paint;
 pub mod run;
+pub mod svg;
 pub mod theme;
 pub mod view;

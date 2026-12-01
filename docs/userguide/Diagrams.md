@@ -67,4 +67,9 @@ A diagram is close to Mermaid's own drawing, not identical: the layout is Shale'
 
 With the **Markdown preview** on ([[Editor]]), the editor draws a diagram in place of its block while the cursor is somewhere else, as it draws a table as a grid; put the cursor in the block (a click on the diagram does it) and you see and edit the code. While a diagram is being drawn, when it cannot be drawn (the line that says why stands in the row of the opening fence) and while its closing fence is not typed yet, you see the code. A diagram in a **list item**, a **callout** or a **quote** is drawn the same way, in the reading view and in the editor; a table cell cannot hold a block, so there is none. The search finds the words of a diagram as the text of the note they are.
 
-The exports (PDF, LaTeX, Typst, Word, the site) draw a diagram block as code until they learn it.
+# In exports
+
+- **PDF** (the built-in one): a diagram is printed as **vector** drawing and real text, not as a picture, so it stays sharp at any zoom. It is as big as it is on screen, made smaller to fit the width of the text and the height of the page, and it is always in the light colours of the paper, whatever theme you use. Its labels use the font of the PDF.
+- **Site** ([[Publishing a vault]]): each diagram is written as an **SVG file** below `media/diagrams/` (its name comes from a hash of the diagram, so it does not change between exports), and the page shows it as an image with the diagram's code as its alt text. It needs no JavaScript, is drawn in the light colours on a white card in a dark page too, and a link of the diagram is never part of the file.
+- A diagram that cannot be drawn is printed or published as its **code block**, and the export's warnings name the note and say why, as the line under the block does on screen.
+- LaTeX, Typst and Word still print a diagram block as code until they learn it.

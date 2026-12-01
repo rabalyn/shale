@@ -559,8 +559,11 @@ section of Settings → Keybindings that holds them.
   `--x`, `-)` and `--)`, the invisible link `~~~`, the class annotation `<<...>>`) leave the **code block**, with one line under
   it that says why. `->` is drawn like `->>` and an `actor` like a participant, which is not detected.
 - Text is measured with the system fonts; the crate's font cache is a folder of Shale's own (`<cache folder>/shale/mermaid`, on Windows `<temp folder>/shale/mermaid` so that the helper is confined there too), a row
-  in Data usage ("Mermaid fonts"), not a hidden `~/.cache/mmdr`. Every other diagram type is code for now; the exports show a
-  diagram block as code until they learn it (the next parts of #738).
+  in Data usage ("Mermaid fonts"), not a hidden `~/.cache/mmdr`. Every other diagram type is code for now.
+- **Exports** (MERM-010, MERM-014): the built-in PDF draws a diagram as vector paths and text in the light colours, scaled to
+  the text width and the page; the site export writes it as an SVG file below `media/diagrams/` (a name from a hash of the
+  diagram) shown as an image with the code as its alt text. A diagram that cannot be drawn stays the code block and the
+  export's warnings say why. LaTeX, Typst and Word follow in the next part of #738.
 
 ![A state diagram](userguide/z_media/screenshots/diagram-state.png)
 
