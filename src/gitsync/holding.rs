@@ -7,6 +7,7 @@
 //! them, and the next one after the window commits them like any other file. Excluded by path in
 //! the commit step, never through `.gitignore`.
 
+use crate::media::MediaFolder;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -35,12 +36,13 @@ impl Holding {
 }
 
 /// The files that are not committed now: the young archive notes of the chat folder and the files
-/// of `z_media/` they link. Vault-relative, in the order they were found.
+/// of the media folder they link. Vault-relative, in the order they were found.
 pub fn held(vault: &Path, h: &Holding) -> Vec<PathBuf> {
     let mut out = vec![];
     if h.window.is_zero() {
         return out;
     }
+    let media = crate::media::MediaFolder::load(vault);
     let mut notes = vec![];
     notes_below(&vault.join(&h.folder), &h.folder, &mut notes);
     for rel in notes {
@@ -56,7 +58,7 @@ pub fn held(vault: &Path, h: &Holding) -> Vec<PathBuf> {
         if crate::chat::archive::notes::kind_of(&text).is_none() {
             continue;
         }
-        for file in media_links(&text) {
+        for file in media_links(&text, &media) {
             if vault.join(&file).is_file() && !out.contains(&file) {
                 out.push(file);
             }
@@ -86,16 +88,16 @@ pub(crate) fn notes_below(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The files of `z_media/` a text links (`![[z_media/…]]`, `[[z_media/…|name]]`), vault paths.
-pub fn media_links(text: &str) -> Vec<PathBuf> {
+/// The files of the media folder (or of `z_media/`, the old default, VAULT-053) a text links (`![[z_media/…]]`,
+/// `[[z_media/…|name]]`), vault paths.
+pub fn media_links(text: &str, media: &MediaFolder) -> Vec<PathBuf> {
     let mut out = vec![];
     let mut rest = text;
     while let Some(i) = rest.find("[[") {
         let after = &rest[i + 2..];
         let Some(end) = after.find("]]") else { break };
         let target = after[..end].split(['|', '#']).next().unwrap_or("").trim();
-        let first = target.split('/').next().unwrap_or("");
-        if first == crate::media::MEDIA_DIR && target.len() > first.len() + 1 && !target.split('/').any(|p| p == ".." || p.is_empty()) {
+        if media.holds_link(target) {
             let p = PathBuf::from(target);
             if !out.contains(&p) {
                 out.push(p);
@@ -133,6 +135,20 @@ mod tests {
         Path::new("Chat").join("ada-x").join("Dev").join("2026-11").join("Dev 2026-11-27.md")
     }
 
+    // spec: VAULT-053, CHAT-443
+    #[test]
+    fn the_files_of_the_chosen_media_folder_are_held_too() {
+        let (v, _d) = vault("hold-chosen-folder");
+        fs::create_dir_all(v.join("Pics")).unwrap();
+        fs::create_dir_all(v.join(".shale")).unwrap();
+        fs::write(v.join(".shale/settings.json"), r#"{"media": {"folder": "Pics", "dated": false}}"#).unwrap();
+        fs::write(v.join("Pics/p.png"), b"png").unwrap();
+        let text = format!("{ARCHIVE}\n![[Pics/p.png]]\n");
+        fs::write(v.join("Chat/ada-x/Dev/2026-11/Dev 2026-11-27.md"), text).unwrap();
+        let held = held(&v, &holding(24, Duration::ZERO));
+        assert_eq!(held, vec![PathBuf::from("z_media/2026/11/a.png"), PathBuf::from("Pics/p.png"), note()], "the old default and the chosen folder");
+    }
+
     // spec: CHAT-443
     #[test]
     fn a_young_archive_note_and_the_files_it_links_are_held_and_nothing_else() {
@@ -156,6 +172,6 @@ mod tests {
     #[test]
     fn links_to_the_media_folder_are_found_in_every_form_and_nothing_outside_it() {
         let t = "![[z_media/a.png]] [[z_media/2026/b.pdf|the paper]] ![[z_media/c.png#page=2]] [[Other note]] ![[../z_media/d.png]] [[z_media/]] ![[z_media/a.png]] [[z_media/x";
-        assert_eq!(media_links(t), vec![PathBuf::from("z_media/a.png"), PathBuf::from("z_media/2026/b.pdf"), PathBuf::from("z_media/c.png")]);
+        assert_eq!(media_links(t, &crate::media::MediaFolder::default()), vec![PathBuf::from("z_media/a.png"), PathBuf::from("z_media/2026/b.pdf"), PathBuf::from("z_media/c.png")]);
     }
 }
