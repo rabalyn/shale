@@ -60,3 +60,16 @@ fn merm_023_an_arc_runs_from_its_start_to_its_end_angle() {
     assert!(arc[4][0].abs() < 1e-3 && (arc[4][1] - 10.0).abs() < 1e-3);
     assert_eq!(flatten_quad([0.0, 0.0], [5.0, 0.0], [10.0, 0.0], 3).len(), 3);
 }
+
+// spec: MERM-010
+#[test]
+fn merm_010_a_rounded_rect_is_a_polygon_inside_its_box_and_a_square_one_is_four_corners() {
+    assert_eq!(rounded_rect_points(10.0, 20.0, 30.0, 40.0, 0.0), vec![[10.0, 20.0], [40.0, 20.0], [40.0, 60.0], [10.0, 60.0]]);
+    let round = rounded_rect_points(10.0, 20.0, 30.0, 40.0, 8.0);
+    assert!(round.len() > 8);
+    assert!(round.iter().all(|p| (10.0 - 1e-3..=40.0 + 1e-3).contains(&p[0]) && (20.0 - 1e-3..=60.0 + 1e-3).contains(&p[1])));
+    assert!(!round.contains(&[10.0, 20.0]), "the corner itself is cut off");
+    // a radius over half of the short side is limited to it
+    let capped = rounded_rect_points(0.0, 0.0, 10.0, 100.0, 50.0);
+    assert!(capped.iter().all(|p| (-1e-3..=10.0 + 1e-3).contains(&p[0])));
+}
