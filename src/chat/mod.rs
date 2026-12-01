@@ -399,8 +399,8 @@ pub enum SendState {
     /// the queue waits for the connection or for the account to come back, and sends by itself
     Waiting,
     /// the queue gave up on it until the person says so: `why` is in words and never holds the message's text;
-    /// `identity` is the person whose device or identity stopped the send (CHAT-516)
-    Failed { why: String, identity: Option<String> },
+    /// `identities` are the other people whose device or identity stopped the send, never the sender (CHAT-516, #919)
+    Failed { why: String, identities: Vec<String> },
 }
 
 /// One event of a timeline. The ids stay on the item: archiving needs them (#762).
