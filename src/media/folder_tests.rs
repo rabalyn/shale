@@ -29,7 +29,7 @@ fn settings() -> Vec<Case> {
     ]
 }
 
-// spec: VAULT-053, EDIT-003
+// spec: VAULT-053, EDIT-003, IMP-004
 #[test]
 fn vault_053_a_saved_file_goes_to_the_folder_of_the_setting_dated_or_not() {
     for (tag, choice, want) in settings() {
