@@ -36,7 +36,7 @@ pub fn entries(dir: &Path, mine: impl Fn(&str) -> bool) -> Vec<FileEntry> {
 
 /// Size, count and the oldest entry.
 pub fn stats(files: &[FileEntry]) -> CacheStats {
-    CacheStats { bytes: files.iter().map(|f| f.bytes).sum(), entries: files.len() as u64, oldest: files.iter().map(|f| f.at).min() }
+    CacheStats { bytes: files.iter().map(|f| f.bytes).sum(), entries: files.len() as u64, oldest: files.iter().map(|f| f.at).min(), ..Default::default() }
 }
 
 /// The size and the number of the files below `dir`, in every depth (a cache that is a tree of folders, USE-028); the oldest is the oldest modification.
@@ -142,7 +142,7 @@ mod tests {
         std::fs::write(d.join("note.md"), b"keep").unwrap();
         let mine = entries(&d, |n| n.ends_with(".png"));
         assert_eq!(mine.len(), 1, "a folder with a matching name is not a cache file");
-        assert_eq!(stats(&mine), CacheStats { bytes: 5, entries: 1, oldest: Some(mine[0].at) });
+        assert_eq!(stats(&mine), CacheStats { bytes: 5, entries: 1, oldest: Some(mine[0].at), due: 0 });
         assert_eq!(remove(&mine), Ok(Freed { bytes: 5, entries: 1 }));
         assert_eq!(remove(&mine), Ok(Freed::default()), "a file already gone is fine");
         assert!(d.join("note.md").exists() && d.join("sub.png").is_dir());

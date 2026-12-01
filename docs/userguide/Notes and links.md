@@ -29,7 +29,7 @@ Back to [[Start here]].
 - **Aliases**: a note whose properties hold `aliases: [Short name, Other name]` (a list, or
   `aliases: Short name`; `alias:` works too, and `aliases: a, b` in one line is two names, as in Obsidian) can be linked by those names: `[[Short name]]` is blue and
   opens it, and the note's backlinks, the unlinked mentions (the alias in plain text) and the `[[`
-  suggestions know them (an entry `Short name → Note` writes `[[Note|Short name]]`). A note or file
+  suggestions know them (an entry `Short name → Note` writes `[[Note|Short name]]`; the same for a note's title, see "The title line" in [[Editor]]). A note or file
   with that name wins over an alias; if two notes share an alias, the one in the linking note's folder
   wins, as with two notes of one name, and the tooltip says so. A name with `/`, `|`, `#`, `[` or `]`
   cannot be a link and is ignored. A rename keeps such links working. A link written with an alias

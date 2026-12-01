@@ -830,6 +830,7 @@ pub fn email_note(mail: &Mail, tags: &[String], attachments: &[PathBuf], origina
             ("next", chain.next.as_deref().map(yaml).unwrap_or_default()),
             ("people", list(people)),
             ("original", original.map(|o| yaml(&format!("[[{}]]", rel_to_string(o)))).unwrap_or_default()),
+            (crate::source_folders::IMPORTED_KEY, ymd_text(today_ymd())),
         ],
         tags,
     );
@@ -909,6 +910,7 @@ pub fn event_note(e: &Event, calendar: &str, tags: &[String], original: Option<&
             ("url", if e.url.is_empty() { String::new() } else { yaml(&e.url) }),
             ("people", list(people)),
             ("original", original.map(|o| yaml(&format!("[[{}]]", rel_to_string(o)))).unwrap_or_default()),
+            (crate::source_folders::IMPORTED_KEY, ymd_text(today_ymd())),
         ],
         tags,
     );
@@ -1227,7 +1229,28 @@ mod tests {
         assert!(clean_folder("~/x").is_err(), "a home folder is no folder of the vault");
     }
 
-    // spec: IMP-003, IMP-004, IMP-005, TAG-001, IMP-011, IMP-050, IMP-051
+    // spec: IMP-076
+    #[test]
+    fn only_notes_of_mails_and_events_carry_the_imported_mark() {
+        let (mut v, _d) = temp_vault("mark");
+        let src = test_dir::TestDir::new("import-mark-src");
+        let (md, txt, docx) = (src.join("Note.md"), src.join("plain.txt"), src.join("Word.docx"));
+        std::fs::write(&md, "# Mine\n").unwrap();
+        std::fs::write(&txt, "plain").unwrap();
+        std::fs::write(&docx, "not really a docx").unwrap();
+        let (mut items, _) = items_from_paths(&[md, txt, docx]);
+        items.push(email_item(mail::parse(&crate::mail::tests::sample_eml()), ("m.eml".into(), vec![])));
+        items.push(event_item(Event { uid: "u".into(), summary: "Termin".into(), start: 0, end: 3600, ..Default::default() }, "Work".into(), None));
+        let o = Options { folder: PathBuf::from("In"), tags: vec![], keep_original: false, keep_docx: false, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
+        let Imported { notes: made, errors, .. } = import(&mut v, &items, &o);
+        assert!(errors.is_empty(), "{errors:?}");
+        let imported: Vec<bool> = made.iter().map(|m| crate::source_folders::is_imported(&std::fs::read_to_string(v.abs(m)).unwrap())).collect();
+        assert_eq!(imported.len(), items.len(), "every item made a note: {made:?}");
+        assert_eq!(imported.iter().filter(|i| **i).count(), 2, "the mail and the event only: {made:?} {imported:?}");
+        assert!(imported[imported.len() - 2..].iter().all(|i| *i), "the last two items are the mail and the event");
+    }
+
+    // spec: IMP-003, IMP-004, IMP-005, TAG-001, IMP-011, IMP-050, IMP-051, IMP-076
     #[test]
     fn an_email_becomes_a_tagged_note_with_its_attachments() {
         let (mut v, _d) = temp_vault("mail");
@@ -1257,6 +1280,7 @@ mod tests {
         assert!(text.starts_with("---\ntype: email\nsource: email\nsubject: \"Neubau Hörsaal B – Pläne Stand 3\"\n"), "{text}");
         assert!(text.contains("message-id: \"<abc123@uni.example>\"\n"));
         assert!(text.contains("tags: [neubau-b, plaene]\n"));
+        assert!(text.contains(&format!("imported: {}\n", ymd_text(today_ymd()))), "the mark of an imported mail (IMP-076): {text}");
         assert!(text.contains("- [[z_media/2026/11/261113_Grundriß EG.pdf]]\n"), "{text}");
         assert!(text.contains("- [[z_media/2026/11/261113_Alte Mail.eml]]\n"));
         // the header is written once, as properties (IMP-050, IMP-051)
@@ -1327,6 +1351,7 @@ mod tests {
         assert!(!ev.contains("**Where:**") && !ev.contains("## Notes") && !ev.contains("Calendar file:"), "{ev}");
         let f = std::fs::read_to_string(v.abs(&made[1])).unwrap();
         assert!(f.contains("type: files") && f.contains(".txt]]"), "{f}");
+        assert!(ev.contains(&format!("imported: {}\n", ymd_text(today_ymd()))) && !f.contains("imported:"), "an event is marked, a file note is not (IMP-076): {ev} {f}");
     }
 
     // spec: IMP-005

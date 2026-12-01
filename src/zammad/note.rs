@@ -9,6 +9,7 @@
 //! follows it. The sync owns the `zammad-*` keys, the standard keys of the ticket, the title line
 //! and the article sections; everything else is the person's.
 
+use super::body::Inline;
 use super::client::{iso_utc, parse_iso_utc, Article, Ticket};
 use crate::markdown;
 use std::collections::BTreeSet;
@@ -30,10 +31,32 @@ const HASH_KEY: &str = "zammad-hash";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Att {
     /// saved in the vault: the vault-relative path (with `/`), the name as Zammad has it
-    Saved { rel: String, name: String, image: bool },
+    Saved { id: u64, rel: String, name: String, image: bool },
     /// over the cap: not downloaded, the note links back to the ticket
-    TooBig { name: String, size: u64 },
+    TooBig { id: u64, name: String, size: u64 },
 }
+
+impl Att {
+    fn id(&self) -> u64 {
+        match self {
+            Att::Saved { id, .. } | Att::TooBig { id, .. } => *id,
+        }
+    }
+
+    /// The file as the note shows it: an embed for a picture, a link for another file, the link back
+    /// to the ticket for one that was not downloaded.
+    fn markdown(&self, ticket_url: &str) -> String {
+        match self {
+            Att::Saved { rel, image: true, .. } => format!("![[{rel}]]"),
+            Att::Saved { rel, .. } => format!("[[{rel}]]"),
+            Att::TooBig { name, size, .. } => format!("{NOT_DOWNLOADED}{name}, {}, {OPEN_IN_ZAMMAD}({ticket_url})", megabytes(*size)),
+        }
+    }
+}
+
+/// How the link of a file that was not downloaded starts (ZAM-053).
+const NOT_DOWNLOADED: &str = "Not downloaded: ";
+const OPEN_IN_ZAMMAD: &str = "[open in Zammad]";
 
 /// An article and what became of its files.
 #[derive(Clone, Debug)]
@@ -125,6 +148,15 @@ fn local_time(s: &str) -> String {
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", sod / 3600, sod % 3600 / 60)
 }
 
+/// The month of a ticket's creation in this computer's zone as `2026/11`, the folders of its note and
+/// its files (ZAM-050, ZAM-053); empty when the ticket has no creation time. Never the time of the sync.
+pub(crate) fn month_dir(created_at: &str) -> String {
+    let Some(secs) = parse_iso_utc(created_at) else { return String::new() };
+    let (days, _) = crate::calendar::time::utc_to_local(secs);
+    let (y, m, _) = crate::calendar::time::civil_from_days(days);
+    format!("{y:04}/{m:02}")
+}
+
 /// The name of an address header: `Max <max@x.de>` gives `Max`, a bare address stays.
 pub(crate) fn name_of(header: &str) -> String {
     let h = header.trim();
@@ -194,15 +226,9 @@ fn megabytes(size: u64) -> String {
     format!("{:.1} MB", size as f64 / 1_000_000.0)
 }
 
-/// The lines that link the files of an article.
-fn att_lines(atts: &[Att], ticket_url: &str) -> Vec<String> {
-    atts.iter()
-        .map(|a| match a {
-            Att::Saved { rel, image: true, .. } => format!("- ![[{rel}]]"),
-            Att::Saved { rel, .. } => format!("- [[{rel}]]"),
-            Att::TooBig { name, size } => format!("- Not downloaded: {name}, {}, [open in Zammad]({ticket_url})", megabytes(*size)),
-        })
-        .collect()
+/// The lines that link the files of an article that are not in its text.
+fn att_lines(atts: &[Att], used: &[u64], ticket_url: &str) -> Vec<String> {
+    atts.iter().filter(|a| !used.contains(&a.id())).map(|a| format!("- {}", a.markdown(ticket_url))).collect()
 }
 
 /// The body of an article with the two lines that would confuse the structure of the note made harmless: a line
@@ -214,11 +240,14 @@ fn harmless(body: &str) -> String {
 /// One article section: heading, block, body, links to the files.
 fn section(n: usize, a: &Article, atts: &[Att], url: &str) -> String {
     let mut out = format!("{}\n\n{}", heading(n, a), block(a, atts));
-    let body = harmless(&a.markdown());
+    // a picture of the text stands where its `<img>` was (ZAM-058); one that was not saved leaves nothing
+    let inline: Vec<Inline> = a.attachments.iter().map(|f| Inline { id: f.id, content_id: f.content_id.clone(), md: atts.iter().find(|x| x.id() == f.id).map(|x| x.markdown(url)) }).collect();
+    let converted = a.markdown(&inline);
+    let body = harmless(&converted.text);
     if !body.trim().is_empty() {
         out.push_str(&format!("\n\n{body}"));
     }
-    let lines = att_lines(atts, url);
+    let lines = att_lines(atts, &converted.used, url);
     if !lines.is_empty() {
         out.push_str(&format!("\n\n{}", lines.join("\n")));
     }
@@ -430,7 +459,38 @@ fn core(section_text: &str) -> String {
     if let Some(at) = ["\n\n- ![[", "\n\n- [[", "\n\n- Not downloaded: "].iter().filter_map(|m| text.find(m)).min() {
         text.truncate(at);
     }
-    text
+    without_inline_files(&text)
+}
+
+/// A text without the files that stand in it (ZAM-058): the `![[…]]` and `[[…]]` embeds and the
+/// "Not downloaded" links, and the blank lines they leave collapsed. The files of a picture are
+/// not compared, like the list below the body, so the body that is made without them (see
+/// `Existing::has_current`) is the same text.
+fn without_inline_files(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = ["![[", NOT_DOWNLOADED].iter().filter_map(|m| rest.find(m)).min() {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let end = if tail.starts_with("![[") { tail.find("]]").map(|e| e + 2) } else { tail.find(OPEN_IN_ZAMMAD).and_then(|o| tail[o..].find(')').map(|c| o + c + 1)) };
+        rest = &tail[end.unwrap_or(tail.len().min(3))..];
+        // (the converter puts a space before a picture that follows text, and none at the start of a line)
+        if out.is_empty() || out.ends_with(['\n', ' ']) {
+            rest = rest.trim_start_matches(' ');
+        }
+    }
+    out.push_str(rest);
+    let mut lines: Vec<&str> = Vec::new();
+    for l in out.lines().map(str::trim_end) {
+        if !(l.is_empty() && lines.last().is_some_and(|p| p.is_empty())) {
+            lines.push(l);
+        }
+    }
+    // (a picture at the end of the body leaves blank lines behind)
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    lines.join("\n")
 }
 
 fn fingerprint(owned: &str) -> String {

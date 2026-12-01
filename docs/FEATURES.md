@@ -77,9 +77,9 @@ section of Settings → Keybindings that holds them.
 ![A picture with its resize buttons](userguide/z_media/screenshots/image-resize.png)
 
 - **Small icons stay in the line** (EDIT-191): a picture with a small size in its link and text around it on its line
-  (`![[icon.png|18]]`, `![[icon.png|alt|18]]` or `![[icon.png|18x18]]`, up to one and a half lines high) is drawn inside the line at that
+  (`![[icon.png|18]]`, `![[icon.png|alt|18]]`, `![[icon.png|18x18]]` or Obsidian's `![alt|18](icon.png)`, up to one and a half lines high, of the heading's lines on a heading) is drawn inside the line at that
   size, in the reading view and in the editor, so the words around it flow as one line; a picture alone on its line, or with
-  a larger size, is a block as before. The web clipper writes the icons of a page this way.
+  a larger size, is a block as before. The web clipper writes the icons of a page this way. The PDF and LaTeX exports draw the icon at that size too (PDF-030, TEX-031).
 
 ![Two small icons in a line, in the reading view](userguide/z_media/screenshots/inline-icons-reading.png)
 
@@ -196,7 +196,7 @@ section of Settings → Keybindings that holds them.
   Shale: the reading view, the editor's preview, table cells and the outline typeset its TeX like `$…$` (in a line of
   text on the baseline, alone on its line centred as display math); a file changed on disk is shown again. The exports use
   the TeX; the search over everything (NAV-075) finds a formula SVG by its TeX (`\alpha`, `x^2`) and lists the notes that embed it; the PDF draws vector glyphs, the LaTeX export writes `\(…\)` and `\[…\]`, the Word export hands pandoc the
-  math (Word math you can edit), and the site copies the SVG as an image sized by its descent.
+  math (Word math you can edit), and the site copies the SVG as an image sized by its descent. With a figure label (`![[… formula 1.svg|Caption]]{#fig:x}`) the formula is a numbered figure with its caption in every export and in the list of figures (#877).
   A formula SVG follows a rename or move of its note (a folder too): the file is renamed after the new note name (the
   date and number kept where free), the links to it are rewritten as for any rename, and the note named inside it is
   the new one; a file renamed by hand keeps its name, and with "update links" off only the stored note follows.
@@ -617,6 +617,15 @@ Settings → Keybindings behind the **Keyboard** switch (the **List** switch is 
 
 ![The Keymap tab: the Ctrl layer on Linux](userguide/z_media/screenshots/keymap-linux-ctrl.png)
 
+The labels of the keys follow the **keyboard layout**: a row **Layout** chooses US QWERTY, UK, German QWERTZ, French
+AZERTY, Spanish, Italian, Nordic or US International (a global setting, `keyboard_layout`, written only when it differs
+from the layout of your system, which Shale reads on Linux and otherwise takes from your language). Every shortcut sits on the key
+that types its letter or sign: on a German keyboard Ctrl+Z is on the key labelled Z, which is the key of Y on a US one.
+A key the layout types with Shift, AltGr or a dead key has a mark in its corner and a line in its panel that says how to
+reach it, or that Windows cannot type it (AltGr is Ctrl+Alt there, so `Ctrl+[` on a German keyboard is not typeable).
+
+![The Keymap tab with a German keyboard: the Ctrl layer](userguide/z_media/screenshots/keymap-layout-de-iso.png)
+
 Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same keyboard as a web page, with your own
 `[keybindings]` pasted into it, is at <https://rabalyn.github.io/shale/> (and a file of every release, `shale-keymap-<version>.html`).
 
@@ -658,7 +667,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   under the keys says which action they would clash with.
 - Ctrl+PageUp / Ctrl+PageDown and Ctrl+Shift+Tab / Ctrl+Tab (macOS: Cmd+Opt+← / Cmd+Opt+→) switch to the previous / next tab of the focused pane, also from the file list and from
   mail, calendar and Feeds; after the last tab comes the first.
-- In the search results j / k go from hit to hit and Ctrl+J / Ctrl+K from file to file (in the mail and posts groups from group to group).
+- In the search results j / k go from hit to hit and Ctrl+J / Ctrl+K from file to file (in the mail and posts groups from group to group). While the search box still has the keyboard, Ctrl+J / Ctrl+K choose the next / previous hit one by one, as in the pickers, and Enter opens it (NAV-076).
 - **Markdown preview** (Settings → Editor, or the eye icon in the top right of the editor;
   off by default): every line is drawn rendered, with headings at their size, bold, italic,
   strike and code without their markers, links as just their text, and only the line the cursor
@@ -866,7 +875,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
 
 ![Unlinked notes](userguide/z_media/screenshots/unlinked.png)
 
-- The **Unlinked notes** tab (the ribbon icon of two circles with a broken line, after Keymap) lists the notes and drawings that no link connects (NAV-072, #725). A switch shows one group at a time: **Orphans** (no link in or out) and **No backlinks** (nothing links to the file; it may link out). It uses the rule of the search words `orphan` and `no-backlinks` (QUERY-031): a link to itself, a red link and a link to an image, a PDF or another file do not count, a link from a drawing does.
+- The **Unlinked notes** tab (the ribbon icon of two circles with a broken line, after Keymap) lists the notes and drawings that no link connects (NAV-072, #725). A switch shows one group at a time: **Orphans** (no link in or out) and **No backlinks** (nothing links to the file; it may link out). It uses the rule of the search words `orphan` and `no-backlinks` (QUERY-031): a link to itself, a red link and a link to an image, a PDF or another file do not count, a link from a drawing does. Notes and drawings below the vault's **source folders** (the folders that outside sources fill: saved chats, Zammad tickets and contacts, the web clipper's folder and the saved posts; the person's own address book and the Import dialog's folder are not) and the notes imported from a mail or an event (the property `imported`, IMP-076; older notes without it stay) are left out of both groups and of the search words, and a line says how many files the list leaves out (NAV-076, #891).
 - The sort button orders by **date changed** (the default, newest first, or oldest first) or by **name** (NAV-073). *Date changed* is the `modified:` property of the note (the day its body was last changed, VAULT-046), else the file's time; a drawing uses the file's time.
 - A click on a name opens the note or the drawing; with none, the view says so. The list is made once per state of the vault and only the rows in view are drawn. The tab comes back after a restart with its switch and sort (NAV-074).
 
@@ -894,7 +903,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   sorts read these properties, then the `YYMMDD_` prefix and the file time. Edits outside Shale are noticed at the next save from Shale.
 - **Title line and date prefix** (VAULT-025, CFG-043): above line 1 a note shows its title line, its file name without `.md` and without a
   leading date prefix `YYMMDD_` (`261117_Plan.md` shows `Plan`); editing it renames the file and keeps the prefix. Tabs and the PDF title show the name without the prefix; the file
-  list, the quick switcher and links keep the full name, so the list sorts by date. Settings → Editor → "Date prefix for new notes" (on by default) names a note made by Shale
+  list and links keep the full name, so the list sorts by date. A note with a `title:` property shows it instead (title line and tab), and editing the title line changes the property, not the file name (VAULT-052); the `[[` suggestions and the quick switcher also find a note by that title and by the title line, and write `[[note|Title]]`; a bare `[[Title]]` does not resolve by title, and labels are not rewritten when a title changes. Settings → Editor → "Date prefix for new notes" (on by default) names a note made by Shale
   (new note, red link, quick switcher, new drawing) `YYMMDD_<name>.md` with today's date; a red link `[[Plan]]` that makes `261117_Plan.md` is rewritten in the note to
   `[[261117_Plan|Plan]]` so it still reaches it. Imports and daily notes keep their names.
 - **Portable names** (VAULT-026, VAULT-027, VAULT-028): every file and folder name Shale makes works on Linux, macOS and Windows. A name you type for a new note, folder or drawing, or
@@ -1339,6 +1348,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   title becomes `> [!note] Title` or `> [!warning] Title`. The extension sends the size each picture is drawn at; a picture drawn at most 64 by 32 pixels is written `![[…|18x18]]`
   (EDIT-165), so a spell icon in a line of text stays small. A row of short items that the page draws side by side (a stat priority with arrows between the items, breadcrumbs) is one line
   `Hit Chance › Expertise › Intellect` (CLIP-086, CLIP-087). See the user guide's note "Web clipper".
+  ![The notes that one page makes as Article (left) and Whole page (right)](userguide/z_media/screenshots/web-clip-modes.png)
 - **The web clipper extension in the release** (BUILD-048, BUILD-049, rabalyn/shale#620): every release carries `shale-web-clipper-<version>-chromium.zip` and `shale-web-clipper-<version>-firefox.zip`
   (the second without the Chromium-only `key`), made by `scripts/extension-pack.sh` from `extension/` with the same bytes on every run, with checksums and the build attestation like the other files.
   The stores sign what they publish (accounts and uploads are the owner's); a signed Chromium file for download outside the store is made only on the owner's computer from a private key
@@ -1719,9 +1729,11 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 
 - **An account** (Settings → Zammad, ZAM-001, ZAM-002): a name, the address of the Zammad server (`https`, or `http` on this computer), the token (a personal access token with `ticket.agent`; it is kept in the system keyring like the other accounts' secrets and never in a log or on a command line), the vault folder (default `Zammad-Tickets`), the queries and the sync settings. **Check the account** says who the token is, whether it may read tickets (a token without `ticket.agent` is not refused by Zammad, so the right is found by asking for another user) and whether the search has an index. Saving makes the computer the one that syncs the vault.
 - **Only configured queries are synced** (ZAM-013 to ZAM-017): named queries in the syntax of Zammad's search box, with examples to start from (tag, group, state, title, own tickets, a time range, a text in articles), a preview (the count and the first five titles) and a pause switch. A ticket that several queries find is one note that names them all.
-- **The sync** (ZAM-030 to ZAM-040): the first run of a query fetches everything in order of the ticket ids with progress and Cancel, resumes after a stop and asks first above 2000 tickets; later runs ask `(<query>) AND updated_at:[<last good start minus a day> TO *]` (the range form is the one that works), fetch only the tickets whose `updated_at` differs from the note's `zammad-updated-at`, and never record a run that had a failed page or ticket. One task per account in the busy registry, by hand, at start and every hour by default (off, at start, 1, 3, 6, 24 hours). It **never deletes**: nothing of a vanished ticket, a removed query or a removed account leaves the vault.
+- **The sync** (ZAM-030 to ZAM-040): the first run of a query fetches everything in order of the ticket ids with progress and Cancel, resumes after a stop and asks first above 2000 tickets; later runs ask `(<query>) AND updated_at:[<last good start minus a day> TO *]` (the range form is the one that works), fetch only the tickets whose `updated_at` differs from the note's `zammad-updated-at`, and never record a run that had a failed page or ticket. One task per account in the busy registry, by hand, at start and every hour by default (off, at start, 1, 3, 6, 24 hours). It **never deletes**: nothing of a vanished ticket, a removed query or a removed account leaves the vault, except through the optional retention of the next point.
+- **Retention and the fetch window** (ZAM-046 to ZAM-049, USE-029, USE-030, #878): a cache row "Zammad tickets" in Settings → Data → How long caches are kept and in Data usage, like the other caches. *Keep tickets for N months* (off by default; asks first, with the number of notes it would touch) moves an older ticket's note and files to the vault's trash (its id is retired on this computer) or anonymizes it (names, addresses and phone numbers become `Person-xxxxxx`, the files go to the trash, the sync leaves the note alone); *fetch tickets updated within* limits what the sync fetches. The scheduled cleanup runs it, "Clean up now" runs it at once. Data usage also lists the sync state (a cache) and the retired ids. The account page links to these settings.
+- **Every external source shows the same five things** (USE-031, DEV-089): Saved, Caches, retention settings, the scheduled cleanup and its data-collection window; a table in code and its audit in the spec keep mail, calendar, social, Matrix, Zammad, web pictures, Typst templates and the clipper honest.
 - **One computer syncs** (ZAM-044): the vault names it (`zammad.sync-device` in its settings, "Sync on this computer"); the others show "Synced on …, last at …" and never contact the server.
-- **A note per ticket** (ZAM-050 to ZAM-057): `<number> <title>.md` (the title part is frozen at creation), the properties of the ticket (state, priority, group, owner, customer, people, organisation, tags as `zammad/<tag>`, dates, the queries, `zammad-id`, `zammad-url`, `zammad-updated-at`, a fingerprint), the title, and each article as a heading with a `zammad-article` block and its text as Markdown (nested quotes kept, the signature as the line `-- `). Attachments go to `<number> files/` (25 MB cap, a larger one is linked back to Zammad; a tiny signature logo that repeats is left out); custom ticket attributes named in the account are written as `zammad-<name>`. The same ticket gives the same bytes, a new article is appended and the others are not touched.
+- **A note per ticket** (ZAM-050 to ZAM-057): `<YYYY>/<MM>/<number> <title>.md` (the month the ticket was created; the title part is frozen at creation), the properties of the ticket (state, priority, group, owner, customer, people, organisation, tags as `zammad/<tag>`, dates, the queries, `zammad-id`, `zammad-url`, `zammad-updated-at`, a fingerprint), the title, and each article as a heading with a `zammad-article` block and its text as Markdown (nested quotes kept, the signature as the line `-- `). Attachments go to `data/<YYYY>/<MM>/<number> files/` (25 MB cap, a larger one is linked back to Zammad; a tiny signature logo that repeats is left out); a picture pasted into a mail stands in the text where its `<img>` was (ZAM-058); custom ticket attributes named in the account are written as `zammad-<name>`. The same ticket gives the same bytes, a new article is appended and the others are not touched.
 - **Your text survives** (ZAM-038, ZAM-039): other properties, your own tags and everything from `## My notes` on are kept byte for byte; an edit of what the sync owns is kept as a conflict copy `<name> (my edit <date time>).md` when the ticket changes.
 - **Removing an account** (ZAM-010) clears its token and its sync state and keeps every note and attachment it made. Data usage lists the tickets of the vault (ZAM-085).
 
@@ -2301,6 +2313,7 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+Shift+W | Close the pane with all its tabs (macOS: Cmd+Shift+W) |
 | Ctrl+Shift+B | File list with the keyboard in it: j / k (or ↓ / ↑) next / previous file, Ctrl+J / Ctrl+K next / previous folder, Space opens or closes a folder, Enter opens, Esc back |
 | ↓ or Enter in the search box | Browse the results (notes, mail and posts): j / k (or ↓ / ↑) next / previous hit, Ctrl+J / Ctrl+K first hit of the next / previous file or group, Enter opens the hit, Esc back to the box |
+| Ctrl+J / Ctrl+K in the search box | Choose the next / previous hit one by one, as in the pickers, while the box keeps the keyboard (typing goes on); Enter opens the chosen hit. Inside the list the same keys go from file to file |
 | Tab / Shift+Tab | In the search over everything (the sidebar search, in its box and while you browse the results, and the picker of Space f g): list only the next / previous source (Notes, Mail, Posts), then the default sources again. Not while the query starts with a prefix (`f:`, `m:`, `s:`). Both can be changed in Settings → Keybindings ("Search results", "List windows") |
 | Ctrl+Shift+G | In the search over everything (the sidebar search box and the picker of Space f g): show or hide the filter form (the ⚙ button) and put the keyboard in it. Can be changed in Settings → Keybindings ("Search results", "List windows") |
 | Ctrl+Shift+M | Mail view (its keys are listed below) |

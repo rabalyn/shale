@@ -39,12 +39,12 @@ fn zam_030_a_sync_is_one_task_per_account_with_progress_and_no_second_run_at_the
     let busy = Busy::default();
     let mut st = ZammadState::default();
     let guard = fake.state.lock().unwrap(); // the pretend server holds the answers back while the test looks
-    assert!(st.start(&busy, &entry, vault.path(), true, || {}));
+    assert!(st.start(&busy, &entry, vault.path(), true, None, || {}));
     assert!(st.is_running("Work") && st.busy());
     let task = busy.info(&ZAMMAD_SYNC.with("Work")).expect("the sync is a task of the registry");
     assert_eq!(task.label, "Syncing the Zammad tickets of “Work”…");
     assert!(task.cancellable, "with Cancel");
-    assert!(!st.start(&busy, &entry, vault.path(), true, || {}), "not twice at the same time");
+    assert!(!st.start(&busy, &entry, vault.path(), true, None, || {}), "not twice at the same time");
     assert!(busy.info(&ZAMMAD_SYNC.with("Other")).is_none(), "another account has its own key");
     drop(guard);
     let done = finished(&mut st);
@@ -63,7 +63,7 @@ fn zam_030_cancel_stops_the_run_after_the_ticket_it_writes_and_every_note_is_com
     let busy = Busy::default();
     let mut st = ZammadState::default();
     let guard = fake.state.lock().unwrap();
-    st.start(&busy, &entry, vault.path(), true, || {});
+    st.start(&busy, &entry, vault.path(), true, None, || {});
     st.cancel("Work");
     st.cancel("Nobody");
     drop(guard);
@@ -82,12 +82,12 @@ fn zam_031_a_big_first_sync_waits_for_a_yes_and_a_yes_runs_it() {
     entry.account.ask_above = 2;
     let busy = Busy::default();
     let mut st = ZammadState::default();
-    st.start(&busy, &entry, vault.path(), false, || {});
+    st.start(&busy, &entry, vault.path(), false, None, || {});
     let r = finished(&mut st).result.unwrap();
     assert_eq!(r.ask, Some(4));
     assert_eq!(st.asks, [("Work".to_string(), 4)]);
     assert!(!vault.path().join("Zammad-Tickets").exists());
-    st.start(&busy, &entry, vault.path(), true, || {});
+    st.start(&busy, &entry, vault.path(), true, None, || {});
     let r = finished(&mut st).result.unwrap();
     assert_eq!(r.new, 4);
     assert!(st.asks.is_empty(), "the question is gone once it ran");
@@ -100,7 +100,7 @@ fn zam_035_a_token_that_is_not_in_the_entry_stops_the_run_in_words_and_a_panic_i
     entry.secret = Secret::default();
     let busy = Busy::default();
     let mut st = ZammadState::default();
-    st.start(&busy, &entry, vault.path(), true, || {});
+    st.start(&busy, &entry, vault.path(), true, None, || {});
     let r = finished(&mut st).result.unwrap();
     assert!(r.stopped.as_deref().unwrap().contains("token"), "{r:?}");
     assert!(r.failed_run() && !r.clean);

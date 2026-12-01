@@ -3,6 +3,10 @@
 //! sortable by name and by the date the body was last changed. The rule is the one of the search words
 //! (QUERY-031, [`crate::linkage::Linkage`], asked through the search snapshot of the vault).
 //!
+//! Files below the vault's source folders (NAV-076, [`crate::source_folders`]: the chats, tickets, mail and
+//! posts that a sync filled) and the imported notes (the property `imported`, IMP-076) are
+//! not listed; the view says how many it left out.
+//!
 //! * this file: the pure data, the order and the list kept per state of the vault (PERF-001);
 //! * `view`: the widget of the tab.
 
@@ -117,22 +121,38 @@ fn secs(t: Option<std::time::SystemTime>) -> Option<i64> {
     t?.duration_since(std::time::SystemTime::UNIX_EPOCH).ok().map(|d| d.as_secs() as i64)
 }
 
-/// Every note and drawing nothing links to (the orphans among them are marked), unordered.
-pub fn without_backlinks(vault: &Vault) -> Vec<Entry> {
+/// What the vault holds that no other file links to: the files the view lists, and how many it leaves
+/// out because they are below a source folder (NAV-076).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    /// every note and drawing nothing links to outside the source folders (the orphans among them are marked), unordered
+    pub entries: Vec<Entry>,
+    /// the orphans below the source folders
+    pub orphans_left_out: usize,
+    /// the files nothing links to below the source folders (the orphans among them too)
+    pub no_backlinks_left_out: usize,
+}
+
+/// Every note and drawing nothing links to, without those below the source folders of the vault, which are only counted.
+pub fn without_backlinks(vault: &Vault) -> Found {
     let snap = vault.search_snapshot();
     let linkage = snap.linkage();
-    snap.notes
-        .iter()
-        .filter(|n| n.file.kind.is_note_or_drawing() && linkage.has_no_backlinks(&n.file.rel))
-        .map(|n| {
-            let file_time = secs(n.file.modified);
-            let changed = match &n.note {
-                Some(index) => crate::note_props::modified(&index.text, file_time),
-                None => file_time,
-            };
-            Entry { rel: n.file.rel.clone(), name: n.file.display_name(), drawing: n.file.kind == FileKind::Drawing, orphan: linkage.is_orphan(&n.file.rel), changed }
-        })
-        .collect()
+    let mut found = Found::default();
+    for n in snap.notes.iter().filter(|n| n.file.kind.is_note_or_drawing() && linkage.has_no_backlinks(&n.file.rel)) {
+        let orphan = linkage.is_orphan(&n.file.rel);
+        if snap.is_source_data(n) {
+            found.no_backlinks_left_out += 1;
+            found.orphans_left_out += usize::from(orphan);
+            continue;
+        }
+        let file_time = secs(n.file.modified);
+        let changed = match &n.note {
+            Some(index) => crate::note_props::modified(&index.text, file_time),
+            None => file_time,
+        };
+        found.entries.push(Entry { rel: n.file.rel.clone(), name: n.file.display_name(), drawing: n.file.kind == FileKind::Drawing, orphan, changed });
+    }
+    found
 }
 
 /// The order of two entries: by the date (a file without one comes last, in both directions) or by
@@ -165,7 +185,7 @@ pub struct Unlinked {
     /// the heights of the rows of the list, which draws only those in view (PERF-001)
     pub rows: crate::virtual_list::RowHeights,
     /// the files nothing links to, for one state of the vault
-    all: Option<(VaultState, Arc<Vec<Entry>>)>,
+    all: Option<(VaultState, Arc<Found>)>,
     /// the list shown, for one state of the vault, mode and sort
     shown: Option<(VaultState, Mode, Sort, Arc<Vec<Entry>>)>,
     /// how many times the vault was read (tests)
@@ -179,6 +199,11 @@ impl Unlinked {
     /// The saved state of a tab (NAV-074), from its names; an empty or unknown name is the default.
     pub fn restored(mode: &str, sort: &str) -> Unlinked {
         Unlinked { mode: Mode::from_name(mode).unwrap_or_default(), sort: Sort::from_name(sort).unwrap_or_default(), ..Default::default() }
+    }
+
+    /// How many files of the shown mode are left out because they are below a source folder (NAV-076); 0 until the list was made.
+    pub fn left_out(&self) -> usize {
+        self.all.as_ref().map_or(0, |(_, f)| if self.mode == Mode::Orphan { f.orphans_left_out } else { f.no_backlinks_left_out })
     }
 
     /// The entries to show, in order. Made again only when the vault, its state, the mode or the sort
@@ -202,7 +227,7 @@ impl Unlinked {
                 all
             }
         };
-        let mut list: Vec<Entry> = all.iter().filter(|e| self.mode == Mode::NoBacklinks || e.orphan).cloned().collect();
+        let mut list: Vec<Entry> = all.entries.iter().filter(|e| self.mode == Mode::NoBacklinks || e.orphan).cloned().collect();
         list.sort_by(|a, b| order(self.sort, a, b));
         let list = Arc::new(list);
         self.shown = Some((state, self.mode, self.sort, list.clone()));

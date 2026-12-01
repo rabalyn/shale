@@ -5,7 +5,7 @@ use crate::secret::Secret;
 use crate::zammad::fake_server::{FakeZammad, TOKEN};
 
 fn att(id: u64, name: &str, size: u64, inline: bool) -> Attachment {
-    Attachment { id, filename: name.into(), size, inline, mime: if name.ends_with(".png") { "image/png".into() } else { "application/octet-stream".into() } }
+    Attachment { id, filename: name.into(), size, inline, content_id: String::new(), mime: if name.ends_with(".png") { "image/png".into() } else { "application/octet-stream".into() } }
 }
 
 fn article(id: u64, atts: Vec<Attachment>) -> Article {
@@ -37,12 +37,12 @@ fn setup() -> (FakeZammad, Client, test_dir::TestDir) {
 fn zam_053_a_file_is_saved_next_to_the_note_under_its_ids_and_not_downloaded_twice() {
     let (fake, client, vault) = setup();
     fake.state.lock().unwrap().attachments.insert((5, 11, 2), b"log text".to_vec());
-    let files = Files { client: &client, root: vault.path(), folder: "Zammad-Tickets", max_bytes: 1000 };
+    let files = Files { client: &client, root: vault.path(), folder: "Zammad-Tickets", month: "2026/11", max_bytes: 1000 };
     let a = article(11, vec![att(2, "vpn client.log", 8, false)]);
     let got = files.article(5, "20260005", &a, &mut HashSet::new()).unwrap();
     assert_eq!(got.files, 1);
-    assert_eq!(got.atts, [Att::Saved { rel: "Zammad-Tickets/20260005 files/11-2-vpn client.log".into(), name: "vpn client.log".into(), image: false }]);
-    assert_eq!(std::fs::read(vault.path().join("Zammad-Tickets/20260005 files/11-2-vpn client.log")).unwrap(), b"log text");
+    assert_eq!(got.atts, [Att::Saved { id: 2, rel: "Zammad-Tickets/data/2026/11/20260005 files/11-2-vpn client.log".into(), name: "vpn client.log".into(), image: false }]);
+    assert_eq!(std::fs::read(vault.path().join("Zammad-Tickets/data/2026/11/20260005 files/11-2-vpn client.log")).unwrap(), b"log text");
     // the same article again: the file is there with its size, nothing is written and nothing is fetched twice
     let before = fake.requests().len();
     let again = files.article(5, "20260005", &a, &mut HashSet::new()).unwrap();
@@ -55,19 +55,19 @@ fn zam_053_a_file_is_saved_next_to_the_note_under_its_ids_and_not_downloaded_twi
 fn zam_053_a_file_over_the_cap_is_not_downloaded_and_one_with_a_taken_name_gets_a_number() {
     let (fake, client, vault) = setup();
     fake.state.lock().unwrap().attachments.insert((5, 11, 3), vec![b'x'; 40]);
-    let files = Files { client: &client, root: vault.path(), folder: "Z", max_bytes: 100 };
+    let files = Files { client: &client, root: vault.path(), folder: "Z", month: "2026/11", max_bytes: 100 };
     let big = article(11, vec![att(2, "big.csv", 101, false)]);
     let got = files.article(5, "1", &big, &mut HashSet::new()).unwrap();
     assert_eq!((got.files, got.too_big), (0, 1));
-    assert_eq!(got.atts, [Att::TooBig { name: "big.csv".into(), size: 101 }]);
+    assert_eq!(got.atts, [Att::TooBig { id: 2, name: "big.csv".into(), size: 101 }]);
     assert!(fake.requests().is_empty(), "the size is in the list: no request for it");
     // another file already holds the name: never overwritten
-    let dir = vault.path().join("Z/1 files");
+    let dir = vault.path().join("Z/data/2026/11/1 files");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("11-3-a.txt"), b"other").unwrap();
     let a = article(11, vec![att(3, "a.txt", 40, false)]);
     let got = files.article(5, "1", &a, &mut HashSet::new()).unwrap();
-    assert_eq!(got.atts, [Att::Saved { rel: "Z/1 files/11-3-a-2.txt".into(), name: "a.txt".into(), image: false }]);
+    assert_eq!(got.atts, [Att::Saved { id: 3, rel: "Z/data/2026/11/1 files/11-3-a-2.txt".into(), name: "a.txt".into(), image: false }]);
     assert_eq!(std::fs::read(dir.join("11-3-a.txt")).unwrap(), b"other");
 }
 
@@ -82,7 +82,7 @@ fn zam_054_a_tiny_inline_logo_seen_before_is_not_saved_again_and_a_bigger_or_a_n
         g.attachments.insert((5, 12, 2), b"another-pic".to_vec());
         g.attachments.insert((5, 12, 3), vec![b'z'; 20_000]);
     }
-    let files = Files { client: &client, root: vault.path(), folder: "Z", max_bytes: 1_000_000 };
+    let files = Files { client: &client, root: vault.path(), folder: "Z", month: "2026/11", max_bytes: 1_000_000 };
     let mut seen = HashSet::new();
     let first = files.article(5, "1", &article(11, vec![att(1, "logo.png", 10, true)]), &mut seen).unwrap();
     assert_eq!((first.files, first.logos), (1, 0), "the first one is saved");
@@ -92,7 +92,7 @@ fn zam_054_a_tiny_inline_logo_seen_before_is_not_saved_again_and_a_bigger_or_a_n
     assert_eq!(second.atts.len(), 2);
     assert!(second.atts.iter().all(|a| matches!(a, Att::Saved { image: true, .. })));
     // a later run starts from the files that are there
-    let seen = logos_seen(&vault.path().join("Z/1 files"));
+    let seen = logos_seen(&vault.path().join("Z/data/2026/11/1 files"));
     assert_eq!(seen.len(), 2, "the logo and the small picture; the big one is no logo: {seen:?}");
 }
 
@@ -100,7 +100,7 @@ fn zam_054_a_tiny_inline_logo_seen_before_is_not_saved_again_and_a_bigger_or_a_n
 #[test]
 fn zam_008_a_token_that_may_not_read_attachments_is_named_and_the_rest_of_the_article_is_written() {
     let (fake, client, vault) = setup();
-    let files = Files { client: &client, root: vault.path(), folder: "Z", max_bytes: 100 };
+    let files = Files { client: &client, root: vault.path(), folder: "Z", month: "2026/11", max_bytes: 100 };
     let a = article(11, vec![att(1, "a.txt", 3, false)]);
     // the pretend server has no such attachment (404), or the token may not read it (403): the client makes
     // both one answer, "not readable"; it is named, no file is made, and it does not stop the article
@@ -120,7 +120,7 @@ fn zam_008_a_token_that_may_not_read_attachments_is_named_and_the_rest_of_the_ar
 fn names_are_safe_and_the_folder_is_the_numbers() {
     assert_eq!(safe_name("a/b\\c:d.txt"), "a-b-c-d.txt");
     assert_eq!(safe_name("   "), "file");
-    let (dir, rel) = dir_of(Path::new("/v"), "Zammad-Tickets", "2026/0001");
-    assert_eq!(rel, "Zammad-Tickets/2026-0001 files");
-    assert_eq!(dir, Path::new("/v/Zammad-Tickets/2026-0001 files"));
+    let (dir, rel) = dir_of(Path::new("/v"), "Zammad-Tickets", "2026/11", "2026/0001");
+    assert_eq!(rel, "Zammad-Tickets/data/2026/11/2026-0001 files");
+    assert_eq!(dir, Path::new("/v/Zammad-Tickets/data/2026/11/2026-0001 files"));
 }

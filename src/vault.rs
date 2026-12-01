@@ -248,6 +248,8 @@ pub struct Vault {
     aliases: HashMap<PathBuf, Vec<String>>,
     /// Key ([`name_key`]) of an alias -> the notes that have it, in path order (LINK-020).
     alias_index: HashMap<String, Vec<PathBuf>>,
+    /// The `title:` property of the notes that have one (VAULT-052).
+    titles: HashMap<PathBuf, String>,
     /// Key ([`name_key`]) of a vault path (`projects/plan.md` and `projects/plan`) -> file.
     path_index: HashMap<String, PathBuf>,
     /// The notes that are a cloud client's or Shale's own conflict copy (NET-015), built with the name index.
@@ -272,6 +274,9 @@ pub struct Vault {
     /// The library folders of this device (`@Videos/…` links, MEDIA-014): not part of the vault but
     /// of the global settings, which the app hands over each frame ([`Vault::set_libraries`]).
     libraries: Vec<Library>,
+    /// The folders the settings name as filled from outside sources (NAV-076): the Unlinked notes view and the
+    /// words `orphan` and `no-backlinks` leave the notes below them out ([`Vault::set_source_folders`]).
+    source_folders: Vec<PathBuf>,
     /// What a search reads of the notes, kept while nothing changed (QUERY-015, [`Vault::search_snapshot`]).
     snapshot: crate::search_all::SnapCache,
 }
@@ -894,12 +899,17 @@ impl Vault {
     /// were, so the links that resolved by an alias or by a name must be resolved again.
     fn rebuild_aliases(&mut self) -> bool {
         let mut now: HashMap<PathBuf, Vec<String>> = HashMap::new();
+        let mut titles: HashMap<PathBuf, String> = HashMap::new();
         for (rel, n) in &self.notes {
+            if let Some(t) = markdown::title_property(&n.text).filter(|_| !self.is_shadow_copy(rel)) {
+                titles.insert(rel.clone(), t);
+            }
             let a = markdown::aliases(&n.text);
             if !a.is_empty() && !self.is_shadow_copy(rel) {
                 now.insert(rel.clone(), a);
             }
         }
+        self.titles = titles;
         let changed = now != self.aliases;
         self.aliases = now;
         self.index_aliases();
@@ -924,6 +934,37 @@ impl Vault {
     /// The aliases of the note `rel`, as it wrote them (LINK-020).
     pub fn aliases_of(&self, rel: &Path) -> &[String] {
         self.aliases.get(rel).map_or(&[], Vec::as_slice)
+    }
+
+    /// The `title:` property of the note `rel` (VAULT-052).
+    pub fn title_property_of(&self, rel: &Path) -> Option<&str> {
+        self.titles.get(rel).map(String::as_str)
+    }
+
+    /// The title the note `rel` shows (VAULT-052): its `title:` property, else the title line of its
+    /// name (VAULT-025). `None` for a path that is no file of the vault.
+    pub fn shown_title(&self, rel: &Path) -> Option<String> {
+        self.title_property_of(rel).map(str::to_string).or_else(|| self.file(rel).map(FileEntry::title))
+    }
+
+    /// The titles of the notes a person can look for (VAULT-052): the title line where the name has a
+    /// date prefix, and the `title:` property, each once per note (case ignored), in path order. For the
+    /// link completion and the quick switcher.
+    pub fn all_titles(&self) -> Vec<(String, &Path)> {
+        let mut out: Vec<(String, &Path)> = Vec::new();
+        for f in self.files.iter().filter(|f| f.kind == FileKind::Note && !self.is_shadow_copy(&f.rel)) {
+            let line = f.title();
+            let mut own = vec![name_key(&f.link_name)];
+            if name_key(&line) != own[0] && !line.contains(['|', '[', ']']) {
+                own.push(name_key(&line));
+                out.push((line, f.rel.as_path()));
+            }
+            if let Some(t) = self.title_property_of(&f.rel).filter(|t| !own.contains(&name_key(t)) && !t.contains(['|', '[', ']'])) {
+                out.push((t.to_string(), f.rel.as_path()));
+            }
+        }
+        out.sort_by_cached_key(|(t, p)| (name_key(t), sort_key(p)));
+        out
     }
 
     /// Every alias of the vault with its note, in path order (LINK-020): for the link completion.
@@ -1152,6 +1193,10 @@ impl Vault {
 
     /// The aliases of the note `rel` after its text became `text`; whether they changed (LINK-020).
     fn refresh_aliases(&mut self, rel: &Path, text: &str) -> bool {
+        match markdown::title_property(text).filter(|_| !self.is_shadow_copy(rel)) {
+            Some(t) => self.titles.insert(rel.to_path_buf(), t),
+            None => self.titles.remove(rel),
+        };
         let now = markdown::aliases(text);
         if self.aliases_of(rel) == now.as_slice() || self.is_shadow_copy(rel) {
             return false;
@@ -1232,6 +1277,23 @@ impl Vault {
         if self.libraries != libraries {
             self.libraries = libraries.to_vec();
         }
+    }
+
+    /// The source folders of the vault, as the settings name them (NAV-076, [`crate::source_folders::source_folders`]).
+    /// Nothing in the index depends on them; the search snapshot is made again when they change.
+    pub fn set_source_folders(&mut self, folders: &[crate::source_folders::SourceFolder]) {
+        let folders: Vec<PathBuf> = folders.iter().map(|f| PathBuf::from(&f.folder)).collect();
+        if self.source_folders != folders {
+            self.source_folders = folders;
+            self.snapshot.clear();
+            // the lists made from the vault (the Unlinked notes view) are made again
+            self.generation += 1;
+        }
+    }
+
+    /// The source folders last handed over ([`Vault::set_source_folders`]), vault-relative.
+    pub fn source_folders(&self) -> &[PathBuf] {
+        &self.source_folders
     }
 
     /// The library folders of this device (what [`Vault::set_libraries`] was given): the links that
@@ -2907,6 +2969,22 @@ mod tests {
 
     fn aliased(name: &str, props: &str) -> String {
         format!("---\n{props}\n---\n# {name}\n")
+    }
+
+    // spec: VAULT-052
+    #[test]
+    fn vault_052_titles_follow_the_property_and_the_name_and_stay_in_step_with_edits() {
+        let (mut v, _d) = vault_with("titles", &[("261117_Plan.md", "x"), ("T-1.md", &aliased("x", "title: Printer\naliases: [P]")), ("Same.md", &aliased("x", "title: same")), ("Bad.md", &aliased("x", "title: a|b"))]);
+        let t = |v: &Vault| v.all_titles().into_iter().map(|(t, p)| (t, p.to_string_lossy().into_owned())).collect::<Vec<_>>();
+        assert_eq!(t(&v), [("Plan".to_string(), "261117_Plan.md".to_string()), ("Printer".to_string(), "T-1.md".to_string())], "a title equal to the name and one a link label cannot hold are left out");
+        assert_eq!(v.shown_title(Path::new("T-1.md")).as_deref(), Some("Printer"));
+        assert_eq!(v.shown_title(Path::new("261117_Plan.md")).as_deref(), Some("Plan"), "no property: the title line of the name");
+        assert_eq!(v.shown_title(Path::new("Bad.md")).as_deref(), Some("a|b"), "the property is shown as it is");
+        assert_eq!(v.shown_title(Path::new("Nope.md")), None);
+        v.set_note_text(Path::new("T-1.md"), "no front matter");
+        assert_eq!(v.shown_title(Path::new("T-1.md")).as_deref(), Some("T-1"));
+        v.set_note_text(Path::new("T-1.md"), &aliased("x", "title: Scanner"));
+        assert_eq!(v.title_property_of(Path::new("T-1.md")), Some("Scanner"));
     }
 
     // spec: LINK-020

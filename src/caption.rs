@@ -65,7 +65,7 @@ mod tests {
         text(&find_links(t).remove(0))
     }
 
-    // spec: EDIT-053
+    // spec: EDIT-053, EDIT-165
     #[test]
     fn the_caption_is_the_alias_words_else_the_link_target() {
         assert_eq!(cap("![[z_media/a.png]]"), "z_media/a.png");
@@ -76,6 +76,7 @@ mod tests {
         assert_eq!(cap("![[a.png|a|b]]"), "a|b");
         assert_eq!(cap("![[doc.pdf#page=2]]"), "doc.pdf > page=2");
         assert_eq!(cap("![[a.png|2024]]"), "a.png", "a number is a width");
+        assert_eq!(cap("![My picture|300](a.png)"), "My picture", "Obsidian's form: the size after a bar goes too (#861)");
     }
 
     // spec: EDIT-053

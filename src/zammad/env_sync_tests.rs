@@ -36,11 +36,25 @@ impl SyncVault {
     fn run(&self, client: &Client) -> RunResult {
         let (root, state) = (self.root(), self.state_file());
         let cancel = crate::busy::Cancel::default();
-        crate::zammad::sync::run(&Run { account: &self.account, client, root: &root, state_path: &state, confirmed: true, cancel: &cancel }, |_, _| {})
+        crate::zammad::sync::run(&Run { account: &self.account, client, root: &root, state_path: &state, confirmed: true, cancel: &cancel, horizon: None }, |_, _| {})
     }
 
+    /// The notes, in the month folders below the folder of the tickets (`data/` holds the files).
     fn notes(&self) -> Vec<std::path::PathBuf> {
-        let mut v: Vec<_> = std::fs::read_dir(self.root().join("Zammad-Tickets")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "md")).collect();
+        fn walk(dir: &std::path::Path, top: bool, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if !(top && e.file_name() == "data") {
+                        walk(&p, false, out);
+                    }
+                } else if p.extension().is_some_and(|e| e == "md") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut v = Vec::new();
+        walk(&self.root().join("Zammad-Tickets"), true, &mut v);
         v.sort();
         v
     }
@@ -57,9 +71,23 @@ impl SyncVault {
         panic!("no note of ticket {id} in {:?}", self.notes());
     }
 
+    /// The folder of the files of a ticket, `data/<YYYY>/<MM>/<number> files`, as a vault path (None when there is none).
+    fn files_rel(&self, number: &str) -> Option<String> {
+        let data = self.root().join("Zammad-Tickets/data");
+        let name = format!("{number} files");
+        for year in std::fs::read_dir(&data).into_iter().flatten().flatten() {
+            for month in std::fs::read_dir(year.path()).into_iter().flatten().flatten() {
+                if month.path().join(&name).is_dir() {
+                    return Some(format!("Zammad-Tickets/data/{}/{}/{name}", year.file_name().to_string_lossy(), month.file_name().to_string_lossy()));
+                }
+            }
+        }
+        None
+    }
+
     fn files_of(&self, number: &str) -> Vec<String> {
-        let dir = self.root().join("Zammad-Tickets").join(format!("{number} files"));
-        let mut v: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let Some(rel) = self.files_rel(number) else { return Vec::new() };
+        let mut v: Vec<String> = std::fs::read_dir(self.root().join(rel)).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         v.sort();
         v
     }
@@ -95,8 +123,15 @@ fn zam_089_the_seed_run_writes_one_note_per_ticket_with_front_matter_headings_at
     assert!(n.contains(&format!("articles: {}\n", articles.len())) && n.matches("\n```zammad-article\n").count() == articles.len(), "one section per article");
     let files = v.files_of(&vpn.number);
     let log = files.iter().find(|f| f.ends_with("-vpn-client.log")).unwrap_or_else(|| panic!("the log is saved: {files:?}"));
-    assert!(std::fs::read_to_string(v.root().join("Zammad-Tickets").join(format!("{} files", vpn.number)).join(log)).unwrap().contains("TLS handshake failed"));
-    assert!(n.contains(&format!("- [[Zammad-Tickets/{} files/{log}]]", vpn.number)), "{n}");
+    let rel = v.files_rel(&vpn.number).unwrap();
+    assert!(std::fs::read_to_string(v.root().join(&rel).join(log)).unwrap().contains("TLS handshake failed"));
+    assert!(n.contains(&format!("- [[{rel}/{log}]]")), "{n}");
+    // the note and its files are in the month of the ticket's creation (ZAM-050, ZAM-053), the same one
+    let month = crate::zammad::note::month_dir(vpn.raw["created_at"].as_str().unwrap());
+    assert!(month.len() == 7 && rel.starts_with(&format!("Zammad-Tickets/data/{month}/")), "{rel} {month}");
+    let root = v.root().join("Zammad-Tickets");
+    assert!(v.notes().iter().all(|p| p.strip_prefix(&root).unwrap().components().count() == 3), "every note is in <YYYY>/<MM>/");
+    assert!(v.notes().iter().any(|p| p.starts_with(root.join(&month))), "the note of the ticket is in its month");
     // the 1.2 MB CSV is under the cap of 25 MB and saved
     let big = env.by_title(TITLE_BIG);
     assert!(v.files_of(&big.number).iter().any(|f| f.ends_with("-monitoring-export.csv")), "{:?}", v.files_of(&big.number));
@@ -120,6 +155,30 @@ fn zam_089_a_file_over_the_cap_is_not_downloaded_and_the_note_links_back_to_the_
     let n = v.note(big.id);
     assert!(n.contains("- Not downloaded: monitoring-export.csv, 1.2 MB, [open in Zammad]("), "{n}");
     assert!(!v.files_of(&big.number).iter().any(|f| f.ends_with("monitoring-export.csv")), "{:?}", v.files_of(&big.number));
+}
+
+// spec: ZAM-089, ZAM-058
+#[test]
+#[ignore = "needs tests/zammad-env/zammad-env.sh up"]
+fn zam_089_a_picture_pasted_between_two_paragraphs_stands_between_them_in_the_note_and_is_not_listed_below() {
+    let env = Env::start();
+    let v = SyncVault::new(&format!("title:\"{TITLE_PICTURE}\""));
+    let r = v.run(&env.agent());
+    assert_eq!((r.new, r.failed), (1, 0), "{r:?}");
+    let t = env.by_title(TITLE_PICTURE);
+    let n = v.note(t.id);
+    let rel = v.files_rel(&t.number).expect("the picture is saved");
+    // the first article: the first paragraph, an embed of a file of the ticket, the second paragraph
+    let first = n.split("\n## 2. ").next().unwrap();
+    let at = first.find("Zum 01.05. beginnt eine neue Kollegin in der Buchhaltung.").expect("the first paragraph");
+    let rest = &first[at..];
+    let embed = rest.find(&format!("![[{rel}/")).unwrap_or_else(|| panic!("the picture is in the text: {rest}"));
+    let second = rest.find("Bitte AD-Konto, Mail und DATEV-Zugang anlegen.").expect("the second paragraph");
+    assert!(embed < second, "the picture stands between the paragraphs: {rest}");
+    assert!(rest[..embed].ends_with("\n\n") && rest[embed..second].contains("]]\n\n"), "in a paragraph of its own: {rest}");
+    // the file is not listed below the text again: its embed is there once
+    let name = rest[embed + 3..].split("]]").next().unwrap();
+    assert_eq!(first.matches(&format!("![[{name}]]")).count(), 1, "{first}");
 }
 
 // spec: ZAM-089, ZAM-032, ZAM-034, ZAM-037
@@ -237,4 +296,56 @@ fn zam_089_a_throttled_run_goes_through_and_a_run_that_is_refused_for_good_recor
     assert!(r.errors[0].contains("429"), "{:?}", r.errors);
     assert!(v.notes().is_empty());
     assert!(AccountState::load(&v.state_file()).queries.is_empty(), "no partial run was recorded");
+}
+
+// spec: ZAM-089, ZAM-047, ZAM-048, ZAM-049
+#[test]
+#[ignore = "needs tests/zammad-env/zammad-env.sh up"]
+fn zam_047_the_retention_trashes_the_seeded_old_tickets_and_no_run_fetches_them_again_and_anonymize_keeps_the_ticket_without_its_people() {
+    use crate::config::{CacheRetention, ZammadAction};
+    use crate::zammad::retention;
+    let env = Env::start();
+    let v = SyncVault::new(ALL);
+    let r = v.run(&env.agent());
+    assert!(r.new >= 10 && r.failed == 0, "{r:?}");
+    let place = retention::Place { account: "Env".into(), folder: "Zammad-Tickets".into() };
+    let before = retention::notes(&v.root(), &place);
+    let oldest = before.iter().filter_map(|n| n.updated).min().expect("the tickets have an update date");
+    // a clock a year and a day after the oldest update: the oldest ticket is older than 12 months, and the retention takes what is
+    let at = oldest + 366 * 86_400;
+    let cutoff = retention::months_before(at, 12);
+    let due: Vec<u64> = before.iter().filter(|n| n.updated.is_some_and(|u| u < cutoff)).map(|n| n.id).collect();
+    assert!(!due.is_empty(), "the oldest ticket is due");
+    let state_dir = v.dir.path().join("state");
+    let state = crate::zammad::state::path_of(&state_dir, "Env", &v.root());
+    // anonymize first: the customer's name leaves the note and the note stays
+    let anon = CacheRetention { zammad_months: Some(12), zammad_confirmed: true, zammad_action: ZammadAction::Anonymize, ..Default::default() };
+    let victim = before.iter().find(|n| due.contains(&n.id)).unwrap();
+    let text_before = std::fs::read_to_string(&victim.path).unwrap();
+    let customer = text_before.lines().find_map(|l| l.strip_prefix("customer: ")).map(|c| c.trim_matches('"').to_string());
+    let freed = retention::run(&v.root(), std::slice::from_ref(&place), &state_dir, &anon, at).unwrap();
+    assert_eq!(freed.entries as usize, due.len());
+    let text = std::fs::read_to_string(&victim.path).unwrap();
+    assert!(text.contains("zammad-anonymized: ") && text.contains("Person-") && text.contains(&format!("number: \"{}\"", victim.number)), "{text}");
+    if let Some(c) = customer.filter(|c| c.len() >= 3) {
+        assert!(!text.contains(&c), "{c} is still in the note");
+    }
+    // the sync leaves an anonymized note alone
+    let r = v.run(&env.agent());
+    assert_eq!(std::fs::read_to_string(&victim.path).unwrap(), text, "{r:?}");
+    // delete: the notes go to the trash, their ids are retired, a run with the horizon does not bring them back
+    let del = CacheRetention { zammad_action: ZammadAction::Delete, ..anon.clone() };
+    retention::run(&v.root(), std::slice::from_ref(&place), &state_dir, &del, at).unwrap();
+    let after = retention::notes(&v.root(), &place);
+    assert_eq!(after.len(), before.len() - due.len());
+    assert!(after.iter().all(|n| n.updated.is_some_and(|u| u >= cutoff)), "only the young remain");
+    let retired = retention::Retired::load(&retention::retired_path(&state));
+    assert_eq!(retired.ids.len(), due.len());
+    if state.exists() {
+        std::fs::remove_file(&state).unwrap();
+    }
+    let (root, cancel) = (v.root(), crate::busy::Cancel::default());
+    let r = crate::zammad::sync::run(&Run { account: &v.account, client: &env.agent(), root: &root, state_path: &state, confirmed: true, cancel: &cancel, horizon: Some(cutoff) }, |_, _| {});
+    assert!(r.skipped as usize >= due.len() && r.new == 0, "{r:?}");
+    assert_eq!(retention::notes(&v.root(), &place).len(), after.len());
 }

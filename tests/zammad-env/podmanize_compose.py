@@ -50,6 +50,9 @@ def main(src: str, dst: str) -> None:
 
     pg = data["services"]["zammad-postgresql"]["environment"]
     pg.update(ZAMMAD_DB="zammad_production", ZAMMAD_DB_USER="zammad", ZAMMAD_DB_PASS="zammad")
+    # a disk that is more than 90% full makes Elasticsearch keep every shard unassigned (red cluster), so the
+    # index rebuild of zammad-init crawls and `up` gives up: the watermark means nothing on a throwaway stack
+    data["services"]["zammad-elasticsearch"]["environment"]["cluster.routing.allocation.disk.threshold_enabled"] = "false"
     data["services"].pop("zammad-backup", None)  # not needed for a throwaway test stack
     # SMTP sink: Zammad's outgoing mails must succeed, otherwise Zammad reopens the tickets
     # after the failed delivery. Nothing is published: the tests do not read what it received.

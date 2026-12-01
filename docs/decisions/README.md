@@ -63,6 +63,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0055](0055-confinement-at-the-program-chokepoint.md) | Confinement at the program chokepoint: every start of a program has a policy or names why not; per-system backends, Windows restricted token with low integrity (SEC-B13, owner decision 2026-11-29) | Accepted |
 | [0056](0056-addon-api-source-protocol.md) | An add-on API as a versioned Shale Source Protocol between the host and helper executables: process isolation, host-drawn family views, the host keeps keyring, OAuth and vault writes, signed packages (#810) | Proposed |
 | [0057](0057-mermaid-diagrams.md) | Mermaid diagrams: a native Rust renderer, a small first scope (flowchart, sequence), the code block as the fallback (#738) | Proposed |
+| [0058](0058-addons-folder.md) | One addons folder for everything a source brings into a vault: no-escape checks, one dated layout (`<YYYY>/<MM>/` and `data/`), the web clipper brought in line, an automatic one-time move of existing vaults (#890) | Accepted |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.

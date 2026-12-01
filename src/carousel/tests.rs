@@ -31,6 +31,15 @@ fn edit_142_the_caption_is_the_alias_without_its_size_or_the_alt_text() {
     assert_eq!(c.title, None, "no title");
 }
 
+// spec: EDIT-142, EDIT-052, EDIT-165
+#[test]
+fn edit_142_a_markdown_slide_takes_its_size_from_the_label_after_a_bar() {
+    let c = &find("> [!carousel]\n> ![alt text|120](a.png)\n> ![250](b.png)\n> ![x](c.png)\n")[0];
+    assert_eq!((c.slides[0].caption.as_deref(), c.slides[0].width), (Some("alt text"), Some(120.0)), "the size is not part of the caption");
+    assert_eq!((c.slides[1].caption.as_deref(), c.slides[1].width), (Some("250"), None), "a number alone is the alt text");
+    assert_eq!((c.slides[2].caption.as_deref(), c.slides[2].width), (Some("x"), None));
+}
+
 // spec: EDIT-142
 #[test]
 fn edit_142_the_callout_word_is_not_case_sensitive_and_takes_the_fold_marks_of_other_editors() {

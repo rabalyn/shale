@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import base64
 import json
+import struct
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List
+import zlib
+from typing import Any, Dict, List, Tuple
 
 GROUPS = ["1st Level", "2nd Level", "Netzwerk"]
 
@@ -46,6 +48,20 @@ AGENTS = [  # firstname, lastname, email, groups
 
 # 1x1 PNG, used as "signature logo" (Zammad turns data: images into inline attachments)
 LOGO = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+
+
+def solid_png(width: int, height: int, rgb: Tuple[int, int, int]) -> bytes:
+    """A small solid-colour PNG (not the signature logo: another picture, another hash)."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    rows = b"".join(b"\x00" + bytes(rgb) * width for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+# a picture pasted between two paragraphs of a mail (ZAM-058): Zammad turns the data: image into an inline attachment
+PASTED = base64.b64encode(solid_png(16, 12, (200, 60, 40))).decode()
 
 MINI_PDF = b"""%PDF-1.4
 1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
@@ -145,8 +161,9 @@ SCENARIOS: List[Any] = [
                  "auf Archiv-NAS verschoben.</p>", []),
     ]),
     ("Neuer Mitarbeiter: Zugänge einrichten", "1st Level", 3, ["onboarding"], "closed", [
-        ("customer", "<p>Zum 01.05. beginnt eine neue Kollegin in der Buchhaltung. Bitte AD-Konto, Mail und "
-                     "DATEV-Zugang anlegen.</p>", []),
+        ("customer", "<p>Zum 01.05. beginnt eine neue Kollegin in der Buchhaltung.</p>"
+                     f'<img src="data:image/png;base64,{PASTED}" alt="Arbeitsplatz">'
+                     "<p>Bitte AD-Konto, Mail und DATEV-Zugang anlegen.</p>", []),
         ("agent", "<p>Konto ist angelegt, Zugangsdaten liegen versiegelt am Empfang.</p>", []),
     ]),
     ("VPN: Split-Tunneling für Videokonferenzen", "Netzwerk", 5, ["vpn", "teams"], "closed", [

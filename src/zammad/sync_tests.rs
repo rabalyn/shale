@@ -55,7 +55,7 @@ impl Rig {
     fn run_with(&self, confirmed: bool, cancel: &Cancel, progress: impl FnMut(usize, usize)) -> RunResult {
         let root = self.root();
         let state = self.state();
-        run(&Run { account: &self.account, client: &self.client, root: &root, state_path: &state, confirmed, cancel }, progress)
+        run(&Run { account: &self.account, client: &self.client, root: &root, state_path: &state, confirmed, cancel, horizon: None }, progress)
     }
 
     fn run(&self) -> RunResult {
@@ -68,8 +68,19 @@ impl Rig {
         std::fs::read_to_string(p).unwrap()
     }
 
+    /// Every file below the folder of the notes (the notes in their month folders, and the files of the tickets).
     fn files(&self) -> Vec<PathBuf> {
-        let mut v: Vec<PathBuf> = std::fs::read_dir(self.root().join("Zammad-Tickets")).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+        fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                if e.path().is_dir() {
+                    walk(&e.path(), out);
+                } else {
+                    out.push(e.path());
+                }
+            }
+        }
+        let mut v = Vec::new();
+        walk(&self.root().join("Zammad-Tickets"), &mut v);
         v.sort();
         v
     }
@@ -108,6 +119,7 @@ fn zam_031_the_seed_writes_one_note_per_ticket_named_number_and_title_and_makes_
     assert!(r.clean && r.stopped.is_none() && r.errors.is_empty());
     assert_eq!(rig.files().len(), 7, "one note each and no other file");
     assert_eq!(rig.files()[0].file_name().unwrap(), "10001 Ticket 1 about printers.md");
+    assert!(rig.files()[0].ends_with("Zammad-Tickets/2026/11/10001 Ticket 1 about printers.md"), "the creation month of the ticket, not the day of the sync (ZAM-050): {:?}", rig.files()[0]);
     assert_eq!((steps.first(), steps.last()), (Some(&(0, 7)), Some(&(7, 7))), "progress counts the tickets of the run");
     let n = rig.note(3);
     assert!(n.contains("zammad-id: 3\n") && n.contains("owner: Julia Agent\n") && n.contains("customer: Max Mustermann\n") && n.contains("tags: [zammad/vpn]\n") && n.contains("zammad-queries: [all]\n"), "{n}");
@@ -351,16 +363,16 @@ fn zam_053_attachments_are_saved_linked_and_a_big_one_is_a_link_back_and_a_secon
     assert_eq!((r.files, r.too_big, r.logos), (2, 1, 0), "{r:?}");
     let n = rig.note(1);
     assert!(n.contains("attachments: [vpn client.log, shot.png, big.csv]\n"), "{n}");
-    assert!(n.contains("- [[Zammad-Tickets/10001 files/100-1-vpn client.log]]\n- ![[Zammad-Tickets/10001 files/100-2-shot.png]]\n- Not downloaded: big.csv, 2.0 MB, [open in Zammad]("), "{n}");
-    assert_eq!(std::fs::read(rig.root().join("Zammad-Tickets/10001 files/100-1-vpn client.log")).unwrap(), b"log bytes");
-    assert!(!rig.root().join("Zammad-Tickets/10001 files/100-3-big.csv").exists());
+    assert!(n.contains("- [[Zammad-Tickets/data/2026/11/10001 files/100-1-vpn client.log]]\n- ![[Zammad-Tickets/data/2026/11/10001 files/100-2-shot.png]]\n- Not downloaded: big.csv, 2.0 MB, [open in Zammad]("), "{n}");
+    assert_eq!(std::fs::read(rig.root().join("Zammad-Tickets/data/2026/11/10001 files/100-1-vpn client.log")).unwrap(), b"log bytes");
+    assert!(!rig.root().join("Zammad-Tickets/data/2026/11/10001 files/100-3-big.csv").exists());
     // the ticket changes: the article is the same, its files are not looked at again
     rig.touch(1, |t| t["state"] = json!("closed"));
     let mark = rig.fake.requests().len();
     let r = rig.run();
     assert_eq!((r.changed, r.files), (1, 0), "{r:?}");
     assert!(rig.requests_since(mark).iter().all(|q| !q.contains("ticket_attachment")), "{:?}", rig.requests_since(mark));
-    assert!(rig.note(1).contains("state: closed\n") && rig.note(1).contains("- [[Zammad-Tickets/10001 files/100-1-vpn client.log]]"));
+    assert!(rig.note(1).contains("state: closed\n") && rig.note(1).contains("- [[Zammad-Tickets/data/2026/11/10001 files/100-1-vpn client.log]]"));
 }
 
 // spec: ZAM-038, ZAM-039
@@ -402,7 +414,7 @@ fn zam_045_a_folder_that_leaves_the_vault_is_refused_and_a_name_that_is_taken_ge
     assert!(r.stopped.as_deref().unwrap().contains("not inside the vault"), "{r:?}");
     assert!(!rig.base.path().join("outside").exists() && rig.fake.requests().is_empty());
     rig.account.folder = "Tickets/Work".into();
-    let dir = rig.root().join("Tickets/Work");
+    let dir = rig.root().join("Tickets/Work/2026/11");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("10001 Ticket 1 about printers.md"), "a note of the person's own\n").unwrap();
     let r = rig.run();
@@ -418,6 +430,7 @@ fn zam_050_a_note_that_the_person_renamed_or_moved_within_the_folder_is_still_th
     rig.run();
     let dir = rig.root().join("Zammad-Tickets");
     let old = index(&dir, "Work")[&2].clone();
+    assert_eq!(old.parent().unwrap(), dir.join("2026/11"), "the note is in the month of the ticket's creation (ZAM-050)");
     std::fs::rename(&old, dir.join("My own name for it.md")).unwrap();
     rig.touch(2, |t| t["state"] = json!("open"));
     let r = rig.run();
@@ -487,6 +500,100 @@ fn zam_009_what_a_run_reports_names_no_title_no_person_and_no_token() {
     assert!(!format!("{:?}", rig.client).contains(TOKEN));
 }
 
+// spec: ZAM-050, ZAM-053
+#[test]
+fn zam_050_a_note_and_its_files_are_in_the_month_the_ticket_was_created_and_stay_there() {
+    let rig = Rig::new(2);
+    {
+        let mut g = rig.fake.state.lock().unwrap();
+        g.tickets[1]["created_at"] = json!("2025-03-15T12:00:00.000Z");
+        g.articles.get_mut(&2).unwrap()[0]["attachments"] = json!([{"id": 1, "filename": "a.log", "size": 3, "preferences": {"Mime-Type": "text/plain"}}]);
+        g.attachments.insert((2, 200, 1), b"abc".to_vec());
+    }
+    let r = rig.run();
+    assert_eq!((r.new, r.files), (2, 1), "{r:?}");
+    let root = rig.root().join("Zammad-Tickets");
+    assert!(root.join("2026/11/10001 Ticket 1 about printers.md").is_file() && root.join("2025/03/10002 Ticket 2 about printers.md").is_file());
+    assert!(rig.note(2).contains("- [[Zammad-Tickets/data/2025/03/10002 files/200-1-a.log]]"), "{}", rig.note(2));
+    assert_eq!(std::fs::read(root.join("data/2025/03/10002 files/200-1-a.log")).unwrap(), b"abc");
+    // the notes are found below the folder, the files of `data/` are no notes: a markdown file there is not looked at
+    std::fs::write(root.join("data/2025/03/10002 files/other.md"), "---\ntype: zammad-ticket\nzammad-account: Work\nzammad-id: 9\n---\n").unwrap();
+    assert_eq!(index(&root, "Work").len(), 2);
+    // a new article and a change of the ticket do not move anything, whatever day the sync runs on
+    rig.touch(2, |t| t["state"] = json!("open"));
+    let r = rig.run();
+    assert_eq!((r.new, r.changed), (0, 1), "{r:?}");
+    assert!(root.join("2025/03/10002 Ticket 2 about printers.md").is_file() && !root.join("2026/11/10002 Ticket 2 about printers.md").exists());
+    assert_eq!(rig.files().len(), 4, "two notes, the file and the stray one");
+}
+
+/// A pretend Zammad whose one ticket has an HTML article with these files: `shot.png` (Content-ID `shot@example`),
+/// `plan.png` (inline, no Content-ID), `huge.png` (over the cap), `unused.png` (Content-ID) and `notes.txt`.
+fn picture_rig(body: &str) -> Rig {
+    let mut rig = Rig::new(1);
+    rig.account.max_file_mb = 1;
+    {
+        let mut g = rig.fake.state.lock().unwrap();
+        let a = &mut g.articles.get_mut(&1).unwrap()[0];
+        a["content_type"] = json!("text/html");
+        a["body"] = json!(body);
+        a["attachments"] = json!([
+            {"id": 1, "filename": "shot.png", "size": 4, "preferences": {"Mime-Type": "image/png", "Content-ID": "<shot@example>", "Content-Disposition": "inline"}},
+            {"id": 2, "filename": "plan.png", "size": 5, "preferences": {"Mime-Type": "image/png", "Content-Disposition": "inline"}},
+            {"id": 3, "filename": "huge.png", "size": 2_000_000, "preferences": {"Mime-Type": "image/png", "Content-ID": "<huge@example>"}},
+            {"id": 4, "filename": "unused.png", "size": 6, "preferences": {"Mime-Type": "image/png", "Content-ID": "<unused@example>"}},
+            {"id": 5, "filename": "notes.txt", "size": 2}]);
+        g.attachments.insert((1, 100, 1), b"\x89PNG".to_vec());
+        g.attachments.insert((1, 100, 2), b"\x89PNG2".to_vec());
+        g.attachments.insert((1, 100, 4), b"\x89PNG3\x00".to_vec());
+        g.attachments.insert((1, 100, 5), b"ab".to_vec());
+    }
+    rig
+}
+
+// spec: ZAM-058
+#[test]
+fn zam_058_a_picture_of_the_mail_stands_between_its_paragraphs_and_is_not_listed_below() {
+    let body = r#"<p>Before</p><img src="cid:shot@example" alt="x"><p>Middle</p><img src="https://zammad.example/api/v1/ticket_attachment/1/100/2?view=inline"><p>After</p><img src="cid:huge@example">"#;
+    let rig = picture_rig(body);
+    let r = rig.run();
+    assert_eq!((r.files, r.too_big, r.logos), (4, 1, 0), "{r:?}");
+    let n = rig.note(1);
+    let dir = "Zammad-Tickets/data/2026/11/10001 files";
+    let text = format!("Before\n\n![[{dir}/100-1-shot.png]]\n\nMiddle\n\n![[{dir}/100-2-plan.png]]\n\nAfter\n\nNot downloaded: huge.png, 2.0 MB, [open in Zammad](");
+    assert!(n.contains(&text), "{n}");
+    // the picture without an <img> and the other file are listed below, the ones in the text are not
+    assert!(n.contains(&format!("\n\n- ![[{dir}/100-4-unused.png]]\n- [[{dir}/100-5-notes.txt]]\n")), "{n}");
+    assert_eq!(n.matches("100-1-shot.png").count(), 1, "{n}");
+    assert_eq!(n.matches("Not downloaded: huge.png").count(), 1, "the link back to Zammad stands once, in the text: {n}");
+    // a change of the ticket keeps the note and downloads nothing
+    rig.touch(1, |t| t["state"] = json!("closed"));
+    let mark = rig.fake.requests().len();
+    let r = rig.run();
+    assert_eq!((r.changed, r.files), (1, 0), "{r:?}");
+    assert!(rig.requests_since(mark).iter().all(|q| !q.contains("ticket_attachment")), "{:?}", rig.requests_since(mark));
+    let after = rig.note(1);
+    assert!(after.contains(&text) && after.contains("state: closed\n"), "{after}");
+}
+
+// spec: ZAM-058, ZAM-054
+#[test]
+fn zam_058_a_repeated_logo_is_left_out_with_its_img_and_a_picture_that_could_not_be_read_leaves_nothing() {
+    let rig = picture_rig(r#"<p>Hello</p><img src="cid:shot@example"><img src="cid:unused@example"><img src="/api/v1/ticket_attachment/1/100/2"><p>Bye</p>"#);
+    {
+        // the same small picture twice: the second one is a repeated logo; the third one cannot be read
+        let mut g = rig.fake.state.lock().unwrap();
+        g.attachments.insert((1, 100, 4), b"\x89PNG".to_vec());
+        g.attachments.remove(&(1, 100, 2));
+    }
+    let r = rig.run();
+    assert_eq!((r.logos, r.files), (1, 2), "{r:?}");
+    assert!(r.lacked.iter().any(|l| l == "attachments"), "{r:?}");
+    let n = rig.note(1);
+    assert!(n.contains("Hello\n\n![[Zammad-Tickets/data/2026/11/10001 files/100-1-shot.png]]\n\nBye\n"), "{n}");
+    assert!(!n.contains("100-4-unused.png") && !n.contains("100-2-plan.png"), "{n}");
+}
+
 // spec: ZAM-036
 #[test]
 fn zam_036_no_code_of_the_sync_deletes_trashes_or_moves_a_note_a_folder_or_a_file() {
@@ -506,4 +613,34 @@ fn zam_036_no_code_of_the_sync_deletes_trashes_or_moves_a_note_a_folder_or_a_fil
         scanned += 1;
     }
     assert!(scanned >= 8, "the scan looked at the module's files: {scanned}");
+}
+
+// spec: ZAM-048, ZAM-049
+#[test]
+fn zam_049_a_ticket_older_than_the_horizon_or_retired_is_not_fetched_and_an_anonymized_note_is_left_alone() {
+    let rig = Rig::new(3);
+    let (root, state, cancel) = (rig.root(), rig.state(), Cancel::default());
+    let go = |horizon: Option<i64>| (std::fs::remove_file(&state).ok(), run(&Run { account: &rig.account, client: &rig.client, root: &root, state_path: &state, confirmed: true, cancel: &cancel, horizon }, |_, _| {})).1;
+    // every ticket was updated 2026-11-28: a horizon after that skips them all
+    let after = crate::zammad::client::parse_iso_utc("2026-11-29T00:00:00.000Z");
+    let r = go(after);
+    assert_eq!((r.new, r.skipped), (0, 3));
+    assert!(r.line().contains("3 skipped"));
+    // a horizon before that fetches them
+    let r = go(crate::zammad::client::parse_iso_utc("2026-11-01T00:00:00.000Z"));
+    assert_eq!((r.new, r.skipped), (3, 0));
+    // a retired id is skipped
+    let mut retired = crate::zammad::retention::Retired::default();
+    retired.ids.insert(2);
+    retired.save(&crate::zammad::retention::retired_path(&state)).unwrap();
+    let r = go(None);
+    assert_eq!((r.unchanged, r.skipped), (2, 1));
+    // an anonymized note is never rewritten, even when Zammad has a newer ticket
+    let p = index(&root.join("Zammad-Tickets"), "Work").remove(&1).unwrap();
+    let text = std::fs::read_to_string(&p).unwrap().replacen("zammad-queries:", "zammad-anonymized: 2026-12-01\nzammad-queries:", 1);
+    std::fs::write(&p, &text).unwrap();
+    rig.fake.state.lock().unwrap().tickets[0]["updated_at"] = json!("2026-11-29T09:00:00.000Z");
+    let r = go(None);
+    assert!(r.skipped >= 2 && r.changed == 0, "{r:?}");
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
 }

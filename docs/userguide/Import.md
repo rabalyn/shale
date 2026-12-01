@@ -21,6 +21,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
   Import → Import Word files as notes** and pandoc is installed (see below). Otherwise it is saved as an
   attachment, as before; if the box is ticked but pandoc is missing, the dialog says "pandoc was not found
   (Settings → Import)".
+- Notes made of a mail or an event also get the property `imported` with the day of the import; it is what keeps them out of [[Unlinked notes]] and the search words `orphan` and `no-backlinks`. Files, text and Word files you import get none, they are your own notes.
 - **Text from other people stays text.** What a mail, an event (its title, place, organizer, attendees and
   description), a saved post or a Word file says never becomes a link or an embed of your vault: `[[…]]`,
   `![[…]]` and `file:` addresses are made inert, names, handles and addresses are written on one line, and a

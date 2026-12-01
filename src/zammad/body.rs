@@ -12,13 +12,66 @@ use crate::social::markup::{decode_entities, md_url, read_tag, Tag};
 /// The deepest quote level written; deeper quotes stay on this level.
 const MAX_DEPTH: usize = 20;
 
+/// A file of the article that an `<img>` of its HTML may show (ZAM-058).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Inline {
+    /// the attachment's id (the last part of a `/api/v1/ticket_attachment/<ticket>/<article>/<id>` address)
+    pub(crate) id: u64,
+    /// its `Content-ID` without the `<>`, for `src="cid:…"`; empty when it has none
+    pub(crate) content_id: String,
+    /// what the picture becomes at its place in the text (the embed, or the link back to Zammad); None: the picture is left out
+    pub(crate) md: Option<String>,
+}
+
+/// An article body as Markdown and the files whose `<img>` it held.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Body {
+    pub(crate) text: String,
+    /// the ids of the files that were put into the text: they are not listed below it again
+    pub(crate) used: Vec<u64>,
+}
+
 /// An article body as Markdown, by its `content_type`.
-pub(crate) fn body_to_markdown(body: &str, content_type: &str) -> String {
+pub(crate) fn body_to_markdown(body: &str, content_type: &str, inline: &[Inline]) -> Body {
     if content_type.trim().to_ascii_lowercase().starts_with("text/html") {
-        html_to_markdown(body)
+        html_to_markdown(body, inline)
     } else {
-        text_to_markdown(body)
+        Body { text: text_to_markdown(body), used: Vec::new() }
     }
+}
+
+/// The file an `src` names: `cid:<content-id>` (percent-encoded or not), or the address of Zammad's
+/// download (`/api/v1/ticket_attachment/<ticket>/<article>/<attachment>?view=inline`, absolute or not).
+fn inline_of<'a>(src: &str, inline: &'a [Inline]) -> Option<&'a Inline> {
+    let src = src.trim();
+    if src.len() > 4 && src.is_char_boundary(4) && src[..4].eq_ignore_ascii_case("cid:") {
+        let wanted = src[4..].trim().trim_matches(['<', '>']);
+        let decoded = percent_decode(src[4..].trim());
+        let decoded = decoded.trim().trim_matches(['<', '>']);
+        return inline.iter().find(|i| !i.content_id.is_empty() && (i.content_id == wanted || i.content_id == decoded));
+    }
+    let path = src.split(['?', '#']).next().unwrap_or("");
+    let rest = path.split_once("/ticket_attachment/")?.1;
+    let parts: Vec<&str> = rest.split('/').collect();
+    let id: u64 = if parts.len() == 3 { parts[2].parse().ok()? } else { return None };
+    inline.iter().find(|i| i.id == id)
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = if bytes[i] == b'%' { s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) } else { None };
+        if let Some(b) = hex {
+            out.push(b);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// A plain-text body: line ends are normalised and trailing spaces dropped; the author's own `>`
@@ -105,6 +158,10 @@ struct Converter {
     pre: Option<String>,
     /// inside an inline `<code>`: its text is not escaped
     in_code: bool,
+    /// the files of the article that an `<img>` may show (ZAM-058)
+    inline: Vec<Inline>,
+    /// the ids of those that were put into the text
+    used: Vec<u64>,
 }
 
 impl Converter {
@@ -327,7 +384,18 @@ impl Converter {
             ("a", false) => self.links.push((self.cur.len(), tag.attr("href").unwrap_or("").to_string())),
             ("a", true) => self.close_link(),
             ("img", _) => {
-                if let Some(alt) = tag.attr("alt").map(str::trim).filter(|a| !a.is_empty()) {
+                // the picture of the article stands where it was pasted; one that is left out leaves nothing (ZAM-058)
+                if let Some(found) = tag.attr("src").and_then(|s| inline_of(s, &self.inline)).cloned() {
+                    if !self.used.contains(&found.id) {
+                        self.used.push(found.id);
+                    }
+                    if let Some(md) = found.md {
+                        if !self.cur.is_empty() && !self.cur.ends_with(' ') {
+                            self.cur.push(' ');
+                        }
+                        self.cur.push_str(&md);
+                    }
+                } else if let Some(alt) = tag.attr("alt").map(str::trim).filter(|a| !a.is_empty()) {
                     self.text(alt);
                 }
             }
@@ -336,9 +404,9 @@ impl Converter {
     }
 }
 
-/// The HTML of an article as Markdown.
-pub(crate) fn html_to_markdown(html: &str) -> String {
-    let mut c = Converter { lines: Lines::default(), cur: String::new(), quotes: 0, lists: Vec::new(), pending_marker: None, marks: Vec::new(), links: Vec::new(), pre: None, in_code: false };
+/// The HTML of an article as Markdown; an `<img>` that shows one of `inline` becomes its `md` at its place.
+pub(crate) fn html_to_markdown(html: &str, inline: &[Inline]) -> Body {
+    let mut c = Converter { lines: Lines::default(), cur: String::new(), quotes: 0, lists: Vec::new(), pending_marker: None, marks: Vec::new(), links: Vec::new(), pre: None, in_code: false, inline: inline.to_vec(), used: Vec::new() };
     let mut rest = html;
     while let Some(p) = rest.find('<') {
         c.text(&decode_entities(&rest[..p]));
@@ -372,7 +440,7 @@ pub(crate) fn html_to_markdown(html: &str) -> String {
     c.text(&decode_entities(rest));
     c.end_pre();
     c.flush();
-    c.lines.render()
+    Body { text: c.lines.render(), used: c.used }
 }
 
 /// A line of text that would be read as a block (a quote, a heading, a list item) gets its first

@@ -204,6 +204,7 @@ mod sidebar_tests;
 mod sidebar_ui;
 mod site_export;
 mod social;
+mod source_folders;
 #[cfg(test)]
 mod start_dialog_tests;
 mod syntax;
