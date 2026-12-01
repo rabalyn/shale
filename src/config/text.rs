@@ -256,7 +256,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("search.sources", "The sources a query without a prefix looks in and lists, from notes, mail, posts and chat. The buttons above the results change it with Shift+click. An empty or unknown list means all four."),
     ("clipper", "The web clipper's clip target: where the notes of saved web pages go. Shale is the only one that changes these settings; the browser extension asks Shale to change them."),
     ("clipper.vault", "The folder of the vault that saved web pages go to; one of the vaults Shale knows. Left out: the vault opened last. A vault that Shale forgot stays here and is shown as missing; the clips wait until another vault is chosen."),
-    ("clipper.folder", "The folder in that vault where the notes of saved web pages go (default webclipper; empty: the default)."),
+    ("clipper.folder", "The folder, relative to the addons folder of that vault, where the notes of saved web pages go (default Clips; empty: the default)."),
     ("clipper.rev", "Counts every change of the clip target, so the browser extension notices that its copy is old. Do not change it."),
     ("updates", "What Shale does about new releases on GitHub. SHALE_UPDATES=off in the environment switches it off whatever is set here."),
     ("updates.mode", "Ask (not chosen yet: the first update found asks), Off (no request, no notice), Notify (say a new version is out), Download (download and check it in the background) or Install (download, check and install it; you restart when you like)."),

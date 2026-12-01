@@ -312,7 +312,7 @@ never written into a vault. Settings → Import → Web clipper changes it, and 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `clipper.vault` | left out (the vault opened last) | the folder of the clip vault, one of the known vaults, picked in the Settings window by the vault's name; a vault that Shale forgot (Close) stays set and is shown as "missing", and clips wait until another is picked or the vault is known again |
-| `clipper.folder` | `webclipper` | the folder in the clip vault; no `..`, no drive; an empty field (or `/`) is the default folder, never the top folder of the vault; changed when the field is left |
+| `clipper.folder` | `Clips` | the folder in the clip vault, **relative to its addons folder** (so `addons/Clips`); no `..`, no drive; an empty field (or `/`) is the default folder, never the top of the addons folder; changed when the field is left |
 | `clipper.rev` | 0 | counts every change of the clip target; the browser extension asks for a change with the number it last saw, and a request on an old number is dropped |
 | `clipper.show_import_dialog` | on (until the first clip of the vault asks) | in the clip vault's own settings file, not in `config.toml`; Settings → Import, "Show the Import dialog" (changeable while the clip vault is the open vault): on, a page saved with Save to vault opens the Import dialog, where the folder, the tags and the file name can be changed; off, it is written at once. Save to Shale with Import dialog always opens it. The first clip for a vault that has no answer yet asks the question once |
 

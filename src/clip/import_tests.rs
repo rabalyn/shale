@@ -1,6 +1,6 @@
 //! The import of the spool (CLIP-009, CLIP-010, CLIP-012, CLIP-036, CLIP-039, CLIP-046 to CLIP-048, CLIP-066).
 
-use super::import::{import_spool, quarantine, write_clip, Cannot, Target, QUARANTINE};
+use super::import::{import_spool, quarantine, write_clip, write_clip_limited, Cannot, Target, QUARANTINE};
 use super::{receive, Clip, Message};
 use serde_json::json;
 use std::fs;
@@ -8,6 +8,18 @@ use std::path::{Path, PathBuf};
 use test_dir::TestDir;
 
 const NOW: i64 = 1_790_000_000;
+const ADDONS: &str = "addons";
+
+/// `<YYYY>/<MM>` of NOW in local time (ADDON-010).
+fn month() -> PathBuf {
+    let (y, m) = crate::addons::layout::month_of(NOW);
+    PathBuf::from(format!("{y:04}")).join(format!("{m:02}"))
+}
+
+/// The vault-relative folder of the notes of the clip folder `folder` (below the default addons folder) at NOW.
+fn notes_of(folder: &str) -> PathBuf {
+    Path::new(ADDONS).join(folder).join(month())
+}
 
 fn png(seed: u8) -> String {
     let mut out = Vec::new();
@@ -41,19 +53,19 @@ fn read(root: &Path, rel: &Path) -> String {
 }
 
 fn target(root: &Path, show_dialog: bool) -> Target {
-    Target { root: root.to_path_buf(), folder: "Clips".into(), show_dialog: Some(show_dialog) }
+    Target { root: root.to_path_buf(), addons: ADDONS.into(), folder: "Clips".into(), show_dialog: Some(show_dialog) }
 }
 
 // spec: CLIP-036
 #[test]
 fn clip_036_the_note_has_front_matter_with_the_address_the_title_the_time_and_the_type() {
     let vault = TestDir::new("clip-front");
-    let written = write_clip(vault.path(), "Clips", &clip("A \"title\"", "<p>text</p>", json!({})), NOW).unwrap();
+    let written = write_clip(vault.path(), ADDONS, "Clips", &clip("A \"title\"", "<p>text</p>", json!({})), NOW).unwrap();
     let note = read(vault.path(), &written.note);
     assert!(note.starts_with("---\ntype: \"web-clip\"\nurl: \"https://example.org/a?x=1\"\ntitle: \"A \\\"title\\\"\"\ndate: 20"), "{note}");
     assert!(note.contains("\n---\n\n# A \"title\"\n\ntext\n") || note.contains("\n---\n\n# A \"title\"\n\ntext"), "{note}");
     assert!(!note.contains("selection"));
-    let selection = write_clip(vault.path(), "Clips", &clip("S", "<p>x</p>", json!({"scope": "selection"})), NOW).unwrap();
+    let selection = write_clip(vault.path(), ADDONS, "Clips", &clip("S", "<p>x</p>", json!({"scope": "selection"})), NOW).unwrap();
     assert!(read(vault.path(), &selection.note).contains("\nselection: true\n"));
 }
 
@@ -62,8 +74,8 @@ fn clip_036_the_note_has_front_matter_with_the_address_the_title_the_time_and_th
 fn clip_012_a_hostile_title_makes_a_safe_name_in_the_clip_folder() {
     let vault = TestDir::new("clip-names");
     for title in ["../../evil", "", "   ", "a/b\\c:d*e?", &"long ".repeat(100), "CON", ".hidden", "x\ny"] {
-        let written = write_clip(vault.path(), "Clips/Web", &clip(title, "<p>t</p>", json!({})), NOW).unwrap();
-        assert_eq!(written.note.parent().unwrap(), Path::new("Clips/Web"), "{title}");
+        let written = write_clip(vault.path(), ADDONS, "Clips/Web", &clip(title, "<p>t</p>", json!({})), NOW).unwrap();
+        assert_eq!(written.note.parent().unwrap(), notes_of("Clips/Web"), "{title}");
         let name = written.note.file_name().unwrap().to_string_lossy().into_owned();
         assert!(name.starts_with("20") && name.ends_with(".md") && name.len() <= 127, "{title}: {name}");
         assert!(!name.contains(['/', '\\', ':', '*', '?', '\n']), "{name}");
@@ -75,8 +87,8 @@ fn clip_012_a_hostile_title_makes_a_safe_name_in_the_clip_folder() {
 #[test]
 fn clip_012_a_second_clip_of_the_same_page_is_a_second_note() {
     let vault = TestDir::new("clip-twice");
-    let a = write_clip(vault.path(), "Clips", &clip("Same", "<p>one</p>", json!({})), NOW).unwrap();
-    let b = write_clip(vault.path(), "Clips", &clip("Same", "<p>two</p>", json!({})), NOW).unwrap();
+    let a = write_clip(vault.path(), ADDONS, "Clips", &clip("Same", "<p>one</p>", json!({})), NOW).unwrap();
+    let b = write_clip(vault.path(), ADDONS, "Clips", &clip("Same", "<p>two</p>", json!({})), NOW).unwrap();
     assert_ne!(a.note, b.note);
     assert!(read(vault.path(), &a.note).contains("one") && read(vault.path(), &b.note).contains("two"));
     assert!(b.note.to_string_lossy().ends_with(" 2.md"), "{:?}", b.note);
@@ -87,13 +99,14 @@ fn clip_012_a_second_clip_of_the_same_page_is_a_second_note() {
 fn clip_012_a_bad_folder_or_a_missing_vault_is_a_reason_to_wait() {
     let vault = TestDir::new("clip-cannot");
     let c = clip("T", "<p>t</p>", json!({}));
-    assert!(matches!(write_clip(vault.path(), "../out", &c, NOW), Err(Cannot::Folder(_))));
-    assert!(matches!(write_clip(vault.path(), "~/x", &c, NOW), Err(Cannot::Folder(_))));
-    assert_eq!(write_clip(&vault.path().join("gone"), "Clips", &c, NOW), Err(Cannot::NoVault));
+    assert!(matches!(write_clip(vault.path(), ADDONS, "../out", &c, NOW), Err(Cannot::Folder(_))));
+    assert!(matches!(write_clip(vault.path(), ADDONS, "~/x", &c, NOW), Err(Cannot::Folder(_))));
+    assert_eq!(write_clip(&vault.path().join("gone"), ADDONS, "Clips", &c, NOW), Err(Cannot::NoVault));
     assert!(!vault.path().join("gone").exists());
     // a folder that is a file cannot be made
-    fs::write(vault.path().join("Clips"), "x").unwrap();
-    assert!(matches!(write_clip(vault.path(), "Clips", &c, NOW), Err(Cannot::Folder(_))));
+    fs::create_dir(vault.path().join(ADDONS)).unwrap();
+    fs::write(vault.path().join(ADDONS).join("Clips"), "x").unwrap();
+    assert!(matches!(write_clip(vault.path(), ADDONS, "Clips", &c, NOW), Err(Cannot::Folder(_))));
 }
 
 // spec: CLIP-057, CLIP-012
@@ -101,8 +114,8 @@ fn clip_012_a_bad_folder_or_a_missing_vault_is_a_reason_to_wait() {
 fn clip_057_a_clip_with_an_empty_folder_goes_to_the_default_folder_and_never_to_the_top_of_the_vault() {
     let vault = TestDir::new("clip-top");
     for folder in ["", "/", "."] {
-        let written = write_clip(vault.path(), folder, &clip("Top", "<p>t</p>", json!({})), NOW).unwrap();
-        assert_eq!(written.note.parent().unwrap(), Path::new("webclipper"), "{folder:?}");
+        let written = write_clip(vault.path(), ADDONS, folder, &clip("Top", "<p>t</p>", json!({})), NOW).unwrap();
+        assert_eq!(written.note.parent().unwrap(), notes_of("Clips"), "{folder:?}");
     }
     assert!(files(vault.path()).is_empty(), "no note in the top folder");
 }
@@ -122,18 +135,23 @@ fn clip_046_47_48_a_picture_is_a_file_named_by_its_hash_and_a_failed_one_is_a_li
             {"src": "https://e.org/bad.png", "mime": "image/png", "data": "AAAA"},
         ]}),
     );
-    let written = write_clip(vault.path(), "Clips", &c, NOW).unwrap();
+    let written = write_clip(vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
     assert_eq!(written.images.len(), 1);
     let image = &written.images[0];
     let name = image.file_name().unwrap().to_string_lossy().into_owned();
-    assert!(image.starts_with("z_media") && name.len() == 68 && name.ends_with(".png"), "{image:?}");
+    // spec: ADDON-018 the pictures are in the note's own files folder below data/
+    let note_name = written.note.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(image.parent().unwrap(), Path::new(ADDONS).join("Clips/data").join(month()).join(format!("{} files", note_name.strip_suffix(".md").unwrap())));
+    assert!(name.len() == 68 && name.ends_with(".png"), "{image:?}");
     assert!(fs::read(vault.path().join(image)).unwrap().starts_with(b"\x89PNG"));
     let path = image.to_string_lossy().replace('\\', "/");
     let note = read(vault.path(), &written.note);
     assert!(note.contains(&format!("![[{path}|A x pic]] ![[{path}|again]] [vec](https://e.org/vec.svg) [bad](https://e.org/bad.png) inline ..")), "{note}");
-    // the same picture in a second clip is the same file
-    let again = write_clip(vault.path(), "Clips", &clip("More", "<img src=\"https://e.org/1.png\">", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)}]})), NOW).unwrap();
-    assert_eq!(again.images, written.images);
+    // the same picture twice in a clip is one file; a second clip has its own files folder with the same name
+    assert_eq!(fs::read_dir(vault.path().join(image.parent().unwrap())).unwrap().count(), 1);
+    let again = write_clip(vault.path(), ADDONS, "Clips", &clip("More", "<img src=\"https://e.org/1.png\">", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)}]})), NOW).unwrap();
+    assert_eq!(again.images[0].file_name(), image.file_name());
+    assert_ne!(again.images[0].parent(), image.parent());
     assert_eq!(fs::read_dir(vault.path().join(image.parent().unwrap())).unwrap().count(), 1);
 }
 
@@ -142,11 +160,11 @@ fn clip_046_47_48_a_picture_is_a_file_named_by_its_hash_and_a_failed_one_is_a_li
 fn clip_047_an_image_that_stays_a_link_keeps_its_alt_and_its_address() {
     let vault = TestDir::new("clip-image-link");
     let html = "<img src=\"https://e.org/a.png\" alt=\"A cat\"><img src=\"javascript:x\" alt=\"js\"><img src=\"https://e.org/b.png\">";
-    let written = write_clip(vault.path(), "Clips", &clip("L", html, json!({})), NOW).unwrap();
+    let written = write_clip(vault.path(), ADDONS, "Clips", &clip("L", html, json!({})), NOW).unwrap();
     assert!(written.images.is_empty());
     let note = read(vault.path(), &written.note);
     assert!(note.contains("[A cat](https://e.org/a.png)js[image](https://e.org/b.png)"), "{note}");
-    assert!(!vault.path().join("z_media").exists());
+    assert!(!vault.path().join("z_media").exists() && !vault.path().join(ADDONS).join("Clips/data").exists());
 }
 
 // spec: CLIP-047
@@ -156,7 +174,7 @@ fn clip_047_an_unsaved_picture_in_a_link_is_not_written_in_the_text_of_the_link(
     let html = "<p><a href=\"https://e.org/shaman\"><img src=\"https://e.org/shaman.jpg\" alt=\"Shaman\"><span>Shaman Guide</span></a> \
                 <a href=\"https://e.org/saved\"><img src=\"https://e.org/1.png\" alt=\"Saved\"><span>Saved Guide</span></a></p>";
     let c = clip("Cards", html, json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)}]}));
-    let written = write_clip(vault.path(), "Clips", &c, NOW).unwrap();
+    let written = write_clip(vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
     let note = read(vault.path(), &written.note);
     let path = written.images[0].to_string_lossy().replace('\\', "/");
     assert!(note.contains(&format!("[Shaman Guide](https://e.org/shaman) [![[{path}|Saved]]Saved Guide](https://e.org/saved)")), "{note}");
@@ -182,7 +200,7 @@ fn clip_009_every_file_of_the_spool_becomes_a_note_and_the_spool_is_empty_after(
     assert_eq!(report.imported.len(), 2);
     assert!(report.quarantined.is_empty() && report.for_dialog.is_empty() && report.waiting.is_none() && report.requests.is_empty());
     assert!(files(&spool).is_empty());
-    assert_eq!(files(&vault.join("Clips")).len(), 2);
+    assert_eq!(files(&vault.join(notes_of("Clips"))).len(), 2);
     assert_eq!(report.imported.iter().map(|w| w.images.len()).sum::<usize>(), 1);
 }
 
@@ -201,7 +219,7 @@ fn clip_009_the_setting_and_the_action_decide_whether_a_clip_waits_for_the_dialo
     // the setting is on: both wait, nothing is written
     let again = import_spool(&spool, &|| Some(target(&vault, true)), NOW);
     assert_eq!((again.imported.len(), again.for_dialog.len()), (0, 1));
-    assert_eq!(files(&vault.join("Clips")).len(), 1);
+    assert_eq!(files(&vault.join(notes_of("Clips"))).len(), 1);
 }
 
 // spec: CLIP-010
@@ -288,7 +306,7 @@ fn clip_063_a_request_file_that_does_not_parse_is_quarantined_and_a_good_one_is_
 #[test]
 fn clip_068_a_clip_note_writes_its_header_once_as_front_matter_like_an_imported_post() {
     let vault = TestDir::new("clip-shape");
-    let written = write_clip(vault.path(), "Clips", &clip("A: \"quoted\" #title", "<p>text</p>", json!({"scope": "selection"})), NOW).unwrap();
+    let written = write_clip(vault.path(), ADDONS, "Clips", &clip("A: \"quoted\" #title", "<p>text</p>", json!({"scope": "selection"})), NOW).unwrap();
     let note = read(vault.path(), &written.note);
     // the front matter is the one record of the header, read by the reader every note goes through
     let values = crate::markdown::front_matter_values(&note);
@@ -314,7 +332,7 @@ fn clip_049_the_poster_of_a_video_is_a_picture_in_the_vault_and_the_video_stays_
     let vault = TestDir::new("clip-video");
     let html = "<video src=\"https://e.org/v.mp4\" title=\"Talk\" alt=\"65\"><img src=\"https://e.org/poster.png\"></video>";
     let c = clip("V", html, json!({"images": [{"src": "https://e.org/poster.png", "mime": "image/png", "data": png(3)}]}));
-    let written = write_clip(vault.path(), "Clips", &c, NOW).unwrap();
+    let written = write_clip(vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
     assert_eq!(written.images.len(), 1);
     let note = read(vault.path(), &written.note);
     let path = written.images[0].to_string_lossy().replace('\\', "/");
@@ -356,7 +374,7 @@ fn clip_066_a_vault_gets_the_note_and_the_pictures_and_nothing_else() {
     import_spool(&spool, &|| Some(target(&vault, false)), NOW);
     let mut top: Vec<String> = fs::read_dir(&vault).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     top.sort();
-    assert_eq!(top, ["Clips", "z_media"]);
+    assert_eq!(top, ["addons"], "the pictures are below the clip folder, not in z_media/");
     assert!(!vault.join(".shale").exists());
 }
 
@@ -369,7 +387,7 @@ fn clip_083_a_small_picture_keeps_the_size_the_page_drew_it_at_and_a_large_one_d
                 <img src=\"https://e.org/i.png\" alt=\"tall\" width=\"18\" height=\"33\"> <img src=\"https://e.org/i.png\" alt=\"none\"> <img src=\"https://e.org/i.png\" alt=\"bad\" width=\"18px\" height=\"18\"></p>\
                 <p><img src=\"https://e.org/gone.png\" alt=\"Gone\" width=\"18\" height=\"18\"></p>";
     let c = clip("Icons", html, json!({"images": [{"src": "https://e.org/i.png", "mime": "image/png", "data": png(1)}]}));
-    let written = write_clip(vault.path(), "Clips", &c, NOW).unwrap();
+    let written = write_clip(vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
     // the same picture is one file, whatever size it is drawn at
     assert_eq!(written.images.len(), 1);
     let path = written.images[0].to_string_lossy().replace('\\', "/");
@@ -385,7 +403,7 @@ fn clip_083_a_small_picture_keeps_the_size_the_page_drew_it_at_and_a_large_one_d
 fn clip_081_the_title_is_not_repeated_when_the_note_starts_with_the_same_heading() {
     let vault = TestDir::new("clip-title");
     let note_of = |title: &str, html: &str| {
-        let written = write_clip(vault.path(), "Clips", &clip(title, html, json!({})), NOW).unwrap();
+        let written = write_clip(vault.path(), ADDONS, "Clips", &clip(title, html, json!({})), NOW).unwrap();
         read(vault.path(), &written.note)
     };
     let same = note_of("Shaman Guide", "<h1>Shaman  guide</h1><p>text</p>");
@@ -399,6 +417,118 @@ fn clip_081_the_title_is_not_repeated_when_the_note_starts_with_the_same_heading
         let note = note_of("Same", html);
         assert!(note.contains("\n---\n\n# Same\n\n"), "{html}: {note}");
     }
+}
+
+// spec: ADDON-017
+#[test]
+fn addon_017_the_note_goes_to_the_month_of_the_capture_time_below_the_clip_folder_and_keeps_its_name() {
+    let vault = TestDir::new("clip-month");
+    let written = write_clip(vault.path(), ADDONS, "Clips", &clip("A page", "<p>t</p>", json!({})), NOW).unwrap();
+    assert_eq!(written.note.parent().unwrap(), notes_of("Clips"));
+    let (y, m, d) = crate::calendar::time::civil_from_days(crate::calendar::time::utc_to_local(NOW).0);
+    assert_eq!(written.note.file_name().unwrap().to_string_lossy(), format!("{y:04}-{m:02}-{d:02} A page.md"));
+    // another capture time is another month, in the same clip folder
+    let later = NOW + 60 * 86_400;
+    let other = write_clip(vault.path(), ADDONS, "Clips", &clip("A page", "<p>t</p>", json!({})), later).unwrap();
+    let (y2, m2) = crate::addons::layout::month_of(later);
+    assert_eq!(other.note.parent().unwrap(), Path::new(ADDONS).join("Clips").join(format!("{y2:04}")).join(format!("{m2:02}")));
+    assert_ne!(other.note.parent(), written.note.parent());
+    // the addons folder is the vault's setting, and the clip folder is relative to it
+    let own = write_clip(vault.path(), "Zusatz", "Web/Clips", &clip("A page", "<p>t</p>", json!({})), NOW).unwrap();
+    assert_eq!(own.note.parent().unwrap(), Path::new("Zusatz").join(notes_of("Web/Clips").strip_prefix(ADDONS).unwrap()));
+}
+
+// spec: ADDON-018, CLIP-046
+#[test]
+fn addon_018_the_pictures_go_to_data_month_and_the_files_folder_of_the_note_named_by_their_hash() {
+    let vault = TestDir::new("clip-data");
+    let c = clip(
+        "Pics",
+        "<img src=\"https://e.org/1.png\"><img src=\"https://e.org/2.png\">",
+        json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)}, {"src": "https://e.org/2.png", "mime": "image/png", "data": png(2)}]}),
+    );
+    let one = write_clip(vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
+    let two = write_clip(vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
+    let dir_of = |w: &super::import::Written| Path::new(ADDONS).join("Clips/data").join(month()).join(format!("{} files", w.note.file_stem().unwrap().to_string_lossy()));
+    assert_eq!(one.images.len(), 2);
+    for (w, n) in [(&one, ""), (&two, " 2")] {
+        assert_eq!(w.images.iter().map(|i| i.parent().unwrap().to_path_buf()).collect::<Vec<_>>(), [dir_of(w), dir_of(w)], "note{n}");
+        assert!(w.images.iter().all(|i| vault.path().join(i).is_file()));
+    }
+    assert_ne!(dir_of(&one), dir_of(&two), "each note has its own files folder");
+    assert!(dir_of(&two).to_string_lossy().ends_with(" 2 files"));
+    // the note embeds them by their vault path
+    let note = read(vault.path(), &one.note);
+    assert!(note.contains(&format!("![[{}]]", one.images[0].to_string_lossy().replace('\\', "/"))), "{note}");
+    assert!(!vault.path().join("z_media").exists());
+}
+
+// spec: ADDON-006, ADDON-004
+#[test]
+fn addon_006_a_clip_path_that_fails_the_check_on_use_writes_nothing_and_names_the_setting() {
+    let dir = TestDir::new("clip-refused");
+    let vault = dir.path().join("vault");
+    let c = clip("T", "<img src=\"https://e.org/1.png\">", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)}]}));
+    fs::create_dir_all(vault.join(ADDONS)).unwrap();
+    let outside = dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    // the clip folder: a name the rules refuse (text check)
+    for folder in ["../x", "C:/x", "a/../../b"] {
+        let Err(Cannot::Folder(why)) = write_clip(&vault, ADDONS, folder, &c, NOW) else { panic!("{folder}") };
+        assert!(why.contains("Clip folder"), "{why}");
+    }
+    // the addons folder: the vault root, `.shale` and a name that leaves the vault
+    for addons in [".", ".shale", "../out", ""] {
+        let Err(Cannot::Folder(why)) = write_clip(&vault, addons, "Clips", &c, NOW) else { panic!("{addons:?}") };
+        assert!(why.contains("Addons folder"), "{why}");
+    }
+    // a link that leads out of the addons folder, in the clip folder, in the month or in data/: checked on use
+    #[cfg(unix)]
+    for link in ["Clips".to_string(), "Clips/data".to_string(), format!("Clips/{}", month().display()), format!("Clips/data/{}", month().display())] {
+        let link = link.as_str();
+        let _ = fs::remove_dir_all(vault.join(ADDONS));
+        fs::create_dir_all(vault.join(ADDONS).join(Path::new(link).parent().unwrap())).unwrap();
+        std::os::unix::fs::symlink(&outside, vault.join(ADDONS).join(link)).unwrap();
+        let Err(Cannot::Folder(why)) = write_clip(&vault, ADDONS, "Clips", &c, NOW) else { panic!("{link}") };
+        assert!(why.contains("Clip folder") || why.contains("Addons folder"), "{link}: {why}");
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "{link}: nothing was written outside");
+    }
+    // a spool clip with such a folder stays in the spool and says why
+    #[cfg(unix)]
+    {
+        let spool = spool_with(dir.path(), &[message("Late", "<p>1</p>", json!({}))]);
+        let report = import_spool(&spool, &|| Some(Target { root: vault.clone(), addons: ADDONS.into(), folder: "Clips".into(), show_dialog: Some(false) }), NOW);
+        assert!(report.imported.is_empty() && report.waiting.as_deref().is_some_and(|w| w.contains("Clip folder")), "{report:?}");
+        assert_eq!(files(&spool).len(), 1);
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    }
+}
+
+// spec: ADDON-026, ADDON-017
+#[test]
+fn addon_026_a_path_over_the_limit_shortens_only_the_title_part_of_the_note_name() {
+    let vault = TestDir::new("clip-fit");
+    let title = "A very long title of a web page that does not fit into a note path with a limit";
+    let c = clip(title, "<p>t</p>", json!({}));
+    let full = write_clip_limited(vault.path(), ADDONS, "Clips", &c, NOW, None).unwrap();
+    let fits = |w: &super::import::Written, limit: usize| {
+        let units = |p: &Path| vault.path().join(p).to_string_lossy().encode_utf16().count();
+        units(&w.note) < limit && w.images.iter().all(|i| units(i) < limit)
+    };
+    // with no limit the name is whole
+    assert!(full.note.file_name().unwrap().to_string_lossy().ends_with(&format!("{title}.md")));
+    // a limit that the whole name passes: the date stays, the title is cut, the note and its pictures fit
+    let root_len = vault.path().to_string_lossy().encode_utf16().count();
+    let limit = root_len + 150;
+    let c = clip(title, "<img src=\"https://e.org/1.png\">", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)}]}));
+    let short = write_clip_limited(vault.path(), ADDONS, "Clips", &c, NOW, Some(limit)).unwrap();
+    let name = short.note.file_name().unwrap().to_string_lossy().into_owned();
+    let (y, m, d) = crate::calendar::time::civil_from_days(crate::calendar::time::utc_to_local(NOW).0);
+    assert!(name.starts_with(&format!("{y:04}-{m:02}-{d:02} A very")) && name.len() < full.note.file_name().unwrap().len(), "{name}");
+    assert!(fits(&short, limit), "{short:?}");
+    // the full title stays inside the note
+    assert!(read(vault.path(), &short.note).contains(&format!("title: \"{title}\"")));
+    assert!(read(vault.path(), &short.note).contains(&format!("# {title}\n")));
 }
 
 // spec: CLIP-039
