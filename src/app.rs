@@ -945,6 +945,7 @@ impl ShaleApp {
                 cleanup_file: crate::data_usage::cleanup::default_path(),
                 typst_packages: crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("typst-packages"),
                 zammad_state: crate::zammad::state::dir(),
+                mermaid: crate::mermaid::fonts::cache_home(),
                 zammad: Default::default(),
                 vault: None,
                 linked: Default::default(),

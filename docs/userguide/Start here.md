@@ -24,6 +24,7 @@ Writing and finding:
 - [[Writing a thesis]]: chapters as notes, citations from a `.bib` file, numbered figures and tables, a sample thesis to read and copy, and how to export it.
 - [[Reading view]]: the note without the markup.
 - [[Callouts]]: highlighted boxes (note, tip, warning, …) that can fold.
+- [[Diagrams]]: Mermaid diagrams (flowchart, state, pie, sequence, class, ER) drawn from a fenced block, and what stays code.
 - [[Search and pickers]]: find notes, text, mail and posts.
 - [[Search syntax]]: what you can type in a search, for notes, mail and posts.
 - [[Query blocks]]: a list or table of the notes a query finds, inside a note, that follows the vault.

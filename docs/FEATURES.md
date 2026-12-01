@@ -536,6 +536,38 @@ section of Settings → Keybindings that holds them.
   thesis of an English set has an English cover (TEX-096).
 - Every dialog is a window you can move by its title bar and resize from any edge or corner.
 
+## Diagrams (Mermaid)
+
+![A flowchart in the reading view](userguide/z_media/screenshots/diagram-flowchart.png)
+
+- A fenced block whose language is `mermaid` is a **diagram** in the reading view (MERM-001, ADR-0057, #738): a flowchart
+  (`flowchart` and `graph`, all five directions, node shapes, edge kinds and labels, subgraphs, `classDef`, `style` and
+  `linkStyle`), a state, pie, sequence, class or ER diagram. The renderer is a Rust crate (`mermaid-rs-renderer`, MIT) that is
+  always built in: no Node.js, no browser, no network. The text stays the note's text; nothing is written when a diagram is
+  drawn, and **Show code** under a diagram opens it.
+- It is painted by Shale with the editor's own drawing code (sharp at any zoom, in the theme's colours, light or dark, drawn
+  again when the theme changes), from a renderer-neutral list of shapes and text that the exports will read too. A block's
+  `%%{init: {theme: ..., themeVariables: ...}}%%` is applied by Shale (the library ignores it); the slices of a pie chart have a
+  palette of Shale's own.
+- The layout runs in a **confined helper process** of Shale's own executable that is **killed after 2 seconds**: a diagram
+  of more than 200 nodes or 120 edges (flowchart, state, class, ER), 60 participants or 1000 messages (sequence) or 200 slices (pie)
+  is not tried. A syntax error, an empty diagram, a timeout and what the renderer cannot do yet (the sequence messages `-x`,
+  `--x`, `-)` and `--)`, the invisible link `~~~`, the class annotation `<<...>>`) leave the **code block**, with one line under
+  it that says why. `->` is drawn like `->>` and an `actor` like a participant, which is not detected.
+- Text is measured with the system fonts; the crate's font cache is a folder of Shale's own (`<cache folder>/shale/mermaid`), a row
+  in Data usage ("Mermaid fonts"), not a hidden `~/.cache/mmdr`. Every other diagram type is code for now; the exports show a
+  diagram block as code until they learn it (the next parts of #738).
+
+![A state diagram](userguide/z_media/screenshots/diagram-state.png)
+
+![A pie chart](userguide/z_media/screenshots/diagram-pie.png)
+
+![A sequence diagram](userguide/z_media/screenshots/diagram-sequence.png)
+
+![A class diagram](userguide/z_media/screenshots/diagram-class.png)
+
+![An ER diagram](userguide/z_media/screenshots/diagram-er.png)
+
 ## Tabs
 
 - Drag a tab left or right to reorder it; a marker shows where it will land. A click without

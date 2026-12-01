@@ -135,6 +135,7 @@ mod math_ui_tests;
 #[cfg(feature = "matrix")]
 mod matrix;
 mod media;
+mod mermaid;
 #[cfg(test)]
 mod modal_keys_ui_tests;
 mod netguard;
@@ -388,6 +389,15 @@ fn main() -> eframe::Result {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if clip::requested(&args) {
             std::process::exit(clip::run(&args));
+        }
+    }
+    // the layout helper of the Mermaid diagrams (MERM-019, SEC-064): started confined by the app, reads one request on its
+    // standard input and writes the paint list on its standard output; before anything of the app, so no window, vault or
+    // instance lock is touched
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if mermaid::helper::requested(&args) {
+            std::process::exit(mermaid::helper::run_stdio());
         }
     }
     // the trampoline of the Windows sandbox (SEC-060, ADR-0055): lowers its own token, starts the program and ends with its
