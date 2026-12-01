@@ -652,7 +652,7 @@ fn clip_012_the_clips_of_the_open_vault_are_known_to_it_at_once_and_are_one_impo
             crate::clip::Message::Clip(c) => c,
             other => panic!("{other:?}"),
         };
-        written.push(crate::clip::import::write_clip(&t.vault, "Clips", &clip, 1_790_000_000 + i as i64).unwrap());
+        written.push(crate::clip::import::write_clip(&t.vault, "addons", "Clips", &clip, 1_790_000_000 + i as i64).unwrap());
     }
     assert!(written.iter().all(|w| !t.app.vault.as_ref().unwrap().notes.contains_key(&w.note)), "not indexed yet");
     // a clip that went to another vault is none of this window's business

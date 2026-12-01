@@ -202,7 +202,7 @@ fn clip_012_a_clip_for_the_open_vault_is_in_its_index_and_one_for_another_vault_
     let mut w = W::new("targets");
     w.clip("Into the open vault");
     w.until_handled();
-    let notes: Vec<_> = w.app.vault.as_ref().unwrap().notes.keys().filter(|p| p.starts_with("webclipper")).cloned().collect();
+    let notes: Vec<_> = w.app.vault.as_ref().unwrap().notes.keys().filter(|p| p.starts_with("addons/Clips")).cloned().collect();
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert!(w.a.join(&notes[0]).is_file());
     // the spool is empty after
@@ -213,8 +213,8 @@ fn clip_012_a_clip_for_the_open_vault_is_in_its_index_and_one_for_another_vault_
     w.app.save_config();
     w.clip("Into the other vault");
     w.until_handled();
-    assert_eq!(std::fs::read_dir(b.join("Web")).unwrap().flatten().count(), 1);
-    assert!(w.app.vault.as_ref().unwrap().notes.keys().all(|p| !p.starts_with("Web")));
+    assert_eq!(std::fs::read_dir(b.join("addons/Web").join(format!("{:04}/{:02}", crate::addons::layout::current_month().0, crate::addons::layout::current_month().1))).unwrap().flatten().count(), 1);
+    assert!(w.app.vault.as_ref().unwrap().notes.keys().all(|p| !p.starts_with("addons/Web")));
     // CLIP-066: nothing of the target or the spool is in either vault's own folder, only the one preference
     for vault in [&w.a, &w.b] {
         for entry in std::fs::read_dir(vault.join(".shale")).unwrap().flatten() {

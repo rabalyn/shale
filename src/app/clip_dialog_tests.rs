@@ -36,6 +36,12 @@ impl W {
     }
 }
 
+/// `addons/Clips/<YYYY>/<MM>` of now: where the notes of a clip made now go (ADDON-017).
+fn clips_month() -> String {
+    let (y, m) = crate::addons::layout::current_month();
+    format!("addons/Clips/{y:04}/{m:02}")
+}
+
 fn dialog_is_open(app: &ShaleApp) -> bool {
     matches!(app.modal, Some(Modal::Import(_)))
 }
@@ -52,7 +58,7 @@ fn clip_073_a_clip_for_the_dialog_stays_in_the_spool_until_confirmed_and_lands_w
         let Some(Modal::Import(d)) = &mut w.app.modal else { panic!() };
         assert_eq!(d.items.len(), 1);
         assert!(matches!(d.items[0].source, crate::import::Source::Clip { .. }));
-        assert_eq!(d.folder, "webclipper", "the proposed place is the clip target");
+        assert_eq!(d.folder, clips_month(), "the proposed place is the clip folder of the month, below the addons folder");
         assert!(d.items[0].title.ends_with(" A page"), "{}", d.items[0].title);
         // all editable: the folder, the tags and the file name
         d.folder = "Reading/Web".into();
@@ -96,7 +102,7 @@ fn clip_073_cancelling_discards_the_clip_with_a_notice_and_several_clips_are_ask
     }
     w.confirm();
     assert_eq!(w.spooled(), 0);
-    assert_eq!(w.notes_in("webclipper"), 1, "only the confirmed one is a note");
+    assert_eq!(w.notes_in(&clips_month()), 1, "only the confirmed one is a note");
 }
 
 // spec: CLIP-072, CLIP-073, CLIP-009
@@ -112,7 +118,7 @@ fn clip_073_the_dialog_action_always_opens_the_dialog_even_when_the_vault_says_s
     // a clip made with Save to vault is written at once in the same vault
     w.clip("Quick");
     w.until_handled();
-    assert_eq!(w.notes_in("webclipper"), 2);
+    assert_eq!(w.notes_in(&clips_month()), 2);
 }
 
 // spec: CLIP-071
@@ -129,14 +135,14 @@ fn clip_071_the_first_clip_of_a_vault_asks_which_default_it_wants_once_and_store
     w.show_dialog(Some(false));
     w.app.clip_import.look_now();
     w.until_handled();
-    assert_eq!(w.notes_in("webclipper"), 1, "that clip is handled by the answer");
+    assert_eq!(w.notes_in(&clips_month()), 1, "that clip is handled by the answer");
     let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(w.a.join(".shale").join("settings.json")).unwrap()).unwrap();
     assert_eq!(stored["clipper"]["show_import_dialog"], false, "stored in the vault's own settings");
     // the question is not asked again
     w.clip("Second");
     w.until_handled();
     assert!(w.app.clip_import.dialog.question.is_none());
-    assert_eq!(w.notes_in("webclipper"), 2);
+    assert_eq!(w.notes_in(&clips_month()), 2);
 }
 
 // spec: CLIP-071, CLIP-073
@@ -162,7 +168,11 @@ fn clip_071_a_clip_for_a_vault_that_is_not_open_waits_and_the_open_vault_button_
     w.until("the vault b and the dialog", |app| dialog_is_open(app) && app.vault.as_ref().is_some_and(|v| crate::known_vaults::canonical(&v.root) == b));
     assert!(w.app.clip_import.dialog.waiting.is_none(), "the notice is gone");
     w.confirm();
-    assert_eq!(std::fs::read_dir(b.join("Web")).unwrap().flatten().count(), 1, "the note is in the vault that was opened");
+    assert_eq!(
+        std::fs::read_dir(b.join("addons/Web").join(format!("{:04}/{:02}", crate::addons::layout::current_month().0, crate::addons::layout::current_month().1))).unwrap().flatten().count(),
+        1,
+        "the note is in the vault that was opened"
+    );
     assert_eq!(w.spooled(), 0);
 }
 
@@ -190,4 +200,29 @@ fn clip_073_several_clips_are_asked_in_the_order_they_arrived() {
         w.app.clip_import.look_now();
     }
     assert_eq!(asked, ["First", "Second", "Third"]);
+}
+
+// spec: ADDON-018, CLIP-073
+#[test]
+fn addon_018_a_picture_of_a_clip_from_the_dialog_goes_to_the_files_folder_of_the_note_below_the_clip_folder() {
+    let mut w = W::new("dialog-picture");
+    w.show_dialog(Some(true));
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 4, image::Rgb([7, 9, 9]))).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let data = crate::mail::imap_client::base64_encode(&png);
+    let text = format!(r#"{{"version":1,"scope":"page","url":"https://e.org/p","title":"Pic","html":"<p><img src=\"https://e.org/1.png\"></p>","images":[{{"src":"https://e.org/1.png","mime":"image/png","data":"{data}"}}]}}"#);
+    receive(&w.spool, text.as_bytes()).unwrap();
+    w.app.clip_import.look_now();
+    w.until("the Import dialog", dialog_is_open);
+    {
+        let Some(Modal::Import(d)) = &mut w.app.modal else { panic!() };
+        d.items[0].title = "My page".into();
+    }
+    w.confirm();
+    let (y, m) = crate::addons::layout::current_month();
+    let files = w.a.join(format!("addons/Clips/data/{y:04}/{m:02}/My page files"));
+    assert_eq!(std::fs::read_dir(&files).unwrap().flatten().count(), 1, "{files:?}");
+    assert!(!w.a.join("z_media").exists());
+    let note = std::fs::read_to_string(w.a.join(clips_month()).join("My page.md")).unwrap();
+    assert!(note.contains(&format!("![[addons/Clips/data/{y:04}/{m:02}/My page files/")), "{note}");
 }
