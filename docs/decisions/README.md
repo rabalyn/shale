@@ -8,18 +8,18 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 
 | ADR | Title | Status |
 |---|---|---|
-| [0001](0001-spec-driven-development.md) | Spec-driven development with IS NOW / SHOULD BE specs | Proposed |
-| [0002](0002-documentation-structure.md) | One job per document | Proposed |
-| [0003](0003-data-safety.md) | Data safety: never lose or corrupt a user's file | Proposed |
+| [0001](0001-spec-driven-development.md) | Spec-driven development with IS NOW / SHOULD BE specs | Accepted |
+| [0002](0002-documentation-structure.md) | One job per document | Accepted |
+| [0003](0003-data-safety.md) | Data safety: never lose or corrupt a user's file | Accepted |
 | [0004](0004-link-resolution-and-paths.md) | Link resolution, link rewriting and vault paths | Accepted |
-| [0005](0005-where-state-lives.md) | Where state lives: global settings vs. per-vault data | Proposed |
-| [0006](0006-engineering-baseline.md) | Engineering baseline: CI gates, background jobs, external programs, structure | Proposed |
-| [0007](0007-mail-client.md) | A built-in mail view (IMAP), and later sending and signing | Proposed |
-| [0008](0008-git-sync.md) | Integrated git sync | Proposed |
-| [0009](0009-mail-server-writes.md) | Mail phase 2: writing to the server (flags, move, delete) | Proposed |
-| [0010](0010-sending-mail.md) | Mail phase 3: writing and sending mail (SMTP) | Proposed |
-| [0011](0011-mail-encryption.md) | Mail phase 4: OpenPGP and S/MIME with the system's GnuPG | Proposed |
-| [0012](0012-social-feeds.md) | Social feeds: Mastodon and Bluesky, saved as notes | Proposed, amended by 0045 |
+| [0005](0005-where-state-lives.md) | Where state lives: global settings vs. per-vault data | Accepted |
+| [0006](0006-engineering-baseline.md) | Engineering baseline: CI gates, background jobs, external programs, structure | Accepted |
+| [0007](0007-mail-client.md) | A built-in mail view (IMAP), and later sending and signing | Accepted |
+| [0008](0008-git-sync.md) | Integrated git sync | Accepted |
+| [0009](0009-mail-server-writes.md) | Mail phase 2: writing to the server (flags, move, delete) | Accepted |
+| [0010](0010-sending-mail.md) | Mail phase 3: writing and sending mail (SMTP) | Accepted |
+| [0011](0011-mail-encryption.md) | Mail phase 4: OpenPGP and S/MIME with the system's GnuPG | Accepted |
+| [0012](0012-social-feeds.md) | Social feeds: Mastodon and Bluesky, saved as notes | Accepted, amended by 0045 |
 | [0013](0013-forgejo-and-issue-tracking.md) | Forgejo is the home of development; its issues track all work; GitHub builds and distributes releases | Accepted, amended by 0017 |
 | [0014](0014-sidebar-layout.md) | The sidebar layout: one list of icons per menubar, stacked views on the right | Accepted, amended by 0033 |
 | [0015](0015-media-playback-and-storage.md) | Media playback in notes (own audio engine, ffmpeg for video) and media files in Git LFS | Accepted |
@@ -53,7 +53,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0043](0043-one-file-picker.md) | One file and folder picker: the system's dialog first (rfd, off the UI thread), Shale's own picker as the fallback and by setting; one ask/answer mailbox for every place that needs a path | Accepted |
 | [0044](0044-callouts.md) | Callouts: Obsidian's syntax with one model and parser, colours derived from the theme (contrast-checked in every theme), Shale's own icons as one path definition, the fold mark written to the file, a fixed print palette for the exports | Accepted |
 | [0045](0045-matrix-client.md) | The Matrix client: tokio allowed for Matrix only, on one thread; aws-lc-rs replaces ring (one crypto implementation); rusqlite 0.41; the `matrix` cargo feature (off in dev builds at first, on by default since #843); the test stack on the homelab; build time and size measured | Accepted |
-| [0046](0046-notification-center.md) | The notification center: one bus all sources post to, per-source on/off and minimum interval with bundling, dedup, a focus rule, a privacy rule (no message text), a device-local recent list, one delivery step where OS backends plug in later; calendar reminders ring in the app | Proposed |
+| [0046](0046-notification-center.md) | The notification center: one bus all sources post to, per-source on/off and minimum interval with bundling, dedup, a focus rule, a privacy rule (no message text), a device-local recent list, one delivery step where OS backends plug in later; calendar reminders ring in the app | Accepted |
 | [0047](0047-purging-deleted-chat-messages.md) | Purging deleted chat messages: a 24 h holding window keeps chat notes out of the history, Shale's own stores and the local history are purged without asking, the synced history only with a typed consent and a yes per run (force-push with a lease; a marker makes other devices rewrite theirs); what cannot be reached is said | Accepted, amends 0008 and 0028 |
 | [0050](0050-cli.md) | A command line over a shared action layer: verb groups, one hand-written table for parser, help, completions, IPC and MCP, exit codes, a user-only socket instead of the TCP hand-over port, a vault lock, no sign-in without a window | Accepted |
 | [0051](0051-typed-properties.md) | Typed properties: widgets for the front matter, edited in place, the YAML kept as written | Accepted |
