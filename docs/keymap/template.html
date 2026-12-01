@@ -221,18 +221,21 @@ const FROW = [["Escape", "Esc", 1], ["", "", 1], ["F1", "F1", 1], ["F2", "F2", 1
    A logical key (the letter or sign a shortcut is bound to) is placed on the position where the layout types it, the same way as Layout::place in the program. */
 const LAY = Object.fromEntries(DATA.layouts.map(l => [l.id, l]));
 const POS = DATA.positions;
-function legendOf(pos) { const i = POS.indexOf(pos); return i < 0 ? pos : LAY[ST.layout].legends[i]; }
-function posName(pos) { const i = POS.indexOf(pos); if (i < 0) return null; const l = LAY[ST.layout].legends[i]; return l ? l.split(" ")[0] : null; }
+/* a Mac has a table of its own for some layouts (mcells, mlegends, mdead), the others are the PC tables */
+const legendsOf = (L) => (ST.plat === "m" && L.mlegends) ? L.mlegends : L.legends;
+function legendOf(pos) { const i = POS.indexOf(pos); return i < 0 ? pos : legendsOf(LAY[ST.layout])[i]; }
+function posName(pos) { const i = POS.indexOf(pos); if (i < 0) return null; const l = legendsOf(LAY[ST.layout])[i]; return l ? l.split(" ")[0] : null; }
 const upper = (c) => /^[a-z]$/.test(c) ? c.toUpperCase() : c;
-/* where the layout types the logical key: { pos, how: 0 plain, 1 Shift, 2 AltGr, dead }, null for a sign it has no key for; a key that types no sign stays where it is */
+/* where the layout types the logical key: { pos, how: 0 plain, 1 Shift, 2 AltGr, 3 AltGr and Shift, dead }, null for a sign it has no key for; a key that types no sign stays where it is */
 function placeKey(key, layout) {
   const want = DATA.keychars[key];
   if (!want) return { pos: key, how: 0, dead: false };
   const L = LAY[layout];
-  for (let how = 0; how < 3; how++) for (let i = 0; i < POS.length; i++) { const c = L.cells[i][how]; if (c && upper(c) === want) return { pos: POS[i], how, dead: L.dead.includes(want) }; }
+  const mac = ST.plat === "m" && L.mcells, cells = mac ? L.mcells : L.cells, dead = mac ? L.mdead : L.dead;
+  for (let how = 0; how < 4; how++) for (let i = 0; i < POS.length; i++) { const c = cells[i][how]; if (c && upper(c) === want) return { pos: POS[i], how, dead: dead.includes(want) }; }
   return null;
 }
-function shiftMods(mods, how) { return how === 1 ? new Set([...mods, "S"]) : mods; }
+function shiftMods(mods, how) { return (how === 1 || how === 3) ? new Set([...mods, "S"]) : mods; }
 /* the rows of the main block: [key id or null, legend, width in key units] */
 function mainRows() {
   const p = (id, w = 1) => [id, legendOf(id), w];
@@ -343,9 +346,10 @@ function howText(e) {
   const L = LAY[ST.layout].name, sign = keyName(e.lkey, ST.plat), pos = posName(e.key) || e.key, dead = e.dead ? ` ${sign} is a dead key here: press it, then Space.` : "";
   if (e.how === 1) return `${sign} needs Shift on ${L}: press ${fmtAt(e.mods, e.key, ST.plat)}.${dead}`;
   if (e.how === 2) { const ag = ST.plat === "m" ? "Option" : "AltGr"; return unusable(e) ? `Can't be typed on Windows with ${L}: ${sign} is AltGr+${pos} there and AltGr is Ctrl+Alt on Windows.` : `${sign} needs ${ag} on ${L}: hold ${ag} and press ${pos}.${dead}`; }
+  if (e.how === 3) { const ag = ST.plat === "m" ? "Option" : "AltGr"; return `${sign} needs ${ag} and Shift on ${L}: hold ${ag} and Shift and press ${pos}.${dead}`; }
   return e.dead ? `${sign} is a dead key on ${L}: press it, then Space.` : "";
 }
-function markOf(list) { const e = list.find(x => x.how || x.dead); return e ? { text: e.how === 1 ? "⇧" : e.how === 2 ? (unusable(e) ? "✕ AltGr" : ST.plat === "m" ? "Option" : "AltGr") : "dead", bad: unusable(e) } : null; }
+function markOf(list) { const e = list.find(x => x.how || x.dead); return e ? { text: e.how === 1 ? "⇧" : e.how === 3 ? (ST.plat === "m" ? "⇧ Option" : "⇧ AltGr") : e.how === 2 ? (unusable(e) ? "✕ AltGr" : ST.plat === "m" ? "Option" : "AltGr") : "dead", bad: unusable(e) } : null; }
 function buildIndex() {
   ALL = entries(ST.plat).map(placed); INDEX = new Map();
   for (const e of ALL) { const k = cid(e.mods, e.key); if (!INDEX.has(k)) INDEX.set(k, []); INDEX.get(k).push(e); }

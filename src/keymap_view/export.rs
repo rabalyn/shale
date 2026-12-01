@@ -66,15 +66,28 @@ fn reserved(table: &[Reserved]) -> Vec<Value> {
         .collect()
 }
 
-/// The keyboard layouts (KEY-064, KEY-067): for each the cells of its table in the order of `positions` (plain, Shift, AltGr; an empty
-/// string for none), the legends of the key caps and the dead keys. The page places a key as `Layout::place` does and has no table of its own.
+/// The cells of the table of a layout on a PC or on a Mac, in the order of `positions`: plain, Shift, AltGr and AltGr with Shift (an empty
+/// string for none).
+fn cells(l: Layout, mac: bool) -> Vec<Value> {
+    let text = |c: Option<char>| c.map(String::from).unwrap_or_default();
+    l.slots(mac).iter().map(|s| json!([text(s.plain), text(s.shift), text(s.altgr), text(s.altgr_shift)])).collect()
+}
+
+/// The keyboard layouts (KEY-064, KEY-067, KEY-070): for each the cells of its table in the order of `positions` (plain, Shift, AltGr, AltGr with
+/// Shift; an empty string for none), the legends of the key caps and the dead keys, and where a Mac has a table of its own the same three as `mcells`,
+/// `mlegends` and `mdead`. The page places a key as `Layout::place` does and has no table of its own.
 fn layouts() -> Vec<Value> {
     Layout::ALL
         .iter()
         .map(|l| {
-            let cells: Vec<Value> = l.slots().iter().map(|s| json!([s.plain.map(String::from).unwrap_or_default(), s.shift.map(String::from).unwrap_or_default(), s.altgr.map(String::from).unwrap_or_default()])).collect();
-            let legends: Vec<String> = POSITIONS.iter().map(|p| l.legend(*p).unwrap_or_default()).collect();
-            json!({ "id": l.id(), "name": l.name(), "about": l.about(), "iso": l.iso(), "dead": l.dead(), "legends": legends, "cells": cells })
+            let legends = |mac: bool| POSITIONS.iter().map(|p| l.legend(mac, *p).unwrap_or_default()).collect::<Vec<String>>();
+            let mut row = json!({ "id": l.id(), "name": l.name(), "about": l.about(), "iso": l.iso(), "dead": l.dead(false), "legends": legends(false), "cells": cells(*l, false) });
+            if l.has_mac_table() {
+                row["mcells"] = json!(cells(*l, true));
+                row["mlegends"] = json!(legends(true));
+                row["mdead"] = json!(l.dead(true));
+            }
+            row
         })
         .collect()
 }
@@ -233,10 +246,14 @@ mod tests {
         for l in Layout::ALL {
             assert!(page.contains(&format!("\"id\":\"{}\",\"iso\":{}", l.id(), l.iso())), "{l:?}");
             assert!(page.contains(&format!("\"name\":\"{}\"", l.name())), "{l:?}");
-            // each cell of the table, plain, Shift and AltGr, is in the data
-            let cells: Vec<Value> = l.slots().iter().map(|s| json!([s.plain.map(String::from).unwrap_or_default(), s.shift.map(String::from).unwrap_or_default(), s.altgr.map(String::from).unwrap_or_default()])).collect();
-            assert!(page.contains(&format!("\"cells\":{}", Value::from(cells))), "the cells of {l:?}");
+            // each cell of the table, plain, Shift, AltGr and AltGr with Shift, is in the data
+            assert!(page.contains(&format!("\"cells\":{}", Value::from(cells(l, false)))), "the cells of {l:?}");
+            // and the Mac tables, where a Mac has one (KEY-070)
+            assert_eq!(page.contains(&format!("\"mcells\":{}", Value::from(cells(l, true)))), l.has_mac_table(), "the Mac cells of {l:?}");
         }
+        assert_eq!(page.matches("\"mcells\":").count(), Layout::ALL.iter().filter(|l| l.has_mac_table()).count());
+        // German Mac: [ is Option+5 and \ is Option+Shift+7
+        assert!(page.contains(r#"["5","%","[",""]"#) && page.contains(r#"["7","/","|","\\"]"#));
         assert!(page.contains(&format!("\"positions\": {}", serde_json::json!(POSITIONS.iter().map(|p| p.name()).collect::<Vec<_>>()))));
         // the German keyboard is not a table in the script any more
         assert!(!page.contains("const LAYOUTS") && !page.contains("[null, \"Ü\", 1]"), "the script has a table of its own");
