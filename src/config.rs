@@ -974,7 +974,7 @@ mod tests {
         assert_eq!(Config::load().0.fonts, c.fonts);
     }
 
-    // spec: CFG-001, CFG-083, CFG-088, CFG-042, CFG-043, CFG-050, CFG-053, EDIT-016, EDIT-017, EDIT-018, EDIT-026, EDIT-030
+    // spec: CFG-001, CFG-083, CFG-088, CFG-042, CFG-043, CFG-050, CFG-053, EDIT-016, EDIT-017, EDIT-018, EDIT-026, EDIT-030, KEY-065
     #[test]
     fn old_config_files_still_load() {
         let (c, newer) = crate::vault_state::parse::<Config>(br#"{"vault": "/tmp/v"}"#).unwrap();

@@ -150,7 +150,7 @@ mod tests {
         assert_eq!(nav_rows().len(), main_rows(false, System::Linux).len(), "the navigation block lines up with the main one");
     }
 
-    // spec: KEY-056
+    // spec: KEY-056, KEY-063
     #[test]
     fn key_056_the_iso_keyboard_has_the_extra_key_and_the_tall_enter_and_a_mac_has_no_menu_key() {
         let iso = main_rows(true, System::Linux);
