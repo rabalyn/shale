@@ -142,7 +142,7 @@ impl ShaleApp {
     fn publish_choice(&mut self) -> &super::plan::Choice {
         static NONE: std::sync::OnceLock<super::plan::Choice> = std::sync::OnceLock::new();
         let Some(v) = self.vault.as_ref() else { return NONE.get_or_init(Default::default) };
-        let key = (v.uid, v.generation, self.vdata.settings.publish.clone(), self.vdata.settings.book_folders());
+        let key = (v.uid, v.generation, self.vdata.settings.publish.clone(), super::rules::private_folders(&self.vdata.settings).into_iter().map(|(dir, _)| dir).collect());
         if self.publishing.chosen.as_ref().is_none_or(|(k, _)| *k != key) {
             let choice = super::plan::choice(v, &self.vdata.settings);
             self.publishing.chosen = Some((key, choice));

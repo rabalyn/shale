@@ -194,6 +194,13 @@ fn saved_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
                 size_row(ui, l).on_hover_text("The notes that the Zammad sync made and the files in their attachment folders. These are counted in the lines above too, and there is no button to delete them: they are your notes, and neither the sync nor anything else deletes them unless you switched the retention on (Caches → Zammad tickets).");
             });
         }
+        if !saved.addons.is_empty() {
+            egui::Grid::new("usage-addons").num_columns(3).show(ui, |ui| {
+                for l in &saved.addons {
+                    size_row(ui, l).on_hover_text("One addon's folder below the addons folder: its notes and, in `data/`, their files. These are counted in the lines above too, and nothing here deletes anything.");
+                }
+            });
+        }
         egui::CollapsingHeader::new(format!("Largest {} files", scan::LARGEST)).id_salt("usage-largest-files").show_pointer(ui, |ui| {
             for (rel, n) in &saved.largest_files {
                 ui.horizontal(|ui| {

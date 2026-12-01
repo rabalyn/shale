@@ -730,3 +730,28 @@ fn usage_030_the_zammad_sync_state_is_a_cache_that_clear_empties_and_the_retired
     assert!(p.zammad_state.join("Work-aaaaaaaa-0123456789.retired.json").exists());
     assert_eq!(prune(CacheId::ZammadState, &p, &CacheRetention::default(), 0), Ok(Freed::default()));
 }
+
+// spec: ZAM-085, ADDON-019
+#[test]
+fn zam_085_each_addon_is_a_line_by_its_folder_with_its_data_folder_counted_with_its_notes() {
+    let d = temp("addon-lines");
+    let vault = d.join("vault");
+    write(&vault.join("addons/Zammad-Tickets/2026/12/1 A.md"), &[1; 100]);
+    write(&vault.join("addons/Zammad-Tickets/data/2026/12/1 files/a.pdf"), &[2; 1000]);
+    write(&vault.join("addons/Chat/a/room/2026-12-01.md"), &[3; 50]);
+    write(&vault.join("Social/Old.md"), &[4; 7]);
+    write(&vault.join("Own.md"), &[5; 9]);
+    let mut p = Places::in_folder(&d);
+    p.vault = Some(vault);
+    // a folder with no file has no line; a folder below another of the list is counted with it only
+    p.addons = ["addons/Zammad-Tickets", "addons/Chat", "addons/Clips", "addons/Chat/a", "Social"].map(String::from).to_vec();
+    let saved = scan::saved(&p);
+    let got: Vec<(&str, u64, u64)> = saved.addons.iter().map(|l| (l.label.as_str(), l.files, l.bytes)).collect();
+    let (tickets, chat, social) = (scan::addon_label("addons/Zammad-Tickets"), scan::addon_label("addons/Chat"), scan::addon_label("Social"));
+    assert_eq!(got, [(tickets.as_str(), 2, 1100), (chat.as_str(), 1, 50), (social.as_str(), 1, 7)]);
+    // the vault's own lines count the same files as ever
+    assert_eq!(saved.vault.iter().find(|l| l.label == "Notes").unwrap().files, 4);
+    // no folder in the list: no line
+    p.addons.clear();
+    assert!(scan::saved(&p).addons.is_empty());
+}

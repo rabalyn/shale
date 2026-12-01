@@ -18,7 +18,7 @@ on disk. Back to [[Start here]].
   a line **Matrix store of @you:server**: its encrypted local store (room state, the cache of events, the
   end-to-end keys and the cache of pictures and files). If the vault holds saved chats, **Chat archive: notes
   and the files they link** shows how much the notes of the chat archive and the files in `z_media/` that they
-  link take (they are counted in the vault's lines above too). **Zammad tickets of this vault** does the same for the ticket notes and their files, and **Zammad tickets retired by the retention** counts the ids that this computer remembers of deleted tickets. Nothing here can be deleted from this window.
+  link take (they are counted in the vault's lines above too). **Zammad tickets of this vault** does the same for the ticket notes and their files, and **Addon …** lines list each source by its folder below the addons folder (its notes and, in `data/`, their files). **Zammad tickets retired by the retention** counts the ids that this computer remembers of deleted tickets. Nothing here can be deleted from this window.
 - **Caches** are what Shale can build or fetch again: social pictures and videos, pictures from the web (images of notes written `![](https://…)`, see [[Editor]]), the social post index,
   the mail index and its backups, damaged copies of the mail index, learned tag words, the
   keyboard debug log, the Zammad sync state of this computer (**Zammad sync state**: Clear makes the next run of every account a first run) and the undo histories of notes (vim `u` / Ctrl+R; for a vault in a cloud-synced or network folder they are kept in Shale's data folder, not in the vault). Each row shows its size and has a **Clear** button.
