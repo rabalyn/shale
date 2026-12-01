@@ -291,7 +291,7 @@ mod tests {
         // a file that does not name the setting, one with no xkb entry, an odd or cut name
         assert_eq!(gnome_source(b"xkb\0de\0"), None);
         assert_eq!(gnome_source(b"input-sources\0nothing"), None);
-        ibus.truncate(0);
+        ibus.clear();
         ibus.extend_from_slice(b"input-sources xkb\0\xff\xfe\0");
         assert_eq!(gnome_source(&ibus), None);
         assert_eq!(gnome_source(b"input-sources xkb\0"), None);
