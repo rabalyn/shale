@@ -10,6 +10,7 @@ use super::state;
 use super::sync::{self, Run, RunResult};
 use crate::busy::{Busy, Job, Key};
 use crate::secret::Secret;
+use crate::vault_state::VaultSettings;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -98,15 +99,15 @@ impl ZammadState {
         }
     }
 
-    /// Start a sync of the account into the vault at `root`; `horizon` is the time before which a ticket is not
+    /// Start a sync of the account into the vault at `root` with the settings `settings` (they name the addons folder); `horizon` is the time before which a ticket is not
     /// fetched (ZAM-049). False when one of this account runs already (ZAM-030). `notify` repaints the window when it ends.
-    pub fn start(&mut self, busy: &Busy, entry: &ZammadAccountEntry, root: &Path, confirmed: bool, horizon: Option<i64>, notify: impl FnOnce() + Send + 'static) -> bool {
+    pub fn start(&mut self, busy: &Busy, entry: &ZammadAccountEntry, root: &Path, settings: &VaultSettings, confirmed: bool, horizon: Option<i64>, notify: impl FnOnce() + Send + 'static) -> bool {
         let name = entry.account.name.clone();
         self.started.insert((root.to_path_buf(), name.clone()), Instant::now());
         let Some(mut task) = busy.begin(ZAMMAD_SYNC.with(&name), format!("Syncing the Zammad tickets of “{name}”…")) else { return false };
         let cancel = task.cancellable();
         let labeller = task.labeller();
-        let (e, r) = (entry.clone(), root.to_path_buf());
+        let (e, r, settings) = (entry.clone(), root.to_path_buf(), settings.clone());
         let job = task.run(
             move || {
                 let mut result = RunResult::default();
@@ -118,7 +119,7 @@ impl ZammadState {
                     }
                 };
                 let state_path = state::path_for_run(&state::dir(), &e.account.name, &r);
-                sync::run(&Run { account: &e.account, client: &client, root: &r, state_path: &state_path, confirmed, cancel: &cancel, horizon }, |done, total| labeller.step(&format!("{done} of {total}")))
+                sync::run(&Run { account: &e.account, client: &client, root: &r, settings: &settings, state_path: &state_path, confirmed, cancel: &cancel, horizon }, |done, total| labeller.step(&format!("{done} of {total}")))
             },
             notify,
         );

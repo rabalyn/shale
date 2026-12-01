@@ -132,11 +132,6 @@ fn local_day(at: i64) -> (i32, u32, u32) {
     }
 }
 
-/// The folder-date for saving media: the date of the first post.
-pub fn media_date(saved: &SavedPost) -> (i32, u32, u32) {
-    local_day(saved.thread.first().map(|p| p.created_at).unwrap_or(0))
-}
-
 /// "2024-05-17 @ada.bsky.social – first words of the post": the note's name, safe for file names.
 pub fn post_title(p: &Post) -> String {
     let (y, m, d) = local_day(p.created_at);

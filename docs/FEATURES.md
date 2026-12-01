@@ -1275,7 +1275,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   or `.ics` files, or any other files (plans, PDFs…) onto the window. The ribbon's Import button
   opens the same dialog.
 - Pictures, PDFs, audio and video files are not made into notes: each is its own item (Image, PDF,
-  Audio, Video) and is saved as a file in the media folder (`z_media/YYYY/MM/YYMMDD_name`), or, when it
+  Audio, Video) and is saved as a file in the media folder (`z_media/YYYY/MM/YYMMDD_name`; the files of a mail, event or post go to `addons/<source>/data/` instead), or, when it
   comes from outside the vault, linked where it is: each such file has a **Copy into the vault / Link
   where it is** choice (and one for all of them), starting as the setting says (MEDIA-019). Dropped
   on a note, the note gets a link line for each.
@@ -1440,7 +1440,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 
 ![An imported e-mail](userguide/z_media/screenshots/imported-note.png)
 
-- Each e-mail becomes a note named "date subject". The sender, recipients, date, the people (as
+- Each e-mail becomes a note named "date subject", in `addons/Mail/<YYYY>/<MM>/` by the mail's own date (an event by its start; the dialog's folder box is an optional subfolder of `addons/Mail`, IMP-006), its attachments and the kept original in `addons/Mail/data/<YYYY>/<MM>/<note name> files/`, not in `z_media/` (IMP-003, IMP-004, ADDON-009 to ADDON-011, ADDON-013; the checks of ADDON-006 run on each use). The sender, recipients, date, the people (as
   links to their contact notes), a link to the original message and the tags are its properties; the
   text starts with the subject as a heading, then the attachments and the message. The header is
   written once, as properties (IMP-050, IMP-051). An event is the same: start, end, place, calendar,
@@ -1527,8 +1527,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   a GIF plays muted and again and again. Stepping away or closing stops it. Without ffmpeg the viewer shows the
   video's preview picture and says so, and **Open in browser** stays.
 - **Save to vault** copies the post, and the whole thread when it is a thread by one author,
-  into the Import dialog: choose the folder (default `Social`), tags and which pictures to
-  bring along. **Open in browser** and **Copy link** are next to it.
+  into the Import dialog: choose an optional subfolder of `addons/Social` (the note goes below it by the post's date), tags and which pictures to
+  bring along (SOC-012). **Open in browser** and **Copy link** are next to it.
 
 ![Saving two posts](userguide/z_media/screenshots/social-import.png)
 
@@ -1537,7 +1537,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   pictures are linked, not downloaded.
 - The note has the author, the date and the link back to the post (**Source**) as properties,
   and the text (a thread: every post in order, numbered); the box **Header list in the note
-  body** also writes them as a list below the title (IMP-058). The pictures are saved in `z_media/`, with their descriptions. A post
+  body** also writes them as a list below the title (IMP-058). The pictures are saved in `addons/Social/data/<YYYY>/<MM>/<note name> files/`, with their descriptions. A post
   that was saved before, also as part of a thread, is marked "Imported before".
 - **Like, boost, reply, quote, post**: every post has **Reply**, **Boost** / **Repost**,
   **Favourite** / **Like** and **Quote** buttons (also in the conversation view), and the toolbar
@@ -1727,7 +1727,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 
 ![Settings, Zammad](userguide/z_media/screenshots/settings-zammad.png)
 
-- **An account** (Settings → Zammad, ZAM-001, ZAM-002): a name, the address of the Zammad server (`https`, or `http` on this computer), the token (a personal access token with `ticket.agent`; it is kept in the system keyring like the other accounts' secrets and never in a log or on a command line), the vault folder (default `Zammad-Tickets`), the queries and the sync settings. **Check the account** says who the token is, whether it may read tickets (a token without `ticket.agent` is not refused by Zammad, so the right is found by asking for another user) and whether the search has an index. Saving makes the computer the one that syncs the vault.
+- **An account** (Settings → Zammad, ZAM-001, ZAM-002): a name, the address of the Zammad server (`https`, or `http` on this computer), the token (a personal access token with `ticket.agent`; it is kept in the system keyring like the other accounts' secrets and never in a log or on a command line), the folder of the notes below the addons folder of the vault (default `Zammad-Tickets`, so `addons/Zammad-Tickets`; the notes are in `<year>/<month>/` of the ticket's creation, the attachments in `data/<year>/<month>/<number> <title> files/`, a note you move there stays where you put it, ZAM-045, ZAM-050, ZAM-053), the queries and the sync settings. **Check the account** says who the token is, whether it may read tickets (a token without `ticket.agent` is not refused by Zammad, so the right is found by asking for another user) and whether the search has an index. Saving makes the computer the one that syncs the vault.
 - **Only configured queries are synced** (ZAM-013 to ZAM-017): named queries in the syntax of Zammad's search box, with examples to start from (tag, group, state, title, own tickets, a time range, a text in articles), a preview (the count and the first five titles) and a pause switch. A ticket that several queries find is one note that names them all.
 - **The sync** (ZAM-030 to ZAM-040): the first run of a query fetches everything in order of the ticket ids with progress and Cancel, resumes after a stop and asks first above 2000 tickets; later runs ask `(<query>) AND updated_at:[<last good start minus a day> TO *]` (the range form is the one that works), fetch only the tickets whose `updated_at` differs from the note's `zammad-updated-at`, and never record a run that had a failed page or ticket. One task per account in the busy registry, by hand, at start and every hour by default (off, at start, 1, 3, 6, 24 hours). It **never deletes**: nothing of a vanished ticket, a removed query or a removed account leaves the vault, except through the optional retention of the next point.
 - **Retention and the fetch window** (ZAM-046 to ZAM-049, USE-029, USE-030, #878): a cache row "Zammad tickets" in Settings → Data → How long caches are kept and in Data usage, like the other caches. *Keep tickets for N months* (off by default; asks first, with the number of notes it would touch) moves an older ticket's note and files to the vault's trash (its id is retired on this computer) or anonymizes it (names, addresses and phone numbers become `Person-xxxxxx`, the files go to the trash, the sync leaves the note alone); *fetch tickets updated within* limits what the sync fetches. The scheduled cleanup runs it, "Clean up now" runs it at once. Data usage also lists the sync state (a cache) and the retired ids. The account page links to these settings.
@@ -1741,7 +1741,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 
 ![People list](userguide/z_media/screenshots/people-picker.png)
 
-- **The addons folder** (ADR-0058, ADDON-001 to ADDON-026, #890): everything a source syncs, imports or caches into a vault (mail and event imports, saved posts, saved chats, web clips, Zammad tickets and contacts) is to live below one folder of the vault, `addons/` by default, a per-vault setting in Settings → Vault → **Addons folder** (ADDON-008) that must be a folder below the vault and is checked, on the resolved path, when it is saved and each time it is used (a `..`, a full path, a drive or UNC prefix, a name a platform cannot hold, a link or junction that leads out, the vault root, `.shale/` and `.git/` are refused, ADDON-003 to ADDON-007). Each source has `<source>/<YYYY>/<MM>/` for its notes and `<source>/data/<YYYY>/<MM>/` for its files, by the item's own date in local time (ADDON-009, ADDON-010); the person's own address book and `z_media/` are not addons (ADDON-015). The one list of the source folders (`source_folders::source_folders`, ADDON-019, NAV-076) names each source's folder below the addons folder and, until the existing vaults are moved, the folder the setting names today. The sources and the move of existing vaults follow in the same issue; until then a source still writes where it did.
+- **The addons folder** (ADR-0058, ADDON-001 to ADDON-026, #890): everything a source syncs, imports or caches into a vault (mail and event imports, saved posts, saved chats, web clips, Zammad tickets and contacts) is to live below one folder of the vault, `addons/` by default, a per-vault setting in Settings → Vault → **Addons folder** (ADDON-008) that must be a folder below the vault and is checked, on the resolved path, when it is saved and each time it is used (a `..`, a full path, a drive or UNC prefix, a name a platform cannot hold, a link or junction that leads out, the vault root, `.shale/` and `.git/` are refused, ADDON-003 to ADDON-007). Each source has `<source>/<YYYY>/<MM>/` for its notes and `<source>/data/<YYYY>/<MM>/` for its files, by the item's own date in local time (ADDON-009, ADDON-010); the person's own address book and `z_media/` are not addons (ADDON-015). The one list of the source folders (`source_folders::source_folders`, ADDON-019, NAV-076) names each source's folder below the addons folder and, until the existing vaults are moved, the folder the setting names today. The Zammad tickets, the mail and event import and the saved posts already use it (ADDON-009 to ADDON-011, ZAM-045, ZAM-050, ZAM-053, IMP-003, IMP-004, IMP-006, SOC-012), and so do the guards (ADDON-019, ADDON-025): the ignore rules name one rule for the addons folder, the push check, publishing and the personal-data check treat everything below it as private, a note dragged out of it stays private by its type and Shale says so, and the data usage lists each addon by its folder. The other sources and the move of existing vaults follow in the same issue, and until then they still write where they did.
 - Contact notes live in the **address books** of the vault: a named list of folders (Settings → Vault → Address books: add, rename, remove). The first book of your own is the people folder (default `Adressbuch`), where new contacts are made; an old vault with only a people folder shows it as one book "People".
 - Type `[[p ` and a name to pick a person from any of the books. The link that is written is a normal
   `[[Name]]` link, so other markdown tools understand it too. "New contact" makes a contact note

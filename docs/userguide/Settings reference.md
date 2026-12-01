@@ -257,7 +257,7 @@ system keyring, never in this file):
 | `zammad_accounts` | empty | Settings → Zammad: the accounts (Add a Zammad account, Edit, Remove, Sync now). The token is in the system keyring (the entry's `secret` is in the file only when there is no keyring); the list holds the settings of each account |
 | `zammad_accounts[].name` | none | the name of the account, also the `zammad-account` of its notes and part of the token's keyring entry; kept when you edit the account |
 | `zammad_accounts[].url` | none | the address of the Zammad server: `https`, or `http` for a server on this computer; a new address asks for the token again |
-| `zammad_accounts[].folder` | `Zammad-Tickets` | the folder of the vault that gets the ticket notes (the notes are in `<year>/<month>/` of the ticket's creation; one folder `<number> files` per ticket in `data/<year>/<month>/` holds the attachments) |
+| `zammad_accounts[].folder` | `Zammad-Tickets` | the folder that gets the ticket notes, **relative to the addons folder** of the vault (`addons/Zammad-Tickets`; a name that leaves the addons folder is refused and stops the sync; the notes are in `<year>/<month>/` of the ticket's creation; one folder `<number> <title> files` per ticket in `data/<year>/<month>/` holds the attachments) |
 | `zammad_accounts[].queries` | empty (an account without a query syncs nothing) | the form's Queries: a list of `{ name, text, paused }`; the text is in the syntax of Zammad's search box |
 | `zammad_accounts[].sync_on_start` | on | the form's Sync menu: a sync when Shale starts, on the computer that syncs the vault |
 | `zammad_accounts[].sync_hours` | `1` (0: no regular sync) | the form's Sync menu: every 1, 3, 6 or 24 hours |
@@ -547,8 +547,9 @@ Kept by Shale as you work, so a vault opens as you left it ([[Tabs]], [[Import]]
 | `focused_pane` | 0 | the index of the pane that had the focus |
 | `highlight_colour`, `font_colour` | not written until a colour is picked (neon yellow `#FFFF00`, red `#E53E3E`) | the current colour of the highlight and font colour buttons of the toolbar as `#RRGGBB` ([[Editor]]); an unreadable value gives the default |
 | `folds` | empty | the folded blocks of your notes ([[Editor]], "Folding"): a note's path relative to the vault, each with its folds (`kind`, `title`, `nth`, `line`: what the block is and where its header was); a note with no entry has the folds it starts with, an empty list is a note whose folds were all opened; the entry of a note that is gone is dropped |
-| `last_import_folder` | empty | the folder of the last import |
-| `last_social_folder` | empty (the first save asks for `Social`) | the folder of the last saved post |
+| `last_import_folder` | empty | the subfolder of `addons/Mail` used by the last import of mails and events (relative to that source folder; an older Shale kept a vault folder here) |
+| `last_social_folder` | empty | the subfolder of `addons/Social` used by the last saved post (relative to that source folder) |
+| `last_own_folder` | empty | the vault folder of the last import of your own notes and files |
 | `recent_tags` | empty | tags used for imports, most recent first |
 | `latex_export` | `latex` false, `set` and `kind` empty, `setup_seen` false | what the note export dialog had last: `latex` (the LaTeX engine was used), `set` (the folder name of the template set) and `kind` (its id) ([[PDF]], "a note through a template"); `setup_seen` (the guided setup of the LaTeX export has been opened in this vault, so it does not open by itself again: [[PDF]], "the guided setup") |
 

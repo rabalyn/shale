@@ -937,6 +937,7 @@ impl ShaleApp {
                 zammad_state: crate::zammad::state::dir(),
                 zammad: Default::default(),
                 vault: None,
+                addons: vec![],
                 linked: Default::default(),
                 #[cfg(feature = "matrix")]
                 matrix_root: crate::matrix::accounts::Layout::default_root(),
@@ -2185,9 +2186,18 @@ impl ShaleApp {
         } else {
             let shown = to.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
             let head = notice.unwrap_or_else(|| format!("Renamed to “{shown}”"));
-            self.toast(format!("{head}{}{}", links_message(&changed), formula_problems(&changed)));
+            self.toast(format!("{head}{}{}{}", links_message(&changed), formula_problems(&changed), self.left_addons_notice(rel, &to)));
         }
         Ok(())
+    }
+
+    /// What is told when a move or rename of `rel` to `to` took notes of a source type out of the addons folder: they stay
+    /// private by their type (ADDON-025). Empty when nothing of the kind happened.
+    fn left_addons_notice(&self, rel: &Path, to: &Path) -> String {
+        let Some(v) = self.vault.as_ref() else { return String::new() };
+        let Ok(addons) = crate::addons::path::check_addons_name(&self.vdata.settings.addons_folder) else { return String::new() };
+        let notes: Vec<(PathBuf, String)> = v.notes.iter().filter(|(p, _)| p.starts_with(to)).map(|(p, n)| (p.clone(), n.text.clone())).collect();
+        crate::addons::moved_out::notice(&rel_to_string(addons.as_path()), rel, to, &notes).map_or_else(String::new, |m| format!(". {m}"))
     }
 
     /// The vault path `rel` gets when the user types `new_name`: one name, in the same folder
@@ -2380,7 +2390,7 @@ impl ShaleApp {
         }
         let name = rel.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
         let place = if into.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(into)) };
-        self.toast(format!("Moved “{name}” to {place}{}{}", links_message(&changed), formula_problems(&changed)));
+        self.toast(format!("Moved “{name}” to {place}{}{}{}", links_message(&changed), formula_problems(&changed), self.left_addons_notice(rel, &to)));
         self.remember_open_files();
         Ok(to)
     }
@@ -4542,14 +4552,16 @@ pub(crate) mod tests {
         app.social.save(&ctx, &entry, "home", &post);
         wait_for_dialog(&mut app);
         let Some(Modal::Import(mut dlg)) = app.modal.take() else { panic!() };
-        assert_eq!((dlg.items.len(), dlg.folder.as_str(), dlg.items[0].kind().as_ref()), (1, "Social", "Thread (3 posts)"));
+        assert_eq!((dlg.items.len(), dlg.folder.as_str(), dlg.items[0].kind().as_ref()), (1, "", "Thread (3 posts)"));
         assert!(dlg.items[0].include && dlg.items[0].already.is_none() && dlg.link_into.is_none());
         assert!(app.import_action(&mut dlg, crate::import::dialog::ImportAction::Import));
-        assert_eq!(app.vdata.state.last_social_folder, "Social");
+        assert!(app.vdata.state.last_social_folder.is_empty(), "the memory is the free subfolder below addons/Social: none");
         assert!(app.vdata.state.last_import_folder.is_empty(), "posts have their own last folder");
-        let rel = d.join("Social").read_dir().unwrap().flatten().find(|f| f.file_name().to_string_lossy().ends_with(".md")).unwrap().path();
+        // the note is below addons/Social/<YYYY>/<MM>/, by the date of the post (ADDON-009)
+        let rel = app.actions.iter().find_map(|a| if let Action::Open { rel, .. } = a { Some(d.join(rel)) } else { None }).expect("the new note is opened");
+        assert!(rel.starts_with(d.join("addons/Social")) && rel.extension().is_some_and(|e| e == "md"), "{rel:?}");
         let text = std::fs::read_to_string(&rel).unwrap();
-        assert!(text.contains("## Thread") && text.contains("\nurl: ") && !text.contains("**Source:**") && text.contains("![[z_media/"), "{text}");
+        assert!(text.contains("## Thread") && text.contains("\nurl: ") && !text.contains("**Source:**") && text.contains("![[addons/Social/data/"), "{text}");
         assert!(app.actions.iter().any(|a| matches!(a, Action::Open { .. })), "the new note is opened");
         // the same post again: offered, but marked as imported before
         app.rescan();

@@ -12,10 +12,7 @@ const MAX_TRIES: u32 = 10_000;
 /// The `i`th name of a file called `name` in a folder: `name`, `name 2`, `name 3` … before its extension,
 /// portable (VAULT-026) and inside the links (`[[…]]`) of a note.
 fn numbered(name: &str, i: u32) -> String {
-    let clean: String = name.chars().filter(|c| !crate::opener::is_invisible(*c)).map(|c| if matches!(c, '/' | '\\' | '\0') { '_' } else { c }).collect();
-    let clean = clean.trim().trim_start_matches('.');
-    // a file that came from outside is a file, never a note of the vault (SEC-041)
-    let clean = if crate::vault::kind_of(Path::new(clean)).is_note_or_drawing() { format!("{clean}.txt") } else { clean.to_string() };
+    let clean = super::outside_file_name(name);
     let safe = crate::fsutil::portable_name(&crate::markdown::link_safe_name(&clean), crate::fsutil::MADE_NAME_MAX);
     let safe = if safe.trim().is_empty() { "file".to_string() } else { safe };
     if i <= 1 {

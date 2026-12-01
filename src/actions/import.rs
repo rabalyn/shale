@@ -44,7 +44,14 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         let was = it.already.as_ref().map(|p| format!(" as {}", rel_to_string(p))).unwrap_or_default();
         text.push_str(&format!("skipped {}: imported before{was}\n", describe(it)));
     }
-    let place = if folder.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(&folder)) };
+    // a mail, an event or a post goes below its source folder, in its year and month; `--folder` is then a subfolder of it (IMP-006)
+    let todo_items: Vec<Item> = todo.iter().map(|i| (*i).clone()).collect();
+    let mode = import::addon::of_items(&todo_items);
+    let target_folder = match mode {
+        Some(m) => crate::addons::source_path(&vault_root, &settings, m, "").map(|p| p.as_path().join(&folder)).map_err(|e| Failure::failed(e.to_string()))?,
+        None => folder.clone(),
+    };
+    let place = if target_folder.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(&target_folder)) };
     if ctx.global.dry_run {
         for it in &todo {
             text.push_str(&format!("would import {} into {place}\n", describe(it)));
@@ -65,7 +72,10 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     }
     (ctx.say)(&format!("importing {} item(s) into {place}", todo.len()));
     let opts = import::Options {
-        folder: folder.clone(),
+        folder: if mode.is_some() { Default::default() } else { folder.clone() },
+        addons_folder: settings.addons_folder.clone(),
+        mail_free: if mode == Some(crate::source_folders::Source::MailImport) { rel_to_string(&folder) } else { String::new() },
+        social_free: if mode == Some(crate::source_folders::Source::SocialImport) { rel_to_string(&folder) } else { String::new() },
         tags,
         keep_original: true,
         keep_docx: true,
@@ -74,7 +84,6 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         header_list: cfg.import_header_list,
         cut: import::mail_segments::TextCut { skip_signatures: cfg.import_skip_signatures, leave_out_quoted: cfg.import_leave_out_quoted },
     };
-    let todo_items: Vec<Item> = todo.into_iter().cloned().collect();
     let done = import::import(&mut vault, &todo_items, &opts);
     drop(lock);
     for n in &done.notes {
@@ -144,12 +153,12 @@ mod tests {
         let (code, out, err) = cli(&["import", "files", mail.to_str().unwrap(), md.to_str().unwrap(), "--folder", "Inbox", "--dry-run", "--vault", at], env(&d));
         assert_eq!(code, 0, "{err}");
         assert!(out.contains("would import E-mail") && out.contains("would import Markdown note") && out.ends_with("2 item(s) would be imported.\n"), "{out}");
-        assert!(!v.join("Inbox").exists());
+        assert!(!v.join("Inbox").exists() && !v.join("addons").exists());
         // the real import
         let (code, out, err) = cli(&["import", "files", mail.to_str().unwrap(), md.to_str().unwrap(), "--folder", "Inbox", "--tag", "plans", "--tag", "work, 2025x", "--vault", at], env(&d));
         assert_eq!(code, 0, "{err}");
         assert!(out.ends_with("Imported 2 notes into “Inbox”.\n"), "{out}");
-        let note = std::fs::read_to_string(v.join("Inbox/2025-11-20 Plan.md")).unwrap();
+        let note = std::fs::read_to_string(v.join("addons/Mail/2025/11/2025-11-20 Plan.md")).unwrap();
         assert!(note.contains("message-id: \"<plan-1@example.org>\"") && note.contains("tags: [plans, work, 2025x]"), "{note}");
         assert!(err.contains("importing 2 item(s)"), "{err}");
         // the same mail again is skipped, the other note gets a free name

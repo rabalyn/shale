@@ -8,7 +8,6 @@ use crate::social::post_index::PostHit;
 use crate::social::state::FeedsState;
 use crate::social::FeedRef;
 use eframe::egui::{Context, Ui};
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 impl ShaleApp {
@@ -227,7 +226,7 @@ impl ShaleApp {
         let replies = self.cfg.social_replies;
         let items: Vec<_> = std::mem::take(&mut self.social.saved).into_iter().map(|(s, network)| crate::import::social_item(s, network, replies)).collect();
         // a dialog that is open keeps its folder; otherwise the folder used for posts last time
-        let zone = if matches!(self.modal, Some(Modal::Import(_))) { None } else { Some((PathBuf::from(if self.vdata.state.last_social_folder.is_empty() { "Social" } else { self.vdata.state.last_social_folder.as_str() }), None)) };
+        let zone = if matches!(self.modal, Some(Modal::Import(_))) { None } else { Some((self.last_addon_folder(crate::source_folders::Source::SocialImport), None)) };
         self.open_import(items, vec![], zone);
     }
 

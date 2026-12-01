@@ -564,12 +564,21 @@ pub fn renamed_formula_name(file: &str, old: &Path, new: &Path, taken: impl Fn(&
     (n..=u32::MAX).map(|i| format!("{date}{}", formula_svg_name(new, i))).find(|name| name == file || !taken(name)).filter(|name| name != file)
 }
 
-/// Store data (an e-mail attachment, a message) in the media folder under `name`.
-pub fn save_bytes(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
+/// The name a file that came from outside is saved under: no invisible characters, no separators, no
+/// leading dot, and never a note or a drawing (`.md` and the like get `.txt`, SEC-041). Empty when nothing is left.
+pub(crate) fn outside_file_name(name: &str) -> String {
     let clean: String = name.chars().filter(|c| !crate::opener::is_invisible(*c)).map(|c| if matches!(c, '/' | '\\' | '\0') { '_' } else { c }).collect();
     let clean = clean.trim().trim_start_matches('.');
-    // a file that came from outside is a file, never a note of the vault: `.md` (and a drawing) get `.txt` (SEC-041)
-    let clean = if crate::vault::kind_of(Path::new(clean)).is_note_or_drawing() { format!("{clean}.txt") } else { clean.to_string() };
+    if crate::vault::kind_of(Path::new(clean)).is_note_or_drawing() {
+        format!("{clean}.txt")
+    } else {
+        clean.to_string()
+    }
+}
+
+/// Store data (an e-mail attachment, a message) in the media folder under `name`.
+pub fn save_bytes(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
+    let clean = outside_file_name(name);
     let clean = clean.as_str();
     for _ in 0..MAX_NAME_TRIES {
         let rel = free_media_path(vault_root, if clean.is_empty() { "file" } else { clean }, date)?;

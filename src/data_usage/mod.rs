@@ -179,6 +179,8 @@ pub struct Places {
     pub zammad: ZammadPlaces,
     /// the open vault
     pub vault: Option<PathBuf>,
+    /// the source folders of the open vault, vault-relative ([`crate::source_folders::source_folders`], ADDON-019): "Saved" lists each by its folder; set by the window
+    pub addons: Vec<String>,
     /// the outside links of the open vault, for the count of the media they name (USE-026)
     pub linked: crate::media::linked::Links,
     /// `<data folder>/shale/matrix`: the accounts of the Matrix client and their stores (CHAT-427)
@@ -204,6 +206,7 @@ impl Places {
             zammad_state: root.join("zammad"),
             zammad: ZammadPlaces::default(),
             vault: None,
+            addons: vec![],
             linked: Default::default(),
             #[cfg(feature = "matrix")]
             matrix_root: root.join("matrix"),
