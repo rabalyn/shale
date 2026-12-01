@@ -15,11 +15,13 @@ struct W {
     hl: Headless,
     base: PathBuf,
     _dir: test_dir::TestDir,
+    _clock: crate::ui_test_support::HeldClock,
 }
 
 impl W {
     /// A window with the vault `one` open and `two` known; `three` is a folder that is not a vault yet.
     fn new(tag: &str) -> W {
+        let _clock = crate::ui_test_support::HeldClock::new();
         let dir = test_dir::TestDir::new(&format!("vault-menu-{tag}"));
         let base = canonical(&dir);
         for name in ["one", "two", "three"] {
@@ -31,7 +33,7 @@ impl W {
         app.guide.files = crate::userguide::tests::SAMPLE;
         app.open_vault(&base.join("two"));
         app.open_vault(&base.join("one"));
-        let mut w = W { app, hl: Headless::new(), base, _dir: dir };
+        let mut w = W { app, hl: Headless::new(), base, _dir: dir, _clock };
         w.settle();
         w
     }
