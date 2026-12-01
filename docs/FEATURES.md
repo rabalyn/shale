@@ -1807,7 +1807,10 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   **In the editor**, after `[@`, `; @` or `@` a list offers the keys with authors, year and title (the tag list of
   EDIT-120, with the same keys), and after `@fig:`, `@tbl:`, `@eq:` and `@sec:` the labels with number and caption;
   the pointer on a key shows its entry and on a reference its number and caption (Ctrl+click keeps it open); an unknown
-  key, a reference to a label that does not exist and a label used twice are red like a broken link. **In the reading
+  key, a reference to a label that does not exist and a label used twice are red like a broken link, and so is text
+  that looks like a label and is none (`{#fig: a caption}`: a space in the id, or a place where no label is read),
+  its peek giving the reason and, after an embed, the line to write instead (EDIT-192); every export warns of it.
+  **In the reading
   view** a citation is drawn as the chosen style writes it (`citation-style:` `numeric`, `authoryear`, `alphabetic`,
   `ieee` or `apa`, formatted with the CSL engine `hayagriva`), a reference as its word and number in the language of the
   note (`language:` `de` or `en`: "Abbildung 3", "Figure 3"), figures, tables and equations with their number and caption

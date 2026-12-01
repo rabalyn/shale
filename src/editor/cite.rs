@@ -73,6 +73,9 @@ pub(crate) fn marks(text: &str, view: &View) -> Vec<CiteMark> {
             }
         }
     }
+    // text that looks like a label and is none (EDIT-192, #876)
+    out.extend(citations::malformed_labels(text).into_iter().map(|m| CiteMark { peek: Peek::Problem(m.peek(text)), range: m.range, ok: false }));
+    out.sort_by_key(|m| (m.range.start, m.range.end));
     out
 }
 

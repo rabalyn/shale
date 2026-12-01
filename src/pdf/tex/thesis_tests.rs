@@ -110,6 +110,14 @@ fn tex(text: &str) -> String {
 
 const FIG: &str = "![[plot.png|Results]]{#fig:r}\n";
 
+// spec: EDIT-192
+#[test]
+fn edit_192_a_malformed_label_is_printed_as_written_and_a_warning() {
+    let d = note("![[plot.png|A]]{#fig:good}\n\n![[plot.png]]{#fig: A caption with spaces}\n");
+    assert!(d.warnings.iter().any(|w| w.contains("{#fig: A caption with spaces} is no label")), "{:?}", d.warnings);
+    assert!(!d.warnings.iter().any(|w| w.contains("fig:good")), "{:?}", d.warnings);
+}
+
 fn with_bib(body: &str) -> String {
     format!("---\nbibliography: refs.bib\n---\n{body}")
 }

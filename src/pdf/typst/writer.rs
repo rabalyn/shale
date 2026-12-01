@@ -47,6 +47,9 @@ pub fn write(text: &str, opts: &Options) -> Output {
     let mut w = Writer::new(opts, lang);
     w.notes = blocks::footnote_texts(text);
     w.glossary = Glossary::of_texts(&[text]);
+    for m in citations::malformed_labels(text) {
+        w.warn(m.warning(text, None));
+    }
     // the title: the property, else the first `#` heading, which then does not repeat it (PDF-008)
     let first_h1 = blocks.iter().position(|b| matches!(b, Block::Heading { .. })).filter(|i| matches!(blocks[*i], Block::Heading { level: 1, .. }));
     let title = fm.iter().find(|(k, _)| k == "title").and_then(|(_, v)| v.first().cloned()).or_else(|| first_h1.and_then(|i| if let Block::Heading { text, .. } = &blocks[i] { Some(markdown::heading_plain(text)) } else { None }));

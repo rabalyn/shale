@@ -192,6 +192,26 @@ fn edit_126_without_a_bibliography_a_group_is_plain_text_and_the_references_are_
     let _ = std::fs::remove_dir_all(&d);
 }
 
+const MALFORMED: &str = "![[formula 1.svg]]{#fig: Dies ist eine wichtige Formel}\n\n![[b.png|B]]{#fig:ok}\n";
+
+// spec: EDIT-192, EDIT-126, EDIT-125
+#[test]
+fn edit_192_a_caption_in_place_of_an_id_is_drawn_red_with_the_reason_and_the_fix_in_its_peek() {
+    let (mut ed, mut h, v, d) = setup("c192a", MALFORMED, None);
+    let rel = Path::new("Welcome.md");
+    let mut text = MALFORMED.to_string();
+    h.frame(&mut ed, &mut text, &v, rel, vec![]);
+    let p = theme::palette();
+    let at = text.find("{#fig: Dies").unwrap();
+    let section = ed.last_layout.clone().unwrap().0.job.sections.iter().find(|s| s.byte_range.contains(&egui::text::ByteIndex(at + 4))).unwrap().format.color;
+    assert_eq!(section, p.link_missing, "text that looks like a label and is none is red");
+    assert_ne!(colour_of(&ed, &text, "{#fig:ok}"), p.link_missing, "a label is not");
+    let on = point_on(&ed, &text, "{#fig: Dies");
+    let shown = hover(&mut h, &mut ed, &mut text, &v, rel, on);
+    assert!(shown.iter().any(|t| t.contains("is no label") && t.contains("without spaces") && t.contains("![[formula 1.svg|Dies ist eine wichtige Formel]]{#fig:dies-ist-eine-wichtige}")), "the reason and the fix: {shown:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// Hover the pointer at `p` for a few frames, so that the tooltip is up, and the texts painted then.
 fn hover(h: &mut Harness, ed: &mut NoteEditor, text: &mut String, v: &Vault, rel: &Path, p: Pos2) -> Vec<String> {
     h.frame(ed, text, v, rel, vec![Event::PointerMoved(p)]);
