@@ -67,6 +67,7 @@ The checks of a script (DEV-080, DEV-081) are what make a scenario a test:
 - `expect:@label`, `absent:@label`, `waitfor:@label` (the label is drawn / is not; tried again until `timeout:N`, default 20 s)
 - `expect-file:path`, `expect-file:path~text`, `absent-file:path` (a vault-relative path with `/`)
 - `timeout:N` sets the timeout of the waits and checks after it; `dump` lists every drawn text to the log, to find a label
+- `wait:N` only waits: it does not repaint the window, so a result that arrives meanwhile may be missing from the picture; wait for a label with `waitfor:@…` instead
 
 A run passes when shale exits with 0 and the result file says `"ok":true`; otherwise the report shows the failed step, what was
 expected and what was seen, the picture of the window when it failed and the log. A scenario that passes only sometimes is a bug
