@@ -281,6 +281,10 @@ of an own look at `Vault::reparse`, `Frame::at` called twice, `find_links` run t
 sum of the "rest of the frame" panels and of the vault's reparse, so it needs those cut or moved off
 the key press as well.
 
+**Owner decision, 2026-12-01 (#399):** the gates stay as they are: 12, 6 and 4 ms are the targets
+for step 2, not re-set from this split. Step 1 stays as built, and EDIT-193 stays SHOULD BE until a
+later step meets its gate. Step 2 is its own round (#953).
+
 ## Open questions for the owner (not decided)
 
 1. **The targets.** Are 6 ms (step 2) and 4 ms (step 3) for a key in a 20 000-line note right, and
