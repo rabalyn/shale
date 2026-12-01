@@ -89,6 +89,8 @@ matrix-sdk-base = { version = "0.20", default-features = false, features = ["e2e
 mime = { version = "0.3", optional = true }
 # the streams of the room list and of the timelines (`StreamExt`)
 futures-util = { version = "0.3", default-features = false, optional = true }
+# the file watching of the vault (VAULT-005, DATA-002, #926): inotify, FSEvents, ReadDirectoryChangesW; CC0-1.0, no default feature is turned off (the macOS one is the FSEvents backend)
+notify = "9"
 
 [features]
 # The benchmark harness (BUILD-038): `shale --bench`, scenarios, a counting allocator, comparison and

@@ -239,6 +239,7 @@ mod outside_open;
 pub mod panes;
 mod pick;
 mod rescan;
+mod rescan_watch;
 mod screenshot;
 mod social;
 pub(crate) mod sync;
@@ -864,6 +865,8 @@ impl ShaleApp {
         self.pick = crate::file_picker::Host::with_native(std::sync::Arc::new(crate::file_picker::NoSystem));
         self.clip_import = clip_import::ClipImport::default();
         self.notify = crate::notify::Notifier::new_silent(None).0;
+        // no system watcher of the vault: the 3 s poll, unless a test of the watching installs a source
+        self.rescan.watch.with_source(rescan_watch::Source::off());
         self
     }
 
