@@ -238,7 +238,7 @@ mod tests {
         assert!(page.starts_with("<!doctype html>") && page.trim_end().ends_with("</html>"));
     }
 
-    // spec: KEY-067
+    // spec: KEY-067, KEY-070
     #[test]
     fn key_067_the_page_gets_every_layout_from_the_tables_of_the_program_and_has_none_of_its_own() {
         let page = page();
