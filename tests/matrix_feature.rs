@@ -93,7 +93,7 @@ fn chat_002_aws_lc_rs_is_the_one_crypto_implementation_and_ring_is_gone() {
 fn chat_008_every_check_and_every_release_build_covers_the_feature_and_one_check_the_build_without_it() {
     let land = read("scripts/land.sh");
     assert!(land.contains("cargo clippy -q --all-targets --locked --no-default-features --features typst -- -D warnings"), "the build without the feature is checked");
-    assert!(land.contains("cargo test -q --release --locked ||"), "a release landing tests the release build, which has the feature");
+    assert!(land.contains("cargo_test_locked --release --locked ||"), "a release landing tests the release build, which has the feature");
     assert!(!land.contains("--features matrix"), "the feature is on by default, so no step asks for it");
     let cross = read("scripts/cross-check.sh");
     for target in ["x86_64-pc-windows-gnu", "aarch64-apple-darwin"] {
