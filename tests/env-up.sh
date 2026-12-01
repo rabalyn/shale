@@ -1,5 +1,5 @@
 # shellcheck shell=sh
-# Sourced (`. …/env-up.sh`, POSIX sh) by the `up` of the podman test stacks (DEV-005, DEV-088, #833):
+# Sourced (`. …/env-up.sh`, POSIX sh) by the `up` of the podman test stacks (DEV-005, DEV-095, #833):
 # tests/{mail,caldav,forgejo,smb,syncthing}-env/*.sh.
 #
 # shale_env_limited <engine> <container-name-part> <command…>

@@ -17,7 +17,7 @@
 #       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `assets/tex/` and `tests/tex-env/`, `extension_env` for `extension/`, `scripts/extension-crx.mjs` and
 #       `tests/ext-env/` (the Playwright and geckodriver tests of the browser extension, CLIP-016 to CLIP-031 and CLIP-076, Chromium and Firefox, in the pinned image with no network:
 #       `run` calls `tests/ext-env/ext-env.sh setup`, which fetches the image and the one npm package on the first run only, then
-#       `ext-suite`), `ui_env` for `tests/ui-env/`, `tests/ui_env_script.rs`, `docs/screenshots/regen.sh` and the
+#       `ext-suite`), `ui_env` for `tests/ui-env/`, `tests/ui_env_script.rs`, `tests/ui/`, `scripts/ui-tests.sh`, `tests/ui_tests_script.rs` (the runner of the UI tests runs its scenarios in the fence, DEV-090), `docs/screenshots/regen.sh` and the
 #       `setup-certs.sh` of the mail and CalDAV stacks (the fence and the fresh profile of the UI tests, DEV-084 to DEV-087: it builds the
 #       image of `tests/ui-env/` and needs no stack), `matrix_env` for `src/matrix/`,
 #       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file), `zammad::env_tests` for `src/zammad/` and
@@ -107,7 +107,7 @@ case "${1:-}" in
     if printf '%s\n' "$files" | grep -Eq '^(extension/|tests/ext-env/|scripts/extension-crx\.mjs)'; then out="$out extension_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/matrix/|tools/matrix-seed/|Cargo\.lock$)'; then out="$out matrix_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/zammad/|tests/zammad-env/)'; then out="$out zammad::env_tests"; fi
-    if printf '%s\n' "$files" | grep -Eq '^(tests/ui-env/|tests/ui_env_script\.rs|docs/screenshots/regen\.sh|tests/(mail|caldav)-env/setup-certs\.sh)'; then out="$out ui_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(tests/ui-env/|tests/ui/|tests/ui_env_script\.rs|tests/ui_tests_script\.rs|scripts/ui-tests\.sh|docs/screenshots/regen\.sh|tests/(mail|caldav)-env/setup-certs\.sh)'; then out="$out ui_env"; fi
     echo "${out# }"
     ;;
 

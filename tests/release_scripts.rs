@@ -107,9 +107,9 @@ fn build_035_test_bench_wanted_script_passes() {
     run("scripts/test-bench-wanted.sh");
 }
 
-// spec: DEV-088
+// spec: DEV-095
 #[test]
-fn dev_088_test_stack_up_script_passes() {
+fn dev_095_test_stack_up_script_passes() {
     run("scripts/test-stack-up.sh");
 }
 
