@@ -299,7 +299,7 @@ fn net_019_a_scripted_run_waits_for_the_vault() {
     // the script feeds its first step in frame 30: with the vault not there, it holds
     let mut w = W::new("script");
     w.hold();
-    w.app.script = crate::script::ScriptRun::new(crate::script::parse("wait:1").unwrap_or_default().into());
+    w.app.script = crate::script::ScriptRun::new(crate::script::parse("wait:1").unwrap_or_default().into(), "wait:1");
     w.app.open_vault_in_background(&w.dir("one"), After::Nothing);
     w.until_started();
     let steps = w.app.script.steps.len();
