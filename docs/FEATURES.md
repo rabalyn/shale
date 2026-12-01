@@ -620,8 +620,8 @@ Settings → Keybindings behind the **Keyboard** switch (the **List** switch is 
 
 The labels of the keys follow the **keyboard layout**: a row **Layout** chooses US QWERTY, UK, German QWERTZ, French
 AZERTY, Spanish, Italian, Nordic or US International (a global setting, `keyboard_layout`, written only when it differs
-from the layout of your system, which Shale reads on Linux and otherwise takes from your language). Every shortcut sits on the key
-that types its letter or sign: on a German keyboard Ctrl+Z is on the key labelled Z, which is the key of Y on a US one.
+from the layout of your system, which Shale reads on Linux (also KDE and GNOME), Windows and macOS and otherwise takes from your language). Every shortcut sits on the key
+that types its letter or sign: on a German keyboard Ctrl+Z is on the key labelled Z, which is the key of Y on a US one. A default on a key the layout types only with AltGr (a bracket, the backslash) has another default key on that layout, as Windows cannot press Ctrl with AltGr; a key you set is never changed. With the system set to macOS the German, French and UK keyboards show the signs where a Mac types them (Option, Option+Shift).
 A key the layout types with Shift, AltGr or a dead key has a mark in its corner and a line in its panel that says how to
 reach it, or that Windows cannot type it (AltGr is Ctrl+Alt there, so `Ctrl+[` on a German keyboard is not typeable).
 

@@ -3885,6 +3885,8 @@ impl ShaleApp {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title_applied = title;
         }
+        // the defaults of the keyboard layout in use (KEY-069)
+        self.keymap.set_layout(self.cfg.keyboard_layout(self.default_layout));
         self.keyboard_guard(ui.ctx());
         self.search_worker.begin_frame(ui.ctx());
         self.focus_overlay_keys(ui.ctx());
