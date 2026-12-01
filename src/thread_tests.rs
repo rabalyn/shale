@@ -31,7 +31,19 @@ pub(crate) const D18: &str = "Wed, 18 Nov 2026 12:00:00 +0000";
 pub(crate) const D19: &str = "Thu, 19 Nov 2026 12:00:00 +0000";
 
 fn options(folder: &str) -> Options {
-    Options { folder: PathBuf::from(folder), tags: vec![], keep_original: false, keep_docx: false, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() }
+    Options {
+        folder: PathBuf::new(),
+        mail_free: folder.to_string(),
+        tags: vec![],
+        keep_original: false,
+        keep_docx: false,
+        people_dir: "Adressbuch".into(),
+        other_books: vec![],
+        header_list: false,
+        cut: Default::default(),
+        addons_folder: "addons".into(),
+        ..Default::default()
+    }
 }
 
 fn items(v: &Vault, raw: Vec<u8>) -> Vec<Item> {
@@ -564,7 +576,7 @@ fn imp_074_a_batch_with_a_note_of_the_vault_in_the_middle_is_one_chain_and_asks_
     assert_eq!(q.values().next().copied(), Some((0, 2)), "asked on the first item; a and d change");
     assert!(found.iter().all(|i| i.continues.as_ref().is_some_and(|c| c.on && c.plan().is_some())));
     // the folder is the one of the note of the vault
-    assert_eq!(import::continued_folder(&found).as_deref(), Some("Mail"));
+    assert_eq!(import::continued_folder(&found).as_deref(), Some("addons/Mail/Mail/2026/11"), "the note's own folder; the dialog keeps what is below the mail folder (IMP-006)");
     // Update
     let before = (text(&v, &a), text(&v, &d));
     let (_, done) = import_batch(&mut v, raws(), "Mail", |_| {});

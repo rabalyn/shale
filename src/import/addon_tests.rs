@@ -1,0 +1,219 @@
+//! Where an imported mail, event or post goes (IMP-003, IMP-004, IMP-006, SOC-012, ADDON-006,
+//! ADDON-009 to ADDON-013, ADDON-026): below its source folder in the addons folder, by its own
+//! date, the files in `data/`; the Import dialog's folder box is a free subfolder of it.
+
+use super::addon::{self, free_of, longest, of_items, target_within};
+use super::*;
+use crate::addons::layout;
+use crate::source_folders::Source as Addon;
+
+fn vault(tag: &str) -> (Vault, test_dir::TestDir) {
+    let d = test_dir::TestDir::new(&format!("import-addon-{tag}"));
+    (Vault::open(&d).unwrap(), d)
+}
+
+fn options(free: &str) -> Options {
+    Options { addons_folder: "addons".into(), mail_free: free.into(), social_free: free.into(), keep_original: true, ..Default::default() }
+}
+
+/// The sample mail of 2026-11-13 with its attachments ticked.
+fn mail_item() -> Item {
+    let raw = crate::mail::tests::sample_eml();
+    let mut it = email_item(mail::parse(&raw), ("Neubau.eml".into(), raw));
+    it.att_on = vec![true; it.att_on.len()];
+    it
+}
+
+/// The files below `dir` (not the folders), relative to it with `/`, sorted.
+fn files_below(dir: &Path) -> Vec<String> {
+    let mut out = vec![];
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                todo.push(p);
+            } else {
+                out.push(rel_to_string(p.strip_prefix(dir).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// A link (a junction on Windows) at `link` to the folder `target`; false, with the reason said,
+/// where the system does not let a test make one.
+fn link_dir(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, link).is_ok();
+    #[cfg(windows)]
+    let made = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(target).output().is_ok_and(|o| o.status.success());
+    if !made {
+        println!("skipped: this system does not let the test make a link from {} to {}", link.display(), target.display());
+    }
+    made
+}
+
+// spec: ADDON-009, ADDON-010, ADDON-011, IMP-003, IMP-004
+#[test]
+fn addon_009_a_mail_goes_to_its_dated_folder_and_its_files_to_data_not_to_z_media() {
+    let (mut v, _d) = vault("mail");
+    let items = vec![mail_item()];
+    let Imported { notes, errors, .. } = import(&mut v, &items, &options(""));
+    assert!(errors.is_empty(), "{errors:?}");
+    // the mail's own date (2026-11-13), not the day of the import
+    let name = "2026-11-13 Neubau Hörsaal B – Pläne Stand 3";
+    assert_eq!(notes, vec![PathBuf::from(format!("addons/Mail/2026/11/{name}.md"))]);
+    let data = files_below(&v.root.join("addons/Mail/data"));
+    assert!(data.iter().all(|f| f.starts_with(&format!("2026/11/{name} files/"))), "{data:?}");
+    assert!(data.contains(&format!("2026/11/{name} files/Grundriß EG.pdf")) && data.contains(&format!("2026/11/{name} files/Neubau.eml")), "{data:?}");
+    assert!(!v.root.join("z_media").exists(), "ADDON-011: nothing goes to z_media/");
+    let text = std::fs::read_to_string(v.abs(&notes[0])).unwrap();
+    assert!(text.contains(&format!("[[addons/Mail/data/2026/11/{name} files/Grundriß EG.pdf]]")), "{text}");
+    assert!(text.contains(&format!("imported: {}\n", ymd_text(today_ymd()))), "the mark stays (IMP-076): {text}");
+}
+
+// spec: ADDON-010, IMP-003
+#[test]
+fn addon_010_an_event_goes_by_its_start_and_a_mail_without_a_date_by_the_month_of_now() {
+    let (mut v, _d) = vault("event");
+    let day = t::days_from_civil(2026, 3, 31);
+    let e = Event { uid: "u1".into(), summary: "Late".into(), start: t::local_to_utc(day, 23 * 3600 + 30 * 60), end: t::local_to_utc(day, 23 * 3600 + 59 * 60), ..Default::default() };
+    let mut dateless = mail::parse(&crate::mail::tests::sample_eml());
+    dateless.date = None;
+    let items = vec![event_item(e, "Work".into(), None), email_item(dateless, ("d.eml".into(), vec![]))];
+    let Imported { notes, errors, .. } = import(&mut v, &items, &options(""));
+    assert!(errors.is_empty(), "{errors:?}");
+    // 23:30 on the 31st is March in local time, whatever the zone is
+    assert_eq!(notes[0], PathBuf::from("addons/Mail/2026/03/2026-03-31 Late.md"));
+    let (y, m) = layout::current_month();
+    assert!(notes[1].starts_with(format!("addons/Mail/{y:04}/{m:02}")), "{notes:?}");
+}
+
+// spec: ADDON-013, IMP-006
+#[test]
+fn addon_013_a_free_subfolder_comes_before_the_date_levels_and_a_taken_name_gets_a_number() {
+    let (mut v, _d) = vault("free");
+    let items = vec![mail_item()];
+    let o = options("Projekte/Neubau B");
+    let Imported { notes: first, errors, .. } = import(&mut v, &items, &o);
+    assert!(errors.is_empty(), "{errors:?}");
+    let Imported { notes: second, errors, .. } = import(&mut v, &items, &o);
+    assert!(errors.is_empty(), "{errors:?}");
+    let name = "2026-11-13 Neubau Hörsaal B – Pläne Stand 3";
+    assert_eq!(first, vec![PathBuf::from(format!("addons/Mail/Projekte/Neubau B/2026/11/{name}.md"))]);
+    // nothing is overwritten (DATA-013): the second note and its files folder have a number
+    assert_eq!(second, vec![PathBuf::from(format!("addons/Mail/Projekte/Neubau B/2026/11/{name} 1.md"))]);
+    // the files are in the source's data/, in one folder per note
+    let files = files_below(&v.root.join("addons/Mail/data"));
+    assert!(files.iter().any(|f| f.starts_with(&format!("2026/11/{name} files/"))) && files.iter().any(|f| f.starts_with(&format!("2026/11/{name} 1 files/"))), "{files:?}");
+    // a free subfolder cannot be `data` (that is where the files go)
+    let Imported { notes, errors, .. } = import(&mut v, &items, &options("data"));
+    assert!(notes.is_empty() && errors.len() == 1 && errors[0].contains("Mail import folder"), "{notes:?} {errors:?}");
+}
+
+// spec: ADDON-006, IMP-006
+#[test]
+fn addon_006_a_path_that_fails_on_use_stops_that_item_names_the_setting_and_writes_nothing() {
+    let (mut v, d) = vault("refuse");
+    let items = vec![mail_item()];
+    // a typed free subfolder that leaves the source folder
+    for bad in ["..", "../x", "C:/x", "a/../../b"] {
+        let Imported { notes, files, errors, .. } = import(&mut v, &items, &options(bad));
+        assert!(notes.is_empty() && files.is_empty(), "{bad}: {notes:?}");
+        assert!(errors.len() == 1 && errors[0].contains("Mail import folder"), "{bad}: {errors:?}");
+    }
+    // an addons folder that is no folder name
+    let o = Options { addons_folder: "../out".into(), ..options("") };
+    let Imported { notes, errors, .. } = import(&mut v, &items, &o);
+    assert!(notes.is_empty() && errors.len() == 1 && errors[0].contains("Addons folder"), "{errors:?}");
+    // a saved post names its own setting
+    let post = social_item(crate::social::demo::saved(&crate::social::demo::thread()[0]), "Mastodon", false);
+    let Imported { errors, .. } = import(&mut v, &[post], &Options { social_free: "..".into(), ..options("") });
+    assert!(errors.len() == 1 && errors[0].contains("Social import folder"), "{errors:?}");
+    // a link inside the source folder that leads out of the vault: nothing is written through it
+    let outside = test_dir::TestDir::new("import-addon-outside");
+    std::fs::create_dir_all(d.join("addons/Mail")).unwrap();
+    if link_dir(&outside, &d.join("addons/Mail/Escape")) {
+        let Imported { notes, errors, .. } = import(&mut v, &items, &options("Escape"));
+        assert!(notes.is_empty() && errors.len() == 1 && errors[0].contains("Mail import folder"), "{notes:?} {errors:?}");
+        assert!(files_below(&outside).is_empty(), "nothing was written outside the vault");
+    }
+    assert!(!d.join("addons/Mail/2026").exists() && !d.join("addons/Mail/data").exists(), "a refusal makes no folder");
+    assert!(!d.join("z_media").exists());
+}
+
+// spec: SOC-012, ADDON-009, ADDON-010, ADDON-011
+#[test]
+fn soc_012_a_saved_post_goes_below_the_social_folder_by_its_date_and_its_pictures_to_data() {
+    let (mut v, _d) = vault("post");
+    let posts = crate::social::demo::thread();
+    let items = vec![social_item(crate::social::demo::saved(&posts[0]), "Mastodon", false)];
+    let Imported { notes, errors, .. } = import(&mut v, &items, &Options { social_free: "Feeds".into(), ..options("") });
+    assert!(errors.is_empty(), "{errors:?}");
+    let (y, m) = layout::month_of(posts[0].created_at);
+    assert!(notes[0].starts_with(format!("addons/Social/Feeds/{y:04}/{m:02}")), "{notes:?}");
+    let text = std::fs::read_to_string(v.abs(&notes[0])).unwrap();
+    assert!(!text.contains("z_media/"), "{text}");
+    assert!(!v.root.join("z_media").exists());
+}
+
+// spec: ADDON-026
+#[test]
+fn addon_026_on_windows_only_the_title_part_of_the_note_name_is_shortened() {
+    let (v, _d) = vault("limit");
+    let o = options("");
+    // the limit is a parameter, so the Windows rule is tested here: a title of 100 characters under a small limit
+    let limit = 150;
+    let title = format!("2026-11-13 {}", "Lang ".repeat(20).trim());
+    let longest_file = longest(["Grundriß EG.pdf"]);
+    let utf16 = |p: &Path| p.to_string_lossy().encode_utf16().count();
+    let limited = target_within(Some(limit), &v, &o, Addon::MailImport, (2026, 11), &title, longest_file).unwrap();
+    let name = limited.note.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(name.starts_with("2026-11-13 Lang") && name.ends_with(".md") && name.len() < title.len(), "the date part stays, the title is cut: {name}");
+    assert!(utf16(&v.root.join(&limited.note)) < limit, "the note fits: {}", utf16(&v.root.join(&limited.note)));
+    assert!(utf16(&v.root.join(&limited.files)) + 1 + longest_file < limit, "and so does its longest file");
+    // where there is no limit, the name stays
+    let free = target_within(None, &v, &o, Addon::MailImport, (2026, 11), &title, longest_file).unwrap();
+    assert_eq!(free.note.file_name().unwrap().to_string_lossy(), format!("{title}.md").as_str());
+}
+
+// spec: IMP-006, ADDON-013
+#[test]
+fn imp_006_the_dialog_folder_is_the_part_below_the_source_folder_without_the_date_levels() {
+    assert_eq!(free_of("addons/Mail", "addons/Mail/Projekte/2026/11"), "Projekte");
+    assert_eq!(free_of("addons/Mail", "addons/Mail/Projekte/Neubau B"), "Projekte/Neubau B");
+    assert_eq!(free_of("addons/Mail", "addons/Mail/2026/11"), "");
+    assert_eq!(free_of("addons/Mail", "addons/Mail/2026"), "");
+    assert_eq!(free_of("addons/Mail", "addons/Mail"), "");
+    assert_eq!(free_of("addons/Mail", "addons/Mail/data/2026/11/x files"), "");
+    // outside the source folder (a neighbour with the same start included): no free subfolder
+    assert_eq!(free_of("addons/Mail", "Projekte"), "");
+    assert_eq!(free_of("addons/Mail", "addons/Mailbox/x"), "");
+    assert_eq!(free_of("", "x"), "");
+    // the dialog box knows which addon it asks for: all ticked items of one addon, else the vault folder
+    let mut items = vec![mail_item(), event_item(Event { uid: "u".into(), ..Default::default() }, "W".into(), None)];
+    assert_eq!(of_items(&items), Some(Addon::MailImport));
+    items.push(markdown_item("a.md".into(), "x".into()));
+    assert_eq!(of_items(&items), None, "a note of the person's own is in the mix");
+    items[2].include = false;
+    assert_eq!(of_items(&items), Some(Addon::MailImport), "only the ticked ones count");
+    let post = social_item(crate::social::demo::saved(&crate::social::demo::thread()[0]), "Mastodon", false);
+    items.push(post);
+    assert_eq!(of_items(&items), None, "a mail and a post go to different folders");
+    assert_eq!(of_items(&[]), None);
+}
+
+// spec: ADDON-011, ADDON-013
+#[test]
+fn addon_011_a_saved_file_is_never_a_note_or_a_name_clash_and_stays_below_its_folder() {
+    let d = test_dir::TestDir::new("import-addon-save");
+    let dir = Path::new("addons/Mail/data/2026/11/x files");
+    let a = addon::save(&d, dir, "../evil.md", b"1").unwrap();
+    let b = addon::save(&d, dir, "../evil.md", b"2").unwrap();
+    assert_eq!(rel_to_string(&a), "addons/Mail/data/2026/11/x files/_evil.md.txt");
+    assert_eq!(rel_to_string(&b), "addons/Mail/data/2026/11/x files/_evil.md 2.txt");
+    assert_eq!(std::fs::read(d.join(&a)).unwrap(), b"1");
+    assert_eq!(std::fs::read(d.join(&b)).unwrap(), b"2");
+}

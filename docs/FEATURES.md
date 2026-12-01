@@ -1275,7 +1275,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   or `.ics` files, or any other files (plans, PDFs…) onto the window. The ribbon's Import button
   opens the same dialog.
 - Pictures, PDFs, audio and video files are not made into notes: each is its own item (Image, PDF,
-  Audio, Video) and is saved as a file in the media folder (`z_media/YYYY/MM/YYMMDD_name`), or, when it
+  Audio, Video) and is saved as a file in the media folder (`z_media/YYYY/MM/YYMMDD_name`; the files of a mail, event or post go to `addons/<source>/data/` instead), or, when it
   comes from outside the vault, linked where it is: each such file has a **Copy into the vault / Link
   where it is** choice (and one for all of them), starting as the setting says (MEDIA-019). Dropped
   on a note, the note gets a link line for each.
@@ -1440,7 +1440,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 
 ![An imported e-mail](userguide/z_media/screenshots/imported-note.png)
 
-- Each e-mail becomes a note named "date subject". The sender, recipients, date, the people (as
+- Each e-mail becomes a note named "date subject", in `addons/Mail/<YYYY>/<MM>/` by the mail's own date (an event by its start; the dialog's folder box is an optional subfolder of `addons/Mail`, IMP-006), its attachments and the kept original in `addons/Mail/data/<YYYY>/<MM>/<note name> files/`, not in `z_media/` (IMP-003, IMP-004, ADDON-009 to ADDON-011, ADDON-013; the checks of ADDON-006 run on each use). The sender, recipients, date, the people (as
   links to their contact notes), a link to the original message and the tags are its properties; the
   text starts with the subject as a heading, then the attachments and the message. The header is
   written once, as properties (IMP-050, IMP-051). An event is the same: start, end, place, calendar,
@@ -1527,8 +1527,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   a GIF plays muted and again and again. Stepping away or closing stops it. Without ffmpeg the viewer shows the
   video's preview picture and says so, and **Open in browser** stays.
 - **Save to vault** copies the post, and the whole thread when it is a thread by one author,
-  into the Import dialog: choose the folder (default `Social`), tags and which pictures to
-  bring along. **Open in browser** and **Copy link** are next to it.
+  into the Import dialog: choose an optional subfolder of `addons/Social` (the note goes below it by the post's date), tags and which pictures to
+  bring along (SOC-012). **Open in browser** and **Copy link** are next to it.
 
 ![Saving two posts](userguide/z_media/screenshots/social-import.png)
 
@@ -1537,7 +1537,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   pictures are linked, not downloaded.
 - The note has the author, the date and the link back to the post (**Source**) as properties,
   and the text (a thread: every post in order, numbered); the box **Header list in the note
-  body** also writes them as a list below the title (IMP-058). The pictures are saved in `z_media/`, with their descriptions. A post
+  body** also writes them as a list below the title (IMP-058). The pictures are saved in `addons/Social/data/<YYYY>/<MM>/<note name> files/`, with their descriptions. A post
   that was saved before, also as part of a thread, is marked "Imported before".
 - **Like, boost, reply, quote, post**: every post has **Reply**, **Boost** / **Repost**,
   **Favourite** / **Like** and **Quote** buttons (also in the conversation view), and the toolbar
@@ -1741,7 +1741,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 
 ![People list](userguide/z_media/screenshots/people-picker.png)
 
-- **The addons folder** (ADR-0058, ADDON-001 to ADDON-026, #890): everything a source syncs, imports or caches into a vault (mail and event imports, saved posts, saved chats, web clips, Zammad tickets and contacts) is to live below one folder of the vault, `addons/` by default, a per-vault setting in Settings → Vault → **Addons folder** (ADDON-008) that must be a folder below the vault and is checked, on the resolved path, when it is saved and each time it is used (a `..`, a full path, a drive or UNC prefix, a name a platform cannot hold, a link or junction that leads out, the vault root, `.shale/` and `.git/` are refused, ADDON-003 to ADDON-007). Each source has `<source>/<YYYY>/<MM>/` for its notes and `<source>/data/<YYYY>/<MM>/` for its files, by the item's own date in local time (ADDON-009, ADDON-010); the person's own address book and `z_media/` are not addons (ADDON-015). The one list of the source folders (`source_folders::source_folders`, ADDON-019, NAV-076) names each source's folder below the addons folder and, until the existing vaults are moved, the folder the setting names today. The sources and the move of existing vaults follow in the same issue; until then a source still writes where it did.
+- **The addons folder** (ADR-0058, ADDON-001 to ADDON-026, #890): everything a source syncs, imports or caches into a vault (mail and event imports, saved posts, saved chats, web clips, Zammad tickets and contacts) is to live below one folder of the vault, `addons/` by default, a per-vault setting in Settings → Vault → **Addons folder** (ADDON-008) that must be a folder below the vault and is checked, on the resolved path, when it is saved and each time it is used (a `..`, a full path, a drive or UNC prefix, a name a platform cannot hold, a link or junction that leads out, the vault root, `.shale/` and `.git/` are refused, ADDON-003 to ADDON-007). Each source has `<source>/<YYYY>/<MM>/` for its notes and `<source>/data/<YYYY>/<MM>/` for its files, by the item's own date in local time (ADDON-009, ADDON-010); the person's own address book and `z_media/` are not addons (ADDON-015). The one list of the source folders (`source_folders::source_folders`, ADDON-019, NAV-076) names each source's folder below the addons folder and, until the existing vaults are moved, the folder the setting names today. The mail and event import and the saved posts already use it (ADDON-009 to ADDON-011, IMP-003, IMP-004, IMP-006, SOC-012); the other sources and the move of existing vaults follow in the same issue, and until then they still write where they did.
 - Contact notes live in the **address books** of the vault: a named list of folders (Settings → Vault → Address books: add, rename, remove). The first book of your own is the people folder (default `Adressbuch`), where new contacts are made; an old vault with only a people folder shows it as one book "People".
 - Type `[[p ` and a name to pick a person from any of the books. The link that is written is a normal
   `[[Name]]` link, so other markdown tools understand it too. "New contact" makes a contact note

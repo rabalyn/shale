@@ -547,8 +547,9 @@ Kept by Shale as you work, so a vault opens as you left it ([[Tabs]], [[Import]]
 | `focused_pane` | 0 | the index of the pane that had the focus |
 | `highlight_colour`, `font_colour` | not written until a colour is picked (neon yellow `#FFFF00`, red `#E53E3E`) | the current colour of the highlight and font colour buttons of the toolbar as `#RRGGBB` ([[Editor]]); an unreadable value gives the default |
 | `folds` | empty | the folded blocks of your notes ([[Editor]], "Folding"): a note's path relative to the vault, each with its folds (`kind`, `title`, `nth`, `line`: what the block is and where its header was); a note with no entry has the folds it starts with, an empty list is a note whose folds were all opened; the entry of a note that is gone is dropped |
-| `last_import_folder` | empty | the folder of the last import |
-| `last_social_folder` | empty (the first save asks for `Social`) | the folder of the last saved post |
+| `last_import_folder` | empty | the subfolder of `addons/Mail` used by the last import of mails and events (relative to that source folder; an older Shale kept a vault folder here) |
+| `last_social_folder` | empty | the subfolder of `addons/Social` used by the last saved post (relative to that source folder) |
+| `last_own_folder` | empty | the vault folder of the last import of your own notes and files |
 | `recent_tags` | empty | tags used for imports, most recent first |
 | `latex_export` | `latex` false, `set` and `kind` empty, `setup_seen` false | what the note export dialog had last: `latex` (the LaTeX engine was used), `set` (the folder name of the template set) and `kind` (its id) ([[PDF]], "a note through a template"); `setup_seen` (the guided setup of the LaTeX export has been opened in this vault, so it does not open by itself again: [[PDF]], "the guided setup") |
 
