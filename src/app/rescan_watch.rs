@@ -25,13 +25,19 @@ pub const QUIET_MAX: Duration = Duration::from_secs(2);
 /// What keeps a watcher alive.
 type Guard = Box<dyn Any + Send>;
 
+/// Why a folder cannot be watched (it is on a network share), or None.
+type NetworkCheck = Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>;
+
+/// How a watcher is started on a folder, given where its signals go.
+type Starter = Arc<dyn Fn(&Path, Sink) -> Result<Guard, String> + Send + Sync>;
+
 /// Where the vault is watched from: whether the folder is on a network share, and how a watcher is
 /// started. Tests replace both.
 #[derive(Clone)]
 pub(super) struct Source {
     /// Why the folder cannot be watched (a network share), or None
-    network: Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>,
-    start: Arc<dyn Fn(&Path, Sink) -> Result<Guard, String> + Send + Sync>,
+    network: NetworkCheck,
+    start: Starter,
 }
 
 impl Source {
@@ -45,6 +51,7 @@ impl Source {
     }
 
     /// No watching: the 3 s poll only. What the headless tests use unless they test the watching.
+    #[cfg(test)]
     pub(super) fn off() -> Source {
         Source { network: Arc::new(|_| Some("watching is off".into())), start: Arc::new(|_, _| Err("watching is off".into())) }
     }
@@ -89,9 +96,7 @@ pub(super) struct Watch {
 
 impl Watch {
     pub(super) fn new() -> Self {
-        // the headless tests of the app do not start system watchers, unless one tests the watching
-        let source = if cfg!(test) { Source::off() } else { Source::system() };
-        Self { source, mode: Mode::Unarmed, pending: None, urgent: false }
+        Self { source: Source::system(), mode: Mode::Unarmed, pending: None, urgent: false }
     }
 
     /// The vault was closed or another one opened: the watcher goes (VAULT-037).

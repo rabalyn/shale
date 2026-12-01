@@ -374,7 +374,7 @@ fn watched(tag: &str, network: Option<&'static str>, fails: bool, mode: &'static
     (app, d, fake, egui::Context::default())
 }
 
-// spec: NET-020
+// spec: NET-020, DATA-002
 #[test]
 fn net_020_an_event_starts_a_scan_after_the_quiet_time_not_before() {
     let (mut app, d, fake, ctx) = watched("quiet", None, false, "watching");
@@ -405,7 +405,7 @@ fn net_020_an_event_starts_a_scan_after_the_quiet_time_not_before() {
     assert_eq!(gates.calls.load(Ordering::SeqCst), 1);
 }
 
-// spec: NET-021, VAULT-005
+// spec: NET-021, NET-020, VAULT-005
 #[test]
 fn net_021_with_a_watcher_the_poll_waits_30_seconds_and_without_one_3() {
     assert_eq!(RESCAN_SLOW, Duration::from_secs(30));
