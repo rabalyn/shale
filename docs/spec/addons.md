@@ -36,7 +36,7 @@ Every row is SHOULD BE; nothing of this is built. The rows of other spec files t
 | ADDON-016 | **These are addons:** the Zammad tickets, the Zammad address book, the chat archive, the mail and event import, the social import, the web clipper; a later source is an addon unless its own row says otherwise. (#890) | SHOULD BE | `addons/mod.rs` | — |
 | ADDON-017 | **The web clipper's note goes to `<clip folder>/<YYYY>/<MM>/` of the capture time** (a change of CLIP-012; the `YYYY-MM-DD <title>` name stays). (#890) | SHOULD BE | `clip/import.rs` | — |
 | ADDON-018 | **The web clipper's pictures go to `<clip folder>/data/<YYYY>/<MM>/<note name> files/`,** named by their hash as today (a change of CLIP-046); the clip target's folder is relative to the addons folder (CLIP-057). (#890) | SHOULD BE | `clip/import.rs` | — |
-| ADDON-019 | **One function names the source folders of a vault** from the settings (the addons folder and, until the move has run, the old folders): the ignore rules, the push check, publishing, the personal-data check, data usage (#878) and the Unlinked notes view (#891) all use it. (#890) | SHOULD BE | `addons/mod.rs` | — |
+| ADDON-019 | **One function names the source folders of a vault** from the settings (the addons folder and, until the move has run, the old folders): the ignore rules, the push check, publishing, the personal-data check, data usage (#878) and the Unlinked notes view (#891) all use it; **imported mails and events are not found by a folder** but by their mark `imported` (IMP-076, NAV-076), because the Import dialog's folder is the person's own. (#890) | SHOULD BE | `addons/mod.rs` | — |
 
 ## Moving existing vaults (ADDON-020 to ADDON-030)
 

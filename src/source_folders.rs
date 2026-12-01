@@ -5,7 +5,9 @@
 //! (#878) and the addons folder (#890) are meant to ask the same list.
 //!
 //! A person's own folders are never in it: the notes of their own address book (the people folder)
-//! are theirs.
+//! are theirs. **Imported mails and events are not found by a folder** (the Import dialog's folder is
+//! the person's own, IMP-001): they are marked in their front matter ([`IMPORTED_KEY`], IMP-076) and
+//! [`is_imported`] is the one rule that says whether a note is one of them.
 
 use crate::config::Config;
 use crate::gitsync::ignore::{clean_folder, ZAMMAD_CONTACTS, ZAMMAD_TICKETS};
@@ -26,8 +28,6 @@ pub enum Source {
     ZammadContacts,
     /// The web clipper's folder, while the clip target is this vault (CLIP-057).
     Clips,
-    /// The folder the last Import dialog wrote to (mails, events, files; IMP-001).
-    MailImport,
     /// The folder of the saved posts (`Social` until another is used).
     SocialImport,
 }
@@ -63,9 +63,20 @@ pub fn source_folders(vdata: &VaultData, config: &Config) -> Vec<SourceFolder> {
     if config.clipper.vault_path(&config.vaults).is_some_and(|v| is_same_vault(&v, &vdata.root)) {
         add(config.clipper.folder(), Source::Clips);
     }
-    add(&vdata.state.last_import_folder, Source::MailImport);
     add(if vdata.state.last_social_folder.is_empty() { SOCIAL_FOLDER } else { &vdata.state.last_social_folder }, Source::SocialImport);
     out
+}
+
+/// The front-matter key that marks a note made by the Import dialog from a mail or an event (IMP-076);
+/// its value is the day of the import.
+pub const IMPORTED_KEY: &str = "imported";
+
+/// Whether a note's text is an imported note, that is source data like the notes of a source folder
+/// (NAV-076): it has the property [`IMPORTED_KEY`] with a value. Older notes get no special handling
+/// (an unmarked `type: email` or `type: event` note is the person's own until it is imported again).
+/// **The one place of this rule.**
+pub fn is_imported(text: &str) -> bool {
+    crate::markdown::front_matter_values(text).iter().any(|(k, v)| k == IMPORTED_KEY && v.iter().any(|x| !x.trim().is_empty()))
 }
 
 /// Whether two paths name the same vault folder (the clip target is kept as a canonical path).
@@ -115,16 +126,8 @@ mod tests {
         let list = source_folders(&vdata, &config);
         assert_eq!(
             folders(&list),
-            [
-                ("Chat", Source::Chat),
-                ("Zammad-Tickets", Source::ZammadTickets),
-                ("Tickets/A", Source::ZammadTickets),
-                ("Zammad-Kontakte", Source::ZammadContacts),
-                ("Kunden/Zammad", Source::ZammadContacts),
-                ("Post/Eingang", Source::MailImport),
-                ("Feeds", Source::SocialImport),
-            ],
-            "the own book Leute is not a source; Chat is named twice and listed once; the clips go to another vault"
+            [("Chat", Source::Chat), ("Zammad-Tickets", Source::ZammadTickets), ("Tickets/A", Source::ZammadTickets), ("Zammad-Kontakte", Source::ZammadContacts), ("Kunden/Zammad", Source::ZammadContacts), ("Feeds", Source::SocialImport),],
+            "the own book Leute is not a source; Chat is named twice and listed once; the clips go to another vault; the last import folder is not one"
         );
         // the clip target is this vault
         config.clipper.change(dir.to_path_buf(), "Clips".into());
@@ -139,6 +142,27 @@ mod tests {
         vdata.state.last_import_folder = "../outside".into();
         let config = Config { chat_archive_folder: String::new(), ..Default::default() };
         let list = source_folders(&vdata, &config);
-        assert!(list.iter().all(|f| f.source != Source::Chat && f.source != Source::MailImport), "{list:?}");
+        assert!(list.iter().all(|f| f.source != Source::Chat && f.folder != "../outside"), "{list:?}");
+    }
+
+    // spec: NAV-076
+    #[test]
+    fn nav_076_the_last_import_folder_is_no_source_folder() {
+        let dir = test_dir::TestDir::new("srcfolders-import");
+        let mut vdata = data(&dir);
+        vdata.state.last_import_folder = "Notes".into();
+        let list = source_folders(&vdata, &Config::default());
+        assert!(list.iter().all(|f| f.folder != "Notes"), "{list:?}");
+    }
+
+    // spec: NAV-076
+    #[test]
+    fn nav_076_only_a_note_with_the_mark_is_imported() {
+        assert!(is_imported("---\ntype: event\nimported: 2026-12-01\n---\n\n# E\n"), "marked");
+        assert!(!is_imported("---\ntype: email\nsubject: \"x\"\n---\n"), "an older mail note is the person's own");
+        assert!(!is_imported("---\ntype: event\nstart: 2026-12-02 10:00\n---\n"), "an older event is the person's own");
+        assert!(!is_imported("---\nimported:\n---\n"), "an empty mark is no mark");
+        assert!(!is_imported("# Plain\n\nimported: 2026-12-01\n"), "no front matter");
+        assert!(!is_imported("---\ntype: files\n---\n"), "files and text are the person's own");
     }
 }

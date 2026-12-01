@@ -382,6 +382,36 @@ fn imp_002_an_event_dragged_onto_the_editor_or_nowhere_and_one_without_a_title()
     assert!(w.dialog().items[0].title.ends_with("Event"), "{}", w.dialog().items[0].title);
 }
 
+// spec: IMP-076, NAV-076, QUERY-031
+#[test]
+fn imp_076_notes_made_from_a_dropped_file_and_dropped_text_stay_orphans_in_their_folder() {
+    let mut w = W::new("own-orphans");
+    let sub = w.zone("Sub", None, true).center();
+    let (md, txt) = (w.file("first drop.md"), w.file("plain.txt"));
+    std::fs::write(&txt, "plain text file\n").unwrap();
+    w.drop_files(sub, &[md, txt]);
+    w.until("the Import dialog", |a| matches!(a.modal, Some(Modal::Import(_))));
+    w.drop_data(sub, "text/plain", "Beamer tauschen\nim Hoersaal".as_bytes());
+    assert_eq!(w.dialog().items.len(), 3);
+    let Some(Modal::Import(mut d)) = w.app.modal.take() else { panic!("no dialog") };
+    assert!(w.app.import_action(&mut d, crate::import::dialog::ImportAction::Import));
+    assert_eq!(w.app.vdata.state.last_import_folder, "Sub");
+    w.frames(4);
+    let vault = w.app.vault.as_mut().unwrap();
+    let rels: Vec<String> = std::fs::read_dir(vault.root.join("Sub")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(rels.len(), 4, "Inner and three new notes: {rels:?}");
+    let text_note = rels.iter().find(|r| r.contains("Beamer")).expect("the note of the dropped text");
+    assert!(!std::fs::read_to_string(vault.root.join("Sub").join(text_note)).unwrap().contains("imported:"), "dropped text is the person's own");
+    vault.set_source_folders(&crate::source_folders::source_folders(&w.app.vdata, &w.app.cfg));
+    let found = crate::unlinked::without_backlinks(vault);
+    let listed: Vec<String> = found.entries.iter().filter(|e| e.rel.starts_with("Sub")).map(|e| e.name.clone()).collect();
+    assert_eq!(listed.len(), 4, "every note of the import folder is in the Unlinked notes view: {listed:?}");
+    assert_eq!((found.orphans_left_out, found.no_backlinks_left_out), (0, 0));
+    let snap = vault.search_snapshot();
+    let orphans = crate::search_all::note_hits(vault, &crate::search_all::Query::sidebar("orphan path:Sub/"));
+    assert_eq!(orphans.len(), 4, "and in `orphan`, {} files", snap.notes.len());
+}
+
 // spec: IMP-002
 #[test]
 fn imp_002_an_event_dropped_back_on_the_calendar_is_not_imported() {
