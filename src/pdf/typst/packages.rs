@@ -280,7 +280,7 @@ impl Store {
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).map_err(|e| format!("{} could not be made ({e})", tmp.display()))?;
         let result = (|| {
-            crate::pdf::tex::archive::extract_with(bytes, &tmp, crate::pdf::tex::archive::Limits { total: MAX_ARCHIVE, file: MAX_ARCHIVE })?;
+            crate::pdf::tex::archive::extract_with(bytes, &tmp, crate::pdf::tex::archive::Limits { total: MAX_ARCHIVE, file: MAX_ARCHIVE, entries: crate::pdf::tex::archive::MAX_ENTRIES })?;
             if let Some(plugin) = find_plugin(&tmp) {
                 return Err(format!("it holds the WebAssembly plugin {plugin}, which would run code in Shale: refused"));
             }

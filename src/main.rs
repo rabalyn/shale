@@ -62,6 +62,7 @@ mod dataflow_tests;
 mod device_local;
 mod dialog;
 mod docx_export;
+mod dokuwiki_import;
 mod download;
 mod drawing;
 mod editor;

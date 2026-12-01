@@ -147,6 +147,16 @@ pub const COMMANDS: &[Command] = &[
         tool: Tool::Confirm,
     },
     Command {
+        id: "import.dokuwiki",
+        words: &["import", "dokuwiki"],
+        help: "import the data of a DokuWiki (a tar or a folder with pages, media, meta and conf) as a folder of notes",
+        args: &[Arg { name: "source", required: true, many: false }],
+        options: &[Opt { long: "folder", short: None, value: Some("folder"), help: "a new vault folder for the notes (it must not exist yet)", required: true }],
+        dry_run: true,
+        placement: Placement::Vault,
+        tool: Tool::Confirm,
+    },
+    Command {
         id: "vault.check",
         words: &["vault", "check"],
         help: "list the files and folders whose names break on another system; --fix renames them and updates the links",
@@ -328,7 +338,7 @@ mod tests {
         for id in ["export.site", "export.pdf", "export.docx", "vault.check", "update.check", "sync.status"] {
             assert_eq!(of(id), Placement::Cli, "{id} runs in the CLI process");
         }
-        for id in ["sync.now", "import.files"] {
+        for id in ["sync.now", "import.files", "import.dokuwiki"] {
             assert_eq!(of(id), Placement::Vault, "{id} goes to the window that has the vault open");
         }
         for id in ["publish.site", "update.install", "mail.fetch", "typst-template.install"] {
@@ -337,7 +347,7 @@ mod tests {
         for id in ["status", "completions", "mcp"] {
             assert_eq!(of(id), Placement::Local, "{id} is never sent");
         }
-        assert_eq!(COMMANDS.len(), 15, "a new command names its placement here");
+        assert_eq!(COMMANDS.len(), 16, "a new command names its placement here");
         // the catalogue over the socket says it too
         assert_eq!(find(&["sync", "now"]).unwrap().catalogue()["placement"], "vault");
     }

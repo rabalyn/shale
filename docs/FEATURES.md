@@ -1331,6 +1331,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   "Markdown note"), not an attachment (IMP-033). When it has headings but no `#`, a box "Lift headings
   (## → #, ### → ##, …)" is ticked: all headings move up so that the highest becomes `#`; code and front
   matter stay as they are (IMP-034).
+- **A DokuWiki** is imported once with `shale import dokuwiki <tar or folder> --folder <new folder>`: namespaces become folders, start pages folder notes, DokuWiki syntax Markdown, media go to the vault's media folder, the plugins note, wrap, tag, folded, mermaid and include are mapped, and a report note lists what stayed as text or has no clean Markdown form. The source is hostile input (bounded, no links or device files) and nothing is written when anything fails (IMP-077 to IMP-087, CLI-039).
 - **Word files** (`.docx`) become notes through **pandoc** when you turn that on in Settings →
   Import and pandoc is installed (`sudo pacman -S pandoc-cli` / `sudo apt install pandoc`, `brew
   install pandoc`, `winget install JohnMacFarlane.Pandoc`); Shale finds it in `PATH` and the usual

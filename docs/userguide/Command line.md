@@ -16,6 +16,7 @@ the help, the usage lines and the error messages always match.
 | `shale export docx <note> -o <file.docx>` | a note as a Word file; needs pandoc |
 | `shale export site <output folder> [--dry-run]` | the vault as a Hugo site, without pushing it ([[Publishing a vault]]) |
 | `shale import files <files…> --folder <folder> [--tag <tag>]` | imports mails, events, notes, pictures, PDFs and other files into the vault as the Import dialog does; what was imported before is skipped |
+| `shale import dokuwiki <tar or folder> --folder <new folder> [--dry-run]` | imports the data of a DokuWiki (pages, media, meta, conf) once, as a folder of notes with its media in the media folder, and a note that reports what could not be converted ([[Import]]) |
 | `shale mail fetch [<account>]` | fetches new mail into the local mail store; never signs in (exit code 4 without a stored sign-in) |
 | `shale update install` | downloads, verifies and installs the newest Shale |
 | `shale typst-template install <entry> [--dry-run]` | installs a template of the Typst Universe list (for example `modern-hsh-thesis`) as the **Install** button of the PDF dialog does: pinned versions, checked checksums, no plugins; exit code 2 lists the entries there are ([[PDF]]) |
@@ -107,7 +108,7 @@ port and has no MCP over HTTP). It is **off by default**: turn on **Let AI tools
 - Every command of the table is a tool, with the arguments and options as its schema (`tools/list`), except
   `completions` and `mcp` itself. `vault check --fix` is not offered: renaming is done in the app only.
 - A tool that only reads (`vault check`, `sync status`, `update check`, `status`, `mail fetch`) runs at once.
-- A tool that changes things (the exports, `publish site`, `import files`, `sync now`, `update install`, `typst-template install`) is marked
+- A tool that changes things (the exports, `publish site`, `import files`, `import dokuwiki`, `sync now`, `update install`, `typst-template install`) is marked
   destructive, and **Shale asks you in its window each time** ("Let an AI tool run this?", showing the command, with Allow and
   Deny). The question is in the window, never in the chat: an AI tool can pretend you said yes, and text in a note can steer it.
 - **Without a Shale window** such a tool is refused; only the tools that read run.
