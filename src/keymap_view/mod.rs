@@ -16,6 +16,7 @@ mod default_layout;
 #[cfg(test)]
 mod export;
 mod host;
+mod input_source;
 mod layout;
 mod layouts;
 pub mod model;

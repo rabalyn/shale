@@ -35,7 +35,7 @@ above the keyboard (in the Keymap tab and in Settings → Keybindings → Keyboa
 German), French AZERTY, Spanish, Italian, Nordic (Swedish, Finnish, Norwegian, Danish) or US International, and the keyboard
 changes to the shape those keyboards usually have (ISO, with the tall Enter and the key left of Z, or ANSI). It is a global
 setting, saved only when it differs from your default: Shale starts with the layout of your system where it can read it
-(on Linux the X11 or console setting), otherwise with the layout of your language, otherwise US.
+(on Windows the first keyboard layout of your user, on macOS the current input source, on Linux the KDE or GNOME setting or the X11 or console setting), otherwise with the layout of your language, otherwise US.
 
 Every action is on the key that types its letter or sign. On a German keyboard **Ctrl+Z** is on the key labelled Z (the key of Y
 on a US keyboard), on a French one **Ctrl+A** is on the key labelled A, which is the key of Q on a US keyboard.
