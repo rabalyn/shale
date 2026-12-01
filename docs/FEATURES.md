@@ -617,6 +617,15 @@ Settings → Keybindings behind the **Keyboard** switch (the **List** switch is 
 
 ![The Keymap tab: the Ctrl layer on Linux](userguide/z_media/screenshots/keymap-linux-ctrl.png)
 
+The labels of the keys follow the **keyboard layout**: a row **Layout** chooses US QWERTY, UK, German QWERTZ, French
+AZERTY, Spanish, Italian, Nordic or US International (a global setting, `keyboard_layout`, written only when it differs
+from the layout of your system, which Shale reads on Linux and otherwise takes from your language). Every shortcut sits on the key
+that types its letter or sign: on a German keyboard Ctrl+Z is on the key labelled Z, which is the key of Y on a US one.
+A key the layout types with Shift, AltGr or a dead key has a mark in its corner and a line in its panel that says how to
+reach it, or that Windows cannot type it (AltGr is Ctrl+Alt there, so `Ctrl+[` on a German keyboard is not typeable).
+
+![The Keymap tab with a German keyboard: the Ctrl layer](userguide/z_media/screenshots/keymap-layout-de-iso.png)
+
 Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same keyboard as a web page, with your own
 `[keybindings]` pasted into it, is at <https://rabalyn.github.io/shale/> (and a file of every release, `shale-keymap-<version>.html`).
 
