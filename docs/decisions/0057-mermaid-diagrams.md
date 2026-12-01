@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (2026-12-01, owner decision on #738: the revised text of 0b641da41; the owner decided "no Node, no `mmdc`, no external runtime, a native Rust renderer" on 2026-11-26 and answered the 12 open questions on 2026-12-01, recorded at the end)
 - **Date**: 2026-12-01
-- **Specs**: MERM-001 to MERM-017 ([`docs/spec/mermaid.md`](../spec/mermaid.md), all SHOULD BE); EDIT-032 points to them
+- **Specs**: MERM-001 to MERM-024 ([`docs/spec/mermaid.md`](../spec/mermaid.md)), SEC-064, USE-035; EDIT-032 points to them
 - **Issues**: #738
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md), [ADR-0024](0024-gpl-licence.md) (GPL-3.0-or-later), [ADR-0042](0042-formula-svgs-and-the-formula-builder.md) (a picture the editor draws itself), [ADR-0053](0053-typst-engine.md) (Typst, which is a cargo feature; Mermaid has none)
 - **Related**: #810 and [ADR-0056](0056-addon-api-source-protocol.md) (the extension API; Mermaid is its one core exception and never becomes an extension)
@@ -195,3 +195,55 @@ and README:
 - **Pipeline:** `parse_mermaid`, `compute_layout`, `render_svg` are public stages (its documentation).
 - **Not verified:** binary size, build time, the exact fields of the layout structs, rendering quality
   against Mermaid, behaviour on hostile or huge input.
+
+## Spike and owner answers, 2026-12-01
+
+This record stays **Accepted**. The spike that the decision asked for ran on 2026-12-01
+(`mermaid-rs-renderer` 0.3.1, `default-features = false`, release build), and the owner answered the three
+questions it raised on #738.
+
+**The spike, in brief.** The public layout stage (`parse_mermaid` then `compute_layout`) is enough to paint all
+six first-scope types with egui; none of the fallbacks above is needed (the `scene` feature is not in the
+published 0.3.1, it is on the crate's git main only). The layout structs carry the node boxes, shapes and label
+lines, the edge polylines with label anchors, arrow kinds and decorations, the subgraph boxes, the sequence
+lifelines, frames, notes and activations, and the pie slices in radians. Shale has to build the corner
+rounding, the arrowhead geometry and the class and ER compartments itself (the crate does them only in its
+private SVG code). Findings:
+
+1. **Layout time** grows with the number of edges and cannot be cancelled (`compute_layout` is synchronous and
+   returns no `Result`): a 200-node chain takes 0.16 s, a 100-node DAG with 193 edges 5.1 s, a 200-node DAG with
+   393 edges 17.5 s, 40 fully connected nodes 155 s; a 300-message sequence diagram 0.12 s, a 500-slice pie
+   0.3 ms. A node limit alone is therefore not enough, and a thread cannot be stopped.
+2. **Text widths** come from the crate's own font lookup (system fonts through `fontdb`, which writes a font
+   cache to `$XDG_CACHE_HOME/mmdr/font-cache/`, else `$HOME/.cache/mmdr/font-cache/`; there is no setting to
+   move or switch it off, only the environment variable).
+3. **`%%{init}%%`** is parsed (`ParseOutput::init_config`) but not applied by the library.
+4. **Silent losses:** sequence messages with `-x`, `--x`, `-)` and `--)` are dropped; a node that is reached only
+   by an invisible link (`~~~`) is dropped; a class annotation `<<interface>>` is a parse error; `->` and `->>`
+   are not told apart and `actor` is drawn as a box.
+5. Malformed input never panicked in about 30 cases; some return `Ok` with an empty diagram.
+
+**The owner's answers** (#738, 2026-12-01):
+
+1. **Limits and a kill.** Nodes and edges are counted after the parse and before the layout; the limits are about
+   200 nodes and 120 edges for the graph types (flowchart, state, class, ER), more for sequence and pie (the
+   numbers are in MERM-018). The layout runs in a **sandboxed subprocess that is killed at 2 s**: a thread
+   cannot be killed. The subprocess is Shale's own executable in a helper mode started through
+   `program::confined` (ADR-0055), so the sandbox of every other program applies to it; it gets the block text,
+   the theme and the limits on its standard input and answers with the paint list on its standard output. A
+   limit, a timeout, an error or an empty result (`parse_mermaid_strict`; no nodes, no edges and no slices)
+   shows the code block with one line saying why.
+2. **Crate gaps are detected, not drawn wrong.** A diagram that uses `-x`, `--x`, `-)` or `--)` messages, an
+   invisible link `~~~` or a class annotation `<<...>>` is shown as its code block with a line that names the
+   gap. `->` against `->>` and `actor` against `participant` are **not** detected, they are a stated limitation
+   (MERM-020): a diagram that differs only by an arrowhead or an actor box is still the right diagram, and
+   detecting them would make most sequence diagrams code blocks. A bug report for the crate is drafted for the
+   owner; nothing is posted upstream.
+3. **System fonts, not `fast_text_metrics`.** The layout subprocess may read the system font folders, read-only.
+   Its font cache is not a hidden `~/.cache/mmdr`: Shale sets `XDG_CACHE_HOME` for the helper to a folder of its
+   own below its cache folder, the folder is the one write place of the helper's policy, and it is a cache row
+   in the data usage (USE-035, DEV-089). Font lookup does not depend on the machine in the tests (MERM-021).
+
+The theme (Shale's CFG-061 palette onto the crate's `Theme`, a block's `%%{init}%%` applied by Shale itself) and
+the renderer-neutral **paint list** that the screen painter and the exports of the next parts share are in
+MERM-022 and MERM-023.
