@@ -467,7 +467,7 @@ demos of `tex_env`) copy its full `.log` into that folder before its work folder
 
 CI also measures line coverage (`cargo llvm-cov`; gaps and the ratchet in
 [docs/coverage.md](docs/coverage.md)) and runs the real-server CalDAV and mail suites in podman
-(`cargo test -- --ignored calendar::env_tests` / `mail_env` / `zammad::env_tests`, see [tests/caldav-env](tests/caldav-env/README.md) and [tests/zammad-env](tests/zammad-env/README.md)).
+(`cargo test -- --ignored calendar::env_tests` / `mail_env` / `zammad::env_tests` / `xwiki_env`, see [tests/caldav-env](tests/caldav-env/README.md), [tests/zammad-env](tests/zammad-env/README.md) and [tests/xwiki-env](tests/xwiki-env/README.md)).
 
 The macOS and Windows code can be checked on Linux before pushing (DEV-015):
 

@@ -268,6 +268,8 @@ mod web_images;
 mod xml_limits;
 #[cfg(test)]
 mod xml_limits_tests;
+#[cfg(test)]
+mod xwiki_env_tests;
 mod zammad;
 
 use eframe::egui;
