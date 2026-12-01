@@ -81,6 +81,8 @@ pub struct Tab {
     pub editor: NoteEditor,
     pub title_buf: String,
     pub title_for: Option<PathBuf>,
+    /// The title the title line was last set from: when the note's title changes by other means (an undo, a redo, a reload, a sync) and the field has no keyboard, the field follows (#895).
+    pub title_shown: String,
     /// The thesis bar was switched on for this tab (`note.thesis_bar`, the ⋯ menu; EDIT-130): not saved.
     pub thesis_bar: bool,
 }
