@@ -25,7 +25,7 @@ fn run_with(script: &str, prev_published: Option<&str>) {
     assert!(!text.contains("not ok"), "{script}:\n{text}");
 }
 
-// spec: FORGE-011, DEV-025, FORGE-015, DEV-045, DEV-046, DEV-047, FORGE-024, FORGE-025
+// spec: FORGE-011, DEV-025, FORGE-015, DEV-045, DEV-046, DEV-047, FORGE-026, FORGE-025
 #[test]
 fn forge_011_test_land_script_passes() {
     run("scripts/test-land.sh");
@@ -107,9 +107,9 @@ fn build_035_test_bench_wanted_script_passes() {
     run("scripts/test-bench-wanted.sh");
 }
 
-// spec: DEV-061
+// spec: DEV-088
 #[test]
-fn dev_061_test_stack_up_script_passes() {
+fn dev_088_test_stack_up_script_passes() {
     run("scripts/test-stack-up.sh");
 }
 
@@ -119,9 +119,9 @@ fn forge_025_test_test_lock_script_passes() {
     run("scripts/test-test-lock.sh");
 }
 
-// spec: FORGE-024
+// spec: FORGE-026
 #[test]
-fn forge_024_test_test_times_script_passes() {
+fn forge_026_test_test_times_script_passes() {
     run("scripts/test-test-times.sh");
 }
 

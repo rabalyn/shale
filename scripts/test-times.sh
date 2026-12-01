@@ -1,5 +1,5 @@
 #!/bin/sh
-# Where does the test time go? (spec FORGE-024, #830). Reads the nextest JUnit report that `scripts/land.sh`
+# Where does the test time go? (spec FORGE-026, #830). Reads the nextest JUnit report that `scripts/land.sh`
 # keeps as the latest per landing (`<git common dir>/land/test-junit.xml`) and prints
 #   - the number of tests, the sum of their times, the wall time of `nextest run` (from the last line of
 #     `history.tsv`) and sum/wall (the average number of tests that ran at the same time),

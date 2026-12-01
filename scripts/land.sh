@@ -234,7 +234,7 @@ no_user_folders_touched() {
   fi
 }
 
-# The tests are compiled first and run after (FORGE-024, #830), as two steps, so history.tsv has
+# The tests are compiled first and run after (FORGE-026, #830), as two steps, so history.tsv has
 # `nextest build=<s>` (compiling the test binaries) and `nextest run=<s>` (running them) and the
 # first no longer hides in the second. LAND_NEXTEST_BUILD_CMD and LAND_NEXTEST_RUN_CMD replace the
 # two cargo commands (run by `sh -c`; the test of this script).
@@ -259,7 +259,7 @@ nextest_build() {
 # it (DEV-055, #751): every test folder is removed by its `test_dir::TestDir` guard. The one allowed
 # leftover is `shale-test-home-<pid>` of `src/userdirs.rs` (it lives as long as its process, DEV-047):
 # those are removed after the run, as every test process is gone then. The `land` profile of
-# .config/nextest.toml writes the JUnit report with the time of every test and flags a slow one (FORGE-024).
+# .config/nextest.toml writes the JUnit report with the time of every test and flags a slow one (FORGE-026).
 nextest_in_private_tmp() {
   local test_tmp rc=0
   test_tmp=$(mktemp -d "${TMPDIR:-/tmp}/shale-land-tmp-XXXXXX") || return 1
@@ -327,7 +327,7 @@ run_checks() {
     while IFS= read -r line; do
       step "$line" sh -c "$line" || return 1
     done <<< "$LAND_CHECK_CMD"
-    # the test of the nextest steps (FORGE-024): the same two steps with the commands of the test
+    # the test of the nextest steps (FORGE-026): the same two steps with the commands of the test
     if [ -n "${LAND_NEXTEST_RUN_CMD:-}" ]; then
       step "nextest build" nextest_build || return 1
       step "nextest run" nextest_in_private_tmp || { keep_test_times; return 1; }
@@ -364,7 +364,7 @@ run_checks() {
     threads=$(command grep -hs -m1 '^[[:space:]]*RUST_TEST_THREADS[[:space:]]*=' "${CARGO_HOME:-$HOME/.cargo}/config.toml" .cargo/config.toml | sed 's/[^0-9]//g' | head -n 1 || true)
   fi
   [ -z "$threads" ] || nextest_threads=(--test-threads "$threads")
-  echo "-- the tests: compiled by 'nextest build', run by 'nextest run' (no test leaves its temp folders, DEV-055; times in the JUnit report, FORGE-024)"
+  echo "-- the tests: compiled by 'nextest build', run by 'nextest run' (no test leaves its temp folders, DEV-055; times in the JUnit report, FORGE-026)"
   step "nextest build" nextest_build || return 1
   step "nextest run" nextest_in_private_tmp "${nextest_threads[@]}" || { keep_test_times; return 1; }
   keep_test_times

@@ -1,4 +1,4 @@
-# cargo-nextest profiles (FORGE-011, FORGE-024, #830).
+# cargo-nextest profiles (FORGE-011, FORGE-026, #830).
 #
 # `land`: the profile of `scripts/land.sh`'s test run. It writes a JUnit report with the time of every test
 # (`<target dir>/nextest/land/junit.xml`), which land.sh keeps as the latest one in `<git dir>/land/test-junit.xml`
