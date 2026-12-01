@@ -227,3 +227,71 @@ fn a_frame_keeps_a_running_calendar_job_and_ends_a_finished_one_with_a_reload_an
     assert!(c.app.calendar.events[&c.src.id].is_empty(), "the calendar was loaded again");
     let _ = std::fs::remove_dir_all(&c.dir);
 }
+
+// spec: CAL-036, CAL-038, CAL-039
+#[test]
+fn cal_038_a_reschedule_of_one_date_or_all_repeats_is_written_and_says_so() {
+    let mut c = with_series("resched");
+    let o = occ(&c, PLAIN);
+    c.app.calendar_action(CalAction::Reschedule { occ: o.clone(), start: PLAIN + 3_600, end: PLAIN + 3_600 + 1800, scope: crate::calendar::store::Scope::This });
+    assert_eq!(c.app.cal.jobs.len(), 1);
+    assert_eq!(c.app.cal.jobs[0].1, c.src.id);
+    finish_jobs(&mut c);
+    let evs = stored(&c);
+    assert!(evs.iter().any(|e| e.recurrence_id == Some(PLAIN) && e.start == PLAIN + 3_600), "{evs:?}");
+    assert!(c.app.toasts.iter().any(|(t, _)| t.starts_with("Saved to")), "{:?}", c.app.toasts);
+    assert!(all_occurrences(&c).iter().any(|o| o.start == PLAIN + 3_600), "the calendar is loaded again");
+    // all repeats: the series moves by the distance
+    let o = occ(&c, START);
+    c.app.calendar_action(CalAction::Reschedule { occ: o, start: START + 900, end: START + 900 + 1800, scope: crate::calendar::store::Scope::All });
+    finish_jobs(&mut c);
+    let master = stored(&c).into_iter().find(|e| e.rrule.is_some()).unwrap();
+    assert_eq!((master.start, master.end), (START + 900, START + 900 + 1800));
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+// spec: CAL-040
+#[test]
+fn cal_040_the_undo_action_writes_the_series_back_and_a_second_one_says_there_is_nothing() {
+    let mut c = with_series("undo");
+    let before = stored(&c);
+    c.app.calendar_action(CalAction::Undo);
+    assert_eq!(c.app.toasts.last().unwrap().0, "There is nothing to undo");
+    assert!(c.app.cal.jobs.is_empty());
+    let o = occ(&c, PLAIN);
+    c.app.calendar_action(CalAction::Reschedule { occ: o, start: PLAIN + 7_200, end: PLAIN + 7_200 + 1800, scope: crate::calendar::store::Scope::This });
+    finish_jobs(&mut c);
+    assert_eq!(c.app.calendar.undo_title(), Some("Standup"), "a move that worked can be undone");
+    assert_ne!(stored(&c).iter().map(|e| (e.start, e.recurrence_id)).collect::<Vec<_>>(), before.iter().map(|e| (e.start, e.recurrence_id)).collect::<Vec<_>>());
+    c.app.calendar_action(CalAction::Undo);
+    assert_eq!(c.app.cal.jobs.len(), 1);
+    finish_jobs(&mut c);
+    let key = |v: &[Event]| {
+        let mut k: Vec<_> = v.iter().map(|e| (e.start, e.end, e.recurrence_id, e.exdates.clone())).collect();
+        k.sort();
+        k
+    };
+    assert_eq!(key(&stored(&c)), key(&before));
+    assert_eq!(c.app.toasts.last().unwrap().0, "Undone: “Standup” is back as it was");
+    assert!(c.app.calendar.undo_title().is_none());
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+// spec: CAL-039
+#[test]
+fn cal_039_a_reschedule_in_a_read_only_calendar_and_a_notice_end_in_a_toast_and_no_job() {
+    let mut c = with_series("resched-ro");
+    c.app.calendar.read_only.insert(c.src.id.clone());
+    let o = occ(&c, PLAIN);
+    c.app.calendar_action(CalAction::Reschedule { occ: o.clone(), start: PLAIN + 900, end: PLAIN + 900 + 1800, scope: crate::calendar::store::Scope::All });
+    let name = c.src.name.clone();
+    assert_eq!(c.app.toasts.last().unwrap().0, format!("Could not move the event: “{name}” is read-only, so its events cannot be moved"));
+    assert!(c.app.cal.jobs.is_empty() && c.app.calendar.undo_title().is_none());
+    assert_eq!(stored(&c).len(), 2, "nothing was written");
+    c.app.calendar_action(CalAction::Notice("because".into()));
+    assert_eq!(c.app.toasts.last().unwrap().0, "because");
+    // an occurrence that is not found does nothing
+    c.app.calendar_action(CalAction::Reschedule { occ: Occ { source: 5, ..o }, start: 0, end: 1, scope: crate::calendar::store::Scope::All });
+    assert!(c.app.cal.jobs.is_empty());
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
