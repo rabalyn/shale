@@ -1,0 +1,698 @@
+//! The runner of the UI tests `scripts/ui-tests.sh` (DEV-088 .. DEV-093, #885): scenario files, selection, the run in the fence, the
+//! verdict, the report and the spec coverage.
+//!
+//! The tests use stand-ins for the fence script (`SHALE_UI_TESTS_UI_ENV`), for the test stacks (`SHALE_UI_TESTS_STACK_*`) and for the
+//! engine (`SHALE_UI_TESTS_PODMAN`), which write their calls into a log, so no container and no window is needed. The one `#[ignore]`
+//! test runs the real scenarios of `tests/ui/smoke.conf` in the real fence (suite `ui_env`, `.forgejo/scripts/env-tests.sh`).
+//! Linux only: the script is bash and the fence is podman.
+#![cfg(target_os = "linux")]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use test_dir::TestDir;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn executable(path: &Path, text: &str) {
+    std::fs::write(path, text).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The fence stand-in: logs its arguments and behaves as the file `modes/<scenario>` says (default: passes).
+const FAKE_UI_ENV: &str = r#"#!/usr/bin/env bash
+echo "ui-env $*" >> "$FAKE_LOG"
+args=("$@")
+out="" result="" vault=""
+for ((i = 0; i < ${#args[@]}; i++)); do
+    case ${args[$i]} in
+        --) break ;;
+        --out) out=${args[$((i + 1))]} ;;
+        --vault) vault=${args[$((i + 1))]} ;;
+    esac
+done
+for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[$i]}" != --result ] || result=${args[$((i + 1))]}; done
+[ -z "$vault" ] || { echo "vault $(cd "$vault" && ls -A | tr '\n' ' ')" >> "$FAKE_LOG"; touch "$vault/changed-by-the-run"; }
+[ "$1" != image ] || { [ -z "$FAKE_IMAGE_FAILS" ] || exit 1; exit 0; }
+[ "$1" != net ] || exit 0
+stem=$(basename "$result" .json)
+name=${stem%.r[0-9]*}
+mode=pass
+[ ! -f "$FAKE_MODES/$name" ] || mode=$(cat "$FAKE_MODES/$name")
+ok='{"version":1,"ok":true,"failure":null,"total":2,"steps":[{"index":1,"step":"click:@A","ok":true,"ms":1},{"index":2,"step":"expect:@B","ok":true,"ms":2}]}'
+bad='{"version":1,"ok":false,"failure":"expected label <b>\"A&B\"; seen: C","total":3,"steps":[{"index":1,"step":"click:@A","ok":true,"ms":1},{"index":2,"step":"expect:@B<i>","ok":false,"ms":2}]}'
+echo "stdout of $name"
+echo "stderr of $name" >&2
+case $mode in
+    pass) echo "$ok" > "$out/$stem.json"; touch "$out/$stem.png"; exit 0 ;;
+    fail) echo "$bad" > "$out/$stem.json"; touch "$out/$stem-failed.png"; exit 4 ;;
+    okbutexit4) echo "$ok" > "$out/$stem.json"; exit 4 ;;
+    failbar) echo '{"version":1,"ok":false,"failure":"expected a|b; seen: c","total":2,"steps":[{"index":1,"step":"click:@A","ok":true,"ms":1},{"index":2,"step":"expect-file:x.md~a|b","ok":false,"ms":2}]}' > "$out/$stem.json"; exit 4 ;;
+    failbutexit0) echo "$bad" > "$out/$stem.json"; exit 0 ;;
+    exit2) exit 2 ;;
+    exit3) exit 3 ;;
+    crash) exit 139 ;;
+    noresult) exit 0 ;;
+    sleep) exec sleep 30 ;;
+    sleep2) echo "$ok" > "$out/$stem.json"; sleep 2; exit 0 ;;
+esac
+"#;
+
+struct Rig {
+    dir: TestDir,
+}
+
+impl Rig {
+    fn new(tag: &str) -> Rig {
+        let dir = TestDir::new(&format!("ui-tests-{tag}"));
+        for sub in ["ui/fixtures", "spec", "bin", "modes", "running"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        executable(&dir.join("bin/ui-env.sh"), FAKE_UI_ENV);
+        for stack in ["mail", "caldav", "forgejo"] {
+            executable(&dir.join(format!("bin/{stack}.sh")), &format!("#!/usr/bin/env bash\necho \"{stack} $1\" >> \"$FAKE_LOG\"\ncase \"$1 {stack}\" in \"up $FAKE_UP_FAILS\") exit 1 ;; esac\n"));
+        }
+        // the engine: `ps --filter label=com.docker.compose.project=<project>` names a container when running/<project> exists
+        executable(
+            &dir.join("bin/podman"),
+            "#!/usr/bin/env bash\nfor a in \"$@\"; do case $a in label=com.docker.compose.project=*) p=${a#label=com.docker.compose.project=}; [ -f \"$FAKE_RUNNING/$p\" ] && echo \"$p-container\" ;; esac; done\nexit 0\n",
+        );
+        executable(&dir.join("shale"), "#!/bin/sh\nexit 0\n");
+        std::fs::write(dir.join("log"), "").unwrap();
+        std::fs::write(dir.join("spec/one.md"), "# one\n\n| ID | Rule |\n|---|---|\n| AAA-001 | a |\n| AAA-002 | b |\n| AAA-003 | c |\n| AAA-004 | d |\n").unwrap();
+        std::fs::write(dir.join("spec/two.md"), "# two\n\n| ID | Rule |\n|---|---|\n| BBB-001 | e |\n| BBB-002 | f |\n").unwrap();
+        std::fs::write(dir.join("spec/none.md"), "# no rows here\n").unwrap();
+        Rig { dir }
+    }
+
+    fn conf(&self, area: &str, text: &str) {
+        std::fs::write(self.dir.join(format!("ui/{area}.conf")), text).unwrap();
+    }
+
+    fn mode(&self, scenario: &str, mode: &str) {
+        std::fs::write(self.dir.join(format!("modes/{scenario}")), mode).unwrap();
+    }
+
+    fn running(&self, project: &str) {
+        std::fs::write(self.dir.join(format!("running/{project}")), "").unwrap();
+    }
+
+    fn out(&self) -> PathBuf {
+        self.dir.join("report")
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut c = Command::new("bash");
+        c.arg(root().join("scripts/ui-tests.sh"))
+            .args(args)
+            .env("SHALE_UI_TESTS_UI_ENV", self.dir.join("bin/ui-env.sh"))
+            .env("SHALE_UI_TESTS_STACK_MAIL", self.dir.join("bin/mail.sh"))
+            .env("SHALE_UI_TESTS_STACK_CALDAV", self.dir.join("bin/caldav.sh"))
+            .env("SHALE_UI_TESTS_STACK_FORGEJO", self.dir.join("bin/forgejo.sh"))
+            .env("SHALE_UI_TESTS_PODMAN", self.dir.join("bin/podman"))
+            .env("SHALE_UI_TESTS_DIR", self.dir.join("ui"))
+            .env("SHALE_UI_TESTS_SPEC_DIR", self.dir.join("spec"))
+            .env("FAKE_LOG", self.dir.join("log"))
+            .env("FAKE_MODES", self.dir.join("modes"))
+            .env("FAKE_RUNNING", self.dir.join("running"))
+            .env_remove("FAKE_UP_FAILS")
+            .env_remove("FAKE_IMAGE_FAILS")
+            .env_remove("SHALE");
+        c
+    }
+
+    /// A run with the stand-in binary and this rig's report folder, and the extra arguments.
+    fn run(&self, args: &[&str]) -> Output {
+        let shale = self.dir.join("shale");
+        let out = self.out();
+        let mut all = vec!["--shale", shale.to_str().unwrap(), "--out", out.to_str().unwrap()];
+        all.extend_from_slice(args);
+        self.command(&all).output().expect("bash runs")
+    }
+
+    fn log(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join("log")).unwrap().lines().map(str::to_string).collect()
+    }
+
+    /// The calls of the fence stand-in.
+    fn fence_calls(&self) -> Vec<String> {
+        self.log().into_iter().filter(|l| l.starts_with("ui-env run ")).collect()
+    }
+
+    /// Every call of the fence stand-in, runs and preparation: `ui-env image`, `ui-env net up`, `ui-env run …`.
+    fn all_fence_calls(&self) -> Vec<String> {
+        self.log().into_iter().filter(|l| l.starts_with("ui-env ")).collect()
+    }
+
+    /// The calls of the stack stand-ins, in order: `mail up`.
+    fn stack_calls(&self) -> Vec<String> {
+        self.log().into_iter().filter(|l| !l.starts_with("ui-env ") && !l.starts_with("vault ")).collect()
+    }
+
+    fn report(&self, file: &str) -> String {
+        std::fs::read_to_string(self.out().join(file)).unwrap_or_else(|e| panic!("{file}: {e}"))
+    }
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).to_string()
+}
+
+fn stdout(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).to_string()
+}
+
+/// The scenarios used by most tests: two in `one`, one in `two`; the second area has a stack.
+const BASIC: &str = "[alpha]\nsteps = expect:@A\nspec = AAA-001\n\n[beta]\nsteps = click:@B|expect:@C\nspec = AAA-002 BBB-001\n";
+
+// ---- DEV-088 -------------------------------------------------------------------------------------------------------------
+
+// spec: DEV-088
+#[test]
+fn dev_088_every_kind_of_mistake_in_a_scenario_file_is_exit_2_with_file_and_line() {
+    let cases: &[(&str, &str, &str)] = &[
+        ("[a]\nsteps = x\nspec = AAA-001\ncolor = red\n", "bad.conf:4: unknown key 'color'", "unknown key"),
+        ("[a]\nspec = AAA-001\n", "bad.conf:1: the scenario 'a' has no steps", "no steps"),
+        ("[a]\nsteps = x\n", "bad.conf:1: the scenario 'a' has no spec", "no spec"),
+        ("[a]\nsteps = x\nspec = AAA-001 ZZZ-999\n", "bad.conf:3: spec ID 'ZZZ-999' is no row", "spec no row"),
+        ("[a]\nsteps = x\nspec = AAA-001\nstacks = mail ldap\n", "bad.conf:4: unknown stack 'ldap'", "stack"),
+        ("[a]\nsteps = x\nspec = AAA-001\nvault = ../outside\n", "bad.conf:4: vault '../outside' is not a folder below tests/ui/fixtures/", "vault up"),
+        ("[a]\nsteps = x\nspec = AAA-001\nvault = /etc\n", "bad.conf:4: vault '/etc' is not a folder below", "vault absolute"),
+        ("[a]\nsteps = x\nspec = AAA-001\nvault = nothing-here\n", "bad.conf:4: vault 'nothing-here': there is no folder", "vault missing"),
+        ("[a]\nsteps = x\nspec = AAA-001\n\n[a]\nsteps = y\nspec = AAA-002\n", "bad.conf:5: the scenario 'a' is already defined at ", "duplicate"),
+        ("[a b]\nsteps = x\nspec = AAA-001\n", "bad.conf:1: the scenario name 'a b'", "name"),
+        ("[a]\nsteps = x\nspec = AAA-001\nsize = big\n", "bad.conf:4: size 'big' is not WxH", "size"),
+        ("[a]\nsteps = x\nspec = AAA-001\nenv = nonsense\n", "bad.conf:4: env word 'nonsense' is not NAME=value", "env"),
+        ("[a]\nsteps = x\nspec = AAA-001\nreset = maybe\n", "bad.conf:4: reset is yes or no", "reset"),
+        ("steps = x\n[a]\nsteps = x\nspec = AAA-001\n", "bad.conf:1: a key outside a [name] section", "outside"),
+        ("[a]\nsteps = x\nspec = AAA-001\nthis is not a line\n", "bad.conf:4: not a [name] line", "junk"),
+        ("[a]\nsteps =\nspec = AAA-001\n", "bad.conf:2: steps is empty", "empty steps"),
+    ];
+    for (text, want, what) in cases {
+        let rig = Rig::new("parse");
+        rig.conf("bad", text);
+        let out = rig.run(&["--list"]);
+        assert_eq!(out.status.code(), Some(2), "{what}: {}", stderr(&out));
+        assert!(stderr(&out).contains(want), "{what}: {want} missing in {}", stderr(&out));
+        assert!(rig.fence_calls().is_empty() && rig.stack_calls().is_empty(), "{what}: nothing runs");
+    }
+}
+
+// spec: DEV-088
+#[test]
+fn dev_088_a_name_is_unique_across_all_areas_and_the_errors_of_all_files_are_listed() {
+    let rig = Rig::new("parse-areas");
+    rig.conf("one", "[same]\nsteps = x\nspec = AAA-001\n");
+    rig.conf("two", "[same]\nsteps = x\nspec = AAA-002\nbogus = 1\n");
+    let out = rig.run(&["--list"]);
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(err.contains("two.conf:1: the scenario 'same' is already defined at") && err.contains("one.conf:1"), "{err}");
+    assert!(err.contains("two.conf:4: unknown key 'bogus'"), "{err}");
+}
+
+// spec: DEV-088
+#[test]
+fn dev_088_a_scenario_has_defaults_and_comments_and_every_key_is_read() {
+    let rig = Rig::new("parse-keys");
+    std::fs::create_dir_all(rig.dir.join("ui/fixtures/vault-a/dot-git")).unwrap();
+    std::fs::write(rig.dir.join("ui/fixtures/vault-a/note.md"), "x").unwrap();
+    std::fs::write(rig.dir.join("ui/fixtures/vault-a/dot-gitignore"), "x").unwrap();
+    rig.conf(
+        "keys",
+        "# a comment\n\n[plain]\n# another\nsteps = expect:@A\nspec = AAA-001\n\n[full]\nsteps = a|b\nview = mail\nsize = 800x600\nvault = vault-a\nenv = X=1 Y=two_words\nstacks = mail caldav\nspec = AAA-002, BBB-001\nreset = yes\n",
+    );
+    let list = rig.run(&["--list"]);
+    assert!(list.status.success(), "{}", stderr(&list));
+    assert_eq!(stdout(&list), "keys\tplain\t-\tAAA-001\nkeys\tfull\tmail caldav\tAAA-002 BBB-001\n");
+
+    let out = rig.run(&["plain", "full"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let calls = rig.fence_calls();
+    // the defaults: the size, no view, no vault, no stacks
+    assert!(calls[0].contains("--size 1360x840") && !calls[0].contains("--view") && !calls[0].contains("--vault") && !calls[0].contains("--stacks"), "{}", calls[0]);
+    assert!(calls[1].contains("--stacks mail caldav") && calls[1].contains("--size 800x600 --view mail --vault /vault --keys a|b"), "{}", calls[1]);
+    assert!(calls[1].contains("--env X=1 --env Y=two words"), "{}", calls[1]);
+    // a fresh copy of the fixture, `dot-git` made `.git`, and the fixture itself untouched
+    let log = rig.log();
+    let seen = log.iter().find(|l| l.starts_with("vault ")).unwrap();
+    assert!(seen.contains(".git ") && seen.contains(".gitignore") && seen.contains("note.md") && !seen.contains("dot-git"), "{seen}");
+    assert!(!rig.dir.join("ui/fixtures/vault-a/changed-by-the-run").exists());
+    assert!(rig.dir.join("ui/fixtures/vault-a/dot-git").exists());
+}
+
+// ---- DEV-089 -------------------------------------------------------------------------------------------------------------
+
+fn two_areas(rig: &Rig) {
+    rig.conf("first", BASIC);
+    rig.conf("second", "[gamma]\nsteps = expect:@G\nspec = BBB-002 AAA-003\nstacks = mail\n");
+}
+
+// spec: DEV-089
+#[test]
+fn dev_089_no_argument_runs_everything_and_each_argument_picks_an_area_a_name_or_a_spec_id() {
+    let rig = Rig::new("select");
+    two_areas(&rig);
+    let names = |out: &Output| stdout(out).lines().map(|l| l.split('\t').nth(1).unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(names(&rig.run(&["--list"])), ["alpha", "beta", "gamma"]);
+    assert_eq!(names(&rig.run(&["--list", "second"])), ["gamma"]);
+    assert_eq!(names(&rig.run(&["--list", "beta"])), ["beta"]);
+    assert_eq!(names(&rig.run(&["--list", "AAA-003"])), ["gamma"]);
+    assert_eq!(names(&rig.run(&["--list", "BBB-001"])), ["beta"]);
+    // more arguments pick more, in the order of the files, each once
+    assert_eq!(names(&rig.run(&["--list", "gamma", "alpha", "first"])), ["alpha", "beta", "gamma"]);
+    assert!(rig.fence_calls().is_empty(), "--list runs nothing");
+}
+
+// spec: DEV-089
+#[test]
+fn dev_089_an_argument_that_matches_nothing_is_exit_2_and_nothing_runs() {
+    let rig = Rig::new("select-none");
+    two_areas(&rig);
+    let out = rig.run(&["alpha", "nonsense"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("'nonsense' is no area, scenario or spec ID"), "{}", stderr(&out));
+    assert!(rig.fence_calls().is_empty() && rig.stack_calls().is_empty());
+    // a spec ID that is a row but that no scenario names matches nothing either
+    let out = rig.run(&["AAA-004"]);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+}
+
+// spec: DEV-089
+#[test]
+fn dev_089_repeat_runs_each_scenario_n_times_and_never_retries() {
+    let rig = Rig::new("repeat");
+    rig.conf("one", BASIC);
+    rig.mode("beta", "fail");
+    let out = rig.run(&["--repeat", "3"]);
+    assert_eq!(out.status.code(), Some(1));
+    let calls = rig.fence_calls();
+    // alpha 3 times, then beta 3 times (a failed run is not retried, and the others still run)
+    assert_eq!(calls.len(), 6, "{calls:?}");
+    for (n, stem) in ["alpha.r1", "alpha.r2", "alpha.r3", "beta.r1", "beta.r2", "beta.r3"].iter().enumerate() {
+        assert!(calls[n].contains(&format!("--result /out/{stem}.json")), "{n}: {}", calls[n]);
+    }
+    assert!(rig.out().join("alpha.r2.log").exists() && rig.out().join("beta.r3-failed.png").exists());
+    assert!(rig.report("junit.xml").contains("name=\"beta#2\""));
+    // without --repeat each runs once, with the plain name
+    let rig = Rig::new("repeat-once");
+    rig.conf("one", BASIC);
+    assert!(rig.run(&[]).status.success());
+    assert_eq!(rig.fence_calls().len(), 2);
+    assert!(rig.out().join("alpha.log").exists());
+    // a wrong count is a usage error
+    for bad in ["0", "x", "-1"] {
+        assert_eq!(rig.run(&["--repeat", bad]).status.code(), Some(2), "{bad}");
+    }
+}
+
+// spec: DEV-089
+#[test]
+fn dev_089_the_binary_is_named_by_an_option_and_a_missing_one_is_an_error_and_the_exit_codes_are_0_1_2() {
+    let rig = Rig::new("binary");
+    rig.conf("one", BASIC);
+    let shale = rig.dir.join("shale");
+    let out_dir = rig.out();
+    let ok = rig.command(&["--shale", shale.to_str().unwrap(), "--out", out_dir.to_str().unwrap(), "alpha"]).output().unwrap();
+    assert_eq!(ok.status.code(), Some(0), "{}", stderr(&ok));
+    assert!(rig.fence_calls()[0].contains(&format!("--shale {}", shale.display())), "{:?}", rig.fence_calls());
+    // the binary can also come from $SHALE
+    let out = rig.command(&["--out", out_dir.to_str().unwrap(), "alpha"]).env("SHALE", &shale).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let missing = rig.dir.join("no-such-shale");
+    let out = rig.command(&["--shale", missing.to_str().unwrap(), "--out", out_dir.to_str().unwrap()]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("no shale binary"), "{}", stderr(&out));
+    rig.mode("alpha", "fail");
+    assert_eq!(rig.run(&["alpha"]).status.code(), Some(1));
+    assert_eq!(rig.run(&["--no-such-option"]).status.code(), Some(2));
+    assert_eq!(rig.run(&["--time-limit", "0"]).status.code(), Some(2));
+}
+
+// spec: DEV-089
+#[test]
+fn dev_089_the_report_folder_is_moved_by_out_emptied_first_and_only_when_it_is_one() {
+    let rig = Rig::new("out");
+    rig.conf("one", BASIC);
+    std::fs::create_dir_all(rig.out().join("old-dir")).unwrap();
+    std::fs::write(rig.out().join("report.md"), "an earlier report").unwrap();
+    std::fs::write(rig.out().join("stale.png"), "x").unwrap();
+    std::fs::write(rig.out().join("old-dir/stale.log"), "x").unwrap();
+    assert!(rig.run(&[]).status.success());
+    assert!(!rig.out().join("stale.png").exists() && !rig.out().join("old-dir").exists());
+    assert!(rig.report("report.md").starts_with("# UI test report"));
+    // a folder that holds something else is not emptied
+    let other = rig.dir.join("precious");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("keep.txt"), "mine").unwrap();
+    let shale = rig.dir.join("shale");
+    let out = rig.command(&["--shale", shale.to_str().unwrap(), "--out", other.to_str().unwrap()]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(other.join("keep.txt").exists());
+}
+
+// ---- DEV-090 -------------------------------------------------------------------------------------------------------------
+
+// spec: DEV-090
+#[test]
+fn dev_090_a_run_goes_through_the_fence_with_a_fixed_clock_and_a_picture_and_a_result_file() {
+    let rig = Rig::new("fence");
+    rig.conf("one", "[alpha]\nsteps = expect:@A\nspec = AAA-001\nview = tasks\nenv = SHALE_FAKE_NOW=2030-01-01T00:00:00\nsize = 900x700\n");
+    let shale = rig.dir.join("shale");
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let calls = rig.fence_calls();
+    assert_eq!(calls.len(), 1);
+    let want = format!(
+        "ui-env run --out {} --shale {} --env TZ=UTC --env SHALE_FAKE_NOW=2026-11-15T10:00:00 --env SHALE_FAKE_NOW=2030-01-01T00:00:00 -- --screenshot /out/alpha.png --result /out/alpha.json --size 900x700 --view tasks --keys expect:@A",
+        rig.out().display(),
+        shale.display()
+    );
+    assert_eq!(calls[0], want);
+}
+
+// spec: DEV-090
+#[test]
+fn dev_090_the_image_and_the_network_are_made_once_before_the_first_run_and_outside_the_time_limit() {
+    let rig = Rig::new("prepare");
+    rig.conf("one", BASIC);
+    assert!(rig.run(&[]).status.success());
+    let calls = rig.all_fence_calls();
+    assert_eq!(calls.len(), 4, "{calls:?}");
+    assert_eq!(calls[0], "ui-env image");
+    assert_eq!(calls[1], "ui-env net up");
+    assert!(calls[2].starts_with("ui-env run ") && calls[3].starts_with("ui-env run "), "{calls:?}");
+    // listing and coverage prepare nothing
+    assert!(rig.run(&["--list"]).status.success() && rig.run(&["--coverage"]).status.success());
+    assert_eq!(rig.all_fence_calls().len(), 4);
+    // an image that cannot be made: exit 1, no run, the stacks started are stopped again
+    let rig = Rig::new("prepare-fails");
+    rig.conf("one", "[a]\nsteps = x\nspec = AAA-001\nstacks = mail\n");
+    let shale = rig.dir.join("shale");
+    let out = rig.out();
+    let run = rig.command(&["--shale", shale.to_str().unwrap(), "--out", out.to_str().unwrap()]).env("FAKE_IMAGE_FAILS", "1").output().unwrap();
+    assert_eq!(run.status.code(), Some(1), "{}", stderr(&run));
+    assert!(stderr(&run).contains("the image of the fence could not be made"), "{}", stderr(&run));
+    assert_eq!(rig.all_fence_calls(), ["ui-env image"]);
+    assert_eq!(rig.stack_calls(), ["mail up", "mail down"]);
+}
+
+// spec: DEV-090
+#[test]
+fn dev_090_the_time_limit_stops_a_run_and_it_counts_as_failed() {
+    let rig = Rig::new("limit");
+    rig.conf("one", BASIC);
+    rig.mode("alpha", "sleep");
+    let started = std::time::Instant::now();
+    let out = rig.run(&["--time-limit", "1", "alpha"]);
+    assert!(started.elapsed().as_secs() < 20, "the run was stopped");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(rig.report("report.md").contains("time limit (1 s)"), "{}", rig.report("report.md"));
+}
+
+// spec: DEV-090
+#[test]
+fn dev_090_stacks_come_up_once_before_the_first_scenario_and_go_down_at_the_end() {
+    let rig = Rig::new("stacks");
+    rig.conf("s", "[one]\nsteps = a\nspec = AAA-001\nstacks = caldav mail\n\n[two]\nsteps = a\nspec = AAA-002\nstacks = mail\n\n[three]\nsteps = a\nspec = AAA-003\n");
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    // started in a fixed order, once; stopped at the end
+    assert_eq!(rig.stack_calls(), ["mail up", "caldav up", "mail down", "caldav down"]);
+    // the fence is asked to attach what the scenario names
+    let calls = rig.fence_calls();
+    assert!(calls[0].contains("--stacks caldav mail") && calls[1].contains("--stacks mail") && !calls[2].contains("--stacks"), "{calls:?}");
+    // nothing needed, nothing started
+    let rig = Rig::new("stacks-none");
+    rig.conf("s", "[three]\nsteps = a\nspec = AAA-003\n");
+    assert!(rig.run(&[]).status.success());
+    assert!(rig.stack_calls().is_empty());
+    // only the stacks of the picked scenarios
+    let rig = Rig::new("stacks-picked");
+    rig.conf("s", "[one]\nsteps = a\nspec = AAA-001\nstacks = caldav\n\n[two]\nsteps = a\nspec = AAA-002\nstacks = forgejo\n");
+    assert!(rig.run(&["two"]).status.success());
+    assert_eq!(rig.stack_calls(), ["forgejo up", "forgejo down"]);
+}
+
+// spec: DEV-090
+#[test]
+fn dev_090_a_stack_that_ran_before_is_left_running() {
+    let rig = Rig::new("stacks-running");
+    rig.conf("s", "[one]\nsteps = a\nspec = AAA-001\nstacks = mail caldav\n");
+    rig.running("shale-mail-env");
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(rig.stack_calls(), ["caldav up", "caldav down"]);
+}
+
+// spec: DEV-090
+#[test]
+fn dev_090_a_stack_a_scenario_changed_is_reset_before_the_next_scenario_that_needs_it() {
+    let rig = Rig::new("stacks-reset");
+    rig.conf(
+        "s",
+        "[one]\nsteps = a\nspec = AAA-001\nstacks = mail\nreset = yes\n\n[two]\nsteps = a\nspec = AAA-002\n\n[three]\nsteps = a\nspec = AAA-003\nstacks = mail caldav\n\n[four]\nsteps = a\nspec = AAA-004\nstacks = mail\nreset = yes\n",
+    );
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    // reset (then up) once before `three`; `four` changed it last, nothing needs it after, so no reset at the end
+    assert_eq!(rig.stack_calls(), ["mail up", "caldav up", "mail reset", "mail up", "mail down", "caldav down"]);
+    // also a stack that was running before is reset, and still left running
+    let rig = Rig::new("stacks-reset-running");
+    rig.conf("s", "[one]\nsteps = a\nspec = AAA-001\nstacks = mail\nreset = yes\n\n[two]\nsteps = a\nspec = AAA-002\nstacks = mail\n");
+    rig.running("shale-mail-env");
+    assert!(rig.run(&[]).status.success());
+    assert_eq!(rig.stack_calls(), ["mail reset", "mail up"]);
+}
+
+// spec: DEV-090
+#[test]
+fn dev_090_stacks_started_here_go_down_also_when_one_does_not_come_up() {
+    let rig = Rig::new("stacks-fail");
+    rig.conf("s", "[one]\nsteps = a\nspec = AAA-001\nstacks = mail caldav\n");
+    let out = rig.command(&["--shale", rig.dir.join("shale").to_str().unwrap(), "--out", rig.out().to_str().unwrap()]).env("FAKE_UP_FAILS", "caldav").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(stderr(&out).contains("the caldav stack did not come up"), "{}", stderr(&out));
+    assert_eq!(rig.stack_calls(), ["mail up", "caldav up", "mail down"]);
+    assert!(rig.fence_calls().is_empty());
+}
+
+// spec: DEV-090
+#[test]
+fn dev_090_ctrl_c_stops_the_stacks_started_here() {
+    let rig = Rig::new("stacks-int");
+    rig.conf("s", "[one]\nsteps = a\nspec = AAA-001\nstacks = mail\n");
+    rig.mode("one", "sleep2");
+    let shale = rig.dir.join("shale");
+    let out = rig.out();
+    let mut child = rig.command(&["--shale", shale.to_str().unwrap(), "--out", out.to_str().unwrap()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    // wait until the run has begun, then interrupt the runner
+    let begun = std::time::Instant::now();
+    while !rig.log().iter().any(|l| l.starts_with("ui-env run ")) {
+        assert!(begun.elapsed().as_secs() < 30, "the run did not begin");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let killed = Command::new("kill").args(["-INT", &child.id().to_string()]).status().unwrap();
+    assert!(killed.success());
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(130));
+    assert_eq!(rig.stack_calls(), ["mail up", "mail down"]);
+}
+
+// ---- DEV-091 -------------------------------------------------------------------------------------------------------------
+
+// spec: DEV-091
+#[test]
+fn dev_091_a_run_passes_with_exit_0_and_ok_true_and_its_output_is_kept() {
+    let rig = Rig::new("pass");
+    rig.conf("one", "[alpha]\nsteps = a\nspec = AAA-001\n");
+    let out = rig.run(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let log = rig.report("alpha.log");
+    assert!(log.contains("stdout of alpha") && log.contains("stderr of alpha"), "{log}");
+    assert!(rig.out().join("alpha.json").exists() && rig.out().join("alpha.png").exists());
+    assert!(rig.report("report.md").contains("| one | alpha | passed |"));
+}
+
+// spec: DEV-091
+#[test]
+fn dev_091_a_failed_check_names_the_failed_step_and_its_message_and_keeps_the_picture() {
+    let rig = Rig::new("check");
+    rig.conf("one", "[alpha]\nsteps = a\nspec = AAA-001\n");
+    rig.mode("alpha", "fail");
+    let out = rig.run(&[]);
+    assert_eq!(out.status.code(), Some(1));
+    let md = rig.report("report.md");
+    assert!(md.contains("| one | alpha | FAILED |"), "{md}");
+    assert!(md.contains("step 2 `expect:@B<i>` failed: expected label <b>\"A&B\"; seen: C"), "{md}");
+    assert!(md.contains("failed step: step 2") && md.contains("alpha-failed.png") && md.contains("alpha.log"), "{md}");
+    assert!(rig.out().join("alpha-failed.png").exists() && rig.out().join("alpha.json").exists());
+}
+
+// spec: DEV-091
+#[test]
+fn dev_091_each_other_way_to_fail_has_its_own_reason() {
+    let cases = [
+        ("exit2", "exit code 2: the script does not parse"),
+        ("exit3", "exit code 3: a pointer label is not drawn"),
+        ("crash", "exit code 139 (a crash)"),
+        ("noresult", "no result file"),
+        ("okbutexit4", "exit code 4: a check failed"),
+        ("failbutexit0", "step 2 `expect:@B<i>` failed"),
+    ];
+    for (mode, want) in cases {
+        let rig = Rig::new("reasons");
+        rig.conf("one", "[alpha]\nsteps = a\nspec = AAA-001\n");
+        rig.mode("alpha", mode);
+        let out = rig.run(&[]);
+        assert_eq!(out.status.code(), Some(1), "{mode}");
+        let md = rig.report("report.md");
+        assert!(md.contains(&format!("- reason: {want}")) || md.contains(&format!("- reason: {want}, no result file")), "{mode}: {want} missing in {md}");
+        assert!(md.contains("| one | alpha | FAILED |"), "{mode}");
+    }
+}
+
+// ---- DEV-092 -------------------------------------------------------------------------------------------------------------
+
+// spec: DEV-092
+#[test]
+fn dev_092_junit_has_a_suite_per_area_and_a_case_per_run_with_the_failure() {
+    let rig = Rig::new("junit");
+    two_areas(&rig);
+    rig.mode("beta", "fail");
+    let out = rig.run(&[]);
+    assert_eq!(out.status.code(), Some(1));
+    let xml = rig.report("junit.xml");
+    assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"), "{xml}");
+    assert!(xml.contains("<testsuites name=\"shale-ui-tests\" tests=\"3\" failures=\"1\""), "{xml}");
+    assert!(xml.contains("<testsuite name=\"first\" tests=\"2\" failures=\"1\"") && xml.contains("<testsuite name=\"second\" tests=\"1\" failures=\"0\""), "{xml}");
+    assert_eq!(xml.matches("<testcase ").count(), 3);
+    assert!(xml.contains("<testcase classname=\"first\" name=\"alpha\" time=\""), "{xml}");
+    assert_eq!(xml.matches("<failure ").count(), 1);
+    // the times are seconds with decimals
+    let time = xml.split("<testcase classname=\"first\" name=\"alpha\" time=\"").nth(1).unwrap().split('"').next().unwrap();
+    assert!(time.parse::<f64>().is_ok(), "{time}");
+}
+
+// spec: DEV-092
+#[test]
+fn dev_092_names_and_texts_are_escaped_in_xml_and_html() {
+    let rig = Rig::new("escape");
+    rig.conf("one", "[alpha]\nsteps = a\nspec = AAA-001\n");
+    rig.mode("alpha", "fail");
+    assert_eq!(rig.run(&[]).status.code(), Some(1));
+    let xml = rig.report("junit.xml");
+    let html = rig.report("report.html");
+    for text in [&xml, &html] {
+        assert!(text.contains("expected label &lt;b&gt;&quot;A&amp;B&quot;; seen: C"), "{text}");
+        assert!(text.contains("expect:@B&lt;i&gt;"), "{text}");
+        assert!(!text.contains("<b>") && !text.contains("<i>"), "{text}");
+    }
+}
+
+// spec: DEV-092
+#[test]
+fn dev_092_a_bar_in_a_step_is_escaped_in_the_markdown_tables_and_lines() {
+    let rig = Rig::new("bars");
+    rig.conf("one", "[alpha]\nsteps = a\nspec = AAA-001\n");
+    rig.mode("alpha", "failbar");
+    assert_eq!(rig.run(&[]).status.code(), Some(1));
+    let md = rig.report("report.md");
+    assert!(md.contains("failed: expected a\\|b; seen: c"), "{md}");
+    assert!(md.contains("- failed step: step 2 `expect-file:x.md~a\\|b`"), "{md}");
+    // the row of the table has its five cells and no unescaped bar inside
+    let row = md.lines().find(|l| l.starts_with("| one | alpha |")).unwrap();
+    assert_eq!(row, format!("| one | alpha | FAILED | {} | AAA-001 |", row.split(" | ").nth(3).unwrap()));
+}
+
+// spec: DEV-092
+#[test]
+fn dev_092_the_html_is_static_and_loads_nothing_and_shows_the_failure() {
+    let rig = Rig::new("html");
+    two_areas(&rig);
+    rig.mode("alpha", "fail");
+    assert_eq!(rig.run(&[]).status.code(), Some(1));
+    let html = rig.report("report.html");
+    let lower = html.to_lowercase();
+    assert!(!lower.contains("<script") && !lower.contains("http://") && !lower.contains("https://") && !lower.contains("<link") && !lower.contains("@import"), "{html}");
+    assert!(html.contains("<title>UI test report</title>") && html.contains("3 run(s): 2 passed, 1 failed"), "{html}");
+    assert!(html.contains("<td>first</td><td>alpha</td><td class=\"fail\">FAILED</td>"), "{html}");
+    assert!(html.contains("<td>second</td><td>gamma</td><td class=\"pass\">passed</td>") && html.contains("BBB-002 AAA-003"), "{html}");
+    assert!(html.contains("<img src=\"alpha-failed.png\"") && html.contains("<a href=\"alpha.log\">"), "{html}");
+    assert!(html.contains("failed step: <code>step 2 `expect:@B&lt;i&gt;`</code>"), "{html}");
+}
+
+// spec: DEV-092
+#[test]
+fn dev_092_the_report_folder_holds_all_the_files_of_the_runs() {
+    let rig = Rig::new("files");
+    rig.conf("one", BASIC);
+    rig.mode("beta", "fail");
+    assert_eq!(rig.run(&[]).status.code(), Some(1));
+    let mut names: Vec<String> = std::fs::read_dir(rig.out()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    assert_eq!(names, ["alpha.json", "alpha.log", "alpha.png", "beta-failed.png", "beta.json", "beta.log", "junit.xml", "report.html", "report.md"]);
+}
+
+// ---- DEV-093 -------------------------------------------------------------------------------------------------------------
+
+// spec: DEV-093
+#[test]
+fn dev_093_the_coverage_counts_rows_per_spec_file_and_names_the_uncovered_ones() {
+    let rig = Rig::new("coverage");
+    two_areas(&rig);
+    let out = rig.run(&["--coverage"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    // covered: AAA-001 AAA-002 AAA-003 BBB-001 BBB-002
+    assert!(text.contains("| one.md | 4 | 3 | AAA-004 |"), "{text}");
+    assert!(text.contains("| two.md | 2 | 2 | none |"), "{text}");
+    assert!(!text.contains("none.md"), "a file with no rows is not listed: {text}");
+    assert!(rig.fence_calls().is_empty() && rig.stack_calls().is_empty(), "--coverage runs nothing");
+}
+
+// spec: DEV-093
+#[test]
+fn dev_093_the_reports_end_with_the_coverage_of_all_scenarios_whatever_was_picked() {
+    let rig = Rig::new("coverage-report");
+    two_areas(&rig);
+    // only `alpha` runs, but the table counts every scenario
+    assert!(rig.run(&["alpha"]).status.success());
+    let md = rig.report("report.md");
+    assert!(md.contains("1 run(s): 1 passed, 0 failed") && !md.contains("| beta |"), "{md}");
+    assert!(md.trim_end().ends_with("| two.md | 2 | 2 | none |"), "{md}");
+    assert!(md.contains("## Spec coverage") && md.contains("| one.md | 4 | 3 | AAA-004 |"), "{md}");
+    let html = rig.report("report.html");
+    assert!(html.contains("<h2>Spec coverage</h2>") && html.contains("<tr><td>one.md</td><td>4</td><td>3</td><td>AAA-004</td></tr>"), "{html}");
+    assert!(html.trim_end().ends_with("</table></body></html>"), "{html}");
+}
+
+// spec: DEV-093
+#[test]
+fn dev_093_the_real_scenarios_name_only_rows_that_exist() {
+    // the real tests/ui/ against the real docs/spec/: --list parses every file and checks every spec ID (DEV-088)
+    let out = Command::new("bash").arg(root().join("scripts/ui-tests.sh")).arg("--coverage").output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("| engineering.md |"), "{}", stdout(&out));
+    let list = Command::new("bash").arg(root().join("scripts/ui-tests.sh")).arg("--list").output().unwrap();
+    assert!(list.status.success(), "{}", stderr(&list));
+    assert!(stdout(&list).lines().any(|l| l.starts_with("smoke\t")), "{}", stdout(&list));
+}
+
+// ---- the real run --------------------------------------------------------------------------------------------------------
+
+// spec: DEV-090, DEV-091
+#[test]
+#[ignore = "needs podman and the image of tests/ui-env: runs the real scenarios of tests/ui/smoke.conf in the fence"]
+fn ui_env_dev_090_the_smoke_scenarios_pass_in_a_real_window_in_the_fence() {
+    let dir = TestDir::new("ui-tests-smoke");
+    let out = dir.join("report");
+    let run = Command::new("bash").arg(root().join("scripts/ui-tests.sh")).args(["--shale", env!("CARGO_BIN_EXE_shale"), "--out"]).arg(&out).arg("smoke").output().expect("bash runs");
+    let err = stderr(&run);
+    assert!(run.status.success(), "{err}\n{}", std::fs::read_to_string(out.join("report.md")).unwrap_or_default());
+    assert!(out.join("junit.xml").exists() && out.join("report.html").exists());
+    let xml = std::fs::read_to_string(out.join("junit.xml")).unwrap();
+    assert!(xml.contains("failures=\"0\"") && xml.contains("<testcase "), "{xml}");
+}

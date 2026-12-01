@@ -1,7 +1,7 @@
 # UI test environment (DEV-084 to DEV-087, #884)
 
 Runs the host-built `shale` binary in a container that can reach **nothing but our test stacks** and
-starts with an **empty profile** every time. For the runner of the UI tests (#885) and for anything that
+starts with an **empty profile** every time. For the runner of the UI tests (`scripts/ui-tests.sh`, DEV-088 to DEV-093, #885, [`tests/ui/`](../ui/README.md)) and for anything that
 must not see the owner's accounts. Linux with podman only.
 
 ```
