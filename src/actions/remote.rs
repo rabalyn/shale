@@ -315,6 +315,7 @@ mod tests {
             ("import.files", vec!["import", "files", &input, "--folder", "Inbox", "--dry-run"]),
             ("vault.check", vec!["vault", "check"]),
             ("mail.fetch", vec!["mail", "fetch"]),
+            ("typst-template.install", vec!["typst-template", "install", "no-such-template"]),
             ("update.check", vec!["update", "check"]),
             ("update.install", vec!["update", "install"]),
             ("sync.now", vec!["sync", "now"]),
