@@ -76,6 +76,18 @@ pub fn sanitize(r: &mut CacheRetention) {
     }
 }
 
+/// The data-collection windows that are fixed in the program, not `caches` settings: the id used in [`sources::SOURCES`], the source and
+/// what it says in Settings -> Data -> "How long caches are kept" and on the row of its index (USE-032).
+pub fn fixed_windows() -> Vec<(&'static str, &'static str, String)> {
+    let years = crate::mail::imap_sync::SyncOptions::default().window_years;
+    vec![("mail_first_sync", "Mail", format!("The first sync of a folder fetches the last {years} years, newest first (fixed); mail that arrives later is always fetched."))]
+}
+
+/// The fixed data-collection window of the source that this cache belongs to, where it has one that is no setting (USE-032).
+pub fn window_text(id: CacheId) -> Option<String> {
+    (id == CacheId::MailIndex).then(|| fixed_windows().into_iter().find(|w| w.0 == "mail_first_sync").map(|w| w.2)).flatten()
+}
+
 /// The retention fields of one cache; returns whether one changed.
 pub fn retention_ui(ui: &mut Ui, id: CacheId, r: &mut CacheRetention) -> bool {
     if id.kept_current() {
@@ -85,6 +97,9 @@ pub fn retention_ui(ui: &mut Ui, id: CacheId, r: &mut CacheRetention) -> bool {
             _ => "Kept current: no retention setting",
         };
         crate::theme::prose(ui, muted(text).size(12.0));
+        if let Some(w) = window_text(id) {
+            crate::theme::prose(ui, muted(w).size(12.0));
+        }
         return false;
     }
     let mut changed = false;

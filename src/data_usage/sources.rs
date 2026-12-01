@@ -52,7 +52,7 @@ pub const SOURCES: &[Source] = &[
         caches: Point::Has(&["mail_index", "mail_backups", "mail_broken"]),
         retention: Point::Has(&["caches.mail_backups", "caches.broken_days"]),
         cleanup: Point::Has(&["mail_backups", "mail_broken"]),
-        window: Point::Gap("the first sync fetches the last 3 years (MAIL-032), fixed: it is not shown with the retention settings and cannot be changed"),
+        window: Point::Has(&["mail_first_sync"]),
     },
     Source {
         name: "Calendar (CalDAV)",
@@ -147,7 +147,12 @@ mod tests {
     #[test]
     fn use_031_the_retention_settings_of_the_sources_are_the_keys_of_the_caches_settings_and_the_cleanup_prunes_their_caches() {
         let keys: Vec<String> = serde_json::to_value(crate::config::CacheRetention::default()).unwrap().as_object().unwrap().keys().map(|k| format!("caches.{k}")).collect();
-        let mut named: Vec<&str> = SOURCES.iter().flat_map(|s| ids(s.retention).into_iter().chain(ids(s.window))).collect();
+        // (a window that is no setting is a word, listed in `dialog::fixed_windows`, USE-032)
+        let words: Vec<&str> = crate::data_usage::dialog::fixed_windows().iter().map(|w| w.0).collect();
+        let mut named: Vec<&str> = SOURCES.iter().flat_map(|s| ids(s.retention).into_iter().chain(ids(s.window))).filter(|n| !words.contains(n)).collect();
+        for w in &words {
+            assert!(SOURCES.iter().any(|s| ids(s.window).contains(w)), "the fixed window {w} belongs to no source");
+        }
         // (the keys of Shale's own caches: the mail index backups' sibling, the undo histories and the debug log)
         named.extend(["caches.undo_days", "caches.debug_log_mb"]);
         for k in &keys {
@@ -194,5 +199,22 @@ mod tests {
             let row = spec.lines().find(|l| l.starts_with(&format!("| {} |", s.name))).unwrap_or_else(|| panic!("the audit table of USE-031 has no row for {}", s.name));
             assert_eq!(row.matches("missing").count(), s.gaps().len(), "the row of {}: {row}", s.name);
         }
+    }
+
+    // spec: USE-032, MAIL-032
+    #[test]
+    fn use_032_the_first_sync_window_of_mail_is_shown_with_the_retention_settings_and_on_the_row_of_the_mail_index() {
+        let w = crate::data_usage::dialog::fixed_windows();
+        assert_eq!(w.len(), 1);
+        let (id, source, text) = &w[0];
+        assert_eq!((*id, *source), ("mail_first_sync", "Mail"));
+        // the number is the one the sync uses (MAIL-032), not a copy of it
+        let years = crate::mail::imap_sync::SyncOptions::default().window_years;
+        assert_eq!(years, 3);
+        assert!(text.contains(&format!("last {years} years")), "{text}");
+        assert_eq!(crate::data_usage::dialog::window_text(CacheId::MailIndex).as_deref(), Some(text.as_str()));
+        assert!(CacheId::ALL.iter().filter(|c| **c != CacheId::MailIndex).all(|c| crate::data_usage::dialog::window_text(*c).is_none()));
+        let mail = SOURCES.iter().find(|s| s.name == "Mail").unwrap();
+        assert_eq!(mail.window, Point::Has(&["mail_first_sync"]));
     }
 }
