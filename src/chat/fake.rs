@@ -797,22 +797,29 @@ impl FakeSource {
                     }
                     // an edit of an own message (CHAT-533): the text is replaced and marked as edited; a text with the word `fail`
                     // is refused, and goes back to the box
-                    ChatCommand::Edit { room, item, message: Outgoing { body, html } } => match locate(&data, &starts, &mine, &changed, &room, &item) {
-                        Some((id, index, mut event)) if event.own && matches!(&event.content, Content::Message(m) if m.kind == MsgKind::Text) && !body.to_lowercase().contains("fail") => {
+                    // (`timeline` is the box's: a thread's panel edits its own replies, and a refusal goes back to its box, #871)
+                    ChatCommand::Edit { timeline, item, message: Outgoing { body, html } } => match locate_in(&data, &starts, &mine, &changed, &timeline, &item) {
+                        Some((_, mut event)) if event.own && matches!(&event.content, Content::Message(m) if m.kind == MsgKind::Text) && !body.to_lowercase().contains("fail") => {
                             if let Content::Message(m) = &mut event.content {
                                 (m.body, m.formatted, m.edited) = (body, html, true);
                             }
-                            send(ChatUpdate::Timeline { id, diffs: vec![TimelineDiff::Set { index, item: TimelineItem::Event(Box::new(event.clone())) }] });
-                            send(ChatUpdate::Queued { room });
                             match mine.iter_mut().find(|o| o.event.event_id == item) {
-                                Some(o) => o.event = event,
-                                None => drop(changed.insert(item, event)),
+                                Some(o) => o.event = event.clone(),
+                                None => drop(changed.insert(item.clone(), event.clone())),
                             }
+                            // every open timeline of the room that shows the message
+                            let shown: Vec<TimelineId> = counts.keys().filter(|i| i.room == timeline.room).cloned().collect();
+                            for id in shown {
+                                if let Some((index, _)) = locate_in(&data, &starts, &mine, &changed, &id, &item) {
+                                    send(ChatUpdate::Timeline { id, diffs: vec![TimelineDiff::Set { index, item: TimelineItem::Event(Box::new(event.clone())) }] });
+                                }
+                            }
+                            send(ChatUpdate::Queued { room: timeline.room });
                         }
-                        Some((.., event)) if event.own && matches!(&event.content, Content::Message(_)) => {
-                            send(ChatUpdate::EditNotSent { room, item, message: Outgoing { body, html }, why: "The made-up server refused this edit because its text has the word fail.".into() });
+                        Some((_, event)) if event.own && matches!(&event.content, Content::Message(_)) => {
+                            send(ChatUpdate::EditNotSent { timeline, item, message: Outgoing { body, html }, why: "The made-up server refused this edit because its text has the word fail.".into() });
                         }
-                        _ => send(ChatUpdate::EditNotSent { room, item, message: Outgoing { body, html }, why: "This message cannot be edited.".into() }),
+                        _ => send(ChatUpdate::EditNotSent { timeline, item, message: Outgoing { body, html }, why: "This message cannot be edited.".into() }),
                     },
                     // the deletion of an own message (CHAT-534): the message becomes "deleted"; a reason with the word `refuse` is
                     // refused, and the message stays
@@ -1149,16 +1156,16 @@ mod tests {
         let own = |tl: &timeline::TimelineState, body: &str| tl.events().find(|e| e.own && matches!(&e.content, Content::Message(m) if m.body == body)).cloned().expect("the own message");
         let lunch = own(&tl, "Back from lunch.");
         // an edit of a message of the made-up data: the text is replaced and marked, one Queued says it is taken
-        s.command(ChatCommand::Edit { room: DEV.into(), item: lunch.event_id.clone(), message: Outgoing { body: "Back **now**.".into(), html: Some("<p>Back <strong>now</strong>.</p>".into()) } });
+        s.command(ChatCommand::Edit { timeline: TimelineId::room(DEV), item: lunch.event_id.clone(), message: Outgoing { body: "Back **now**.".into(), html: Some("<p>Back <strong>now</strong>.</p>".into()) } });
         let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Queued { .. })));
         assert!(got.iter().any(|u| matches!(u, ChatUpdate::Queued { room } if room == DEV)), "{got:?}");
         apply(&mut tl, got);
         let edited = tl.events().find(|e| e.event_id == lunch.event_id).unwrap();
         assert!(matches!(&edited.content, Content::Message(m) if m.body == "Back **now**." && m.edited && m.formatted.as_deref() == Some("<p>Back <strong>now</strong>.</p>")), "{edited:?}");
         // a text with the word `fail` is refused and goes back; so is somebody else's message
-        s.command(ChatCommand::Edit { room: DEV.into(), item: lunch.event_id.clone(), message: Outgoing { body: "fail please".into(), html: None } });
+        s.command(ChatCommand::Edit { timeline: TimelineId::room(DEV), item: lunch.event_id.clone(), message: Outgoing { body: "fail please".into(), html: None } });
         let ben = tl.events().find(|e| !e.own && matches!(e.content, Content::Message(_))).unwrap().event_id.clone();
-        s.command(ChatCommand::Edit { room: DEV.into(), item: ben.clone(), message: Outgoing { body: "mine now".into(), html: None } });
+        s.command(ChatCommand::Edit { timeline: TimelineId::room(DEV), item: ben.clone(), message: Outgoing { body: "mine now".into(), html: None } });
         let got = collect(&mut s, |g| g.iter().filter(|u| matches!(u, ChatUpdate::EditNotSent { .. })).count() == 2);
         let whys: Vec<&String> = got.iter().filter_map(|u| if let ChatUpdate::EditNotSent { why, .. } = u { Some(why) } else { None }).collect();
         assert!(whys[0].contains("the word fail") && whys[1] == "This message cannot be edited.", "{whys:?}");
@@ -1167,7 +1174,7 @@ mod tests {
         apply(&mut tl, collect(&mut s, |g| g.iter().filter(|u| matches!(u, ChatUpdate::Timeline { .. })).count() >= 2));
         let sent = own(&tl, "sent from the box");
         assert!(sent.event_id.starts_with("$sent-"));
-        s.command(ChatCommand::Edit { room: DEV.into(), item: sent.event_id.clone(), message: Outgoing { body: "sent, then edited".into(), html: None } });
+        s.command(ChatCommand::Edit { timeline: TimelineId::room(DEV), item: sent.event_id.clone(), message: Outgoing { body: "sent, then edited".into(), html: None } });
         apply(&mut tl, collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. }))));
         assert!(matches!(&own(&tl, "sent, then edited").content, Content::Message(m) if m.edited));
         // a deletion turns the message into "deleted"; a reason with `refuse` is refused and the message stays; somebody else's is refused
@@ -1239,6 +1246,29 @@ mod tests {
         s.command(ChatCommand::React { timeline: room, item: "$nope:demo.test".into(), key: "👍".into() });
         let got = collect(&mut s, |g| !g.is_empty());
         assert!(matches!(&got[..], [ChatUpdate::Error(e)] if e.contains("not in a timeline that is open")), "{got:?}");
+    }
+
+    // spec: CHAT-533, CHAT-536
+    #[test]
+    fn chat_536_the_made_up_source_edits_an_own_thread_reply_in_the_thread_and_refuses_into_the_threads_box() {
+        let (mut s, _tl) = open_dev();
+        let thread = TimelineId::thread(DEV, THREAD_ROOT);
+        s.command(ChatCommand::OpenThread { room: DEV.into(), root: THREAD_ROOT.into() });
+        let mut panel = timeline::TimelineState::default();
+        apply_to(&mut panel, &thread, &collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Pagination { .. }))));
+        s.command(ChatCommand::SendThread { room: DEV.into(), root: THREAD_ROOT.into(), message: Outgoing { body: "thread reply".into(), html: None } });
+        apply_to(&mut panel, &thread, &collect(&mut s, |g| g.iter().filter(|u| matches!(u, ChatUpdate::Timeline { id, .. } if *id == thread)).count() >= 2));
+        let reply = panel.events().last().unwrap().event_id.clone();
+        assert!(reply.starts_with("$sent-"), "{reply}");
+        // the edit names the thread's timeline: the panel shows the new text, marked as edited
+        s.command(ChatCommand::Edit { timeline: thread.clone(), item: reply.clone(), message: Outgoing { body: "thread reply, edited".into(), html: None } });
+        let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Queued { .. })));
+        apply_to(&mut panel, &thread, &got);
+        assert!(panel.events().any(|e| e.event_id == reply && matches!(&e.content, Content::Message(m) if m.body == "thread reply, edited" && m.edited)));
+        // a refused edit comes back with the thread's timeline, so that it returns to the thread's box
+        s.command(ChatCommand::Edit { timeline: thread.clone(), item: reply, message: Outgoing { body: "fail please".into(), html: None } });
+        let got = collect(&mut s, |g| !g.is_empty());
+        assert!(matches!(&got[..], [ChatUpdate::EditNotSent { timeline, .. }] if *timeline == thread), "{got:?}");
     }
 
     // spec: CHAT-510, CHAT-516

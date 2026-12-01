@@ -35,7 +35,7 @@ pub struct Out {
     /// a click on Retry of a message that failed (CHAT-510)
     pub retry: Vec<String>,
     /// a click on Edit in the menu of an own message (CHAT-533)
-    pub edit: Option<super::composer::edit::EditOf>,
+    pub edit: Option<(super::TimelineId, super::composer::edit::EditOf)>,
     /// a click on Delete in the menu of an own message: its event id (CHAT-534)
     pub delete: Option<String>,
     /// a click on Reply or Reply in thread in the menu of a message (CHAT-535, CHAT-536)
@@ -266,7 +266,7 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
         }
         super::archive::ui::message_menu(ui, e, in_thread, &super::archive::ui::MenuCx { start, selected, links: cx.links }, &mut cx.out.archive, &mut cx.out.rects);
         // Edit and Delete of an own message (CHAT-533, CHAT-534)
-        super::composer::edit::menu(ui, e, in_thread, &mut cx.out.edit, &mut cx.out.delete, &mut cx.out.rects);
+        super::composer::edit::menu(ui, e, cx.timeline, &mut cx.out.edit, &mut cx.out.delete, &mut cx.out.rects);
     });
     cx.out.rects.push((format!("item:{}", e.event_id), Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), egui::pos2(ui.min_rect().right(), ui.cursor().min.y))));
 }

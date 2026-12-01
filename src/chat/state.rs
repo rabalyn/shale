@@ -383,7 +383,7 @@ impl ChatState {
         let (room, message) = (held.chat.room.clone(), held.message.clone());
         let timeline = held.boxref().timeline();
         a.send(match (&held.edit, &held.reply, &held.thread) {
-            (Some(of), ..) => ChatCommand::Edit { room, item: of.event.clone(), message },
+            (Some(of), ..) => ChatCommand::Edit { timeline, item: of.event.clone(), message },
             (None, Some(of), _) => ChatCommand::Reply { timeline, to: of.event.clone(), message },
             (None, None, Some(root)) => ChatCommand::SendThread { room, root: root.clone(), message },
             (None, None, None) => ChatCommand::Send { room, message },
@@ -469,8 +469,8 @@ impl ChatState {
     }
 
     /// Begin to edit an own message in a room's box (CHAT-533): the menu's Edit.
-    pub fn begin_edit(&mut self, chat: &ChatRef, of: super::composer::edit::EditOf) {
-        self.composer.begin_edit(chat, of);
+    pub fn begin_edit(&mut self, b: &super::composer::BoxRef, of: super::composer::edit::EditOf) {
+        self.composer.begin_edit(b, of);
     }
 
     /// Ask for the deletion of an own message (CHAT-534): the dialog opens, and nothing is sent before it is confirmed.
@@ -681,10 +681,11 @@ impl ChatState {
                         self.files.limits.insert(a.entry.id.clone(), limit);
                     }
                     // an edit the SDK did not take: back in the box, in edit mode (CHAT-533)
-                    ChatUpdate::EditNotSent { room, item, message, why } => {
+                    ChatUpdate::EditNotSent { timeline, item, message, why } => {
                         self.in_flight = self.in_flight.saturating_sub(1);
-                        let chat = ChatRef { account: a.entry.id.clone(), room };
-                        self.composer.put_back_edit(&chat, super::composer::edit::EditOf { event: item, original: String::new() }, &message.body);
+                        // (back in the box it came from: the room's, or the thread's panel, #871)
+                        let b = super::composer::BoxRef { chat: ChatRef { account: a.entry.id.clone(), room: timeline.room }, thread: timeline.thread };
+                        self.composer.put_back_edit(&b, super::composer::edit::EditOf { event: item, original: String::new() }, &message.body);
                         self.messages.push(format!("{}: {why} Your edit is back in the box.", a.entry.user_id));
                     }
                     // a deletion that was refused: the message stays, in words (CHAT-534)
