@@ -295,7 +295,7 @@ mod tests {
         assert_eq!(failure_of(&doc["error"]), Failure::new(Exit::Busy, "busy"));
     }
 
-    // spec: CLI-012, CLI-035
+    // spec: CLI-012, CLI-035, CLI-038
     #[test]
     fn cli_012_every_action_gives_the_same_stdout_stderr_and_exit_code_headless_and_through_a_window() {
         use crate::actions::test_support::{cli, env, FakeWindow};
