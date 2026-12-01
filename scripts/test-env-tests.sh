@@ -12,6 +12,8 @@ FAILED=0
 N=0
 # the tests use a lock file of their own, never the machine's (DEV-034)
 export SHALE_ENV_LOCK_FILE="$TMP/env-stacks.lock"
+# the Matrix suite has a lock of its own in the user cache dir (#897); the tests use a file of their own, never the machine's
+export SHALE_MATRIX_ENV_LOCK_FILE="$TMP/matrix-env.lock"
 unset SHALE_ENV_LOCK_TOKEN
 # smb_fuse_env needs /dev/fuse and fusermount3 (NET-018): here a character device that exists everywhere and a fake fusermount3
 export SHALE_FUSE_DEVICE=/dev/null
@@ -565,4 +567,64 @@ else
   echo "ok - dev_034: skipped, flock is not installed here"
 fi
 
+
+# --- the Matrix suite takes a machine-wide lock of its own (spec DEV-011, CHAT-240, #897) ---
+# matrix_run <scenario> [VAR=value…]: `run` of the Matrix suite alone, with the fake cargo, in the background; output in $SCENARIO/out, exit code in $SCENARIO/rc
+matrix_run() {
+  _sc=$1; shift
+  mkdir -p "$_sc"; : > "$_sc/calls"
+  ( env -u SHALE_ENV_TESTS_SUITES "$@" SHALE_ENV_TESTS_SUITES=matrix_env PATH="${MATRIX_PATH:-$TMP/runbin:$PATH}" SCENARIO="$_sc" \
+      SHALE_TEX_FAILED_LOGS="$_sc/failed" sh "$SCRIPT" run podman > "$_sc/out" 2>&1; echo $? > "$_sc/rc" ) &
+}
+mx_ran() { grep -q "^cargo test --locked -- --ignored matrix_env" "$1/calls"; }
+
+if command -v flock >/dev/null 2>&1; then
+  # the first run (another checkout, or a landing) holds the lock and wrote its note into the file
+  MX="$TMP/mx1"; mkdir -p "$MX"
+  (exec 8>>"$SHALE_MATRIX_ENV_LOCK_FILE"; flock 8; echo "pid 4242 in /other/checkout" > "$SHALE_MATRIX_ENV_LOCK_FILE"
+   while [ ! -f "$MX/release" ]; do sleep 0.05; done) &
+  HOLDER=$!
+  lt_wait_for "$SHALE_MATRIX_ENV_LOCK_FILE" "pid 4242"
+  matrix_run "$MX/second"
+  lt_wait_for "$MX/second/out" "waiting for the Matrix test stack"
+  lt_check "dev_011: a second Matrix run says it waits and who holds the lock" 'grep -Fq "holder: pid 4242 in /other/checkout" "$MX/second/out"'
+  sleep 1
+  lt_check "dev_011: the second Matrix run does not start the suite while the lock is held" '[ ! -f "$MX/second/rc" ] && ! mx_ran "$MX/second"'
+  touch "$MX/release"
+  wait "$HOLDER"
+  lt_wait_for "$MX/second/rc" 0
+  lt_check "dev_011: when the lock is free the Matrix run starts the suite and ends well, and writes its own note" '[ "$(cat "$MX/second/rc")" = 0 ] && mx_ran "$MX/second" && grep -q "^pid [0-9]* in " "$SHALE_MATRIX_ENV_LOCK_FILE"'
+  wait
+
+  # the override variable names the file: a run with another file does not wait for the held one
+  MX="$TMP/mx2"; mkdir -p "$MX"
+  (exec 8>>"$SHALE_MATRIX_ENV_LOCK_FILE"; flock 8; while [ ! -f "$MX/release" ]; do sleep 0.05; done) &
+  HOLDER=$!
+  sleep 0.3
+  matrix_run "$MX/other" SHALE_MATRIX_ENV_LOCK_FILE="$TMP/mx2-other.lock"
+  lt_wait_for "$MX/other/rc" 0
+  lt_check "dev_011: SHALE_MATRIX_ENV_LOCK_FILE names the lock file (another file is not held)" '[ "$(cat "$MX/other/rc")" = 0 ] && mx_ran "$MX/other" && [ -f "$TMP/mx2-other.lock" ] && ! grep -Fq "waiting" "$MX/other/out"'
+  touch "$MX/release"; wait "$HOLDER"; wait
+
+  # the default is a file under the user's cache dir (XDG_CACHE_HOME first), created with its folder, never inside a git dir
+  MX="$TMP/mx3"
+  matrix_run "$MX" XDG_CACHE_HOME="$TMP/xdg-cache" SHALE_MATRIX_ENV_LOCK_FILE=
+  lt_wait_for "$MX/rc" 0
+  lt_check "dev_011: the default Matrix lock file is shale-test/matrix-env.lock under the cache dir" '[ "$(cat "$MX/rc")" = 0 ] && [ -f "$TMP/xdg-cache/shale-test/matrix-env.lock" ]'
+  wait
+else
+  echo "ok - dev_011: skipped, flock is not installed here"
+fi
+
+# without flock the run says so and goes on without the lock (macOS): a PATH with the tools of the script, but no flock
+mkdir -p "$TMP/noflock"
+for tool in sh cat date mktemp mkdir rm tee grep sort paste ls wc dirname basename tr sleep pgrep kill od mv head awk sed env uname; do
+  src=$(command -v "$tool" 2>/dev/null) && [ -x "$src" ] && ln -sf "$src" "$TMP/noflock/$tool"
+done
+cp "$TMP/runbin/cargo" "$TMP/noflock/cargo"
+MX="$TMP/mx4"
+MATRIX_PATH="$TMP/noflock" matrix_run "$MX"
+lt_wait_for "$MX/rc" 0
+lt_check "dev_011: without flock the Matrix run says so and runs the suite without the lock" '[ "$(cat "$MX/rc")" = 0 ] && grep -Fq "flock is not installed" "$MX/out" && mx_ran "$MX"'
+wait
 exit "$FAILED"

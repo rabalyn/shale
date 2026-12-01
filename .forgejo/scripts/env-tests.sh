@@ -42,7 +42,7 @@
 #       tag CI runs them; empty or an unknown name: `run` fails at once) and starts only the stacks they need
 #       (CalDAV for `calendar::env_tests`, mail for `mail_env`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which runs
 #       `cargo test --locked -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
-#       or `~/.config/shale-test/`, CHAT-240: a run of that suite alone needs no container engine and does not take the lock of the stacks) and builds the TeX image only when a TeX suite
+#       or `~/.config/shale-test/`, CHAT-240: a run of that suite alone needs no container engine and does not take the lock of the stacks, but its own Matrix lock, #897) and builds the TeX image only when a TeX suite
 #       (`tex_env`, `tex_install`, `tex_import`) runs: `cargo test -- --ignored calendar::env_tests`,
 #       `… mail_env` and `… tex_env` (SHALE_TEX_ENV_REPOSITORY and SHALE_TEX_INSTALL_REPOSITORY, when set (the CI job sets them for v* tags from vars.SHALE_TEX_MIRROR, DEV-025), reach the TeX build and the tex_install test through the environment; the TeX image is built with --refresh when SHALE_ENV_TESTS_TEX_REFRESH=yes, as the weekly run of the CI job does, not tags, ADR-0021, ADR-0026, so a change of the current TeX Live shows up; `… tex_install` with SHALE_ENV_TESTS_TEX_INSTALL=yes and `… tex_import` with SHALE_ENV_TESTS_TEX_IMPORT=yes), and always takes the stacks down again; exits 1 if a stack or a test fails or no test ran
 #       the stacks and the TeX image build start at the same time (background jobs, a log each), then the suites run at
@@ -221,7 +221,7 @@ case "${1:-}" in
     ext_sh=${SHALE_EXT_ENV_SH:-tests/ext-env/ext-env.sh}
 
     # the Matrix suite runs against the stack on the homelab: it needs no container engine and does not take the lock of the
-    # podman stacks (two checkouts may sign in to the Matrix stack at once, every test signs out its own device)
+    # podman stacks (the Matrix stack has a lock of its own, `matrix_suite`, #897)
     containers=no
     for suite in $suites; do
       case $suite in matrix_env) ;; *) containers=yes ;; esac
@@ -427,6 +427,32 @@ case "${1:-}" in
       rm -f "$_slog"
       return "$_src"
     }
+    # the Matrix suite (CHAT-240, #897): the one shared stack on the homelab has ONE set of seeded accounts (alice, bob) and one
+    # room-creation limit, so two runs at the same time (a `land.sh --check-only` and a landing, or two checkouts) disturb each
+    # other (429 M_LIMIT_EXCEEDED, the other run's device cancels a verification). It takes its own machine-wide lock, a file in
+    # the user's cache dir (SHALE_MATRIX_ENV_LOCK_FILE overrides it, the script tests do), outside every checkout, so checkouts of
+    # different clones meet at it too. A second run says it waits and who holds the lock (the PID and folder the holder wrote
+    # into the file). No other suite uses a shared homelab server: the rest run in stacks of their own on this machine (they
+    # have the podman lock, DEV-034) or need no server. Without `flock` (macOS) it says so and runs without the lock.
+    # the message goes to the stderr of `run` itself (fd 9), not into the log of the job, which is printed only when the job ends
+    exec 9>&2
+    matrix_lock_file=${SHALE_MATRIX_ENV_LOCK_FILE:-${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/shale-test/matrix-env.lock}
+    matrix_suite() {
+      if ! command -v flock >/dev/null 2>&1; then
+        echo "(flock is not installed: the Matrix test stack is used without the machine-wide lock)"
+        run_suite matrix_env
+        return
+      fi
+      mkdir -p "$(dirname "$matrix_lock_file")"
+      # append mode: opening must not wipe the note of the holder we may be waiting for
+      exec 8>>"$matrix_lock_file"
+      if ! flock -n 8; then
+        echo "waiting for the Matrix test stack, used by another run (holder: $(cat "$matrix_lock_file" 2>/dev/null))…" >&9
+        flock 8
+      fi
+      echo "pid $$ in $PWD" > "$matrix_lock_file"
+      run_suite matrix_env
+    }
     # suites one after another (tex_install and tex_import share one install of TeX Live)
     run_suites() {
       _all=0
@@ -452,6 +478,11 @@ case "${1:-}" in
           names="$names extension_env"
           ;;
         tex_install|tex_import) serial="$serial $suite" ;;
+        matrix_env)
+          # in a job of its own (a subshell): the lock is held until the job ends
+          start_job matrix_env matrix_suite
+          names="$names matrix_env"
+          ;;
         *)
           start_job "$suite" run_suites "$suite"
           names="$names $suite"
