@@ -1,6 +1,6 @@
 # ADR-0056: An extension API as a versioned Shale Source Protocol between the host and helper executables
 
-- **Status**: Proposed (2026-12-01; the owner answered the 20 open questions on 2026-12-01, recorded at the end; the owner accepts the record separately)
+- **Status**: Accepted (2026-12-01, owner decision on #810: the revised text of 0b641da41; the owner had answered the 20 open questions the same day, recorded at the end; code needs a separate go, decision 15)
 - **Date**: 2026-12-01
 - **Specs**: EXT-001 to EXT-039 ([`docs/spec/addon-api.md`](../spec/addon-api.md), all SHOULD BE)
 - **Issues**: #810 (the epic); related: #842 (size and sources as optional plugins), #662 (the CLI and action layer), #705 (Typst), #729 (catalogue licences), #834 (Zammad), #870 (Paperless-ngx), #890 (the addons folder)
@@ -39,7 +39,7 @@ found:
    grants, one `.wasm` for every OS). Ruled out by the owner for now (first-party only, decision 1). Not feasible for our own stack today: matrix-sdk, aws-lc-rs and
    IMAP STARTTLS do not run on WASI, and `wasi-tls` is at Phase 1.
 
-## Decision (proposed)
+## Decision
 
 Option 3, and nothing else: **helper programs over a protocol**. No WASM tier and no native dynamic
 libraries. The owner's answers of 2026-12-01 (listed in "Decisions of 2026-12-01" below) shape it as

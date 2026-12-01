@@ -1,6 +1,6 @@
 # ADR-0057: Mermaid diagrams: mermaid-rs-renderer in the core, painted with egui, six diagram types first, the code block as the fallback
 
-- **Status**: Proposed (2026-12-01; the owner decided "no Node, no `mmdc`, no external runtime, a native Rust renderer" on 2026-11-26 and answered the 12 open questions on 2026-12-01, recorded at the end; the owner accepts the record separately; nothing is built)
+- **Status**: Accepted (2026-12-01, owner decision on #738: the revised text of 0b641da41; the owner decided "no Node, no `mmdc`, no external runtime, a native Rust renderer" on 2026-11-26 and answered the 12 open questions on 2026-12-01, recorded at the end)
 - **Date**: 2026-12-01
 - **Specs**: MERM-001 to MERM-017 ([`docs/spec/mermaid.md`](../spec/mermaid.md), all SHOULD BE); EDIT-032 points to them
 - **Issues**: #738
@@ -98,7 +98,7 @@ and, where it needs a file, the crate's SVG:
    graph drawing) that repeats for every diagram type.
 5. **An extension later** (ADR-0056): ruled out by the owner. Mermaid stays in the core.
 
-## Decision (proposed)
+## Decision
 
 Option 3: **`mermaid-rs-renderer`**, always built in, in the core for good. Each step its own change
 after the owner accepts this record:
