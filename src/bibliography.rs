@@ -10,6 +10,7 @@
 //! - [`format`]: citations and the list of references as the five named styles write them (EDIT-127).
 
 pub mod format;
+mod limits;
 pub mod reader;
 pub mod report;
 pub mod resolve;

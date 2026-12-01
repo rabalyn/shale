@@ -16,18 +16,65 @@ pub struct Rendered {
 
 /// Render up to `max_pages` pages of a PDF at `scale` (1.0 = 72 dpi).
 pub fn render_pages(data: Vec<u8>, max_pages: usize, scale: f32) -> Result<Rendered, String> {
+    render_pages_within(data, max_pages, scale, crate::limits::PDF_RENDER_BUDGET)
+}
+
+/// [`render_pages`] with the time each page may take.
+fn render_pages_within(data: Vec<u8>, max_pages: usize, scale: f32, budget: std::time::Duration) -> Result<Rendered, String> {
+    let mut images = Vec::new();
+    let total = render_each(data, 0, max_pages, scale, budget, |_, _, img| {
+        images.push(img);
+        true
+    })?;
+    Ok(Rendered { images, total })
+}
+
+/// The bytes of a PDF file: a file over [`crate::limits::MAX_PDF_FILE_BYTES`] is refused before it is read (SEC-059).
+pub fn read_pdf(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    crate::limits::read_capped(path, crate::limits::MAX_PDF_FILE_BYTES).map_err(|e| if e.kind() == std::io::ErrorKind::InvalidData { "the PDF file is too large to show".to_string() } else { e.to_string() })
+}
+
+/// Render `take` pages from page `skip` on (a `skip` past the end is the last page), one at a time: `each(n, count, image)`
+/// gets each page as it is drawn, and `false` from it stops. Gives the page count of the document. A page that is
+/// too big, has no usable size or takes longer than `budget` is an `Err`, with the pages before it already given.
+pub fn render_each(data: Vec<u8>, skip: usize, take: usize, scale: f32, budget: std::time::Duration, mut each: impl FnMut(usize, usize, ColorImage) -> bool) -> Result<usize, String> {
     use hayro::hayro_syntax::Pdf;
+    if data.len() as u64 > crate::limits::MAX_PDF_FILE_BYTES {
+        return Err("the PDF file is too large to show".to_string());
+    }
     let pdf = Pdf::new(data).map_err(|e| format!("not a readable PDF ({e:?})"))?;
     let cache = hayro::RenderCache::new();
     let pages = pdf.pages();
     let total = pages.len();
-    let mut images = Vec::new();
-    for page in pages.iter().take(max_pages) {
+    let skip = skip.min(total.saturating_sub(1));
+    let count = take.min(total - skip);
+    for (n, page) in pages.iter().skip(skip).take(take).enumerate() {
+        let scale = page_scale(page.render_dimensions(), scale).ok_or_else(|| format!("page {} has a size that cannot be shown", skip + n + 1))?;
+        // the interpreter gives up at the deadline, so a page that draws itself over and over ends
+        let started = std::time::Instant::now();
+        hayro::hayro_interpret::set_deadline(Some(started + budget));
         let pm = hayro::render(page, &cache, &Default::default(), &Default::default(), &hayro::PixmapSettings { x_scale: scale, y_scale: scale, bg_color: hayro::vello_cpu::color::palette::css::WHITE });
+        hayro::hayro_interpret::set_deadline(None);
+        if started.elapsed() >= budget {
+            return Err(format!("page {} takes too long to draw", skip + n + 1));
+        }
         let size = [pm.width() as usize, pm.height() as usize];
-        images.push(ColorImage::from_rgba_premultiplied(size, pm.data_as_u8_slice()));
+        if !each(n, count, ColorImage::from_rgba_premultiplied(size, pm.data_as_u8_slice())) {
+            break;
+        }
     }
-    Ok(Rendered { images, total })
+    Ok(total)
+}
+
+/// The scale a page of `size` points is drawn at: `wanted`, less when a side would be over the texture limit; `None` for a
+/// size that is not finite, empty or longer than a page may be.
+pub fn page_scale(size: (f32, f32), wanted: f32) -> Option<f32> {
+    let (w, h) = size;
+    let longest = w.max(h);
+    if !w.is_finite() || !h.is_finite() || !wanted.is_finite() || wanted <= 0.0 || w < 1.0 || h < 1.0 || longest > crate::limits::MAX_PDF_PAGE_POINTS {
+        return None;
+    }
+    Some(wanted.min(crate::limits::MAX_TEXTURE_SIDE as f32 / longest))
 }
 
 pub enum PdfState {
@@ -70,7 +117,7 @@ pub fn pdf_pages(ctx: &egui::Context, abs: &Path, max_pages: usize) -> PdfState 
             let (path, jc, ctx2) = (abs.to_path_buf(), j.clone(), ctx.clone());
             // a panic in the renderer (a malformed PDF) ends as an error, not an endless spinner
             crate::jobs::run(
-                move || crate::fsutil::read(&path).map_err(|e| e.to_string()).and_then(|d| render_pages(d, max_pages, 1.5)),
+                move || read_pdf(&path).and_then(|d| render_pages(d, max_pages, 1.5)),
                 move |result| {
                     *jc.lock().unwrap() = Job::Done(result.and_then(|r| r));
                     ctx2.request_repaint();
@@ -84,7 +131,7 @@ pub fn pdf_pages(ctx: &egui::Context, abs: &Path, max_pages: usize) -> PdfState 
         Job::Running => PdfState::Loading,
         Job::Done(result) => {
             let stored: Result<(Vec<TextureHandle>, usize), String> = result.map(|r| {
-                let pages = r.images.into_iter().enumerate().map(|(i, img)| ctx.load_texture(format!("{}#{i}", abs.display()), img, TextureOptions::LINEAR)).collect();
+                let pages = r.images.into_iter().enumerate().map(|(i, img)| crate::limits::load_texture(ctx, format!("{}#{i}", abs.display()), img, TextureOptions::LINEAR)).collect();
                 (pages, r.total)
             });
             ctx.data_mut(|d| d.insert_temp(tex_id, Arc::new(stored.clone_ok())));
@@ -138,6 +185,70 @@ mod tests {
         assert!(render_pages(b"not a pdf".to_vec(), 1, 1.0).is_err());
     }
 
+    /// A small PDF made by hand: `objects[i]` is object `i + 1` (the page tree is 1 and 2, the first page 3).
+    fn raw_pdf(media_box: &str, objects: &[String]) -> Vec<u8> {
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        let all = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [{media_box}] /Contents 4 0 R /Resources << /XObject << /F0 5 0 R >> >> >>"),
+        ];
+        for (i, body) in all.iter().chain(objects).enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+        }
+        let xref = out.len();
+        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
+        for o in &offsets {
+            out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1).as_bytes());
+        out
+    }
+
+    fn stream(content: &str, dict: &str) -> String {
+        format!("<< /Length {} {dict} >>\nstream\n{content}\nendstream", content.len())
+    }
+
+    // spec: SEC-045
+    #[test]
+    fn sec_045_a_page_is_drawn_no_wider_than_the_texture_limit_and_a_huge_or_odd_page_is_refused() {
+        let content = stream("0 0 1 rg 0 0 100 100 re f", "");
+        let wide = raw_pdf("0 0 6000 100", &[content.clone(), stream("", "/Type /XObject /Subtype /Form /BBox [0 0 1 1]")]);
+        let r = render_pages(wide, 1, 2.0).unwrap();
+        assert!(r.images[0].size[0] <= crate::limits::MAX_TEXTURE_SIDE && r.images[0].size[0] >= 4000, "{:?}", r.images[0].size);
+        let huge = raw_pdf("0 0 100000 10", &[content.clone(), stream("", "/Type /XObject /Subtype /Form /BBox [0 0 1 1]")]);
+        assert!(render_pages(huge, 1, 1.0).err().unwrap().contains("cannot be shown"));
+        assert_eq!(page_scale((300.0, 200.0), 1.5), Some(1.5));
+        assert_eq!(page_scale((f32::NAN, 200.0), 1.5), None);
+        assert_eq!(page_scale((f32::INFINITY, 200.0), 1.5), None);
+        assert_eq!(page_scale((0.0, 200.0), 1.5), None);
+    }
+
+    // spec: SEC-045
+    #[test]
+    fn sec_045_a_page_that_draws_forms_inside_forms_without_end_stops_at_its_time_budget() {
+        // 26 forms, each draws the next twice: 2^26 draws
+        let mut objects = vec![stream("/F0 Do", "")];
+        for n in 0..26 {
+            let next = if n == 25 { String::new() } else { "/F1 Do /F1 Do".to_string() };
+            let res = format!("/Resources << /XObject << /F1 {} 0 R >> >>", 6 + n);
+            objects.push(stream(&next, &format!("/Type /XObject /Subtype /Form /BBox [0 0 100 100] {res}")));
+        }
+        let started = std::time::Instant::now();
+        let err = render_pages_within(raw_pdf("0 0 100 100", &objects), 1, 1.0, std::time::Duration::from_millis(300)).err();
+        assert!(err.is_some_and(|e| e.contains("takes too long")));
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "the render ended at its budget");
+    }
+
+    // spec: SEC-045
+    #[test]
+    fn sec_045_a_pdf_file_over_the_size_cap_is_refused_before_it_is_read() {
+        let big = vec![b'%'; crate::limits::MAX_PDF_FILE_BYTES as usize + 1];
+        assert!(render_pages(big, 1, 1.0).err().unwrap().contains("too large"));
+    }
+
     // spec: JOB-001, PDF-002
     #[test]
     fn background_rendering_becomes_ready() {
@@ -160,5 +271,18 @@ mod tests {
             }
             _ => panic!("PDF should render"),
         }
+    }
+
+    // spec: SEC-059
+    #[test]
+    fn sec_059_a_pdf_file_over_the_cap_is_refused_before_it_is_read() {
+        let dir = test_dir::TestDir::new("pdfview-cap");
+        let big = dir.join("big.pdf");
+        std::fs::File::create(&big).unwrap().set_len(crate::limits::MAX_PDF_FILE_BYTES + 1).unwrap();
+        assert_eq!(read_pdf(&big).unwrap_err(), "the PDF file is too large to show");
+        let ok = dir.join("ok.pdf");
+        std::fs::write(&ok, sample_pdf()).unwrap();
+        assert_eq!(read_pdf(&ok).unwrap(), sample_pdf());
+        assert!(read_pdf(&dir.join("none.pdf")).is_err());
     }
 }

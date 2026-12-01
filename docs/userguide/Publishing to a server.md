@@ -48,12 +48,18 @@ jobs:
             exit 0
           fi
           case "$(uname -m)" in
-            aarch64 | arm64) hugo_cpu=arm64; pagefind_cpu=aarch64 ;;
-            *) hugo_cpu=amd64; pagefind_cpu=x86_64 ;;
+            aarch64 | arm64)
+              hugo_cpu=arm64; hugo_sha=6f57f13bc47c000c0d36c7f5a446d6c06f7956d8e102cc2a13735e0c0225b2d2
+              pagefind_cpu=aarch64; pagefind_sha=ad286f25e3109a2c6c740bb46998f75e1eae93df41f64c4699f0c2bc8db101ce ;;
+            *)
+              hugo_cpu=amd64; hugo_sha=841a5462853aefc9942e4de1e8a5d75584b6a5181941e6ad3f1d745190e03cd8
+              pagefind_cpu=x86_64; pagefind_sha=004d40c9a644c995dadc42b8031196c6f17e7a6dacf9a6c15c63286dd6ead5f2 ;;
           esac
           curl -fsSL -o hugo.tar.gz "https://github.com/gohugoio/hugo/releases/download/v0.170.1/hugo_extended_0.170.1_linux-$hugo_cpu.tar.gz"
+          echo "$hugo_sha  hugo.tar.gz" | sha256sum -c -
           tar -xzf hugo.tar.gz hugo
           curl -fsSL -o pagefind.tar.gz "https://github.com/Pagefind/pagefind/releases/download/v1.6.0/pagefind-v1.6.0-$pagefind_cpu-unknown-linux-musl.tar.gz"
+          echo "$pagefind_sha  pagefind.tar.gz" | sha256sum -c -
           tar -xzf pagefind.tar.gz pagefind
           ./hugo --minify --destination public
           ./pagefind --site public
@@ -67,7 +73,7 @@ jobs:
 ```
 
 What it does: it checks out the branch with its LFS files, stops when that commit is the one it built last, builds
-the site with Hugo and Pagefind (the build for the CPU of the runner, x86_64 or arm64), copies it to a new folder below `/srv/www/notes-releases` and points the symbolic
+the site with Hugo and Pagefind (the build for the CPU of the runner, x86_64 or arm64, each checked against its published SHA-256 before it runs; when you change the versions, change the sums with them), copies it to a new folder below `/srv/www/notes-releases` and points the symbolic
 link `/srv/www/notes` at it with one rename, which is atomic. The web server's root is `/srv/www/notes`, and the three
 newest builds are kept. Change `me/site` and `site` to the repository and the branch of **Settings → Publishing**;
 make a token of a user who may read that repository and keep it as the secret `SITE_READ_TOKEN` of the builder

@@ -288,7 +288,8 @@ so that a note cannot tell a server that you read it: a box says "Click to load 
 example.org", and a click loads that one image. **Settings → Editor → Load images from the web**
 loads every such image when the preview or the [[Reading view]] shows it. Shale fetches it with
 the system's `curl` (no login is sent, a very large file is refused) into its own cache, "Pictures from the web", which
-you find under Data usage; PNG, JPEG, WebP, GIF and BMP pictures work. In the reading view a click on
+you find under Data usage; PNG, JPEG, WebP, GIF and BMP pictures work. An address on your own computer or in your
+local network (`127.0.0.1`, `192.168.…`) is never fetched, and nor is one that a redirect leads to. In the reading view a click on
 the picture opens its address in the browser. An image inside a line of text stays a link in the editor
 and the reading view.
 

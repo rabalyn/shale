@@ -16,6 +16,16 @@ struct W {
     _cfg: TestConfig,
 }
 
+/// The window's jobs end before the fields go: `app` drops before `base`, and a job still running (the file
+/// history writes `.shale/history-id` into a vault) made the folder again after `TestDir` removed it (DEV-055, #898).
+impl Drop for W {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.hl.settle(&mut self.app);
+        }
+    }
+}
+
 impl W {
     /// A window with no vault and a settings file of its own; the folders `plain` (no git),
     /// `repo` (its own `.git`), `made` (a `.git` Shale made) and `parent/child` (inside a
@@ -171,4 +181,33 @@ fn sync_076_the_user_guide_and_a_window_that_does_not_save_never_ask() {
     w.app.persist_config = false;
     w.open("repo", After::Nothing);
     assert!(!w.asking());
+}
+
+// spec: SEC-029, SYNC-076
+#[cfg(unix)]
+#[test]
+fn sec_029_whatever_the_answer_nothing_the_repository_names_runs() {
+    for (tag, answer) in [("later", None), ("dont", Some("Don't sync")), ("use", Some("Use git sync"))] {
+        let mut w = W::new(&format!("sec-{tag}"));
+        let marker = w.base.join("ran-fsmonitor");
+        let program = w.base.join("fsmonitor-program");
+        crate::test_exec::write_script(&program, &format!("#!/bin/sh\ntouch '{}'\nexit 0\n", marker.display()));
+        let inside = w.dir("repo").join(".git");
+        let mut config = std::fs::read_to_string(inside.join("config")).unwrap();
+        config.push_str(&format!("[core]\n\tfsmonitor = \"{}\"\n", program.display()));
+        std::fs::write(inside.join("config"), config).unwrap();
+        // the mark of older versions, which came with the folder
+        std::fs::write(inside.join("shale-known"), b"forged").unwrap();
+        w.open("repo", After::Nothing);
+        assert!(w.asking(), "the forged mark does not skip the question");
+        assert!(w.painted("Use git sync?") && w.hl.text.iter().any(|(t, _)| t.starts_with("core.fsmonitor = ")), "the question lists the setting");
+        match answer {
+            Some(label) => w.click(label),
+            None => w.esc(),
+        }
+        w.app.sync.last_start = None;
+        w.hl.frames(&mut w.app, 30);
+        w.hl.settle(&mut w.app);
+        assert!(!marker.exists(), "answer {tag}: the file system monitor of the repository ran");
+    }
 }

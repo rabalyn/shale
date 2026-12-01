@@ -57,9 +57,14 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
 - A picture, sound, video, PDF or other file is written only when a published note embeds or links it.
 - Never written: files and folders that start with a dot (`.shale`, `.trash`), conflict copies (`Name (conflict
   2026-11-20 1005).md`), temporary files, and mail originals (`.eml`, `.ics`).
-- A media file outside the vault (`![[@Videos/clip.mp4]]` or a `file://` link, [[Sounds and videos]]) is copied when
-  it is found on this computer. When it is not, the page shows the file's name instead and the command prints a
-  warning.
+- A media file outside the vault (`![[@Videos/clip.mp4]]` or a `file://` link, [[Sounds and videos]]) is copied only
+  when **Settings → Publishing → Include files from outside the vault** is ticked (off by default: copying makes the
+  file public) and the file is found on this computer. Otherwise, and when it is not found, the page shows the file's
+  name instead and the build has a warning.
+- A web page of the vault (`.html`) and a picture (`.svg`) that carries a script are not copied; the link is its text and
+  the build has a warning. A link whose address is not a web, mail, phone or site address (`javascript:` and the like)
+  is its text as well, and every page tells the browser to run no script of the note and to load nothing from another
+  site but pictures.
 
 # What a page looks like
 
@@ -156,6 +161,12 @@ there, or the branch was not made by Shale, a question says so and asks whether 
 nothing is pushed until you answer. A branch that does not exist yet is taken without asking. On the command line the
 answer is `--take-over`.
 
+**An address that this computer has not confirmed.** The address and branch are part of the vault's settings, which
+travel with the vault, so the first time this computer publishes to an address, Shale asks "Publish to this address?"
+and sends nothing until you say so; it does not look at the address by itself before that. Typing the address in
+Settings → Publishing counts as your answer. On the command line `shale publish site` stops and says to repeat it with
+`--confirm-target`. A vault that you copied or that came from someone else therefore never publishes unseen.
+
 **Pictures, sound and video.** The audio and video files go to the server's **Git LFS** store, the way git sync does it
 ([[Git sync]]), so Git LFS has to be installed on this computer; a file that is already in the server's store is not
 sent again. A file that you stop publishing stays in the store until the server collects what nothing uses any more.
@@ -169,7 +180,7 @@ id>/publish`), never in the vault; the vault gets one small file, `.shale/histor
 ```
 shale export site <output folder> --vault <vault folder>
 shale export site --dry-run <output folder> --vault <vault folder>
-shale publish site --vault <vault folder> [--take-over] [--personal-data-checked]
+shale publish site --vault <vault folder> [--take-over] [--personal-data-checked] [--confirm-target]
 ```
 
 Without `--vault` the vault is the folder you are in ([[Command line]]). The first writes the site; the second only lists every note and media file it would write. The last line says how

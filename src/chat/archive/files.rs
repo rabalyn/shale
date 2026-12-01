@@ -140,10 +140,15 @@ impl Files {
     }
 
     /// The source's answer to the request for a file. An answer nobody waits for (the file was
-    /// dropped meanwhile) is let go.
+    /// dropped meanwhile) is let go. An answer longer than the size the message claims (the size that passed the
+    /// limit) is refused, its bytes dropped (SEC-059).
     pub fn arrived(&mut self, account: &str, key: &MediaKey, result: Result<Vec<u8>, String>) {
         let Some(i) = self.items.iter_mut().find(|i| i.status == Status::Fetching && i.want.chat.account == account && i.want.key == *key) else { return };
         match result {
+            // the size in the message is what the sender claims; the length of what came is what counts (SEC-059)
+            Ok(bytes) if bytes.len() as u64 > i.want.size => {
+                i.status = Status::Failed(format!("The file is larger than its message says ({} bytes, not {}), so it is not saved", bytes.len(), i.want.size));
+            }
             Ok(bytes) => {
                 i.bytes = Some(bytes);
                 i.status = Status::Fetched;
@@ -447,6 +452,21 @@ mod tests {
         assert!(saved.is_err());
         f.failed(&w, "Could not save f1.bin: disk full");
         assert_eq!(f.status_of(&chat(), &w.event_id), Some(&Status::Failed("Could not save f1.bin: disk full".into())));
+    }
+
+    // spec: SEC-059
+    #[test]
+    fn sec_059_a_file_longer_than_its_message_says_is_refused_and_its_bytes_are_dropped() {
+        let mut f = Files::default();
+        f.enqueue(vec![want(1), want(2)]);
+        let asked = f.next_fetches();
+        // the message of f1 says 10 bytes; 11 came
+        f.arrived(&chat().account, &asked[0].1, Ok(vec![0; 11]));
+        assert!(matches!(f.status_of(&chat(), "$e1"), Some(Status::Failed(why)) if why.contains("larger than its message says")));
+        assert!(!f.can_write(), "nothing is kept to be written");
+        // exactly the claimed size is fine
+        f.arrived(&chat().account, &asked[1].1, Ok(vec![0; 10]));
+        assert!(f.can_write());
     }
 
     // spec: CHAT-420, CHAT-421

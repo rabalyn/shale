@@ -54,7 +54,7 @@ pub fn paint(painter: &Painter, f: &Formula, origin: Pos2, color: Color32) {
         let mask = rasterise(&f.layout, ppp);
         let rgba: Vec<u8> = mask.alpha.iter().flat_map(|a| [*a, *a, *a, *a]).collect();
         let image = egui::ColorImage::from_rgba_premultiplied([mask.width, mask.height], &rgba);
-        Picture { tex: ctx.load_texture("math", image, TextureOptions::LINEAR), size: [mask.width, mask.height], scale: mask.scale, baseline: mask.baseline, used: now }
+        Picture { tex: crate::limits::load_texture(ctx, "math", image, TextureOptions::LINEAR), size: [mask.width, mask.height], scale: mask.scale, baseline: mask.baseline, used: now }
     });
     pic.used = now;
     // on the pixel grid, so the strokes stay as sharp as they were made

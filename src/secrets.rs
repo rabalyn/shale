@@ -489,8 +489,10 @@ mod backend {
     use std::time::{Duration, Instant};
     use zeroize::Zeroizing;
 
-    fn attrs<'a>(app: &'a str, server: &'a str, user: &'a str) -> [&'a str; 6] {
-        ["application", app, "server", server, "user", user]
+    /// The attribute list, after `--` so a value that starts with a dash (a user or server name)
+    /// is never taken for an option of `secret-tool` (SEC-049).
+    fn attrs<'a>(app: &'a str, server: &'a str, user: &'a str) -> [&'a str; 7] {
+        ["--", "application", app, "server", server, "user", user]
     }
 
     /// The most a secret-tool answer may hold; more counts as no answer.
@@ -499,7 +501,7 @@ mod backend {
     /// Run secret-tool with `input` on stdin. Gives up after a while (an unlock prompt left open).
     /// What it prints comes back in a buffer that is zeroed when dropped (it never reallocates).
     fn run(args: &[&str], input: Option<&str>) -> Option<(bool, Zeroizing<Vec<u8>>)> {
-        let mut child = crate::program::command("secret-tool").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        let mut child = crate::program::unconfined("secret-tool", crate::program::Why::UsersOwnTool).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
         {
             let mut stdin = child.stdin.take()?;
             if let Some(i) = input {
@@ -539,7 +541,14 @@ mod backend {
         static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *AVAILABLE.get_or_init(|| {
             // a search that finds nothing still succeeds, but only with a running Secret Service
-            crate::program::command("secret-tool").args(["search", "application", "shale-caldav-probe"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+            crate::program::unconfined("secret-tool", crate::program::Why::UsersOwnTool)
+                .args(["search", "application", "shale-caldav-probe"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
         })
     }
 

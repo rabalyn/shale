@@ -1,3 +1,7 @@
+---
+features:
+  - "Programs run confined"
+---
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
 button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Zammad, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
@@ -231,12 +235,18 @@ system keyring, never in this file):
 | `chat_accounts` | empty | Settings → Matrix: the accounts that are signed in (Sign in, Sign out, Forget locally, Sign in again; Add demo account and Remove for the made-up one). Under each account: whether the device is verified, the key backup, **Verify this device…**, **Enter recovery key…** and **Your devices** (nothing of it is saved in the settings file: the recovery key is never stored, the SDK keeps what it needs in the account's encrypted store). The list holds the account's id, user ID and server only: the session (tokens, the passphrase of the encrypted local store) is in the system keyring, the store in Shale's data folder |
 | `chat_accounts[].demo` | off | set by Add demo account: a made-up account that talks to no server |
 | `chat_accounts[].archive_consent` | none | Settings → Matrix → Saving chats into the vault: when you typed the consent to store that account's decrypted chats as plain notes; without it nothing is saved or archived. Withdraw consent removes it (and stops the automatic archive) |
-| `chat_accounts[].auto_archive` | empty | the rooms archived automatically (`room`, and `since`, the time the archive starts from); set from a room's ⋯ menu, Stop in Settings → Matrix |
+| `chat_accounts[].auto_archive` | empty | the rooms archived automatically (`room`, `since`, the time the archive starts from, and `attachments`, the room's own say on saving attachments: `true`, `false`, or absent for as the account); set from a room's ⋯ menu or its right-click menu in the room list, Stop in Settings → Matrix |
 | `chat_archive_folder` | `Chat` | Settings → Matrix → Folder for saved chats: the folder of the vault below which each account and room gets a folder; a room's folder has a folder per month with one note per day (`<room> YYYY-MM-DD.md`) |
-| `chat_archive_attachments` | on | Settings → Matrix → Also save attachments of automatically archived rooms: the pictures and files of those rooms go into `z_media/` in the background (needs the consent of the account) |
+| `chat_archive_attachments` | on | Settings → Matrix → Also save attachments of automatically archived rooms: the pictures and files of those rooms go into `z_media/` in the background (needs the consent of the account); a room's right-click menu → Save attachments can overrule it for that room |
 | `chat_hold_hours` | `24` | Settings → Matrix → Deleted messages → Keep chat notes out of the history for … hours: a note of a chat, and the files it links in `z_media/`, are not committed by the file history or by a git sync until they were unchanged for this long, so a message that is deleted meanwhile never reaches a history (0: off) |
 | `chat_purge_synced` | off | Settings → Matrix → Deleted messages → Also purge deleted chat messages from the synced history (rewrites history and force-pushes): turned on by typing `I agree to rewrite the synced history`; each run is asked first and pushed with a lease; other devices follow when they sync; what a purge cannot reach is listed there and in [[Chat]] |
 | `chat_archive_max_file_mb` | `250` | Settings → Matrix → Largest file saved by itself (megabytes): a larger file, or one of unknown size, is not saved by the automatic archive; save it by hand from its message |
+| `chat_send_key` | `ctrl_enter` | Settings → Matrix → Sending → Send a message with: `ctrl_enter` (Ctrl+Enter, Cmd+Enter on macOS, sends; Enter adds a line) or `enter` (Enter sends; Shift+Enter adds a line); Enter never sends while an input method is composing. |
+| `chat_send_undo_seconds` | `5` | Settings → Matrix → Sending → Undo window (seconds): how long a sent message waits on this computer so that Undo takes it back, 0 to 30, 0 = no wait. A message waits this long on this computer; Undo takes it back; Send now ends the wait |
+| `chat_read_receipts` | `off` | Settings → Matrix → Sending → Read receipts: `off`, `private` or `public`; whether others see that you read a room. Off by default: nothing is sent, and the other clients' counts stay as they were. Applies to every account, for rooms opened afterwards |
+| `chat_typing_notices` | off | Settings → Matrix → Sending → Tell the room while I type: off by default, nothing is sent while you type, not even the end of a notice. Applies to every account |
+| `chat_exclude_insecure_devices` | off | Settings → Matrix → Sending → Exclude insecure devices when sending: encrypted messages go only to devices their owner has signed; off by default, as in Element X; also messages from devices that are not cross-signed are shown as unreadable; changing it ends the connection of the accounts and builds it again |
+| `chat_preview` | on | Settings → Matrix → Sending → Show a preview below the box: the input box shows the message as other clients will show it; it can be switched off in the box too |
 
 ## Zammad ([[Zammad]])
 
@@ -381,6 +391,8 @@ Settings → Notifications is the table `[notifications]` in the settings file: 
 | `notifications.dnd.to` | `"07:00"` | the second time field |
 | `notifications.dnd.calendar_breaks_through` | `false` | the box "Calendar reminders break through" |
 
+A chat room's notification mode (all messages, mentions and keywords only, mute) is not a setting of Shale: it is part of your Matrix account (its push rules), changed in the **⋯** menu of a room or in the room list's context menu (see [[Chat]]).
+
 Which folders notify is set per mail account: `mail_accounts[].notify_folders` (see [[Mail]]).
 
 The list of recent notifications is not a setting: it is `notifications.json` in Shale's data folder (this computer, all vaults).
@@ -421,6 +433,8 @@ Settings → Focus timer is the table `[focus_timer]` of the settings file. A ne
 ## Data and troubleshooting ([[Data usage and caches]])
 
 Settings → Help also has three buttons that keep nothing in the settings: **Open user guide** (F1), **Restore user guide…** (asks to put the original back and keeps your edited copy, moved aside as `userguide-<version>.edited-<date>`) and **Open user guide in…** (unpacks the guide into an empty folder you choose and opens it there as a vault); see [[Start here]].
+
+The last lines of Settings → Help say how Shale was built and **whether the external programs it starts on outside data are confined** ("External programs: confined (Landlock ABI 7, network namespace)", "partly confined (…)" or "not confined (the reason)"). A program that may talk to a daemon of yours (gpg to its agent, git to ssh-agent, anything that uses the network to look up names) is also kept from the other sockets of your desktop (the session bus, the system bus, Docker, X11, tmux): it sees only the sockets its job needs. Where your system does not allow user namespaces (some Ubuntu setups switch them off), the line says "partly confined (…; unix sockets of the desktop are reachable: user namespaces are off)" and the first such start shows a notice naming the program. Confined means the kernel keeps a program to the files and the network its job needs. The Word import and export (pandoc), the video and sound player (ffmpeg, ffprobe), the screen recorder, the LaTeX compile and git (sync, history, Git LFS, publishing; see [[Git sync]], *What git is allowed to do*) are confined. It is a report, not a setting. It also covers the downloads and requests Shale makes with `curl` (they read none of your files and write only the file they download) and the install of the managed TeX Live (see [[PDF]]), which writes only its own folder and talks only to its mirror. The first time in a session that a program that should have been confined starts without, Shale shows a notice naming it. On Windows the report says "partly confined", and only some programs are covered: a program whose writes all go to temporary folders runs at a low integrity level, which keeps it from writing anywhere else (it can still read the files you can read and use the network). Every other program, such as git on your vault, gpg with your own keys and the managed TeX tree, runs unconfined, and the first such start of a session shows the notice. Programs that need your own home, keys or system (the file opener, the updater, `ssh-keygen`, `ssh-add`, `secret-tool`, and the agent of your GnuPG home) run as you on every system, by design.
 
 | Key | Default | Where |
 |---|---|---|
@@ -481,6 +495,7 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `publish.private_types` | empty (private notes (`email`, `event`, `post`, chats, `person`, `zammad-ticket`, and the people folder) are chosen by no rule unless their kind is named here; a note's own `publish: true` still publishes it) | Settings → Publishing, "Also publish" |
 | `publish.site_address` | empty (the public address of the built site, for the `sitemap.xml`, the `robots.txt` and links below a path; only `http://` or `https://`, no password) | Settings → Publishing, "Address of the site" |
 | `publish.web_images` | off (on: the images from the web, `![alt](https://…)`, that published notes show are downloaded and published with the site; one that cannot be had stays a link and is a warning of the build) | Settings → Publishing, "Include images from the web" |
+| `publish.outside_media` | off (on: the pictures, sounds and videos from outside the vault, a library link `@Name/…` or a `file://` address, that published notes show are copied into the site and so made public; off: the page shows the file's name and the build has a warning) | Settings → Publishing, "Include files from outside the vault" |
 | `publish.url`, `publish.branch` | empty (the repository the site is pushed to, and its branch, `main` when empty; an address with a password is not kept) | Settings → Publishing, "Address of the publish repository" and "Branch" |
 
 Not settings of the file but part of the vault and synced with it: the vault's `.gitignore` (edited in Settings → Sync, "What is not synced", [[Git sync]]: Shale's rules for personal data are a block in it, a rule turned off is a line `# off: …`) and `.shale/push-checked.json` (the files you let through with "Push anyway (I checked)": path and the id git gives that version of the file).

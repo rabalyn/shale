@@ -176,6 +176,11 @@ pub fn args(note: &Path, filter: &Path, resources: &Path, reference: &Path, text
     a
 }
 
+/// The pictures from outside the vault that the filter lets through, one `-M shale-media=<address>` each (DOCX-023).
+pub fn media_args(outside: &[String]) -> Vec<OsString> {
+    outside.iter().flat_map(|a| ["-M".into(), format!("shale-media={a}").into()]).collect()
+}
+
 /// The original Word file of a note (DOCX-001, DOCX-007): the file its `source:` property links to, when that is a
 /// `.docx` file of the vault that exists. A vault path.
 pub fn original_of(vault: &Vault, rel: &Path, text: &str) -> Option<PathBuf> {
@@ -213,13 +218,14 @@ pub struct Job {
 impl Job {
     /// The text pandoc reads, with the images from the web fetched and written as files (the box is ticked) or as plain links (it is not:
     /// pandoc would fetch them itself); the ones that could not be had are in `web_warnings` afterwards (EDIT-186). Blocking: for the export's thread.
-    pub fn note_text(&self) -> String {
+    /// The text pandoc reads and the addresses of the pictures it wrote from outside the vault, the only ones the filter lets pandoc read from there (DOCX-023).
+    fn note(&self) -> (String, Vec<String>) {
         if !self.web_images {
-            return crate::web_images::as_links(&self.text);
+            return (crate::web_images::as_links(&self.text), vec![]);
         }
         let included = crate::web_images::for_export(&self.text, true, None);
         *self.web_warnings.lock().unwrap_or_else(|e| e.into_inner()) = included.warnings;
-        included.text
+        (included.text, included.files)
     }
 
     /// The export of `text`, the text of the note `rel` as the window has it. `original`: the template, as [`original_of`] gives it; `toc_break`: a page break after the table of contents.
@@ -260,7 +266,7 @@ pub fn export(job: &Job, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     let write = |name: &str, bytes: &[u8]| work.write(name, bytes).map_err(|e| format!("could not write {name} to the temporary folder: {e}"));
     write("filter.lua", FILTER.as_bytes())?;
     // the images from the web: fetched into the cache and written as files, or plain links that pandoc leaves alone (EDIT-186)
-    let note = job.note_text();
+    let (note, outside) = job.note();
     write("note.md", note.as_bytes())?;
     if let Some(t) = &job.thesis {
         write(thesis::DATA_FILE, t.data.as_bytes())?;
@@ -279,13 +285,19 @@ pub fn export(job: &Job, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     write("reference.docx", &template)?;
     let out = work.path().join("out.docx");
     let width = reference::text_width(&template, &job.look);
+    // the vault for its pictures (vetted by the filter, SEC-038), the folder of the web pictures Shale wrote, and the work folder, the only one pandoc writes in (SEC-060)
+    let home = work.path().join("home");
+    std::fs::create_dir(&home).map_err(|e| format!("could not make a temporary folder: {e}"))?;
+    let policy = crate::sandbox::policies::pandoc_export(&job.pandoc, &job.root, &[crate::web_images::job_dir()], work.path(), job.timeout);
     let setup = |cmd: &mut std::process::Command| {
+        crate::sandbox::policies::private_home(cmd, &home);
         cmd.args(args(&work.path().join("note.md"), &work.path().join("filter.lua"), &job.root, &work.path().join("reference.docx"), width, &out, job.toc)).current_dir(work.path());
+        cmd.args(media_args(&outside));
         if let Some(t) = &job.thesis {
             cmd.args(thesis::args(t, work.path()));
         }
     };
-    let run = crate::pandoc_limit::run(&job.pandoc, setup, |cmd| proc::run(cmd, job.timeout, Some(cancel), |_| {})).map_err(|e| format!("pandoc could not be started: {e}"))?;
+    let run = crate::pandoc_limit::run(&job.pandoc, &policy, setup, |cmd| proc::run(cmd, job.timeout, Some(cancel), |_| {})).map_err(|e| format!("pandoc could not be started: {e}"))?;
     ended(&run, job.timeout)?;
     let made = crate::fsutil::read(&out).map_err(|e| format!("pandoc made no file: {e}"))?;
     finish::finish(&made, &job.look)

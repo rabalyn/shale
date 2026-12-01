@@ -155,6 +155,7 @@ impl MailView {
                 self.panes(ui, cfg, body, &mut actions, &mut rects);
                 self.mover_window(ui, cfg, &mut rects);
                 self.forever_window(ui, cfg, &mut rects);
+                self.open_ask_window(ui, &mut rects, &mut actions);
                 self.local_delete_window(ui, &mut rects);
                 self.unsent_window(ui, cfg, &mut rects);
                 self.row_menu_window(ui, cfg, &mut rects);
@@ -194,7 +195,7 @@ impl MailView {
         // another field (or a dialog) has the keyboard: j and k type, they do not browse; a row of
         // a list that Tab moved to does not take the keys away (MAIL-224)
         let other_focus = ctx.memory(|m| m.focused()).is_some_and(|f| Some(f) != row_focus);
-        if modal_open || self.mover.is_some() || self.forever.is_some() || self.local_delete.is_some() || other_focus {
+        if modal_open || self.mover.is_some() || self.forever.is_some() || self.open_ask.is_some() || self.local_delete.is_some() || other_focus {
             return;
         }
         let (enter, esc) = ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::Enter), i.consume_key(Modifiers::NONE, Key::Escape)));
@@ -985,7 +986,9 @@ impl MailView {
                         for (i, a) in l.mail.attachments.iter().enumerate() {
                             ui.horizontal_wrapped(|ui| {
                                 // the attachment the keys o and Shift+O work on (MAIL-065)
-                                let name = if a.name.is_empty() { "(unnamed)" } else { a.name.as_str() };
+                                // the name as the system reads it: no invisible or direction-changing characters (SEC-034)
+                                let visible = crate::opener::clean_name(&a.name);
+                                let name = if visible.is_empty() { "(unnamed)" } else { visible.as_str() };
                                 if i == sel_att {
                                     ui.label(RichText::new(format!("▸ {name}")).color(theme::palette().accent).strong());
                                 } else {
@@ -1057,8 +1060,14 @@ impl MailView {
         if let Some(Body::Ready(l)) = self.open.as_ref().map(|o| &o.body) {
             if let Some(i) = open_att {
                 if let Some(a) = l.mail.attachments.get(i) {
-                    if let Err(e) = crate::opener::open_temp_copy(&a.name, &a.data) {
-                        actions.push(MailAction::Toast(e));
+                    match crate::opener::judge_attachment(&a.name, &a.data) {
+                        // a type that is no document or media type is opened only after the person says yes
+                        crate::opener::Opening::Ask(question) => self.open_ask = Some(OpenAsk { name: a.name.clone(), data: a.data.clone(), question }),
+                        _ => {
+                            if let Err(e) = crate::opener::open_temp_copy(&a.name, &a.data) {
+                                actions.push(MailAction::Toast(e));
+                            }
+                        }
                     }
                 }
             }
@@ -1183,6 +1192,43 @@ impl MailView {
             self.confirm_local_delete();
         } else if no {
             self.local_delete = None;
+        }
+    }
+
+    /// "Open this attachment?": nothing opens until the button is pressed (Enter does not confirm, Esc and Cancel leave it shut, SEC-034).
+    fn open_ask_window(&mut self, ui: &mut Ui, rects: &mut Vec<(String, Rect)>, actions: &mut Vec<MailAction>) {
+        let Some(ask) = self.open_ask.as_ref() else { return };
+        if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.open_ask = None;
+            return;
+        }
+        let (mut yes, mut no) = (false, false);
+        let question = ask.question.clone();
+        let resp = crate::dialog::Dialog::new("mail-open-ask", "Open this attachment?").width(400.0).non_modal().show(ui.ctx(), |ui| {
+            crate::theme::prose(ui, muted(question).size(crate::fonts::px(12.5)));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let r = ui.button("Cancel");
+                rec(rects, "mail:open-ask-cancel", &r);
+                if r.clicked() {
+                    no = true;
+                }
+                let r = ui.button(RichText::new("Open anyway").color(theme::palette().link_missing));
+                rec(rects, "mail:open-ask-confirm", &r);
+                if r.clicked() {
+                    yes = true;
+                }
+            });
+        });
+        no |= resp.should_close();
+        if yes {
+            if let Some(ask) = self.open_ask.take() {
+                if let Err(e) = crate::opener::open_temp_copy_asked(&ask.name, &ask.data) {
+                    actions.push(MailAction::Toast(e));
+                }
+            }
+        } else if no {
+            self.open_ask = None;
         }
     }
 

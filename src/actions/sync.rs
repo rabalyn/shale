@@ -14,7 +14,7 @@ fn commits(n: usize) -> String {
 /// exit 6, or with `--wait` waits for the lock.
 pub fn now(ctx: &Ctx) -> Result<Outcome, Failure> {
     let vault = ctx.vault(None)?;
-    if !gitsync::is_repo(&vault) {
+    if !gitsync::uses_repo(&vault) {
         return Err(Failure::failed(format!("{} is not a git repository: there is nothing to sync.", vault.display())));
     }
     let lock = ctx.exclusive_lock(&vault)?;
@@ -45,7 +45,7 @@ pub fn outcome_of_report(vault: &std::path::Path, report: &gitsync::Report) -> O
 
 pub fn status(ctx: &Ctx) -> Result<Outcome, Failure> {
     let vault = ctx.vault(None)?;
-    if !gitsync::is_repo(&vault) {
+    if !gitsync::uses_repo(&vault) {
         return Ok(Outcome::new(format!("{} is not a git repository: a sync would not do anything.", vault.display()), json!({ "vault": vault, "repository": false })));
     }
     let s = gitsync::status::status(&ctx.env.git, &vault)?;

@@ -1,7 +1,7 @@
 # Spec: the addons folder (ADDON)
 
 **IS NOW** = true of the code today · **SHOULD BE** = agreed target. Format: [ADR-0001](../decisions/0001-spec-driven-development.md).
-Design: [ADR-0055](../decisions/0055-addons-folder.md) (Accepted 2026-11-30, owner). Issue: #890; related: #875, #878, #891, #835, #836.
+Design: [ADR-0056](../decisions/0056-addons-folder.md) (Accepted 2026-11-30, owner). Issue: #890; related: #875, #878, #891, #835, #836.
 Every row is SHOULD BE; nothing of this is built. The rows of other spec files that change are listed in the ADR ("Rows that change"), not edited in place.
 
 ## The folder and its checks (ADDON-001 to ADDON-008)

@@ -1,4 +1,4 @@
-# ADR-0055: One addons folder for everything a source brings into a vault, one dated layout, and an automatic one-time move of existing vaults
+# ADR-0056: One addons folder for everything a source brings into a vault, one dated layout, and an automatic one-time move of existing vaults
 
 - **Status**: Accepted (2026-11-30, owner; the open questions are decided below, #890)
 - **Date**: 2026-11-30

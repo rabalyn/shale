@@ -529,6 +529,19 @@ pub struct Config {
     pub chat_hold_hours: u32,
     /// Also purge deleted chat messages from the synced history: rewrites it and force-pushes, each run asked (CHAT-448).
     pub chat_purge_synced: bool,
+    /// The key that sends a message from the input box of a room: `ctrl_enter` (Cmd+Enter on macOS; Enter adds a line)
+    /// or `enter` (Shift+Enter adds a line). Anything else is `ctrl_enter` (CHAT-508).
+    pub chat_send_key: String,
+    /// Seconds a sent message is held back so it can be undone, 0 to 30; 0: no hold (CHAT-509, with the guards of sending).
+    pub chat_send_undo_seconds: u32,
+    /// Read receipts: `off`, `private` or `public` (CHAT-517, with the guards of sending). Anything else is `off`.
+    pub chat_read_receipts: String,
+    /// Tell the room while you type (CHAT-518, with the guards of sending).
+    pub chat_typing_notices: bool,
+    /// Send messages only to devices that their owner has signed (CHAT-516, with the guards of sending).
+    pub chat_exclude_insecure_devices: bool,
+    /// The input box shows a preview of the message as it will be sent, until it is switched off there (CHAT-507).
+    pub chat_preview: bool,
     /// The account and feed shown last in the feed view.
     pub social_last: Option<(String, String)>,
     /// Include replies from other people when saving a post (the last choice in the Import dialog).
@@ -661,6 +674,12 @@ impl Default for Config {
             chat_archive_max_file_mb: crate::chat::archive::files::DEFAULT_LIMIT_MB,
             chat_hold_hours: 24,
             chat_purge_synced: false,
+            chat_send_key: "ctrl_enter".into(),
+            chat_send_undo_seconds: 5,
+            chat_read_receipts: "off".into(),
+            chat_typing_notices: false,
+            chat_exclude_insecure_devices: false,
+            chat_preview: true,
             social_last: None,
             social_replies: false,
             social_check_minutes: 5,
@@ -726,7 +745,7 @@ pub fn input_log_path() -> PathBuf {
     if let Some(p) = INPUT_LOG_TEST_PATH.with(|c| c.borrow().clone()) {
         return p;
     }
-    crate::userdirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("input-debug.log")
+    crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("input-debug.log")
 }
 
 /// When this program was built, as "YYYY-MM-DD HH:MM UTC".
@@ -1335,6 +1354,26 @@ mod tests {
         assert_eq!(back.chat_accounts, c.chat_accounts);
         let old: Config = serde_json::from_str(r#"{"vault": "/tmp/v"}"#).unwrap();
         assert!(old.chat_accounts.is_empty());
+    }
+
+    // spec: CHAT-512
+    #[test]
+    fn chat_512_the_sending_settings_round_trip_and_an_unknown_value_falls_back_to_the_default() {
+        let d = Config::default();
+        assert_eq!(
+            (d.chat_send_key.as_str(), d.chat_send_undo_seconds, d.chat_read_receipts.as_str(), d.chat_typing_notices, d.chat_exclude_insecure_devices, d.chat_preview),
+            ("ctrl_enter", 5, "off", false, false, true),
+            "what decides who learns what is off"
+        );
+        let c = Config { chat_send_key: "enter".into(), chat_send_undo_seconds: 12, chat_read_receipts: "private".into(), chat_typing_notices: true, chat_exclude_insecure_devices: true, chat_preview: false, ..Config::default() };
+        let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!((back.chat_send_key.as_str(), back.chat_send_undo_seconds, back.chat_read_receipts.as_str(), back.chat_typing_notices, back.chat_exclude_insecure_devices, back.chat_preview), ("enter", 12, "private", true, true, false));
+        // an old file has the defaults; a value that is none of the words is read as the default
+        let old: Config = serde_json::from_str(r#"{"vault": "v"}"#).unwrap();
+        assert_eq!((old.chat_send_key.as_str(), old.chat_preview, old.chat_send_undo_seconds), ("ctrl_enter", true, 5));
+        let odd: Config = serde_json::from_str(r#"{"chat_send_key": "tab", "chat_read_receipts": "everyone"}"#).unwrap();
+        assert_eq!(crate::chat::composer::SendKey::parse(&odd.chat_send_key), crate::chat::composer::SendKey::CtrlEnter);
+        assert_eq!(crate::chat::accounts_ui::receipts_value(&odd.chat_read_receipts), "off");
     }
 
     // spec: CFG-002, DATA-014

@@ -41,9 +41,17 @@ pub fn slug(name: &str) -> String {
     let out = out.trim_matches('-');
     if out.is_empty() {
         "note".into()
+    } else if is_device_name(out) {
+        // a folder or file of this name cannot be made on Windows (`con`, `nul`, `com1`, …)
+        format!("{out}-note")
     } else {
         out.into()
     }
+}
+
+/// Whether a name is one of the device names that Windows keeps for itself (lower case, no extension).
+fn is_device_name(name: &str) -> bool {
+    matches!(name, "con" | "prn" | "aux" | "nul") || ["com", "lpt"].iter().any(|p| name.strip_prefix(p).is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")))
 }
 
 /// Six hex digits of the SHA-256 of a name: what tells two names with one slug apart.

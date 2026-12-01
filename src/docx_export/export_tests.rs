@@ -1348,7 +1348,7 @@ fn the_title_block_the_import_writes_is_words_title_and_subtitle() {
 
 // ---------------------------------------------------------------- EDIT-186: images from the web
 
-// spec: EDIT-186
+// spec: EDIT-186, DOCX-023
 #[test]
 fn edit_186_a_web_image_is_a_picture_in_the_word_file_with_the_box_ticked_and_a_link_when_it_fails_or_the_box_is_off() {
     let dir = temp_dir("web-images");
@@ -1361,10 +1361,10 @@ fn edit_186_a_web_image_is_a_picture_in_the_word_file_with_the_box_ticked_and_a_
     let vault = Vault::open(&dir).unwrap();
     let mut job = Job::new(PathBuf::from("pandoc"), &vault, Path::new("Web.md"), &text, None, false, true);
     // off (the default): plain links for pandoc, which would fetch a picture itself
-    assert!(!job.note_text().contains("!["), "{}", job.note_text());
+    assert!(!job.note().0.contains("!["), "{}", job.note().0);
     // on: the picture of the cache is written as a file, the failed one as a link, and the dialog is told which
     job.web_images = true;
-    let note = job.note_text();
+    let note = job.note().0;
     assert!(note.contains("![Sea](<file://") && note.contains(&format!("[Gone]({miss})")) && !note.contains("![Gone]"), "{note}");
     let told = job.web_warnings.lock().unwrap().clone();
     assert!(told.len() == 1 && told[0].contains(miss), "{told:?}");
@@ -1376,6 +1376,34 @@ fn edit_186_a_web_image_is_a_picture_in_the_word_file_with_the_box_ticked_and_a_
     let off = Job::new(pandoc, &vault, Path::new("Web.md"), &text, None, false, true);
     let bytes = export_valid(&off);
     assert!(!Package::read(&bytes).unwrap().names().any(|n| n.starts_with("word/media/")), "no picture when the box is off");
+}
+
+// spec: DOCX-023, SEC-038
+#[test]
+fn docx_023_only_pictures_of_the_vault_and_the_ones_shale_wrote_reach_the_word_file() {
+    let Some(pandoc) = real_pandoc() else { return };
+    let outer = temp_dir("outside");
+    let vault_dir = outer.join("vault");
+    std::fs::create_dir_all(&vault_dir).unwrap();
+    put_picture(&vault_dir, "a.png");
+    std::fs::write(outer.join("private.png"), b"not for the document").unwrap();
+    let outside = outer.join("private.png");
+    let text = format!(
+        "![in](a.png)\n\n![abs]({})\n\n![up](../private.png)\n\n![addr](<{}>)\n\n![web](http://127.0.0.1:9/x.png)\n\n![drive](C:/x.png)\n\n![](%2e%2e/private.png)\n",
+        outside.display(),
+        crate::media::testdata::file_address(&outside)
+    );
+    let job = Job { pandoc, root: vault_dir.clone(), text, look: PrintLook::default(), original: None, toc: false, timeout: TIMEOUT, thesis: None, warnings: vec![], web_images: false, web_warnings: Default::default() };
+    let bytes = export_valid(&job);
+    let media: Vec<String> = Package::read(&bytes).unwrap().names().filter(|n| n.starts_with("word/media/")).map(String::from).collect();
+    assert_eq!(media.len(), 1, "only the picture of the vault: {media:?}");
+    let words = text_of(&part(&bytes, "word/document.xml"));
+    assert!(words.contains("abs") && words.contains("addr") && words.contains("web"), "the others are their words: {words}");
+    // the addresses Shale itself wrote (the box of the web images, EDIT-186 above) are handed to the filter one by one
+    let address = crate::media::testdata::file_address(&outside);
+    let written = media_args(std::slice::from_ref(&address));
+    assert_eq!(written.len(), 2);
+    assert_eq!(written[1].to_string_lossy(), format!("shale-media={address}"));
 }
 
 // ---------------------------------------------------------------- DOCX-008: a note without an original
@@ -1419,6 +1447,8 @@ fn a_note_without_an_original_gets_a_reference_from_its_print_properties_and_the
 #[cfg(unix)]
 fn fake_pandoc(dir: &Path, body: &str) -> PathBuf {
     let p = dir.join("pandoc");
+    // the stand-in notes things in the test's folder, where a confined program may not write
+    crate::sandbox::policies::allow_writes_for_this_test(dir);
     crate::test_exec::write_script(&p, &format!("#!/bin/sh\n{body}\n"));
     p
 }
@@ -1896,4 +1926,16 @@ fn docx_022_align_and_tag_are_written_for_pandoc_as_aligned_and_a_label() {
     assert!(m.document.contains("<m:eqArr>"), "{}", m.document);
     assert!(m.document.contains("(1)") && !m.document.contains("\\tag{1}") && !m.document.contains("nonumber"), "{}", m.document);
     assert!(m.document.matches("<m:oMath>").count() >= 3, "`$x \\notag$` is still a formula: {}", m.document);
+}
+
+// spec: DOCX-007, SEC-038
+#[test]
+fn sec_038_a_style_id_of_the_original_is_written_escaped_into_the_merged_styles() {
+    let w = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
+    let original = format!("<w:styles {w}><w:style w:type=\"paragraph\" w:styleId=\"Kopf&quot;&gt;&lt;x\"><w:name w:val=\"heading 1\"/></w:style></w:styles>");
+    let default = format!("<w:styles {w}><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Heading1\"/></w:style></w:styles>");
+    let merged = reference::merge_styles(&original, &default).unwrap();
+    let doc = roxmltree::Document::parse(&merged).unwrap_or_else(|e| panic!("the merged styles are well formed: {e}\n{merged}"));
+    let based: Vec<&str> = doc.descendants().filter(|n| n.tag_name().name() == "basedOn").filter_map(|n| n.attribute((W, "val"))).collect();
+    assert_eq!(based, ["Kopf\"><x"], "{merged}");
 }

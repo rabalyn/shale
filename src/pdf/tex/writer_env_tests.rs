@@ -234,12 +234,13 @@ fn tex_env_a_thesis_has_chapters_its_fields_and_a_table_of_contents() {
 #[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
 fn tex_env_unnumbered_headings_are_still_in_the_contents_and_the_pdf_has_bookmarks_of_every_level() {
     crate::env_lock::hold();
-    let note = "---\nnumbered-headings: false\n---\n# A\n## B\n### C\n#### D\ntext\n";
+    let note = "---\nnumbered-headings: false\n---\n# Alphaone\n## Bravotwo\n### Charliethree\n#### Deltafour\ntext\n";
     let (pdf, doc) = export(note, "pub", Language::En, AUTHOR, true);
     let text = squashed(pdf.clone());
     // the headings are in the text and in the contents (twice); the fourth level is in the text only
-    assert!(["B", "C"].iter().all(|h| text.matches(h).count() >= 2) && text.matches('D').count() == 1, "{text}\n{}", doc.tex);
-    // A, B, C and D: the fourth level has a bookmark too, though the contents stop at the third
+    // (words no title page date or author can contain, so the check does not depend on the day it runs)
+    assert!(["Bravotwo", "Charliethree"].iter().all(|h| text.matches(h).count() == 2) && text.matches("Deltafour").count() == 1, "{text}\n{}", doc.tex);
+    // the four headings: the fourth level has a bookmark too, though the contents stop at the third
     assert_eq!(outline_entries(&pdf), 4, "the bookmarks of every level\n{}", doc.tex);
 }
 

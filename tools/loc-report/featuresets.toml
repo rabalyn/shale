@@ -41,7 +41,7 @@ features = ["mail", "secret", "secrets"]
 
 [[set]]
 name = "Calendar"
-features = ["calendar", "download"]
+features = ["calendar", "download", "netguard"]
 
 [[set]]
 name = "Social"
@@ -65,7 +65,7 @@ features = [
 
 [[set]]
 name = "Background jobs & platform"
-features = ["main", "busy", "jobs", "program", "instance", "autostart", "update", "notify", "opener", "finder_path", "console", "cli", "actions"]
+features = ["main", "busy", "jobs", "program", "sandbox", "instance", "autostart", "update", "notify", "opener", "remote_text", "limits", "finder_path", "console", "cli", "actions"]
 
 [[set]]
 name = "Developer tooling"

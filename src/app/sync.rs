@@ -339,7 +339,7 @@ impl ShaleApp {
             ctx.request_repaint_after(interval.saturating_sub(self.sync.last_start.map(|t| t.elapsed()).unwrap_or_default()).max(Duration::from_secs(1)));
             return;
         }
-        if !gitsync::is_repo(&root) || self.git_version().is_none() {
+        if !gitsync::uses_repo(&root) || self.git_version().is_none() {
             self.sync.last_start = Some(Instant::now());
             return;
         }
@@ -567,7 +567,16 @@ impl ShaleApp {
             }
             return changed;
         }
-        let repo = gitsync::is_repo(&root);
+        let repo = gitsync::uses_repo(&root);
+        if !repo && gitsync::is_repo(&root) {
+            crate::theme::paragraph(ui, "This folder has a git repository of its own that Shale does not use: nothing is synced, and the versions of your notes are kept outside the vault.");
+            let b = ui.button("Review and use it…");
+            self.sync.rects.push(("trust-repo", b.rect));
+            if b.clicked() {
+                self.ask_about_repo(root.clone());
+            }
+            return changed;
+        }
         let ctx = ui.ctx().clone();
         // where the vault is, looked up once in a background job (SYNC-061)
         self.sync.setup.detect_for(&root, &ctx, &self.busy);
@@ -1250,6 +1259,7 @@ mod tests {
         crate::fsutil::write_atomic(&root.join("Note.md"), b"hi\n").unwrap();
         let git = hermetic();
         assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
+        gitsync::known::trust(&root).unwrap();
         let mut app = app_on(&root);
         let mut h = H { ctx: egui::Context::default(), t: 0.0 };
         h.frame(&mut app, vec![]);
@@ -1270,6 +1280,7 @@ mod tests {
         std::fs::create_dir_all(&v).unwrap();
         // a vault that was a repository before Shale knew about LFS, with a song in its history
         assert!(std::process::Command::new("git").arg("-C").arg(&v).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
+        gitsync::known::trust(&v).unwrap();
         crate::fsutil::write_atomic(&v.join("Song.mp3"), &[200u8; 50]).unwrap();
         gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
         let mut app = app_on(&v);
@@ -1313,6 +1324,7 @@ mod tests {
         crate::fsutil::write_atomic(&root.join(".gitattributes"), b"*.mp3 filter=lfs diff=lfs merge=lfs -text\n").unwrap();
         let git = hermetic();
         assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
+        gitsync::known::trust(&root).unwrap();
         let mut app = app_on(&root);
         // on demand, the default: nothing is pulled
         assert_eq!(app.vdata.settings.sync.lfs_download, LfsDownload::OnDemand);
@@ -1375,6 +1387,7 @@ mod tests {
         let root = test_dir::TestDir::new("app-lfs-task");
         let git = hermetic();
         assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
+        gitsync::known::trust(&root).unwrap();
         let mut app = app_on(&root);
         let ctx = egui::Context::default();
         // the download waits for the tree lock, so it runs as long as the test wants

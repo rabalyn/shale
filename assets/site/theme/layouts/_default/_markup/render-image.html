@@ -16,6 +16,9 @@
 {{- end }}
 {{- $title = "" }}
 {{- end -}}
+{{- /* a picture comes from this site, from a web address or from a data address of a picture; any other scheme is its alt text alone (SITE-047) */ -}}
+{{- $allowed := or (findRE `(?i)^(https?):` .Destination) (findRE `(?i)^data:image/(png|jpe?g|gif|webp|avif|bmp)[;,]` .Destination) (findRE `^[^:/?#\x00-\x20]*([/?#]|$)` .Destination) -}}
+{{- if not $allowed }}{{ .PlainText }}{{ else -}}
 {{- $label := .PlainText -}}{{- if not $label }}{{ $label = path.Base (urls.Parse .Destination).Path }}{{ end -}}
 {{- if eq $player "audio" -}}
 <audio class="player" controls preload="none" src="{{ $d | safeURL }}"{{ with $w }} style="width: {{ . }}px"{{ end }}><a href="{{ $d | safeURL }}">{{ $label }}</a></audio>
@@ -34,5 +37,6 @@
 <object class="drawing" data="{{ $d | safeURL }}" type="image/svg+xml" width="{{ $shown }}" height="{{ div (mul $shown $dh) (cond (gt $dw 0) $dw 1) }}"><img src="{{ $d | safeURL }}" alt="{{ .PlainText }}" loading="lazy"></object>
 {{- else -}}
 <img src="{{ $d | safeURL }}" alt="{{ .PlainText }}"{{ with $w }} width="{{ . }}"{{ end }}{{ with $h }} height="{{ . }}"{{ end }}{{ with $title }} title="{{ . }}"{{ end }} loading="lazy">
+{{- end -}}
 {{- end -}}
 {{- /* no space after the embed */ -}}

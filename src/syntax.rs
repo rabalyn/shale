@@ -176,7 +176,12 @@ fn run_syntect(syntax: &SyntaxReference, code: &str) -> Spans {
     let mut stack = ScopeStack::new();
     let mut out: Spans = Vec::new();
     let mut base = 0;
+    let deadline = crate::limits::Deadline::after(crate::limits::HIGHLIGHT_BUDGET);
     for line in code.split_inclusive('\n').take(MAX_LINES) {
+        // a very long line or a block that takes too long stays plain from here on
+        if line.len() > crate::limits::MAX_HIGHLIGHT_LINE_BYTES || deadline.passed() {
+            break;
+        }
         let Ok(ops) = state.parse_line(line, set) else { break };
         let mut kind = stack_kind(stack.as_slice());
         let mut pos = 0;
@@ -381,7 +386,7 @@ pub fn highlight_shown(word: &str, code: &str) -> Shown {
 fn shown(word: &str, code: &str, all_sync: bool) -> Shown {
     let done = |spans| Shown { spans, pending: false };
     let Some(syntax) = syntax_for(word) else { return done(Arc::new(Vec::new())) };
-    if all_sync || code.lines().take(ASYNC_LINES).count() < ASYNC_LINES {
+    if all_sync || (code.len() <= crate::limits::MAX_HIGHLIGHT_SYNC_BYTES && code.lines().take(ASYNC_LINES).count() < ASYNC_LINES) {
         return done(lookup(word, code).0);
     }
     let key = key_of(syntax, code);
@@ -586,6 +591,25 @@ mod tests {
         assert!(Arc::ptr_eq(&a, &b));
         assert!(!lookup("js", "let cached_once_2718 = 'x';\n").1, "other code is highlighted afresh");
         assert!(lookup("klingon", "x").1, "plain code costs nothing");
+    }
+
+    // spec: SEC-046
+    #[test]
+    fn sec_046_a_short_block_of_long_lines_goes_to_the_worker_and_a_very_long_line_stays_plain() {
+        // 19 lines are short in lines, not in bytes: not highlighted while the window is drawn
+        let long = format!("{}\n", "let a_long_one_for_the_worker = 'x'; ".repeat(40)).repeat(19);
+        assert!(long.len() > crate::limits::MAX_HIGHLIGHT_SYNC_BYTES);
+        let s = shown("js", &long, false);
+        assert!(s.pending && s.spans.is_empty());
+        // a block of short lines is as before
+        assert!(!shown("js", "let x = 1;\n", false).pending);
+        // a line over the cap ends the colouring there; the lines before it keep theirs
+        let code = format!("let a = 1;\n{}\nlet b = 2;\n", "x".repeat(crate::limits::MAX_HIGHLIGHT_LINE_BYTES + 1));
+        let started = std::time::Instant::now();
+        let spans = run_syntect(syntax_for("js").unwrap(), &code);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert!(!spans.is_empty());
+        assert!(spans.iter().all(|(r, _)| r.end <= "let a = 1;\n".len()), "{spans:?}");
     }
 
     // spec: EDIT-032

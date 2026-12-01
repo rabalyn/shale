@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+{{- /* the page runs no script of a note and loads nothing from another site but pictures (SITE-047): the scripts are the site's own files */}}
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' https:; font-src 'self' data:; object-src 'self'; worker-src 'self' blob:; frame-src 'none'; form-action 'none'; base-uri 'none'">
 <title>{{ if .IsHome }}{{ site.Title }}{{ else }}{{ .Title }} – {{ site.Title }}{{ end }}</title>
 <link rel="stylesheet" href="{{ "shale-site.css" | relURL }}">
 </head>

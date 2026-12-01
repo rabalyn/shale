@@ -1,12 +1,16 @@
 //! `shale export pdf <note|folder> -o <file.pdf>` (BOOK-011, CLI-021): the real program, with no window.
 
+use std::path::Path;
 use std::process::Command;
 use test_dir::TestDir;
 
-fn shale() -> Command {
+fn shale(dir: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_shale"));
     // no display at all: a run that tried to open a window would fail
     c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
+    // the program's private temp folders go into the test's own folder, not the run's (DEV-055)
+    std::fs::create_dir_all(dir.join("tmp")).unwrap();
+    c.env("TMPDIR", dir.join("tmp"));
     c
 }
 
@@ -18,7 +22,7 @@ fn export_pdf_writes_the_book_and_exits_with_0() {
     std::fs::write(dir.join("Book/index.md"), "---\ntitle: A book\n---\nHello. See [[One]].\n").unwrap();
     std::fs::write(dir.join("Book/One.md"), "# One\n\nFirst chapter.\n").unwrap();
     let out = dir.join("out/book.pdf");
-    let run = shale().args(["export", "pdf"]).arg(dir.join("Book")).arg("-o").arg(&out).output().unwrap();
+    let run = shale(&dir).args(["export", "pdf"]).arg(dir.join("Book")).arg("-o").arg(&out).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     assert_eq!(String::from_utf8_lossy(&run.stderr), "");
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), format!("Wrote {}.", out.display()));
@@ -35,18 +39,18 @@ fn export_pdf_of_a_note_writes_that_note_and_a_folder_in_a_vault_is_found_by_its
     std::fs::write(dir.join("v/Sub/Note.md"), "# A note\n\nText.\n").unwrap();
     std::fs::write(dir.join("v/Other.md"), "# Other\n").unwrap();
     let (note, book) = (dir.join("note.pdf"), dir.join("book.pdf"));
-    let run = shale().args(["export", "pdf"]).arg(dir.join("v/Sub/Note.md")).arg("-o").arg(&note).output().unwrap();
+    let run = shale(&dir).args(["export", "pdf"]).arg(dir.join("v/Sub/Note.md")).arg("-o").arg(&note).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     assert!(std::fs::read(&note).unwrap().starts_with(b"%PDF"));
     // a sub folder of the vault is a book of its own, run from inside the vault with a relative path
-    let run = shale().current_dir(dir.join("v")).args(["export", "pdf", "Sub", "--json", "-o"]).arg(&book).output().unwrap();
+    let run = shale(&dir).current_dir(dir.join("v")).args(["export", "pdf", "Sub", "--json", "-o"]).arg(&book).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     let doc: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
     assert_eq!((doc["result"]["action"].as_str(), doc["result"]["outcome"]["source"].as_str()), (Some("export.pdf"), Some("folder")));
     assert!(std::fs::read(&book).unwrap().starts_with(b"%PDF"));
     // something that is neither: exit 1
     std::fs::write(dir.join("v/pic.png"), "x").unwrap();
-    let run = shale().args(["export", "pdf"]).arg(dir.join("v/pic.png")).arg("-o").arg(dir.join("c.pdf")).output().unwrap();
+    let run = shale(&dir).args(["export", "pdf"]).arg(dir.join("v/pic.png")).arg("-o").arg(dir.join("c.pdf")).output().unwrap();
     assert_eq!(run.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&run.stderr).contains("is not a folder or a note"));
 }
@@ -56,16 +60,16 @@ fn export_pdf_of_a_note_writes_that_note_and_a_folder_in_a_vault_is_found_by_its
 fn export_pdf_says_why_it_failed_and_exits_with_1() {
     let dir = TestDir::new("export-cli-bad");
     std::fs::create_dir_all(dir.join("Empty")).unwrap();
-    let run = shale().args(["export", "pdf"]).arg(dir.join("Nothing")).arg("-o").arg(dir.join("a.pdf")).output().unwrap();
+    let run = shale(&dir).args(["export", "pdf"]).arg(dir.join("Nothing")).arg("-o").arg(dir.join("a.pdf")).output().unwrap();
     assert_eq!(run.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&run.stderr).contains("is not a folder"), "{}", String::from_utf8_lossy(&run.stderr));
-    let run = shale().args(["export", "pdf"]).arg(dir.join("Empty")).arg("-o").arg(dir.join("b.pdf")).output().unwrap();
+    let run = shale(&dir).args(["export", "pdf"]).arg(dir.join("Empty")).arg("-o").arg(dir.join("b.pdf")).output().unwrap();
     assert_eq!(run.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&run.stderr).contains("no notes to export"));
     assert!(!dir.join("a.pdf").exists() && !dir.join("b.pdf").exists());
     // a wrong command line is 2, as for every option
     for args in [&["export", "pdf", "only-a-folder"][..], &["export", "pdf", "f", "-o", "out.txt"], &["export", "pdf", "-o", "x.pdf"]] {
-        let run = shale().args(args).output().unwrap();
+        let run = shale(&dir).args(args).output().unwrap();
         assert_eq!(run.status.code(), Some(2), "{args:?}");
     }
 }
@@ -77,11 +81,11 @@ fn the_old_form_export_pdf_is_rewritten_with_a_note() {
     std::fs::create_dir_all(dir.join("Book")).unwrap();
     std::fs::write(dir.join("Book/One.md"), "# One\n\nFirst chapter.\n").unwrap();
     let out = dir.join("book.pdf");
-    let run = shale().arg("--export-pdf").arg(dir.join("Book")).arg(&out).output().unwrap();
+    let run = shale(&dir).arg("--export-pdf").arg(dir.join("Book")).arg(&out).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     assert!(String::from_utf8_lossy(&run.stderr).contains("is now `shale export pdf <folder> -o <file.pdf>`"), "{}", String::from_utf8_lossy(&run.stderr));
     assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF"));
-    assert_eq!(shale().args(["--export-pdf", "only-a-folder"]).output().unwrap().status.code(), Some(2));
+    assert_eq!(shale(&dir).args(["--export-pdf", "only-a-folder"]).output().unwrap().status.code(), Some(2));
 }
 
 // spec: BOOK-011, BUILD-023
@@ -90,7 +94,17 @@ fn the_old_form_export_pdf_is_rewritten_with_a_note() {
 fn userguide_pdf_script_writes_the_guide_as_a_pdf() {
     let dir = TestDir::new("guide-pdf");
     let out = dir.join("guide.pdf");
-    let run = Command::new("sh").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/userguide-pdf.sh")).arg(&out).env("SHALE", env!("CARGO_BIN_EXE_shale")).env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").output().unwrap();
+    // the program's private temp folders go into the test's own folder, not the run's (DEV-055)
+    std::fs::create_dir_all(dir.join("tmp")).unwrap();
+    let run = Command::new("sh")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/userguide-pdf.sh"))
+        .arg(&out)
+        .env("SHALE", env!("CARGO_BIN_EXE_shale"))
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env("TMPDIR", dir.join("tmp"))
+        .output()
+        .unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), out.to_string_lossy(), "it says where the file is");
     assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF"));

@@ -46,12 +46,18 @@ pub(super) fn sender_with(clicks: Clicks, connect: impl Fn() -> zbus::Result<Con
     })
 }
 
+/// The body of a notification as the service reads it: the services show `<b>`, `<a href>` and `<img>` of a body as
+/// markup, so the text of a message (which another person wrote) is escaped to stay text (SEC-052).
+fn escape_markup(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
+}
+
 /// `Notify`: the id the service gave the notification.
 fn notify(conn: &Connection, note: &SystemNote) -> zbus::Result<u32> {
     // the sound is Shale's own (NOTIF-157); the entry ties the notification to Shale's launcher
     let hints = HashMap::from([("suppress-sound", Value::from(true)), ("desktop-entry", Value::from("shale"))]);
     let actions = ["default", "Open"].to_vec();
-    let reply = conn.call_method(Some(SERVICE), PATH, Some(SERVICE), "Notify", &(APP_NAME, 0u32, ICON, note.summary.as_str(), note.body.as_str(), actions, hints, -1i32))?;
+    let reply = conn.call_method(Some(SERVICE), PATH, Some(SERVICE), "Notify", &(APP_NAME, 0u32, ICON, note.summary.as_str(), escape_markup(&note.body).as_str(), actions, hints, -1i32))?;
     reply.body().deserialize::<u32>()
 }
 
@@ -81,4 +87,16 @@ fn listen(conn: &Connection, ids: Ids, clicks: Clicks) -> zbus::Result<()> {
         }
     });
     spawned.map(|_| ()).map_err(|e| zbus::Error::Failure(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape_markup;
+
+    // spec: SEC-052
+    #[test]
+    fn the_body_of_a_notification_is_text_not_markup() {
+        assert_eq!(escape_markup("a <b>x</b> & <a href=\"u\">l</a>"), "a &lt;b&gt;x&lt;/b&gt; &amp; &lt;a href=&quot;u&quot;&gt;l&lt;/a&gt;");
+        assert_eq!(escape_markup("plain text"), "plain text");
+    }
 }

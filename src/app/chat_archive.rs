@@ -43,7 +43,7 @@ impl NoteIo for AppIo<'_> {
     }
 
     fn create(&mut self, rel: &Path, text: &str) -> io::Result<PathBuf> {
-        self.vault.create_file(rel, text)
+        self.vault.create_file_private(rel, text)
     }
 
     fn edit(&mut self, rel: &Path, f: &dyn Fn(&str) -> Option<String>) -> io::Result<bool> {
@@ -63,7 +63,7 @@ impl NoteIo for AppIo<'_> {
 
     fn save_media(&mut self, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
         let root = self.vault.root.clone();
-        crate::media::save_bytes(&root, name, data, date)
+        crate::media::save_bytes_private(&root, name, data, date)
     }
 
     fn forget_undo(&mut self, rel: &Path) {
@@ -207,6 +207,40 @@ impl ShaleApp {
         }
     }
 
+    /// Does the automatic archive of this room save attachments: the room's own setting, else the account-wide one (CHAT-461, CHAT-420).
+    fn room_attachments(&self, account: &str, room: &str) -> bool {
+        self.cfg.chat_accounts.iter().find(|e| e.id == account).is_some_and(|e| consent::attachments(e, room, self.cfg.chat_archive_attachments))
+    }
+
+    /// Set the room's own say on saving attachments (CHAT-461): on, off, or None as the account. The room is archived
+    /// automatically (the setting is kept with it); the archive looks at the room again by itself.
+    pub fn archive_attachments(&mut self, chat: &ChatRef, value: Option<bool>) {
+        let Some(entry) = self.cfg.chat_accounts.iter_mut().find(|e| e.id == chat.account) else { return };
+        if !consent::set_attachments(entry, &chat.room, value) {
+            return;
+        }
+        let name = self.chat.account(&chat.account).and_then(|a| a.rooms.get(&chat.room)).map(|r| r.name.clone()).unwrap_or_else(|| chat.room.clone());
+        let says = match value {
+            Some(true) => "saves attachments",
+            Some(false) => "does not save attachments",
+            None => "saves attachments as the account does",
+        };
+        self.save_config();
+        self.chat.archive.dirty.insert(chat.clone());
+        self.toast(format!("The archive of “{name}” {says}"));
+    }
+
+    /// The archive folders the open menus of rooms ask for (CHAT-461): looked up in the notes.
+    fn archive_room_dir(&mut self) {
+        let Some(chat) = self.chat.archive.want_dir.take() else { return };
+        let Some(user) = self.cfg.chat_accounts.iter().find(|e| e.id == chat.account).map(|e| e.user_id.clone()) else { return };
+        let dir = self.vault.as_mut().and_then(|vault| {
+            let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+            crate::chat::archive::index::Index::read(&io).room_dir(&user, &chat.room).map(Path::to_path_buf)
+        });
+        self.chat.archive.room_dirs.insert(chat, (dir, Instant::now()));
+    }
+
     /// Every frame: the saves that wait, and the rooms that have news for the automatic archive.
     pub fn archive_tick(&mut self, ctx: &eframe::egui::Context) {
         for p in std::mem::take(&mut self.chat.archive.pending) {
@@ -218,8 +252,8 @@ impl ShaleApp {
             self.chat.open_room(account, room);
         }
         // a changed setting for the files looks at every room again (CHAT-420)
-        let files_cfg = (self.cfg.chat_archive_attachments, self.cfg.chat_archive_max_file_mb);
-        if self.chat.archive.files_cfg != Some(files_cfg) {
+        let files_cfg = (self.cfg.chat_archive_attachments, self.cfg.chat_archive_max_file_mb, rooms.iter().map(|(a, r)| self.room_attachments(a, r)).collect::<Vec<bool>>());
+        if self.chat.archive.files_cfg.as_ref() != Some(&files_cfg) {
             self.chat.archive.files_cfg = Some(files_cfg);
             self.chat.archive.dirty.extend(rooms.iter().map(|(account, room)| ChatRef { account: account.clone(), room: room.clone() }));
         }
@@ -228,6 +262,7 @@ impl ShaleApp {
         self.archive_files(ctx, &rooms);
         self.archive_room_search();
         self.archive_menu_link();
+        self.archive_room_dir();
     }
 
     /// The archive follows the server (CHAT-438…CHAT-441): what the sources answered (a text that could be read at last, an
@@ -312,7 +347,7 @@ impl ShaleApp {
             }
         };
         let mut told = vec![];
-        let (with_files, limit) = (self.cfg.chat_archive_attachments, files::limit_bytes(self.cfg.chat_archive_max_file_mb));
+        let limit = files::limit_bytes(self.cfg.chat_archive_max_file_mb);
         for chat in std::mem::take(&mut self.chat.archive.dirty) {
             let Some(entry) = self.cfg.chat_accounts.iter().find(|e| e.id == chat.account).cloned() else { continue };
             let Some(since) = consent::auto_since(&entry, &chat.room).filter(|_| consent::given(&entry)) else { continue };
@@ -330,7 +365,7 @@ impl ShaleApp {
                         let days = if made.len() > 1 { format!(" ({} days)", made.len()) } else { String::new() };
                         told.push(format!("Archiving “{room_name}” into {}{days}", crate::vault::rel_to_string(room_dir)));
                     }
-                    if with_files {
+                    if consent::attachments(&entry, &chat.room, self.cfg.chat_archive_attachments) {
                         self.chat.archive.files.enqueue(files::wanted(&io, &entry, &chat, since, limit, &events));
                     }
                 }
@@ -346,9 +381,10 @@ impl ShaleApp {
     /// the queue goes, the next files are asked of the source (no more than the bound allows), a file that
     /// arrived is written into `z_media/` on a thread of its own and then linked in its message's block.
     fn archive_files(&mut self, ctx: &eframe::egui::Context, rooms: &[(String, String)]) {
-        let on = self.cfg.chat_archive_attachments && self.vault.is_some();
+        let on = self.vault.is_some();
         let limit = files::limit_bytes(self.cfg.chat_archive_max_file_mb);
-        let active: Vec<ChatRef> = rooms.iter().map(|(account, room)| ChatRef { account: account.clone(), room: room.clone() }).collect();
+        // the rooms whose archive saves attachments, each by the room's own setting or the account's (CHAT-461)
+        let active: Vec<ChatRef> = rooms.iter().filter(|(account, room)| self.room_attachments(account, room)).map(|(account, room)| ChatRef { account: account.clone(), room: room.clone() }).collect();
         self.chat.archive.files.retain(|w| on && w.size <= limit && active.contains(&w.chat));
         if self.chat.archive.files.is_idle() {
             return;

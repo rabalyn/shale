@@ -112,6 +112,16 @@ fn the_managed_tree_is_found_by_its_lualatex_whatever_the_platform_folder_is_cal
     assert_eq!(find_in_path("lualatex", None), None);
 }
 
+// spec: SEC-049
+#[test]
+fn sec_049_an_empty_or_relative_path_entry_is_not_searched() {
+    let dir = test_dir::TestDir::new("engine-relative-path");
+    std::fs::write(dir.join(exe_name("lualatex")), "").unwrap();
+    let relative = std::env::join_paths([Path::new(""), Path::new(".")]).unwrap();
+    assert_eq!(find_in_path("lualatex", Some(&relative)), None);
+    assert_eq!(find_in_path("lualatex", Some(dir.as_os_str())), Some(dir.to_path_buf()));
+}
+
 #[cfg(unix)]
 mod fake {
     use super::super::compile_tests::fake::{script, Fake};

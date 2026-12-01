@@ -10,6 +10,8 @@ use std::path::PathBuf;
 /// The open vault has a repository that Shale did not make and has not asked about.
 pub(crate) struct RepoAsk {
     pub root: PathBuf,
+    /// What a look into the repository's files found (SEC-029): no git was started for it.
+    pub scan: gitsync::scan::Scan,
     /// Esc or the ✕: the dialog is gone for now, there is still no sync, and the question comes
     /// again when the vault is opened next time.
     pub later: bool,
@@ -29,8 +31,15 @@ impl ShaleApp {
         self.sync.repo_ask = None;
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         if known && self.persist_config && gitsync::is_repo(&root) && !gitsync::known::is_known(&root) {
-            self.sync.repo_ask = Some(RepoAsk { root, later: false });
+            self.ask_about_repo(root);
         }
+    }
+
+    /// Ask about the repository of `root` now (also: the button in Settings → Sync for a
+    /// repository that was not trusted).
+    pub(crate) fn ask_about_repo(&mut self, root: PathBuf) {
+        let scan = gitsync::known::git_dir(&root).map(|d| gitsync::scan::scan(&d)).unwrap_or_default();
+        self.sync.repo_ask = Some(RepoAsk { root, scan, later: false });
     }
 
     /// The dialog is on screen: the keyboard belongs to it.
@@ -44,14 +53,28 @@ impl ShaleApp {
             return;
         }
         let mut answer = None;
+        let scan = self.sync.repo_ask.as_ref().map(|a| a.scan.clone()).unwrap_or_default();
         let resp = crate::dialog::Dialog::new("existing-repo", "Use git sync?").width(480.0).show(ctx, |ui| {
             crate::theme::paragraph(ui, "This folder is a git repository.");
-            crate::theme::paragraph(ui, "If you use git sync, Shale turns on auto sync: files that are not committed yet are committed automatically, and pushed when the repository has a remote.");
+            match &scan.remote {
+                Some(url) => crate::theme::paragraph(ui, format!("It sends your notes to: {url}")),
+                None => crate::theme::paragraph(ui, "It has no remote: nothing is sent anywhere."),
+            };
+            if !scan.risky.is_empty() || !scan.hooks.is_empty() {
+                crate::theme::paragraph(ui, "Only use it if you made it yourself or know where it comes from. It has settings and hooks that make git start programs or contact other servers:");
+                for line in scan.risky.iter().chain(scan.hooks.iter().map(|h| format!("hook: {h}")).collect::<Vec<_>>().iter()) {
+                    ui.label(egui::RichText::new(line).monospace());
+                }
+            }
+            crate::theme::paragraph(
+                ui,
+                "If you use git sync, Shale turns on auto sync: files that are not committed yet are committed automatically, and pushed when the repository has a remote. Shale never runs the hooks of a repository.",
+            );
             ui.horizontal(|ui| {
-                if ui.button(egui::RichText::new("Use git sync").strong()).on_hover_text("Keep auto sync on").clicked() {
+                if ui.button(egui::RichText::new("Use git sync").strong()).on_hover_text("Trust this repository and keep auto sync on").clicked() {
                     answer = Some(Answer::Use);
                 }
-                if ui.button("Don't sync").on_hover_text("Turn auto sync off for this vault; you can turn it on in Settings → Sync").clicked() {
+                if ui.button("Don't sync").on_hover_text("Turn auto sync off and run no git in this repository; the versions of your notes are kept outside the vault. You can decide again in Settings → Sync").clicked() {
                     answer = Some(Answer::Dont);
                 }
             });
@@ -67,13 +90,14 @@ impl ShaleApp {
             Answer::Use | Answer::Dont => {
                 let root = ask.root.clone();
                 self.sync.repo_ask = None;
-                if matches!(answer, Answer::Dont) {
+                let dont = matches!(answer, Answer::Dont);
+                if dont {
                     self.vdata.settings.sync.enabled = false;
                     if let Err(e) = self.vdata.save() {
                         self.toast(e);
                     }
                 }
-                if let Err(e) = gitsync::known::mark_known(&root) {
+                if let Err(e) = if dont { gitsync::known::distrust(&root) } else { gitsync::known::trust(&root) } {
                     self.toast(format!("Could not remember the answer: {e}"));
                 }
                 if matches!(answer, Answer::Use) {

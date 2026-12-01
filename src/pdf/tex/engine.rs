@@ -4,6 +4,8 @@
 
 use super::compile::WorkDir;
 use super::proc;
+use super::tool_policy::{self, Tool};
+use crate::sandbox::Policy;
 use serde::{Deserialize, Serialize};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -76,6 +78,9 @@ pub struct Engine {
     pub kernel: String,
     /// The TeX Live packages (of `assets/tex/packages.txt`) whose files it lacks.
     pub missing: Vec<String>,
+    /// Whether the compile runs the programs in the sandbox of the system where there is one (SEC-037). Off in
+    /// a test build unless a test turns it on: the stand-ins of the tests keep their notes outside the work folder.
+    pub confine: bool,
     /// Tests: the programs run through this command (the TeX of the container, `tex-env.sh exec`).
     #[cfg(test)]
     pub wrapper: Vec<String>,
@@ -89,21 +94,55 @@ impl Engine {
             bin_dir,
             kernel: String::new(),
             missing: vec![],
+            // pattern-ok: a deliberate seam: a test engine runs stand-ins that keep their notes outside the work folder, so it is unconfined unless a test sets `confine` (see confined_command)
+            confine: !cfg!(test),
             #[cfg(test)]
             wrapper: vec![],
         }
     }
 
-    /// The command that runs one of the TeX programs (`lualatex`, `biber`, `kpsewhich`, `tlmgr`):
-    /// no shell, and the engine's folder first in `PATH` so that programs find each other.
+    /// The folder of the TeX Live the programs are in: `bin/<platform>` is two levels below it. None for a folder that is
+    /// not called like that (`/usr/bin`), so a TeX of the system is no tree that Shale writes in.
+    pub fn root(&self) -> Option<PathBuf> {
+        self.bin_dir.parent().filter(|p| p.file_name().is_some_and(|n| n == "bin")).and_then(Path::parent).map(Path::to_path_buf)
+    }
+
+    /// The command that runs one of the TeX programs (`kpsewhich`, `tlmgr`, `luaotfload-tool`) for a look at the TeX:
+    /// no shell, the engine's folder first in `PATH` so that programs find each other, and in the sandbox of the system
+    /// (SEC-060) that reads the system and the TeX trees, writes nothing and has no network. A program that writes
+    /// or connects is started with [`Engine::tool`].
     pub fn command(&self, program: &str) -> Command {
+        self.tool(program, &Tool::default())
+    }
+
+    /// Like [`Engine::command`], with the folders it writes in and the ports it connects to (SEC-060).
+    pub fn tool(&self, program: &str, tool: &Tool) -> Command {
+        let policy = tool_policy::engine_tool(self, tool, crate::userdirs::home_dir().as_deref());
+        let mut c = self.start(program, &policy);
+        if let Some(tmp) = tool.tmp {
+            c.env("TMPDIR", tmp).env("TEMP", tmp).env("TMP", tmp);
+        }
+        c
+    }
+
+    /// Like [`Engine::command`], inside the sandbox of `policy` (SEC-037, SEC-060).
+    pub fn confined_command(&self, program: &str, policy: &Policy) -> Command {
+        self.start(program, policy)
+    }
+
+    fn start(&self, program: &str, policy: &Policy) -> Command {
         #[cfg(test)]
         if let Some((first, rest)) = self.wrapper.split_first() {
             let mut c = Command::new(first);
             c.args(rest).arg(program);
             return c;
         }
-        let mut c = if self.bin_dir.as_os_str().is_empty() { crate::program::command(program) } else { crate::program::command(self.bin_dir.join(program)) };
+        let file = if self.bin_dir.as_os_str().is_empty() { PathBuf::from(program) } else { self.bin_dir.join(program) };
+        // a test engine runs stand-ins that keep their notes outside the work folder, so it is not confined unless a test says so
+        #[cfg(test)]
+        let mut c = if self.confine { crate::program::confined(file, policy) } else { crate::program::unconfined(file, crate::program::Why::TestOnly) };
+        #[cfg(not(test))]
+        let mut c = crate::program::confined(file, policy);
         if !self.bin_dir.as_os_str().is_empty() {
             c.env("PATH", path_with(&self.bin_dir));
         }
@@ -263,7 +302,7 @@ pub fn bin_dir_with(root: &Path, file: &str) -> Option<PathBuf> {
 /// The folder in `path_var` (a `PATH`) that has this program.
 pub fn find_in_path(program: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
     let name = exe_name(program);
-    std::env::split_paths(path_var?).filter(|d| !d.as_os_str().is_empty()).find(|d| d.join(&name).is_file())
+    std::env::split_paths(path_var?).filter(|d| d.is_absolute()).find(|d| d.join(&name).is_file())
 }
 
 /// The size of all files below a folder; links are not followed.
@@ -302,8 +341,13 @@ pub fn missing_packages(kpsewhich_output: &str) -> Vec<String> {
 pub fn probe(mut engine: Engine) -> Result<Engine, String> {
     // the kernel: a one-line document in a folder of its own
     let work = WorkDir::new().map_err(|e| format!("no temporary folder ({e})"))?;
-    let mut cmd = engine.command("lualatex");
-    cmd.args(["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", r"\typeout{SHALE-KERNEL \fmtversion}\stop"]).current_dir(work.path());
+    // it writes its log in the work folder, and so does its font cache (a private one: the probe leaves the TeX as it is)
+    // biber is a packed program that unpacks itself into its temporary folder: a private one in the work folder
+    let tmp = work.path().join("tmp");
+    std::fs::create_dir_all(&tmp).map_err(|e| format!("no temporary folder ({e})"))?;
+    let here = [work.path().to_path_buf()];
+    let mut cmd = engine.tool("lualatex", &Tool { write: &here, tmp: Some(&tmp), ..Tool::default() });
+    cmd.args(["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", r"\typeout{SHALE-KERNEL \fmtversion}\stop"]).current_dir(work.path()).env("TEXMFVAR", work.path().join("var")).env("TEXMFCACHE", work.path().join("var"));
     let run = proc::run(cmd, PROBE_TIMEOUT, None, |_| {}).map_err(|e| format!("lualatex could not be started ({e})"))?;
     let kernel = parse_kernel(&run.tail_text()).ok_or_else(|| format!("lualatex did not tell its LaTeX kernel ({})", run.tail.last().map_or("no output", String::as_str)))?;
     if kernel.as_str() < MIN_KERNEL {
@@ -311,7 +355,7 @@ pub fn probe(mut engine: Engine) -> Result<Engine, String> {
     }
     engine.kernel = kernel;
     // biber next to it
-    let mut biber = engine.command("biber");
+    let mut biber = engine.tool("biber", &Tool { write: &here, tmp: Some(&tmp), ..Tool::default() });
     biber.arg("--version").current_dir(work.path());
     match proc::run(biber, PROBE_TIMEOUT, None, |_| {}) {
         Ok(r) if r.success() => {}
@@ -324,7 +368,7 @@ pub fn probe(mut engine: Engine) -> Result<Engine, String> {
 
 /// The packages of [`CHECKED`] that this engine lacks: `kpsewhich` run in `dir` looks for their files.
 pub fn missing_in(engine: &Engine, dir: &Path) -> Result<Vec<String>, String> {
-    let mut kpse = engine.command("kpsewhich");
+    let mut kpse = engine.tool("kpsewhich", &Tool { write: &[dir.to_path_buf()], ..Tool::default() });
     kpse.args(CHECKED.iter().map(|(_, file)| file)).current_dir(dir);
     let run = proc::run(kpse, PROBE_TIMEOUT, None, |_| {}).map_err(|e| format!("kpsewhich could not be started ({e})"))?;
     Ok(missing_packages(&run.tail_text()))

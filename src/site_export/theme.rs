@@ -4,7 +4,7 @@
 //! downloads no Hugo module.
 
 /// The files of the theme: their path in the tree and their text.
-const THEME: [(&str, &str); 23] = [
+const THEME: [(&str, &str); 24] = [
     ("themes/shale/theme.toml", include_str!("../../assets/site/theme/theme.toml")),
     ("themes/shale/layouts/index.html", include_str!("../../assets/site/theme/layouts/index.html")),
     ("themes/shale/layouts/index.graph.html", include_str!("../../assets/site/theme/layouts/index.graph.html")),
@@ -26,6 +26,7 @@ const THEME: [(&str, &str); 23] = [
     ("themes/shale/layouts/partials/type-header.html", include_str!("../../assets/site/theme/layouts/partials/type-header.html")),
     ("themes/shale/static/shale-site.css", include_str!("../../assets/site/theme/static/shale-site.css")),
     ("themes/shale/static/shale-graph.js", include_str!("../../assets/site/theme/static/shale-graph.js")),
+    ("themes/shale/static/shale-search.js", include_str!("../../assets/site/theme/static/shale-search.js")),
     ("themes/shale/static/shale-versions.js", include_str!("../../assets/site/theme/static/shale-versions.js")),
     ("hugo.toml", include_str!("../../assets/site/hugo.toml")),
 ];

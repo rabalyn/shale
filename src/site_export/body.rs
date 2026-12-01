@@ -22,6 +22,8 @@ pub struct Env<'a> {
     pub vault: &'a Vault,
     pub layout: &'a Layout,
     pub titles: &'a HashMap<PathBuf, String>,
+    /// the vault's `publish.outside_media` (SITE-096): files from outside the vault are copied to the site only when it is on
+    pub outside_media: bool,
 }
 
 /// What the conversions of all pages collect.
@@ -71,6 +73,33 @@ pub fn file_allowed(rel: &Path) -> bool {
     !hidden && !debris && !is_conflict_copy(rel)
 }
 
+/// Why a file of the vault is not copied to the site although a note links it (SITE-096): a web page or a picture
+/// that carries a script would run on the site's own address when it is opened there. A formula SVG that Shale
+/// itself drew is not looked at.
+pub fn active_content(abs: &Path, formula: bool) -> Option<&'static str> {
+    let ext = abs.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "html" | "htm" | "xhtml" | "xht" | "shtml" => Some("a web page is not copied to the site"),
+        "svg" if !formula => {
+            let bytes = crate::fsutil::read(abs).ok()?;
+            let lower = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
+            let scripted = ["<script", "javascript:", "<foreignobject", "<iframe", "<embed", "<object", "<animate", "<set "].iter().any(|p| lower.contains(p)) || has_event_attribute(&lower);
+            scripted.then_some("the picture holds script or embedded pages")
+        }
+        _ => None,
+    }
+}
+
+/// Whether a lower-cased markup has an attribute that starts with `on` (`onload=`, `onclick =`).
+fn has_event_attribute(lower: &str) -> bool {
+    let b = lower.as_bytes();
+    lower.match_indices("on").any(|(i, _)| {
+        let before = i > 0 && (b[i - 1].is_ascii_whitespace() || matches!(b[i - 1], b'"' | b'\''));
+        let name_end = lower[i..].find(|c: char| !c.is_ascii_alphabetic()).map_or(lower.len(), |n| i + n);
+        before && name_end > i + 2 && lower[name_end..].trim_start().starts_with('=')
+    })
+}
+
 /// A file named like a conflict copy (SYNC-008, NET-015), of any kind of file.
 pub fn is_conflict_copy(rel: &Path) -> bool {
     let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -114,6 +143,11 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
                 let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 // a formula SVG is copied like any picture; the page sizes it from what it holds (SITE-084)
                 let formula = (l.embed && crate::math::svg::is_svg_target(&name)).then(|| crate::math::svg::cached(&env.vault.abs(&rel))).flatten();
+                // a page or a picture with script is not served from the site's address (SITE-096)
+                if let Some(why) = active_content(&env.vault.abs(&rel), formula.is_some()) {
+                    st.warnings.push(format!("{}: {} is not published: {why}", crate::vault::rel_to_string(from), l.target));
+                    return Target::Plain;
+                }
                 st.vault_media.insert(rel);
                 match formula {
                     Some(svg) => Target::Formula { url, svg },
@@ -124,6 +158,11 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
             Some(FileKind::Drawing) if l.embed && file_allowed(&rel) => drawing_target(env, st, from, &rel),
             _ => Target::Plain,
         },
+        // (a picture that the box "Include images from the web" downloaded into the cache is the setting's own, EDIT-186)
+        Shown::Outside(Outside::Found { abs, .. }) if !env.outside_media && !crate::web_images::is_cache_file(&abs) => {
+            st.warnings.push(format!("{}: {} is not published: files from outside the vault are only published when Settings → Publishing says so", crate::vault::rel_to_string(from), l.target));
+            Target::Missing { name: file_name_of(&l.target) }
+        }
         Shown::Outside(Outside::Found { abs, kind }) => {
             let path = outside_media_path(&l.target, &abs);
             let name = abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

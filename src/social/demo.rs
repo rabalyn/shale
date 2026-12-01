@@ -17,9 +17,14 @@ pub fn feeds() -> Vec<Feed> {
     out
 }
 
+/// The folder of the demo pictures: the only place outside the cache folder a picture of the feed may be a local file (SEC-036).
+pub(crate) fn picture_dir() -> PathBuf {
+    crate::userdirs::temp_dir().join("shale-social-demo")
+}
+
 /// A picture file in the demo folder (made on first use): a colour gradient with a few shapes.
 fn picture(name: &str, w: u32, h: u32, hue: f32) -> String {
-    let dir = crate::userdirs::temp_dir().join("shale-social-demo");
+    let dir = picture_dir();
     let path: PathBuf = dir.join(name);
     if !path.is_file() {
         let _ = std::fs::create_dir_all(&dir);

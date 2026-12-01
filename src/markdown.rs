@@ -280,6 +280,42 @@ fn in_ranges(pos: usize, ranges: &[Range<usize>]) -> bool {
     ranges.iter().any(|r| r.contains(&pos))
 }
 
+/// [`in_ranges`] for ranges that are sorted and do not overlap (the inline code of a line): a binary search.
+fn in_sorted_ranges(pos: usize, ranges: &[Range<usize>]) -> bool {
+    let at = ranges.partition_point(|r| r.end <= pos);
+    ranges.get(at).is_some_and(|r| r.start <= pos)
+}
+
+/// The next place of a pattern in a line from a position that only grows: the answer is kept, so a line that asks for the
+/// same `]]` from every one of its `[[` looks for it once (SEC-046) instead of once for each.
+struct NextAt<'a> {
+    pattern: &'a str,
+    /// `None`: not looked for yet; `Some(None)`: there is none from the last place on
+    found: Option<Option<usize>>,
+}
+
+impl<'a> NextAt<'a> {
+    fn new(pattern: &'a str) -> Self {
+        NextAt { pattern, found: None }
+    }
+
+    /// The first place of the pattern at or after `from` in `line`.
+    fn find(&mut self, line: &str, from: usize) -> Option<usize> {
+        match self.found {
+            Some(None) => return None,
+            Some(Some(at)) if at >= from => return Some(at),
+            _ => {}
+        }
+        let at = line.get(from..).and_then(|rest| rest.find(self.pattern)).map(|p| from + p);
+        self.found = Some(at);
+        at
+    }
+}
+
+/// The longest link destination that is looked at: what is longer is no link, and a line of `[a](((` is not read again to its
+/// end from each of its brackets.
+const MAX_DESTINATION: usize = 4096;
+
 fn is_external(target: &str) -> bool {
     let t = target.to_ascii_lowercase();
     t.contains("://") || t.starts_with("mailto:") || t.starts_with('#') || t.starts_with("www.")
@@ -323,18 +359,19 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
         }
         let codes = inline_code_ranges(line);
         let b = line.as_bytes();
+        let (mut close_wiki, mut open_in_wiki, mut open_in_label, mut close_in_label, mut label_end, mut tag_end) = (NextAt::new("]]"), NextAt::new("["), NextAt::new("["), NextAt::new("]"), NextAt::new("]("), NextAt::new(">"));
         let mut i = 0;
         while i < b.len() {
-            if in_ranges(i, &codes) {
+            if in_sorted_ranges(i, &codes) {
                 i += 1;
                 continue;
             }
             // [[wiki]]
             if b[i] == b'[' && i + 1 < b.len() && b[i + 1] == b'[' {
-                if let Some(close) = line[i + 2..].find("]]") {
+                if let Some(close) = close_wiki.find(line, i + 2).map(|at| at - (i + 2)) {
                     let inner_start = i + 2;
                     let inner = &line[inner_start..inner_start + close];
-                    if !inner.contains('[') && !inner.trim().is_empty() {
+                    if open_in_wiki.find(line, inner_start).is_none_or(|at| at >= inner_start + close) && !inner.trim().is_empty() {
                         let embed = i > 0 && b[i - 1] == b'!';
                         let start = if embed { i - 1 } else { i };
                         let end = inner_start + close + 2;
@@ -366,11 +403,16 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
             }
             // [text](target)
             if b[i] == b'[' && (i == 0 || b[i - 1] != b'[') {
-                if let Some(close_rel) = line[i + 1..].find("](") {
+                if let Some(close_rel) = label_end.find(line, i + 1).map(|at| at - (i + 1)) {
                     let text_end = i + 1 + close_rel;
                     let label = &line[i + 1..text_end];
-                    if !label.contains('[') && !label.contains(']') {
-                        if let Some((dest_end, close)) = md_destination(&line[text_end + 2..]) {
+                    if open_in_label.find(line, i + 1).is_none_or(|at| at >= text_end) && close_in_label.find(line, i + 1).is_none_or(|at| at >= text_end) {
+                        let dest_from = text_end + 2;
+                        let mut dest_to = line.len().min(dest_from + MAX_DESTINATION);
+                        while !line.is_char_boundary(dest_to) {
+                            dest_to -= 1;
+                        }
+                        if let Some((dest_end, close)) = md_destination(&line[dest_from..dest_to]) {
                             let t_start = text_end + 2;
                             let t_end = t_start + dest_end;
                             let raw = line[t_start..t_end].trim();
@@ -406,7 +448,7 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
             }
             // <img src="pic.png" alt="text" width="300">: a picture of the vault, as `![[pic.png|text|300]]` (#740)
             if b[i] == b'<' && line.get(i..i + 4).is_some_and(|t| t.eq_ignore_ascii_case("<img")) && b.get(i + 4).is_some_and(|c| c.is_ascii_whitespace() || *c == b'/') {
-                if let Some(end) = line[i..].find('>').map(|e| i + e + 1) {
+                if let Some(end) = tag_end.find(line, i).map(|e| e + 1) {
                     let tag = &line[i..end];
                     if let Some((src_at, src)) = html_attr(tag, "src").filter(|(_, v)| !v.trim().is_empty() && (!is_external(v.trim()) || crate::media::outside::is_file_link(v.trim()))) {
                         let alt = html_attr(tag, "alt").map(|(_, v)| v).filter(|v| !v.trim().is_empty());

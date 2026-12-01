@@ -11,6 +11,7 @@ pub mod book;
 mod callout;
 pub mod catalogue;
 pub mod compile;
+mod confine;
 mod ctan;
 pub mod dialog;
 pub mod engine;
@@ -27,6 +28,7 @@ pub mod settings_ui;
 pub mod setup;
 pub mod setup_ui;
 pub mod thesis;
+pub(crate) mod tool_policy;
 pub mod writer;
 
 pub use engine::TexConfig;
@@ -47,6 +49,8 @@ mod catalogue_env_tests;
 mod catalogue_tests;
 #[cfg(test)]
 pub(crate) mod compile_tests;
+#[cfg(test)]
+mod confine_tests;
 #[cfg(test)]
 mod ctan_tests;
 #[cfg(test)]
@@ -95,6 +99,8 @@ mod thesis_env_tests;
 mod thesis_set_tests;
 #[cfg(test)]
 mod thesis_tests;
+#[cfg(test)]
+mod tool_policy_tests;
 #[cfg(test)]
 mod writer_env_tests;
 #[cfg(test)]

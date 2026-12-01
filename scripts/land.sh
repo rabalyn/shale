@@ -37,7 +37,7 @@
 # --example loc_report -- --out docs/loc-report.md`) and, when `docs/loc-report.md`, `docs/loc-history.svg`
 # or `docs/loc-history.tsv` (the chart per tag and its counts, DEV-046) changed, commits them on
 # top of the merge as `no-issue: lines-of-code report for <branch> (DEV-045)`; it is pushed with the merge.
-# After the tests, `scripts/userguide-site.sh --check` builds the user guide as a website with its own settings (DEV-061, #831: the
+# After the tests, `scripts/userguide-site.sh --check` builds the user guide as a website with its own settings (DEV-062, #831: the
 # program's site export and Hugo, offline, no Pagefind; it says so and passes when `hugo` is missing).
 # The checks (and the podman suites) run with XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_CACHE_HOME and
 # XDG_STATE_HOME pointed at a fresh empty folder in `<git dir>/land/xdg-sandbox` (with `containers` in its data and config
@@ -359,8 +359,8 @@ run_checks() {
   s "Word schemas (scripts/validate-docx.sh --fetch)" bash scripts/validate-docx.sh --fetch || return 1
   set_nextest_threads
   s "cargo nextest run, no test leaves its temp folders (DEV-055)" nextest_in_private_tmp "${NEXTEST_THREADS[@]}" || return 1
-  # the user guide builds as a website with its own settings (DEV-061, #831): the program's site export and Hugo, offline, no Pagefind
-  s "the guide builds as a website (DEV-061)" sh scripts/userguide-site.sh --check || return 1
+  # the user guide builds as a website with its own settings (DEV-062, #831): the program's site export and Hugo, offline, no Pagefind
+  s "the guide builds as a website (DEV-062)" sh scripts/userguide-site.sh --check || return 1
   # its tests only when the change touches the harness or the build, and with --release (BUILD-035, #449)
   if [ "$RELEASE" = yes ] || [ "$(sh scripts/bench-tests-wanted.sh "$base" HEAD)" = yes ]; then
     s "cargo test --features bench bench::" cargo test -q --locked --features bench bench:: || return 1

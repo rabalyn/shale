@@ -656,22 +656,9 @@ impl LinkAssist {
                 labels.push(format!("＋ New contact “{}” in {}", markdown::link_safe_name(qt), self.people_dir.trim().trim_matches('/')));
             }
         } else {
-            let mut items: Vec<(i32, String, String, String)> =
-                vault.files.iter().filter(|f| f.kind.is_note_or_drawing() || q.contains('.')).filter_map(|f| markdown::fuzzy_score(q, &f.link_name).map(|s| (s, f.link_name.clone(), f.link_name.clone(), f.link_name.clone()))).collect();
-            // the aliases of the notes (LINK-020): `Alias → Note`, written `[[Note|Alias]]`
-            // the title lines and `title:` properties (VAULT-052) are named the same way
-            let titles = vault.all_titles();
-            for (alias, rel) in vault.all_aliases().into_iter().chain(titles.iter().map(|(t, p)| (t.as_str(), *p))) {
-                if let (Some(s), Some(f)) = (markdown::fuzzy_score(q, alias), vault.file(rel)) {
-                    let note = if vault.resolve(&f.link_name, None).as_deref() == Some(rel) { f.link_name.clone() } else { markdown::strip_md_ext(&crate::vault::rel_to_string(rel)).to_string() };
-                    items.push((s, alias.to_string(), format!("{alias} → {}", f.link_name), format!("{note}|{alias}")));
-                }
-            }
-            items.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-            items.dedup_by(|a, b| a.3 == b.3);
-            let items: Vec<_> = items.into_iter().take(8).collect();
-            labels = items.iter().map(|i| i.2.clone()).collect();
-            list = items.into_iter().map(|i| (i.3, true)).collect();
+            let items = note_items(vault, q, &|_| true);
+            labels = items.iter().map(|i| i.0.clone()).collect();
+            list = items.into_iter().map(|i| (i.1, true)).collect();
             let qt = q.trim();
             if !qt.is_empty()
                 && !list.iter().any(|(n, _)| crate::vault::name_key(n) == crate::vault::name_key(qt))
@@ -864,6 +851,31 @@ impl LinkAssist {
             }
         }
     }
+}
+
+/// The most entries the `[[` list of notes shows.
+const MAX_NOTES: usize = 8;
+
+/// The `[[` list of notes and drawings for the query `q` (files too once it has a `.`), as the editor shows it: each entry is
+/// (what the list shows, the text between the brackets that a pick writes), the best match first, aliases as
+/// `Alias → Note` written `Note|Alias` (LINK-020). `keep` is asked for the link text of each entry in that order and drops
+/// the ones it refuses **before** the list is cut to eight, so the list is full when enough pass. The chat box asks the same
+/// list with its own `keep` (CHAT-540); the editor keeps all.
+pub(crate) fn note_items(vault: &Vault, q: &str, keep: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
+    let mut items: Vec<(i32, String, String, String)> =
+        vault.files.iter().filter(|f| f.kind.is_note_or_drawing() || q.contains('.')).filter_map(|f| markdown::fuzzy_score(q, &f.link_name).map(|s| (s, f.link_name.clone(), f.link_name.clone(), f.link_name.clone()))).collect();
+    // the aliases of the notes (LINK-020): `Alias → Note`, written `[[Note|Alias]]`
+    // the title lines and `title:` properties (VAULT-052) are named the same way
+    let titles = vault.all_titles();
+    for (alias, rel) in vault.all_aliases().into_iter().chain(titles.iter().map(|(t, p)| (t.as_str(), *p))) {
+        if let (Some(s), Some(f)) = (markdown::fuzzy_score(q, alias), vault.file(rel)) {
+            let note = if vault.resolve(&f.link_name, None).as_deref() == Some(rel) { f.link_name.clone() } else { markdown::strip_md_ext(&crate::vault::rel_to_string(rel)).to_string() };
+            items.push((s, alias.to_string(), format!("{alias} → {}", f.link_name), format!("{note}|{alias}")));
+        }
+    }
+    items.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    items.dedup_by(|a, b| a.3 == b.3);
+    items.into_iter().filter(|i| keep(&i.3)).take(MAX_NOTES).map(|i| (i.2, i.3)).collect()
 }
 
 /// ↓ or Ctrl+J in an open list: take the key, say whether it was pressed (EDIT-001, EDIT-002).

@@ -2,17 +2,61 @@
 //! (IMP-036). A window program often has a shorter `PATH` than a shell (macOS apps get none of
 //! the shell's), so after `PATH` the usual places are searched too.
 
+use crate::sandbox::{self, Policy};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
-/// A command for the external program `program` (BUILD-043). Every start of an external program
-/// in Shale's own code is made with this and not with `Command::new`: on Windows a program with a
-/// window (the release build is of the "windows" subsystem, BUILD-042) that starts a console
-/// program gets a console window flashing up for each run unless `CREATE_NO_WINDOW` is set, which
-/// this does. Elsewhere it is `Command::new`. `tests/no_console_window.rs` checks that nothing
-/// else calls `Command::new`.
-pub fn command(program: impl AsRef<OsStr>) -> Command {
+/// Why a program is started without a [`Policy`] (SEC-060): the start names its reason, and a test keeps a
+/// program from being started without one (no file may say `NotYetConfined`: every start has a policy or a reason).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// the opener of the system (`xdg-open`, `open`, the file manager): it hands a file or an address to the person's own programs
+    // a Windows test build starts no opener program (it uses `ShellExecuteW`, and a test records instead)
+    #[cfg(not(all(windows, test)))]
+    OpensForTheUser,
+    /// Shale replaces or starts itself again (the updater, the relaunch)
+    InstallsShale,
+    /// a tool of the person's own that needs their home and their keys (`ssh-keygen`, `ssh-add`, `secret-tool`, the host key probe)
+    UsersOwnTool,
+    /// a setting of the system (`reg`, `xcode-select`, `taskkill`)
+    SystemSetting,
+    /// the benchmark harness (`shale bench`, BUILD-038), developer tooling that runs `git` on its own scratch repositories
+    #[cfg(feature = "bench")]
+    DevTool,
+    /// the program of the Windows trampoline (`sandbox/windows.rs`), which has lowered its own token before it starts it: the confinement is the trampoline's
+    #[cfg(windows)]
+    InsideTrampoline,
+    /// a test's stand-in or probe
+    #[cfg(test)]
+    TestOnly,
+}
+
+/// A command for the external program `program` that runs inside the sandbox of `policy` (SEC-060): the files and
+/// the network it may use, a budget and a clean environment where the policy says so. Where the system cannot
+/// confine it (SEC-061), the program runs as it is and the first such start of a session raises a notice.
+/// Every start of an external program in Shale's own code is made with this or with [`unconfined`] and not
+/// with `Command::new`; `tests/confined_programs.rs` and `tests/no_console_window.rs` check it. On Windows
+/// a program with a window (the release build is of the "windows" subsystem, BUILD-042) that starts a console
+/// program gets a console window flashing up for each run unless `CREATE_NO_WINDOW` is set (BUILD-043),
+/// which both do.
+pub fn confined(program: impl AsRef<OsStr>, policy: &Policy) -> Command {
+    let launch = sandbox::launch(program.as_ref(), policy);
+    let mut cmd = Command::new(&launch.program);
+    cmd.args(&launch.args);
+    hide_console(&mut cmd);
+    if !sandbox::arm(&mut cmd, policy, launch.wrapped) {
+        sandbox::notice::session().unconfined_start(program.as_ref(), &sandbox::unconfined_reason(policy));
+    } else if sandbox::sockets_reachable(policy) {
+        sandbox::notice::session().sockets_reachable_start(program.as_ref(), sandbox::HIDING_MISSING);
+    }
+    cmd
+}
+
+/// A command for `program` that runs with all the rights of the person, for the reason `why` (SEC-060). Like
+/// [`confined`], it hides the console window on Windows (BUILD-043).
+pub fn unconfined(program: impl AsRef<OsStr>, why: Why) -> Command {
+    tracing::trace!(?why, "a program is started without a sandbox");
     let mut cmd = Command::new(program);
     hide_console(&mut cmd);
     cmd
@@ -75,10 +119,11 @@ pub fn search_dirs(extra: &[PathBuf]) -> Vec<PathBuf> {
     dirs
 }
 
-/// The first file called `name` (with `.exe` on Windows) in `dirs`.
+/// The first file called `name` (with `.exe` on Windows) in `dirs`. An empty or relative folder
+/// (a `PATH` entry such as `` or `.`) is skipped: it would mean the current folder (SEC-049).
 pub fn find_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     let file = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
-    dirs.iter().map(|d| d.join(&file)).find(|p| p.is_file())
+    dirs.iter().filter(|d| d.is_absolute()).map(|d| d.join(&file)).find(|p| p.is_file())
 }
 
 /// The program `chosen` by the user when it is a file, else the first `name` found in `dirs`.
@@ -98,6 +143,19 @@ mod tests {
 
     fn temp(tag: &str) -> test_dir::TestDir {
         test_dir::TestDir::new(&format!("program-{tag}"))
+    }
+
+    // spec: SEC-049
+    #[cfg(unix)]
+    #[test]
+    fn sec_049_an_empty_or_relative_folder_is_not_searched() {
+        let d = temp("relative-path");
+        let here = std::env::current_dir().unwrap();
+        // a file in a relative folder is not found, one in an absolute folder is
+        let rel = d.strip_prefix(&here).map(Path::to_path_buf).unwrap_or_else(|_| PathBuf::from("."));
+        std::fs::write(d.join("sec049tool"), "x").unwrap();
+        assert_eq!(find_in("sec049tool", &[PathBuf::new(), PathBuf::from("."), rel]), None);
+        assert_eq!(find_in("sec049tool", &[PathBuf::new(), d.to_path_buf()]), Some(d.join("sec049tool")));
     }
 
     // spec: IMP-036

@@ -126,6 +126,7 @@ pub const COMMANDS: &[Command] = &[
         args: &[],
         options: &[
             Opt { long: "take-over", short: None, value: None, help: "take over a target that another vault published to", required: false },
+            Opt { long: "confirm-target", short: None, value: None, help: "confirm on this computer that the vault publishes to the address of its settings", required: false },
             Opt { long: "personal-data-checked", short: None, value: None, help: "publish although the notes hold what looks like personal data; you have checked it", required: false },
         ],
         dry_run: false,

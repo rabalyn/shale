@@ -366,3 +366,71 @@ fn an_interrupted_synced_rewrite_is_rolled_back_by_the_next_sync_and_asks_again(
     // the deletion is still queued: the person is asked again before any push
     assert!(matches!(run_ok(&repo, &d.env, &[red()], &Consent::No), Outcome::NeedsConsent(_)));
 }
+
+// spec: SEC-032
+#[test]
+fn a_redaction_names_only_plain_notes_and_files_below_the_media_folder_or_the_trash() {
+    for ok in [NOTE, ".trash/2026-11-28/Chat/Day.md", "Day.md"] {
+        assert!(note_path(ok).is_some(), "{ok}");
+    }
+    let outside = Path::new("a").join("b").join("..").join("c.md").to_string_lossy().into_owned();
+    let absolute = std::env::temp_dir().join("x.md").to_string_lossy().into_owned();
+    for bad in ["", "../x.md", "a/../x.md", outside.as_str(), absolute.as_str(), "a\\b.md", "x.txt", ".git/config.md", ".shale/rewrites.md", "a\nb.md"] {
+        assert!(note_path(bad).is_none(), "{bad:?}");
+    }
+    for ok in [PIC, ".trash/2026-11-28/z_media/a.png"] {
+        assert!(file_path(ok).is_some(), "{ok}");
+    }
+    for bad in ["", "z_media", "z_media/../x", "../z_media/a.png", "Notes/a.png", "x.png", absolute.as_str(), ".git/HEAD"] {
+        assert!(file_path(bad).is_none(), "{bad:?}");
+    }
+}
+
+// spec: SEC-032
+#[test]
+fn a_redaction_of_paths_outside_the_allowed_folders_changes_nothing_in_the_vault_or_beside_it() {
+    let d = test_dir::TestDir::new("purge-paths");
+    let vault = d.join("vault");
+    fs::create_dir_all(vault.join("z_media")).unwrap();
+    let beside = d.join("beside.md");
+    fs::write(&beside, secret_note()).unwrap();
+    let keep = vault.join("Keep.txt");
+    fs::write(&keep, "keep").unwrap();
+    let escape = Path::new("..").join("beside.md").to_string_lossy().into_owned();
+    let hostile = Redaction { note: beside.to_string_lossy().into_owned(), event_id: EVENT.into(), also: vec![escape.clone()], files: vec![keep.to_string_lossy().into_owned(), "Keep.txt".into(), escape] };
+    scrub_tree(&vault, std::slice::from_ref(&hostile)).unwrap();
+    assert_eq!(fs::read_to_string(&beside).unwrap(), secret_note());
+    assert!(keep.exists());
+}
+
+// spec: SEC-032
+#[cfg(unix)]
+#[test]
+fn a_redaction_does_not_follow_a_link_out_of_the_vault() {
+    let d = test_dir::TestDir::new("purge-links");
+    let vault = d.join("vault");
+    let outside = d.join("outside");
+    fs::create_dir_all(vault.join("z_media")).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("a.png"), "keep").unwrap();
+    std::os::unix::fs::symlink(&outside, vault.join("z_media").join("2026")).unwrap();
+    std::os::unix::fs::symlink(outside.join("a.png"), vault.join("z_media").join("b.png")).unwrap();
+    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec!["z_media/2026/a.png".into(), "z_media/b.png".into()] };
+    scrub_tree(&vault, &[r]).unwrap();
+    assert!(outside.join("a.png").exists());
+}
+
+// spec: SEC-033
+#[test]
+fn a_marker_of_a_remote_that_was_not_rewritten_is_not_taken_in_and_deletes_nothing() {
+    let d = devices("purge-forged");
+    // a marker that names a file of the vault is committed on top of the history, which is not rewritten
+    let marker = serde_json::json!({"rewrites": [{"id": "feedfeed", "time": 1, "redactions": [{"note": NOTE, "event_id": EVENT, "also": [], "files": ["z_media/mine.png"]}]}]});
+    write(&d.a, MARKER, &marker.to_string());
+    d.env.sync(&d.a);
+    write(&d.b, "z_media/mine.png", "the device's own file");
+    d.env.sync(&d.b);
+    assert_eq!(read(&d.b, "z_media/mine.png"), "the device's own file");
+    let applied = d.env.git.run(&d.b, &[OsStr::new("config"), OsStr::new("--get-all"), OsStr::new("shale.rewriteApplied")]).unwrap();
+    assert!(!String::from_utf8_lossy(&applied.stdout).contains("feedfeed"), "the marker is not taken in");
+}

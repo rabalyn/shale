@@ -1010,7 +1010,11 @@ pub struct Analysis {
 /// is left out, except a part that is nested too deeply, which is the `error` of the result.
 pub fn analyse(docx: &Path, work: &Path) -> Analysis {
     let none = Analysis { look: Look::default(), tagged: None, error: None };
-    let Ok(bytes) = crate::fsutil::read(docx) else { return none };
+    let bytes = match crate::limits::read_capped(docx, crate::limits::MAX_DOCX_FILE_BYTES) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return Analysis { error: Some("the Word file is too large to look at".to_string()), ..none },
+        Err(_) => return none,
+    };
     let dir = work.join("unzipped");
     if std::fs::create_dir_all(&dir).is_err() || archive::extract(&bytes, &dir).is_err() {
         return none;

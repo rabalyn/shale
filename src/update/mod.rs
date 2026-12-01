@@ -156,7 +156,17 @@ impl Backend {
     /// [`Backend::real`] for another system (tests of every system's download).
     pub fn real_for(source: Source, staging: PathBuf, os: &'static str, arch: &'static str) -> Backend {
         let (check_source, fetch_source) = (source.clone(), source);
-        Backend { check: Arc::new(move |cancel| check::fetch_latest(&check_source, cancel)), fetch: Arc::new(move |release, cancel| check::stage(&fetch_source, release, os, arch, &staging, cancel)), install: Arc::new(install::apply) }
+        Backend {
+            check: Arc::new(move |cancel| check::fetch_latest(&check_source, cancel)),
+            fetch: Arc::new(move |release, cancel| {
+                // an older release (a replayed old, signed file) is never installed over a newer program (UPD-030)
+                if !check::is_newer(CURRENT, &release.version) {
+                    return Err(format!("Shale {} is not newer than this Shale {CURRENT}, so it is not downloaded", release.version));
+                }
+                check::stage(&fetch_source, release, os, arch, &staging, cancel)
+            }),
+            install: Arc::new(install::apply),
+        }
     }
 }
 

@@ -23,10 +23,10 @@ pub fn site(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     Ok(Outcome { warnings: sink.warnings, ..Outcome::new(String::from_utf8_lossy(&text).trim_end(), data) })
 }
 
-/// `publish site [--take-over]` (SITE-066).
+/// `publish site [--take-over] [--confirm-target]` (SITE-066, SEC-030).
 pub fn publish(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let vault = ctx.vault(None)?;
-    let args = PublishArgs { vault, take_over: inv.flag("take-over"), personal_data_checked: inv.flag("personal-data-checked") };
+    let args = PublishArgs { vault, take_over: inv.flag("take-over"), confirm_target: inv.flag("confirm-target"), personal_data_checked: inv.flag("personal-data-checked") };
     let mut text = Vec::new();
     let mut sink = LineSink::new(ctx.say);
     site::publish(&args, &ctx.env.git, &ctx.env.config.media_libraries, &ctx.env.base, &mut text, &mut sink)?;

@@ -60,6 +60,8 @@ pub struct Draft {
     pub sign: bool,
     pub encrypt: bool,
     pub standard: crate::config::CryptoStandard,
+    /// The mail this answers was encrypted and its text is quoted (SEC-043): sending it unencrypted is asked about.
+    pub quotes_encrypted: bool,
 }
 
 impl Draft {
@@ -333,6 +335,8 @@ pub enum Confirm {
     ForgottenAttachment,
     /// S/MIME encryption with a Bcc: every recipient's certificate is listed in the message (ADR-0011 §4).
     BccVisibleInSmime,
+    /// The text of an encrypted mail is quoted in a mail that goes out unencrypted.
+    QuotesEncryptedInPlain,
 }
 
 impl Confirm {
@@ -341,6 +345,7 @@ impl Confirm {
             Confirm::NoSubject => "This mail has no subject. Send it anyway?",
             Confirm::NoBody => "This mail has no text. Send it anyway?",
             Confirm::ForgottenAttachment => "The text mentions an attachment, but nothing is attached. Send it anyway?",
+            Confirm::QuotesEncryptedInPlain => "This mail answers an encrypted mail and quotes it, but it is not encrypted, so what was kept secret goes out in the clear. Send it unencrypted anyway?",
             Confirm::BccVisibleInSmime => "S/MIME lists the certificate of every recipient in the encrypted message, so the people who get it can tell who was on Bcc (OpenPGP hides them). Send it anyway?",
         }
     }
@@ -373,6 +378,9 @@ pub fn confirmations(d: &Draft) -> Vec<Confirm> {
     }
     if d.encrypt && d.standard == crate::config::CryptoStandard::Smime && !d.bcc.trim().is_empty() {
         v.push(Confirm::BccVisibleInSmime);
+    }
+    if d.quotes_encrypted && !d.encrypt {
+        v.push(Confirm::QuotesEncryptedInPlain);
     }
     v
 }
@@ -917,5 +925,17 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.len(), 13 + 1 + 8);
         assert!(a.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'));
+    }
+
+    // spec: MAIL-244
+    #[test]
+    fn an_answer_that_quotes_an_encrypted_mail_asks_before_it_goes_out_unencrypted() {
+        let mut d = Draft { subject: "Re: x".into(), body: "thanks".into(), quotes_encrypted: true, ..Draft::default() };
+        assert!(confirmations(&d).contains(&Confirm::QuotesEncryptedInPlain));
+        d.encrypt = true;
+        assert!(!confirmations(&d).contains(&Confirm::QuotesEncryptedInPlain));
+        let plain = Draft { subject: "Re: x".into(), body: "thanks".into(), ..Draft::default() };
+        assert!(!confirmations(&plain).contains(&Confirm::QuotesEncryptedInPlain));
+        assert!(Confirm::QuotesEncryptedInPlain.question().contains("not encrypted"));
     }
 }

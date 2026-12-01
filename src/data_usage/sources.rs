@@ -128,7 +128,7 @@ mod tests {
         }
     }
 
-    // spec: USE-031, DEV-062
+    // spec: USE-031, DEV-088
     #[test]
     fn use_031_every_cache_belongs_to_a_source_and_every_source_names_its_caches_by_their_ids() {
         let all: Vec<String> = CacheId::ALL.iter().map(|id| cache_name(*id)).collect();
@@ -143,7 +143,7 @@ mod tests {
         }
     }
 
-    // spec: USE-031, DEV-062
+    // spec: USE-031, DEV-088
     #[test]
     fn use_031_the_retention_settings_of_the_sources_are_the_keys_of_the_caches_settings_and_the_cleanup_prunes_their_caches() {
         let keys: Vec<String> = serde_json::to_value(crate::config::CacheRetention::default()).unwrap().as_object().unwrap().keys().map(|k| format!("caches.{k}")).collect();
@@ -170,7 +170,7 @@ mod tests {
         }
     }
 
-    // spec: USE-031, DEV-062
+    // spec: USE-031, DEV-088
     #[test]
     fn use_031_every_line_of_saved_outside_the_vault_belongs_to_a_source() {
         let d = test_dir::TestDir::new("usage-sources");
@@ -186,7 +186,7 @@ mod tests {
         assert!(scan::ZAMMAD_RETIRED_LABEL.starts_with("Zammad tickets retired"));
     }
 
-    // spec: USE-031, DEV-062
+    // spec: USE-031, DEV-088
     #[test]
     fn use_031_the_audit_table_of_the_spec_has_a_row_for_every_source_and_says_missing_where_the_table_has_a_gap() {
         let spec = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/spec/vault-and-files.md")).unwrap();

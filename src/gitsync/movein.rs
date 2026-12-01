@@ -78,6 +78,8 @@ fn copy_check_and_place(git: &Git, vault: &Path, source: &Path, moving: &Path) -
     dir_arg.push(moving);
     git.ok(vault, &[dir_arg.as_os_str(), OsStr::new("fsck"), OsStr::new("--no-dangling")]).map_err(|e| format!("the copy of the history did not pass the check ({e}), so nothing was moved"))?;
     crate::fsutil::rename_noreplace(moving, &vault.join(".git")).map_err(|e| format!("could not put the history into the vault ({}): {e}", vault.join(".git").display()))?;
+    // the history is Shale's own, moved: trusted before any git runs in it (SEC-029)
+    super::known::trust(vault).map_err(|e| e.to_string())?;
     // now it is the vault's own repository: git finds the work tree by itself
     git.ok(vault, &[OsStr::new("config"), OsStr::new("core.bare"), OsStr::new("false")])?;
     let unset = git.run(vault, &[OsStr::new("config"), OsStr::new("--unset"), OsStr::new("core.worktree")])?;

@@ -110,6 +110,16 @@ pub fn to_bytes<T: Serialize>(value: &T) -> Vec<u8> {
 /// Save atomically if `writable` and the content differs from the file (so an unchanged vault
 /// gives git sync nothing to commit). Returns whether the file was written.
 pub fn save<T: Serialize>(path: &Path, value: &T, writable: bool) -> std::io::Result<bool> {
+    save_as(path, value, writable, false)
+}
+
+/// [`save`] for a file only the owner may read, in a folder only the owner may enter (the undo
+/// history holds note text, SEC-048).
+pub fn save_private<T: Serialize>(path: &Path, value: &T, writable: bool) -> std::io::Result<bool> {
+    save_as(path, value, writable, true)
+}
+
+fn save_as<T: Serialize>(path: &Path, value: &T, writable: bool, private: bool) -> std::io::Result<bool> {
     if !writable {
         return Ok(false);
     }
@@ -118,9 +128,17 @@ pub fn save<T: Serialize>(path: &Path, value: &T, writable: bool) -> std::io::Re
         return Ok(false);
     }
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+        if private {
+            crate::fsutil::ensure_private_dir(dir)?;
+        } else {
+            std::fs::create_dir_all(dir)?;
+        }
     }
-    crate::fsutil::write_atomic(path, &bytes)?;
+    if private {
+        crate::fsutil::write_atomic_private(path, &bytes)?;
+    } else {
+        crate::fsutil::write_atomic(path, &bytes)?;
+    }
     Ok(true)
 }
 
@@ -133,7 +151,7 @@ pub fn broken_name(path: &Path) -> PathBuf {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut out = path.with_file_name(format!("{name}.broken-{stamp}"));
     let mut n = 1;
-    while out.exists() {
+    while std::fs::symlink_metadata(&out).is_ok() {
         out = path.with_file_name(format!("{name}.broken-{stamp}-{n}"));
         n += 1;
     }
@@ -237,6 +255,9 @@ pub struct PublishSettings {
     /// Download the images from the web that a published note shows (`![alt](https://…)`) through the cache of #741 and publish them
     /// with the site (EDIT-186, #793); off: they stay links.
     pub web_images: bool,
+    /// Publish the files from outside the vault (a library link `@Name/…` or a `file://` link) that a published note shows
+    /// (SITE-036, SITE-096); off: they are a placeholder and a warning, and nothing of them leaves this computer.
+    pub outside_media: bool,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -842,11 +863,16 @@ impl VaultData {
             return Ok(());
         }
         let mut errors = vec![];
-        match save(&Self::settings_path(&self.root), &self.settings, self.settings_writable) {
+        // `.shale/` or a file in it that is a link would send the write out of the vault (SEC-047);
+        // the state file is in the device-local folder, which is outside the vault when it is synced
+        let checked = |p: PathBuf| if p.starts_with(&self.root) { crate::vault::write_path(&self.root, &p) } else { Ok(p) };
+        let settings = checked(Self::settings_path(&self.root)).and_then(|p| save(&p, &self.settings, self.settings_writable));
+        match settings {
             Ok(w) => self.settings_existed |= w,
             Err(e) => errors.push(format!("Could not save the vault settings: {e}")),
         }
-        match save(&Self::state_path(&self.root), &self.state, self.state_writable) {
+        let state = checked(Self::state_path(&self.root)).and_then(|p| save(&p, &self.state, self.state_writable));
+        match state {
             Ok(w) => self.state_existed |= w,
             Err(e) => errors.push(format!("Could not save the vault state: {e}")),
         }
@@ -875,6 +901,30 @@ mod tests {
         assert_eq!(s.people_dir, "Adressbuch");
         assert_eq!(s.sync.interval_minutes, 9);
         assert!(s.sync.enabled);
+    }
+
+    // spec: SEC-047
+    #[cfg(unix)]
+    #[test]
+    fn sec_047_the_settings_are_not_saved_through_a_link() {
+        let d = tmp("linked-settings");
+        let outside = tmp("linked-settings-outside");
+        std::os::unix::fs::symlink(&*outside, d.join(".shale")).unwrap();
+        let mut data = VaultData { root: d.to_path_buf(), settings_writable: true, state_writable: true, ..VaultData::default() };
+        assert!(data.save().is_err());
+        assert_eq!(std::fs::read_dir(&*outside).unwrap().count(), 0, "nothing reached the folder behind the link");
+    }
+
+    // spec: SEC-048
+    #[cfg(unix)]
+    #[test]
+    fn sec_048_a_private_save_makes_an_owner_only_file_in_an_owner_only_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("private-save");
+        let p = d.join("undo").join("a.json");
+        assert!(save_private(&p, &serde_json::json!({"version": 1}), true).unwrap());
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(p.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     // spec: PPL-001, ZAM-060

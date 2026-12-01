@@ -18,18 +18,26 @@
 //! - `trust` and `trust_ui`: whether the device is verified, the key backup, the verification with another
 //!   device and the recovery key (CHAT-300…), as plain types and the dialogs that show them.
 //! - `media`: decrypted attachments and pictures, cached in memory, shown as textures.
+//! - `composer`: the input box under a room's timeline, its draft, the conversion of Markdown to the HTML subset of the
+//!   Matrix spec, the undo hold and the typing notices (CHAT-502…CHAT-518, #847).
+//! - `receipts`: when a read receipt goes out (CHAT-517).
 //! - `view` (the tab), `item_ui` (one timeline item), `sidebar_pane`, `accounts_ui` (settings).
 //!
-//! Read-only: nothing is sent to a server. Sending will add variants to [`ChatCommand`].
+//! Read-only toward every real server except for the commands that the person starts in the box and the menus
+//! ([`ChatCommand::Send`], `SendFile`, `Cancel`, `Retry`, `Edit`, `Delete`, `Reply`, `SendThread`, `React`, `Typing`, `MarkRead`, `ResolveIdentity`, `SetNotifyMode`), which only
+//! `matrix/chat_send.rs` carries out (CHAT-501, #847).
 
 pub mod accounts_ui;
 pub mod archive;
 pub mod backend;
+pub mod composer;
 pub mod fake;
 pub mod item_ui;
 pub mod jump;
 pub mod media;
 pub mod notify;
+pub mod notify_ui;
+pub mod receipts;
 pub mod rooms;
 pub mod sidebar_pane;
 pub mod signin_ui;
@@ -136,6 +144,17 @@ pub struct AccountInfo {
     pub backup: trust::BackupStatus,
 }
 
+/// Whether a room is encrypted (CHAT-514): the SDK's `EncryptionState`. A message is not written to a room whose
+/// state is not known yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Encryption {
+    Encrypted,
+    /// the server and its administrators can read the room
+    Plain,
+    #[default]
+    Unknown,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoomKind {
     Space,
@@ -158,7 +177,10 @@ pub struct RoomSummary {
     /// what the account's push rules say about this room (CHAT-170): the counts above are all
     /// there is, `notify::badge` says which of them show
     pub notify: NotifyMode,
-    pub encrypted: bool,
+    /// whether the room is end-to-end encrypted, as far as the device knows (CHAT-514)
+    pub encryption: Encryption,
+    /// how many people are in the room (joined), 0 when not known: what a file sent to it reaches (CHAT-525)
+    pub members: u64,
     /// unix seconds of the last event
     pub last_activity: i64,
     /// the beginning of the last message
@@ -329,6 +351,58 @@ pub struct Reaction {
     pub own: bool,
 }
 
+/// How far an event of an encrypted room can be trusted to be from who it says (SEC-052): the SDK's shield of the
+/// event. A message that is not `Sound` looks like any other one, so the window and the archive say it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shield {
+    /// nothing to say: the room is not encrypted, or the sender's device is verified (or a message that cannot be read)
+    #[default]
+    Sound,
+    /// the sender is not verified: Shale cannot vouch that the message is from them
+    Unverified,
+    /// the sender's device is unknown, was changed or does not match: the message may not be from who it says
+    Suspect,
+    /// the room is encrypted and this message was not: anyone with access to the server could have written it
+    InTheClear,
+}
+
+impl Shield {
+    /// The sentence that goes with the badge and the archive's marker; None for `Sound`.
+    pub fn words(self) -> Option<&'static str> {
+        match self {
+            Shield::Sound => None,
+            Shield::Unverified => Some("Not verified: the sender or their device is not verified, so this message may not be from them."),
+            Shield::Suspect => Some("Not trusted: the sending device is unknown or does not match the sender, so this message may not be from them."),
+            Shield::InTheClear => Some("Not encrypted: this message was sent in the clear into an encrypted room, so it may not be from who it says."),
+        }
+    }
+
+    /// The short word of the badge; None for `Sound`.
+    pub fn badge(self) -> Option<&'static str> {
+        match self {
+            Shield::Sound => None,
+            Shield::Unverified => Some("unverified"),
+            Shield::Suspect => Some("not trusted"),
+            Shield::InTheClear => Some("not encrypted"),
+        }
+    }
+}
+
+/// Where a message of this account that has not reached the server stands (CHAT-510): the SDK's local echo, in words.
+/// An event the server has carries none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SendState {
+    /// on its way (`NotSentYet`), or waiting in the send queue, which is stored: after a restart too
+    Sending,
+    /// a file that is being uploaded, `percent` of it so far (CHAT-528: "Uploading photo.png 40 %")
+    Uploading { percent: u8 },
+    /// the queue waits for the connection or for the account to come back, and sends by itself
+    Waiting,
+    /// the queue gave up on it until the person says so: `why` is in words and never holds the message's text;
+    /// `identity` is the person whose device or identity stopped the send (CHAT-516)
+    Failed { why: String, identity: Option<String> },
+}
+
 /// One event of a timeline. The ids stay on the item: archiving needs them (#762).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EventItem {
@@ -346,6 +420,11 @@ pub struct EventItem {
     pub thread_root: Option<String>,
     /// a thread's root: how many replies it has
     pub thread: Option<ThreadSummary>,
+    /// how far the event can be trusted to be from its sender (SEC-052)
+    pub shield: Shield,
+    /// a local echo that the server does not have yet (CHAT-510); its `event_id` is the SDK's own id of the item, not
+    /// an event id, and **the archive never takes it** (CHAT-511)
+    pub send: Option<SendState>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -387,7 +466,8 @@ pub enum Pagination {
     Done,
 }
 
-/// What the window asks of a source. Sending messages will add variants here.
+/// What the window asks of a source. Sending messages adds variants here (CHAT-501), each issued by the window on a
+/// person's action in the input box, and handled by `matrix/chat_send.rs` in the real source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatCommand {
     /// start the timeline of a room: the latest items arrive as a `Reset`
@@ -413,6 +493,112 @@ pub enum ChatCommand {
     /// verify this device, enter the recovery key (CHAT-300): the one thing besides the sign-in that writes to the
     /// server, and only what verification and the key backup need
     Trust(trust::TrustCmd),
+    /// a message of the box, whose hold is over (CHAT-509): the Markdown as typed after the rewrite of CHAT-505, and its
+    /// HTML subset (no HTML: a plain message). The real source gives it to the SDK's send queue (CHAT-510).
+    Send { room: String, message: Outgoing },
+    /// a file of the vault, after the person confirmed it (CHAT-525) and its text went (CHAT-528): the real source gives it
+    /// to the room's send queue as `m.file` (or `m.image`, `m.video`, `m.audio`), encrypted by the SDK in an encrypted room
+    /// (CHAT-501). Answered as `FileQueued` or `FileNotSent`.
+    SendFile { room: String, file: FileOut },
+    /// ask for the largest file the account's server takes (CHAT-524, CHAT-525): answered as `UploadLimit`. Reads only.
+    UploadLimit,
+    /// change a room's notification mode on the server (CHAT-530, #800): the one write the room menu starts; answered
+    /// by the changed list of rooms (CHAT-170), or `NotifyModeFailed`
+    SetNotifyMode { room: String, mode: notify::NotifyMode },
+    /// take back a message that has not reached the server (CHAT-510): `item` is the `event_id` of its local echo
+    Cancel { room: String, item: String },
+    /// try a message that failed again (CHAT-510)
+    Retry { room: String, item: String },
+    /// an edit of an own message of the box, whose hold is over (CHAT-533): `item` is the event id of the message; the
+    /// message is the text as typed after the rewrite of CHAT-505 and its HTML subset, like a new one. The real source
+    /// gives it to `Timeline::edit`, which sends the `m.replace`.
+    Edit { room: String, item: String, message: Outgoing },
+    /// delete an own sent message for everyone (CHAT-534), after the dialog that named the room; `reason` is the
+    /// redaction's. The purge of the archive follows the redaction that the sync brings, not this command (CHAT-438).
+    Delete { room: String, item: String, reason: Option<String> },
+    /// a message of the box of a thread's panel, whose hold is over (CHAT-536): the real source sends it through the thread's
+    /// timeline (`Timeline::send`), which makes it a thread reply with the reply fallback
+    SendThread { room: String, root: String, message: Outgoing },
+    /// a reply to a message, whose hold is over (CHAT-535): `timeline` is the one the box is under (the room's, or a thread's),
+    /// `to` the event id of the message answered. The real source gives it to `Timeline::send_reply`.
+    Reply { timeline: TimelineId, to: String, message: Outgoing },
+    /// toggle the account's own reaction `key` on the message `item` of a timeline (CHAT-537): added when it is not there,
+    /// taken back when it is. No hold, no question; a failure comes as `ChatUpdate::Error`.
+    React { timeline: TimelineId, item: String, key: String },
+    /// tell the room that the person types, or no longer does (CHAT-518); only issued when the setting is on
+    Typing { room: String, on: bool },
+    /// tell the room that the person has read it (CHAT-517); only issued when the setting is on
+    MarkRead { room: String, public: bool },
+    /// a person whose device or identity stopped a send: stop trusting them, or trust their new identity (CHAT-516),
+    /// after the person confirmed it in a dialog that names them
+    ResolveIdentity { user: String, action: IdentityAction },
+}
+
+/// A file to send (CHAT-528): its name (never its path, CHAT-527), its type and its bytes, which were read after the
+/// confirmation and are those that were confirmed (CHAT-524). The bytes are **never printed**.
+#[derive(Clone, PartialEq, Eq)]
+pub struct FileOut {
+    pub name: String,
+    pub mime: String,
+    pub bytes: Arc<Vec<u8>>,
+}
+
+impl std::fmt::Debug for FileOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "FileOut({}, {} bytes)", self.mime, self.bytes.len())
+    }
+}
+
+/// What the person decided about someone whose identity changed (CHAT-516).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdentityAction {
+    /// the verification of that person is withdrawn
+    Withdraw,
+    /// their new identity is trusted as it is now
+    Pin,
+}
+
+/// How the sending settings reach the Matrix client (CHAT-516, CHAT-517): global, for every account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct SendPolicy {
+    /// `chat_exclude_insecure_devices`
+    pub exclude_insecure: bool,
+    /// `chat_read_receipts`
+    pub receipts: ReceiptMode,
+}
+
+/// The values of `chat_read_receipts` (CHAT-517).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ReceiptMode {
+    #[default]
+    Off,
+    Private,
+    Public,
+}
+
+impl ReceiptMode {
+    /// The value of the setting; anything else is `off`, the default.
+    pub fn parse(value: &str) -> ReceiptMode {
+        match value {
+            "private" => ReceiptMode::Private,
+            "public" => ReceiptMode::Public,
+            _ => ReceiptMode::Off,
+        }
+    }
+}
+
+/// A message to send: the plain text and the HTML subset of CHAT-503. What the person wrote is **never printed** (the
+/// `Debug` of a command says how long it is, as the updates do), so it cannot end up in a log or a panic message.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Outgoing {
+    pub body: String,
+    pub html: Option<String>,
+}
+
+impl std::fmt::Debug for Outgoing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Outgoing({} characters, {})", self.body.chars().count(), if self.html.is_some() { "with HTML" } else { "plain" })
+    }
 }
 
 /// What a source delivers.
@@ -456,6 +642,59 @@ pub enum ChatUpdate {
     },
     /// the devices of the account, the verification and the recovery key (CHAT-300)
     Trust(trust::TrustUpdate),
+    /// the answer to `SetNotifyMode` that failed: nothing was changed (CHAT-530)
+    NotifyModeFailed {
+        room: String,
+        why: String,
+    },
+    /// the account's client was built again (the key recipient strategy changed, CHAT-516): the window asks for its open
+    /// timelines again
+    #[cfg(feature = "matrix")]
+    Restarted,
+    /// a message was saved in the send queue, which is stored: it goes out even if Shale is closed now (CHAT-509, CHAT-510)
+    Queued {
+        room: String,
+    },
+    /// a message could not be handed to the send queue (CHAT-509, CHAT-510): it goes back to the box with the reason
+    NotSent {
+        room: String,
+        message: Outgoing,
+        why: String,
+    },
+    /// a reply, or a message of a thread's box, could not be handed to the SDK (CHAT-535, CHAT-536): the text goes back to the
+    /// box it came from (`timeline` says which), with the strip of the reply it answered (`reply`: the event id), and the reason
+    NotSentIn {
+        timeline: TimelineId,
+        reply: Option<String>,
+        message: Outgoing,
+        why: String,
+    },
+    /// a file is saved in the send queue (CHAT-528): it shows in the timeline as a local echo with its progress
+    FileQueued {
+        room: String,
+        name: String,
+    },
+    /// a file could not be handed to the send queue (CHAT-528, CHAT-529): `why` is in words and holds nothing of the file
+    FileNotSent {
+        room: String,
+        name: String,
+        why: String,
+    },
+    /// the largest file the account's server takes, when it said (CHAT-524)
+    UploadLimit(Option<u64>),
+    /// an edit could not be handed to the SDK (CHAT-533): the text goes back to the box, in edit mode, with the reason
+    EditNotSent {
+        room: String,
+        item: String,
+        message: Outgoing,
+        why: String,
+    },
+    /// a deletion could not be made (CHAT-534): the message stays, and says why in words
+    DeleteFailed {
+        room: String,
+        item: String,
+        why: String,
+    },
     /// something went wrong that the person should hear about
     Error(String),
 }
@@ -490,6 +729,17 @@ impl std::fmt::Debug for ChatUpdate {
             // the texts of the messages are not printed (only how many there are)
             ChatUpdate::ArchiveEvents { room, events, failed } => f.debug_struct("ArchiveEvents").field("room", room).field("events", &events.len()).field("failed", failed).finish(),
             ChatUpdate::Trust(t) => f.debug_tuple("Trust").field(t).finish(),
+            ChatUpdate::NotifyModeFailed { room, why } => f.debug_struct("NotifyModeFailed").field("room", room).field("why", why).finish(),
+            #[cfg(feature = "matrix")]
+            ChatUpdate::Restarted => f.write_str("Restarted"),
+            ChatUpdate::Queued { room } => f.debug_struct("Queued").field("room", room).finish(),
+            ChatUpdate::NotSent { room, message, why } => f.debug_struct("NotSent").field("room", room).field("message", message).field("why", why).finish(),
+            ChatUpdate::NotSentIn { timeline, reply, message, why } => f.debug_struct("NotSentIn").field("timeline", timeline).field("reply", reply).field("message", message).field("why", why).finish(),
+            ChatUpdate::FileQueued { room, name } => f.debug_struct("FileQueued").field("room", room).field("name", name).finish(),
+            ChatUpdate::FileNotSent { room, name, why } => f.debug_struct("FileNotSent").field("room", room).field("name", name).field("why", why).finish(),
+            ChatUpdate::UploadLimit(l) => f.debug_tuple("UploadLimit").field(l).finish(),
+            ChatUpdate::EditNotSent { room, item, message, why } => f.debug_struct("EditNotSent").field("room", room).field("item", item).field("message", message).field("why", why).finish(),
+            ChatUpdate::DeleteFailed { room, item, why } => f.debug_struct("DeleteFailed").field("room", room).field("item", item).field("why", why).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
         }
     }

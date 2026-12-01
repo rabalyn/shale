@@ -236,6 +236,7 @@ impl ShaleApp {
             if let Some(found) = self.update.found.clone() {
                 let mut close = false;
                 let resp = crate::dialog::Dialog::new("update-notes", format!("What's new in Shale {}", found.release.version)).width(560.0).show(ctx, |ui| {
+                    ui.label("These notes come from GitHub and are not signed; the file to install is checked separately.");
                     egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                         let notes = if found.release.notes.trim().is_empty() { "The release has no notes." } else { found.release.notes.trim() };
                         theme::paragraph(ui, notes);

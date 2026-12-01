@@ -169,7 +169,7 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
             (rel.clone(), title)
         })
         .collect();
-    let env = Env { vault, layout: &layout, titles: &titles };
+    let env = Env { vault, layout: &layout, titles: &titles, outside_media: settings.publish.outside_media };
     let mut st = State::default();
     let mut files: Vec<OutFile> = Vec::new();
     let mut notes = Vec::new();

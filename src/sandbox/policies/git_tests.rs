@@ -1,0 +1,325 @@
+//! The policies of git on the vault's repositories (SEC-060, SEC-B13): what the local and the remote operations read,
+//! write and connect to (pure, on every system). The real git against the kernel is in `gitsync/confine_tests.rs`.
+
+use super::*;
+use crate::sandbox::Env;
+use std::collections::HashMap;
+
+fn lookup(vars: &[(&str, &Path)]) -> impl Fn(&str) -> Option<OsString> {
+    // never the system's own `/etc/gitconfig` of the machine the test runs on
+    let mut map: HashMap<String, OsString> = HashMap::from([("GIT_CONFIG_SYSTEM".to_string(), OsString::from("/dev/null"))]);
+    map.extend(vars.iter().map(|(k, v)| (k.to_string(), v.as_os_str().to_os_string())));
+    move |name: &str| map.get(name).cloned()
+}
+
+fn has(list: &[PathBuf], path: &Path) -> bool {
+    list.iter().any(|p| p == path)
+}
+
+/// A home with a git configuration that includes another file and names an ignore file.
+fn home_with_config(tag: &str) -> test_dir::TestDir {
+    let home = test_dir::TestDir::new(tag);
+    std::fs::write(home.join(".gitconfig"), format!("[user]\n\tname = t\n[include]\n\tpath = work.conf\n[includeIf \"gitdir:~/work/\"]\n\tpath = {}\n[core]\n\texcludesFile = ~/.gitignore_global\n", home.join("elsewhere.conf").display()))
+        .unwrap();
+    std::fs::write(home.join("work.conf"), "[include]\n\tpath = nested.conf\n").unwrap();
+    home
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_git_local_reads_the_system_and_the_persons_git_files_and_writes_the_vault_and_its_temporary_folder_only() {
+    let dir = test_dir::TestDir::new("policy-git-local");
+    let home = home_with_config("policy-git-home");
+    let (vault, store, temp) = (dir.join("vault"), dir.join("store"), dir.join("tmp"));
+    let env = lookup(&[("HOME", home.path())]);
+    let stores = [store.clone()];
+    let p = local(&GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &stores, temp: &temp, env: &env });
+    assert!(has(&p.read, Path::new("/usr")) && has(&p.read, Path::new("/etc")), "the system: {:?}", p.read);
+    for file in [".gitconfig", "work.conf", "nested.conf", "elsewhere.conf", ".gitignore_global"] {
+        assert!(has(&p.read, &home.join(file)), "the configuration file {file} is read: {:?}", p.read);
+    }
+    assert!(has(&p.read, &home.join(".config").join("git")), "the folder of git in the configuration folder");
+    let standins = crate::sandbox::policies::test_writes();
+    let written: Vec<&Path> = p.write.iter().filter(|w| !standins.contains(w)).map(PathBuf::as_path).collect();
+    assert_eq!(written, [Path::new("/dev/null"), vault.as_path(), store.as_path(), temp.as_path()], "the vault, the history store and the temporary folder, and nothing of the person's home");
+    assert!(!p.network && p.ports.is_empty(), "no network");
+    assert!(!has(&p.read, &home.join(".ssh")) && !p.read.contains(&home.to_path_buf()), "no ssh keys, not the home: {:?}", p.read);
+    assert_eq!(p.env, Env::Inherit, "the person's own variables reach git: the policy is about files and network");
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_git_reads_what_the_variables_of_the_person_name_and_the_programs_of_its_path() {
+    let dir = test_dir::TestDir::new("policy-git-vars");
+    let (bin, helper, key) = (dir.join("tools"), dir.join("shale"), dir.join("keys").join("id"));
+    let ssh_cmd = OsString::from(format!("ssh -i '{}' -o IdentitiesOnly=yes -o BatchMode=yes -o 'UserKnownHostsFile={}'", key.display(), dir.join("keys").join("hosts").display()));
+    let env = move |name: &str| match name {
+        "PATH" => Some(std::env::join_paths([bin.clone(), PathBuf::from("relative")]).unwrap()),
+        "GIT_ASKPASS" | "SSH_ASKPASS" => Some(helper.clone().into_os_string()),
+        "GIT_SSH_COMMAND" => Some(ssh_cmd.clone()),
+        "GIT_CONFIG_GLOBAL" | "GIT_CONFIG_SYSTEM" => Some(OsString::from("/dev/null")),
+        _ => None,
+    };
+    let temp = dir.join("tmp");
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &dir.join("v"), git_dirs: &[], temp: &temp, env: &env };
+    let p = local(&run);
+    assert!(has(&p.read, &dir.join("tools")), "git starts git-lfs and the credential helpers from PATH");
+    assert!(!p.read.iter().any(|r| r == Path::new("relative")), "a relative PATH entry is left out (SEC-049)");
+    assert!(has(&p.read, &dir.join("shale")), "the askpass helper is Shale itself: it runs inside git's sandbox");
+    assert!(!has(&p.read, &key), "the keys of an ssh command are for the remote operations");
+    let r = remote(&run, &Remote::Ssh(None));
+    assert!(has(&r.read, &key) && has(&r.read, &dir.join("keys").join("hosts")), "the key and known_hosts file that Shale's ssh command names: {:?}", r.read);
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_git_remote_operations_use_the_network_to_the_remotes_port_and_read_ssh_files() {
+    let dir = test_dir::TestDir::new("policy-git-remote");
+    let home = test_dir::TestDir::new("policy-git-remote-home");
+    let (vault, temp) = (dir.join("vault"), dir.join("tmp"));
+    let env = lookup(&[("HOME", home.path())]);
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &temp, env: &env };
+    let ssh = remote(&run, &Remote::Ssh(None));
+    assert!(ssh.network);
+    assert_eq!(ssh.ports, [22, 80, 443], "ssh, and the web ports of the LFS endpoint of an ssh remote");
+    assert!(has(&ssh.read, &home.join(".ssh")), "config, keys and known_hosts");
+    assert!(has(&ssh.write, &home.join(".ssh").join("known_hosts")) && !has(&ssh.write, &home.join(".ssh")), "known_hosts may grow, the keys cannot be changed: {:?}", ssh.write);
+    assert!(has(&ssh.write, &vault) && has(&ssh.write, &temp), "and the local policy");
+    assert_eq!(remote(&run, &Remote::Ssh(Some(2222))).ports, [80, 443, 2222]);
+    assert_eq!(remote(&run, &Remote::Web(443)).ports, [80, 443]);
+    assert_eq!(remote(&run, &Remote::Web(3000)).ports, [80, 443, 3000]);
+    let bare = dir.join("remote.git");
+    std::fs::create_dir_all(bare.join("objects")).unwrap();
+    std::fs::write(bare.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    let local = remote(&run, &Remote::Local(bare.clone()));
+    assert!(!local.network, "a remote in a folder of this computer needs no network");
+    let real = std::fs::canonicalize(&bare).unwrap();
+    assert!(has(&local.read, &real) && has(&local.write, &real), "but its folder is read and written (a push)");
+    assert!(!has(&local.read, &home.join(".ssh")));
+    let unknown = remote(&run, &Remote::Unknown);
+    assert!(unknown.network && unknown.ports.is_empty(), "an address that is not understood may go to any port");
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_proxy_or_a_per_host_ssh_setting_lets_a_remote_operation_use_any_port() {
+    let dir = test_dir::TestDir::new("policy-git-elsewhere");
+    let temp = dir.join("tmp");
+    let plain = test_dir::TestDir::new("policy-git-elsewhere-plain");
+    std::fs::create_dir_all(plain.join(".ssh")).unwrap();
+    std::fs::write(plain.join(".ssh").join("config"), "# Port 2222\nHost *\n\tIdentitiesOnly yes\n").unwrap();
+    let ports = |vars: &[(&str, &Path)]| {
+        let env = lookup(vars);
+        remote(&GitRun { program: Path::new("/usr/bin/git"), dir: &dir.join("v"), git_dirs: &[], temp: &temp, env: &env }, &Remote::Ssh(None)).ports
+    };
+    assert_eq!(ports(&[("HOME", plain.path())]), [22, 80, 443], "an ssh config without a port or a proxy keeps the port");
+    for (setting, text) in
+        [("Port", "Host git\n\tPort 2222\n"), ("ProxyCommand", "Host *\n\tProxyCommand nc %h %p\n"), ("ProxyJump", "Host x\n\tProxyJump bastion\n"), ("Include", "Include conf.d/*\n"), ("Match", "Match host x\n\tUser u\n")]
+    {
+        let home = test_dir::TestDir::new("policy-git-elsewhere-home");
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::write(home.join(".ssh").join("config"), text).unwrap();
+        assert!(ports(&[("HOME", home.path())]).is_empty(), "{setting} in ~/.ssh/config: any port");
+    }
+    let proxy = Path::new("http://proxy.example:3128");
+    assert!(ports(&[("HOME", plain.path()), ("https_proxy", proxy)]).is_empty(), "a proxy variable");
+    assert!(ports(&[("HOME", plain.path()), ("GIT_SSH", Path::new("/opt/ssh-wrapper"))]).is_empty(), "another ssh program");
+    let configured = test_dir::TestDir::new("policy-git-elsewhere-config");
+    std::fs::write(configured.join(".gitconfig"), "[url \"ssh://git@host:2200/\"]\n\tinsteadOf = gh:\n").unwrap();
+    assert!(ports(&[("HOME", configured.path())]).is_empty(), "an insteadOf rewrite can send an address to another port");
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_the_address_of_a_remote_says_where_the_operation_goes() {
+    let dir = Path::new("/work/vault");
+    let of = |u: &str| Remote::of_url(u, dir);
+    assert_eq!(of("https://example.org/a/b.git"), Remote::Web(443));
+    assert_eq!(of("https://user:pw@example.org:8443/a.git"), Remote::Web(8443));
+    assert_eq!(of("http://127.0.0.1:3000/a.git"), Remote::Web(3000));
+    assert_eq!(of("git://example.org/a.git"), Remote::Web(9418));
+    assert_eq!(of("ssh://git@example.org/a.git"), Remote::Ssh(None));
+    assert_eq!(of("ssh://git@example.org:2222/a.git"), Remote::Ssh(Some(2222)));
+    assert_eq!(of("ssh://git@[::1]/a.git"), Remote::Ssh(None));
+    assert_eq!(of("git@example.org:user/a.git"), Remote::Ssh(None));
+    assert_eq!(of("example.org:a.git"), Remote::Ssh(None));
+    assert_eq!(of("ftp://example.org/a.git"), Remote::Unknown);
+    assert_eq!(of(""), Remote::Unknown);
+    // folders: never the network
+    assert_eq!(of("../remote.git"), Remote::Local(dir.join("../remote.git")));
+    assert_eq!(of("remote.git"), Remote::Local(dir.join("remote.git")));
+    let abs = std::env::temp_dir().join("remote.git");
+    assert_eq!(of(&abs.to_string_lossy()), Remote::Local(abs.clone()));
+    assert_eq!(of("file:///srv/git/a.git"), Remote::Local(PathBuf::from("/srv/git/a.git")));
+    assert_eq!(of("file:///C:/srv/a.git"), Remote::Local(PathBuf::from("C:/srv/a.git")));
+    assert_eq!(of("file:///srv/a%20b.git"), Remote::Unknown, "an escaped address is not guessed at");
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_the_files_of_an_ssh_command_are_found_quoted_or_not() {
+    assert_eq!(ssh_command_files("ssh -i '/k/id' -o IdentitiesOnly=yes -o BatchMode=yes -o 'UserKnownHostsFile=/k/hosts'"), [PathBuf::from("/k/id"), PathBuf::from("/k/hosts")]);
+    assert_eq!(ssh_command_files("ssh -F /c/config -i \"/k/id\""), [PathBuf::from("/c/config"), PathBuf::from("/k/id")]);
+    assert!(ssh_command_files("ssh -i relative/id").is_empty(), "only absolute paths");
+    assert_eq!(ssh_command_files("/opt/wrap/ssh -i /k/id"), [PathBuf::from("/opt/wrap/ssh"), PathBuf::from("/k/id")], "a program named by its path is run");
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_probe_of_git_reads_only_the_system_and_its_own_folders() {
+    let dir = test_dir::TestDir::new("policy-git-probe");
+    let p = probe(Path::new("/usr/bin/git"), Some(dir.path()));
+    assert!(has(&p.read, dir.path()) && has(&p.read, Path::new("/usr")));
+    let standins = crate::sandbox::policies::test_writes();
+    assert_eq!(p.write.iter().filter(|w| !standins.contains(w)).count(), 1, "only /dev/null");
+    assert!(!p.network);
+    // the root of a relocatable install: `<root>/bin/git` reads `<root>` (libexec, templates), but never the top of a file system
+    let root = test_dir::TestDir::new("policy-git-root");
+    std::fs::create_dir_all(root.join("bin")).unwrap();
+    std::fs::write(root.join("bin").join("git"), "x").unwrap();
+    assert!(has(&probe(&root.join("bin").join("git"), None).read, root.path()), "{:?}", probe(&root.join("bin").join("git"), None).read);
+    assert!(!probe(Path::new("/bin/git"), None).read.iter().any(|r| r == Path::new("/")));
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_remote_folder_named_by_the_repository_is_granted_only_when_it_is_a_repository_that_is_safe_to_write() {
+    let dir = test_dir::TestDir::new("policy-git-folder");
+    let home = dir.join("home");
+    let (vault, temp) = (home.join("notes"), dir.join("tmp"));
+    std::fs::create_dir_all(vault.join(".git")).unwrap();
+    for sub in [".ssh", ".gnupg", "plain", "elsewhere"] {
+        std::fs::create_dir_all(home.join(sub)).unwrap();
+    }
+    // the settings folder of Shale, and repositories inside the vault, ~/.ssh and there: still not to be written
+    let shale_config = crate::userdirs::config_dir().unwrap().join("shale");
+    std::fs::create_dir_all(&shale_config).unwrap();
+    let make_bare = |p: &Path| {
+        std::fs::create_dir_all(p.join("objects")).unwrap();
+        std::fs::write(p.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    };
+    make_bare(&vault.join("inner.git"));
+    make_bare(&home.join(".ssh").join("trap.git"));
+    make_bare(&shale_config.join("trap.git"));
+    let good = home.join("elsewhere").join("remote.git");
+    make_bare(&good);
+    let work_tree = home.join("elsewhere").join("clone");
+    make_bare(&work_tree.join(".git"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&home, dir.join("link-to-home")).unwrap();
+        std::os::unix::fs::symlink(&good, dir.join("link-to-repo")).unwrap();
+    }
+    let env = lookup(&[("HOME", home.as_path())]);
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &temp, env: &env };
+    let granted = |url: &Path| {
+        let p = remote(&run, &Remote::Local(url.to_path_buf()));
+        assert!(!p.network, "a folder remote never gets the network");
+        let real = std::fs::canonicalize(url).ok();
+        // the vault is written anyway, so only the read rule tells a grant of the remote: the folder of a bare repository, or the git directory of a work tree
+        let granted = real.as_ref().is_some_and(|r| has(&p.read, r) || has(&p.read, &r.join(".git")));
+        let both = real.as_ref().is_some_and(|r| (has(&p.read, r) && has(&p.write, r)) || (has(&p.read, &r.join(".git")) && has(&p.write, &r.join(".git"))));
+        assert!(!granted || both, "read and write go together");
+        assert!(!has(&p.write, &home) && !p.write.iter().any(|w| w == Path::new("/")), "{:?}", p.write);
+        granted
+    };
+    for (what, url) in [
+        ("the home", home.clone()),
+        ("the top of the file system", PathBuf::from("/")),
+        ("the vault", vault.clone()),
+        ("a repository inside the vault", vault.join("inner.git")),
+        ("~/.ssh", home.join(".ssh")),
+        ("a repository inside ~/.ssh", home.join(".ssh").join("trap.git")),
+        ("~/.gnupg", home.join(".gnupg")),
+        ("the settings folder of Shale", shale_config.clone()),
+        ("a repository inside the settings of Shale", shale_config.join("trap.git")),
+        ("a folder that is no repository", home.join("plain")),
+        ("a folder that does not exist", home.join("missing.git")),
+        ("the parent of the home", dir.to_path_buf()),
+    ] {
+        assert!(!granted(&url), "{what} is refused");
+    }
+    #[cfg(unix)]
+    assert!(!granted(&dir.join("link-to-home")), "a link to the home is the home");
+    assert!(granted(&good), "a bare repository elsewhere is granted");
+    assert!(granted(&work_tree), "so is a work tree with a .git");
+    assert!(!has(&remote(&run, &Remote::Local(work_tree.clone())).read, &std::fs::canonicalize(&work_tree).unwrap()), "but not the files of the work tree");
+    #[cfg(unix)]
+    assert!(granted(&dir.join("link-to-repo")), "a link to a good repository is that repository");
+    // a relative folder is taken from the vault
+    let relative = remote(&run, &Remote::Local(PathBuf::from("../elsewhere/remote.git")));
+    assert!(has(&relative.write, &std::fs::canonicalize(&good).unwrap()));
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_remote_folder_that_is_a_work_tree_grants_its_git_directory_only() {
+    let dir = test_dir::TestDir::new("policy-git-gitdir");
+    let home = dir.join("home");
+    let (vault, temp) = (home.join("notes"), dir.join("tmp"));
+    std::fs::create_dir_all(vault.join(".git")).unwrap();
+    std::fs::create_dir_all(home.join(".ssh")).unwrap();
+    let shale_data = crate::userdirs::data_dir().unwrap().join("shale");
+    std::fs::create_dir_all(&shale_data).unwrap();
+    let make_git_dir = |p: &Path| {
+        std::fs::create_dir_all(p.join("objects")).unwrap();
+        std::fs::write(p.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    };
+    let env = lookup(&[("HOME", home.as_path())]);
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &temp, env: &env };
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap();
+    let folder = |url: &Path| remote_folder(&run, url);
+    // a work tree with a `.git` folder: the git directory, and not the work tree
+    let tree = dir.join("tree");
+    make_git_dir(&tree.join(".git"));
+    std::fs::write(tree.join("note.md"), "secret").unwrap();
+    assert_eq!(folder(&tree), Ok(real(&tree.join(".git"))));
+    // a bare repository keeps its folder
+    let bare = dir.join("bare.git");
+    make_git_dir(&bare);
+    assert_eq!(folder(&bare), Ok(real(&bare)));
+    // a `.git` file whose `gitdir:` line leads to a folder elsewhere (a relative path counts from the work tree, an absolute one is taken as it is)
+    let store = dir.join("store").join("tree.git");
+    make_git_dir(&store);
+    let linked = dir.join("linked");
+    std::fs::create_dir_all(&linked).unwrap();
+    std::fs::write(linked.join(".git"), "gitdir: ../store/tree.git\n").unwrap();
+    assert_eq!(folder(&linked), Ok(real(&store)));
+    let absolute = dir.join("absolute");
+    std::fs::create_dir_all(&absolute).unwrap();
+    std::fs::write(absolute.join(".git"), format!("gitdir: {}\n", store.display())).unwrap();
+    assert_eq!(folder(&absolute), Ok(real(&store)));
+    // the git directory must pass the refusals itself: a `.git` file that names the home, `~/.ssh`, Shale's data, the vault, the top, or no repository at all
+    for (what, target) in [
+        ("the home", home.clone()),
+        ("~/.ssh", home.join(".ssh")),
+        ("the data of Shale", shale_data.clone()),
+        ("the vault", vault.clone()),
+        ("the vault's git directory", vault.join(".git")),
+        ("the top of the file system", PathBuf::from("/")),
+        ("a folder that is no git directory", dir.join("store")),
+    ] {
+        let tree = dir.join(format!("trap-{}", what.chars().filter(|c| c.is_alphanumeric()).collect::<String>()));
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::write(tree.join(".git"), format!("gitdir: {}\n", target.display())).unwrap();
+        let answer = folder(&tree);
+        assert!(answer.is_err(), "a .git file that leads to {what} is refused: {answer:?}");
+    }
+    // a `.git` that is a link to the home is the home; a `.git` file with no `gitdir:` line, or an empty one, is no repository
+    #[cfg(unix)]
+    {
+        let sneaky = dir.join("sneaky");
+        std::fs::create_dir_all(&sneaky).unwrap();
+        std::os::unix::fs::symlink(&home, sneaky.join(".git")).unwrap();
+        assert!(folder(&sneaky).is_err(), "a link to the home");
+    }
+    for (name, text) in [("nogitdir", "hello\n"), ("empty", "gitdir:\n")] {
+        let tree = dir.join(name);
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::write(tree.join(".git"), text).unwrap();
+        assert!(folder(&tree).is_err(), "{name}");
+    }
+    // and the policy grants exactly that folder
+    let p = remote(&run, &Remote::Local(linked.clone()));
+    assert!(has(&p.read, &real(&store)) && has(&p.write, &real(&store)) && !has(&p.write, &real(&linked)), "{:?}", p.write);
+}
