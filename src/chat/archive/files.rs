@@ -113,7 +113,8 @@ impl Files {
     }
 
     /// The files to ask the source for now: as many as the bound allows, in the order they came.
-    pub fn next_fetches(&mut self) -> Vec<(ChatRef, MediaKey)> {
+    /// Each comes with the most bytes to read of it: the size its message claims.
+    pub fn next_fetches(&mut self) -> Vec<(ChatRef, MediaKey, u64)> {
         let mut out = vec![];
         let mut room = IN_FLIGHT.saturating_sub(self.in_flight());
         for i in self.items.iter_mut().filter(|i| i.status == Status::Queued) {
@@ -121,7 +122,7 @@ impl Files {
                 break;
             }
             i.status = Status::Fetching;
-            out.push((i.want.chat.clone(), i.want.key.clone()));
+            out.push((i.want.chat.clone(), i.want.key.clone(), i.want.size));
             room -= 1;
         }
         out

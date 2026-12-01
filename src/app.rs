@@ -1363,6 +1363,7 @@ impl ShaleApp {
         // nothing of the vault being left stays (VAULT-037)
         self.drop_vault_state();
         self.load_vault_data(&v.root);
+        self.calendar.vault_root = Some(v.root.clone());
         self.vault = Some(v);
         if known {
             // a folder that is new to the list and lies in or around another vault: warned once (VAULT-039)
@@ -3841,6 +3842,8 @@ impl eframe::App for ShaleApp {
         self.undo.flush_all();
         self.rescue_unsaved();
         self.save_mail_draft_at_exit();
+        // the kept throw-away GnuPG home of the signature checks goes with the program (SEC-063)
+        self.mail.gnupg.forget_cached_home();
         self.remember_open_files();
         self.save_config();
         // "Restart now" of an update: the new program starts when everything is saved (UPD-019)

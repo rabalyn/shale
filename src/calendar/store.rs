@@ -92,8 +92,16 @@ pub(crate) struct Loaded {
 /// Where a calendar's events are written.
 #[derive(Clone)]
 enum Target {
-    Local { file: PathBuf, name: String },
-    Dav { url: String, acct: Account },
+    /// `vault`: the root of the open vault, the base of the link check for a file inside it (SEC-056)
+    Local {
+        file: PathBuf,
+        name: String,
+        vault: Option<PathBuf>,
+    },
+    Dav {
+        url: String,
+        acct: Account,
+    },
 }
 
 fn local_read(file: &std::path::Path) -> Result<Vec<Event>, String> {
@@ -104,17 +112,31 @@ fn local_read(file: &std::path::Path) -> Result<Vec<Event>, String> {
     }
 }
 
-fn local_write(file: &std::path::Path, name: &str, events: &[Event]) -> Result<(), String> {
-    if let Some(d) = file.parent() {
-        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-    }
+/// The base of the link check of a calendar file: the vault root when the file lies in the vault (a
+/// linked folder of the vault is refused too), else the file's folder. The path is compared as
+/// written, never resolved: a resolved path would leave the vault through the very link to refuse.
+fn link_base(file: &std::path::Path, vault: Option<&std::path::Path>) -> PathBuf {
+    let dir = file.parent().unwrap_or(std::path::Path::new("")).to_path_buf();
+    let Some(v) = vault else { return dir };
+    let plain = crate::fsutil::plain_path(file.to_path_buf());
+    // the vault's own spelling and its stored (resolved) one; the first components of `file` that make the root
+    let canon = crate::known_vaults::canonical(v);
+    let root = [v, canon.as_path()].into_iter().find(|r| plain.starts_with(r)).map(|r| file.components().take(r.components().count()).collect());
+    root.unwrap_or(dir)
+}
+
+fn local_write(file: &std::path::Path, vault: Option<&std::path::Path>, name: &str, events: &[Event]) -> Result<(), String> {
+    // a link at the file itself or in a folder of it below the base is refused, never written through (SEC-056)
+    let root = link_base(file, vault);
+    crate::fsutil::ensure_no_links(&root, file).map_err(|e| format!("could not save {}: {e}", file.display()))?;
+    std::fs::create_dir_all(file.parent().unwrap_or(std::path::Path::new(""))).map_err(|e| e.to_string())?;
     // what else the file holds (tasks, properties of another program) is written back as it is (CAL-012)
     let other = match ics::read_file(file) {
         Ok(t) => ics::parse_calendar(&t).other,
         Err(_) if !file.exists() => vec![],
         Err(e) => return Err(format!("could not read {}: {e}", file.display())),
     };
-    crate::fsutil::write_atomic(file, ics::to_ics_with(name, events, &other).as_bytes()).map_err(|e| format!("could not save {}: {e}", file.display()))
+    crate::fsutil::write_atomic_in(&root, file, ics::to_ics_with(name, events, &other).as_bytes()).map_err(|e| format!("could not save {}: {e}", file.display()))
 }
 
 /// Write an event into a calendar. `parts`: the event first, then the other parts of the same
@@ -125,11 +147,11 @@ fn local_write(file: &std::path::Path, name: &str, events: &[Event]) -> Result<(
 fn write_to(target: &Target, parts: &[Event], in_place: bool, before: &[Event]) -> Result<Option<(String, Option<String>)>, String> {
     let Some(e) = parts.first() else { return Ok(None) };
     match target {
-        Target::Local { file, name } => {
+        Target::Local { file, name, vault } => {
             let mut evs = local_read(file)?;
             evs.retain(|x| x.uid != e.uid);
             evs.extend(parts.iter().map(|p| Event { href: None, etag: None, ..p.clone() }));
-            local_write(file, name, &evs).map(|_| None)
+            local_write(file, vault.as_deref(), name, &evs).map(|_| None)
         }
         Target::Dav { url, acct } => {
             let existing = match (in_place, e.href.as_deref()) {
@@ -187,10 +209,10 @@ fn remove_from(target: &Target, e: &Event, trash: &std::path::Path, series: &[Ev
     ensure_not_gone(target)?;
     let copy = keep_copy(trash, &series)?;
     match target {
-        Target::Local { file, name } => {
+        Target::Local { file, name, vault } => {
             let mut evs = local_read(file)?;
             evs.retain(|x| x.uid != e.uid);
-            local_write(file, name, &evs)
+            local_write(file, vault.as_deref(), name, &evs)
         }
         Target::Dav { acct, .. } => match &e.href {
             Some(h) => dav::delete_event(h, acct, e.etag.as_deref(), &series),
@@ -264,6 +286,9 @@ pub struct CalendarStore {
     pub local_dir: PathBuf,
     /// where a copy of every deleted event is kept (CAL-017); inside `local_dir` unless set (the app sets the data dir)
     pub trash_dir: PathBuf,
+    /// the root of the open vault (set by the app): a local calendar file inside it is written with
+    /// the vault as the base of the link check (SEC-056)
+    pub vault_root: Option<PathBuf>,
     /// the ranges asked for since the last change of the events (PERF-005)
     ranges: Mutex<RangeCache>,
 }
@@ -331,6 +356,7 @@ impl CalendarStore {
             generation: 0,
             trash_dir: local_dir.join(".calendar-trash"),
             local_dir,
+            vault_root: None,
             ranges: Default::default(),
         };
         s.reload_local();
@@ -577,7 +603,7 @@ impl CalendarStore {
     fn write_local(&mut self, id: &str, events: Vec<Event>) -> Result<(), String> {
         let Some(s) = self.sources.iter().find(|s| s.id == id) else { return Err("no such calendar".into()) };
         let SourceKind::Local { file } = &s.kind else { return Err("only local calendars can be edited here".into()) };
-        local_write(file, &s.name, &events)?;
+        local_write(file, self.vault_root.as_deref(), &s.name, &events)?;
         self.events.insert(id.to_string(), events);
         self.generation += 1;
         Ok(())
@@ -591,7 +617,7 @@ impl CalendarStore {
     fn target(&self, id: &str) -> Result<(Target, String), String> {
         let s = self.sources.iter().find(|s| s.id == id).ok_or("that calendar is no longer configured")?;
         let t = match &s.kind {
-            SourceKind::Local { file } => Target::Local { file: file.clone(), name: s.name.clone() },
+            SourceKind::Local { file } => Target::Local { file: file.clone(), name: s.name.clone(), vault: self.vault_root.clone() },
             SourceKind::Caldav { url, username, password } => Target::Dav { url: url.clone(), acct: Account { url: url.clone(), username: username.clone(), password: password.clone() } },
         };
         Ok((t, s.name.clone()))
@@ -1513,7 +1539,51 @@ pub(crate) mod tests {
         let file = dir.join("big.ics");
         std::fs::File::create(&file).unwrap().set_len(crate::limits::MAX_ICS_FILE_BYTES as u64 + 1).unwrap();
         assert!(local_read(&file).unwrap_err().contains("could not read"));
-        assert!(local_write(&file, "x", &[]).is_err(), "what cannot be read is not written over");
+        assert!(local_write(&file, None, "x", &[]).is_err(), "what cannot be read is not written over");
         assert_eq!(std::fs::metadata(&file).unwrap().len(), crate::limits::MAX_ICS_FILE_BYTES as u64 + 1);
+    }
+
+    // spec: SEC-056
+    #[cfg(unix)]
+    #[test]
+    fn sec_056_a_local_calendar_saves_normally_and_never_through_a_link() {
+        let dir = tmp("sec056");
+        let outside = tmp("sec056-outside");
+        let plain = dir.join("plain.ics");
+        local_write(&plain, None, "Home", &[]).unwrap();
+        local_write(&plain, None, "Home", &[]).unwrap();
+        assert!(std::fs::read_to_string(&plain).unwrap().contains("BEGIN:VCALENDAR"));
+        std::fs::write(outside.join("target.ics"), "outside").unwrap();
+        let linked = dir.join("linked.ics");
+        std::os::unix::fs::symlink(outside.join("target.ics"), &linked).unwrap();
+        let err = local_write(&linked, None, "Home", &[]).unwrap_err();
+        assert!(err.contains("could not save"), "{err}");
+        assert_eq!(std::fs::read_to_string(outside.join("target.ics")).unwrap(), "outside", "the target of the link is untouched");
+    }
+    // spec: SEC-056
+    #[cfg(unix)]
+    #[test]
+    fn sec_056_a_calendar_in_a_linked_vault_folder_is_refused_and_one_in_a_plain_folder_or_outside_the_vault_saves() {
+        let vault = tmp("sec056-vault");
+        let outside = tmp("sec056-elsewhere");
+        let data = tmp("sec056-data");
+        // a folder of the vault that is a link to a folder outside it
+        std::os::unix::fs::symlink(&*outside, vault.join("Calendars")).unwrap();
+        let err = local_write(&vault.join("Calendars").join("a.ics"), Some(&vault), "Home", &[]).unwrap_err();
+        assert!(err.contains("could not save"), "{err}");
+        assert_eq!(std::fs::read_dir(&*outside).unwrap().count(), 0, "nothing was written behind the link");
+        // a normal folder of the vault saves, also a folder that is new
+        let plain = vault.join("Plain").join("sub").join("a.ics");
+        local_write(&plain, Some(&vault), "Home", &[]).unwrap();
+        assert!(std::fs::read_to_string(&plain).unwrap().contains("BEGIN:VCALENDAR"));
+        // a calendar outside the vault: the folder is the base, a link at the file itself is still refused
+        let apart = data.join("a.ics");
+        local_write(&apart, Some(&vault), "Home", &[]).unwrap();
+        assert!(apart.exists());
+        std::fs::write(outside.join("t.ics"), "outside").unwrap();
+        let linked = data.join("l.ics");
+        std::os::unix::fs::symlink(outside.join("t.ics"), &linked).unwrap();
+        assert!(local_write(&linked, Some(&vault), "Home", &[]).is_err());
+        assert_eq!(std::fs::read_to_string(outside.join("t.ics")).unwrap(), "outside");
     }
 }
