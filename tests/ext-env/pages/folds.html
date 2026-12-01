@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Folds</title>
+  <style>
+    .collapsed { display: none; }
+    .shut { max-height: 0; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <p>FOLDS-INTRO</p>
+
+  <details id="closed">
+    <summary>Closed details title</summary>
+    <p>CLOSED-DETAILS-PARAGRAPH</p>
+    <ul><li>CLOSED-DETAILS-ITEM</li></ul>
+    <p class="hidden-inside" style="display:none">DISPLAY-NONE-INSIDE-CLOSED-DETAILS</p>
+    <p style="visibility:hidden">VISIBILITY-HIDDEN-INSIDE-CLOSED-DETAILS</p>
+  </details>
+
+  <details id="open" open>
+    <summary>Open details title</summary>
+    <p>OPEN-DETAILS-PARAGRAPH</p>
+    <details>
+      <summary>Nested title</summary>
+      <p>NESTED-CLOSED-PARAGRAPH</p>
+    </details>
+  </details>
+
+  <details id="no-summary"><p>NO-SUMMARY-CONTENT</p></details>
+
+  <h3><button id="q1" type="button" aria-expanded="false" aria-controls="a1">Question one?</button></h3>
+  <div id="a1" class="collapsed"><p>ANSWER-ONE-HIDDEN-BY-CLASS</p></div>
+
+  <div id="q2" role="button" tabindex="0" aria-expanded="true" aria-controls="a2"><span aria-hidden="true">+</span> Question two (open)</div>
+  <div id="a2"><p>ANSWER-TWO-OPEN</p></div>
+
+  <button id="q3" type="button" aria-expanded="false" aria-controls="a3">Question three?</button>
+  <div id="a3" hidden><p>ANSWER-THREE-HIDDEN-ATTRIBUTE</p><ul><li>ANSWER-THREE-ITEM</li></ul></div>
+
+  <!-- the body is before its trigger: it is still written once, at the trigger -->
+  <div id="a4" hidden><p>ANSWER-FOUR-BEFORE-TRIGGER</p></div>
+  <button id="q4" type="button" aria-expanded="false" aria-controls="a4">Question four?</button>
+
+  <!-- not folds: a menu, a popup, a tab, a navigation, and a hidden element with no trigger -->
+  <button id="menu-button" type="button" aria-expanded="false" aria-haspopup="true" aria-controls="menu-body">MENU-BUTTON-TEXT</button>
+  <div id="menu-body" hidden><p>HIDDEN-POPUP-MENU-BODY</p></div>
+  <nav>
+    <button id="nav-button" type="button" aria-expanded="false" aria-controls="nav-body">NAV-BUTTON-TEXT</button>
+    <ul id="nav-body" hidden><li>HIDDEN-NAV-ITEM</li></ul>
+  </nav>
+  <div hidden>HIDDEN-ELEMENT-WITHOUT-TRIGGER</div>
+  <div class="collapsed">DISPLAY-NONE-WITHOUT-TRIGGER</div>
+
+  <p id="selected-text">SELECTION-ONLY-TEXT</p>
+</body>
+</html>

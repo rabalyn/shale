@@ -1,4 +1,4 @@
-//! The decisions of the Windows AppContainer backend (SEC-060, SEC-061, ADR-0054 "AppContainer (SEC-B14)"), all of
+//! The decisions of the Windows AppContainer backend (SEC-060, SEC-061, ADR-0055 "AppContainer (SEC-B14)"), all of
 //! them pure so every system tests them: which mode a policy gets (an AppContainer, the low integrity level of the
 //! first trampoline, or no confinement), which permissions the AppContainer's SID needs on which paths, which
 //! capabilities its token carries, which working directory the program gets, how a command line is quoted, and
@@ -357,7 +357,7 @@ pub fn support_of(profile: Result<(), &str>) -> Support {
             network: true,
             how: "AppContainer: files outside the policy and the network refused".into(),
             missing: Some(
-                "some programs run at the low integrity level (writes only) or without confinement: git and gpg on the person's own files and daemons, a program that reads a whole folder of the person's, the screen recorder (ADR-0054)"
+                "some programs run at the low integrity level (writes only) or without confinement: git and gpg on the person's own files and daemons, a program that reads a whole folder of the person's, the screen recorder (ADR-0055)"
                     .into(),
             ),
         },

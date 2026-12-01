@@ -240,6 +240,9 @@ pub struct PublishSettings {
     /// Exclude rules, which win over the include rules (SITE-055).
     pub exclude_folders: Vec<String>,
     pub exclude_tags: Vec<String>,
+    /// Single notes (vault paths) that are never published, not even with their own `publish: true`
+    /// (SITE-091): what the personal-data check's "exclude this note" adds.
+    pub exclude_notes: Vec<String>,
     /// The private note types that "all notes" takes in as well, ticked by the person (SITE-056):
     /// `email`, `event`, `post`, `person`.
     pub private_types: Vec<String>,
@@ -253,7 +256,7 @@ pub struct PublishSettings {
     /// with the site (EDIT-186, #793); off: they stay links.
     pub web_images: bool,
     /// Publish the files from outside the vault (a library link `@Name/…` or a `file://` link) that a published note shows
-    /// (SITE-036, SITE-088); off: they are a placeholder and a warning, and nothing of them leaves this computer.
+    /// (SITE-036, SITE-096); off: they are a placeholder and a warning, and nothing of them leaves this computer.
     pub outside_media: bool,
     #[serde(flatten)]
     pub other: Map<String, Value>,
@@ -265,13 +268,64 @@ impl PublishSettings {
     }
 }
 
+/// What an address book holds (ZAM-060): the person's own contact notes, or the contacts of a
+/// Zammad organisation (made by the Zammad sync, never by an import).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BookKind {
+    #[default]
+    Own,
+    Zammad,
+}
+
+/// One address book of the vault: a name and the folder of its contact notes (PPL-001, ZAM-060).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct AddressBook {
+    pub name: String,
+    pub folder: String,
+    pub kind: BookKind,
+}
+
+/// The Zammad part of the vault's settings (ZAM-044): the vault names the one computer that talks to
+/// the server, and it travels with the vault, so the other computers can say where the sync runs.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct ZammadVault {
+    /// The name of the computer that syncs (`zammad.sync-device`); empty: none was chosen.
+    #[serde(rename = "sync-device", skip_serializing_if = "String::is_empty")]
+    pub sync_device: String,
+    /// When that computer last finished a sync without a failure, seconds since 1970 (`zammad.last-sync`); 0: never.
+    #[serde(rename = "last-sync", skip_serializing_if = "is_zero")]
+    pub last_sync: i64,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
+
+impl ZammadVault {
+    pub fn is_default(&self) -> bool {
+        *self == ZammadVault::default()
+    }
+}
+
+/// The name of the book that the old single people-folder setting is read as.
+pub const DEFAULT_BOOK_NAME: &str = "People";
+
 /// `<vault>/.shale/settings.json`
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct VaultSettings {
     pub version: u64,
-    /// Folder of the contact notes (for `[[p …` links and people found when importing).
+    /// Folder of the contact notes of the first own address book (for `[[p …` links and people found
+    /// when importing). Older versions read only this; it is kept equal to the first own entry of
+    /// `address_books` (`sync_people_dir`), and is that entry itself while the list is empty.
     pub people_dir: String,
+    /// The address books (PPL-001, ZAM-060): a named list, name and folder each. Empty: the one
+    /// book of `people_dir` (`books`). Left out of the file while empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub address_books: Vec<AddressBook>,
     /// The bibliography (a `.bib` file of the vault) that a note without its own `bibliography:`
     /// property uses (EDIT-123); empty: none. Left out of the file while it is empty.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -301,8 +355,53 @@ pub struct VaultSettings {
     /// The web clipper's preference for this vault (CLIP-071); left out of the file while unset.
     #[serde(skip_serializing_if = "crate::clip::ClipperVault::is_default")]
     pub clipper: crate::clip::ClipperVault,
+    /// Which computer syncs the Zammad tickets of this vault, and when it last did (ZAM-044); left
+    /// out of the file while unset.
+    #[serde(skip_serializing_if = "ZammadVault::is_default")]
+    pub zammad: ZammadVault,
     #[serde(flatten)]
     pub other: Map<String, Value>,
+}
+
+impl VaultSettings {
+    /// The address books (PPL-001): the list, or while it is empty the old people-folder setting as
+    /// the one book "People".
+    pub fn books(&self) -> Vec<AddressBook> {
+        if self.address_books.is_empty() {
+            vec![AddressBook { name: DEFAULT_BOOK_NAME.into(), folder: self.people_dir.clone(), kind: BookKind::Own }]
+        } else {
+            self.address_books.clone()
+        }
+    }
+
+    /// The folders of all address books, trimmed of spaces and slashes, without empty ones and
+    /// repeats, the people folder (first own book) first. Everything that reads or guards the
+    /// contacts (the index, the pickers, mail completion, the publish guard) goes through this.
+    pub fn book_folders(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for b in self.books() {
+            let f = b.folder.trim().trim_matches('/').to_string();
+            if !f.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&f)) {
+                out.push(f);
+            }
+        }
+        out
+    }
+
+    /// The folder where a new contact note is made: the first own book (a Zammad book is never
+    /// written by an import, PPL-003); the old setting when no book is own.
+    pub fn new_contact_folder(&self) -> String {
+        let trim = |f: &str| f.trim().trim_matches('/').to_string();
+        self.books().iter().filter(|b| b.kind == BookKind::Own).map(|b| trim(&b.folder)).find(|f| !f.is_empty()).unwrap_or_else(|| trim(&self.people_dir))
+    }
+
+    /// Make `people_dir` equal to the first own book, so that a Shale that knows no list reads the
+    /// same folder. Call after the list was loaded or changed.
+    pub fn sync_people_dir(&mut self) {
+        if !self.address_books.is_empty() {
+            self.people_dir = self.new_contact_folder();
+        }
+    }
 }
 
 impl Default for VaultSettings {
@@ -310,6 +409,7 @@ impl Default for VaultSettings {
         VaultSettings {
             version: Self::CURRENT,
             people_dir: crate::import::people::DEFAULT_DIR.into(),
+            address_books: Vec::new(),
             bibliography: String::new(),
             print_font: String::new(),
             print_font_sans: String::new(),
@@ -319,6 +419,7 @@ impl Default for VaultSettings {
             property_types: Default::default(),
             publish: PublishSettings::default(),
             clipper: Default::default(),
+            zammad: ZammadVault::default(),
             other: Map::new(),
         }
     }
@@ -699,7 +800,9 @@ impl VaultData {
         let s = load::<VaultSettings>(&Self::settings_path(root));
         let t = load::<VaultState>(&Self::state_path(root));
         let problems = s.problem.iter().chain(t.problem.iter()).cloned().collect();
-        let d = VaultData { root: root.to_path_buf(), settings: s.value, state: t.value, settings_writable: s.writable, state_writable: t.writable, settings_existed: s.existed, state_existed: t.existed };
+        let mut settings = s.value;
+        settings.sync_people_dir();
+        let d = VaultData { root: root.to_path_buf(), settings, state: t.value, settings_writable: s.writable, state_writable: t.writable, settings_existed: s.existed, state_existed: t.existed };
         (d, problems)
     }
 
@@ -710,6 +813,7 @@ impl VaultData {
         }
         let s = load::<VaultSettings>(&Self::settings_path(&self.root));
         self.settings = s.value;
+        self.settings.sync_people_dir();
         self.settings_writable = s.writable;
         self.settings_existed = s.existed;
         s.problem
@@ -821,6 +925,36 @@ mod tests {
         assert!(save_private(&p, &serde_json::json!({"version": 1}), true).unwrap());
         assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::metadata(p.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
+    // spec: PPL-001, ZAM-060
+    #[test]
+    fn ppl_001_the_old_people_folder_setting_is_read_as_the_first_address_book_and_written_back_unchanged() {
+        let (old, newer) = parse::<VaultSettings>(br#"{"version": 1, "people_dir": "Kontakte"}"#).unwrap();
+        assert!(!newer);
+        assert_eq!(old.books(), vec![AddressBook { name: "People".into(), folder: "Kontakte".into(), kind: BookKind::Own }]);
+        assert_eq!(old.book_folders(), vec!["Kontakte".to_string()]);
+        assert_eq!(old.new_contact_folder(), "Kontakte");
+        let out = serde_json::to_string(&old).unwrap();
+        assert!(!out.contains("address_books"), "a vault with only the old setting keeps its file as it was: {out}");
+        // a fresh vault: the default folder
+        assert_eq!(VaultSettings::default().book_folders(), vec!["Adressbuch".to_string()]);
+        // the list wins once it is there, and the old key follows its first own book
+        let (new, _) = parse::<VaultSettings>(br#"{"version": 1, "people_dir": "Old", "address_books": [{"name": "Zammad contacts", "folder": "Zammad-Kontakte/", "kind": "zammad"}, {"name": "Mine", "folder": " Kontakte "}, {"name": "Work", "folder": "Kontakte"}, {"name": "Empty", "folder": ""}]}"#).unwrap();
+        assert_eq!(new.books().len(), 4);
+        assert_eq!(new.books()[0].kind, BookKind::Zammad);
+        assert_eq!(new.books()[1].kind, BookKind::Own, "no kind: own");
+        assert_eq!(new.new_contact_folder(), "Kontakte", "the first own book, never a Zammad one");
+        assert_eq!(new.book_folders(), vec!["Zammad-Kontakte".to_string(), "Kontakte".to_string()], "trimmed, no empty one, no repeat");
+        let mut new = new;
+        new.sync_people_dir();
+        assert_eq!(new.people_dir, "Kontakte");
+        let back: VaultSettings = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!(back.address_books, new.address_books, "the list round-trips");
+        // only Zammad books: the old setting stays the place for a new note
+        let mut z = VaultSettings { address_books: vec![AddressBook { name: "Z".into(), folder: "Z".into(), kind: BookKind::Zammad }], people_dir: "Keep".into(), ..Default::default() };
+        z.sync_people_dir();
+        assert_eq!((z.new_contact_folder().as_str(), z.people_dir.as_str()), ("Keep", "Keep"));
     }
 
     // spec: SYNC-020, CFG-006
@@ -1101,6 +1235,25 @@ mod tests {
         d.settings.people_dir = "x".into();
         d.save().unwrap();
         assert_eq!(std::fs::read(root.join(".shale").join(&kept[0])).unwrap(), b"{ \"sync\": [oops");
+    }
+
+    // spec: PPL-001, ZAM-060
+    #[test]
+    fn ppl_001_a_loaded_list_wins_over_an_old_people_dir_in_memory_and_the_file_is_left_alone() {
+        let d = test_dir::TestDir::new("books-load");
+        let p = VaultData::settings_path(&d);
+        let text = br#"{"version": 1, "people_dir": "Old", "address_books": [{"name": "Z", "folder": "Zammad-Kontakte", "kind": "zammad"}, {"name": "Mine", "folder": " Kontakte/ "}]}"#;
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        crate::fsutil::write_atomic(&p, text).unwrap();
+        let (mut data, _) = VaultData::load(&d);
+        assert_eq!(data.settings.people_dir, "Kontakte");
+        assert_eq!(std::fs::read(&p).unwrap(), text, "loading does not rewrite the file");
+        // a list that git sync brings later is taken the same way
+        let newer = br#"{"version": 1, "people_dir": "Old", "address_books": [{"name": "Mine", "folder": "Leute"}]}"#;
+        crate::fsutil::write_atomic(&p, newer).unwrap();
+        data.reload_settings();
+        assert_eq!(data.settings.people_dir, "Leute");
+        assert_eq!(std::fs::read(&p).unwrap(), newer);
     }
 
     // spec: CFG-006

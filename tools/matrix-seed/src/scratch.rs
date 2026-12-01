@@ -5,6 +5,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use matrix_sdk::RoomState;
 use matrix_sdk::room::Room;
 use matrix_sdk::ruma::api::client::room::create_room::v3::RoomPreset;
 use matrix_sdk::ruma::events::room::message::{ReplacementMetadata, RoomMessageEventContent};
@@ -44,11 +45,55 @@ async fn bobs_room(env: &Env, dirs: &Dirs, room: &str) -> Result<(Who, Room)> {
 pub async fn make_room(env: &Env, dirs: &Dirs) -> Result<()> {
     let (bob, alice) = (who(env, dirs, BOB).await?, who(env, dirs, ALICE).await?);
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    // earlier runs' rooms go first, so the test accounts do not collect rooms (and their syncs stay small)
+    settle(&[bob.client(), alice.client()]).await?;
+    for who in [&bob, &alice] {
+        forget_old(who, stamp, STALE_AFTER_SECS).await?;
+    }
     let room = new_room(&bob, &format!("Scratch: {stamp}"), "A room for tests that change messages (matrix-seed scratch-room)", &[&alice], RoomPreset::PrivateChat, false, false).await?;
     settle(&[bob.client(), alice.client()]).await?;
     join_all(&room, &[&alice]).await?;
     settle(&[bob.client(), alice.client()]).await?;
     println!("room: {}", room.room_id());
+    Ok(())
+}
+
+/// A scratch room older than this is left behind by a run that is over.
+const STALE_AFTER_SECS: u64 = 3600;
+
+/// The time a scratch room was made, from its name (`Scratch: <seconds>`).
+fn made_at(name: &str) -> Option<u64> {
+    name.strip_prefix("Scratch: ")?.parse().ok()
+}
+
+/// Whether a room is one of the scratch rooms of an earlier run.
+fn is_stale(name: &str, now: u64, after: u64) -> bool {
+    made_at(name).is_some_and(|at| now.saturating_sub(at) >= after)
+}
+
+/// The user leaves and forgets every scratch room made at least `after` seconds ago; returns how many.
+async fn forget_old(who: &Who, now: u64, after: u64) -> Result<usize> {
+    let mut count = 0;
+    for room in who.client().rooms() {
+        if room.name().is_some_and(|n| is_stale(&n, now, after)) {
+            if matches!(room.state(), RoomState::Joined | RoomState::Invited) {
+                room.leave().await.with_context(|| format!("{} cannot leave {}", who.name, room.room_id()))?;
+            }
+            room.forget().await.with_context(|| format!("{} cannot forget {}", who.name, room.room_id()))?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+/// `scratch-clean`: bob and alice leave and forget the scratch rooms of earlier runs (all of them, with `--all`).
+pub async fn clean(env: &Env, dirs: &Dirs, all: bool) -> Result<()> {
+    let (bob, alice) = (who(env, dirs, BOB).await?, who(env, dirs, ALICE).await?);
+    settle(&[bob.client(), alice.client()]).await?;
+    let (now, after) = (SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(), if all { 0 } else { STALE_AFTER_SECS });
+    for who in [&bob, &alice] {
+        println!("left: {} {}", who.name, forget_old(who, now, after).await?);
+    }
     Ok(())
 }
 
@@ -89,6 +134,16 @@ mod tests {
         assert!(ids("!abc:example.org", None).is_ok_and(|(_, e)| e.is_none()));
         assert!(ids("abc", None).unwrap_err().to_string().contains("not a room id"));
         assert!(ids("!abc:example.org", Some("def")).unwrap_err().to_string().contains("not an event id"));
+    }
+
+    #[test]
+    fn only_old_scratch_rooms_are_cleaned_up() {
+        assert!(is_stale("Scratch: 1000", 5000, 3600));
+        assert!(!is_stale("Scratch: 1000", 2000, 3600), "a room of a run that may still be going");
+        assert!(is_stale("Scratch: 1000", 1000, 0), "--all");
+        assert!(!is_stale("Seed: Group", 99999, 0), "a seeded room is never touched");
+        assert!(!is_stale("Scratch: soon", 99999, 0));
+        assert_eq!(made_at("Scratch: 42"), Some(42));
     }
 
     #[test]

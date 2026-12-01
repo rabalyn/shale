@@ -1,4 +1,4 @@
-//! The Windows trampoline against the real system (SEC-060, SEC-061, ADR-0054): `shale --confine-exec … -- <program>`
+//! The Windows trampoline against the real system (SEC-060, SEC-061, ADR-0055): `shale --confine-exec … -- <program>`
 //! starts the program at the low integrity level, and `shale --confine-exec --appcontainer … -- <program>` in Shale's
 //! AppContainer (SEC-B14), with the permissions the arguments name. The program is this test program again, told what
 //! to try by `SHALE_CONFINE_TRY`. Only Windows runs the tests (GitHub's `main-check.yml`); on other systems the file has none.

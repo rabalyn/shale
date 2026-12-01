@@ -15,6 +15,9 @@ mod format;
 #[cfg(test)]
 mod insert_assist_ui_tests;
 mod query_ui;
+mod quote_ui;
+#[cfg(test)]
+mod quote_ui_tests;
 #[cfg(test)]
 mod web_image_ui_tests;
 
@@ -63,6 +66,11 @@ struct Fmt {
     hidden: bool,
     /// > 0: this text is an image link shown as a picture; the row is this many points tall
     image_h: u16,
+    /// the link text of a picture that stands inside its line (EDIT-191), when not 0: hidden, with
+    /// room this wide for the picture, in quarter points
+    pic_room: u16,
+    /// the first character of that link text: it has no room, the piece after it has
+    pic_head: bool,
     /// the text of a line that a fold hides: rows of no height (EDIT-071)
     folded: bool,
     /// the background of `<mark style="background: …">` text (EDIT-028)
@@ -728,6 +736,9 @@ pub const FOOTNOTE_TEXT: f32 = 0.9;
 /// Something shown in place of an embed link in the editor.
 enum Art {
     Tex(egui::TextureHandle),
+    /// a picture with a small size in its link that stands inside its line, drawn in the room its hidden link text keeps, with no
+    /// handles and no caption (EDIT-191); no picture yet: a faint tile where it will be (MEDIA-029)
+    Inline(Option<egui::TextureHandle>),
     /// a drawing and its path (its pictures are found from there)
     Scene(Arc<crate::drawing::Scene>, std::path::PathBuf),
     /// first page of a PDF, and its page count
@@ -938,6 +949,9 @@ pub struct NoteEditor {
     find_scroll: Option<Range<usize>>,
     /// the folded callouts that open at the next frame, the cursor's place, what was drawn (EDIT-160)
     pub(crate) callouts: callout_ui::CalloutUi,
+    /// the quote bars the last frame drew (ZAM-020)
+    #[cfg(test)]
+    pub(crate) quote_bars: Vec<quote_ui::Bar>,
 }
 
 impl NoteEditor {
@@ -1006,6 +1020,8 @@ impl NoteEditor {
             find: Default::default(),
             find_scroll: None,
             callouts: Default::default(),
+            #[cfg(test)]
+            quote_bars: Vec::new(),
         }
     }
 
@@ -1898,7 +1914,7 @@ impl NoteEditor {
 
     /// Give the editor the settings of the window before it is drawn: the tab of a note and the
     /// peek of a card of a board (BOARD-013) edit the same way.
-    pub fn apply_settings(&mut self, cfg: &crate::config::Config, people_dir: &str, media: &crate::media::MediaPlayer) {
+    pub fn apply_settings(&mut self, cfg: &crate::config::Config, vault_settings: &crate::vault_state::VaultSettings, media: &crate::media::MediaPlayer) {
         self.inline_images = cfg.inline_images;
         self.line_numbers = cfg.line_numbers;
         self.numbered_headings = cfg.numbered_headings;
@@ -1910,7 +1926,8 @@ impl NoteEditor {
         self.vim_enabled = cfg.vim_mode;
         self.cursor_style = crate::cursor_style::CursorStyle { shape: cfg.cursor_shape, normal_shape: cfg.normal_cursor_shape, blink: cfg.cursor_blink };
         self.esc_cursor = cfg.esc_cursor;
-        self.assist.people_dir = people_dir.to_string();
+        self.assist.people_dir = vault_settings.new_contact_folder();
+        self.assist.books = vault_settings.book_folders();
         self.assist.numbered_headings = cfg.numbered_headings;
         self.assist.outside = cfg.outside_files;
         self.dark_canvas = cfg.dark_canvas;
@@ -2191,12 +2208,15 @@ impl NoteEditor {
         let caption_h = crate::caption::height(base_size);
         // line numbers (EDIT-018): a gutter wide enough for the last number, left of the text
         let number_font = egui::FontId::monospace((base_size * 0.8).round());
-        let gutter = if self.line_numbers {
+        let numbers_w = if self.line_numbers {
             let digits = (text.matches('\n').count() + 1).to_string().len().max(2);
             ui.painter().layout_no_wrap("0".repeat(digits), number_font.clone(), theme::palette().faint).size().x + GUTTER_GAP
         } else {
             0.0
         };
+        // the room for the bars of the quote levels, between the numbers and the text (ZAM-020)
+        let quote_room = if self.live_preview { quote_ui::room(text) } else { 0.0 };
+        let gutter = numbers_w + quote_room;
         // the widest a shown embed can be (where the text can go)
         let max_w = (ui.available_width() - gutter - 8.0).max(80.0);
         self.column = Some(max_w);
@@ -2314,7 +2334,19 @@ impl NoteEditor {
                         images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Download(abs.clone()), size));
                         continue;
                     }
+                    // a small size in the link, with text around the embed: an icon of the line (EDIT-191)
+                    let line = base_size * 1.5;
+                    let in_line = slide_of.is_none() && dragged.is_none() && crate::reader::embed_is_in_a_line(text, &l.range);
+                    let icon = |natural: Vec2| in_line.then(|| crate::embed_size::inline_size(natural, asked, asked_h, line)).flatten();
                     match crate::media::picture(ui.ctx(), &abs) {
+                        crate::media::look::Pic::Ready(tex) if icon(tex.size_vec2()).is_some() => {
+                            let size = icon(tex.size_vec2()).unwrap_or_default();
+                            images.push((l.range.clone(), format::inline_mark(size.x, crate::embed_size::inline_row_extra(size, line)), Art::Inline(Some(tex)), size));
+                        }
+                        crate::media::look::Pic::Loading(Some(natural)) if icon(natural).is_some() => {
+                            let size = icon(natural).unwrap_or_default();
+                            images.push((l.range.clone(), format::inline_mark(size.x, crate::embed_size::inline_row_extra(size, line)), Art::Inline(None), size));
+                        }
                         crate::media::look::Pic::Ready(tex) => {
                             let size = crate::embed_size::picture_asked(tex.size_vec2(), asked, asked_h, max_w);
                             images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Tex(tex), size));
@@ -2490,6 +2522,7 @@ impl NoteEditor {
         // the boxes of the code blocks go behind the text: their place in the layer is taken now, filled below
         // the matches of the find bar go behind the text too (EDIT-136)
         let callout_slot = (!fold.callouts.is_empty()).then(|| ui.painter().add(Shape::Noop));
+        let quote_slot = preview.is_some().then(|| ui.painter().add(Shape::Noop));
         let find_slot = self.find.open.then(|| ui.painter().add(Shape::Noop));
         let box_slot = (preview.is_some() && fold.blocks.iter().any(|b| b.kind == crate::fold::FoldKind::Code)).then(|| ui.painter().add(Shape::Noop));
         let edit = egui::TextEdit::multiline(text)
@@ -2591,6 +2624,24 @@ impl NoteEditor {
                         if did.fullscreen {
                             self.embeds.full = Some(crate::media::embed::Full::Image(tex.clone()));
                         }
+                    }
+                    Art::Inline(tex) => {
+                        // in the room of the hidden link text, its bottom a little below the baseline like a letter (EDIT-191)
+                        let at = markdown::byte_to_char(&now_text, r.start.min(now_text.len()));
+                        let Some((x, baseline)) = crate::math::paint::place_in_row(&output.galley, at, |height| height * 0.75) else { continue };
+                        // the hidden link text is a little wider than the picture's room: the picture is centred in the link's place
+                        let end = output.galley.pos_from_cursor(CCursor::new(markdown::byte_to_char(&now_text, r.end.min(now_text.len())))).min.x;
+                        let x = x + ((end - x - size.x) / 2.0).max(0.0);
+                        let rect = crate::embed_size::inline_rect(output.galley_pos + Vec2::new(x, baseline), base_size * 1.5, *size);
+                        match tex {
+                            Some(tex) => {
+                                painter.image(tex.id(), rect, uv, Color32::WHITE);
+                            }
+                            None => {
+                                painter.rect_filled(rect, egui::CornerRadius::same(2), theme::palette().bg_hover);
+                            }
+                        }
+                        continue;
                     }
                     Art::Scene(scene, at) => {
                         let bg = if self.dark_canvas { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE };
@@ -2736,7 +2787,7 @@ impl NoteEditor {
             action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
         }
         self.embeds.show_full(self.id, ui.ctx(), &self.media, rel);
-        if gutter > 0.0 {
+        if self.line_numbers {
             let now_text = &output.galley.job.text;
             let cursor_line = output.cursor_range.filter(|_| resp.has_focus()).map(|r| {
                 let b = markdown::char_to_byte(now_text, r.primary.index.0);
@@ -2757,7 +2808,7 @@ impl NoteEditor {
                     NumberAt::Baseline(y) => y - ascent,
                     NumberAt::Top(y) => y + 3.0,
                 };
-                let x = output.galley_pos.x - GUTTER_GAP - g.size().x;
+                let x = output.galley_pos.x - quote_room - GUTTER_GAP - g.size().x;
                 painter.galley(Pos2::new(x, output.galley_pos.y + y), g, colour);
             }
         }
@@ -2858,6 +2909,15 @@ impl NoteEditor {
             let (shapes, flipped) = self.paint_callouts(ui, &draw, text, undo.of(rel));
             ui.painter().set(slot, Shape::Vec(shapes));
             changed |= flipped;
+        }
+        // the bars of the quote levels (ZAM-020)
+        if let Some(slot) = quote_slot {
+            let bars = quote_ui::bars(ui, &callout_ui::Draw { frame: &shown_folds, painted: &painted, raw: preview.as_ref(), right: resp.rect.right() });
+            ui.painter().set(slot, Shape::Vec(quote_ui::shapes(&bars)));
+            #[cfg(test)]
+            {
+                self.quote_bars = bars;
+            }
         }
         // the copy button of the code boxes (EDIT-090) and the key that copies the block at the cursor (EDIT-092)
         if std::mem::take(&mut self.fold.copy_code) {
@@ -4282,6 +4342,123 @@ mod tests {
         assert!(ed2.last_layout.as_ref().unwrap().0.size().y < 100.0);
     }
 
+    /// The editor on `text` (the markdown preview) with `icon.png` (64 x 64) and `pic.png` (200 x 120)
+    /// in its vault, run until the pictures are there: the editor, the height of its layout and the
+    /// rectangles of the pictures that were painted in the last frame.
+    fn edit_191_run(text: &str, tag: &str) -> (NoteEditor, f32, Vec<Rect>) {
+        let (v, d) = vault_for_tests(tag);
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([30, 30, 200, 255])).save(d.join("icon.png")).unwrap();
+        image::RgbaImage::from_pixel(200, 120, image::Rgba([200, 30, 30, 255])).save(d.join("pic.png")).unwrap();
+        let mut v = v;
+        v.rescan();
+        let rel = Path::new("Start here.md");
+        let mut text = text.to_string();
+        let mut ed = NoteEditor::new(egui::Id::unique(tag));
+        ed.inline_images = true;
+        ed.live_preview = true;
+        let ctx = egui::Context::default();
+        let looks = crate::media::look::Looks::of(&ctx);
+        let (mut time, mut idle, mut pictures) = (0.0, 0, Vec::new());
+        for _ in 0..500 {
+            time += 0.05;
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(time), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                crate::overlay::begin_frame(ui.ctx());
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ed.show(ui, &mut text, &v, Note { rel, undo: &mut crate::undo::Histories::default() }, &EditorFonts::uniform(15.0), false);
+                });
+            });
+            out.textures_delta.clear();
+            fn walk(s: &Shape, out: &mut Vec<Rect>) {
+                match s {
+                    Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => out.push(m.calc_bounds()),
+                    Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                    _ => {}
+                }
+            }
+            pictures.clear();
+            out.shapes.iter().for_each(|c| walk(&c.shape, &mut pictures));
+            idle = if looks.busy() { 0 } else { idle + 1 };
+            if idle >= 4 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let height = ed.last_layout.as_ref().unwrap().0.size().y;
+        (ed, height, pictures)
+    }
+
+    // spec: EDIT-191
+    #[test]
+    fn edit_191_a_small_picture_in_a_line_is_drawn_in_it_and_the_row_stays_as_high_as_the_text() {
+        // 15 points of text: the line is 22.5 high
+        let (_, plain, _) = edit_191_run("an icon here and more", "edit191-plain");
+        for link in ["![[icon.png|18]]", "![[icon.png|Spell|18]]", "![[icon.png|18x18]]"] {
+            let (ed, height, pictures) = edit_191_run(&format!("an icon {link} here and more"), "edit191-small");
+            assert_eq!(pictures.len(), 1, "{link}: {pictures:?}");
+            let pic = pictures[0];
+            assert!((pic.width() - 18.0).abs() < 0.6 && (pic.height() - 18.0).abs() < 0.6, "{link}: the size of the link: {:?}", pic.size());
+            assert_eq!(height, plain, "{link}: the row is as high as a row of text");
+            let (galley, pos) = ed.last_layout.clone().unwrap();
+            assert_eq!(galley.rows.len(), 1, "{link}: one row");
+            assert!(crate::task_box::gaps(&galley.job).is_empty(), "{link}: its room is no task box or bullet");
+            // in the room of the link text, the words go on after it, on the same row
+            let x = |i: usize| pos.x + galley.pos_from_cursor(egui::text::CCursor::new(i)).min.x;
+            let end = "an icon ".len() + link.len();
+            assert!((pic.min.x - x("an icon ".len())).abs() < 5.0, "{link}: starts at the link: {} {}", pic.min.x, x(8));
+            assert!(x(end) >= pic.max.x - 1.0 && x(end) - pic.max.x < 5.0, "{link}: the text goes on right after it: {} {}", pic.max.x, x(end));
+            // it sits on the line of the text, not above or below the row
+            let row = Rect::from_min_size(pos, galley.size());
+            assert!(pic.min.y >= row.min.y - 2.0 && pic.max.y <= row.max.y + 6.0, "{link}: in the row {row:?}: {pic:?}");
+        }
+        // two icons in one line, a picture of the size 0 does not exist
+        let (_, height, pictures) = edit_191_run("a ![[icon.png|18]] b ![[icon.png|18]] c", "edit191-two");
+        assert_eq!((pictures.len(), height), (2, plain));
+        assert!((pictures[0].center().y - pictures[1].center().y).abs() < 0.5 && pictures[0].max.x < pictures[1].min.x);
+    }
+
+    // spec: EDIT-191
+    #[test]
+    fn edit_191_an_icon_up_to_one_and_a_half_lines_makes_its_row_as_tall_as_itself_and_no_more() {
+        // 15 points of text: the line is 22.5, the limit 33.75; the text after the icon is on a line of its own
+        let (_, plain, _) = edit_191_run("an icon here\nnext", "edit191-plain3");
+        let (_, level, pictures) = edit_191_run("an icon ![[icon.png|18]] here\nnext", "edit191-18");
+        assert_eq!((pictures.len(), level), (1, plain), "18 points: the rows are as before");
+        let (ed, tall, pictures) = edit_191_run("an icon ![[icon.png|32]] here\nnext", "edit191-32");
+        assert_eq!(pictures.len(), 1, "32 points is small: {pictures:?}");
+        let pic = pictures[0];
+        assert!((pic.height() - 32.0).abs() < 0.6);
+        assert!(tall > plain + 8.0 && tall < plain + 11.0, "the row grew by what the icon is taller than the line (9.5): {plain} {tall}");
+        let (galley, pos) = ed.last_layout.clone().unwrap();
+        assert_eq!(galley.rows.len(), 2, "one row for the icon's line and one for the next");
+        let first = galley.rows[0].rect().translate(pos.to_vec2());
+        let second = pos.y + galley.rows[1].pos.y;
+        assert!(pic.min.y >= first.min.y - 1.0 && pic.max.y <= first.max.y + 3.0, "the icon is in its row {first:?}: {pic:?}");
+        assert!(pic.max.y <= second + 3.0, "it does not run into the next line: {} {second}", pic.max.y);
+        // 33 points is small, 34 is more than 1.5 lines (33.75): a block with a row of its own
+        let (_, _, p33) = edit_191_run("an icon ![[icon.png|33]] here", "edit191-33");
+        assert_eq!(p33.len(), 1);
+        let (_, h34, _) = edit_191_run("an icon ![[icon.png|34]] here", "edit191-34");
+        assert!(h34 > 50.0, "a block row of its own: {h34}");
+    }
+
+    // spec: EDIT-191
+    #[test]
+    fn edit_191_a_big_size_or_a_picture_alone_on_its_line_is_a_block_in_the_editor() {
+        let (_, plain, _) = edit_191_run("an icon here and more", "edit191-plain2");
+        // 100 wide and 60 high is more than a line: the row has the room of the picture as before
+        let (_, height, pictures) = edit_191_run("an icon ![[pic.png|100]] here", "edit191-big");
+        assert_eq!(pictures.len(), 1);
+        assert!(height > plain + 50.0 && (pictures[0].width() - 100.0).abs() < 0.6, "{height} {:?}", pictures[0].size());
+        // no size at all
+        let (_, height, _) = edit_191_run("an icon ![[icon.png]] here", "edit191-none");
+        assert!(height > plain + 40.0, "{height}");
+        // alone on its line a small size is a block of that size, with the row of the picture
+        let (_, height, pictures) = edit_191_run("an icon\n![[icon.png|18]]\nhere", "edit191-alone");
+        assert!(pictures.len() == 1 && (pictures[0].width() - 18.0).abs() < 0.6, "{pictures:?}");
+        assert!(height > plain + 18.0, "a row of its own: {height}");
+    }
+
     // spec: EDIT-017
     #[test]
     fn edit_017_embeds_on_the_raw_lines_around_the_cursor_show_their_link_text() {
@@ -4753,6 +4930,7 @@ mod tests {
         let mut text = String::new();
         let mut ed = NoteEditor::new(egui::Id::unique("tps"));
         ed.assist.people_dir = " Kontakte/ ".into();
+        ed.assist.books = vec![" Kontakte/ ".into()];
         ed.request_focus = true;
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
@@ -4763,6 +4941,40 @@ mod tests {
         labels.sort();
         assert_eq!(labels, vec!["Hans Müller".to_string(), "Mücke Meier".into()], "the folder of the setting and below it, not Adressbuch");
         assert_eq!(new_contact, "＋ New contact “Mü” in Kontakte");
+    }
+
+    // spec: PPL-001, ZAM-060
+    #[test]
+    fn ppl_001_the_person_picker_lists_the_people_of_every_address_book() {
+        let (mut v, d) = vault_for_tests("people-books");
+        std::fs::create_dir_all(d.join("Kontakte")).unwrap();
+        std::fs::create_dir_all(d.join("Zammad-Kontakte")).unwrap();
+        std::fs::create_dir_all(d.join("Elsewhere")).unwrap();
+        std::fs::write(d.join("Kontakte/Hans Müller.md"), "# Hans\n").unwrap();
+        std::fs::write(d.join("Zammad-Kontakte/Mücke Meier.md"), "# Mücke\n").unwrap();
+        std::fs::write(d.join("Elsewhere/Müller Fremd.md"), "# Fremd\n").unwrap();
+        v.rescan();
+        let rel = Path::new("Start here.md");
+        let mut text = String::new();
+        let mut ed = NoteEditor::new(egui::Id::unique("tpb"));
+        let settings = crate::vault_state::VaultSettings {
+            address_books: vec![
+                crate::vault_state::AddressBook { name: "Mine".into(), folder: "Kontakte".into(), kind: crate::vault_state::BookKind::Own },
+                crate::vault_state::AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte/".into(), kind: crate::vault_state::BookKind::Zammad },
+            ],
+            ..Default::default()
+        };
+        ed.apply_settings(&crate::config::Config::default(), &settings, &crate::media::MediaPlayer::default());
+        ed.request_focus = true;
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("Met [[p Mü".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        let mut labels = ed.assist.ac_labels.clone();
+        let new_contact = labels.pop().unwrap();
+        labels.sort();
+        assert_eq!(labels, vec!["Hans Müller".to_string(), "Mücke Meier".into()], "both books, not the folder beside them");
+        assert_eq!(new_contact, "＋ New contact “Mü” in Kontakte", "a new contact goes to the first own book");
     }
 
     // spec: PPL-001, EDIT-004

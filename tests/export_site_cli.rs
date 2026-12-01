@@ -10,6 +10,9 @@ fn shale(dir: &Path) -> Command {
     c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_DATA_HOME", dir.join("data")).env("HOME", dir.join("home"));
     // nor is a running Shale asked: its socket is in the session's runtime folder (CLI-015)
     c.env_remove("XDG_RUNTIME_DIR");
+    // the program's private temp folders go into the test's own folder, not the run's (DEV-055)
+    std::fs::create_dir_all(dir.join("tmp")).unwrap();
+    c.env("TMPDIR", dir.join("tmp"));
     c
 }
 

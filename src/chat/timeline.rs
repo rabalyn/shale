@@ -78,6 +78,7 @@ pub(crate) fn text_event(id: &str, ts: i64, body: &str) -> TimelineItem {
         thread_root: None,
         thread: None,
         shield: crate::chat::Shield::Sound,
+        send: None,
     }))
 }
 

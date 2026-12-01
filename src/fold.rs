@@ -89,6 +89,8 @@ pub struct Block {
     pub title: String,
     /// how many blocks of this kind before this one have the same title
     pub nth: usize,
+    /// a quote block: its level (1 for `>`, 2 for `> >`, ZAM-022); 0 for every other kind
+    pub level: usize,
 }
 
 impl Block {
@@ -108,6 +110,7 @@ pub fn find_blocks(text: &str) -> Vec<Block> {
         raw.retain(|r| r.kind != FoldKind::Quote || !heads.contains(&r.header));
     }
     raw.sort_by_key(|a| (a.header, std::cmp::Reverse(a.end)));
+    let quoted: Vec<usize> = if raw.iter().any(|r| r.kind == FoldKind::Quote) { quote_levels_of(&doc) } else { Vec::new() };
     let mut seen: HashMap<(FoldKind, &str), usize> = HashMap::new();
     raw.into_iter()
         .map(|r| {
@@ -115,7 +118,8 @@ pub fn find_blocks(text: &str) -> Vec<Block> {
             let count = seen.entry((r.kind, title)).or_insert(0);
             let nth = *count;
             *count += 1;
-            Block { kind: r.kind, header: r.header, end: r.end, title: title.to_string(), nth }
+            let level = if r.kind == FoldKind::Quote { quoted[r.header..r.end].iter().copied().min().unwrap_or(1) } else { 0 };
+            Block { kind: r.kind, header: r.header, end: r.end, title: title.to_string(), nth, level }
         })
         .collect()
 }
@@ -132,20 +136,41 @@ fn find_headings(doc: &Doc) -> Vec<Raw> {
         .collect()
 }
 
+/// The quote level of each line (0: none); a line of code or front matter has none.
+fn quote_levels_of(doc: &Doc) -> Vec<usize> {
+    let lines: Vec<&str> = (0..doc.lines.len()).map(|l| if doc.skip(l) { "" } else { doc.lines[l] }).collect();
+    crate::quote_levels::levels(&lines)
+}
+
+/// The quote blocks (EDIT-070, ZAM-022): a run of `>` lines is a block, and in it a run of lines of the second
+/// level and deeper is a block of its own, the third inside that, and so on. A run that is the same lines as
+/// the run one level deeper is left out: that one is the block of the lines, and has the deeper level.
 fn find_quotes(doc: &Doc) -> Vec<Raw> {
-    let is_quote = |l: usize| !doc.skip(l) && doc.lines[l].trim_start().starts_with('>');
-    let mut out = Vec::new();
-    let mut l = 0;
-    while l < doc.lines.len() {
-        if is_quote(l) {
-            let start = l;
-            while l < doc.lines.len() && is_quote(l) {
+    let levels = quote_levels_of(doc);
+    let deepest = levels.iter().copied().max().unwrap_or(0);
+    // the runs of lines at `level` and deeper, as (first line, line after the last)
+    let runs = |level: usize| -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        let mut l = 0;
+        while l < levels.len() {
+            if levels[l] >= level {
+                let start = l;
+                while l < levels.len() && levels[l] >= level {
+                    l += 1;
+                }
+                out.push((start, l));
+            } else {
                 l += 1;
             }
-            out.push(Raw { kind: FoldKind::Quote, header: start, end: l });
-        } else {
-            l += 1;
         }
+        out
+    };
+    let mut out = Vec::new();
+    let mut deeper: Vec<(usize, usize)> = Vec::new();
+    for level in (1..=deepest).rev() {
+        let here = runs(level);
+        out.extend(here.iter().filter(|r| !deeper.contains(r)).map(|&(header, end)| Raw { kind: FoldKind::Quote, header, end }));
+        deeper = here;
     }
     out
 }
@@ -187,8 +212,13 @@ pub fn is_mail(text: &str) -> bool {
     markdown::front_matter_values(text).iter().any(|(k, v)| k == "type" && v.first().is_some_and(|v| v.eq_ignore_ascii_case("email")))
 }
 
-/// The badge of a folded block that says how many lines it hides (EDIT-071; in a mail note a quote
-/// says "quoted lines", EDIT-082).
+/// Is this a Zammad ticket note: front matter with `type: zammad-ticket` (ZAM-023)?
+pub fn is_ticket(text: &str) -> bool {
+    markdown::front_matter_values(text).iter().any(|(k, v)| k == "type" && v.first().is_some_and(|v| v.eq_ignore_ascii_case("zammad-ticket")))
+}
+
+/// The badge of a folded block that says how many lines it hides (EDIT-071; in a mail or ticket note a quote
+/// says "quoted lines", EDIT-082, ZAM-022).
 pub fn badge_label(kind: FoldKind, mail: bool, n: usize) -> String {
     let what = if kind == FoldKind::Quote && mail { "quoted line" } else { "line" };
     format!("\u{2026} {n} {what}{}", if n == 1 { "" } else { "s" })
@@ -345,10 +375,17 @@ impl NoteFolds {
         self.keys = self.folded(blocks).into_iter().map(|i| Key::of(&blocks[i])).collect();
     }
 
-    /// The folds a note starts with when it is opened (EDIT-081, EDIT-082): its front matter when
-    /// `front`; in a mail note also its quotes and its signature.
-    pub fn defaults(blocks: &[Block], mail: bool, front: bool) -> NoteFolds {
-        let keys = blocks.iter().filter(|b| (front && b.kind == FoldKind::Front) || (mail && matches!(b.kind, FoldKind::Quote | FoldKind::Signature))).map(Key::of).collect();
+    /// The folds a note starts with when it is opened (EDIT-081, EDIT-082, ZAM-023): its front matter when
+    /// `front`; in a mail note also its quotes and its signature; in a ticket note the quotes of the second
+    /// level and deeper.
+    pub fn defaults(blocks: &[Block], mail: bool, ticket: bool, front: bool) -> NoteFolds {
+        let folds = |b: &Block| match b.kind {
+            FoldKind::Front => front,
+            FoldKind::Quote => mail || (ticket && b.level >= 2),
+            FoldKind::Signature => mail,
+            _ => false,
+        };
+        let keys = blocks.iter().filter(|b| folds(b)).map(Key::of).collect();
         NoteFolds { keys }
     }
 
@@ -754,9 +791,57 @@ mod tests {
         assert!(is_mail(mail) && !is_mail("---\ntype: note\n---\nHi") && !is_mail("type: email"));
         let blocks = find_blocks(mail);
         let kinds = |f: &NoteFolds| f.folded(&blocks).into_iter().map(|i| blocks[i].kind).collect::<Vec<_>>();
-        assert_eq!(kinds(&NoteFolds::defaults(&blocks, true, true)), vec![FoldKind::Front, FoldKind::Quote, FoldKind::Signature]);
-        assert_eq!(kinds(&NoteFolds::defaults(&blocks, true, false)), vec![FoldKind::Quote, FoldKind::Signature], "the front matter by its setting");
-        assert!(NoteFolds::defaults(&blocks, false, false).is_empty(), "a note that is no mail has no folds of its own");
+        assert_eq!(kinds(&NoteFolds::defaults(&blocks, true, false, true)), vec![FoldKind::Front, FoldKind::Quote, FoldKind::Signature]);
+        assert_eq!(kinds(&NoteFolds::defaults(&blocks, true, false, false)), vec![FoldKind::Quote, FoldKind::Signature], "the front matter by its setting");
+        assert!(NoteFolds::defaults(&blocks, false, false, false).is_empty(), "a note that is no mail has no folds of its own");
+    }
+
+    const NESTED: &str = "intro\n> one\n> > two\n> > > three\n> > > four\n> > five\n> six\n\nafter\n";
+
+    // spec: ZAM-022
+    #[test]
+    fn zam_022_a_quote_has_a_block_for_each_level_and_the_deeper_one_lies_inside() {
+        let blocks = find_blocks(NESTED);
+        let got: Vec<_> = blocks.iter().filter(|b| b.kind == FoldKind::Quote).map(|b| (b.level, b.header, b.end)).collect();
+        assert_eq!(got, vec![(1, 1, 7), (2, 2, 6), (3, 3, 5)]);
+        assert!(blocks.iter().filter(|b| b.kind != FoldKind::Quote).all(|b| b.level == 0), "only a quote has a level");
+        // `>>` is the same level as `> >`; a line with marks and no text is at the level of its marks
+        let t = ">> a\n>>\n> > b\n>\n> c\n";
+        assert_eq!(found(t), vec![(FoldKind::Quote, 0, 5), (FoldKind::Quote, 0, 3)]);
+        assert_eq!(found("> > a\n>\n> > b\n"), vec![(FoldKind::Quote, 0, 3)], "a line of the first level ends the second: two lines, one block of level 1");
+    }
+
+    // spec: ZAM-022
+    #[test]
+    fn zam_022_folding_a_level_hides_everything_inside_it_and_unfolding_shows_it_again() {
+        let blocks = find_blocks(NESTED);
+        let at = |level: usize| blocks.iter().position(|b| b.kind == FoldKind::Quote && b.level == level).unwrap();
+        let mut folds = NoteFolds::default();
+        folds.set(&blocks, at(2), true);
+        let view = View::of(&blocks, &folds.folded(&blocks));
+        let hidden: Vec<usize> = (0..9).filter(|&l| view.is_hidden(l)).collect();
+        assert_eq!(hidden, vec![3, 4, 5], "level 2 keeps its first line; level 3 and the rest of level 2 are inside");
+        folds.set(&blocks, at(3), true);
+        let view = View::of(&blocks, &folds.folded(&blocks));
+        assert_eq!((0..9).filter(|&l| view.is_hidden(l)).collect::<Vec<_>>(), vec![3, 4, 5], "level 3 inside a folded level 2 changes nothing");
+        folds.set(&blocks, at(2), false);
+        let view = View::of(&blocks, &folds.folded(&blocks));
+        assert_eq!((0..9).filter(|&l| view.is_hidden(l)).collect::<Vec<_>>(), vec![4], "level 3 stays folded by itself");
+        folds.set(&blocks, at(3), false);
+        assert!(View::of(&blocks, &folds.folded(&blocks)).hidden.is_empty());
+    }
+
+    // spec: ZAM-023
+    #[test]
+    fn zam_023_a_ticket_note_starts_with_the_levels_from_two_up_folded_and_another_note_with_none() {
+        let ticket = format!("---\ntype: zammad-ticket\n---\n{NESTED}");
+        assert!(is_ticket(&ticket) && !is_ticket("---\ntype: email\n---\nx") && !is_ticket(NESTED) && !is_ticket("type: zammad-ticket"));
+        let blocks = find_blocks(&ticket);
+        let levels = |f: &NoteFolds| f.folded(&blocks).into_iter().map(|i| (blocks[i].kind, blocks[i].level)).collect::<Vec<_>>();
+        assert_eq!(levels(&NoteFolds::defaults(&blocks, false, true, false)), vec![(FoldKind::Quote, 2), (FoldKind::Quote, 3)], "level 1 stays open");
+        assert!(NoteFolds::defaults(&blocks, false, false, false).is_empty(), "the same text in another note: all open");
+        let all = levels(&NoteFolds::defaults(&blocks, true, false, false));
+        assert!(all.contains(&(FoldKind::Quote, 1)), "a mail note folds level 1 too (EDIT-082)");
     }
 
     // spec: EDIT-071, EDIT-082

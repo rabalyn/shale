@@ -179,7 +179,7 @@ fn build_024_the_release_job_needs_all_three_attests_everything_and_alone_may_wr
         assert!(j.contains("contents: read") && !j.contains(": write"), "{name} may write");
         assert!(!j.contains("attest-build-provenance") && !j.contains("gh release"), "{name} attests or publishes");
     }
-    // the one other writer is the upload job of the benchmark results, which runs no project code (BUILD-041, FORGE-025)
+    // the one other writer is the upload job of the benchmark results, which runs no project code (BUILD-041, FORGE-026)
     assert_eq!(wf.matches("contents: write").count(), 2);
     let up = job(&wf, "bench-upload");
     assert!(up.contains("contents: write") && !up.contains("id-token") && !up.contains("attest") && !up.contains("actions/checkout"));
@@ -210,11 +210,11 @@ fn build_041_the_benchmark_job_runs_after_the_release_on_all_three_systems_and_c
     for step in &steps {
         assert!(step.contains("continue-on-error: true"), "a step can fail the job: {step}");
     }
-    // the result is a workflow artifact, and the job `bench-upload` makes it an asset of the release (FORGE-025)
+    // the result is a workflow artifact, and the job `bench-upload` makes it an asset of the release (FORGE-026)
     assert!(bench.contains("actions/upload-artifact@") && !bench.contains("gh release upload"));
     let up = job(&wf, "bench-upload");
     assert!(up.contains("needs: bench") && up.contains("gh release upload \"$GITHUB_REF_NAME\" \"$f\" --clobber") && up.contains("continue-on-error: true"));
-    // no cache is restored (FORGE-025)
+    // no cache is restored (FORGE-026)
     assert!(!bench.contains("rust-cache"));
 }
 
@@ -322,7 +322,7 @@ fn build_039_the_check_keeps_its_cache_and_the_release_restores_none() {
         assert!(j.contains("save-if: ${{ github.ref == 'refs/heads/main' }}"), "main-check.yml {name}: only main saves");
     }
     assert_eq!(mc.matches("rust-cache@").count(), 3);
-    // FORGE-025: what a push to main saved is not built into a release
+    // FORGE-026: what a push to main saved is not built into a release
     assert_eq!(build.matches("rust-cache@").count(), 0);
 }
 

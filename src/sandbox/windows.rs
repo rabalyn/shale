@@ -1,4 +1,4 @@
-//! The Windows backend of the sandbox (SEC-060, SEC-061, ADR-0054): the trampoline. Shale started again as
+//! The Windows backend of the sandbox (SEC-060, SEC-061, ADR-0055): the trampoline. Shale started again as
 //! `shale --confine-exec … -- <program> <arguments>` (`sandbox/trampoline.rs`) does, before anything else of the
 //! app, in this order:
 //!
@@ -24,7 +24,7 @@
 //!
 //! That is the **low integrity** path, which a program takes that cannot run in an AppContainer or where the container is
 //! not available (`--confine-exec` without `--appcontainer`). With `--appcontainer` the trampoline starts the program in
-//! Shale's AppContainer instead, which confines reads and the network too (`sandbox/container.rs`, ADR-0054
+//! Shale's AppContainer instead, which confines reads and the network too (`sandbox/container.rs`, ADR-0055
 //! "AppContainer (SEC-B14)"); `sandbox/appcontainer.rs` decides which path a policy takes.
 
 use super::appcontainer::{self, Facts, Mode};

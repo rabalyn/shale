@@ -44,6 +44,16 @@ changed by folding, and undo, selection and copy work as always. The cursor neve
 with the arrow keys, or a link or a search result jumps there, it opens. Select all (Ctrl+A) leaves folds alone.
 Folds are remembered per note, also after you quit and start Shale again (in the vault's `.shale/state.json`, see [[Vault settings]]), and are never written into the note; a fold whose block you deleted is forgotten, and a renamed or moved note keeps its folds. The [[Reading view]] folds the same blocks, with the same folds: what you fold in one is folded in the other.
 
+## Quotes
+
+A line that starts with `>` is a quote. A quote inside a quote, written `> >` (or `>>`), is a **second level**, and so on. Every level has **its own bar**, in its own colour and width (the colours come from your theme and are checked to read on its background, light or dark), so you see which reply answers which. Plain one-level quotes look as before. In the editor the bars are drawn between the line numbers and the text while the Markdown preview is on, and in the [[Reading view]] the text is indented by the level.
+
+![[quotes-reading.png]]
+
+Each level folds on its own: hover its first line and click the ▾, and everything inside it (the deeper levels, too) folds to the badge `… n lines`. Click the ▸ or the badge to open it again. A note with `type: zammad-ticket` opens with the second level and deeper folded, as an imported mail folds its quotes, and its badge says `… n quoted lines`. Callouts (`> [!note]`) are drawn as boxes and fold by their own mark, see [[Callouts]].
+
+![[quotes-editor.png]]
+
 ## Callouts
 
 All types, aliases and the details of folding are in [[Callouts]].
@@ -579,6 +589,10 @@ the reading view shows the embed at that width. A link with both, `![[photo.png|
 picture, looking like the play button of the sound player: **100%** sets the natural size, and the
 fullscreen button shows the picture (or the video, with its controls) over the whole window; Esc,
 the cross or a click beside it closes it.
+
+**Small icons stay in the line.** A picture with text around it on its line and a small size in its link (`an icon ![[icon.png|18]] here`, `![[icon.png|alt|18]]` or `![[icon.png|18x18]]`; small is a height of at most one and a half lines) is drawn inside the line at that size, in the editor and in the [[Reading view]], and the text goes on around it. It has no handles or buttons and no caption; the link text comes back while the cursor is in it. A picture alone on its line, or with a larger size, is a block as before. The web clipper writes the icons of a page this way.
+
+![[inline-icons-editor.png]]
 
 ![[image-resize.png]]
 

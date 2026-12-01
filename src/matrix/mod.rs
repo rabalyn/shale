@@ -35,6 +35,7 @@ mod chat_follow;
 mod chat_map;
 mod chat_rt;
 mod chat_sdk;
+mod chat_send;
 mod chat_trust;
 pub mod cli;
 #[cfg(test)]
@@ -48,7 +49,7 @@ mod target;
 mod tests;
 pub mod usage;
 
-use crate::chat::{ChatCommand, ChatUpdate};
+use crate::chat::{ChatCommand, ChatUpdate, SendPolicy};
 use accounts::{Layout, Method, Record};
 use hub::{Hub, Out};
 use std::fmt;
@@ -90,9 +91,12 @@ pub enum Command {
     ChatStop { account: String },
     /// Empty the SDK's cache of media of an account, and only that (CHAT-426): [`Event::MediaCacheCleared`].
     ClearMediaCache { account: String },
-    /// A command of the chat view for an account's chat (read-only, CHAT-100): it waits for [`Command::ChatStart`]
+    /// A command of the chat view for an account's chat (CHAT-100, CHAT-501): it waits for [`Command::ChatStart`]
     /// to be through when that is still under way.
     Chat { account: String, command: ChatCommand },
+    /// The sending settings (CHAT-516, CHAT-517), sent before the first account starts and when they change: a changed
+    /// key recipient strategy ends the running clients and builds them again; the chats say [`ChatUpdate::Restarted`].
+    SetPolicy(SendPolicy),
 }
 
 /// An account as the window shows it: no secret in it.
@@ -187,6 +191,7 @@ impl Command {
             Command::ChatStop { .. } => "stop chat",
             Command::Chat { .. } => "chat",
             Command::ClearMediaCache { .. } => "clear media cache",
+            Command::SetPolicy(_) => "sending settings",
         }
     }
 }
@@ -205,11 +210,28 @@ pub struct Config {
     pub root: std::path::PathBuf,
     /// How long a sign-in waits for the person in the browser.
     pub signin_timeout: Duration,
+    /// Whether `http` to this computer is taken as the address of a server (the pretend servers of the tests);
+    /// always false in the window and on the command line (CHAT-201). Only [`Config::for_test`] sets it.
+    allow_local_http: bool,
+}
+
+impl Config {
+    /// Tests: whether `http` to this computer is taken as the address of a server.
+    #[cfg(test)]
+    pub(crate) fn allow_local_http(&self) -> bool {
+        self.allow_local_http
+    }
+
+    /// Tests: a folder of their own, a short patience and pretend servers that speak `http` on this computer.
+    #[cfg(test)]
+    pub(crate) fn for_test(root: std::path::PathBuf, signin_timeout: Duration) -> Config {
+        Config { root, signin_timeout, allow_local_http: true }
+    }
 }
 
 impl Default for Config {
     fn default() -> Config {
-        Config { root: Layout::default_root(), signin_timeout: crate::mail::oauth::SIGN_IN_TIMEOUT }
+        Config { root: Layout::default_root(), signin_timeout: crate::mail::oauth::SIGN_IN_TIMEOUT, allow_local_http: false }
     }
 }
 
@@ -232,7 +254,7 @@ impl MatrixHandle {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| format!("the Matrix runtime did not start: {e}"))?;
         let (input, commands) = unbounded_channel();
         let (events_out, events) = channel();
-        let hub = Arc::new(Hub::new(Layout::new(config.root), Out { events: events_out, notify: Arc::new(notify) }, config.signin_timeout));
+        let hub = Arc::new(Hub::new(Layout::new(config.root), Out { events: events_out, notify: Arc::new(notify) }, config.signin_timeout, config.allow_local_http));
         let thread = std::thread::Builder::new().name("shale-matrix".into()).spawn(move || runtime.block_on(serve(commands, hub))).map_err(|e| format!("the Matrix thread did not start: {e}"))?;
         Ok(MatrixHandle { input, events, thread: Some(thread) })
     }
@@ -270,6 +292,13 @@ impl Drop for MatrixHandle {
 async fn serve(mut commands: UnboundedReceiver<Input>, hub: Arc<Hub>) {
     while let Some(Input::Command(command)) = commands.recv().await {
         let hub = hub.clone();
+        // the settings are stored at once, before any command after them runs: a client that is built next has them
+        if let Command::SetPolicy(new) = &command {
+            let old = std::mem::replace(&mut *hub.policy.lock().unwrap_or_else(|e| e.into_inner()), *new);
+            let new = *new;
+            tokio::spawn(async move { hub.policy_changed(old, new).await });
+            continue;
+        }
         tokio::spawn(async move { run(&hub, command).await });
     }
     hub.cancel_signin();
@@ -307,6 +336,7 @@ async fn run(hub: &Hub, command: Command) {
         Command::ChatStart { account } => hub.chat_start(&account).await,
         Command::ChatStop { account } => hub.chat_stop(&account).await,
         Command::Chat { account, command } => hub.chat_command(&account, command).await,
+        Command::SetPolicy(_) => {}
         Command::ClearMediaCache { account } => {
             let result = match hub.record(&account) {
                 Ok(record) => hub.clear_media(&record).await.map(|freed| (record.id, freed)),

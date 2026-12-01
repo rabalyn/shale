@@ -199,3 +199,13 @@ fn pick_005_a_filter_matches_the_extension_in_any_case_and_no_extension_means_ev
     assert!(f.matches("a.PNG") && f.matches("b.jpg") && !f.matches("c.txt") && !f.matches("png"));
     assert!(Filter::new("All files", &[]).matches("anything"));
 }
+
+// spec: PICK-002, PICK-003
+#[test]
+fn pick_002_a_run_has_the_system_dialog_unless_the_own_picker_is_asked_for() {
+    // what `Host::default` picks, from the value of `SHALE_OWN_FILE_PICKER` (nothing is opened to find out)
+    assert!(super::native_for(None).is_system(), "the system's dialog is the default");
+    assert!(!super::native_for(Some("1".into())).is_system(), "the variable asks for Shale's own picker");
+    assert!(!super::native_for(Some("".into())).is_system(), "set, whatever it holds");
+    assert!(!super::NoSystem.is_system());
+}

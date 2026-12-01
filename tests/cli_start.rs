@@ -15,6 +15,9 @@ fn shale(dir: &Path, args: &[&str]) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_shale"));
     // no display at all: a run that tried to open a window would fail with another message
     c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").current_dir(dir).args(args);
+    // the program's private temp folders go into the test's own folder, not the run's (DEV-055) (a folder of its own, so that `entries(dir)` stays the count of what the program made in the working folder)
+    let tmp = TestDir::new("cli-start-tmp");
+    c.env("TMPDIR", tmp.path());
     c.output().unwrap()
 }
 

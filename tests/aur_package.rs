@@ -131,7 +131,7 @@ fn build_026_update_script_uses_no_gnu_only_sed_in_place() {
 
 /// A copy of the script, Cargo.toml and PKGBUILD in a temp tree, a PATH with fake tools, a folder
 /// `release` that the fake `gh` and `curl` serve, and a throwaway signing key whose public half is the
-/// one "built into" the copy (FORGE-027: the script checks the signature of the download).
+/// one "built into" the copy (FORGE-028: the script checks the signature of the download).
 struct Env {
     base: TestDir,
 }
@@ -214,7 +214,7 @@ fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
-// spec: BUILD-026, FORGE-027
+// spec: BUILD-026, FORGE-028
 #[test]
 fn build_026_update_script_writes_version_release_checksum_and_srcinfo() {
     let e = Env::new("update");
@@ -314,7 +314,7 @@ fn build_026_update_script_says_so_when_makepkg_is_missing() {
     assert_eq!(e.pkgbuild(), before);
 }
 
-// spec: FORGE-027: the checksum is only taken from a download that the release key signed
+// spec: FORGE-028: the checksum is only taken from a download that the release key signed
 #[test]
 fn forge_027_update_script_refuses_an_unsigned_or_wrongly_signed_or_mismatching_download() {
     let e = Env::new("unsigned");

@@ -3,17 +3,18 @@
 //! [`Event::Chat`] with `ChatUpdate`s of the `chat` model (the conversion is `chat_map`, the reading of the SDK
 //! `chat_sdk`).
 //!
-//! **Read-only** (CHAT-100): nothing here sends a message, a reaction, a read receipt or a typing notice, and the
-//! timelines are built with the read-receipt tracking off, so the SDK sends none by itself either. What the sync
-//! itself writes is what end-to-end encryption needs (its device keys, one-time keys). Sending would be new
-//! commands next to [`ChatCommand`]; the seam is `ChatRt::command`.
+//! **Read-only** (CHAT-100, CHAT-501): nothing here calls an SDK function that sends a message, a reaction, a read
+//! receipt or a typing notice; every such call is in `chat_send.rs`, reached by the commands the window issues when the
+//! person acts (`ChatRt::command` is the seam). The timelines are built with the read-receipt tracking that the
+//! setting says (off by default), so the SDK sends none by itself. What the sync itself writes is what end-to-end
+//! encryption needs (its device keys, one-time keys).
 
 use super::capped_media;
 use super::chat_map::{self, Ctx, DiffMapper};
 use super::chat_sdk;
 use super::hub::{Hub, Out};
 use super::Event;
-use crate::chat::{AccountInfo, ChatCommand, ChatUpdate, MediaKey, Pagination, RoomDiff, RoomSummary, SyncState, TimelineId, TrustState};
+use crate::chat::{AccountInfo, ChatCommand, ChatUpdate, MediaKey, Outgoing, Pagination, RoomDiff, RoomSummary, SendPolicy, SyncState, TimelineId, TrustState};
 use futures_util::StreamExt;
 use matrix_sdk::encryption::recovery::RecoveryState;
 use matrix_sdk::encryption::VerificationState;
@@ -28,7 +29,7 @@ use matrix_sdk_ui::room_list_service::filters::new_filter_all;
 use matrix_sdk_ui::room_list_service::State as ListState;
 use matrix_sdk_ui::spaces::SpaceService;
 use matrix_sdk_ui::sync_service::{State as SyncServiceState, SyncService};
-use matrix_sdk_ui::timeline::{TimelineBuilder, TimelineFocus, TimelineReadReceiptTracking};
+use matrix_sdk_ui::timeline::{TimelineBuilder, TimelineFocus};
 use matrix_sdk_ui::Timeline;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -72,6 +73,8 @@ pub(super) struct ChatRt {
     handler: Mutex<Option<EventHandlerHandle>>,
     /// the handlers that tell of edits and deletions (CHAT-438)
     follow: Mutex<Vec<EventHandlerHandle>>,
+    /// the sending settings (CHAT-516, CHAT-517), shared with the hub
+    policy: Arc<Mutex<SendPolicy>>,
 }
 
 pub(super) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -104,7 +107,7 @@ impl Hub {
             Ok(c) => c,
             Err(why) => return failed(why),
         };
-        let rt = match ChatRt::start(account, client, self.out.clone()).await {
+        let rt = match ChatRt::start(account, client, self.out.clone(), self.policy.clone()).await {
             Ok(rt) => rt,
             Err(why) => return failed(why),
         };
@@ -176,7 +179,7 @@ fn trust_of(verification: &VerificationState, recovery: RecoveryState) -> TrustS
 }
 
 impl ChatRt {
-    async fn start(account: &str, client: Client, out: Out) -> Result<Arc<ChatRt>, String> {
+    async fn start(account: &str, client: Client, out: Out, policy: Arc<Mutex<SendPolicy>>) -> Result<Arc<ChatRt>, String> {
         // every media file of the account, avatars and thumbnails too, is read within the cap (SEC-059)
         capped_media::install(&client).await;
         let sync = SyncService::builder(client.clone()).with_offline_mode().build().await.map_err(|e| format!("The sync could not be set up: {e}"))?;
@@ -196,6 +199,7 @@ impl ChatRt {
             flow: Mutex::new(Default::default()),
             handler: Mutex::new(None),
             follow: Mutex::new(vec![]),
+            policy,
         });
         rt.publish_info(|_| {});
         // another device of the account asks to verify this one (CHAT-303); the handler does not keep the chat alive
@@ -372,6 +376,62 @@ impl ChatRt {
                 tokio::spawn(async move { rt.archive_catch_up(room, anchors, limit).await });
             }
             ChatCommand::Trust(cmd) => rt.trust_command(cmd),
+            // the writes of the box and the menu of a message (CHAT-501): each is a call of `chat_send.rs`
+            ChatCommand::Send { room, message } => {
+                tokio::spawn(async move { rt.send(room, message).await });
+            }
+            ChatCommand::SendThread { room, root, message } => {
+                tokio::spawn(async move { rt.send_in(TimelineId::thread(&room, &root), None, message).await });
+            }
+            ChatCommand::Reply { timeline, to, message } => {
+                tokio::spawn(async move { rt.send_in(timeline, Some(to), message).await });
+            }
+            ChatCommand::React { timeline, item, key } => {
+                tokio::spawn(async move { rt.react(timeline, item, key).await });
+            }
+            ChatCommand::SendFile { room, file } => {
+                tokio::spawn(async move { rt.send_file(room, file).await });
+            }
+            // a read: the server's limit for an upload (CHAT-524)
+            ChatCommand::UploadLimit => {
+                tokio::spawn(async move {
+                    let limit = rt.client.load_or_fetch_max_upload_size().await.ok().map(u64::from);
+                    rt.tell(ChatUpdate::UploadLimit(limit));
+                });
+            }
+            ChatCommand::Cancel { room, item } => {
+                tokio::spawn(async move { rt.cancel(room, item).await });
+            }
+            ChatCommand::Retry { room, item } => {
+                tokio::spawn(async move { rt.retry(room, item).await });
+            }
+            ChatCommand::Edit { room, item, message } => {
+                tokio::spawn(async move { rt.edit(room, item, message).await });
+            }
+            ChatCommand::Delete { room, item, reason } => {
+                tokio::spawn(async move { rt.delete(room, item, reason).await });
+            }
+            ChatCommand::Typing { room, on } => {
+                tokio::spawn(async move { rt.typing(room, on).await });
+            }
+            ChatCommand::MarkRead { room, public } => {
+                tokio::spawn(async move { rt.mark_read(room, public).await });
+            }
+            ChatCommand::ResolveIdentity { user, action } => {
+                tokio::spawn(async move {
+                    if let Err(why) = super::chat_send::resolve_identity(&rt.client, &user, action).await {
+                        rt.tell(ChatUpdate::Error(why));
+                    }
+                });
+            }
+            // the one write of the room menu (CHAT-530): the answer is the changed list of rooms, or the failure
+            ChatCommand::SetNotifyMode { room, mode } => {
+                tokio::spawn(async move {
+                    if let Err(why) = super::chat_send::set_notify_mode(&rt.client, &room, mode).await {
+                        rt.tell(ChatUpdate::NotifyModeFailed { room, why });
+                    }
+                });
+            }
         }
     }
 
@@ -407,7 +467,8 @@ impl ChatRt {
         };
         let refs: Vec<&RoomId> = wanted.iter().map(|r| r.as_ref()).collect();
         self.sync.room_list_service().set_room_subscriptions(&refs).await;
-        let timeline = TimelineBuilder::new(&room).with_focus(focus).track_read_marker_and_receipts(TimelineReadReceiptTracking::Disabled).build().await.map_err(|e| format!("The timeline could not be opened: {e}"))?;
+        let receipts = lock(&self.policy).receipts;
+        let timeline = TimelineBuilder::new(&room).with_focus(focus).track_read_marker_and_receipts(super::chat_send::receipt_tracking(receipts)).build().await.map_err(|e| format!("The timeline could not be opened: {e}"))?;
         let (items, changes) = timeline.subscribe().await;
         let (rt, id, room_id) = (self.clone(), id.clone(), room_id.to_string());
         let own = self.client.user_id().map(ToString::to_string).unwrap_or_default();
@@ -426,6 +487,186 @@ impl ChatRt {
             }
         });
         Ok(Open { timeline: Arc::new(timeline), _task: Task(task) })
+    }
+
+    /// The open timeline of a room, built when the window has not asked for it yet (a message of the box comes from the
+    /// open room, so it is there).
+    async fn room_timeline(self: &Arc<Self>, room: &str) -> Result<Arc<Timeline>, String> {
+        self.timeline_of(&TimelineId::room(room)).await
+    }
+
+    /// The timeline of a room or of one of its threads, built when the window has not asked for it yet.
+    async fn timeline_of(self: &Arc<Self>, id: &TimelineId) -> Result<Arc<Timeline>, String> {
+        self.clone().open(id.clone()).await;
+        lock(&self.timelines).get(id).map(|o| o.timeline.clone()).ok_or_else(|| "The timeline of this room is not open.".to_string())
+    }
+
+    /// A reply (CHAT-535) or a message of a thread's box (CHAT-536), after its hold (CHAT-509), is given to the send queue
+    /// through the timeline of the box: the room's or the thread's. When that is not possible the text goes back to the box
+    /// it came from, with its strip; it is never dropped.
+    async fn send_in(self: Arc<Self>, timeline: TimelineId, reply: Option<String>, message: Outgoing) {
+        let sent = async {
+            let room_id = RoomId::parse(&timeline.room).map_err(|_| "This is not the address of a room.".to_string())?;
+            let r = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
+            if super::chat_send::encryption_state(&r).await? == crate::chat::Encryption::Unknown {
+                return Err("Whether this room is encrypted cannot be told yet.".to_string());
+            }
+            let tl = self.timeline_of(&timeline).await?;
+            match &reply {
+                Some(to) => super::chat_send::reply(&tl, to, &message).await,
+                None => super::chat_send::send(&tl, &message).await,
+            }
+        }
+        .await;
+        match sent {
+            Ok(()) => self.tell(ChatUpdate::Queued { room: timeline.room }),
+            Err(why) => self.tell(ChatUpdate::NotSentIn { timeline, reply, message, why }),
+        }
+    }
+
+    /// Toggle an own reaction (CHAT-537). A failure is told in words; the SDK has not changed the chip then.
+    async fn react(self: Arc<Self>, timeline: TimelineId, item: String, key: String) {
+        let tl = lock(&self.timelines).get(&timeline).map(|o| o.timeline.clone());
+        let result = match tl {
+            Some(tl) => super::chat_send::react(&tl, &item, &key).await.map(|_| ()),
+            None => Err("The timeline of this message is not open.".to_string()),
+        };
+        if let Err(why) = result {
+            self.tell(ChatUpdate::Error(why));
+        }
+    }
+
+    /// A message of the box, after its hold (CHAT-509), is given to the room's send queue (CHAT-510). When that is not
+    /// possible the message goes back to the box with the reason; it is never dropped.
+    async fn send(self: Arc<Self>, room: String, message: Outgoing) {
+        let sent = async {
+            let room_id = RoomId::parse(&room).map_err(|_| "This is not the address of a room.".to_string())?;
+            let r = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
+            // the state of the moment (CHAT-514): a room whose encryption cannot be told is not written to
+            if super::chat_send::encryption_state(&r).await? == crate::chat::Encryption::Unknown {
+                return Err("Whether this room is encrypted cannot be told yet.".to_string());
+            }
+            let timeline = self.room_timeline(&room).await?;
+            super::chat_send::send(&timeline, &message).await
+        }
+        .await;
+        // `Timeline::send` returns once the SDK has saved the event in the account's store (its send queue is stored, the
+        // call waits for `save_send_queue_request`): from then on a quit cannot lose it, and the window may close (CHAT-509)
+        match sent {
+            Ok(()) => self.tell(ChatUpdate::Queued { room }),
+            Err(why) => self.tell(ChatUpdate::NotSent { room, message, why }),
+        }
+    }
+
+    /// The open timeline of a room that has this event, which must be the account's own message (CHAT-533, CHAT-534; moderation is
+    /// out of scope, CHAT-523): the room's own timeline, else one of its threads.
+    async fn timeline_holding(self: &Arc<Self>, room: &str, item: &str) -> Result<Arc<Timeline>, String> {
+        let mut open: Vec<(TimelineId, Arc<Timeline>)> = lock(&self.timelines).iter().filter(|(id, _)| id.room == room).map(|(id, o)| (id.clone(), o.timeline.clone())).collect();
+        open.sort_by_key(|(id, _)| id.thread.is_some());
+        for (_, timeline) in open {
+            match chat_sdk::find_own(&timeline, item).await {
+                Some(true) => return Ok(timeline),
+                Some(false) => return Err("Only your own messages can be edited or deleted here.".to_string()),
+                None => {}
+            }
+        }
+        Err("This message is not in a timeline that is open.".to_string())
+    }
+
+    /// An edit of an own message, after its hold (CHAT-533): the SDK sends the `m.replace`. When that is not possible the
+    /// text goes back to the box, in edit mode, with the reason; it is never dropped.
+    async fn edit(self: Arc<Self>, room: String, item: String, message: Outgoing) {
+        let edited = async {
+            let room_id = RoomId::parse(&room).map_err(|_| "This is not the address of a room.".to_string())?;
+            let r = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
+            if super::chat_send::encryption_state(&r).await? == crate::chat::Encryption::Unknown {
+                return Err("Whether this room is encrypted cannot be told yet.".to_string());
+            }
+            let timeline = self.timeline_holding(&room, &item).await?;
+            super::chat_send::edit(&timeline, &item, &message).await
+        }
+        .await;
+        match edited {
+            Ok(()) => self.tell(ChatUpdate::Queued { room }),
+            Err(why) => self.tell(ChatUpdate::EditNotSent { room, item, message, why }),
+        }
+    }
+
+    /// The deletion of an own message (CHAT-534): queued by the SDK. Nothing is told when it was taken: the redaction comes back
+    /// by the sync, and that is what the archive follows (CHAT-438). A refusal is told in words.
+    async fn delete(self: Arc<Self>, room: String, item: String, reason: Option<String>) {
+        let deleted = async {
+            let timeline = self.timeline_holding(&room, &item).await?;
+            super::chat_send::redact(&timeline, &item, reason.as_deref()).await
+        }
+        .await;
+        if let Err(why) = deleted {
+            self.tell(ChatUpdate::DeleteFailed { room, item, why });
+        }
+    }
+
+    /// A file of the box, after the person confirmed it (CHAT-525) and its text went (CHAT-528), is given to the room's send queue.
+    /// A file larger than the server takes is refused before it is handed over, naming both sizes (CHAT-524); when that
+    /// is not possible the answer says why in words and holds nothing of the file (CHAT-529).
+    async fn send_file(self: Arc<Self>, room: String, file: crate::chat::FileOut) {
+        use crate::chat::composer::attach::size_words;
+        let name = file.name.clone();
+        let sent = async {
+            let room_id = RoomId::parse(&room).map_err(|_| "This is not the address of a room.".to_string())?;
+            let r = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
+            if super::chat_send::encryption_state(&r).await? == crate::chat::Encryption::Unknown {
+                return Err("Whether this room is encrypted cannot be told yet.".to_string());
+            }
+            if let Ok(limit) = self.client.load_or_fetch_max_upload_size().await {
+                let limit = u64::from(limit);
+                if file.bytes.len() as u64 > limit {
+                    return Err(format!("The file is {}, and the server takes {} at most.", size_words(file.bytes.len() as u64), size_words(limit)));
+                }
+            }
+            let timeline = self.room_timeline(&room).await?;
+            super::chat_send::send_file(&timeline, &file).await
+        }
+        .await;
+        match sent {
+            Ok(()) => self.tell(ChatUpdate::FileQueued { room, name }),
+            Err(why) => self.tell(ChatUpdate::FileNotSent { room, name, why }),
+        }
+    }
+
+    async fn cancel(self: Arc<Self>, room: String, item: String) {
+        let timeline = lock(&self.timelines).get(&TimelineId::room(&room)).map(|o| o.timeline.clone());
+        let result = match timeline {
+            Some(timeline) => super::chat_send::cancel(&timeline, &item).await.map(|_| ()),
+            None => Err("The timeline of this room is not open.".to_string()),
+        };
+        if let Err(why) = result {
+            self.tell(ChatUpdate::Error(why));
+        }
+    }
+
+    async fn retry(self: Arc<Self>, room: String, item: String) {
+        let timeline = lock(&self.timelines).get(&TimelineId::room(&room)).map(|o| o.timeline.clone());
+        let result = match timeline {
+            Some(timeline) => super::chat_send::retry(&timeline, &item).await,
+            None => Err("The timeline of this room is not open.".to_string()),
+        };
+        if let Err(why) = result {
+            self.tell(ChatUpdate::Error(why));
+        }
+    }
+
+    /// A typing notice (CHAT-518); a failure is not told (a notice that did not go out is of no use to anyone).
+    async fn typing(self: Arc<Self>, room: String, on: bool) {
+        let Some(r) = RoomId::parse(&room).ok().and_then(|id| self.client.get_room(&id)) else { return };
+        let _ = super::chat_send::typing(&r, on).await;
+    }
+
+    /// A read receipt for the open room (CHAT-517); a failure is not told.
+    async fn mark_read(self: Arc<Self>, room: String, public: bool) {
+        let timeline = lock(&self.timelines).get(&TimelineId::room(&room)).map(|o| o.timeline.clone());
+        if let Some(timeline) = timeline {
+            let _ = super::chat_send::mark_read(&timeline, public).await;
+        }
     }
 
     /// A page of older items: they arrive as a `Prepend`, then the state of the pagination.
@@ -465,63 +706,5 @@ impl ChatRt {
         }
         .await;
         self.tell(ChatUpdate::ArchiveFile { key, result });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    /// The sources of the chat, without their tests and without comments.
-    fn code(source: &str) -> String {
-        let end = source.find("#[cfg(test)]").unwrap_or(source.len());
-        source[..end].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
-    }
-
-    // spec: CHAT-100, CHAT-150, CHAT-170
-    #[test]
-    fn the_chat_calls_nothing_that_writes_to_a_room_and_keeps_the_read_receipts_off() {
-        let files = [
-            ("chat_rt.rs", include_str!("chat_rt.rs")),
-            ("chat_sdk.rs", include_str!("chat_sdk.rs")),
-            ("chat_map.rs", include_str!("chat_map.rs")),
-            ("chat_follow.rs", include_str!("chat_follow.rs")),
-            ("backend.rs", include_str!("backend.rs")),
-        ];
-        // what sends something a person did: a message, a reaction, a receipt, a typing notice, a room change
-        let writes = [
-            "send_single_receipt",
-            "send_multiple_receipts",
-            "mark_as_read",
-            "typing_notice",
-            "toggle_reaction",
-            "send_attachment",
-            "send_reply",
-            "send_gallery",
-            "send_location",
-            "send_queue",
-            "set_unread_flag",
-            "edit_with_attachment",
-            "retry_send",
-            ".redact(",
-            "join_room_by_id",
-            "create_room",
-            "invite_user",
-            "set_account_data",
-            "set_room_notification_mode",
-            "set_default_room_notification_mode",
-            "set_push_rule_enabled",
-            "unmute_room",
-            "add_keyword",
-            "remove_keyword",
-            "delete_user_defined_room_rules",
-            "TimelineReadReceiptTracking::AllEvents",
-            "TimelineReadReceiptTracking::MessageLikeEvents",
-        ];
-        for (name, source) in files {
-            let code = code(source);
-            for w in writes {
-                assert!(!code.contains(w), "{name} uses {w}: the chat is read-only (CHAT-100)");
-            }
-        }
-        assert!(code(include_str!("chat_rt.rs")).contains("TimelineReadReceiptTracking::Disabled"), "the timelines track no read receipts, so the SDK sends none");
     }
 }

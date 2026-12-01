@@ -10,8 +10,9 @@
 //! - **The older single sign-on** of the homeserver itself (`m.login.sso`, then `m.login.token`) when it has no
 //!   account service. A [`Command::SignIn`](super::Command::SignIn) can also ask for it by name.
 //!
-//! The authorization address is opened only through `opener::open_signin_url` (`https` only; in a test build the
-//! installed test browser gets it instead). What was made for an account (its store folder, its keyring entries) is
+//! The authorization address is opened only through `opener::open_signin_url` (`https` only; a test that sets
+//! `Config::allow_local_http` also lets `http` to this computer through, and its installed test browser gets it).
+//! What was made for an account (its store folder, its keyring entries) is
 //! removed again when the sign-in does not end well.
 
 use super::accounts::{self, Method, Record};
@@ -54,7 +55,7 @@ impl Hub {
     }
 
     async fn sign_in_inner(&self, input: &str, legacy: bool) -> Result<Record, String> {
-        let target = target::parse(input)?;
+        let target = target::parse(input, self.allow_local_http)?;
         if !crate::secrets::keyring_available() {
             return Err(accounts::NO_KEYRING.to_string());
         }
@@ -74,7 +75,7 @@ impl Hub {
 
     async fn sign_in_account(&self, id: &str, key: &str, target: &Target, legacy: bool, cancel: Arc<AtomicBool>) -> Result<Record, String> {
         self.out.send(Event::SignInProgress { step: SignInStep::Discovering });
-        let client = build_client(Source::Discover(&target.server), &self.layout.store_dir(id), key).await?;
+        let client = build_client(Source::Discover(&target.server), &self.layout.store_dir(id), key, self.send_policy().exclude_insecure).await?;
         let oauth_server = if legacy {
             None
         } else {
@@ -140,7 +141,7 @@ impl Hub {
         }
         let data = login.build().await.map_err(|e| format!("The sign-in address could not be made: {}", words(e)))?;
         let (state, port) = (data.state.secret().clone(), loopback.port);
-        open_browser(data.url.as_str())?;
+        open_browser(data.url.as_str(), self.allow_local_http)?;
         self.out.send(Event::SignInProgress { step: SignInStep::WaitingForBrowser { url: data.url.to_string() } });
         let query = wait_for_browser(loopback, cancel, self.signin_timeout, move |head| judge(head, port, &state, "code")).await;
         let query = match query {
@@ -164,7 +165,7 @@ impl Hub {
         let loopback = Loopback::bind().map_err(|e| e.to_string())?;
         let (state, port) = (accounts::new_store_key()?[..32].to_string(), loopback.port);
         let url = auth.get_sso_login_url(&format!("http://127.0.0.1:{port}/?state={state}"), None).await.map_err(|e| format!("The sign-in address could not be made: {}", words(e)))?;
-        open_browser(&url)?;
+        open_browser(&url, self.allow_local_http)?;
         self.out.send(Event::SignInProgress { step: SignInStep::WaitingForBrowser { url } });
         let query = wait_for_browser(loopback, cancel, self.signin_timeout, move |head| judge(head, port, &state, "loginToken")).await?;
         self.out.send(Event::SignInProgress { step: SignInStep::Finishing });
@@ -185,9 +186,10 @@ fn client_metadata() -> Result<Raw<ClientMetadata>, String> {
 }
 
 /// Open the sign-in address in the browser (only `https`, CHAT-201).
-fn open_browser(url: &str) -> Result<(), String> {
-    // `http` is only allowed in a test build, for the pretend servers on this computer
-    crate::opener::open_signin_url(url, cfg!(test)).map_err(|e| format!("The browser could not be opened: {e}"))
+///
+/// `allow_local_http` is only set by a test, for the pretend servers on this computer.
+fn open_browser(url: &str, allow_local_http: bool) -> Result<(), String> {
+    crate::opener::open_signin_url(url, allow_local_http).map_err(|e| format!("The browser could not be opened: {e}"))
 }
 
 /// Judge one request that reached the listener: the right path and host (the loopback rules of the mail sign-in),

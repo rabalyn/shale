@@ -90,6 +90,23 @@ impl ShaleApp {
         let mut changed = archive != before;
         (self.cfg.chat_archive_folder, self.cfg.chat_archive_attachments, self.cfg.chat_archive_max_file_mb) = (archive.folder, archive.attachments, archive.max_file_mb);
         (self.cfg.chat_hold_hours, self.cfg.chat_purge_synced) = (archive.hold_hours, archive.purge_synced);
+        // Sending (CHAT-512): the keys of the box and of what is sent from it
+        let mut sending = crate::chat::accounts_ui::SendingSettings {
+            send_key: self.cfg.chat_send_key.clone(),
+            undo_seconds: self.cfg.chat_send_undo_seconds,
+            read_receipts: self.cfg.chat_read_receipts.clone(),
+            typing_notices: self.cfg.chat_typing_notices,
+            exclude_insecure_devices: self.cfg.chat_exclude_insecure_devices,
+            preview: self.cfg.chat_preview,
+        };
+        let before = sending.clone();
+        let mut sending_rects = vec![];
+        crate::theme::section_break(ui);
+        anchor(ui, "chat.sending", |ui| crate::chat::accounts_ui::sending_section(ui, &mut sending, &mut sending_rects));
+        self.chat.rects.extend(sending_rects);
+        changed |= sending != before;
+        (self.cfg.chat_send_key, self.cfg.chat_send_undo_seconds, self.cfg.chat_read_receipts) = (sending.send_key, sending.undo_seconds, sending.read_receipts);
+        (self.cfg.chat_typing_notices, self.cfg.chat_exclude_insecure_devices, self.cfg.chat_preview) = (sending.typing_notices, sending.exclude_insecure_devices, sending.preview);
         for a in actions {
             if a == crate::chat::accounts_ui::Action::PurgeNow {
                 self.sync.purge.now = true;

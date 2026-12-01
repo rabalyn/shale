@@ -7,7 +7,7 @@ use crate::vault_state::{PublishSettings, VaultSettings};
 use std::path::Path;
 
 /// The note types that hold private data and that "all notes" leaves out (SITE-056).
-pub const PRIVATE_TYPES: [&str; 8] = ["email", "event", "post", "social-post", "person", "chat-messages", "chat-thread", "chat-archive"];
+pub const PRIVATE_TYPES: [&str; 9] = ["email", "event", "post", "social-post", "person", "chat-messages", "chat-thread", "chat-archive", "zammad-ticket"];
 
 /// The private kind a type belongs to: a saved post is written as `social-post` (SOC-011) and is
 /// the same kind as `post`, so one tick (and one name in `private_types`) covers both; the notes of
@@ -78,28 +78,48 @@ fn has_tag(tags: &[String], rules: &[String]) -> bool {
     tags.iter().any(|t| rules.iter().any(|r| tag_matches(t, r)))
 }
 
-/// Whether a note is of a private type that is not ticked in the settings (SITE-056): its `type:`,
-/// or a place in the people folder (PPL-001).
-fn private_and_not_ticked(s: &PublishSettings, people_dir: &str, c: &Candidate) -> bool {
-    let ticked = |t: &str| s.private_types.iter().any(|x| kind_of(&x.trim().to_lowercase()) == kind_of(t));
-    let kind = note_type(c.text).filter(|t| PRIVATE_TYPES.contains(&t.as_str()));
-    let person = !people_dir.trim_matches('/').is_empty() && in_folder(c.rel, people_dir);
-    match (kind, person) {
-        (Some(t), _) => !ticked(&t),
-        (None, true) => !ticked("person"),
-        (None, false) => false,
+/// The folders whose every note is private, with the kind each one counts as (SITE-056): the folder
+/// of every address book (`books`, `VaultSettings::book_folders`, PPL-001) and the folder of the Zammad
+/// tickets (ZAM-080). This is the one place that names them.
+pub fn private_folders(books: &[String]) -> Vec<(String, &'static str)> {
+    books.iter().map(|b| (b.clone(), "person")).chain(std::iter::once(("Zammad-Tickets".to_string(), "zammad-ticket"))).collect()
+}
+
+/// The private kind of a note, if it has one (SITE-056): its `type:` when that is a private type, or
+/// the kind of the private folder it is in.
+fn private_kind(books: &[String], c: &Candidate) -> Option<String> {
+    note_type(c.text).filter(|t| PRIVATE_TYPES.contains(&t.as_str())).or_else(|| private_folders(books).into_iter().find(|(dir, _)| !dir.trim_matches('/').is_empty() && in_folder(c.rel, dir)).map(|(_, kind)| kind.to_string()))
+}
+
+/// Whether a note is of a private kind that is not ticked in the settings (SITE-056).
+fn private_and_not_ticked(s: &PublishSettings, books: &[String], c: &Candidate) -> bool {
+    private_kind(books, c).is_some_and(|t| !s.private_types.iter().any(|x| kind_of(&x.trim().to_lowercase()) == kind_of(&t)))
+}
+
+/// Whether the include and exclude rules alone choose the note, as if no note were private.
+fn rules_choose(s: &PublishSettings, c: &Candidate) -> bool {
+    if s.exclude_folders.iter().any(|f| in_folder(c.rel, f)) || has_tag(c.tags, &s.exclude_tags) {
+        return false;
     }
+    s.all_notes || s.include_folders.iter().any(|f| in_folder(c.rel, f)) || has_tag(c.tags, &s.include_tags)
 }
 
 /// Whether the rules choose the note (SITE-002). The switch of the vault is the caller's (SITE-051).
 /// The note's own `publish:` wins over every rule (SITE-057); an exclude rule wins over every
-/// include rule (SITE-055); "all notes" takes no note of a private type that is not ticked (SITE-056).
-pub fn chosen(s: &PublishSettings, people_dir: &str, c: &Candidate) -> bool {
+/// include rule (SITE-055); a private note whose kind is not ticked is chosen by no rule, neither
+/// "all notes" nor a folder nor a tag (SITE-056).
+pub fn chosen(s: &PublishSettings, books: &[String], c: &Candidate) -> bool {
+    if s.exclude_notes.iter().any(|n| name_key(n) == name_key(&crate::vault::rel_to_string(c.rel))) {
+        return false;
+    }
     if let Some(own) = publish_property(c.text) {
         return own;
     }
-    if s.exclude_folders.iter().any(|f| in_folder(c.rel, f)) || has_tag(c.tags, &s.exclude_tags) {
-        return false;
-    }
-    s.include_folders.iter().any(|f| in_folder(c.rel, f)) || has_tag(c.tags, &s.include_tags) || (s.all_notes && !private_and_not_ticked(s, people_dir, c))
+    rules_choose(s, c) && !private_and_not_ticked(s, books, c)
+}
+
+/// Whether the rules would choose the note but its private kind is not ticked, so it is held back
+/// (SITE-058): the notes the Publishing page counts as held back.
+pub fn held_back(s: &PublishSettings, books: &[String], c: &Candidate) -> bool {
+    s.exclude_notes.iter().all(|n| name_key(n) != name_key(&crate::vault::rel_to_string(c.rel))) && publish_property(c.text).is_none() && rules_choose(s, c) && private_and_not_ticked(s, books, c)
 }

@@ -1,4 +1,4 @@
-//! The AppContainer of the Windows sandbox (SEC-060, SEC-061, ADR-0054 "AppContainer (SEC-B14)"): the Win32 calls that
+//! The AppContainer of the Windows sandbox (SEC-060, SEC-061, ADR-0055 "AppContainer (SEC-B14)"): the Win32 calls that
 //! carry out what `sandbox/appcontainer.rs` decided. Shale started again as `shale --confine-exec --appcontainer …`
 //! (the trampoline) does, in this order:
 //!

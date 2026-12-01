@@ -1,7 +1,7 @@
-//! The command line of the Windows trampoline (SEC-060, ADR-0054): `shale --confine-exec [--write <folder>]…
+//! The command line of the Windows trampoline (SEC-060, ADR-0055): `shale --confine-exec [--write <folder>]…
 //! [--memory <bytes>] [--cpu <seconds>] -- <program> <arguments…>` for the low integrity level, and
 //! `shale --confine-exec --appcontainer [--net] [--grant <kind> <path>]… [--memory <bytes>] [--cpu <seconds>] --
-//! <program> <arguments…>` for the AppContainer (ADR-0054, SEC-B14: the permissions the container's SID gets, and
+//! <program> <arguments…>` for the AppContainer (ADR-0055, SEC-B14: the permissions the container's SID gets, and
 //! whether it has the network). `std::process::Command` cannot start a program
 //! with a token of its own, so [`crate::program::confined`] starts Shale again with these arguments and the
 //! trampoline lowers its own token before it starts the program (`sandbox/windows.rs`). Pure text and paths, so

@@ -11,7 +11,7 @@
 //! [`support`] says so and the program runs as before; the person is told (SEC-037, SEC-061). On Windows Shale starts
 //! itself again as a trampoline that starts the program in an AppContainer of Shale's own (reads, writes and the
 //! network confined) or, for a program that cannot run in one, at the low integrity level (writes outside the
-//! policy's folders are refused; reads and the network are not confined); see ADR-0054 "AppContainer (SEC-B14)".
+//! policy's folders are refused; reads and the network are not confined); see ADR-0055 "AppContainer (SEC-B14)".
 
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
@@ -60,7 +60,7 @@ pub struct Policy {
     /// which of Shale's environment variables it gets
     pub env: Env,
     /// it uses the desktop (the screen recorder's ffmpeg captures it). Windows cannot give that to an AppContainer, so
-    /// such a program stays at the low integrity level there (ADR-0054, SEC-B14); no other system has a use for it
+    /// such a program stays at the low integrity level there (ADR-0055, SEC-B14); no other system has a use for it
     pub desktop: bool,
     /// where the network connection goes, from the address the request is pinned to and never from the URL text
     /// (SEC-060, SEC-B14): only the Windows AppContainer reads it, to choose between the capabilities `internetClient`
@@ -69,7 +69,7 @@ pub struct Policy {
     pub target: Target,
 }
 
-/// What kind of address a connection of a policy with a network goes to (SEC-060, ADR-0054 "AppContainer (SEC-B14)").
+/// What kind of address a connection of a policy with a network goes to (SEC-060, ADR-0055 "AppContainer (SEC-B14)").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Target {
     /// the public internet, or not known (the default): the `internetClient` capability
@@ -567,7 +567,7 @@ mod imp {
     use std::ffi::OsStr;
     use std::process::Command;
 
-    /// Windows (ADR-0054, SEC-B14): the program is started by Shale itself again (`--confine-exec`, the trampoline of
+    /// Windows (ADR-0055, SEC-B14): the program is started by Shale itself again (`--confine-exec`, the trampoline of
     /// `sandbox/windows.rs`). In Shale's AppContainer (reads, writes and the network confined) where the policy allows it, else at
     /// the low integrity level (writes only); `sandbox::appcontainer` decides, and says why when it is not the container.
     pub fn support() -> Support {

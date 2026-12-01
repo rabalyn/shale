@@ -1,6 +1,6 @@
 #!/bin/sh
 # Bumps packaging/aur/shale-bin (BUILD-026, raba/shale#337) to a released version: pkgver, pkgrel=1,
-# the sha256 of the Linux download (checked against its signature, FORGE-027), and a fresh .SRCINFO.
+# the sha256 of the Linux download (checked against its signature, FORGE-028), and a fresh .SRCINFO.
 # Usage: scripts/aur-update.sh [VERSION]   (default: the version in Cargo.toml)
 # It never touches the AUR: publishing is the owner's step, printed at the end.
 set -eu
@@ -54,7 +54,7 @@ fetch() {
 
 # The checksum comes from the signed archive itself, never from the unsigned .sha256 file alone: the
 # archive is downloaded, its signature (scripts/sign-release.sh, UPD-022) is checked against the key
-# built into Shale, and the .sha256 file has to agree (FORGE-027).
+# built into Shale, and the .sha256 file has to agree (FORGE-028).
 for f in "$archive.sha256" "$archive" "$archive.sig"; do
   fetch "$f" || {
     echo "error: release v$ver or its file $f was not found on GitHub ($repo)" >&2

@@ -29,11 +29,14 @@ pub enum Scope {
     Editor,
     /// Vim-lite normal mode (EDIT-015): sequences that start with Space.
     EditorNormal,
+    /// The keys of the chat's input box (CHAT-522): active while that box has the keyboard. They are read before the
+    /// Global keys, so Ctrl+E is the box's code button there and not the reading view. Only the box sees them.
+    ChatBox,
 }
 
 impl Scope {
     /// The scopes in the order the keybindings list shows them.
-    pub const ALL: [Scope; 9] = [Scope::Global, Scope::FileList, Scope::SearchResults, Scope::ListWindow, Scope::MailView, Scope::MainViews, Scope::NoteView, Scope::Editor, Scope::EditorNormal];
+    pub const ALL: [Scope; 10] = [Scope::Global, Scope::FileList, Scope::SearchResults, Scope::ListWindow, Scope::MailView, Scope::MainViews, Scope::NoteView, Scope::Editor, Scope::EditorNormal, Scope::ChatBox];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -46,6 +49,7 @@ impl Scope {
             Scope::NoteView => "Note view",
             Scope::Editor => "Editor (text box has the keyboard)",
             Scope::EditorNormal => "Vim-style editing, normal mode",
+            Scope::ChatBox => "Chat input box (text box has the keyboard)",
         }
     }
 
@@ -58,7 +62,7 @@ impl Scope {
             Scope::ListWindow => &[],
             Scope::MailView => &[Key::Enter, Key::Escape],
             Scope::MainViews => &[],
-            Scope::NoteView | Scope::Editor => &[],
+            Scope::NoteView | Scope::Editor | Scope::ChatBox => &[],
             // every key vim-lite uses in normal mode (EDIT-011…014), with or without Shift; but see
             // `Keymap::check`: Shift+K is no vim key (the link preview has it, EDIT-033)
             Scope::EditorNormal => &[
@@ -96,8 +100,13 @@ impl Scope {
 
     /// Two scopes can see the same key press when they are the same, one is Global, they are
     /// the note view, the editor and vim-style normal mode (the editor shows a note, KEY-014, KEY-051), or one is the
-    /// main views (KEY-040), which are read in the mail view, the note view, the editor and normal mode. Symmetric.
+    /// main views (KEY-040), which are read in the mail view, the note view, the editor and normal mode. The chat box sees only itself. Symmetric.
     fn overlaps(self, other: Scope) -> bool {
+        // the chat box's keys are read before the Global ones and only while its box has the keyboard (CHAT-522): they
+        // shadow a Global key there and clash with nothing but each other
+        if self == Scope::ChatBox || other == Scope::ChatBox {
+            return self == other;
+        }
         let in_note = |s: Scope| matches!(s, Scope::NoteView | Scope::Editor | Scope::EditorNormal);
         self == other
             || self == Scope::Global
@@ -338,6 +347,11 @@ actions! {
     NoteFindPrev => "note.find_prev", "Go to the previous match of the find bar", NoteView, ["Shift+F3"];
     // the one key that shadows a Global one while the editor has the keyboard (KEY-051, KEY-054)
     NoteReplace => "note.replace", "Find and replace in the note (opens the find bar with its replace row)", Editor, ["Ctrl+H"];
+    // the buttons of the chat's input box (CHAT-522); the same keys on macOS (Cmd)
+    ChatBold => "chat.bold", "Chat box: Bold button", ChatBox, ["Ctrl+B"];
+    ChatItalic => "chat.italic", "Chat box: Italic button", ChatBox, ["Ctrl+I"];
+    ChatCode => "chat.code", "Chat box: Code button", ChatBox, ["Ctrl+E"];
+    ChatLink => "chat.link", "Chat box: Link button", ChatBox, ["Ctrl+K"];
     NormalAlternate => "normal.alternate_view", "Back to the previous view of this tab (again: forward)", EditorNormal, ["Space Tab"];
     NormalFindFile => "normal.find_file", "Find a file by name", MainViews, ["Space F F"];
     NormalSearchAll => "normal.search_all", "Search notes, mail and posts", MainViews, ["Space F G"];
@@ -653,7 +667,7 @@ impl Keymap {
         let scope = a.def().scope;
         let first = b.0[0];
         let function_key = first.key.name().strip_prefix('F').is_some_and(|n| n.parse::<u8>().is_ok());
-        if matches!(scope, Scope::Global | Scope::NoteView | Scope::Editor) && !first.ctrl && !first.alt && !function_key {
+        if matches!(scope, Scope::Global | Scope::NoteView | Scope::Editor | Scope::ChatBox) && !first.ctrl && !first.alt && !function_key {
             return Err(format!("{} needs Ctrl or Alt: a shortcut that works everywhere must not get in the way of typing", b.display()));
         }
         // a bare key would take the single keys of the views (j, k, …): the main views start with Space
@@ -670,7 +684,7 @@ impl Keymap {
                 return Err(format!("{} needs Ctrl or Alt: the search field of the window has the keyboard", b.display()));
             }
         }
-        if b.0.len() == 1 && matches!(scope, Scope::Global | Scope::NoteView | Scope::Editor) && RESERVED_TEXT.iter().any(|(shift, key)| first.ctrl && !first.alt && first.shift == *shift && first.key == *key) {
+        if b.0.len() == 1 && matches!(scope, Scope::Global | Scope::NoteView | Scope::Editor | Scope::ChatBox) && RESERVED_TEXT.iter().any(|(shift, key)| first.ctrl && !first.alt && first.shift == *shift && first.key == *key) {
             return Err(format!("{} is reserved for text editing", b.display()));
         }
         // a fixed key cannot start a binding (also not a sequence, which it would never complete)
@@ -897,7 +911,8 @@ mod tests {
             assert_eq!(mac.display(d.action), on_mac, "{}", d.id);
         }
         assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1);
-        assert_eq!(DEFS.len(), 39 + 37 + 7 + 12 + 7 + 27 + 5 + 8 + 4 + 2 + 3 + 1 + 1);
+        assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::ChatBox).count(), 4);
+        assert_eq!(DEFS.len(), 39 + 37 + 7 + 12 + 7 + 27 + 5 + 8 + 4 + 2 + 3 + 1 + 1 + 4);
     }
 
     // spec: KEY-014
@@ -1045,7 +1060,8 @@ mod tests {
     // spec: KEY-017, KEY-040, KEY-054
     #[test]
     fn no_two_actions_of_scopes_that_are_active_together_clash_on_any_system() {
-        let sets: [&[Scope]; 9] = [
+        let sets: [&[Scope]; 10] = [
+            &[Scope::ChatBox],
             &[Scope::Global, Scope::FileList],
             &[Scope::Global, Scope::SearchResults],
             &[Scope::Global, Scope::ListWindow],
@@ -1415,6 +1431,30 @@ mod tests {
         });
         full.textures_delta.clear();
         out
+    }
+
+    // spec: KEY-063, CHAT-522
+    #[test]
+    fn key_063_the_keys_of_the_chat_box_are_read_before_the_global_ones_and_clash_only_with_each_other() {
+        let mut k = linux();
+        let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        for (a, key, id) in [(Action::ChatBold, "Ctrl+B", "chat.bold"), (Action::ChatItalic, "Ctrl+I", "chat.italic"), (Action::ChatCode, "Ctrl+E", "chat.code"), (Action::ChatLink, "Ctrl+K", "chat.link")] {
+            assert_eq!((a.def().id, a.def().scope, k.bindings(a)), (id, Scope::ChatBox, vec![b(key)]));
+        }
+        // Ctrl+E is the reading view elsewhere (Global): no clash is reported, the box reads it first and only in its scope
+        assert!(k.clashes_of(Action::ChatCode, &b("Ctrl+E")).is_empty());
+        assert!(k.clashes_of(Action::ToggleReading, &b("Ctrl+I")).is_empty());
+        assert_eq!(frame(&mut k, Scope::ChatBox, vec![key_event(Key::E, ctrl)]), Some(Action::ChatCode));
+        assert_eq!(frame(&mut k, Scope::Global, vec![key_event(Key::E, ctrl)]), Some(Action::ToggleReading), "elsewhere the key is the Global action's");
+        assert_eq!(frame(&mut k, Scope::ChatBox, vec![key_event(Key::N, ctrl)]), None, "a Global key is not the box's");
+        // two actions of the scope clash, and the rules of every text scope apply
+        assert_eq!(k.check(Action::ChatBold, &b("Ctrl+I")), Err("Ctrl+I is already used by “Chat box: Italic button”".to_string()));
+        assert!(k.check(Action::ChatBold, &b("G")).unwrap_err().contains("needs Ctrl or Alt"));
+        assert!(k.check(Action::ChatBold, &b("Ctrl+C")).unwrap_err().contains("reserved for text editing"));
+        assert_eq!(k.check(Action::ChatBold, &b("Ctrl+Alt+B")), Ok(()));
+        // the macOS keys are the same; the scope is last in the list of the Keybindings tab
+        assert_eq!(Keymap::for_os(true).bindings(Action::ChatBold), vec![b("Ctrl+B")]);
+        assert_eq!(Scope::ALL.last(), Some(&Scope::ChatBox));
     }
 
     // spec: KEY-005, EDIT-033, EDIT-015

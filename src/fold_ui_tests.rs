@@ -1528,3 +1528,75 @@ fn edit_187_the_folded_card_of_the_editor_has_the_edit_toggle_and_the_widgets_ch
     w.hl.frames(&mut w.app, 3);
     assert!(w.painted("Edit"), "{:?}", w.hl.text);
 }
+
+/// Lines: 0 Intro, 1 level 1, 2 level 2, 3 and 4 level 3, 5 level 2, 6 level 1, 7 After.
+const NESTED: &str = "Intro\n> one\n> > two\n> > > three\n> > > four\n> > five\n> six\nAfter";
+
+// spec: ZAM-022
+#[test]
+fn zam_022_folding_a_quote_level_in_the_reading_view_hides_the_levels_inside_and_unfolding_shows_them() {
+    let mut w = W::new("nested-reader", NESTED, false);
+    w.reading();
+    for t in ["one", "two", "three", "four", "five", "six"] {
+        assert!(w.painted(t), "{t:?} is shown: {:?}", w.hl.text);
+    }
+    // the marker of the second level folds that level and the third inside it; the first stays
+    let m = w.reader_marker("two", 2);
+    w.click(m.center());
+    w.hl.frames(&mut w.app, 2);
+    for gone in ["three", "four", "five"] {
+        assert!(!w.painted(gone), "{gone:?} is hidden: {:?}", w.hl.text);
+    }
+    assert!(w.painted("one") && w.painted("two") && w.painted("six") && w.painted("After"), "the rest stays: {:?}", w.hl.text);
+    assert!(w.painted("\u{2026} 3 lines"), "the badge counts the lines of the level: {:?}", w.hl.text);
+    assert_eq!(w.text(), NESTED, "a fold is not written into the note");
+    // the badge opens the level again
+    let badge = w.reader_badge(2).expect("a badge at the level's first line");
+    w.click(badge.center());
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.painted("three") && w.painted("four") && w.painted("five") && !w.painted("\u{2026} 3 lines"), "{:?}", w.hl.text);
+    // the third level folds by itself, the second stays open
+    let m = w.reader_marker("three", 3);
+    w.click(m.center());
+    w.hl.frames(&mut w.app, 2);
+    assert!(!w.painted("four") && w.painted("five") && w.painted("\u{2026} 1 line"), "{:?}", w.hl.text);
+}
+
+// spec: ZAM-022
+#[test]
+fn zam_022_folding_a_quote_level_in_the_editor_hides_the_rows_inside_it() {
+    for preview in [false, true] {
+        let mut w = W::new(&format!("nested-editor-{preview}"), NESTED, preview);
+        assert_eq!(w.hidden(), 0);
+        let m = w.marker("> > two");
+        w.click(m.center());
+        w.hl.frames(&mut w.app, 2);
+        assert_eq!(w.hidden(), 3, "{preview}: level 2 and 3 minus the header: {:?}", w.heights());
+        assert!(w.painted("\u{2026} 3 lines"), "{preview}: {:?}", w.hl.text);
+        let badge = w.badge(2).expect("the badge");
+        w.click(badge.center());
+        assert_eq!(w.hidden(), 0, "{preview}");
+        assert_eq!(w.text(), NESTED);
+    }
+}
+
+/// A ticket note with nested quotes in its text: line 8 is the first line of level 2.
+const TICKET: &str = "---\ntype: zammad-ticket\ntitle: Printer\n---\nAnswer\n\n> one\n> > two\n> > > three\n> > > four\n> > five\n> six\n\nEnd";
+
+// spec: ZAM-023
+#[test]
+fn zam_023_a_ticket_note_opens_with_the_levels_from_two_up_folded_and_another_note_with_none() {
+    let mut w = W::new("ticket", TICKET, true);
+    // the front matter is folded (4 lines hide 3), level 2 hides its 3 lines under the first
+    assert_eq!(w.hidden(), 3 + 3, "{:?}", w.heights());
+    assert!(w.painted("\u{2026} 3 quoted lines"), "{:?}", w.hl.text.iter().map(|t| &t.0).collect::<Vec<_>>());
+    assert_eq!(std::fs::read_to_string(w.dir.join(NOTE)).unwrap(), TICKET, "nothing is written");
+    // a click on the badge opens the level; the third level inside it starts folded as well and hides its line
+    let badge = w.badge(7).expect("a badge on the level's first line");
+    w.click(badge.center());
+    assert_eq!(w.hidden(), 3 + 1, "{:?}", w.heights());
+    // the same text in a note of another type is open
+    let other = TICKET.replace("zammad-ticket", "note");
+    let w = W::new("not-ticket", &other, true);
+    assert_eq!(w.hidden(), 3, "only the front matter: {:?}", w.heights());
+}

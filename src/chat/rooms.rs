@@ -90,14 +90,28 @@ impl RoomList {
 }
 
 /// Lower case without accents, to compare names ("Café" and "cafe" are one).
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     s.nfd().filter(|c| !unicode_normalization::char::is_combining_mark(*c)).flat_map(char::to_lowercase).collect()
 }
 
 #[cfg(test)]
 pub(crate) fn room(id: &str, name: &str, kind: RoomKind, last_activity: i64) -> RoomSummary {
-    RoomSummary { id: id.into(), name: name.into(), kind, topic: String::new(), children: vec![], unread: 0, mentions: 0, notify: Default::default(), encrypted: false, last_activity, last_message: String::new(), avatar: None }
+    RoomSummary {
+        id: id.into(),
+        name: name.into(),
+        kind,
+        topic: String::new(),
+        children: vec![],
+        unread: 0,
+        mentions: 0,
+        notify: Default::default(),
+        encryption: super::Encryption::Plain,
+        members: 3,
+        last_activity,
+        last_message: String::new(),
+        avatar: None,
+    }
 }
 
 #[cfg(test)]

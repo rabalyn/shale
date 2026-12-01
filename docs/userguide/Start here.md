@@ -50,6 +50,7 @@ Your other data:
 - [[Calendar]]: local and CalDAV calendars.
 - [[Mail]]: IMAP, writing, signing and encrypting.
 - [[Feeds]]: Mastodon and Bluesky.
+- [[Zammad]]: the tickets of your helpdesk as notes: queries, an incremental sync, attachments, tags.
 - [[Chat]]: Matrix rooms, read-only. [[Matrix at TU Darmstadt]]: signing in, verifying the device and archiving a room, step by step.
 - [[Import]]: mails, events and files become notes, and notes become Word files.
 - [[Web clipper]]: save the web page or the selection you are reading in a browser as a note.
@@ -89,6 +90,18 @@ guide too: the sample vault is the guide. The release
 also has the guide as `shale-userguide-<version>.zip`, to unpack anywhere and open as a vault,
 and as one PDF to print or read anywhere, `shale-userguide-<version>.pdf` (made from this vault
 as a book).
+
+# Reading the guide online
+
+The guide of every version is also a website: <https://rabalyn.github.io/shale/guide/> opens the newest
+one. Each page has a menu in its top bar, "Version X.Y.Z", that lists every version that is online, so you can
+read the guide of the version you run: choose another version and you land on the same note there, or on its
+start page when that version has no such note. Without a script in your browser the menu is a short list of
+links (the newest version, all versions, the keymap). The search of a version looks in that version only. The
+website holds the same notes and pictures as this guide, the videos too. Its older versions can be taken
+down by the owner when the site gets too big; their release files (`shale-userguide-site-<version>.tar.gz`, the
+same website as one file to unpack on your own server, besides the zip and the PDF) stay on the release page.
+The keyboard as a page is at <https://rabalyn.github.io/shale/>, and it links back to the guide.
 
 # Installing on macOS
 

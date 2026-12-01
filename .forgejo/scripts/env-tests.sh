@@ -15,11 +15,14 @@
 #       `smb_fuse_env` for `src/netshare_env_tests.rs`, `src/fsutil.rs`, `src/vault.rs` and `tests/smb-env/` (NET-018),
 #       `calendar::env_tests` for `src/calendar/` and `tests/caldav-env/`, `mail_env` for `src/mail*` and
 #       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `assets/tex/` and `tests/tex-env/`, `extension_env` for `extension/`, `scripts/extension-crx.mjs` and
-#       `tests/ext-env/` (the Playwright tests of the browser extension, CLIP-016 to CLIP-031, in the pinned image with no network:
+#       `tests/ext-env/` (the Playwright and geckodriver tests of the browser extension, CLIP-016 to CLIP-031 and CLIP-076, Chromium and Firefox, in the pinned image with no network:
 #       `run` calls `tests/ext-env/ext-env.sh setup`, which fetches the image and the one npm package on the first run only, then
 #       `ext-suite`), not part of the "all" of the CI (the Forgejo runner has not been tried with the Chromium of the image; land.sh runs it
-#       whenever those files change), `matrix_env` for `src/matrix/`,
-#       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file); all six of the others when
+#       whenever those files change), `ui_env` for `tests/ui-env/`, `tests/ui_env_script.rs`, `docs/screenshots/regen.sh` and the
+#       `setup-certs.sh` of the mail and CalDAV stacks (the fence and the fresh profile of the UI tests, DEV-084 to DEV-087: it builds the
+#       image of `tests/ui-env/` and needs no stack; not part of the "all" either), `matrix_env` for `src/matrix/`,
+#       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file), `zammad::env_tests` for `src/zammad/` and
+#       `tests/zammad-env/` (the Zammad client against a real Zammad 7.2 in a podman stack, ZAM-088, about 4 GB of memory), not part of the "all" of the CI (the Forgejo runner has not been tried with its stack, #855; land.sh runs it whenever those files change); all six of the others when
 #       `.forgejo/workflows/ci.yml` or this script changes; scripts/land.sh runs those suites locally
 #       (FORGE-011, #447)
 #   env-tests.sh wanted <base> <head>
@@ -41,7 +44,7 @@
 #       uses the given engine (the one the detect step found; detected again when left out),
 #       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all six, as the
 #       tag CI runs them; empty or an unknown name: `run` fails at once) and starts only the stacks they need
-#       (CalDAV for `calendar::env_tests`, mail for `mail_env`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which runs
+#       (CalDAV for `calendar::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which runs
 #       `cargo test --locked -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
 #       or `~/.config/shale-test/`, CHAT-240: a run of that suite alone needs no container engine and does not take the lock of the stacks) and builds the TeX image only when a TeX suite
 #       (`tex_env`, `tex_install`, `tex_import`) runs: `cargo test -- --ignored calendar::env_tests`,
@@ -99,6 +102,8 @@ case "${1:-}" in
     if printf '%s\n' "$files" | grep -Eq '^(src/netshare_env_tests\.rs|src/fsutil\.rs|src/vault\.rs|tests/smb-env/)'; then out="$out smb_fuse_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(extension/|tests/ext-env/|scripts/extension-crx\.mjs)'; then out="$out extension_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/matrix/|tools/matrix-seed/|Cargo\.lock$)'; then out="$out matrix_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(src/zammad/|tests/zammad-env/)'; then out="$out zammad::env_tests"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(tests/ui-env/|tests/ui_env_script\.rs|docs/screenshots/regen\.sh|tests/(mail|caldav)-env/setup-certs\.sh)'; then out="$out ui_env"; fi
     echo "${out# }"
     ;;
 
@@ -182,7 +187,7 @@ case "${1:-}" in
 
     # the suites to run: the list of `suites` (land.sh), unset = all (the tag CI)
     suites=${SHALE_ENV_TESTS_SUITES-calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env}
-    need_caldav=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no
+    need_caldav=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no; need_zammad=no; need_ui=no
     for suite in $suites; do
       case $suite in
         smb_fuse_env) need_smb=yes ;;
@@ -192,6 +197,8 @@ case "${1:-}" in
         forgejo_env) need_forgejo=yes ;;
         tex_env) need_tex=yes ;;
         matrix_env) need_matrix=yes ;;
+        zammad::env_tests) need_zammad=yes ;;
+        ui_env) need_ui=yes ;;
         *) echo "SHALE_ENV_TESTS_SUITES names an unknown suite: '$suite'" >&2; exit 1 ;;
       esac
     done
@@ -213,8 +220,10 @@ case "${1:-}" in
     mail_sh=${SHALE_MAIL_ENV_SH:-tests/mail-env/mail-env.sh}
     forgejo_sh=${SHALE_FORGEJO_ENV_SH:-tests/forgejo-env/forgejo-env.sh}
     smb_sh=${SHALE_SMB_ENV_SH:-tests/smb-env/smb-env.sh}
+    zammad_sh=${SHALE_ZAMMAD_ENV_SH:-tests/zammad-env/zammad-env.sh}
     texenv=${SHALE_TEX_ENV_SH:-tests/tex-env/tex-env.sh}
     ext_sh=${SHALE_EXT_ENV_SH:-tests/ext-env/ext-env.sh}
+    ui_sh=${SHALE_UI_ENV_SH:-tests/ui-env/ui-env.sh}
 
     # the Matrix suite runs against the stack on the homelab: it needs no container engine and does not take the lock of the
     # podman stacks (two checkouts may sign in to the Matrix stack at once, every test signs out its own device)
@@ -232,11 +241,13 @@ case "${1:-}" in
           SHALE_CALDAV_ENV_COMPOSE=${SHALE_CALDAV_ENV_COMPOSE:-docker-compose}
           SHALE_MAIL_ENV_COMPOSE=${SHALE_MAIL_ENV_COMPOSE:-docker-compose}
           SHALE_FORGEJO_ENV_COMPOSE=${SHALE_FORGEJO_ENV_COMPOSE:-docker-compose}
+          SHALE_ZAMMAD_ENV_COMPOSE=${SHALE_ZAMMAD_ENV_COMPOSE:-docker-compose}
+          SHALE_ZAMMAD_ENV_ENGINE=docker
           SHALE_MAIL_ENV_ENGINE=docker
           SHALE_TEX_ENV_ENGINE=docker
           SHALE_SMB_ENV_ENGINE=docker
           SHALE_EXT_ENV_ENGINE=docker
-          export SHALE_CALDAV_ENV_COMPOSE SHALE_MAIL_ENV_COMPOSE SHALE_FORGEJO_ENV_COMPOSE SHALE_MAIL_ENV_ENGINE SHALE_TEX_ENV_ENGINE SHALE_SMB_ENV_ENGINE SHALE_EXT_ENV_ENGINE
+          export SHALE_ZAMMAD_ENV_COMPOSE SHALE_ZAMMAD_ENV_ENGINE SHALE_CALDAV_ENV_COMPOSE SHALE_MAIL_ENV_COMPOSE SHALE_FORGEJO_ENV_COMPOSE SHALE_MAIL_ENV_ENGINE SHALE_TEX_ENV_ENGINE SHALE_SMB_ENV_ENGINE SHALE_EXT_ENV_ENGINE
           ;;
         *) echo "no container engine is usable here" >&2; exit 1 ;;
       esac
@@ -309,6 +320,9 @@ case "${1:-}" in
       if [ "$need_mail" = yes ]; then sh "$mail_sh" reset >/dev/null 2>&1 || true; fi
       if [ "$need_forgejo" = yes ]; then sh "$forgejo_sh" reset >/dev/null 2>&1 || true; fi
       if [ "$need_smb" = yes ]; then sh "$smb_sh" reset >/dev/null 2>&1 || true; fi
+      if [ "$need_zammad" = yes ]; then sh "$zammad_sh" reset >/dev/null 2>&1 || true; fi
+      # the internal network of the UI tests and its helper containers (the stacks above are only disconnected from it)
+      if [ "$need_ui" = yes ]; then bash "$ui_sh" down >/dev/null 2>&1 || true; fi
     }
     cleanup() {
       # an interrupt: a background job ignores SIGINT, so stop the jobs and what they started
@@ -330,6 +344,7 @@ case "${1:-}" in
     if [ "$need_caldav" = yes ]; then start_job up-caldav sh "$caldav_sh" up; stacks="$stacks up-caldav"; fi
     if [ "$need_mail" = yes ]; then start_job up-mail sh "$mail_sh" up; stacks="$stacks up-mail"; fi
     if [ "$need_forgejo" = yes ]; then start_job up-forgejo sh "$forgejo_sh" up; stacks="$stacks up-forgejo"; fi
+    if [ "$need_zammad" = yes ]; then start_job up-zammad sh "$zammad_sh" up; stacks="$stacks up-zammad"; fi
     # the Samba server, then its rootless FUSE mount (rclone): one job, the mount needs the server
     smb_up() { sh "$smb_sh" up && sh "$smb_sh" fuse-mount; }
     if [ "$need_smb" = yes ]; then start_job up-smb smb_up; stacks="$stacks up-smb"; fi
@@ -338,6 +353,8 @@ case "${1:-}" in
     # the extension tests (CLIP-016 to CLIP-031, tests/ext-env/): the pinned image and the one npm package, fetched on the
     # first run only (`setup` does nothing when both are there); the tests themselves run with no network
     if [ "$need_ext" = yes ]; then start_job ext-setup sh "$ext_sh" setup; prepare="$prepare ext-setup"; fi
+    # the image of the UI tests (tests/ui-env/, DEV-086): built once here, the tests use it
+    if [ "$need_ui" = yes ]; then start_job ui-image bash "$ui_sh" image; prepare="$prepare ui-image"; fi
     # shellcheck disable=SC2086 # the names are words
     collect $prepare
     # shellcheck disable=SC2086
@@ -348,10 +365,15 @@ case "${1:-}" in
       if [ "$need_mail" = yes ]; then sh "$mail_sh" status || true; fi
       if [ "$need_forgejo" = yes ]; then sh "$forgejo_sh" status || true; fi
       if [ "$need_smb" = yes ]; then sh "$smb_sh" status || true; fi
+      if [ "$need_zammad" = yes ]; then sh "$zammad_sh" status || true; fi
       exit 1
     fi
     if [ "$need_tex" = yes ] && [ -n "$(failed_of tex-build)" ]; then
       echo "the TeX image could not be built" >&2
+      exit 1
+    fi
+    if [ "$need_ui" = yes ] && [ -n "$(failed_of ui-image)" ]; then
+      echo "the image of the UI tests could not be built (tests/ui-env/ui-env.sh image)" >&2
       exit 1
     fi
     if [ "$need_ext" = yes ] && [ -n "$(failed_of ext-setup)" ]; then

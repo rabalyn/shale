@@ -178,6 +178,21 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("social_accounts.scopes", "Mastodon: the permissions the token was given at sign-in, such as \"read write\". Without \"write\" Shale asks you to sign in again before it likes, boosts or posts. Not a secret."),
     ("social_accounts.post_language", "The language the last post of this account had, as a two-letter code such as \"de\" (\"\" = none). The next post of the account starts with it; without it the setting social_post_language decides. Not a secret."),
     ("social_accounts.secret", "The access token or app password. It is written here only when there is no system keyring."),
+    ("zammad_accounts", "The Zammad accounts: the tickets that an account's queries find become notes in the vault. Their tokens are kept in the system keyring when there is one."),
+    ("zammad_accounts.name", "What the account is called; also the zammad-account of its notes and part of the token's keyring entry."),
+    ("zammad_accounts.url", "The address of the Zammad server: https, or http for a server on this computer."),
+    ("zammad_accounts.folder", "The vault folder of the ticket notes."),
+    ("zammad_accounts.queries", "The queries that choose the tickets, in the syntax of Zammad's search box. An account without a query syncs nothing."),
+    ("zammad_accounts.queries.name", "What the query is called; the notes it finds name it in zammad-queries."),
+    ("zammad_accounts.queries.text", "The query, such as \"tags:vpn AND state.name:closed\"."),
+    ("zammad_accounts.queries.paused", "true: the query adds no new tickets; its notes stay."),
+    ("zammad_accounts.sync_on_start", "true: the account syncs when Shale starts (on the one computer that syncs the vault)."),
+    ("zammad_accounts.sync_hours", "Hours between two syncs; 0: no regular sync."),
+    ("zammad_accounts.margin_days", "Days a sync looks back before the start of the last good one, for a clock that differs, a search index that lags and a run that failed."),
+    ("zammad_accounts.ask_above", "A first sync that would fetch more tickets than this asks before it starts; 0: never asks."),
+    ("zammad_accounts.max_file_mb", "The largest attachment that is downloaded, in megabytes; a larger one is linked back to Zammad."),
+    ("zammad_accounts.extra_fields", "Custom ticket attributes that are written into the note as zammad-<name>."),
+    ("zammad_accounts.secret", "The token. It is written here only when there is no system keyring."),
     ("chat_accounts", "The Matrix accounts of the chat view. The session of a real account is not kept here."),
     ("chat_accounts.id", "A name that identifies the account, such as \"matrix:@ada:example.org\"."),
     ("chat_accounts.user_id", "The Matrix user id, such as \"@ada:example.org\"."),
@@ -192,6 +207,12 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("chat_archive_attachments", "true: the pictures and files of rooms that are archived automatically are also saved into the media folder (z_media) of the vault, up to the size limit below. Needs the consent of the account."),
     ("chat_hold_hours", "How many hours a note of the chat archive, and the files it links in z_media, must stay unchanged before the file history and the git sync take it in. A deleted message is then usually deleted before any history holds it. 0 switches the wait off."),
     ("chat_purge_synced", "true: deleted chat messages are also removed from the git history that other devices and the server already have. This rewrites the history and force-pushes it (with a lease), and Shale asks before each run. false (the default): only the file history of this device and commits that were never pushed are purged."),
+    ("chat_send_key", "The key that sends a message from the input box of a room: \"ctrl_enter\" (the default; Ctrl+Enter, Cmd+Enter on macOS, sends and Enter adds a line) or \"enter\" (Enter sends and Shift+Enter adds a line). Enter never sends while an input method is composing."),
+    ("chat_send_undo_seconds", "Seconds that a sent message is held back on this computer before it goes to the server, so that Undo takes it back (0 to 30; 0 switches the hold off)."),
+    ("chat_read_receipts", "Whether other people see that you read a room: \"off\" (the default), \"private\" (only your own devices and the server know) or \"public\" (the room sees it). Applies to every account."),
+    ("chat_typing_notices", "true: the room sees that you are typing. false (the default): nothing is sent while you type. Applies to every account."),
+    ("chat_exclude_insecure_devices", "true: encrypted messages are sent only to devices that their owner has signed with their own keys. false (the default): as in Element X, to every device except those of a verified person who has an unsigned device or a new identity, which stops the send. Applies to every account."),
+    ("chat_preview", "true (the default): the input box of a room shows a preview of the message as other clients will show it, until it is switched off in the box. false: the preview starts off."),
     ("chat_archive_max_file_mb", "The largest file, in megabytes, that the automatic archive saves by itself. A larger one stays \"not saved\" in its note and can be saved by hand from its message."),
     ("social_last", "The account and feed shown last in the feed view."),
     ("social_replies", "true: saving a post includes the replies of other people (the last choice in the Import dialog)."),
@@ -560,9 +581,19 @@ mod tests {
                 account: Account { scopes: Some("read write".into()), post_language: Some("de".into()), ..Account::new(Network::Mastodon, "https://m.test", "ada@m.test", "Ada") },
                 secret: "tok".into(),
             }],
+            zammad_accounts: vec![crate::zammad::account::ZammadAccountEntry {
+                account: crate::zammad::account::ZammadAccount {
+                    name: "Work".into(),
+                    url: "https://zammad.example".into(),
+                    queries: vec![crate::zammad::query::Query { name: "vpn".into(), text: "tags:vpn".into(), paused: true }],
+                    extra_fields: vec!["room".into()],
+                    ..Default::default()
+                },
+                secret: "ztok".into(),
+            }],
             chat_accounts: vec![crate::chat::ChatAccountEntry {
                 archive_consent: Some("2026-11-20 10:00".into()),
-                auto_archive: vec![crate::chat::archive::AutoRoom { room: "!dev:demo.test".into(), since: 1_800_000_000 }],
+                auto_archive: vec![crate::chat::archive::AutoRoom { room: "!dev:demo.test".into(), since: 1_800_000_000, attachments: None }],
                 ..crate::chat::fake::entry()
             }],
             social_last: Some(("a".into(), "home".into())),
@@ -700,6 +731,7 @@ mod tests {
         let mut c = full();
         // the keyring holds the secrets: the entries have none
         c.social_accounts[0].secret = Default::default();
+        c.zammad_accounts[0].secret = Default::default();
         for s in c.calendars.iter_mut() {
             if let crate::calendar::store::SourceKind::Caldav { password, .. } = &mut s.kind {
                 *password = Default::default();

@@ -126,12 +126,12 @@ jobs:
           sh .github/check-release.sh "${GITHUB_REF_NAME#v}"
 
       # jq: the test of scripts/report-advisories.sh runs the script (BUILD-021), and the release script
-      # tests (scripts/test-release.sh) filter JSON with it, so this runs before them (#522)
+      # tests (scripts/test-release.sh) filter JSON with it, so this runs before them (#522); zip and unzip: tests/extension_package.rs packs with scripts/extension-pack.sh (BUILD-048, #849)
       - name: Libraries for the window (Wayland, X11, OpenGL) and jq
         run: |
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends pkg-config libasound2-dev libwayland-dev libxkbcommon-dev \
-            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev jq git-lfs ffmpeg >/dev/null
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev jq git-lfs ffmpeg zip unzip >/dev/null
 
       # Hugo: the tests of the site export build the exported tree with it (SITE-070); the distribution's is too old
       - name: Hugo
@@ -146,6 +146,7 @@ jobs:
           sh .github/test-check-release.sh
           sh .forgejo/scripts/test-check-commit-issues.sh
           sh .forgejo/scripts/test-check-property-rules.sh
+          sh .forgejo/scripts/test-check-added-patterns.sh
           bash scripts/test-land.sh
           bash scripts/test-env-tests.sh
           bash scripts/test-bench-wanted.sh
@@ -218,7 +219,6 @@ jobs:
           sha256sum -c shale-linux-x86_64.tar.gz.sha256
           tar -tzf shale-linux-x86_64.tar.gz shale/shale >/dev/null
           tar -tzf shale-linux-x86_64.tar.gz "shale/docs/userguide/Start here.md" >/dev/null
-          command -v zip >/dev/null || (apt-get update -qq && apt-get install -y -qq --no-install-recommends zip unzip >/dev/null)
           scripts/userguide-dist.sh dist/zip/userguide
           (cd dist/zip && zip -qr ../../shale-userguide.zip userguide)
           sha256sum shale-userguide.zip > shale-userguide.zip.sha256
@@ -331,12 +331,12 @@ jobs:
             git checkout -q FETCH_HEAD
           fi
 
-      # jq: the test of scripts/report-advisories.sh runs the script (BUILD-021)
+      # jq: the test of scripts/report-advisories.sh runs the script (BUILD-021); zip and unzip: tests/extension_package.rs packs with scripts/extension-pack.sh (BUILD-048, #849)
       - name: Libraries for the window (Wayland, X11, OpenGL) and jq
         run: |
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends pkg-config libasound2-dev libwayland-dev libxkbcommon-dev \
-            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev jq git-lfs ffmpeg >/dev/null
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev jq git-lfs ffmpeg zip unzip >/dev/null
 
       # Hugo: the tests of the site export build the exported tree with it (SITE-070); the distribution's is too old
       - name: Hugo

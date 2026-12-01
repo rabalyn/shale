@@ -1,4 +1,4 @@
-//! The decisions of the AppContainer backend (SEC-060, SEC-061, ADR-0054 "AppContainer (SEC-B14)"), on folders of a
+//! The decisions of the AppContainer backend (SEC-060, SEC-061, ADR-0055 "AppContainer (SEC-B14)"), on folders of a
 //! test that stand in for a Windows computer (a temporary folder, the person's profile, the Windows folder). Pure, so
 //! Linux runs them; Windows runs the same file and the real thing in `tests/windows_confinement.rs`.
 

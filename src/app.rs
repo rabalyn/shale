@@ -209,6 +209,7 @@ mod git_ask_tests;
 mod handover_tests;
 pub(crate) mod history;
 mod history_ui;
+pub(crate) mod ignore_ui;
 mod include_books;
 #[cfg(test)]
 mod include_books_tests;
@@ -222,6 +223,8 @@ mod purge;
 mod remote;
 #[cfg(test)]
 mod remote_tests;
+#[cfg(test)]
+mod script_check_tests;
 pub(crate) use outside_copy::OUTSIDE_COPY;
 mod chat;
 mod chat_archive;
@@ -251,6 +254,9 @@ mod vault_close_tests;
 pub mod vault_load;
 #[cfg(test)]
 mod vault_load_tests;
+mod zammad;
+#[cfg(test)]
+mod zammad_tests;
 
 /// A file "dropped" by a `--keys` script.
 #[derive(Debug)]
@@ -618,6 +624,8 @@ pub struct ShaleApp {
     pub cal: crate::calendar::ui::CalendarUi,
     /// the feed view (Mastodon / Bluesky)
     pub social: crate::social::state::SocialState,
+    /// The Zammad accounts: syncs, checks and the form of the settings (ZAM-030).
+    pub zammad: crate::zammad::job::ZammadState,
     /// the chat view (Matrix, read-only)
     pub chat: crate::chat::state::ChatState,
     /// for background jobs to wake the window up when they finish
@@ -661,6 +669,9 @@ pub struct ShaleApp {
     pub word: crate::settings::import::WordProbe,
     /// where the user guide comes from and where its copy goes (DEV-020)
     pub guide: crate::userguide::Places,
+    /// F1 was pressed under a dialog (KEY-038): the dialog was asked to close, and the guide opens
+    /// once it has; the frames left to wait for that (0: nothing is waiting)
+    pub(crate) guide_after_dialog: u8,
     /// paths that a second start of Shale hands over (DATA-015); none in tests and screenshots
     pub handover: Option<crate::instance::Handover>,
     /// the commands of the command line that this window runs (CLI-035)
@@ -791,10 +802,35 @@ impl ShaleApp {
         }
     }
 
+    /// Testing aid (`--result`): where the report of the scripted run is written (DEV-083).
+    pub fn set_script_result(&mut self, path: Option<PathBuf>) {
+        self.shot.result = path;
+    }
+
     /// Set up the app without a window. `persist` = read/write the user's config file.
     #[cfg(any(test, feature = "bench"))]
     pub fn build(opts: Options, persist: bool) -> Self {
-        Self::build_with(opts, persist, None)
+        let app = Self::build_with(opts, persist, None);
+        #[cfg(test)]
+        let app = app.with_silent_machine();
+        app
+    }
+
+    /// Tests: [`build_with`](Self::build_with) with a window's context (the vault is read in the background), and a
+    /// window that touches nothing of the machine. A test builds no window another way.
+    #[cfg(test)]
+    pub(crate) fn build_test_window(opts: Options, persist: bool, window: &egui::Context) -> Self {
+        Self::build_with(opts, persist, Some(window)).with_silent_machine()
+    }
+
+    /// Tests: a window that touches nothing of the machine it runs on: no system file dialog, no system
+    /// notifications and no sound, and no look at the clip spool of the person's data folder.
+    #[cfg(test)]
+    fn with_silent_machine(mut self) -> Self {
+        self.pick = crate::file_picker::Host::with_native(std::sync::Arc::new(crate::file_picker::NoSystem));
+        self.clip_import = clip_import::ClipImport::default();
+        self.notify = crate::notify::Notifier::new_silent(None).0;
+        self
     }
 
     /// [`build`](Self::build); with a window's context the vault is read in the background
@@ -948,6 +984,7 @@ impl ShaleApp {
                 }
                 s
             },
+            zammad: Default::default(),
             chat: crate::chat::state::ChatState::new().with_real(persist),
             ctx: None,
             drag: drops::DragState::default(),
@@ -974,7 +1011,7 @@ impl ShaleApp {
             sf: crate::settings_file::SettingsFile::new(),
             fonts: crate::fonts::FontState::new(),
             themes: crate::themes::ThemeState::new(persist),
-            script: crate::script::ScriptRun::new(opts.keys.as_deref().map(|k| crate::script::parse(k).unwrap_or_default().into()).unwrap_or_default()),
+            script: crate::script::ScriptRun::new(opts.keys.as_deref().map(|k| crate::script::parse(k).unwrap_or_default().into()).unwrap_or_default(), opts.keys.as_deref().unwrap_or_default()),
             recovery: crate::recovery::RecoveryState { root: recovery_root, notice: vec![] },
             link_preview: Default::default(),
             usage: crate::data_usage::DataUsage::new(places),
@@ -990,6 +1027,7 @@ impl ShaleApp {
             focus,
             word: Default::default(),
             guide: if persist { crate::userguide::Places::system() } else { crate::userguide::Places::none() },
+            guide_after_dialog: 0,
             handover: None,
             remote: Default::default(),
             pending_leave: None,
@@ -1086,9 +1124,13 @@ impl ShaleApp {
             }
             Some("tasks") => self.show_view(View::Tasks, false),
             // the chat view with the made-up Matrix account: its rooms, a room, or a room with a thread beside it
-            Some(v @ ("chat" | "chat-rooms" | "chat-thread" | "chat-verify" | "chat-recovery" | "chat-incoming")) => self.show_chat_demo(v),
+            Some(v @ ("chat" | "chat-rooms" | "chat-thread" | "chat-verify" | "chat-recovery" | "chat-incoming" | "chat-compose" | "chat-emoji" | "chat-edit" | "chat-delete" | "chat-reply" | "chat-thread-box" | "chat-confirm")) => {
+                self.show_chat_demo(v)
+            }
             // Settings → Matrix with the made-up client: the accounts, a sign-in that waits for the browser
             Some("chat-settings") => self.show_chat_settings_demo(),
+            // Settings → Zammad with a made-up account, its last run and the form of the account
+            Some("zammad-settings") => self.show_zammad_demo(),
             // the focus timer: its widget with a timer that runs, the break overlay with a picture, and its page of the settings
             Some(v @ ("focus-timer" | "focus-break" | "focus-settings")) => self.show_focus_demo(v),
             // made-up notifications (a screenshot run only): the list opened, or the newest as a banner
@@ -3239,6 +3281,30 @@ impl ShaleApp {
         self.modal.is_some() || self.repo_ask_shown() || self.publish_ask_shown() || self.remote_confirm_shown()
     }
 
+    /// The key of *Open the user guide* (F1 by default) under a modal dialog (KEY-038): the dialog is
+    /// asked to close the way Esc closes it (so its own close path runs: stopped jobs, focus back),
+    /// and the guide opens once it is gone (`guide_after_dialog`). Nothing while a key is being
+    /// recorded or confirmed in the Keybindings tab: there F1 is the key being bound.
+    fn guide_key_under_dialog(&mut self, ui: &Ui) {
+        let capturing = self.keymap.recording || matches!(&self.modal, Some(Modal::Settings { keys, .. }) if keys.capturing());
+        if capturing {
+            self.guide_after_dialog = 0;
+            return;
+        }
+        if ui.input_mut(|i| self.keymap.take(i, KeyAction::UserGuide)) {
+            let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+            ui.input_mut(|i| i.events.push(esc));
+            self.guide_after_dialog = 3;
+            ui.ctx().request_repaint();
+        } else if self.guide_after_dialog > 0 {
+            // the dialog did not close (a popup took the Esc, a question stayed): wait a few frames, then give up,
+            // so the guide never opens later when the person closes the dialog by hand. The frames are asked
+            // for, so the wait is no longer than a few frames in time, too.
+            self.guide_after_dialog -= 1;
+            ui.ctx().request_repaint();
+        }
+    }
+
     fn shortcuts(&mut self, ui: &Ui) {
         // Esc closes the peek of a use of a formula SVG, which is open over the builder's dialog (EDIT-152)
         if self.uses_peek() {
@@ -3249,7 +3315,11 @@ impl ShaleApp {
             for scope in Scope::ALL {
                 self.keymap.cancel(scope);
             }
+            self.guide_key_under_dialog(ui);
             return;
+        }
+        if std::mem::take(&mut self.guide_after_dialog) > 0 {
+            self.open_user_guide();
         }
         // mouse side buttons: back / forward through the notes opened in this tab
         let (mouse_back, mouse_fwd) = ui.input(|i| (i.pointer.button_pressed(egui::PointerButton::Extra1), i.pointer.button_pressed(egui::PointerButton::Extra2)));
@@ -3262,6 +3332,14 @@ impl ShaleApp {
             }
         } else {
             self.keymap.cancel(Scope::Editor);
+        }
+        // the buttons of the chat's input box come first as well, while that box has the keyboard (CHAT-522)
+        if std::mem::take(&mut self.chat.composer.focused) {
+            if let Some(a) = ui.input_mut(|i| self.keymap.poll(i, Scope::ChatBox)) {
+                self.chat.composer.press(a);
+            }
+        } else {
+            self.keymap.cancel(Scope::ChatBox);
         }
         let action = ui.input_mut(|i| self.keymap.poll(i, Scope::Global));
         let is = |k: KeyAction| action == Some(k);
@@ -3434,6 +3512,10 @@ impl ShaleApp {
         let Some(path) = self.shot.path.clone() else { return };
         ui.ctx().request_repaint();
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+        if self.script.report.failed_step().is_some() {
+            self.failed_tick(ui, &path);
+            return;
+        }
         if self.shot.recording() {
             self.record_tick(ui, path);
             self.send_close_when_done(ui);
@@ -3441,34 +3523,43 @@ impl ShaleApp {
         }
         if self.frames >= 120 && self.script.steps.is_empty() && self.frames >= self.script.last_frame + 12 && !self.shot.requested {
             self.shot.requested = true;
+            self.write_report();
             let done = self.shot.done.clone();
             ui.ctx().request_screenshot(move |img| {
-                let [w, h] = img.size;
-                let mut bytes = Vec::with_capacity(w * h * 4);
-                for p in &img.pixels {
-                    bytes.extend_from_slice(&p.to_srgba_unmultiplied());
-                }
-                if let Some(dir) = path.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                }
-                let saved = screenshot::encode_png(w as u32, h as u32, &bytes).and_then(|png| crate::fsutil::write_atomic(&path, &png).map_err(|e| e.to_string()));
-                if let Err(e) = saved {
-                    eprintln!("could not save screenshot: {e}");
-                }
+                screenshot::save_png(&img, &path);
                 done.store(true, Ordering::SeqCst);
             });
         }
         if self.shot.done.load(Ordering::SeqCst) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        if self.frames > 900 {
+        // a stall (the waits and checks have their own timeouts, which the limit allows for)
+        if self.frames > self.script.last_frame + 900 + 60 * self.script.timeout.as_secs().min(3600) as u32 {
             eprintln!("screenshot timed out");
+            self.script.report.fail_run("the run timed out".into());
+            self.write_report();
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 }
 
 impl ShaleApp {
+    /// Testing aid (`--keys`): print the texts drawn in the last frame, with their places.
+    fn dump_texts(&self) {
+        for (t, r) in &self.script.texts {
+            eprintln!("script: {:?} at {:.0},{:.0}", t.chars().take(60).collect::<String>(), r.center().x, r.center().y);
+        }
+    }
+
+    /// A check of the script failed (DEV-082): say which, with the drawn texts, write the report,
+    /// and leave the rest to `screenshot_tick`, which saves the picture and ends the run.
+    fn script_failed(&mut self, step: &crate::script::Step, message: &str) {
+        let (index, text) = self.script.report.failed_step().map(|s| (s.index, s.step.clone())).unwrap_or((0, format!("{step:?}")));
+        self.dump_texts();
+        eprintln!("script: step {index} `{text}` failed: {message}");
+        self.write_report();
+    }
+
     /// Testing aid (`--keys`): add the next scripted step to this frame's input.
     fn feed_script(&mut self, raw: &mut egui::RawInput) {
         use crate::script::{Button, Step};
@@ -3476,14 +3567,16 @@ impl ShaleApp {
         if self.script.steps.is_empty() || self.frames < 30 || !self.frames.is_multiple_of(6) || self.vault_load.is_loading() {
             return;
         }
-        // waiting for a text to be drawn (a view that fills in later) holds the whole script
-        if let Some(Step::WaitFor(l, n)) = self.script.steps.front() {
-            if crate::script::find_label(&self.script.texts, l, *n).is_none() {
-                return;
-            }
-        }
-        let Some(step) = self.script.steps.pop_front() else { return };
+        let Some(step) = self.script.pop() else { return };
         self.script.last_frame = self.frames;
+        // a wait (a view that fills in later) holds the whole script until its text is drawn, a check
+        // fails the run when it does not hold in time (DEV-080, DEV-081)
+        let vault = self.vault.as_ref().map(|v| v.root.clone());
+        match self.script.check(&step, vault.as_deref()) {
+            Some(crate::script::Verdict::Fail(message)) => return self.script_failed(&step, &message),
+            Some(_) => return,
+            None => {}
+        }
         let key_event = |name: &str| {
             // "ctrl+shift+F": any number of modifiers before the key
             let mut mods = Modifiers::NONE;
@@ -3529,7 +3622,7 @@ impl ShaleApp {
                 let at = |f: f32| crate::script::Target::At(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f);
                 let steps = [Step::Down(at(0.0)), Step::Move(at(0.1)), Step::Move(at(0.5)), Step::Move(at(1.0)), Step::Up(at(1.0))];
                 for s in steps.into_iter().rev() {
-                    self.script.steps.push_front(s);
+                    self.script.push_front(s);
                 }
             }
             Step::Scroll(dy) => {
@@ -3538,10 +3631,11 @@ impl ShaleApp {
             }
             Step::Wait(n) => {
                 if *n > 1 {
-                    self.script.steps.push_front(Step::Wait(n - 1));
+                    self.script.push_front(Step::Wait(n - 1));
                 }
             }
-            Step::WaitFor(..) => {}
+            Step::WaitFor(..) | Step::Expect(..) | Step::Absent(..) | Step::ExpectFile(..) | Step::AbsentFile(..) => {}
+            Step::Timeout(secs) => self.script.timeout = Duration::from_secs(u64::from(*secs)),
             Step::Drop(at, paths) => match at {
                 // files dropped at a place by another program: a file list at the pointer, the
                 // way `wl_drop` delivers it (IMP-002, BUILD-007)
@@ -3578,11 +3672,7 @@ impl ShaleApp {
                 #[cfg(not(target_os = "linux"))]
                 let _ = rest;
             }
-            Step::Dump => {
-                for (t, r) in &self.script.texts {
-                    eprintln!("script: {:?} at {:.0},{:.0}", t.chars().take(60).collect::<String>(), r.center().x, r.center().y);
-                }
-            }
+            Step::Dump => self.dump_texts(),
             Step::FocusEnd => {
                 if let (Some(t), Some(p)) = (self.tabbar.tabs.get(self.tabbar.active), self.current_path()) {
                     let n = self.notes.get(&p).map(|d| d.text.chars().count()).unwrap_or(0);
@@ -3788,6 +3878,7 @@ impl ShaleApp {
         self.vault_leave_tick();
         self.history_tick(&ctx);
         self.mail_tick(&ctx);
+        self.zammad_tick(&ctx);
         self.notify_tick(&ctx);
         if self.calendar.poll() {
             ui.ctx().request_repaint();

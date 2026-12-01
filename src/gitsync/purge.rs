@@ -781,7 +781,7 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     if diverged {
         // everything of this device is committed first (what is held back too), so a rebase has a clean tree
         let commit_all = |why: &str| -> Result<(), String> {
-            repo.ok(&os(&["add", "-A", "--", ".", ":(exclude,glob)**/.shale-tmp-*", ":(exclude).shale/undo"]))?;
+            repo.ok(&os(&["add", "-A", "--", ".", ":(exclude,glob)**/.shale-tmp-*", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json"]))?;
             if !repo.ok(&os(&["diff", "--cached", "--name-only", "-z"]))?.stdout.is_empty() {
                 let mut c = ident.clone();
                 c.extend(os(&["commit", "--quiet", "--no-verify", "-m", &opts.message(why, super::history::Reason::Sync)]));

@@ -1,4 +1,4 @@
-# ADR-0054: Confinement at the program chokepoint: every start has a policy or a reason
+# ADR-0055: Confinement at the program chokepoint: every start has a policy or a reason
 
 - **Status**: Accepted (2026-11-29: the owner decided the Windows backend)
 - **Date**: 2026-11-29

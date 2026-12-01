@@ -1,13 +1,14 @@
 //! The seeding itself: users, encrypted rooms, history, key backup and the backup-only room.
 
 use std::collections::BTreeMap;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use matrix_sdk::Client;
 use matrix_sdk::attachment::{AttachmentConfig, AttachmentInfo, BaseFileInfo, BaseImageInfo};
 use matrix_sdk::room::Room;
 use matrix_sdk::ruma::api::client::room::create_room::v3::{CreationContent, Request as CreateRoom, RoomPreset};
+use matrix_sdk::ruma::api::error::{ErrorKind, RetryAfter};
 use matrix_sdk::ruma::events::room::encryption::RoomEncryptionEventContent;
 use matrix_sdk::ruma::events::room::message::{Relation, ReplacementMetadata, RoomMessageEventContent};
 use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
@@ -67,7 +68,36 @@ pub(crate) async fn new_room(who: &Who, name: &str, topic: &str, invite: &[&Who]
         let encryption = InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::with_recommended_defaults());
         request.initial_state = vec![encryption.to_raw_any()];
     }
-    who.client().create_room(request).await.with_context(|| format!("cannot create room {name}"))
+    // The server limits how fast one user makes rooms (Synapse `rc_room_creation`: a burst, then about one a minute) and
+    // says when to come back (`retry_after_ms`): wait as it asks, for at most `MAX_RATE_LIMIT_WAIT` in all.
+    let mut waited = Duration::ZERO;
+    loop {
+        match who.client().create_room(request.clone()).await {
+            Ok(room) => return Ok(room),
+            Err(e) => match retry_delay(&e) {
+                Some(delay) if waited + delay <= MAX_RATE_LIMIT_WAIT => {
+                    eprintln!("the server limits room creation: waiting {} s as it asks", delay.as_secs());
+                    tokio::time::sleep(delay).await;
+                    waited += delay;
+                }
+                _ => return Err(e).with_context(|| format!("cannot create room {name}")),
+            },
+        }
+    }
+}
+
+/// The longest a command waits for the server's rate limit in all (a full suite makes a dozen rooms).
+const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(900);
+
+/// How long the server asks to wait (`M_LIMIT_EXCEEDED` with `retry_after_ms`, a second more for the rounding), if it does.
+fn retry_delay(error: &matrix_sdk::Error) -> Option<Duration> {
+    match error.client_api_error_kind()? {
+        ErrorKind::LimitExceeded(data) => match data.retry_after.as_ref()? {
+            RetryAfter::Delay(d) => Some(*d + Duration::from_secs(1)),
+            RetryAfter::DateTime(t) => Some(t.duration_since(SystemTime::now()).unwrap_or_default() + Duration::from_secs(1)),
+        },
+        _ => None,
+    }
 }
 
 pub(crate) async fn join_all(room: &Room, others: &[&Who]) -> Result<Vec<Room>> {

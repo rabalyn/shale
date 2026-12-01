@@ -1,4 +1,4 @@
-//! What a `.bib` file may be before it is parsed (SEC-045, DEV-060). The `biblatex` crate expands `@string` the
+//! What a `.bib` file may be before it is parsed (SEC-045, DEV-061). The `biblatex` crate expands `@string` the
 //! way it is written, so a few lines that each name the one above twice make a text of gigabytes, and it reads
 //! `{}` by calling itself and by cutting strings again, so a deep nesting takes quadratic time. [`refusal`] looks at
 //! the text once, in linear time and with saturating numbers, and says why a file is not read.

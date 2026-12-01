@@ -94,6 +94,7 @@ impl Engine {
             bin_dir,
             kernel: String::new(),
             missing: vec![],
+            // pattern-ok: a deliberate seam: a test engine runs stand-ins that keep their notes outside the work folder, so it is unconfined unless a test sets `confine` (see confined_command)
             confine: !cfg!(test),
             #[cfg(test)]
             wrapper: vec![],

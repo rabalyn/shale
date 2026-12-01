@@ -43,6 +43,10 @@ pub struct AutoRoom {
     /// unix seconds: the messages from this time on are archived (the start of the month it was
     /// switched on in), older ones only when the person saves them
     pub since: i64,
+    /// the room's own say about saving attachments (CHAT-461): Some(true) on, Some(false) off, None as the account
+    /// (`chat_archive_attachments`, CHAT-420). An old file has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<bool>,
 }
 
 /// What the archive writes through: the vault, and where a note is open in a tab, its buffer

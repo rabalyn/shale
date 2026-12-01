@@ -16,12 +16,25 @@
 //! | `drag:T1>T2` | presses at T1, moves in steps, releases at T2 |
 //! | `scroll:N` | the mouse wheel at the pointer, N points down |
 //! | `wait:N` | does nothing for N steps |
-//! | `waitfor:@label` | waits until the label is drawn (the next step only then runs) |
+//! | `waitfor:@label` | waits until the label is drawn (the next step only then runs); fails the run after the timeout (DEV-080) |
+//! | `expect:@label` | the check: passes when the label is drawn (it waits up to the timeout for it), else fails the run (DEV-080) |
+//! | `absent:@label` | the check: passes when the label is not drawn (it waits up to the timeout for it to go), else fails the run (DEV-080) |
+//! | `expect-file:path~text` | the check: the file (vault-relative, `/`) exists and holds the text; `expect-file:path` alone: it exists (DEV-081) |
+//! | `absent-file:path` | the check: the file does not exist (DEV-081) |
+//! | `timeout:N` | the timeout of the waits and checks that follow, in seconds (default 20; 0: look once) |
 //! | `drop:/path` | a file dropped through the window system |
 //! | `drop:T:/a;;/b` | files dropped at the target by another program (Linux), so the folder, note or editor under it decides where they go |
 //! | `dropdata:mime:data` | data dropped by another program at the pointer (Linux) |
 //! | `dump` | prints every label drawn, with its place, to stderr (to find the `@label` of a widget) |
 //! | `focus-end` | puts the editor's cursor at the end of the note |
+//!
+//! A script is a test (DEV-080 to DEV-083): the first check (`expect`, `absent`, `expect-file`,
+//! `absent-file`) or wait (`waitfor`) that does not hold within the timeout ends the run, no step
+//! after it runs, a picture `<out stem>-failed.png` is saved beside the output, the drawn labels,
+//! the step and what was expected and seen go to stderr, and the exit code is 4. `--result <file>`
+//! writes `{"version":1,"ok":bool,"failure":null|"message","total":N,"steps":[{"index":1,"step":"click:@Sync","ok":true,"ms":12}]}`
+//! (`index` from 1; only the steps that ran are listed, so on a failure the last one has `ok`
+//! false; `total` is the number of steps of the script), also after a failure.
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -60,6 +73,40 @@ pub enum Step {
     DropData(String),
     Dump,
     FocusEnd,
+    /// the check: the label is drawn (DEV-080)
+    Expect(String, usize),
+    /// the check: the label is not drawn (DEV-080)
+    Absent(String, usize),
+    /// the check: the vault file exists and holds the text (DEV-081)
+    ExpectFile(String, Option<String>),
+    /// the check: the vault file does not exist (DEV-081)
+    AbsentFile(String),
+    /// the timeout of the waits and checks that follow, in seconds (DEV-080)
+    Timeout(u32),
+}
+
+/// How long a wait or check waits when no `timeout:N` step says otherwise.
+pub const DEFAULT_TIMEOUT_SECS: u32 = 20;
+
+/// The exit code of a run that a check or wait failed (DEV-082); 3 is a pointer step whose label is
+/// not drawn, 2 a script that does not parse.
+pub const FAILED_EXIT_CODE: i32 = 4;
+
+/// A vault-relative path as a script writes it: `/` between the parts, nothing absolute, no `..`.
+fn vault_rel(raw: &str) -> Result<String, String> {
+    let ok = !raw.is_empty() && !raw.contains('\\') && raw.split('/').all(|c| !c.is_empty() && c != "." && c != ".." && !c.contains(':'));
+    if ok {
+        Ok(raw.to_string())
+    } else {
+        Err(format!("`{raw}` is not a path inside the vault (parts joined by /, no .., nothing absolute)"))
+    }
+}
+
+fn label_target(raw: &str, arg: &str) -> Result<(String, usize), String> {
+    match target(arg)? {
+        Target::Label(l, n) => Ok((l, n)),
+        Target::At(..) => Err(format!("`{raw}`: this step needs `@label`")),
+    }
 }
 
 fn target(s: &str) -> Result<Target, String> {
@@ -117,10 +164,16 @@ fn step(raw: &str) -> Result<Step, String> {
         }
         "scroll" => Step::Scroll(arg.trim().parse().map_err(|_| format!("`{arg}` is not a number of points"))?),
         "wait" => Step::Wait(arg.trim().parse().map_err(|_| format!("`{arg}` is not a number of steps"))?),
-        "waitfor" => match target(arg)? {
-            Target::Label(l, n) => Step::WaitFor(l, n),
-            Target::At(..) => return Err(format!("`{raw}`: waitfor needs `@label`")),
+        "waitfor" => label_target(raw, arg).map(|(l, n)| Step::WaitFor(l, n))?,
+        "expect" => label_target(raw, arg).map(|(l, n)| Step::Expect(l, n))?,
+        "absent" => label_target(raw, arg).map(|(l, n)| Step::Absent(l, n))?,
+        "expect-file" => match arg.split_once('~') {
+            Some((_, "")) => return Err(format!("`{raw}`: no text after ~")),
+            Some((path, text)) => Step::ExpectFile(vault_rel(path)?, Some(text.to_string())),
+            None => Step::ExpectFile(vault_rel(arg)?, None),
         },
+        "absent-file" => Step::AbsentFile(vault_rel(arg)?),
+        "timeout" => Step::Timeout(arg.trim().parse().map_err(|_| format!("`{arg}` is not a number of seconds"))?),
         "drop" => {
             // `drop:/a` or `drop:T:/a;;/b` (a place, then files separated by `;;`)
             let (at, files) = match arg.split_once(':').and_then(|(t, f)| target(t).ok().map(|t| (t, f))) {
@@ -152,6 +205,17 @@ pub fn parse(script: &str) -> Result<Vec<Step>, String> {
 /// frame for the `@label` targets, and when the last step ran.
 pub struct ScriptRun {
     pub steps: std::collections::VecDeque<Step>,
+    /// the text of every step of the script, for the report
+    raw: Vec<String>,
+    /// the number of steps taken from the script so far (not those a step made of itself)
+    taken: usize,
+    /// steps at the front of `steps` that a step put there (a held check, the rest of a drag or wait)
+    injected: usize,
+    /// since when the check at the front waits
+    waiting_since: Option<std::time::Instant>,
+    /// the timeout of the waits and checks now
+    pub timeout: std::time::Duration,
+    pub report: Report,
     /// the texts drawn in the last frame, topmost first
     pub texts: Vec<(String, egui::Rect)>,
     /// the frame of the last script step: the picture waits a moment after it
@@ -159,8 +223,49 @@ pub struct ScriptRun {
 }
 
 impl ScriptRun {
-    pub fn new(steps: std::collections::VecDeque<Step>) -> Self {
-        Self { steps, texts: vec![], last_frame: 0 }
+    /// The script `raw` (the `--keys` argument) as its parsed `steps`.
+    pub fn new(steps: std::collections::VecDeque<Step>, raw: &str) -> Self {
+        let raw: Vec<String> = if raw.is_empty() { vec![] } else { raw.split('|').map(str::to_string).collect() };
+        let report = Report::new(raw.len());
+        Self { steps, raw, taken: 0, injected: 0, waiting_since: None, timeout: std::time::Duration::from_secs(u64::from(DEFAULT_TIMEOUT_SECS)), report, texts: vec![], last_frame: 0 }
+    }
+
+    /// The next step to do. A step of the script starts its entry in the report (and ends the one
+    /// before); one that a step made of itself belongs to that step.
+    pub fn pop(&mut self) -> Option<Step> {
+        let step = self.steps.pop_front()?;
+        if self.injected > 0 {
+            self.injected -= 1;
+        } else {
+            let raw = self.raw.get(self.taken).cloned().unwrap_or_default();
+            self.taken += 1;
+            self.report.begin(self.taken, raw);
+        }
+        Some(step)
+    }
+
+    /// Put a step the script is still busy with (the rest of a drag, a held check) back at the front.
+    pub fn push_front(&mut self, step: Step) {
+        self.steps.push_front(step);
+        self.injected += 1;
+    }
+
+    /// Judge a check or wait that has just been taken: a passing one ends its wait, a pending one
+    /// is put back to be judged again, a failing one ends the run. `None` for any other step.
+    pub fn check(&mut self, step: &Step, vault: Option<&std::path::Path>) -> Option<Verdict> {
+        let started = *self.waiting_since.get_or_insert_with(std::time::Instant::now);
+        let verdict = judge(step, &self.texts, vault, started.elapsed(), self.timeout);
+        match &verdict {
+            Some(Verdict::Pending) => self.push_front(step.clone()),
+            Some(Verdict::Pass) => self.waiting_since = None,
+            Some(Verdict::Fail(message)) => {
+                self.waiting_since = None;
+                self.steps.clear();
+                self.report.fail(message.clone());
+            }
+            None => self.waiting_since = None,
+        }
+        verdict
     }
 
     /// Where a script target is in the window; a label that is not drawn ends the run (a
@@ -206,6 +311,132 @@ impl ScriptRun {
         });
         out.extend(take_hints(ctx));
         self.texts = out;
+    }
+}
+
+/// What a check (or wait) makes of the window now.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Verdict {
+    Pass,
+    /// does not hold yet, and the timeout has not passed
+    Pending,
+    /// does not hold and the timeout has passed: what was expected and what was seen
+    Fail(String),
+}
+
+/// Judge the step as a check (DEV-080, DEV-081): `texts` are the texts drawn, `vault` the vault
+/// folder (none: no vault is open), `waited` how long the check has waited and `timeout` how long
+/// it may. `None` for a step that is no check. A pure decision, so it is tested without a display.
+pub fn judge(step: &Step, texts: &[(String, egui::Rect)], vault: Option<&std::path::Path>, waited: std::time::Duration, timeout: std::time::Duration) -> Option<Verdict> {
+    let seen_texts = || {
+        let list: Vec<String> = texts.iter().take(12).map(|(t, _)| format!("{:?}", t.chars().take(40).collect::<String>())).collect();
+        format!("{} texts drawn: {}{}", texts.len(), list.join(", "), if texts.len() > 12 { ", ..." } else { "" })
+    };
+    let holds: Result<(), String> = match step {
+        Step::WaitFor(l, n) | Step::Expect(l, n) => match find_label(texts, l, *n) {
+            Some(_) => Ok(()),
+            None => Err(format!("expected the text \"{l}\" (number {n}) to be drawn; seen: it is not; {}", seen_texts())),
+        },
+        Step::Absent(l, n) => match find_label(texts, l, *n) {
+            None => Ok(()),
+            Some(p) => Err(format!("expected the text \"{l}\" (number {n}) not to be drawn; seen: it is, at {:.0},{:.0}", p.x, p.y)),
+        },
+        Step::ExpectFile(rel, text) => match vault {
+            None => Err(format!("expected the file {rel} in the vault; seen: no vault is open")),
+            Some(v) => match crate::fsutil::read(v.join(rel)) {
+                Err(e) => Err(format!("expected the file {rel} to exist; seen: {e}")),
+                Ok(bytes) => {
+                    let content = String::from_utf8_lossy(&bytes);
+                    match text {
+                        Some(t) if !content.contains(t.as_str()) => Err(format!("expected the file {rel} to contain {t:?}; seen: {} bytes, starting {:?}", bytes.len(), content.chars().take(80).collect::<String>())),
+                        _ => Ok(()),
+                    }
+                }
+            },
+        },
+        Step::AbsentFile(rel) => match vault {
+            None => Err(format!("expected no file {rel} in the vault; seen: no vault is open")),
+            Some(v) if v.join(rel).exists() => Err(format!("expected the file {rel} not to exist; seen: it does")),
+            Some(_) => Ok(()),
+        },
+        _ => return None,
+    };
+    Some(match holds {
+        Ok(()) => Verdict::Pass,
+        Err(message) if waited >= timeout => Verdict::Fail(message),
+        Err(_) => Verdict::Pending,
+    })
+}
+
+/// One step of the script in the report of a run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StepResult {
+    /// from 1
+    pub index: usize,
+    pub step: String,
+    pub ok: bool,
+    /// from when the step was taken until the next one was, in milliseconds
+    pub ms: u64,
+}
+
+/// What a run did, for `--result` (DEV-083).
+#[derive(Debug)]
+pub struct Report {
+    total: usize,
+    steps: Vec<StepResult>,
+    open_since: Option<std::time::Instant>,
+    failure: Option<String>,
+}
+
+impl Report {
+    pub fn new(total: usize) -> Self {
+        Self { total, steps: vec![], open_since: None, failure: None }
+    }
+
+    /// Step `index` (from 1) starts; the step before it is over.
+    pub fn begin(&mut self, index: usize, step: String) {
+        self.close();
+        self.steps.push(StepResult { index, step, ok: true, ms: 0 });
+        self.open_since = Some(std::time::Instant::now());
+    }
+
+    /// The last step is over.
+    pub fn close(&mut self) {
+        if let (Some(since), Some(last)) = (self.open_since.take(), self.steps.last_mut()) {
+            last.ms = u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX);
+        }
+    }
+
+    /// The step that runs now failed.
+    pub fn fail(&mut self, message: String) {
+        self.close();
+        if let Some(last) = self.steps.last_mut() {
+            last.ok = false;
+        }
+        self.failure = Some(message);
+    }
+
+    /// The run failed at no step (it did not end).
+    pub fn fail_run(&mut self, message: String) {
+        self.close();
+        self.failure = Some(message);
+    }
+
+    #[cfg(test)]
+    pub fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
+    }
+
+    /// The step that failed: its number and text.
+    pub fn failed_step(&self) -> Option<&StepResult> {
+        self.steps.iter().find(|s| !s.ok)
+    }
+
+    /// The JSON of the `--result` file (see the module documentation).
+    pub fn to_json(&self) -> String {
+        let steps: Vec<serde_json::Value> = self.steps.iter().map(|s| serde_json::json!({"index": s.index, "step": s.step, "ok": s.ok, "ms": s.ms})).collect();
+        let doc = serde_json::json!({"version": 1, "ok": self.failure.is_none(), "failure": self.failure, "total": self.total, "steps": steps});
+        serde_json::to_string_pretty(&doc).unwrap_or_default() + "\n"
     }
 }
 
@@ -309,6 +540,132 @@ mod tests {
         hint(&other, "Elsewhere", r);
         assert!(take_hints(&running).is_empty(), "collecting in another context collects nothing here");
         assert_eq!(take_hints(&other).len(), 1);
+    }
+
+    // spec: BUILD-007, DEV-080
+    #[test]
+    fn dev_080_the_check_steps_parse() {
+        assert_eq!(parse("expect:@Sync|absent:@Sync#2|timeout:5|waitfor:@Sync").unwrap(), vec![Step::Expect("Sync".into(), 1), Step::Absent("Sync".into(), 2), Step::Timeout(5), Step::WaitFor("Sync".into(), 1)]);
+        for bad in ["expect:Sync", "expect:1,2", "absent:@", "absent:3,4", "timeout:x", "timeout:-1", "timeout:1.5", "timeout:", "expect:@a#0"] {
+            assert!(parse(bad).is_err(), "{bad} should not parse");
+        }
+    }
+
+    // spec: DEV-081
+    #[test]
+    fn dev_081_the_file_steps_take_a_vault_path_and_a_text() {
+        assert_eq!(parse("expect-file:a/b.md").unwrap(), vec![Step::ExpectFile("a/b.md".into(), None)]);
+        assert_eq!(parse("expect-file:a/b.md~Hello ~ there").unwrap(), vec![Step::ExpectFile("a/b.md".into(), Some("Hello ~ there".into()))]);
+        assert_eq!(parse("absent-file:Notes/x.md").unwrap(), vec![Step::AbsentFile("Notes/x.md".into())]);
+        for bad in [
+            "expect-file:",
+            "expect-file:~text",
+            "expect-file:a.md~",
+            "expect-file:/etc/passwd",
+            "expect-file:../x.md",
+            "expect-file:a/../x.md",
+            "expect-file:a//b.md",
+            "expect-file:C:/x.md",
+            "expect-file:a\\b.md",
+            "absent-file:",
+            "absent-file:/a",
+        ] {
+            assert!(parse(bad).is_err(), "{bad} should not parse");
+        }
+    }
+
+    fn drawn(labels: &[&str]) -> Vec<(String, egui::Rect)> {
+        labels.iter().map(|l| (l.to_string(), egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(10.0, 10.0)))).collect()
+    }
+
+    // spec: DEV-080
+    #[test]
+    fn dev_080_a_label_check_passes_waits_or_fails_by_the_text_and_the_time() {
+        use std::time::Duration;
+        let (soon, late, limit) = (Duration::from_secs(1), Duration::from_secs(10), Duration::from_secs(10));
+        let texts = drawn(&["Sync", "Welcome"]);
+        let expect = |l: &str, n, waited| judge(&Step::Expect(l.into(), n), &texts, None, waited, limit);
+        assert_eq!(expect("Sync", 1, soon), Some(Verdict::Pass));
+        assert_eq!(expect("Nope", 1, soon), Some(Verdict::Pending), "not yet: it may still be drawn");
+        assert!(matches!(expect("Nope", 1, late), Some(Verdict::Fail(m)) if m.contains("expected the text \"Nope\"") && m.contains("2 texts drawn") && m.contains("\"Sync\"")));
+        assert!(matches!(expect("Sync", 2, late), Some(Verdict::Fail(_))), "the second one is not there");
+        let absent = |l: &str, waited| judge(&Step::Absent(l.into(), 1), &texts, None, waited, limit);
+        assert_eq!(absent("Nope", soon), Some(Verdict::Pass));
+        assert_eq!(absent("Sync", soon), Some(Verdict::Pending), "it may still go");
+        assert!(matches!(absent("Sync", late), Some(Verdict::Fail(m)) if m.contains("not to be drawn") && m.contains("at 15,25")));
+        // a wait is judged like an expect, and a timeout of 0 looks once
+        assert_eq!(judge(&Step::WaitFor("Nope".into(), 1), &texts, None, soon, limit), Some(Verdict::Pending));
+        assert!(matches!(judge(&Step::WaitFor("Nope".into(), 1), &texts, None, Duration::ZERO, Duration::ZERO), Some(Verdict::Fail(_))));
+        // anything else is no check
+        assert_eq!(judge(&Step::Dump, &texts, None, late, limit), None);
+        assert_eq!(judge(&Step::Timeout(3), &texts, None, late, limit), None);
+    }
+
+    // spec: DEV-081
+    #[test]
+    fn dev_081_a_file_check_passes_waits_or_fails_by_the_file_and_the_time() {
+        use std::time::Duration;
+        let dir = test_dir::TestDir::new("script-file-check");
+        std::fs::create_dir_all(dir.join("Sub")).unwrap();
+        std::fs::write(dir.join("Sub").join("a.md"), "Hello there").unwrap();
+        let v = Some(dir.path());
+        let (soon, late, limit) = (Duration::ZERO, Duration::from_secs(10), Duration::from_secs(10));
+        let file = |rel: &str, text: Option<&str>, waited| judge(&Step::ExpectFile(rel.into(), text.map(str::to_string)), &[], v, waited, limit);
+        assert_eq!(file("Sub/a.md", None, soon), Some(Verdict::Pass));
+        assert_eq!(file("Sub/a.md", Some("there"), soon), Some(Verdict::Pass));
+        assert_eq!(file("Sub/a.md", Some("Bye"), soon), Some(Verdict::Pending));
+        assert!(matches!(file("Sub/a.md", Some("Bye"), late), Some(Verdict::Fail(m)) if m.contains("to contain \"Bye\"") && m.contains("11 bytes") && m.contains("Hello there")));
+        assert!(matches!(file("Sub/b.md", None, late), Some(Verdict::Fail(m)) if m.contains("to exist")));
+        let absent = |rel: &str, waited| judge(&Step::AbsentFile(rel.into()), &[], v, waited, limit);
+        assert_eq!(absent("Sub/b.md", soon), Some(Verdict::Pass));
+        assert_eq!(absent("Sub/a.md", soon), Some(Verdict::Pending));
+        assert!(matches!(absent("Sub/a.md", late), Some(Verdict::Fail(m)) if m.contains("not to exist")));
+        // no vault open: nothing can hold
+        assert!(matches!(judge(&Step::ExpectFile("a.md".into(), None), &[], None, late, limit), Some(Verdict::Fail(m)) if m.contains("no vault")));
+        assert!(matches!(judge(&Step::AbsentFile("a.md".into()), &[], None, late, limit), Some(Verdict::Fail(m)) if m.contains("no vault")));
+    }
+
+    // spec: DEV-083
+    #[test]
+    fn dev_083_the_run_counts_its_own_steps_and_reports_them_as_json() {
+        let keys = "drag:1,1>2,2|timeout:0|expect:@Nope|text:never";
+        let mut run = ScriptRun::new(parse(keys).unwrap().into(), keys);
+        run.texts = drawn(&["Sync"]);
+        // a step that puts steps of its own in front of the script is still one step
+        let drag = run.pop().unwrap();
+        assert!(matches!(drag, Step::Drag(..)));
+        run.push_front(Step::Wait(1));
+        run.push_front(Step::Wait(1));
+        assert_eq!((run.pop(), run.pop()), (Some(Step::Wait(1)), Some(Step::Wait(1))));
+        let timeout = run.pop().unwrap();
+        assert_eq!(run.check(&timeout, None), None, "no check");
+        run.timeout = std::time::Duration::ZERO; // what the app does for the step
+        let expect = run.pop().unwrap();
+        assert!(matches!(run.check(&expect, None), Some(Verdict::Fail(_))));
+        assert!(run.steps.is_empty(), "the rest of the script is dropped");
+        let json: serde_json::Value = serde_json::from_str(&run.report.to_json()).unwrap();
+        assert_eq!((json["version"].as_u64(), json["ok"].as_bool(), json["total"].as_u64()), (Some(1), Some(false), Some(4)), "{json}");
+        let steps = json["steps"].as_array().unwrap();
+        assert_eq!(steps.iter().map(|s| (s["index"].as_u64().unwrap(), s["step"].as_str().unwrap(), s["ok"].as_bool().unwrap())).collect::<Vec<_>>(), [(1, "drag:1,1>2,2", true), (2, "timeout:0", true), (3, "expect:@Nope", false)]);
+        assert!(steps.iter().all(|s| s["ms"].is_u64()));
+        assert!(json["failure"].as_str().is_some_and(|m| m.contains("Nope")));
+        assert_eq!(run.report.failed_step().map(|s| s.index), Some(3));
+    }
+
+    // spec: DEV-083
+    #[test]
+    fn dev_083_a_run_that_passes_says_so_and_a_run_that_stalls_has_no_failed_step() {
+        let mut run = ScriptRun::new(parse("dump").unwrap().into(), "dump");
+        assert_eq!(run.pop(), Some(Step::Dump));
+        run.report.close();
+        let json: serde_json::Value = serde_json::from_str(&run.report.to_json()).unwrap();
+        assert_eq!((json["ok"].as_bool(), json["failure"].is_null()), (Some(true), true));
+        assert_eq!(run.report.failed_step(), None);
+        run.report.fail_run("the run timed out".into());
+        assert_eq!((run.report.failure(), run.report.failed_step()), (Some("the run timed out"), None));
+        // a script with no step reports no step
+        let empty = ScriptRun::new(parse("").unwrap().into(), "");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&empty.report.to_json()).unwrap()["total"], 0);
     }
 
     #[test]
@@ -421,9 +778,17 @@ mod tests {
                     "chat-rooms",
                     "chat-thread",
                     "chat-settings",
+                    "zammad-settings",
                     "chat-verify",
                     "chat-recovery",
                     "chat-incoming",
+                    "chat-compose",
+                    "chat-emoji",
+                    "chat-confirm",
+                    "chat-edit",
+                    "chat-delete",
+                    "chat-reply",
+                    "chat-thread-box",
                     "search",
                     "start",
                 ];

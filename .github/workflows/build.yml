@@ -2,7 +2,7 @@
 # for a push to `main` (which reaches GitHub from Forgejo's mirror job, BUILD-016) or a pull
 # request, so the public runners are not used for day-to-day work. The one other GitHub workflow is
 # main-check.yml (ADR-0025, BUILD-039): macOS and Windows tests of `main` per green check tag. The
-# jobs below restore no cache (FORGE-025: a cache saved from `main` must not reach a release). Day-to-day CI for Linux and the
+# jobs below restore no cache (FORGE-026: a cache saved from `main` must not reach a release). Day-to-day CI for Linux and the
 # daily dependency audit run on the homelab Forgejo instead: .forgejo/workflows/ci.yml and
 # security.yml.
 # 1. Releases (BUILD-012): GitHub gets the release tags that scripts/make-release.sh pushes to
@@ -15,7 +15,7 @@
 #      notes from CHANGELOG.md (the tag must match the version in Cargo.toml), the three
 #      downloads (Linux tarball, macOS arm64 tarball, Windows zip, all unsigned), the zip of the
 #      user guide (DEV-020), the guide as a PDF (BUILD-023) and the interactive keymap as one
-#      HTML file (BUILD-047), the two packages of the web clipper extension (BUILD-048), their .sha256 files and the build attestation. A red macOS or Windows job stops the release.
+#      HTML file (BUILD-047), the user guide as a website (BUILD-050; Pages serves it, BUILD-051), the two packages of the web clipper extension (BUILD-048), their .sha256 files and the build attestation. A red macOS or Windows job stops the release.
 #    - workflow_dispatch: the same builds and attestation without publishing, to try the
 #      workflow (the files are workflow artifacts). It is not a test run for Linux: see below.
 #    - after the release page is up, the job `bench` (BUILD-041) runs the `full` benchmark profile
@@ -102,6 +102,14 @@ jobs:
       - name: Build
         run: cargo build --profile dist --locked
 
+      # Hugo and Pagefind build the guide's website (BUILD-050): the same pinned, checksum-checked releases as in CI
+      - name: Hugo and Pagefind
+        run: |
+          mkdir -p "$RUNNER_TEMP/site-tools"
+          sh scripts/install-hugo.sh "$RUNNER_TEMP/site-tools"
+          sh scripts/install-pagefind.sh "$RUNNER_TEMP/site-tools"
+          echo "$RUNNER_TEMP/site-tools" >> "$GITHUB_PATH"
+
       - name: Package
         run: |
           mkdir -p dist/shale
@@ -142,6 +150,10 @@ jobs:
           # BUILD-047: the interactive keymap, the one file of docs/keymap (KEY-060)
           KEYMAP="shale-keymap-${LABEL}.html"
           cp docs/keymap/index.html "release/$KEYMAP"
+          # BUILD-050: the guide as a website, built for its own address below /guide/<version>/ (the label of a run by hand is no version and is never deployed)
+          GUIDE_SITE="shale-userguide-site-${LABEL}.tar.gz"
+          SHALE=target/dist/shale sh scripts/userguide-site.sh --version "$LABEL" --out "release/$GUIDE_SITE"
+          tar -tzf "release/$GUIDE_SITE" | grep -qx './index.html'
           # BUILD-048: the web clipper's browser extension, packed for the stores (a zip for Chromium-based
           # browsers, one for Firefox); it is signed by the stores, never here: the owner's key is not in CI
           sh scripts/extension-pack.sh --out release --label "$LABEL"
@@ -149,7 +161,7 @@ jobs:
           EXT_FIREFOX="shale-web-clipper-${LABEL}-firefox.zip"
           unzip -tq "release/$EXT_CHROMIUM" && unzip -tq "release/$EXT_FIREFOX"
           # the checksum names the file as it is downloaded, so `sha256sum -c` works on it
-          (cd release && for f in "$ASSET" "$GUIDE" "$PDF" "$KEYMAP" "$EXT_CHROMIUM" "$EXT_FIREFOX"; do sha256sum "$f" > "$f.sha256" && sha256sum -c "$f.sha256"; done)
+          (cd release && for f in "$ASSET" "$GUIDE" "$PDF" "$KEYMAP" "$GUIDE_SITE" "$EXT_CHROMIUM" "$EXT_FIREFOX"; do sha256sum "$f" > "$f.sha256" && sha256sum -c "$f.sha256"; done)
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -324,6 +336,7 @@ jobs:
           echo "guide=shale-userguide-${LABEL}.zip" >> "$GITHUB_OUTPUT"
           echo "pdf=shale-userguide-${LABEL}.pdf" >> "$GITHUB_OUTPUT"
           echo "keymap=shale-keymap-${LABEL}.html" >> "$GITHUB_OUTPUT"
+          echo "guidesite=shale-userguide-site-${LABEL}.tar.gz" >> "$GITHUB_OUTPUT"
           echo "extchromium=shale-web-clipper-${LABEL}-chromium.zip" >> "$GITHUB_OUTPUT"
           echo "extfirefox=shale-web-clipper-${LABEL}-firefox.zip" >> "$GITHUB_OUTPUT"
           ls -l release
@@ -331,11 +344,11 @@ jobs:
       # every file is there and matches its checksum (the files come from other jobs)
       - name: Check the files
         env:
-          FILES: ${{ steps.files.outputs.linux }} ${{ steps.files.outputs.macos }} ${{ steps.files.outputs.windows }} ${{ steps.files.outputs.guide }} ${{ steps.files.outputs.pdf }} ${{ steps.files.outputs.keymap }} ${{ steps.files.outputs.extchromium }} ${{ steps.files.outputs.extfirefox }}
+          FILES: ${{ steps.files.outputs.linux }} ${{ steps.files.outputs.macos }} ${{ steps.files.outputs.windows }} ${{ steps.files.outputs.guide }} ${{ steps.files.outputs.pdf }} ${{ steps.files.outputs.keymap }} ${{ steps.files.outputs.guidesite }} ${{ steps.files.outputs.extchromium }} ${{ steps.files.outputs.extfirefox }}
         run: |
           cd release
           for f in $FILES; do test -s "$f" && sha256sum -c "$f.sha256"; done
-          test "$(ls | wc -l)" = 16
+          test "$(ls | wc -l)" = 18
 
       - name: Release notes (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -372,6 +385,8 @@ jobs:
             release/${{ steps.files.outputs.pdf }}.sha256
             release/${{ steps.files.outputs.keymap }}
             release/${{ steps.files.outputs.keymap }}.sha256
+            release/${{ steps.files.outputs.guidesite }}
+            release/${{ steps.files.outputs.guidesite }}.sha256
             release/${{ steps.files.outputs.extchromium }}
             release/${{ steps.files.outputs.extchromium }}.sha256
             release/${{ steps.files.outputs.extfirefox }}
@@ -388,12 +403,13 @@ jobs:
           GUIDE: ${{ steps.files.outputs.guide }}
           PDF: ${{ steps.files.outputs.pdf }}
           KEYMAP: ${{ steps.files.outputs.keymap }}
+          GUIDESITE: ${{ steps.files.outputs.guidesite }}
           EXTCHROMIUM: ${{ steps.files.outputs.extchromium }}
           EXTFIREFOX: ${{ steps.files.outputs.extfirefox }}
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
           cp "$BUNDLE" "release/$ASSET.sigstore.json"
-          for f in "$ASSET" "$ASSET.sha256" "$MACOS" "$MACOS.sha256" "$WINDOWS" "$WINDOWS.sha256" "$GUIDE" "$GUIDE.sha256" "$PDF" "$PDF.sha256" "$EXTCHROMIUM" "$EXTCHROMIUM.sha256" "$EXTFIREFOX" "$EXTFIREFOX.sha256" "$KEYMAP" "$KEYMAP.sha256"; do
+          for f in "$ASSET" "$ASSET.sha256" "$MACOS" "$MACOS.sha256" "$WINDOWS" "$WINDOWS.sha256" "$GUIDE" "$GUIDE.sha256" "$PDF" "$PDF.sha256" "$EXTCHROMIUM" "$EXTCHROMIUM.sha256" "$EXTFIREFOX" "$EXTFIREFOX.sha256" "$KEYMAP" "$KEYMAP.sha256" "$GUIDESITE" "$GUIDESITE.sha256"; do
             gh attestation verify "release/$f" --bundle "release/$ASSET.sigstore.json" \
               --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml" \
               --source-ref "$GITHUB_REF" --deny-self-hosted-runners
@@ -415,6 +431,7 @@ jobs:
           GUIDE: ${{ steps.files.outputs.guide }}
           PDF: ${{ steps.files.outputs.pdf }}
           KEYMAP: ${{ steps.files.outputs.keymap }}
+          GUIDESITE: ${{ steps.files.outputs.guidesite }}
           EXTCHROMIUM: ${{ steps.files.outputs.extchromium }}
           EXTFIREFOX: ${{ steps.files.outputs.extfirefox }}
         run: |
@@ -429,6 +446,7 @@ jobs:
             printf 'That it was built from the tag `%s` by this repository'"'"'s release workflow on GitHub (needs the GitHub CLI; add `--bundle %s.sigstore.json` to use the attestation file from this page):\n\n' "$GITHUB_REF_NAME" "$ASSET"
             printf '```sh\ngh attestation verify %s --repo %s --signer-workflow %s/.github/workflows/build.yml --source-ref %s\n```\nThe same file attests the macOS file `%s`, the Windows file `%s`, the user guide zip `%s` and its PDF `%s`.\n' "$ASSET" "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY" "$GITHUB_REF" "$MACOS" "$WINDOWS" "$GUIDE" "$PDF"
             printf '\n## Keymap\n\n`%s` is the keyboard with every shortcut as one web page that works offline (open it in a browser); it is checked and attested like the other files. The same page is online at https://rabalyn.github.io/shale/.\n' "$KEYMAP"
+            printf '\n## User guide online\n\n`%s` is the user guide as a website, built by Shale'"'"'s own site export (checked and attested like the other files); unpack it into a folder of a web server to read the guide offline or on your own server. The guide of every version is online at https://rabalyn.github.io/shale/guide/ (the newest at https://rabalyn.github.io/shale/guide/latest/).\n' "$GUIDESITE"
             printf '\n## Web clipper extension\n\n`%s` (Chromium-based browsers) and `%s` (Firefox) are the packages of the browser extension that saves web pages into your vault. They are checked and attested like the other files; a store signs what it publishes, so install the extension from its store page once it is listed, and see the user guide note "Web clipper".\n' "$EXTCHROMIUM" "$EXTFIREFOX"
           } >> release-notes.md
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
@@ -438,12 +456,28 @@ jobs:
             gh release create "$GITHUB_REF_NAME" release/* --title "Shale $VERSION" --notes-file release-notes.md --verify-tag
           fi
 
+  # The Pages site (BUILD-051): after the release page is up (its files are what Pages unpacks), `pages.yml`
+  # assembles and deploys the whole site on `main`. A release made with the workflow's token starts no
+  # workflow by itself, and the environment `github-pages` refuses a deployment from a tag, so this starts the
+  # workflow by hand on `main`. Tags only; nothing waits for it, and a red deployment never changes the release.
+  pages:
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      actions: write # start the workflow `pages`
+    runs-on: ubuntu-latest
+    steps:
+      - name: Start the Pages deployment on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --ref main --repo "$GITHUB_REPOSITORY"
+
   # Benchmark statistics (BUILD-041, #408): after the release page is up, each system builds the
   # benchmark binary, runs the `full` profile once, keeps the result as an asset of the release and
   # compares it with the previous release's asset of the same system; what is odd goes into the job
   # summary. Statistics only, never a gate (the gate is the owner's workstation, BUILD-034): the job
   # is not needed by anything, may fail without failing the workflow (`continue-on-error` here and on
-  # every step) and so cannot hold up or stop the release. It has read access only (FORGE-025); the job
+  # every step) and so cannot hold up or stop the release. It has read access only (FORGE-026); the job
   # `bench-upload` below writes the assets of the release: the
   # result of each system and, from Linux, the flamegraphs of the flagged and the slowest scenarios
   # as shale-flamegraphs-<version>.tar.gz (#400; docs/perf/index.html links to it).
@@ -452,7 +486,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     continue-on-error: true
     permissions:
-      contents: read # runs project code: it cannot write the release page (FORGE-025); `bench-upload` does
+      contents: read # runs project code: it cannot write the release page (FORGE-026); `bench-upload` does
     strategy:
       fail-fast: false
       matrix:
@@ -516,7 +550,7 @@ jobs:
             bench-out/shale-bench-*.json
             bench-out/shale-flamegraphs-*.tar.gz
 
-  # The only job that writes to the release for the benchmarks (FORGE-025): it checks out nothing and
+  # The only job that writes to the release for the benchmarks (FORGE-026): it checks out nothing and
   # runs no project code, only downloads what the `bench` jobs kept and attaches the files whose names
   # are exactly the two kinds BUILD-041 describes for this version, nothing else.
   bench-upload:

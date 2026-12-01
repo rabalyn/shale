@@ -6,7 +6,7 @@
 [[set]]
 name = "Editor & Markdown"
 features = [
-    "editor", "editor_cache", "editor_preview", "markdown", "lists", "fold", "fold_ui", "cursor_style",
+    "editor", "editor_cache", "editor_preview", "markdown", "lists", "fold", "fold_ui", "quote_levels", "cursor_style",
     "heading_levels", "format", "format_bar", "syntax", "code_box", "colour_tags", "caption", "task_box",
     "table", "table_grid", "table_select", "math", "vim", "undo", "tag_assist", "insert_assist", "link_assist",
     "link_preview", "galley_index", "properties", "properties_ui", "note_props", "reader", "embed_size", "bibliography", "cite_assist", "thesis", "thesis_bar", "formula_builder", "formula_menu", "carousel", "callout", "find", "find_bar", "reader_find", "web_images",
@@ -29,7 +29,7 @@ features = [
 
 [[set]]
 name = "Sync & sharing"
-features = ["gitsync", "history", "conflict"]
+features = ["gitsync", "history", "conflict", "zammad"]
 
 [[set]]
 name = "Search & navigation"
@@ -53,7 +53,7 @@ features = ["matrix", "chat"]
 
 [[set]]
 name = "Import & export"
-features = ["import", "clip", "docx_export", "pdf", "site_export", "pandoc_limit", "thread", "xml_limits"]
+features = ["import", "clip", "docx_export", "pdf", "site_export", "personal_data", "pandoc_limit", "thread", "xml_limits"]
 
 [[set]]
 name = "Settings, themes & UI shell"

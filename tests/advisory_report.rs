@@ -464,7 +464,7 @@ fn build_021_a_missing_setting_or_bad_input_fails_before_any_request() {
     assert!(fake.state.lock().unwrap().log.is_empty(), "a request was made");
 }
 
-// spec: BUILD-021, FORGE-024: the JSON comes from a job that ran other code, so an odd id reports nothing
+// spec: BUILD-021, FORGE-025: the JSON comes from a job that ran other code, so an odd id reports nothing
 #[test]
 fn forge_024_an_unusual_advisory_id_fails_before_any_request() {
     let fake = Fake::start();

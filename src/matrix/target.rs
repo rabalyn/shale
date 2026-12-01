@@ -17,7 +17,10 @@ pub struct Target {
 }
 
 /// Read what the person typed. The error says what is wrong, in words.
-pub fn parse(input: &str) -> Result<Target, String> {
+///
+/// `allow_local_http` lets an address with `http` to `127.0.0.1` or `localhost` through, for the pretend servers of a
+/// test; the window and the command line pass `false` (CHAT-201: Shale never signs in over an unencrypted connection).
+pub fn parse(input: &str, allow_local_http: bool) -> Result<Target, String> {
     let input = input.trim();
     if input.is_empty() {
         return Err("Type a Matrix user ID like @alice:example.org, or the name of a server.".to_string());
@@ -27,16 +30,16 @@ pub fn parse(input: &str) -> Result<Target, String> {
         return Ok(Target { server: user.server_name().to_string(), user_id: Some(user.to_string()) });
     }
     if input.contains("://") {
-        return Ok(Target { server: address(input)?, user_id: None });
+        return Ok(Target { server: address(input, allow_local_http)?, user_id: None });
     }
     ServerName::parse(input).map_err(|_| format!("“{input}” is not a Matrix server name (it looks like example.org) or user ID."))?;
     Ok(Target { server: input.to_string(), user_id: None })
 }
 
 /// A homeserver address: `https`, a host, no user name or password in it, no query or fragment.
-fn address(input: &str) -> Result<String, String> {
+fn address(input: &str, allow_local_http: bool) -> Result<String, String> {
     let url = Url::parse(input).map_err(|_| format!("“{input}” is not a valid address."))?;
-    let local_test = cfg!(test) && url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
+    let local_test = allow_local_http && url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
     if url.scheme() != "https" && !local_test {
         return Err("The address of the server must start with https://: Shale never signs in over an unencrypted connection.".to_string());
     }
@@ -59,23 +62,35 @@ mod tests {
     // spec: CHAT-200
     #[test]
     fn chat_200_a_user_id_a_server_name_and_an_address_are_read() {
-        let user = parse(" @alice:matrix.example.org ").unwrap();
+        let user = parse(" @alice:matrix.example.org ", false).unwrap();
         assert_eq!(user, Target { server: "matrix.example.org".into(), user_id: Some("@alice:matrix.example.org".into()) });
-        assert_eq!(parse("@alice:example.org:8448").unwrap().server, "example.org:8448", "a port belongs to the name");
-        assert_eq!(parse("example.org").unwrap(), Target { server: "example.org".into(), user_id: None });
-        assert_eq!(parse("https://matrix.example.org/").unwrap().server, "https://matrix.example.org");
-        assert_eq!(parse("https://matrix.example.org:8448").unwrap().server, "https://matrix.example.org:8448");
+        assert_eq!(parse("@alice:example.org:8448", false).unwrap().server, "example.org:8448", "a port belongs to the name");
+        assert_eq!(parse("example.org", false).unwrap(), Target { server: "example.org".into(), user_id: None });
+        assert_eq!(parse("https://matrix.example.org/", false).unwrap().server, "https://matrix.example.org");
+        assert_eq!(parse("https://matrix.example.org:8448", false).unwrap().server, "https://matrix.example.org:8448");
     }
 
     // spec: CHAT-200, CHAT-201
     #[test]
     fn chat_201_only_https_and_clean_addresses_are_taken() {
         for bad in ["", "   ", "@alice", "not a server", "http://matrix.example.org", "ftp://example.org", "https://", "https://alice:secret@example.org", "https://example.org/?a=b", "https://example.org/#x", "javascript://x"] {
-            assert!(parse(bad).is_err(), "{bad:?} must be refused");
+            assert!(parse(bad, false).is_err(), "{bad:?} must be refused");
         }
-        assert!(parse("http://matrix.example.org").unwrap_err().contains("https://"));
-        // the exception of this test build: the pretend servers on this computer
-        assert_eq!(parse("http://127.0.0.1:8008").unwrap().server, "http://127.0.0.1:8008");
-        assert!(parse("http://192.168.1.2:8008").is_err(), "not any other host");
+        assert!(parse("http://matrix.example.org", false).unwrap_err().contains("https://"));
+        // the exception that only a test asks for: the pretend servers on this computer
+        assert_eq!(parse("http://127.0.0.1:8008", true).unwrap().server, "http://127.0.0.1:8008");
+        assert!(parse("http://192.168.1.2:8008", true).is_err(), "not any other host");
+        assert!(parse("http://matrix.example.org", true).is_err(), "not any other host");
+    }
+
+    // spec: CHAT-201
+    #[test]
+    fn chat_201_the_production_path_refuses_http_even_to_this_computer() {
+        for local in ["http://127.0.0.1:8008", "http://localhost:8008", "http://127.0.0.1", "http://[::1]:8008"] {
+            let why = parse(local, false).unwrap_err();
+            assert!(why.contains("https://") && why.contains("never signs in over an unencrypted connection"), "{local}: {why}");
+        }
+        // the whole sign-in path of the window passes `false`: its configuration has no way to turn this on
+        assert!(!crate::matrix::Config::default().allow_local_http());
     }
 }

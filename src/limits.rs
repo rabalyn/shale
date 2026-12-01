@@ -1,4 +1,4 @@
-//! The caps for everything Shale decodes or parses that comes from outside (DEV-060): a file in a vault, a mail, a chat
+//! The caps for everything Shale decodes or parses that comes from outside (DEV-061): a file in a vault, a mail, a chat
 //! media file, a server's answer. Each decoder has an output budget (bytes, items or pixels) and, where it can run long, a
 //! time budget, so one hostile or broken input is refused with a message instead of exhausting memory or freezing the
 //! window. The numbers live here, named, so a decoder and its test use the same one.
@@ -36,6 +36,10 @@ pub const PDF_RENDER_BUDGET: Duration = Duration::from_secs(20);
 /// Largest media file loaded (and shown) from a chat, 32 MB. The limit for *sending* an attachment is another one
 /// (`MAX_CHAT_ATTACHMENT_BYTES`, 25 MB); the two are not merged.
 pub const MAX_CHAT_MEDIA_BYTES: usize = 32 << 20;
+
+/// Most bytes of one file that is read to be sent as a chat attachment, whatever upload limit the server states (SEC-056): 25 MB, the
+/// owner's decision (#847).
+pub const MAX_CHAT_ATTACHMENT_BYTES: u64 = 25 << 20;
 
 /// Largest mail body (HTML or text) the reader parses into text.
 pub const MAX_MAIL_PARSE_BYTES: usize = 4 << 20;
@@ -140,7 +144,7 @@ pub fn open_image(path: &std::path::Path) -> Option<image::DynamicImage> {
 }
 
 /// Whether a bitmap from the clipboard (`width` × `height` pixels, four bytes each, `len` bytes in all) may be taken in
-/// (DEV-060). It reads only the numbers, so nothing has been allocated for the picture when it refuses: more than
+/// (DEV-061). It reads only the numbers, so nothing has been allocated for the picture when it refuses: more than
 /// [`MAX_IMAGE_PIXELS`] pixels, a size that overflows, and a buffer that does not match its size are all errors with a
 /// sentence to show.
 pub fn check_bitmap(width: usize, height: usize, len: usize) -> Result<(), String> {
@@ -224,9 +228,9 @@ pub fn read_capped_to_string(path: &std::path::Path, max: u64) -> std::io::Resul
 mod tests {
     use super::*;
 
-    // spec: DEV-060
+    // spec: DEV-061
     #[test]
-    fn dev_060_texture_fit_samples_a_big_image_down_and_keeps_a_small_one() {
+    fn dev_061_texture_fit_samples_a_big_image_down_and_keeps_a_small_one() {
         let big = egui::ColorImage::new([5000, 10], vec![egui::Color32::RED; 50_000]);
         let fit = texture_fit(big);
         assert_eq!(fit.size, [4096, 8]);
@@ -236,9 +240,9 @@ mod tests {
         assert_eq!(texture_fit(egui::ColorImage::new([0, 0], Vec::new())).size, [1, 1]);
     }
 
-    // spec: DEV-060
+    // spec: DEV-061
     #[test]
-    fn dev_060_texture_safe_caps_every_side_and_refuses_odd_sizes() {
+    fn dev_061_texture_safe_caps_every_side_and_refuses_odd_sizes() {
         assert_eq!(texture_safe(100.0, 50.0), Some([100, 50]));
         assert_eq!(texture_safe(8192.0, 4096.0), Some([4096, 2048]));
         assert_eq!(texture_safe(1.0, 100_000.0), Some([1, 4096]));
@@ -261,9 +265,9 @@ mod tests {
         assert!(url_has_glob("http://[::1]:8080/a[1-3]"));
     }
 
-    // spec: DEV-060
+    // spec: DEV-061
     #[test]
-    fn dev_060_a_deadline_passes_when_its_budget_is_used() {
+    fn dev_061_a_deadline_passes_when_its_budget_is_used() {
         assert!(!Deadline::after(Duration::from_secs(3600)).passed());
         assert!(Deadline::after(Duration::ZERO).passed());
     }

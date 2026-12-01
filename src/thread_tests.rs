@@ -31,7 +31,7 @@ pub(crate) const D18: &str = "Wed, 18 Nov 2026 12:00:00 +0000";
 pub(crate) const D19: &str = "Thu, 19 Nov 2026 12:00:00 +0000";
 
 fn options(folder: &str) -> Options {
-    Options { folder: PathBuf::from(folder), tags: vec![], keep_original: false, keep_docx: false, people_dir: "Adressbuch".into(), header_list: false, cut: Default::default() }
+    Options { folder: PathBuf::from(folder), tags: vec![], keep_original: false, keep_docx: false, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() }
 }
 
 fn items(v: &Vault, raw: Vec<u8>) -> Vec<Item> {
