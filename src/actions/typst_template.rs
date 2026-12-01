@@ -1,4 +1,4 @@
-//! `typst-template install <entry>` (CLI-038, TYP-013): install a template of the Typst Universe catalogue the way the Install button of
+//! `typst-template install <entry>` (CLI-038): install a template of the Typst Universe catalogue the way the Install button of
 //! the PDF dialog does (TYP-012): `Store::install` fetches only what the entry pins, checks every SHA-256, unpacks with the safe
 //! unpacker, refuses a WebAssembly plugin and keeps the packages in the data folder (USE-028).
 
