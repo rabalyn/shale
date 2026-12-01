@@ -6,6 +6,34 @@ use crate::app::ShaleApp;
 use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use std::time::{Duration, Instant};
 
+thread_local! {
+    static CLOCK_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this test thread holds the wall-clock timers of the window ([`HeldClock`]).
+pub(crate) fn clock_held() -> bool {
+    CLOCK_HELD.with(|c| c.get())
+}
+
+/// Holds the wall-clock timers of the window (the autosave wait, the life of a toast) for this
+/// thread while it lives: a test that checks what a frame did or did not do must not depend on
+/// how many frames a loaded machine ran in between (DEV-058, #908). A test that checks a timer
+/// itself rewinds the clock of what it tests instead (`last_edit`) and does not hold this.
+pub(crate) struct HeldClock;
+
+impl HeldClock {
+    pub(crate) fn new() -> HeldClock {
+        CLOCK_HELD.with(|c| c.set(true));
+        HeldClock
+    }
+}
+
+impl Drop for HeldClock {
+    fn drop(&mut self) {
+        CLOCK_HELD.with(|c| c.set(false));
+    }
+}
+
 /// How long `settle` waits for the background jobs before it fails.
 const SETTLE_LIMIT: Duration = Duration::from_secs(60);
 

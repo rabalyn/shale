@@ -707,6 +707,24 @@ pub struct ShaleApp {
 
 /// A pinned Chat tab pins the chat, not one room: a step from one Chat view to another stays inside
 /// it, for opening a room and for Back and Forward (CHAT-109, NAV-062).
+/// How long an edited note rests before the autosave writes it.
+fn autosave_wait() -> Duration {
+    #[cfg(test)]
+    if crate::ui_test_support::clock_held() {
+        return Duration::from_secs(3600);
+    }
+    Duration::from_millis(800)
+}
+
+/// How long a toast stays on the screen.
+pub(crate) fn toast_life() -> Duration {
+    #[cfg(test)]
+    if crate::ui_test_support::clock_held() {
+        return Duration::from_secs(3600);
+    }
+    Duration::from_millis(3500)
+}
+
 fn chat_in_chat(from: &View, to: &View) -> bool {
     matches!(from, View::Chat(_)) && matches!(to, View::Chat(_))
 }
@@ -2106,7 +2124,7 @@ impl ShaleApp {
         // and while the sync has it the buffers stay dirty and this frame saves nothing
         let tree = self.sync.tree.clone();
         let Some(_tree) = tree.try_hold() else { return };
-        let wait = Duration::from_millis(800);
+        let wait = autosave_wait();
         let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && d.last_edit.elapsed() > wait).map(|(r, _)| r.clone()).collect();
         for rel in notes {
             self.save_note(&rel);
