@@ -136,7 +136,7 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
     }
 
-    // spec: KEY-060
+    // spec: KEY-060, KEY-066
     #[test]
     fn key_060_the_page_is_made_from_the_tables_and_is_checked_in() {
         let page = page();
