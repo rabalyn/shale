@@ -35,6 +35,8 @@ for ((i = 0; i < ${#args[@]}; i++)); do
 done
 for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[$i]}" != --result ] || result=${args[$((i + 1))]}; done
 [ -z "$vault" ] || { echo "vault $(cd "$vault" && ls -A | tr '\n' ' ')" >> "$FAKE_LOG"; touch "$vault/changed-by-the-run"; }
+[ "$1" != image ] || { [ -z "$FAKE_IMAGE_FAILS" ] || exit 1; exit 0; }
+[ "$1" != net ] || exit 0
 stem=$(basename "$result" .json)
 name=${stem%.r[0-9]*}
 mode=pass
@@ -47,6 +49,7 @@ case $mode in
     pass) echo "$ok" > "$out/$stem.json"; touch "$out/$stem.png"; exit 0 ;;
     fail) echo "$bad" > "$out/$stem.json"; touch "$out/$stem-failed.png"; exit 4 ;;
     okbutexit4) echo "$ok" > "$out/$stem.json"; exit 4 ;;
+    failbar) echo '{"version":1,"ok":false,"failure":"expected a|b; seen: c","total":2,"steps":[{"index":1,"step":"click:@A","ok":true,"ms":1},{"index":2,"step":"expect-file:x.md~a|b","ok":false,"ms":2}]}' > "$out/$stem.json"; exit 4 ;;
     failbutexit0) echo "$bad" > "$out/$stem.json"; exit 0 ;;
     exit2) exit 2 ;;
     exit3) exit 3 ;;
@@ -115,6 +118,7 @@ impl Rig {
             .env("FAKE_MODES", self.dir.join("modes"))
             .env("FAKE_RUNNING", self.dir.join("running"))
             .env_remove("FAKE_UP_FAILS")
+            .env_remove("FAKE_IMAGE_FAILS")
             .env_remove("SHALE");
         c
     }
@@ -134,6 +138,11 @@ impl Rig {
 
     /// The calls of the fence stand-in.
     fn fence_calls(&self) -> Vec<String> {
+        self.log().into_iter().filter(|l| l.starts_with("ui-env run ")).collect()
+    }
+
+    /// Every call of the fence stand-in, runs and preparation: `ui-env image`, `ui-env net up`, `ui-env run …`.
+    fn all_fence_calls(&self) -> Vec<String> {
         self.log().into_iter().filter(|l| l.starts_with("ui-env ")).collect()
     }
 
@@ -366,6 +375,32 @@ fn dev_090_a_run_goes_through_the_fence_with_a_fixed_clock_and_a_picture_and_a_r
 
 // spec: DEV-090
 #[test]
+fn dev_090_the_image_and_the_network_are_made_once_before_the_first_run_and_outside_the_time_limit() {
+    let rig = Rig::new("prepare");
+    rig.conf("one", BASIC);
+    assert!(rig.run(&[]).status.success());
+    let calls = rig.all_fence_calls();
+    assert_eq!(calls.len(), 4, "{calls:?}");
+    assert_eq!(calls[0], "ui-env image");
+    assert_eq!(calls[1], "ui-env net up");
+    assert!(calls[2].starts_with("ui-env run ") && calls[3].starts_with("ui-env run "), "{calls:?}");
+    // listing and coverage prepare nothing
+    assert!(rig.run(&["--list"]).status.success() && rig.run(&["--coverage"]).status.success());
+    assert_eq!(rig.all_fence_calls().len(), 4);
+    // an image that cannot be made: exit 1, no run, the stacks started are stopped again
+    let rig = Rig::new("prepare-fails");
+    rig.conf("one", "[a]\nsteps = x\nspec = AAA-001\nstacks = mail\n");
+    let shale = rig.dir.join("shale");
+    let out = rig.out();
+    let run = rig.command(&["--shale", shale.to_str().unwrap(), "--out", out.to_str().unwrap()]).env("FAKE_IMAGE_FAILS", "1").output().unwrap();
+    assert_eq!(run.status.code(), Some(1), "{}", stderr(&run));
+    assert!(stderr(&run).contains("the image of the fence could not be made"), "{}", stderr(&run));
+    assert_eq!(rig.all_fence_calls(), ["ui-env image"]);
+    assert_eq!(rig.stack_calls(), ["mail up", "mail down"]);
+}
+
+// spec: DEV-090
+#[test]
 fn dev_090_the_time_limit_stops_a_run_and_it_counts_as_failed() {
     let rig = Rig::new("limit");
     rig.conf("one", BASIC);
@@ -455,7 +490,7 @@ fn dev_090_ctrl_c_stops_the_stacks_started_here() {
     let mut child = rig.command(&["--shale", shale.to_str().unwrap(), "--out", out.to_str().unwrap()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     // wait until the run has begun, then interrupt the runner
     let begun = std::time::Instant::now();
-    while !rig.log().iter().any(|l| l.starts_with("ui-env ")) {
+    while !rig.log().iter().any(|l| l.starts_with("ui-env run ")) {
         assert!(begun.elapsed().as_secs() < 30, "the run did not begin");
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
@@ -555,6 +590,21 @@ fn dev_092_names_and_texts_are_escaped_in_xml_and_html() {
         assert!(text.contains("expect:@B&lt;i&gt;"), "{text}");
         assert!(!text.contains("<b>") && !text.contains("<i>"), "{text}");
     }
+}
+
+// spec: DEV-092
+#[test]
+fn dev_092_a_bar_in_a_step_is_escaped_in_the_markdown_tables_and_lines() {
+    let rig = Rig::new("bars");
+    rig.conf("one", "[alpha]\nsteps = a\nspec = AAA-001\n");
+    rig.mode("alpha", "failbar");
+    assert_eq!(rig.run(&[]).status.code(), Some(1));
+    let md = rig.report("report.md");
+    assert!(md.contains("failed: expected a\\|b; seen: c"), "{md}");
+    assert!(md.contains("- failed step: step 2 `expect-file:x.md~a\\|b`"), "{md}");
+    // the row of the table has its five cells and no unescaped bar inside
+    let row = md.lines().find(|l| l.starts_with("| one | alpha |")).unwrap();
+    assert_eq!(row, format!("| one | alpha | FAILED | {} | AAA-001 |", row.split(" | ").nth(3).unwrap()));
 }
 
 // spec: DEV-092

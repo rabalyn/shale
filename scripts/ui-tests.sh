@@ -328,6 +328,11 @@ for s in $STACKS; do
     fi
 done
 
+# the image and the network are made once, here, and not inside the time limit of a run (the first image build takes minutes)
+echo "ui-tests: preparing the image and the network of the fence" >&2
+bash "$ui_env" image >&2 || { echo "ui-tests: the image of the fence could not be made (tests/ui-env/ui-env.sh image)" >&2; exit 1; }
+bash "$ui_env" net up >&2 || { echo "ui-tests: the network of the fence could not be made (tests/ui-env/ui-env.sh net up)" >&2; exit 1; }
+
 # ---- the runs (DEV-090, DEV-091) ---------------------------------------------------------------------------------------------
 R_IDX=() R_STEM=() R_LABEL=() R_OK=() R_REASON=() R_STEP=() R_MSG=() R_TIME=() R_FAILPNG=() R_PNG=()
 one_line() { tr '\n\t\r' '   ' | tr -d '\000-\010\013\014\016-\037' | sed 's/ *$//' | cut -c1-2000; }
@@ -416,6 +421,8 @@ for i in "${picked[@]}"; do
 done
 
 # ---- the report (DEV-092, DEV-093) -------------------------------------------------------------------------------------------
+# a cell of a markdown table or a list line: `|` is escaped
+md_esc() { local t=${1//|/\\|}; printf '%s' "$t"; }
 xml_esc() { printf '%s' "$1" | tr -d '\000-\010\013\014\016-\037' | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e "s/'/\&#39;/g"; }
 
 total=${#R_IDX[@]}
@@ -465,7 +472,7 @@ for t in "${R_TIME[@]}"; do sum_time=$(awk -v a="$sum_time" -v b="$t" 'BEGIN { p
         i=${R_IDX[$k]}
         res=passed
         [ "${R_OK[$k]}" = yes ] || res=FAILED
-        echo "| ${S_AREA[$i]} | ${R_LABEL[$k]} | $res | ${R_TIME[$k]} | ${S_SPEC[$i]} |"
+        echo "| $(md_esc "${S_AREA[$i]}") | $(md_esc "${R_LABEL[$k]}") | $res | ${R_TIME[$k]} | $(md_esc "${S_SPEC[$i]}") |"
     done
     if [ "$failed" -gt 0 ]; then
         echo
@@ -475,9 +482,9 @@ for t in "${R_TIME[@]}"; do sum_time=$(awk -v a="$sum_time" -v b="$t" 'BEGIN { p
             echo
             echo "### ${S_AREA[${R_IDX[$k]}]} / ${R_LABEL[$k]}"
             echo
-            echo "- reason: ${R_REASON[$k]}"
-            [ -z "${R_STEP[$k]}" ] || echo "- failed step: ${R_STEP[$k]}"
-            [ -z "${R_MSG[$k]}" ] || echo "- expected and seen: ${R_MSG[$k]}"
+            echo "- reason: $(md_esc "${R_REASON[$k]}")"
+            [ -z "${R_STEP[$k]}" ] || echo "- failed step: $(md_esc "${R_STEP[$k]}")"
+            [ -z "${R_MSG[$k]}" ] || echo "- expected and seen: $(md_esc "${R_MSG[$k]}")"
             [ "${R_FAILPNG[$k]}" != yes ] || echo "- picture: [${R_STEM[$k]}-failed.png](${R_STEM[$k]}-failed.png)"
             echo "- log: [${R_STEM[$k]}.log](${R_STEM[$k]}.log)"
         done
