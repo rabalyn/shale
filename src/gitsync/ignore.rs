@@ -50,15 +50,28 @@ pub fn address_book_folders(settings: &VaultSettings) -> Vec<String> {
 }
 
 impl Sources {
-    /// The sources of the vault at `root`. The old folders (the Zammad folders, the chat archive) count only while they exist there.
-    pub fn of(root: &Path, settings: &VaultSettings, config: &crate::config::Config) -> Sources {
-        let addons = crate::addons::path::check_addons_name(&settings.addons_folder).ok().map(|p| crate::vault::rel_to_string(p.as_path())).unwrap_or_default();
-        let tickets = "Zammad tickets and their attachments";
-        let mut old: Vec<OldFolder> = vec![OldFolder { folder: ZAMMAD_CONTACTS.into(), what: "Zammad contacts" }, OldFolder { folder: ZAMMAD_TICKETS.into(), what: tickets }];
-        old.extend(config.zammad_accounts.iter().map(|e| OldFolder { folder: e.account.folder_or_default(), what: tickets }));
-        old.push(OldFolder { folder: config.chat_archive_folder.clone(), what: "saved chats and their attachments" });
-        old.retain(|o| clean_folder(&o.folder).is_some_and(|f| root.join(f).is_dir()));
-        Sources { address_books: address_book_folders(settings), addons, old }
+    /// The sources of the open vault `vdata`: the addons folder, and of the old source folders ([`crate::source_folders::source_folders`],
+    /// ADDON-019) those outside it that exist in the vault.
+    pub fn of(vdata: &crate::vault_state::VaultData, config: &crate::config::Config) -> Sources {
+        use crate::source_folders::Source;
+        let addons = crate::addons::path::check_addons_name(&vdata.settings.addons_folder).ok().map(|p| crate::vault::rel_to_string(p.as_path())).unwrap_or_default();
+        let below = |f: &str| !addons.is_empty() && (f == addons || f.strip_prefix(&addons).is_some_and(|r| r.starts_with('/')));
+        let old = crate::source_folders::source_folders(vdata, config)
+            .into_iter()
+            .filter(|f| !below(&f.folder) && vdata.root.join(&f.folder).is_dir())
+            .map(|f| {
+                let what = match f.source {
+                    Source::Chat => "saved chats and their attachments",
+                    Source::ZammadTickets => "Zammad tickets and their attachments",
+                    Source::ZammadContacts => "Zammad contacts",
+                    Source::Clips => "web clips",
+                    Source::SocialImport => "saved posts",
+                    Source::MailImport => "imported mails and events",
+                };
+                OldFolder { folder: f.folder, what }
+            })
+            .collect();
+        Sources { address_books: address_book_folders(&vdata.settings), addons, old }
     }
 
     /// Shale's default rules, one per folder (a folder twice is one rule), in a fixed order: the addons folder, the address

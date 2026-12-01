@@ -293,13 +293,13 @@ fn nav_072_the_source_folders_are_everything_below_the_addons_folder_and_the_old
             ("Own.md", "mine\n", Some("2021-01-01T00:00:00")),
             ("addons/Chat/acct/room/2026-11-03.md", "chat\n", Some("2026-11-03T00:00:00")),
             ("addons/Zammad-Tickets/2026/12/Ticket 7.md", "ticket\n", Some("2026-12-01T00:00:00")),
-            ("addons/Clips/2026/12/Clip.md", "clip\n", Some("2026-12-01T00:00:00")),
+            ("addons/Mail/2026/12/Mail.md", "mail\n", Some("2026-12-01T00:00:00")),
             ("Social/Old post.md", "an old folder, not moved yet\n", Some("2026-11-04T00:00:00")),
         ],
     );
     w.frame(vec![]);
     w.frame(vec![]);
-    let names = ["Own", "2026-11-03", "Ticket 7", "Clip", "Old post"];
+    let names = ["Own", "2026-11-03", "Ticket 7", "Mail", "Old post"];
     assert_eq!(w.names(&names), ["Own"], "below `addons/` and the old Social folder leave the list");
     assert!(w.shows("4 notes in source folders are not listed"), "{:?}", w.texts);
 }

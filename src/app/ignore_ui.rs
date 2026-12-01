@@ -77,7 +77,7 @@ enum Act {
 impl ShaleApp {
     /// Where the folders of Shale's default rules come from.
     pub(crate) fn ignore_sources(&self) -> Sources {
-        Sources::of(&self.vdata.root, &self.vdata.settings, &self.cfg)
+        Sources::of(&self.vdata, &self.cfg)
     }
 
     /// Git sync is being turned on: put Shale's rules into the vault's `.gitignore` when it has none of them yet (SYNC-089).
