@@ -1674,6 +1674,167 @@ fn matrix_env_send_by_default_an_unsigned_device_of_an_unverified_bob_gets_the_k
     second.sign_out(&bob2.id);
 }
 
+// ---- what `matrix-seed seed-send` provides (#862): a bob whom alice verified, a second room, an unsigned device of bob ----
+
+/// The seed manifest, when the stack has what `matrix-seed seed-send` makes.
+fn seed_send_manifest() -> Option<serde_json::Value> {
+    let seed = seed_manifest()?;
+    if seed["rooms"]["send_second"]["room_id"].is_null() {
+        eprintln!("SKIPPED: the stack is not seeded for the sending tests (run `matrix-seed seed-send`, #862): this was NOT tested");
+        return None;
+    }
+    Some(seed)
+}
+
+impl Duo {
+    /// Alice's new device unlocks her keys with the recovery key, so that it is verified and counts Bob as verified (the
+    /// seeder signed his identity with her keys).
+    fn alice_recovers(&mut self, key: crate::chat::trust::Secret) {
+        use crate::chat::trust::{Recover, TrustCmd};
+        let account = self.alice.id.clone();
+        self.signed.trust(&account, TrustCmd::Recover(key));
+        self.until("the end of the recovery", |a, _| a.recovers.last() == Some(&Recover::Done));
+        self.until("a verified device of Alice", |a, _| a.info.as_ref().is_some_and(|i| i.trust == crate::chat::TrustState::Verified));
+    }
+
+    fn sign_out(mut self) {
+        let (a, b) = (self.alice.id.clone(), self.bob.id.clone());
+        self.signed.sign_out(&a);
+        self.signed.sign_out(&b);
+    }
+}
+
+fn has_text(events: Vec<crate::chat::EventItem>, text: &str) -> bool {
+    events.iter().any(|e| matches!(&e.content, crate::chat::Content::Message(m) if m.body == text))
+}
+
+// spec: CHAT-531, CHAT-514, CHAT-516
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_the_seeded_stack_has_a_second_room_an_unsigned_second_device_of_bob_and_names_its_unencrypted_room_or_the_gap() {
+    use crate::chat::Encryption;
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_send_manifest() else { return };
+    let dir = TestDir::new("matrix-env-send-seeded");
+    // the seeder made Bob's second device
+    assert_eq!(seed["users"]["bob2"]["device_id"], "SEEDBOB2", "{}", seed["users"]);
+    assert_ne!(seed["users"]["bob2"]["device_id"], seed["users"]["bob"]["device_id"]);
+    let second = seed_room(&seed, "send_second");
+    let mut duo = Duo::up(&stack, &dir);
+    duo.until("the second room in both lists", |a, b| a.rooms.get(&second).is_some() && b.rooms.get(&second).is_some());
+    assert_eq!(duo.wa.rooms.get(&second).map(|r| r.encryption), Some(Encryption::Encrypted));
+    // Alice writes in it, Bob reads: a seeded room instead of a scratch room
+    let id = duo.open(&second);
+    let text = unique("to the second room");
+    duo.alice_sends(&second, &text, None);
+    duo.until("Bob has it", |_, b| has_text(b.events(&id), &text));
+    // the room without encryption (CHAT-514): there when the server lets one be made; otherwise the seeder says it cannot be
+    match seed["rooms"]["send_open"]["room_id"].as_str() {
+        Some(open) => {
+            duo.until("the open room in both lists", |a, b| a.rooms.get(open).is_some() && b.rooms.get(open).is_some());
+            assert_eq!(duo.wa.rooms.get(open).map(|r| r.encryption), Some(Encryption::Plain), "{:?}", duo.wa.rooms.get(open));
+            let open_id = duo.open(open);
+            let text = unique("to the room without encryption");
+            duo.alice_sends(open, &text, None);
+            duo.until("Bob has it", |_, b| has_text(b.events(&open_id), &text));
+        }
+        None => {
+            let gap = seed["rooms"]["send_second"]["notes"]["unencrypted_room"].as_str();
+            assert!(gap.is_some(), "no room without encryption and no gap named: {}", seed["rooms"]["send_second"]["notes"]);
+            eprintln!("GAP (CHAT-514): the stack cannot make a room without encryption: {}", gap.unwrap_or_default());
+        }
+    }
+    assert!(duo.wa.errors.is_empty(), "{:?}", duo.wa.errors);
+    duo.sign_out();
+}
+
+// spec: CHAT-516
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_to_a_bob_that_alice_verified_fails_naming_him_while_he_has_an_unsigned_device_and_nobody_gets_the_message() {
+    use crate::chat::SendState;
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_send_manifest() else { return };
+    let Some(key) = alice_recovery_key() else { return };
+    let dir = TestDir::new("matrix-env-send-verified");
+    let (room, bob) = (seed_room(&seed, "send_second"), stack.env.user_id(&stack.env.bob));
+    let mut duo = Duo::up(&stack, &dir);
+    let id = duo.open(&room);
+    duo.alice_recovers(key);
+    let text = unique("to a verified Bob");
+    duo.alice_sends(&room, &text, None);
+    // Bob's sign-in here and SEEDBOB2 are devices that Bob did not sign: Element X's default stops the send
+    // (the SDK lists every verified person with an unsigned device, and the dialog names the first of them: alice's
+    // own devices are in it too, so the words must name Bob, which person comes first does not matter)
+    let failed = |a: &Watch| a.events(&id).iter().any(|e| e.own && matches!(&e.send, Some(SendState::Failed { identity: Some(_), why }) if why.contains(&bob) && why.contains("Withdraw")));
+    duo.until("the send failed naming Bob", |a, _| failed(a));
+    duo.listen(5);
+    assert!(!has_text(duo.wb.events(&id), &text), "Bob never got it");
+    duo.sign_out();
+}
+
+// spec: CHAT-516
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_with_the_switch_on_an_unsigned_device_of_a_verified_bob_gets_no_key_and_says_so() {
+    use crate::chat::{Content, SendPolicy, UtdReason};
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_send_manifest() else { return };
+    let Some(key) = alice_recovery_key() else { return };
+    let dir = TestDir::new("matrix-env-send-withheld");
+    let room = seed_room(&seed, "send_second");
+    let mut duo = Duo::up(&stack, &dir);
+    duo.alice_recovers(key);
+    // the switch on: every client is built again with Element X's opt-in
+    duo.signed.window.handle.send(Command::SetPolicy(SendPolicy { exclude_insecure: true, receipts: Default::default() }));
+    duo.until("both clients built again", |a, b| a.restarts >= 1 && b.restarts >= 1);
+    let id = duo.open(&room);
+    duo.until("both connections", |a, b| a.syncing() && b.syncing());
+    let text = unique("with the switch on");
+    duo.alice_sends(&room, &text, None);
+    // Alice's send goes through (no error): the devices that are not signed get a note instead of the key
+    duo.until("Alice's message on the server", |a, _| a.events(&id).iter().any(|e| e.own && e.send.is_none() && e.event_id.starts_with('$') && matches!(&e.content, Content::Message(m) if m.body == text)));
+    duo.until("Bob's unsigned device told the key was kept back", |_, b| b.events(&id).iter().any(|e| matches!(e.content, Content::Undecryptable(UtdReason::WithheldUnverified))));
+    assert!(!has_text(duo.wb.events(&id), &text), "Bob's unsigned device cannot read it");
+    assert!(duo.wa.errors.is_empty(), "{:?}", duo.wa.errors);
+    duo.sign_out();
+}
+
+/// Alice has read a message of Bob's with this setting; what Bob's client sees of her receipt (`receipt-seen`).
+fn receipt_after_reading(mode: crate::chat::ReceiptMode, public: bool, wait_secs: &str) -> Option<String> {
+    use crate::chat::{ChatCommand, SendPolicy};
+    let stack = Stack::up()?;
+    let seed = seed_send_manifest()?;
+    let tool = seed_tool()?;
+    let dir = TestDir::new("matrix-env-send-receipt");
+    let room = seed_room(&seed, "send_second");
+    let mut duo = Duo::up(&stack, &dir);
+    // the setting is the one of the rooms opened afterwards
+    duo.signed.window.handle.send(Command::SetPolicy(SendPolicy { exclude_insecure: false, receipts: mode }));
+    let id = duo.open(&room);
+    let event = tool_says(&tool, &["scratch-send", "--room", &room, "--text", &unique("for the receipt")], "event");
+    duo.until("Bob's message in Alice's timeline", |a, _| a.events(&id).iter().any(|e| e.event_id == event));
+    let account = duo.alice.id.clone();
+    duo.signed.chat(&account, ChatCommand::MarkRead { room: room.clone(), public });
+    duo.listen(3);
+    assert!(duo.wa.errors.is_empty(), "{:?}", duo.wa.errors);
+    let seen = tool_says(&tool, &["receipt-seen", "--room", &room, "--event", &event, "--wait-secs", wait_secs], "receipt");
+    duo.sign_out();
+    Some(seen)
+}
+
+// spec: CHAT-517
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_a_public_receipt_of_alice_is_seen_by_bob_a_private_one_is_not() {
+    use crate::chat::ReceiptMode;
+    if let Some(seen) = receipt_after_reading(ReceiptMode::Public, true, "60") {
+        assert_eq!(seen, "seen", "Bob's client sees the public receipt of Alice");
+        let private = receipt_after_reading(ReceiptMode::Private, false, "10").unwrap();
+        assert!(private.starts_with("none"), "no one but Alice sees a private receipt");
+    }
+}
+
 impl Duo {
     /// Run the archive's rounds of Alice's account, taking in the updates of both accounts between them, until `done` says so.
     fn drive(&mut self, a: &mut Archive, what: &str, mut done: impl FnMut(&Archive, &Watch) -> bool) {
