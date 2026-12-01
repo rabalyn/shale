@@ -80,12 +80,21 @@ pub fn sanitize(r: &mut CacheRetention) {
 /// what it says in Settings -> Data -> "How long caches are kept" and on the row of its index (USE-032).
 pub fn fixed_windows() -> Vec<(&'static str, &'static str, String)> {
     let years = crate::mail::imap_sync::SyncOptions::default().window_years;
-    vec![("mail_first_sync", "Mail", format!("The first sync of a folder fetches the last {years} years, newest first (fixed); mail that arrives later is always fetched."))]
+    let (back, ahead) = (crate::calendar::store::SYNC_DAYS_BACK, crate::calendar::store::SYNC_DAYS_AHEAD);
+    vec![
+        ("mail_first_sync", "Mail", format!("The first sync of a folder fetches the last {years} years, newest first (fixed); mail that arrives later is always fetched.")),
+        (
+            "caldav_range",
+            "Calendar (CalDAV)",
+            format!("Events are fetched from {back} days (4 months) back to {ahead} days (13 months) ahead of today (fixed); the range moves with the days. Shale keeps no copy of them on disk: they are loaded again at every start."),
+        ),
+    ]
 }
 
 /// The fixed data-collection window of the source that this cache belongs to, where it has one that is no setting (USE-032).
 pub fn window_text(id: CacheId) -> Option<String> {
-    (id == CacheId::MailIndex).then(|| fixed_windows().into_iter().find(|w| w.0 == "mail_first_sync").map(|w| w.2)).flatten()
+    let word = (id == CacheId::MailIndex).then_some("mail_first_sync")?;
+    fixed_windows().into_iter().find(|w| w.0 == word).map(|w| w.2)
 }
 
 /// The retention fields of one cache; returns whether one changed.

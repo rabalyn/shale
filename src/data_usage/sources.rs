@@ -57,10 +57,10 @@ pub const SOURCES: &[Source] = &[
     Source {
         name: "Calendar (CalDAV)",
         saved: Point::Has(&["Local calendars", "Calendar trash"]),
-        caches: Point::Gap("the spec does not say whether the CalDAV sync keeps a cache besides the calendars folder, nor that it has none"),
+        caches: Point::NotApplicable("no cache on disk: the events are kept in memory and loaded again at every start (CAL-035)"),
         retention: Point::NotApplicable("no cache row"),
         cleanup: Point::NotApplicable("no cache row"),
-        window: Point::Gap("how far back and ahead events are fetched is not stated as a setting or shown with the retention settings"),
+        window: Point::Has(&["caldav_range"]),
     },
     Source {
         name: "Social",
@@ -203,17 +203,22 @@ mod tests {
 
     // spec: USE-032, MAIL-032
     #[test]
-    fn use_032_the_first_sync_window_of_mail_is_shown_with_the_retention_settings_and_on_the_row_of_the_mail_index() {
+    fn use_032_the_fixed_windows_of_mail_and_caldav_are_shown() {
         let w = crate::data_usage::dialog::fixed_windows();
-        assert_eq!(w.len(), 1);
-        let (id, source, text) = &w[0];
-        assert_eq!((*id, *source), ("mail_first_sync", "Mail"));
+        assert_eq!(w.iter().map(|w| (w.0, w.1)).collect::<Vec<_>>(), vec![("mail_first_sync", "Mail"), ("caldav_range", "Calendar (CalDAV)")]);
+        let (_, _, text) = &w[0];
         // the number is the one the sync uses (MAIL-032), not a copy of it
         let years = crate::mail::imap_sync::SyncOptions::default().window_years;
         assert_eq!(years, 3);
         assert!(text.contains(&format!("last {years} years")), "{text}");
         assert_eq!(crate::data_usage::dialog::window_text(CacheId::MailIndex).as_deref(), Some(text.as_str()));
         assert!(CacheId::ALL.iter().filter(|c| **c != CacheId::MailIndex).all(|c| crate::data_usage::dialog::window_text(*c).is_none()));
+        // the range is the one the sync loads (CAL-002), and the spec says that nothing of it is kept (CAL-035)
+        assert_eq!((crate::calendar::store::SYNC_DAYS_BACK, crate::calendar::store::SYNC_DAYS_AHEAD), (120, 400));
+        assert!(w[1].2.contains("120 days (4 months) back to 400 days (13 months) ahead") && w[1].2.contains("no copy"), "{}", w[1].2);
+        let cal = SOURCES.iter().find(|s| s.name == "Calendar (CalDAV)").unwrap();
+        assert_eq!((cal.window, cal.gaps().len()), (Point::Has(&["caldav_range"]), 0));
+        assert!(matches!(cal.caches, Point::NotApplicable(_)));
         let mail = SOURCES.iter().find(|s| s.name == "Mail").unwrap();
         assert_eq!(mail.window, Point::Has(&["mail_first_sync"]));
     }

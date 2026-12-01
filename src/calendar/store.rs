@@ -281,10 +281,15 @@ type DayRange = (i64, i64);
 /// More than a month view, a week and a day at a time are not kept.
 const RANGES_KEPT: usize = 6;
 
+/// The days before today that a CalDAV calendar is loaded from (4 months, CAL-002).
+pub(crate) const SYNC_DAYS_BACK: i64 = 120;
+/// The days after today that a CalDAV calendar is loaded to (13 months, CAL-002).
+pub(crate) const SYNC_DAYS_AHEAD: i64 = 400;
+
 /// The time a CalDAV calendar is loaded for on `today` (a day number): 120 days (4 months) back
 /// to 400 days (13 months) ahead, as UTC seconds (CAL-002).
 fn sync_window(today: i64) -> (i64, i64) {
-    ((today - 120) * 86_400, (today + 400) * 86_400)
+    ((today - SYNC_DAYS_BACK) * 86_400, (today + SYNC_DAYS_AHEAD) * 86_400)
 }
 
 /// The job of a calendar's sync: the state request, then the events when the version tag changed.
