@@ -50,7 +50,7 @@ Back to [[Start here]].
   "Date prefix for new notes" on, the new note is named `YYMMDD_<name>` and the link you followed is
   rewritten to `[[261117_Plan|Plan]]` so it still reaches the note.
 - Type `[!` to pick a file (at the start of a quote it lists the callout types instead, see [[Editor]]): `/` starts at the vault, `~/` at your home folder, and Tab
-  completes like a shell. A file from outside the vault is copied to `z_media/<year>/<month>/` or, for a
+  completes like a shell. A file from outside the vault is copied to the media folder (`z_media/<year>/<month>/`, see [[Notes and links#The media folder]]) or, for a
   picture, PDF, sound or video, linked where it is, as **Settings → Import → Files from outside the
   vault** says; with **Ask** (the start value) the picker asks "Copy into the vault" (C or Enter) or
   "Link where it is" (L) after you pick, and Esc goes back to the list. The last line of the picker says what a
@@ -91,6 +91,30 @@ right end of its caption ([[Sounds and videos]]). The
 
 **Outside the vault.** A picture, PDF, sound or video may stay where it is and be linked with a
 library link `![[@Pictures/a.png]]` or a file link; see [[Sounds and videos]].
+
+# The media folder
+
+Everything Shale saves for a note goes to one folder of the vault, the **media folder**: a picture you paste, a file
+you pick with `[!`, drop or import, the attachments of a mail, the picture of a formula, the files of a saved chat and
+the pictures of a web clip. It starts as `z_media/<year>/<month>/`, the month of the file, with the date in front of the
+file name (`261125_photo.png`).
+
+**Settings → Vault → Media folder** changes it:
+
+- **Folder**: any folder of the vault, for example `Attachments` or `assets/img`. It must be a path inside the vault:
+  no `..`, nothing hidden (a name that starts with a dot, such as `.shale`) and no name that Windows forbids; the page
+  says what is wrong and keeps the folder in use.
+- **Year and month folders**: on, the files go to `Attachments/2026/11/`; off, into `Attachments/` itself.
+
+A change **moves nothing**: the files that are in the old folder stay there, and every link to them keeps working. Only
+the files you save from then on go to the new place. The old folder still counts as media for Data usage, the
+list of folders in the Import dialog and the deletion of chat messages.
+
+If you open a vault from Obsidian as it is, and Obsidian keeps its attachments in a folder (its setting "Default
+location for new attachments", stored in `.obsidian/app.json`), the page offers that folder with **Use this folder**
+(without year and month folders, as Obsidian has none). Obsidian's other choices, "vault folder" and "same folder as
+current file" or a subfolder of it, have no counterpart in Shale, which has one media folder for the vault, and are not
+offered.
 
 # Moving and renaming
 

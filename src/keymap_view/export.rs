@@ -18,6 +18,11 @@ fn texts(km: &Keymap, d: &crate::keys::Def) -> Vec<String> {
     km.bindings(d.action).iter().map(|b| b.to_text()).collect()
 }
 
+/// The keymap of `km`'s system with the defaults of a layout.
+fn lin_for(km: &Keymap, layout: Layout) -> Keymap {
+    Keymap::from_overrides_on(&Default::default(), km.is_mac(), km.is_windows()).with_layout(Some(layout))
+}
+
 fn actions() -> Vec<Value> {
     let (lin, win, mac) = (Keymap::for_os(false), Keymap::for_windows(), Keymap::for_os(true));
     DEFS.iter()
@@ -26,6 +31,17 @@ fn actions() -> Vec<Value> {
             // Windows has keys of its own only where they differ from Linux's (KEY-019, CLIP-056): the page takes `lin` for it otherwise
             if texts(&win, d) != texts(&lin, d) {
                 row["win"] = json!(texts(&win, d));
+            }
+            // a layout that types a default key only with AltGr has other defaults (KEY-069): the three systems' lists for it
+            let mut lay = serde_json::Map::new();
+            for l in Layout::ALL {
+                let (l_lin, l_win, l_mac) = (lin_for(&lin, l), lin_for(&win, l), lin_for(&mac, l));
+                if (texts(&l_lin, d), texts(&l_win, d), texts(&l_mac, d)) != (texts(&lin, d), texts(&win, d), texts(&mac, d)) {
+                    lay.insert(l.id().to_string(), json!({ "l": texts(&l_lin, d), "w": texts(&l_win, d), "m": texts(&l_mac, d) }));
+                }
+            }
+            if !lay.is_empty() {
+                row["lay"] = Value::Object(lay);
             }
             row
         })
@@ -50,15 +66,28 @@ fn reserved(table: &[Reserved]) -> Vec<Value> {
         .collect()
 }
 
-/// The keyboard layouts (KEY-064, KEY-067): for each the cells of its table in the order of `positions` (plain, Shift, AltGr; an empty
-/// string for none), the legends of the key caps and the dead keys. The page places a key as `Layout::place` does and has no table of its own.
+/// The cells of the table of a layout on a PC or on a Mac, in the order of `positions`: plain, Shift, AltGr and AltGr with Shift (an empty
+/// string for none).
+fn cells(l: Layout, mac: bool) -> Vec<Value> {
+    let text = |c: Option<char>| c.map(String::from).unwrap_or_default();
+    l.slots(mac).iter().map(|s| json!([text(s.plain), text(s.shift), text(s.altgr), text(s.altgr_shift)])).collect()
+}
+
+/// The keyboard layouts (KEY-064, KEY-067, KEY-070): for each the cells of its table in the order of `positions` (plain, Shift, AltGr, AltGr with
+/// Shift; an empty string for none), the legends of the key caps and the dead keys, and where a Mac has a table of its own the same three as `mcells`,
+/// `mlegends` and `mdead`. The page places a key as `Layout::place` does and has no table of its own.
 fn layouts() -> Vec<Value> {
     Layout::ALL
         .iter()
         .map(|l| {
-            let cells: Vec<Value> = l.slots().iter().map(|s| json!([s.plain.map(String::from).unwrap_or_default(), s.shift.map(String::from).unwrap_or_default(), s.altgr.map(String::from).unwrap_or_default()])).collect();
-            let legends: Vec<String> = POSITIONS.iter().map(|p| l.legend(*p).unwrap_or_default()).collect();
-            json!({ "id": l.id(), "name": l.name(), "about": l.about(), "iso": l.iso(), "dead": l.dead(), "legends": legends, "cells": cells })
+            let legends = |mac: bool| POSITIONS.iter().map(|p| l.legend(mac, *p).unwrap_or_default()).collect::<Vec<String>>();
+            let mut row = json!({ "id": l.id(), "name": l.name(), "about": l.about(), "iso": l.iso(), "dead": l.dead(false), "legends": legends(false), "cells": cells(*l, false) });
+            if l.has_mac_table() {
+                row["mcells"] = json!(cells(*l, true));
+                row["mlegends"] = json!(legends(true));
+                row["mdead"] = json!(l.dead(true));
+            }
+            row
         })
         .collect()
 }
@@ -184,6 +213,19 @@ mod tests {
         assert!(page.contains(r#"(plat === "w" && a.win) ? a.win : a.lin"#) && page.contains(r#" · Windows: " +"#));
     }
 
+    // spec: KEY-069, KEY-060
+    #[test]
+    fn key_069_the_page_has_the_defaults_of_a_layout_that_types_a_default_key_with_altgr() {
+        let page = page();
+        // split right: Ctrl+\ is on AltGr on four of the layouts, which have Ctrl+F6; the others have no list of their own
+        assert!(page.contains(r#""lay":{"de":{"l":["Ctrl+F6"],"m":["Ctrl+F6"],"w":["Ctrl+F6"]},"es":"#), "the German list of Split right");
+        assert!(page.contains(r#""id":"global.keymap","label":"Keymap (the keyboard with every shortcut, in a tab)","lin":["Ctrl+Shift+Y"]"#));
+        assert_eq!(page.matches(r#""lay":{"#).count(), DEFS.iter().filter(|d| Layout::ALL.iter().any(|l| [false, true].iter().any(|m| d.action.altgr_default(*m, *l).is_some()))).count());
+        // the script takes the list of the layout in use, for the keyboard and for the list of all shortcuts
+        assert!(page.contains("const L = a.lay && a.lay[ST.layout]; if (L) return L[plat];"));
+        assert!(page.contains("alin = L ? L.l : a.lin"));
+    }
+
     // spec: KEY-060
     #[test]
     fn key_060_the_page_is_one_file_that_loads_nothing_and_leaves_no_placeholder() {
@@ -196,7 +238,7 @@ mod tests {
         assert!(page.starts_with("<!doctype html>") && page.trim_end().ends_with("</html>"));
     }
 
-    // spec: KEY-067
+    // spec: KEY-067, KEY-070
     #[test]
     fn key_067_the_page_gets_every_layout_from_the_tables_of_the_program_and_has_none_of_its_own() {
         let page = page();
@@ -204,10 +246,14 @@ mod tests {
         for l in Layout::ALL {
             assert!(page.contains(&format!("\"id\":\"{}\",\"iso\":{}", l.id(), l.iso())), "{l:?}");
             assert!(page.contains(&format!("\"name\":\"{}\"", l.name())), "{l:?}");
-            // each cell of the table, plain, Shift and AltGr, is in the data
-            let cells: Vec<Value> = l.slots().iter().map(|s| json!([s.plain.map(String::from).unwrap_or_default(), s.shift.map(String::from).unwrap_or_default(), s.altgr.map(String::from).unwrap_or_default()])).collect();
-            assert!(page.contains(&format!("\"cells\":{}", Value::from(cells))), "the cells of {l:?}");
+            // each cell of the table, plain, Shift, AltGr and AltGr with Shift, is in the data
+            assert!(page.contains(&format!("\"cells\":{}", Value::from(cells(l, false)))), "the cells of {l:?}");
+            // and the Mac tables, where a Mac has one (KEY-070)
+            assert_eq!(page.contains(&format!("\"mcells\":{}", Value::from(cells(l, true)))), l.has_mac_table(), "the Mac cells of {l:?}");
         }
+        assert_eq!(page.matches("\"mcells\":").count(), Layout::ALL.iter().filter(|l| l.has_mac_table()).count());
+        // German Mac: [ is Option+5 and \ is Option+Shift+7
+        assert!(page.contains(r#"["5","%","[",""]"#) && page.contains(r#"["7","/","|","\\"]"#));
         assert!(page.contains(&format!("\"positions\": {}", serde_json::json!(POSITIONS.iter().map(|p| p.name()).collect::<Vec<_>>()))));
         // the German keyboard is not a table in the script any more
         assert!(!page.contains("const LAYOUTS") && !page.contains("[null, \"Ü\", 1]"), "the script has a table of its own");

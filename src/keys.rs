@@ -6,6 +6,7 @@
 //! then `keymap.poll(input, scope)` in the code of that scope already returns it. A sequence is
 //! a default like `"Space f f"`; a new scope is a variant of [`Scope`] plus its name.
 
+use crate::keymap_view::Layout;
 use eframe::egui::{Event, InputState, Key, Modifiers};
 use std::collections::{BTreeMap, HashMap};
 
@@ -432,13 +433,31 @@ impl Action {
     }
 
     /// The default keys on Linux and Windows, or on macOS when `mac`; none on Windows (`windows`) for an action that
-    /// has no key there.
-    fn defaults_for(self, mac: bool, windows: bool) -> Vec<Binding> {
+    /// has no key there; on a `layout` that types the default key only with AltGr, the key of `altgr_default` (KEY-069).
+    fn defaults_for(self, mac: bool, windows: bool, layout: Option<Layout>) -> Vec<Binding> {
         if (mac && self.is_alt_key()) || (windows && self.is_unbound_on_windows()) {
             return vec![];
         }
-        let texts = if mac { self.mac_defaults().unwrap_or(self.def().defaults) } else { self.def().defaults };
+        let own = if mac { self.mac_defaults().unwrap_or(self.def().defaults) } else { self.def().defaults };
+        let texts = layout.and_then(|l| self.altgr_default(mac, l)).unwrap_or(own);
         texts.iter().map(|d| Binding::parse(d).expect("the defaults in DEFS are valid")).collect()
+    }
+
+    /// The default keys of a layout that types the key of the default (a bracket, the backslash) only with AltGr, which is
+    /// Ctrl+Alt on Windows and cannot be pressed with Ctrl or Alt there; the other layouts keep the default (KEY-069).
+    /// Every key here is typed with no modifier on the layouts it is for (a test checks it with the tables of the
+    /// layouts) and is free on every system.
+    pub fn altgr_default(self, mac: bool, layout: Layout) -> Option<&'static [&'static str]> {
+        use Layout::{French, German, Italian, Nordic, Spanish};
+        let on = |layouts: &[Layout]| layouts.contains(&layout);
+        match self {
+            Action::SplitRight if on(&[German, French, Spanish, Nordic]) => Some(&["Ctrl+F6"]),
+            Action::MailAttNext if on(&[German, French, Spanish, Italian, Nordic]) => Some(&["N"]),
+            // the brackets of macOS (KEY-019)
+            Action::Back if mac && on(&[German, French, Spanish, Italian, Nordic]) => Some(&["Ctrl+Alt+Z"]),
+            Action::Forward if mac && on(&[German, French, Spanish, Italian, Nordic]) => Some(&["Ctrl+Alt+X"]),
+            _ => None,
+        }
     }
 
     /// The defaults of macOS where they differ from the table, because the app menu or the system
@@ -532,6 +551,8 @@ pub struct Keymap {
     mac: bool,
     /// Windows: an action that has no default key there starts unbound (`Action::is_unbound_on_windows`).
     windows: bool,
+    /// The keyboard layout of the person, once known: it gives some actions another default (`Action::altgr_default`, KEY-069).
+    layout: Option<Layout>,
     /// The chords typed so far of an unfinished sequence, per scope, and the time (egui seconds)
     /// of the last one (KEY-009).
     pending: HashMap<Scope, (Vec<Chord>, f64)>,
@@ -559,7 +580,23 @@ impl Keymap {
     }
 
     fn on(mac: bool, windows: bool) -> Keymap {
-        Keymap { custom: BTreeMap::new(), mac, windows, pending: HashMap::new(), recording: false }
+        Keymap { custom: BTreeMap::new(), mac, windows, layout: None, pending: HashMap::new(), recording: false }
+    }
+
+    /// This keymap for a keyboard layout (KEY-069): the defaults that the layout types only with AltGr are the other ones.
+    pub fn with_layout(mut self, layout: Option<Layout>) -> Keymap {
+        self.layout = layout;
+        self
+    }
+
+    /// The layout the defaults are for, `None` when it is not known.
+    pub fn layout(&self) -> Option<Layout> {
+        self.layout
+    }
+
+    /// Use the defaults of `layout` from now on (KEY-069); what the person set stays as it is.
+    pub fn set_layout(&mut self, layout: Layout) {
+        self.layout = Some(layout);
     }
 
     /// The keymap for the saved changes (`"id" -> ["binding", …]`). What is unknown, unreadable
@@ -600,7 +637,18 @@ impl Keymap {
     }
 
     pub fn bindings(&self, a: Action) -> Vec<Binding> {
-        self.custom.get(&a).cloned().unwrap_or_else(|| a.defaults_for(self.mac, self.windows))
+        self.custom.get(&a).cloned().unwrap_or_else(|| self.defaults(a))
+    }
+
+    /// The defaults of `a` here: those of the layout (KEY-069), unless a key the person set is one of them, which
+    /// keeps its action.
+    fn defaults(&self, a: Action) -> Vec<Binding> {
+        let own = a.defaults_for(self.mac, self.windows, self.layout);
+        let plain = a.defaults_for(self.mac, self.windows, None);
+        if own != plain && self.custom.iter().any(|(other, bs)| *other != a && bs.iter().any(|b| own.contains(b))) {
+            return plain;
+        }
+        own
     }
 
     /// The single-chord Alt key of `a` (Alt without Ctrl or Shift), the one the badges and underlines show
@@ -777,7 +825,7 @@ impl Keymap {
 
     /// Keep these bindings of `a` as a change, or forget the change when they are the defaults.
     fn store(&mut self, a: Action, all: Vec<Binding>) {
-        if a.defaults_for(self.mac, self.windows) == all {
+        if self.defaults(a) == all {
             self.custom.remove(&a);
         } else {
             self.custom.insert(a, all);
@@ -1272,7 +1320,7 @@ mod tests {
         let k2 = Keymap::from_overrides_for(&loaded.keybindings, false);
         assert_eq!(k2.bindings(Action::FocusSidebar), vec![b("Ctrl+Alt+B")]);
         assert_eq!(k2.bindings(Action::TreeToggleFolder), vec![b("Space f f")]);
-        assert_eq!(k2.bindings(Action::FocusEditor), Action::FocusEditor.defaults_for(false, false));
+        assert_eq!(k2.bindings(Action::FocusEditor), Action::FocusEditor.defaults_for(false, false, None));
         // a file without the field means all defaults
         cfg.keybindings.clear();
         assert!(Keymap::from_overrides_for(&cfg.keybindings, false).overrides().is_empty());

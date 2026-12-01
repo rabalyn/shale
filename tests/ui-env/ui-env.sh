@@ -198,7 +198,8 @@ run_container() {
         printf '%s\n' "$engine" "${args[@]}"
         return 0
     fi
-    "$engine" "${args[@]}"
+    # exec: a signal for this script (the time limit of scripts/ui-tests.sh) reaches the engine, which passes it on to the container
+    exec "$engine" "${args[@]}"
 }
 
 # ---- run -------------------------------------------------------------------------------------------------------------------
