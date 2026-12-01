@@ -205,7 +205,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("chat_accounts.auto_archive", "The rooms of this account that are archived automatically, one note per room and month."),
     ("chat_accounts.auto_archive.room", "The Matrix id of the room."),
     ("chat_accounts.auto_archive.since", "Seconds since 1970: the messages from then on are archived."),
-    ("chat_archive_folder", "The folder of the vault that saved and archived chats go into, such as \"Chat\". Below it each account and room has a folder of its own."),
+    ("chat_archive_folder", "The folder, below the addons folder of the vault, that saved and archived chats go into, such as \"Chat\". Below it each account and room has a folder of its own, with the year and the month below that."),
     ("chat_archive_attachments", "true: the pictures and files of rooms that are archived automatically are also saved into the media folder (z_media) of the vault, up to the size limit below. Needs the consent of the account."),
     ("chat_hold_hours", "How many hours a note of the chat archive, and the files it links in z_media, must stay unchanged before the file history and the git sync take it in. A deleted message is then usually deleted before any history holds it. 0 switches the wait off."),
     ("chat_purge_synced", "true: deleted chat messages are also removed from the git history that other devices and the server already have. This rewrites the history and force-pushes it (with a lease), and Shale asks before each run. false (the default): only the file history of this device and commits that were never pushed are purged."),

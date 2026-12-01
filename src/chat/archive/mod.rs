@@ -60,8 +60,9 @@ pub trait NoteIo {
     /// Change a note: `f` gets its text as it is now and returns the new text, or None for no change.
     /// True when it changed.
     fn edit(&mut self, rel: &Path, f: &dyn Fn(&str) -> Option<String>) -> io::Result<bool>;
-    /// Save a file in the media folder (a number is added when the name is taken).
-    fn save_media(&mut self, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf>;
+    /// Save a file in the vault folder `dir`, the files folder of the note it belongs to (ADDON-014; a number is added
+    /// when the name is taken). `dir` was checked by the caller (ADDON-006).
+    fn save_media(&mut self, dir: &Path, name: &str, data: &[u8]) -> io::Result<PathBuf>;
     /// A message of the note was deleted: the undo steps of the note are dropped (the buffer's and the files'), so no
     /// step brings the text back (CHAT-444).
     fn forget_undo(&mut self, rel: &Path);
@@ -85,8 +86,8 @@ impl NoteIo for Vault {
     fn edit(&mut self, rel: &Path, f: &dyn Fn(&str) -> Option<String>) -> io::Result<bool> {
         self.edit_note(rel, f)
     }
-    fn save_media(&mut self, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
-        crate::media::save_bytes_private(&self.root.clone(), name, data, date)
+    fn save_media(&mut self, dir: &Path, name: &str, data: &[u8]) -> io::Result<PathBuf> {
+        crate::media::in_folder::save_private(&self.root.clone(), dir, name, data, false).map(|r| r.0)
     }
     fn forget_undo(&mut self, rel: &Path) {
         crate::undo::forget_on_disk(&self.root, rel);

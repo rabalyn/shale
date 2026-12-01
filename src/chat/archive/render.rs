@@ -49,11 +49,30 @@ pub fn missing_attachment(a: &Attachment) -> String {
     format!("_Attachment not saved: {} ({})_", inline(&a.name), crate::media::download::size_text(a.size))
 }
 
+/// The file a line links when the line is only one link or embed (`[[…]]`, `![[…]]`) of a file the archive
+/// saves: in the media folder (what an older archive wrote), or in the files folder of a note of a chat folder,
+/// `<chat folder>/data/<YYYY>/<MM>/<note> files/<file>` (ADDON-014). The target is a vault path without `..`.
+pub fn saved_link(line: &str) -> Option<std::path::PathBuf> {
+    let inner = line.trim().strip_prefix('!').unwrap_or(line.trim()).strip_prefix("[[")?.strip_suffix("]]")?;
+    if inner.contains("[[") || inner.contains("]]") {
+        return None;
+    }
+    let target = inner.split(['|', '#']).next().unwrap_or("").trim();
+    let parts: Vec<&str> = target.split('/').collect();
+    if parts.iter().any(|p| p.is_empty() || *p == ".." || *p == ".") {
+        return None;
+    }
+    let in_media = parts.len() > 1 && parts[0] == crate::media::MEDIA_DIR;
+    let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+    // …/data/<YYYY>/<MM>/<note> files/<file>
+    let in_data = parts.windows(5).any(|w| w[0] == crate::addons::layout::DATA_DIR && digits(w[1], 4) && digits(w[2], 2) && w[3].ends_with(" files"));
+    (in_media || in_data).then(|| std::path::PathBuf::from(target))
+}
+
 /// The line of a block that links the saved file of its attachment, if it has one: a line that is
-/// only a link or an embed of a file in the media folder (the last one: the archive writes it after the text).
+/// only a link or an embed of a file the archive saves ([`saved_link`]; the last one: the archive writes it after the text).
 pub fn saved_attachment_line(block: &str) -> Option<String> {
-    let dir = format!("[[{}/", crate::media::MEDIA_DIR);
-    block.lines().map(str::trim).rev().find(|l| (l.starts_with(&dir) || l.starts_with(&format!("!{dir}"))) && l.ends_with("]]")).map(String::from)
+    block.lines().map(str::trim).rev().find(|l| saved_link(l).is_some()).map(String::from)
 }
 
 /// The text of a message as Markdown: the formatted body as for a post, else the plain text.
@@ -411,6 +430,26 @@ pub(crate) mod tests {
         assert!(linked.starts_with("> ↳ in thread: [[Dev 2026-11-20#^m-9|thread]]\n\n"), "{linked}");
         let root = all.iter().find(|e| e.event_id == THREAD_ROOT).unwrap();
         assert!(!body(root).contains("in thread"), "the root is not in a thread of its own");
+    }
+
+    // spec: ADDON-014
+    #[test]
+    fn addon_014_a_file_in_the_files_folder_of_a_note_of_the_chat_folder_is_a_saved_file_and_nothing_else_is() {
+        let ok = "![[addons/Chat/data/2026/11/Dev 2026-11-27 files/a b.png]]";
+        assert_eq!(saved_link(ok), Some(std::path::PathBuf::from("addons/Chat/data/2026/11/Dev 2026-11-27 files/a b.png")));
+        assert_eq!(saved_attachment_line(&format!("text\n\n{ok}")).as_deref(), Some(ok));
+        assert!(saved_link("[[z_media/2026/11/a.pdf|a]]").is_some(), "an older archive's file is one too");
+        for no in [
+            "[[Notes/Dev.md]]",
+            "[[addons/Chat/data/2026/11/Dev/a.png]]",
+            "[[addons/Chat/data/26/11/Dev files/a.png]]",
+            "[[addons/Chat/data/2026/11/Dev files/../../../../x.png]]",
+            "[[a/data/2026/11/x files/a]] and [[b]]",
+            "[[z_media]]",
+            "see [[z_media/a.png]]",
+        ] {
+            assert_eq!(saved_link(no), None, "{no}");
+        }
     }
 
     // spec: CHAT-405
