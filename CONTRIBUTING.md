@@ -31,6 +31,8 @@ report a security problem there, see Security below.
 - **Every code path gets a sensible test** (DEV-003). Mail and CalDAV are tested against real
   servers in podman test stacks (DEV-005). If a good test is hard to write, propose developer
   tooling in an issue first (DEV-004).
+  The real window is tested by scenarios in `tests/ui/` (`scripts/ui-tests.sh`, in a podman fence); run them on demand
+  when you change a screen: `scripts/land.sh` and the Forgejo CI do not (DEV-094, `tests/ui/README.md`).
   When a rule holds for all inputs (a round trip, a bound, "never leaves the vault"), write it
   once as a property test (`proptest`, set up by `src/property_test_support.rs`, DEV-042) instead
   of adding more examples; keep example tests for specific cases. A change to a property of a spec

@@ -4,6 +4,13 @@ The scenarios of the UI tests (DEV-088 .. DEV-093, #885, epic #888) are the sect
 `scripts/ui-tests.sh` runs them, each one alone in the fence of [`tests/ui-env/`](../ui-env/README.md) (an internal network, a fresh
 profile, only its test stacks reachable), and writes a report.
 
+## When it runs
+
+On demand only (DEV-094, [ADR-0056](../../docs/decisions/0056-ui-tests-of-the-real-window.md)): you or a session run
+`scripts/ui-tests.sh` when you want the answer, for example before a change of a screen and before a release. `scripts/land.sh` and
+the Forgejo CI do not run it. What they run, when the files of the fence, the runner or the scenarios change, is the podman suite
+`ui_env` (the tests of the fence and the runner, with a smoke run). Linux and podman only; the UI of macOS and Windows stays manual.
+
 ## Running
 
 ```sh
@@ -25,6 +32,14 @@ named with its line). It needs podman, the image of `tests/ui-env/` (built by th
 scenarios name are started once (`tests/<stack>-env/<stack>-env.sh up`) and stopped at the end, also after Ctrl+C; stacks that were
 running before stay up. The tests of the runner itself are `tests/ui_tests_script.rs`; its run of `smoke` is in suite `ui_env`
 (`.forgejo/scripts/env-tests.sh`).
+
+## Reading the report
+
+Open `target/ui-report/report.html` (or `report.md`). It lists the counts, then per run its area, name, result, duration and spec
+IDs; a failed run shows the failed step, what was expected and what was seen, and links its log and `-failed.png` (the window when
+the check failed). CI tools read `junit.xml`. The last table is the spec coverage: per spec file, the rows a scenario names and the
+IDs that none does. A failed run: look at the picture and the log, add `dump` before the step to list every drawn text, fix the
+app or the label; run `scripts/ui-tests.sh --repeat 20 <name>` to see whether it is a flake, then add the missing `waitfor:`.
 
 ## Writing a scenario
 
@@ -56,6 +71,11 @@ The checks of a script (DEV-080, DEV-081) are what make a scenario a test:
 A run passes when shale exits with 0 and the result file says `"ok":true`; otherwise the report shows the failed step, what was
 expected and what was seen, the picture of the window when it failed and the log. A scenario that passes only sometimes is a bug
 (DEV-058): find the missing wait, do not retry it.
+
+To add one: pick the area file (or make `tests/ui/<area>.conf`), write the section, check it with
+`scripts/ui-tests.sh --list <name>`, run it with `scripts/ui-tests.sh <name>`, and open the picture of the report to see that it shows
+what you meant. A scenario needs no new test of its own: the runner's tests (`tests/ui_tests_script.rs`) check the files, and
+`dev_093_the_real_scenarios_name_only_rows_that_exist` checks the spec IDs.
 
 Every scenario names at least one spec row it covers. Add a scenario when you add a behaviour, and read
 `scripts/ui-tests.sh --coverage` to find rows that have none yet.

@@ -696,3 +696,26 @@ fn ui_env_dev_090_the_smoke_scenarios_pass_in_a_real_window_in_the_fence() {
     let xml = std::fs::read_to_string(out.join("junit.xml")).unwrap();
     assert!(xml.contains("failures=\"0\"") && xml.contains("<testcase "), "{xml}");
 }
+
+// spec: DEV-094
+#[test]
+fn dev_094_the_landing_and_the_forgejo_ci_do_not_run_the_ui_tests() {
+    let mut files = vec![root().join("scripts").join("land.sh"), root().join(".forgejo").join("scripts").join("env-tests.sh")];
+    let workflows = root().join(".forgejo").join("workflows");
+    for entry in std::fs::read_dir(&workflows).unwrap() {
+        let path = entry.unwrap().path();
+        if matches!(path.extension().and_then(|e| e.to_str()), Some("yml" | "yaml")) {
+            files.push(path);
+        }
+    }
+    assert!(files.len() >= 4, "land.sh, env-tests.sh and the workflows are all read: {files:?}");
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        // A comment may name the script, and a regex that picks the suite `ui_env` by the changed files writes `ui-tests\.sh`.
+        // A call writes the name as it is.
+        for (n, line) in text.lines().enumerate() {
+            let code = line.trim_start();
+            assert!(code.starts_with('#') || !code.contains("ui-tests.sh"), "{}:{} runs the UI tests, which run on demand only (DEV-094): {line}", file.display(), n + 1);
+        }
+    }
+}
