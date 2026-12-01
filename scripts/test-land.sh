@@ -356,6 +356,8 @@ cat > "$FAKE2/cargo" <<'EOF'
 #!/bin/sh
 [ "$1 $2" = "nextest --version" ] && exit 0
 if [ "$1 $2" = "nextest run" ]; then
+  # the compile step of the split (FORGE-032) comes first: not a run of tests
+  case $* in *--no-run*) echo build >> "$FAKE_REC.build"; exit 0 ;; esac
   printf '%s\n' "$*" >> "$FAKE_REC"
   case $* in *"test(=t2)"*) if [ "$FAKE_T2" = fail ]; then echo "        FAIL [   0.010s] (1/1) a::bin/a t2"; exit 100; fi ;; esac
   exit 0
@@ -377,6 +379,7 @@ export FAKE_REC="$TMP/rec.txt"
 before=$(git rev-parse origin/main)
 PATH="$FAKE2:$PATH" FAKE_T2=fail FAKE_SUITE=fail LAND_ENV_TESTS_SH="$TMP/fake-env-tests.sh" expect "forge_024: --rerun-failed fails while a test and a suite still fail" 1 "5 steps, 1 tests, 1 podman suites" --rerun-failed rer1
 check "forge_024: the re-run asks nextest once, for exactly the failed tests, each as its binary and its name" '[ "$(grep -c "^nextest run" "$FAKE_REC")" = 1 ] && grep -Fq -- "-E (binary_id(=a::bin/a) & test(=t1)) | (binary_id(=a::bin/a) & test(=t2)) | (binary_id(=a::bin/a) & test(=t3))" "$FAKE_REC"'
+check "forge_032: the re-run compiles the tests first, as its own step, before the run" '[ "$(grep -c build "$FAKE_REC.build")" = 1 ]'
 check "forge_024: the re-run runs only the suites that failed (the TeX downloads as flags)" 'grep -Fxq "suites=mail_env install=yes import=yes" "$FAKE_REC" && [ "$(wc -l < "$FAKE_REC")" = 2 ]'
 check "forge_024: the re-run pushed nothing; its record keeps what still fails and the steps it did not run" 'main_is $before && [ "$(grep -v "^#" "$LANDDIR/failed-tests.txt")" = "a::bin/a t2" ] && [ "$(grep -v "^#" "$LANDDIR/failed-suites.txt")" = "mail_env" ] && grep -Fq "other step failed" "$LANDDIR/failed-steps.txt"'
 # with --no-env-tests the suite is not run, so it stays recorded; the test passes now
