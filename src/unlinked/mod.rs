@@ -4,7 +4,8 @@
 //! (QUERY-031, [`crate::linkage::Linkage`], asked through the search snapshot of the vault).
 //!
 //! Files below the vault's source folders (NAV-076, [`crate::source_folders`]: the chats, tickets, mail and
-//! posts that a sync or an import filled) are not listed; the view says how many it left out.
+//! posts that a sync filled) and the imported notes (the property `imported`, IMP-076) are
+//! not listed; the view says how many it left out.
 //!
 //! * this file: the pure data, the order and the list kept per state of the vault (PERF-001);
 //! * `view`: the widget of the tab.
@@ -139,7 +140,7 @@ pub fn without_backlinks(vault: &Vault) -> Found {
     let mut found = Found::default();
     for n in snap.notes.iter().filter(|n| n.file.kind.is_note_or_drawing() && linkage.has_no_backlinks(&n.file.rel)) {
         let orphan = linkage.is_orphan(&n.file.rel);
-        if snap.in_source_folder(&n.file.rel) {
+        if snap.is_source_data(n) {
             found.no_backlinks_left_out += 1;
             found.orphans_left_out += usize::from(orphan);
             continue;

@@ -1047,11 +1047,21 @@ mod tests {
         }
     }
 
-    // spec: QUERY-031, NAV-076
+    // spec: QUERY-031, NAV-076, IMP-076
     #[test]
-    fn query_031_the_words_leave_out_the_notes_below_the_source_folders() {
+    fn query_031_the_words_leave_out_the_notes_below_the_source_folders_and_the_imported_notes() {
         let dir = test_dir::TestDir::new("orphan-sources");
-        for (name, text) in [("Own.md", "mine\n"), ("Mail/Invoice.md", "mail\n"), ("Zammad-Tickets/T1.md", "ticket\n"), ("Chat/a/room/2026-11-03.md", "chat\n"), ("Adressbuch/Ada.md", "ada\n")] {
+        for (name, text) in [
+            ("Own.md", "mine\n"),
+            ("Mail/Own in the import folder.md", "mine too\n"),
+            ("Mail/Invoice.md", "---\ntype: email\nimported: 2026-12-01\n---\nmarked mail\n"),
+            ("Mail/Meeting.md", "---\ntype: event\nimported: 2026-12-01\n---\nmarked\n"),
+            ("Mail/Old mail.md", "---\ntype: email\n---\nan older mail without the mark\n"),
+            ("Mail/Old event.md", "---\ntype: event\nstart: 2026-12-02 10:00\n---\nan older event without the mark\n"),
+            ("Zammad-Tickets/T1.md", "ticket\n"),
+            ("Chat/a/room/2026-11-03.md", "chat\n"),
+            ("Adressbuch/Ada.md", "ada\n"),
+        ] {
             let f = dir.join(name);
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
             std::fs::write(f, text).unwrap();
@@ -1062,12 +1072,13 @@ mod tests {
             t.sort();
             t
         };
-        assert_eq!(titles(&v, "orphan").len(), 5, "without the settings every note is an orphan");
+        assert_eq!(titles(&v, "orphan").len(), 7, "without the settings every note is an orphan but the marked mail and event");
         let mut vdata = crate::vault_state::VaultData::load(&dir).0;
         vdata.state.last_import_folder = "Mail".into();
         v.set_source_folders(&crate::source_folders::source_folders(&vdata, &crate::config::Config::default()));
-        assert_eq!(titles(&v, "orphan"), ["Ada", "Own"]);
-        assert_eq!(titles(&v, "no-backlinks"), ["Ada", "Own"]);
+        let left = ["Ada", "Old event", "Old mail", "Own", "Own in the import folder"];
+        assert_eq!(titles(&v, "orphan"), left, "the import folder is no source folder; only the marked mail and event leave; older unmarked ones stay");
+        assert_eq!(titles(&v, "no-backlinks"), left);
         assert_eq!(titles(&v, "orphan AND NOT no-backlinks"), Vec::<String>::new());
     }
 

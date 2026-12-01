@@ -115,7 +115,7 @@ On the first start of the version that brings this, **per vault**, Shale finds t
 outside the addons folder and moves them into the layout:
 
 1. **Finding**: from the settings (the one function that names the source folders, shared with #891 and
-   #878), and by type (`chat-*`, `type: email`/`event` with an import folder, `social-post`)
+   #878), and by type (`chat-*`, `type: email`, a note with the mark `imported:` (IMP-076), `social-post`; never by the Import dialog's last folder, which is the person's own, #913)
    for notes the settings do not name. Anything the person's own people folder or `z_media/` holds is
    not touched, except a mail or clip picture that a moved note embeds: it goes to `data/` with the
    note **only when no other note embeds it** (otherwise it is copied, and the original stays).

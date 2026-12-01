@@ -58,6 +58,12 @@ impl Snapshot {
         self.source_folders.iter().any(|f| rel.starts_with(f))
     }
 
+    /// Whether a file is source data (NAV-076): below a source folder, or an imported note
+    /// ([`crate::source_folders::is_imported`], read from the text the snapshot already holds).
+    pub fn is_source_data(&self, n: &SnapNote) -> bool {
+        self.in_source_folder(&n.file.rel) || n.note.as_ref().is_some_and(|i| crate::source_folders::is_imported(&i.text))
+    }
+
     /// Whether [`Snapshot::linkage`] was made already.
     pub fn linkage_made(&self) -> bool {
         self.linkage.get().is_some()
