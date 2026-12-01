@@ -63,6 +63,7 @@ pub fn warnings(notes: &[Note], labels: &Labels, bib: &Effect, glossary: &Glossa
                 }
             }
         }
+        out.extend(citations::malformed_labels(n.text).iter().map(|m| m.warning(n.text, Some(n.name))));
         out.extend(undefined.into_iter().map(|e| format!("The note “{}” uses {e} and no abbreviations or glossary block of the book defines it: it stays text", n.name)));
         out.extend(unknown.into_iter().map(|k| format!("The key “{k}” cited in the note “{}” is not in the bibliography: the citation stays text", n.name)));
     }
@@ -105,6 +106,15 @@ mod tests {
                 "The note “Two” refers to @tbl:nope and no note of the book has {#tbl:nope}: it stays text",
             ]
         );
+    }
+
+    // spec: EDIT-192
+    #[test]
+    fn edit_192_a_malformed_label_is_a_warning_naming_the_note() {
+        let texts = ["", "![[a.png]]{#fig: A caption}\n"];
+        let w = warnings(&notes(&texts), &labels_of(&texts), &Effect::default(), &Glossary::default());
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].starts_with("{#fig: A caption} in the note “One” is no label") && w[0].ends_with("it is printed as written"), "{w:?}");
     }
 
     // spec: BOOK-021

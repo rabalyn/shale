@@ -193,6 +193,7 @@ impl Thesis {
             for u in i.labels.unresolved.iter().filter(|u| u.kind.is_labelled()) {
                 warnings.push(format!("The reference @{}:{} has no label: it stays text", u.kind.prefix(), u.id));
             }
+            warnings.extend(crate::markdown::citations::malformed_labels(i.top).iter().map(|m| m.warning(i.top, None)));
         }
         Thesis {
             lang,
