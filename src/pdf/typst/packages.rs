@@ -212,7 +212,13 @@ pub fn default_store() -> Store {
 
 /// What the export says of a template whose packages are not installed (TYP-011): where the button is.
 pub fn not_installed(e: &Entry) -> String {
-    format!("The Typst template “{}” is not installed: choose it in the Typst template list of the PDF dialog and press Install (it downloads {} package(s) from packages.typst.org, {}).", e.title, e.packages().count(), e.licence)
+    format!(
+        "The Typst template “{}” is not installed: choose it in the Typst template list of the PDF dialog and press Install, or run `shale typst-template install {}` (it downloads {} package(s) from packages.typst.org, {}).",
+        e.title,
+        e.id,
+        e.packages().count(),
+        e.licence
+    )
 }
 
 /// The folder the installed packages are unpacked into, laid out as the Typst command line does: `preview/<name>/<version>/`.

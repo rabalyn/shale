@@ -1762,7 +1762,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   The old `shale --export-pdf` and `shale export-site` still work for two releases and say what replaced them on stderr.
 - **More commands** (CLI-025, CLI-027, CLI-031 to CLI-033, CLI-036): `import files <files…> --folder <f> [--tag <t>]`,
   `vault check --fix`, `update install`, `mail fetch [<account>]`, `export docx <note> -o <file>` and
-  `completions <bash|zsh|fish|powershell>`; `--web-images` on the three exports includes images from the web (off by default); `export pdf --engine builtin|latex|typst [--template …]` (CLI-037).
+  `completions <bash|zsh|fish|powershell>`; `--web-images` on the three exports includes images from the web (off by default); `export pdf --engine builtin|latex|typst [--template …]` (CLI-037); `typst-template install <entry>` installs a Typst Universe template as the PDF dialog's Install button does (CLI-038).
   `shale status` says what the running Shale is doing.
 - **Streams and codes**: the result is on stdout; progress, warnings and errors on stderr (`-q` silences progress and warnings);
   `--json` prints one document (`{"result": {…}}` or `{"error": {…}}`). Exit codes: 0 done, 1 failed, 2 usage, 3 partly done
