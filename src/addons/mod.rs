@@ -11,6 +11,7 @@
 //! The list of the source folders of a vault (ADDON-019) is [`crate::source_folders`].
 
 pub mod layout;
+pub mod moved_out;
 pub mod path;
 pub mod setting;
 

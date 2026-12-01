@@ -937,6 +937,7 @@ impl ShaleApp {
                 zammad_state: crate::zammad::state::dir(),
                 zammad: Default::default(),
                 vault: None,
+                addons: vec![],
                 linked: Default::default(),
                 #[cfg(feature = "matrix")]
                 matrix_root: crate::matrix::accounts::Layout::default_root(),
@@ -2185,9 +2186,18 @@ impl ShaleApp {
         } else {
             let shown = to.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
             let head = notice.unwrap_or_else(|| format!("Renamed to “{shown}”"));
-            self.toast(format!("{head}{}{}", links_message(&changed), formula_problems(&changed)));
+            self.toast(format!("{head}{}{}{}", links_message(&changed), formula_problems(&changed), self.left_addons_notice(rel, &to)));
         }
         Ok(())
+    }
+
+    /// What is told when a move or rename of `rel` to `to` took notes of a source type out of the addons folder: they stay
+    /// private by their type (ADDON-025). Empty when nothing of the kind happened.
+    fn left_addons_notice(&self, rel: &Path, to: &Path) -> String {
+        let Some(v) = self.vault.as_ref() else { return String::new() };
+        let Ok(addons) = crate::addons::path::check_addons_name(&self.vdata.settings.addons_folder) else { return String::new() };
+        let notes: Vec<(PathBuf, String)> = v.notes.iter().filter(|(p, _)| p.starts_with(to)).map(|(p, n)| (p.clone(), n.text.clone())).collect();
+        crate::addons::moved_out::notice(&rel_to_string(addons.as_path()), rel, to, &notes).map_or_else(String::new, |m| format!(". {m}"))
     }
 
     /// The vault path `rel` gets when the user types `new_name`: one name, in the same folder
@@ -2380,7 +2390,7 @@ impl ShaleApp {
         }
         let name = rel.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
         let place = if into.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(into)) };
-        self.toast(format!("Moved “{name}” to {place}{}{}", links_message(&changed), formula_problems(&changed)));
+        self.toast(format!("Moved “{name}” to {place}{}{}{}", links_message(&changed), formula_problems(&changed), self.left_addons_notice(rel, &to)));
         self.remember_open_files();
         Ok(to)
     }

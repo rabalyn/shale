@@ -19,7 +19,7 @@ pub fn now(ctx: &Ctx) -> Result<Outcome, Failure> {
     }
     let lock = ctx.exclusive_lock(&vault)?;
     let vault_settings = crate::vault_state::load::<crate::vault_state::VaultSettings>(&crate::vault_state::VaultData::settings_path(&vault)).value;
-    let private_folders = gitsync::ignore::Sources::of(&vault_settings, &ctx.env.config).folders();
+    let private_folders = gitsync::ignore::Sources::of(&vault, &vault_settings, &ctx.env.config).folders();
     let settings = vault_settings.sync;
     let opts = gitsync::Options {
         commit_prefix: settings.commit_prefix,

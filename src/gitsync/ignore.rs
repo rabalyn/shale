@@ -27,10 +27,19 @@ pub const ZAMMAD_CONTACTS: &str = "Zammad-Kontakte";
 pub struct Sources {
     /// The folders of the address books (PPL-001).
     pub address_books: Vec<String>,
-    /// The folder of the saved chats (CHAT-412).
-    pub chat_archive: String,
-    /// The ticket folders of the Zammad accounts (ZAM-001), besides `Zammad-Tickets`.
-    pub zammad_folders: Vec<String>,
+    /// The addons folder (ADDON-001): **one rule** keeps everything the sources write below it out of git (ZAM-011, ADR-0058 §6).
+    /// Empty: the setting is not a usable folder name.
+    pub addons: String,
+    /// The source folders of a vault that has not been moved into the addons folder yet (ADDON-019, ADDON-020): the folders
+    /// the settings name today, outside it, that exist in the vault. The move drops them (ADR-0058 §6).
+    pub old: Vec<OldFolder>,
+}
+
+/// A source folder outside the addons folder that a vault not moved yet still has, with what it holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OldFolder {
+    pub folder: String,
+    pub what: &'static str,
 }
 
 /// The folders of the address books of a vault: every book of the named list (PPL-001, ZAM-060).
@@ -41,12 +50,19 @@ pub fn address_book_folders(settings: &VaultSettings) -> Vec<String> {
 }
 
 impl Sources {
-    pub fn of(settings: &VaultSettings, config: &crate::config::Config) -> Sources {
-        let zammad_folders = config.zammad_accounts.iter().map(|e| e.account.folder_or_default()).collect();
-        Sources { address_books: address_book_folders(settings), chat_archive: config.chat_archive_folder.clone(), zammad_folders }
+    /// The sources of the vault at `root`. The old folders (the Zammad folders, the chat archive) count only while they exist there.
+    pub fn of(root: &Path, settings: &VaultSettings, config: &crate::config::Config) -> Sources {
+        let addons = crate::addons::path::check_addons_name(&settings.addons_folder).ok().map(|p| crate::vault::rel_to_string(p.as_path())).unwrap_or_default();
+        let tickets = "Zammad tickets and their attachments";
+        let mut old: Vec<OldFolder> = vec![OldFolder { folder: ZAMMAD_CONTACTS.into(), what: "Zammad contacts" }, OldFolder { folder: ZAMMAD_TICKETS.into(), what: tickets }];
+        old.extend(config.zammad_accounts.iter().map(|e| OldFolder { folder: e.account.folder_or_default(), what: tickets }));
+        old.push(OldFolder { folder: config.chat_archive_folder.clone(), what: "saved chats and their attachments" });
+        old.retain(|o| clean_folder(&o.folder).is_some_and(|f| root.join(f).is_dir()));
+        Sources { address_books: address_book_folders(settings), addons, old }
     }
 
-    /// Shale's default rules, one per folder (a folder twice is one rule), in a fixed order.
+    /// Shale's default rules, one per folder (a folder twice is one rule), in a fixed order: the addons folder, the address
+    /// books, then the old source folders that are still there.
     pub fn rules(&self) -> Vec<DefaultRule> {
         let mut out: Vec<DefaultRule> = vec![];
         let mut add = |folder: &str, what: &'static str| {
@@ -55,21 +71,19 @@ impl Sources {
                 out.push(DefaultRule { pattern, what });
             }
         };
+        add(&self.addons, "everything the addons keep (Zammad, chats, mail, posts, clips) with their files");
         for f in &self.address_books {
             add(f, "address book");
         }
-        add(ZAMMAD_CONTACTS, "Zammad contacts");
-        add(ZAMMAD_TICKETS, "Zammad tickets and their attachments");
-        for f in &self.zammad_folders {
-            add(f, "Zammad tickets and their attachments");
+        for o in &self.old {
+            add(&o.folder, o.what);
         }
-        add(&self.chat_archive, "saved chats and their attachments");
         out
     }
 
     /// The folders of the default rules (vault-relative, no slashes at the ends): what the push check treats as personal.
     pub fn folders(&self) -> Vec<String> {
-        let mut v: Vec<String> = [self.address_books.clone(), vec![ZAMMAD_CONTACTS.into(), ZAMMAD_TICKETS.into(), self.chat_archive.clone()], self.zammad_folders.clone()].concat().iter().filter_map(|f| clean_folder(f)).collect();
+        let mut v: Vec<String> = [vec![self.addons.clone()], self.address_books.clone(), self.old.iter().map(|o| o.folder.clone()).collect()].concat().iter().filter_map(|f| clean_folder(f)).collect();
         v.sort();
         v.dedup();
         v

@@ -37,6 +37,9 @@ pub struct Saved {
     /// the notes of the Zammad tickets (`type: zammad-ticket`) and the files in their `<number> files` folders (ZAM-085):
     /// part of the lines above, shown apart; None when the vault has no such note
     pub zammad: Option<Line>,
+    /// each addon by its folder (ZAM-085, ADDON-019): everything below the folder, `data/` with its notes; part of the lines
+    /// above, shown apart; only the folders that hold files
+    pub addons: Vec<Line>,
     /// the stores of the Matrix accounts (CHAT-427)
     #[cfg(feature = "matrix")]
     pub matrix: Vec<crate::matrix::usage::StoreUsage>,
@@ -111,7 +114,7 @@ type Largest = Vec<(PathBuf, u64)>;
 /// Count the vault (USE-002, USE-003): the lines, the largest files and folders (the tests' view of [`count`]).
 #[cfg(test)]
 pub fn vault(root: &Path) -> (Vec<Line>, Largest, Largest) {
-    let (lines, files, folders, _, _) = count(root);
+    let (lines, files, folders, _, _, _) = count(root, &[]);
     (lines, files, folders)
 }
 
@@ -194,8 +197,31 @@ fn zammad_tickets(root: &Path, notes: &[(PathBuf, u64)], all: &[(PathBuf, u64)])
     (line.files > 0).then_some(line)
 }
 
-/// [`vault`] and the chat archive's and the Zammad tickets' lines, from one walk.
-fn count(root: &Path) -> (Vec<Line>, Largest, Largest, Option<Line>, Option<Line>) {
+/// The label of the line of one addon folder.
+pub fn addon_label(folder: &str) -> String {
+    format!("Addon {folder}: notes and the files below it")
+}
+
+/// One line for each of the source folders `folders` (vault-relative, from [`crate::source_folders::source_folders`], ADDON-019):
+/// every file below the folder, so the `data/` folder is counted with its notes. A folder with no file has no line, and a
+/// folder below another one of the list is counted with that one only.
+fn addon_lines(folders: &[String], all: &[(PathBuf, u64)]) -> Vec<Line> {
+    let mut lines: Vec<Line> = vec![];
+    for (i, f) in folders.iter().enumerate() {
+        let dir = Path::new(f);
+        if folders.iter().enumerate().any(|(j, o)| j != i && dir.starts_with(o) && (Path::new(o) != dir || j < i)) {
+            continue;
+        }
+        let mine: Vec<u64> = all.iter().filter(|(p, _)| p.starts_with(dir)).map(|(_, len)| *len).collect();
+        if !mine.is_empty() {
+            lines.push(Line { label: addon_label(f), files: mine.len() as u64, bytes: mine.iter().sum(), ..Default::default() });
+        }
+    }
+    lines
+}
+
+/// [`vault`] and the chat archive's, the Zammad tickets' and the addon folders' lines, from one walk.
+fn count(root: &Path, addons: &[String]) -> (Vec<Line>, Largest, Largest, Option<Line>, Option<Line>, Vec<Line>) {
     let (files, problem) = walk(root);
     let mut lines: Vec<Line> = KINDS.iter().map(|k| Line { label: (*k).to_string(), ..Default::default() }).collect();
     let mut folders: HashMap<PathBuf, u64> = HashMap::new();
@@ -227,7 +253,8 @@ fn count(root: &Path) -> (Vec<Line>, Largest, Largest, Option<Line>, Option<Line
     lines.retain(|l| l.files > 0 || l.problem.is_some() || KINDS[..5].contains(&l.label.as_str()));
     let archive = chat_archive(root, &notes, &media);
     let tickets = zammad_tickets(root, &notes, &rels);
-    (lines, largest(rels), largest(folders.into_iter().collect()), archive, tickets)
+    let by_addon = addon_lines(addons, &rels);
+    (lines, largest(rels), largest(folders.into_iter().collect()), archive, tickets, by_addon)
 }
 
 fn largest(mut v: Vec<(PathBuf, u64)>) -> Vec<(PathBuf, u64)> {
@@ -287,9 +314,9 @@ pub const LINKED_LABEL: &str = "Outside media linked by this vault";
 /// Everything "Saved" shows (a background job).
 pub fn saved(p: &Places) -> Saved {
     let _flow = tracing::info_span!("flow.data_usage_scan", peer = "app").entered();
-    let (vault, largest_files, largest_folders, chat_archive, zammad) = match &p.vault {
-        Some(v) => count(v),
-        None => (vec![], vec![], vec![], None, None),
+    let (vault, largest_files, largest_folders, chat_archive, zammad, addons) = match &p.vault {
+        Some(v) => count(v, &p.addons),
+        None => (vec![], vec![], vec![], None, None, vec![]),
     };
     // (only a build with the Matrix client adds its stores)
     #[cfg(feature = "matrix")]
@@ -308,6 +335,7 @@ pub fn saved(p: &Places) -> Saved {
         linked: linked(p),
         chat_archive,
         zammad,
+        addons,
         #[cfg(feature = "matrix")]
         matrix,
     }

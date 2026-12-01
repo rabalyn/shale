@@ -32,6 +32,7 @@ impl ShaleApp {
     /// its index, the files are looked up by the job (USE-005, USE-026).
     fn usage_count(&mut self) {
         self.usage.places.vault = self.vault.as_ref().map(|v| v.root.clone());
+        self.usage.places.addons = crate::source_folders::source_folders(&self.vdata, &self.cfg).into_iter().map(|f| f.folder).collect();
         self.usage_zammad();
         self.usage.places.linked = self.vault.as_ref().map(|v| v.outside_links()).unwrap_or_default();
         let wake = self.usage_wake();

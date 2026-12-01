@@ -165,7 +165,7 @@ impl ShaleApp {
     /// file only when exactly one file of the vault has that name; with no vault open, none does).
     fn chat_files_env(&mut self) {
         use crate::chat::composer::attach;
-        let private_folders: Vec<String> = crate::site_export::rules::private_folders(&self.vdata.settings.book_folders()).into_iter().map(|(dir, _)| dir).collect();
+        let private_folders: Vec<String> = crate::site_export::rules::private_folders(&self.vdata.settings).into_iter().map(|(dir, _)| dir).collect();
         self.chat.files.env = crate::chat::state::files::Env { busy: self.busy.clone(), root: self.vault.as_ref().map(|v| v.root.clone()), check: attach::CheckEnv { private_folders, archive_folder: self.cfg.chat_archive_folder.clone() } };
         let vault = self.vault.as_ref();
         self.chat.composer.refresh_links(&|text| match vault {
