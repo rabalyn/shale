@@ -400,7 +400,41 @@ pub fn seed_demo(p: &Places) -> std::io::Result<()> {
     if let Some(d) = p.debug_log.parent() {
         std::fs::create_dir_all(d)?;
     }
-    crate::fsutil::write_atomic(&p.debug_log, &vec![b'k'; 120_000])
+    crate::fsutil::write_atomic(&p.debug_log, &vec![b'k'; 120_000])?;
+    seed_demo_zammad(p)
+}
+
+/// Made-up tickets of the demo account "Support" (no real person or company): five ticket notes in its folder of the
+/// open vault, two of them last updated more than a year before the clock of the pictures, files in the attachment
+/// folders of two, and a sync state of this computer, so the rows of the Zammad tickets and the sync state show real numbers
+/// (#907). Nothing happens without an account in `p.zammad` and a vault.
+fn seed_demo_zammad(p: &Places) -> std::io::Result<()> {
+    let (Some(vault), Some(place)) = (&p.vault, p.zammad.accounts.first()) else { return Ok(()) };
+    let tickets = [
+        (1, "20250001", "2025-02-03", "Printer on the second floor is offline", "2025-02-10"),
+        (2, "20250002", "2025-06-12", "Shared calendar does not show new rooms", "2025-06-30"),
+        (3, "20260001", "2026-02-20", "New laptop for the team", "2026-03-05"),
+        (4, "20260002", "2026-09-08", "Guest wifi password expired", "2026-09-09"),
+        (5, "20260003", "2026-11-10", "Badge reader at the entrance is slow", "2026-11-13"),
+    ];
+    for (id, number, created, title, updated) in tickets {
+        let (year, month) = (&created[..4], &created[5..7]);
+        let note = format!("---\ntype: zammad-ticket\nzammad-id: {id}\nnumber: \"{number}\"\nzammad-account: {}\ntitle: \"{title}\"\ncreated: {created}T09:00:00Z\nzammad-updated-at: {updated}T16:30:00Z\n---\n\n# {title}\n\nMade-up ticket for the screenshots.\n", place.account);
+        let dir = vault.join(&place.folder);
+        let note_file = dir.join(year).join(month).join(format!("{number} {title}.md"));
+        std::fs::create_dir_all(note_file.parent().unwrap_or(&dir))?;
+        crate::fsutil::write_atomic(&note_file, note.as_bytes())?;
+        if id <= 2 {
+            let files = dir.join("data").join(year).join(month).join(format!("{number} files"));
+            std::fs::create_dir_all(&files)?;
+            crate::fsutil::write_atomic(&files.join("1-1-screenshot.png"), &vec![0; 150_000 * id as usize])?;
+        }
+    }
+    let state = crate::zammad::state::path_of(&p.zammad_state, &place.account, vault);
+    if let Some(dir) = state.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    crate::zammad::state::AccountState::default().save(&state).map_err(std::io::Error::other)
 }
 
 /// A clear or a prune.

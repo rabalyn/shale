@@ -4,6 +4,14 @@ features:
 ---
 ![[data-usage.png]]
 
+The cache rows further down, with the retention of the [[Zammad]] tickets (made-up tickets):
+
+![[data-usage-caches.png]]
+
+Settings → Data → **How long caches are kept** has the same limits, the retention and the fetch window of the tickets, and the fixed windows of mail and calendars:
+
+![[settings-data.png]]
+
 Settings → Data → **Data usage…** (or Ctrl+Shift+D) shows what Shale keeps
 on disk. Back to [[Start here]].
 

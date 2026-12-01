@@ -1874,6 +1874,10 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 
 ![The Data usage dialog](userguide/z_media/screenshots/data-usage.png)
 
+![The Data usage dialog scrolled to the cache rows: the Zammad tickets with their retention, the sync state](userguide/z_media/screenshots/data-usage-caches.png)
+
+![Settings, Data: how long caches are kept, with the retention and the fetch window of the Zammad tickets and the fixed windows of mail and CalDAV](userguide/z_media/screenshots/settings-data.png)
+
 - Settings → Data and caches → **Data usage…** (or Ctrl+Shift+D) shows what Shale keeps on disk.
   **Saved**: the vault by kind (notes, drawings, pictures, PDFs, other attachments, `.shale/`,
   `.trash/`, `.git/`), its 10 largest files and folders (a click opens the file or shows the

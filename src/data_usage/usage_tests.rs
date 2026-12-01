@@ -794,3 +794,26 @@ fn usage_030_the_zammad_sync_state_is_a_cache_that_clear_empties_and_the_retired
     assert!(p.zammad_state.join("Work-aaaaaaaa-0123456789.retired.json").exists());
     assert_eq!(prune(CacheId::ZammadState, &p, &CacheRetention::default(), 0), Ok(Freed::default()));
 }
+
+// spec: DEV-007, USE-029, USE-030
+#[test]
+fn dev_007_the_demo_of_the_data_usage_has_made_up_zammad_tickets_and_a_sync_state_for_its_rows() {
+    let d = temp("zammad-demo");
+    let mut p = Places::in_folder(&d);
+    let vault = d.join("vault");
+    fs::create_dir_all(&vault).unwrap();
+    p.vault = Some(vault.clone());
+    // without an account there is nothing to seed
+    seed_demo(&p).unwrap();
+    assert!(!vault.join("Zammad-Tickets").exists());
+    p.zammad.accounts = vec![crate::zammad::retention::Place { account: "Support".into(), folder: "Zammad-Tickets".into() }];
+    seed_demo(&p).unwrap();
+    let now = 1_795_000_000; // 2026-11-18
+    let s = crate::zammad::retention::survey(&vault, &p.zammad.accounts, Some((12, crate::config::ZammadAction::Delete)), now);
+    assert_eq!((s.entries, s.due), (5, 2), "five ticket notes, two of them older than a year: {s:?}");
+    assert!(s.bytes > 450_000, "the files of two tickets count too: {s:?}");
+    let sync_state = stats(CacheId::ZammadState, &p).unwrap();
+    assert_eq!(sync_state.entries, 1, "the state of the account's sync");
+    let saved = scan::saved(&p);
+    assert_eq!(saved.zammad.map(|l| l.files), Some(7), "five notes and the two files of their folders");
+}
