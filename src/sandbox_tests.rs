@@ -559,3 +559,26 @@ fn sec_060_a_confined_remote_operation_cannot_write_the_ssh_configuration_it_inc
     let target = Path::new("/etc/ssh/ssh_config.d/99-planted.conf");
     assert!(!attempt(&policy, &format!("write:{}", target.display())).0 && !target.exists(), "the bound folder is read only");
 }
+
+// spec: SEC-060
+#[test]
+fn sec_060_ssh_reads_the_whole_system_configuration_chain_under_the_hiding_of_a_git_remote_policy() {
+    if !can_hide() {
+        return;
+    }
+    use crate::sandbox::policies::git::{self, GitRun, Remote};
+    let ssh = Path::new("/usr/bin/ssh");
+    if !ssh.is_file() || !Path::new("/etc/ssh/ssh_config").is_file() {
+        eprintln!("skipping: no ssh or no system ssh_config");
+        return;
+    }
+    let d = desktop("sandbox-ssh-chain");
+    let (vault, tmp) = (d.dir.join("vault"), d.dir.join("tmp"));
+    let none = |_: &str| -> Option<std::ffi::OsString> { None };
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &tmp, env: &none };
+    // the policy of a push over ssh (it hides the roots, so the user namespace is there and every file of /etc is owned by nobody)
+    let policy = git::remote(&run, &Remote::Ssh(None));
+    let out = crate::program::confined(ssh, &policy).args(["-G", "localhost"]).env("HOME", &d.dir).stdin(std::process::Stdio::null()).output().unwrap();
+    assert!(out.status.success(), "ssh -G with the real /etc/ssh: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("hostname localhost"), "{}", String::from_utf8_lossy(&out.stdout));
+}

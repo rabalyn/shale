@@ -3070,7 +3070,7 @@ fn a_gnupg_call_that_waits_for_a_dialog_never_blocks_the_window_and_cancel_stops
     let script = dir.join("slow-gpg");
     crate::test_exec::write_script(&script, "#!/bin/sh\nexec sleep 60\n");
     let mut w = W::new("slow-gpg", true);
-    w.app.mail.gnupg = crate::mail::gpg::Gnupg { gpg: script.to_string_lossy().into_owned(), gpgsm: script.to_string_lossy().into_owned(), gpgconf: "/nonexistent/gpgconf".into(), home: None, offline: false };
+    w.app.mail.gnupg = crate::mail::gpg::Gnupg { gpg: script.to_string_lossy().into_owned(), gpgsm: script.to_string_lossy().into_owned(), gpgconf: "/nonexistent/gpgconf".into(), home: None, offline: false, cache: Default::default() };
     w.app.cfg.mail_encryption_consent = Some("2026-11-14 12:00".into());
     let alice = TestHome::new();
     let signed = testmail::pgp_signed(&alice, &alice.gen_pgp("Alice Test", "alice@example.org", "never", None), testmail::ENTITY);

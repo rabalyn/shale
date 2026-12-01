@@ -2,8 +2,8 @@
 
 - **Status**: Accepted (2026-11-29: the owner decided the Windows backend)
 - **Date**: 2026-11-29
-- **Specs**: SEC-060, SEC-061 ([`docs/spec/features.md`](../spec/features.md)), SEC-037 (the TeX sandbox), BUILD-043
-- **Issues**: SEC-B13 (embargoed batch, no public issue yet)
+- **Specs**: SEC-060, SEC-061, SEC-062 ([`docs/spec/features.md`](../spec/features.md)), SEC-037 (the TeX sandbox), BUILD-043
+- **Issues**: SEC-B13, SEC-B14 (embargoed batches, no public issue yet)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md) (spec-driven)
 
 ## Context
@@ -91,8 +91,9 @@ only hid the console window on Windows), so nothing said which program was confi
      write there, so the trampoline is used **only when every write folder lies below `std::env::temp_dir()`**
      (`labels_allowed`: canonical paths, component by component; temp itself, a sibling, `..` and links out fail). A
      policy with any other write folder (the vault of the git sync, the TeX tree, `GNUPGHOME`) runs unconfined as
-     before, and the notice names the program and says its write folder is not a temporary folder. An **AppContainer**
-     (reads and network too) comes later.
+     before, and the notice names the program and says its write folder is not a temporary folder. **D1 revised (SEC-B14):** an
+     **AppContainer** (reads and network too) now runs every program that can run in one, and this low integrity trampoline is
+     the fallback for the rest and where the container cannot be made; see "AppContainer (SEC-B14)" below.
    - Where a system cannot confine, the program runs as before, the About line says so, and the first such start of a
      session raises one notice naming the program.
 5. **The reasons are in the code, not in a document**: a reader of a call sees the policy or the `Why`.
@@ -102,8 +103,8 @@ only hid the console window on Windows), so nothing said which program was confi
 - Every new start of a program has to decide; a plain `Command::new` or a bare `unconfined` fails a test.
 - `NotYetConfined` was a debt that was visible and counted; SEC-B13's later steps paid it down and the variant is gone (see Status below).
 - The TeX policy and behaviour are unchanged; only the way the command is made moved into the chokepoint.
-- **Windows confines writes only, and only programs whose writes all go to temporary folders**, through the trampoline above: `support()` reports `files` true, `network` false
-  and the missing reads and network, so Settings → Help says "partly confined". A program started with the
+- **Windows (SEC-B14)**: a program whose writes all go to temporary folders runs in an AppContainer (reads, writes and the network confined) where its policy allows, else through the low integrity trampoline above (writes only: `support()` reports `files` true, `network` false
+  and the missing reads and network), and Settings → Help says "partly confined" either way. A program started with the
   trampoline costs one more process start (Shale's own executable, which does nothing but the steps above).
 
 ## Status after SEC-B13
@@ -115,10 +116,170 @@ only text-tested, the fallback without user namespaces, abstract sockets below L
 unconfined by reason, the Matrix SDK's missing streaming cap) are the spec row
 [SEC-062](../spec/features.md), with SEC-060 and SEC-061 for the details.
 
+SEC-B14 closed one of those gaps: under the hiding of the desktop's sockets, `ssh` found every root-owned file of its
+system `Include` chain owned by nobody and refused it. `sandbox/overlay.rs` now binds a private, user-owned, read-only copy
+of each such file over it (the whole chain, not only `ssh_config.d`; SEC-060). git and gpg check no owner of a system
+configuration file, so they need nothing.
+
+## AppContainer (SEC-B14)
+
+D1 chose low integrity for Windows "first" and said an AppContainer comes later. SEC-B14 makes it: a program on Windows
+now runs in **an AppContainer of Shale's own** where its policy allows, which confines **reads and the network** too, and
+at the low integrity level of D1 only where it cannot (each case is named below, in SEC-060 and in the SEC-062 caller
+table). The low integrity trampoline stays as it is (`--confine-exec` without `--appcontainer`); it is the fallback.
+
+**Which kind of container: the ordinary AppContainer, not a Less-Privileged AppContainer (LPAC).** An LPAC drops the
+`ALL APPLICATION PACKAGES` group from the token, so a program can read none of the system's folders (`System32`,
+Program Files, the runtime libraries) unless each is granted to the LPAC's own SID, and a program of the person's
+(pandoc, ffmpeg, `curl.exe`) loads dozens of system DLLs and the certificate store. The ordinary container reads those
+by default (the Windows and Program Files folders carry an `ALL APPLICATION PACKAGES` read and execute entry) and
+still has nothing of the person's: their profile, documents, keys and the registry's `HKCU` carry no entry for it.
+Using an LPAC would mean a long list of permissions on system folders and a list that breaks with a Windows update;
+the gain (system files that are not secret anyway) is small. Recorded as a later hardening if a program shows it is
+worth it.
+
+**The profile**: one per person, `Shale.Confined` (`appcontainer::PROFILE`), made with `CreateAppContainerProfile` on
+the first use and reused (`ERROR_ALREADY_EXISTS` is "use it"); the SID is a function of the name
+(`DeriveAppContainerSidFromAppContainerName`), so Shale, the trampoline and the cleanup agree without keeping it. The
+profile has no capabilities of its own and holds no data; it is never deleted (a reinstall of Shale finds it). That it
+could be made is looked at once per run of Shale (`container::profile_status`), and `sandbox::support()` says it.
+
+**Capabilities** (`appcontainer::capabilities`): none for a policy without the network. With the network, by the kind of
+address the connection goes to (`Policy::target`, below): `internetClient` (`S-1-15-3-1`) for the public internet,
+`privateNetworkClientServer` (`S-1-15-3-3`) **alone** for a server of the local network (least permission: it
+cannot then reach the internet, and the target is one address). The ports of a policy are not kept on Windows
+(Landlock and the macOS profile keep them; a container has no rule for a port). An AppContainer cannot connect to
+**this computer**: the loopback is closed to every container, and Microsoft's own guidance allows an app to use it only
+as a development exemption (`CheckNetIsolation.exe LoopbackExempt`, `NetworkIsolationSetAppContainerConfig`, "used for
+debugging purposes"): a setting of the whole computer's firewall that every program of that container would share and
+that is made with an elevated tool. Shale does **not** make a loopback exemption and nothing in it needs administrator
+rights. A policy with the network and *no named ports* (an http address for this computer, a pretend server of a
+test) stays at the low integrity level, as does one whose target is the loopback.
+
+**The target of a connection (`Policy::target`, SEC-060)**: `Public` (the default), `Private` or `Loopback`, set by the
+caller from **the address the request is pinned to**, never from the URL's text: `netguard::classify` (the same
+address classification as `is_public`, SEC-050: private, shared 100.64.0.0/10, link-local and unique local addresses
+are private, 127.0.0.0/8, `::1`, an IPv4 loopback in an IPv6 address and the unspecified address are the loopback). The
+requests for a stranger's address (`request_bytes_public`) are pinned to a public address and stay `Public`. The
+CalDAV and CardDAV requests to the person's own server are pinned on Windows to the address the server's name
+resolves to (`--resolve`, `netguard::pinned_target`, `dav::local_pin`), so the address that was classified is the one
+curl connects to, and a name that resolves to a private address is private only for that address. A name with several addresses is pinned to the first one. A run behind a proxy (`https_proxy` for https, `http_proxy` for
+http, then `all_proxy`, unless `no_proxy` names the host; `curl::proxy_for`): the connection goes to the proxy, so
+the proxy's host is pinned and classified instead of the server's (a proxy on the loopback keeps the low integrity level).
+Not classified (`Public`, as before): a name with no address. **Linux and macOS ignore the field**: no pin is made there and nothing
+about their confinement changes (Landlock and the macOS profile name ports, not networks).
+
+**How the program is started**: through the existing trampoline, which now starts the program with `CreateProcessW`
+and `STARTUPINFOEX` with `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` (the profile's SID, the capabilities) and a
+`PROC_THREAD_ATTRIBUTE_HANDLE_LIST` of exactly the three standard handles, suspended, puts the process in the job object
+(`KILL_ON_JOB_CLOSE`, the budget's memory and CPU limits) and resumes it. A direct start from Shale was the other
+choice; it was rejected for the same reason D1 gave for the trampoline (`std::process::Command` cannot do it, and a
+`Child` cannot be made from the handle of a `CreateProcessW` call), and because the trampoline is where the permissions
+are added before the program starts and taken off after it ends, with the job closing in between whatever happens.
+The trampoline stays outside the container and the job (it is Shale's own code at the person's rights); its death closes
+the job and kills the program, so **kill on close keeps working**. After the program exits, the trampoline ends the job
+(`TerminateJobObject`: no process of the program outlives its permissions) and then cleans up. The program gets the
+caller's environment (the policy's clean environment is applied to the trampoline, which passes it on), the
+caller's standard streams, and `CREATE_NO_WINDOW`; its working directory is the caller's when the container may enter
+it, else the first write folder or the program's own folder (`appcontainer::child_cwd`).
+
+**Files: permissions for the container's SID.** A container opens a file only where the access check also passes for its
+SID (or `ALL APPLICATION PACKAGES`); the person's own folders have neither. So Shale adds explicit entries
+(`GRANT_ACCESS` through `SetEntriesInAcl` and `SetNamedSecurityInfo`) for the SID, **for the time of a run**, and
+takes them off again (`REVOKE_ACCESS`). This is a change of the ACL of the person's own files, which is persistent
+if it is not undone, so the design is built round three rules:
+
+1. **Narrowest first.** A file the policy names (the Word file to import, the one video to play, an archive) gets a
+   read entry **on the file alone**, no inheritance. A folder gets an inherited entry only where it is a folder of
+   Shale's (below the temporary folder: the work folder, written; an input folder it made, read) or the **install
+   folder of the program** (read and execute), and never a broad one (`appcontainer::too_broad`: a drive, the
+   profile or a parent of it, a folder directly in the profile such as Documents or the vault's usual home). Below the
+   profile the install folder must also look like the program's own (`appcontainer::install_refusal`): a package
+   manager's layout (`scoop\apps\<x>`, `AppData\Local\Programs\<x>`, `AppData\Local\Pandoc`,
+   `AppData\Local\Microsoft\WinGet\Packages\<x>`) or a folder named like the program (`pandoc*`, `ffmpeg-7\bin`); never
+   `AppData` and the folders directly in its `Local`, `Roaming` and `LocalLow` (browser profiles, Shale's own data), and
+   Documents, Desktop, Downloads and OneDrive only below a folder named like the program. More than 20 000 entries is
+   also too much. Anything refused runs at the low integrity level with the reason named. A
+   permission on a folder goes onto **every file in it**, one by one (`SetNamedSecurityInfo` rewrites the inherited
+   entries below), so a folder that may hold the person's thousands of notes is not an option; that is why `git` and the
+   Word export, which read the vault, are not in the container (below). What `ALL APPLICATION PACKAGES` already reads
+   (below `%SystemRoot%` and the Program Files folders) gets no entry at all. Copying an input into a folder of
+   Shale's was considered and rejected as the default: it costs time and space for a long video, and a copy of a
+   confidential file is itself a leftover; the file-alone entry reaches the same effect, is removed right after, and
+   leaves the file's bytes where they were. (Where a later program needs a whole tree that is too big to grant, a copy
+   into a run folder is the way, with the copy removed after the run.)
+2. **Only for the run, and shared runs do not undo each other.** Before a run adds anything it writes a **lease** (a
+   file in `%LOCALAPPDATA%\Shale\confine` naming the process id, the process's start time and the paths), and only
+   then adds the entries; the entry on a path comes off when the run ends **only if no other live run's lease names
+   the path** (two imports of one install folder at once), all with a named mutex held (`LedgerLock`), so a run
+   cannot read the leases between another's check and its removal. The inheritance protection of a folder is not
+   touched (neither the protected nor the unprotected flag is passed).
+3. **A crash does not leave it for good.** A run killed (the trampoline's own death, a power cut) leaves its lease and
+   its entries; the next run of any program in the container, and Shale at its start (`container::sweep_stale`, on a
+   thread), find the leases whose process is gone (process id and start time both compared), take the entries off those
+   paths that no live lease holds, and delete the lease. An entry that cannot be taken off (the file is locked) keeps its
+   lease for the next try. The window in which the person's file carries an entry that is not wanted is the time of a
+   run, or until the next start of Shale after a crash; the entry gives the container's SID, which no other program
+   uses, access to the file.
+
+Write permission is given **only below the temporary folder** (`write_reason`, the same rule as D1's label, and for the
+same reason: what is written stays there), and the trampoline checks again that every path it is given is absolute and no
+inherited entry goes on a broad folder (`check_grants`); the check that a write folder is below the temporary folder
+is the parent's, because the trampoline's own environment is the program's (a private `TEMP`). A permission that
+cannot be given (the path is gone, the file system keeps no permissions: FAT, some network shares) **fails the start with
+125 and the program does not run**, as with every step of the trampoline (it does not run less confined).
+
+**Per policy**, as the policies are today (the caller table of SEC-062 names each):
+
+| Program | Windows | Why |
+|---|---|---|
+| `curl` (downloads, update check, CTAN, mirror probe) with a port | container, `internetClient` | reads the system and the person's certificate file (one file entry), writes its output folder only when that is a temporary folder |
+| `curl` of CalDAV/CardDAV, pinned to a private address (RFC 1918, shared, link-local, unique local) | container, `privateNetworkClientServer` only | the person's server on the local network (SEC-B14, `Policy::target`) |
+| `curl` of CalDAV/CardDAV behind a proxy | the capability of the proxy's address (private: `privateNetworkClientServer`, public: `internetClient`) | the connection goes to the proxy, which is pinned and classified instead of the server (`curl::proxy_for`); a proxy on this computer is low integrity |
+| a program whose input file's permissions the person cannot change | low integrity ("cannot give the container access to ...") | a read-only share, another owner's file or a network drive without the right to change permissions; decided before the start |
+| a program in a folder that is not its own install (`AppData\Local`, Downloads, Documents ...) or with over 20 000 entries | low integrity ("a folder of the apps' data", "of the person's own files", "a folder with more than 20000 files") | a permission on a folder goes onto every file in it |
+| `curl` of CalDAV/CardDAV, pinned to the loopback (127.0.0.1, `::1`) | low integrity ("its server ... is on this computer ...") | a container cannot connect to the loopback without an exemption that needs administrator rights, which Shale does not make |
+| `curl` with no named port (an http address for this computer) | low integrity | a container cannot connect to the loopback |
+| `tar` (TeX archives) | container, no capability | one archive file (read), the target folder (write, temporary) |
+| pandoc, the Word import and the version check | container, no capability | the Word file (one file entry), the filter, the install folder (read), the work folder (write) |
+| ffmpeg and ffprobe, the player | container, no capability | one input file (read), the install folder (read); no output |
+| pandoc, the Word export | low integrity | reads the vault for the pictures: a permission on the vault would rewrite every file's entries |
+| the TeX engines (`lualatex`, `tlmgr`, `kpsewhich`, `biber`, `luaotfload-tool`) | low integrity | read the whole TeX tree (tens of thousands of files); the managed tree's install writes outside the temporary folder: unconfined |
+| the screen recorder's ffmpeg | low integrity if its folder is temporary, else unconfined | captures the screen (`Policy::desktop`), which an AppContainer has no access to |
+| git (sync, history, LFS, publish) | unconfined (writes the vault) | writes outside the temporary folder: D1's rule, unchanged. git's `--version` probe has no vault: in the container when git is installed below Program Files, else low integrity |
+| gpg, gpgconf (the throw-away home, the person's keys) | low integrity or unconfined | talk to `gpg-agent` over a loopback connection (Windows' unix-socket stand-in), which a container cannot make; the person's `GNUPGHOME` is a write folder outside temporary |
+| a script (`.bat`, `.cmd`: the TeX Live installer) | low integrity or unconfined | needs `cmd.exe` and the files of the person |
+
+The decision is `appcontainer::decide(policy, facts)` (pure, tested on Linux with a made-up computer), made in the
+parent at `launch` time so the notice and `support()` agree with what runs. `Policy::desktop` and `Policy::target` are the only fields this
+adds; the rest is derived from `read`, `write`, `network`, `ports` and `unix_sockets`. A write folder outside the
+temporary folder still means **no confinement** (the permission would stay on a folder of the person's), a program
+that is not found or not an `.exe` goes low, and `/dev/null` (which the policies of the other systems put in `write`)
+is ignored on Windows: with it counted, no policy ever passed the temporary-folder rule, so D1's low integrity level
+was in effect used by none; it now is, for the policies that are otherwise temporary.
+
+**Fallback**: where the profile cannot be made (`CreateAppContainerProfile` fails: a locked-down computer, a policy that
+forbids it) every start takes the low integrity path of D1 and `sandbox::support()` says so: `how` "low integrity level,
+writes only", `missing` "AppContainer is not available (the call and its error); reading files and the network are not
+confined". With the container working, `how` is "AppContainer: files outside the policy and the network refused" and
+`missing` names the programs that stay low or unconfined, so Settings → Help says "partly confined (…)" either way
+(SEC-061). A permission that cannot be given at run time is not a fallback but a failed start (above).
+
+**What is unverified until the first Windows run** (the code is written against the documented API and compiled and
+clippy-checked for Windows, but only GitHub's Windows check runs it): that a container's token bypasses traverse
+checking, so a granted file deep in a folder that carries no entry is reached; that `icacls` listings differ before,
+during and after as the tests expect; that `CreateProcessW` with `lpCurrentDirectory` and the handle list works with the
+std pipes of `Command`; that a console program in the container with `CREATE_NO_WINDOW` writes to the inherited pipes; and
+the exact behaviour of the programs themselves (pandoc and ffmpeg in a container, `curl.exe` with Schannel and
+`internetClient`). Windows runs `tests/windows_confinement.rs` (reads, writes, the network, the exit code and arguments,
+the failed start, the cleanup after a normal end and after a killed trampoline, two runs that share a folder).
+
 ## Alternatives
 
 - **A wrapper type that every caller must use for confinement, with a `Drop` check.** More code at every call
   site for the same guarantee a source scan gives.
-- **AppContainer first on Windows.** Confines reads and the network too, but needs a package identity,
-  capability SIDs and ACL changes on every folder the program reads; the restricted token with low integrity is
-  the smaller first step.
+- **AppContainer first on Windows.** Confines reads and the network too, but needs capability SIDs and ACL changes on every
+  folder the program reads; the restricted token with low integrity was the smaller first step (D1), and SEC-B14 made the
+  container once the leases and the cleanup were designed.
+- **A Less-Privileged AppContainer, a copy of every input into a run folder, a permission on the vault, a permanent
+  profile folder with the permissions in place.** Each weighed in "AppContainer (SEC-B14)" above.

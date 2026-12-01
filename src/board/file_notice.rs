@@ -69,11 +69,15 @@ pub fn marked(root: &Path, rel: &Path, board: &Board) -> Vec<bool> {
         .collect();
     if changed {
         if let Ok(text) = serde_json::to_string(&seen) {
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
+            // a link at the file or in a folder of it is never followed: from the vault root when the
+            // folder is inside the vault, else from the folder itself (SEC-056)
+            let dir = path.parent().unwrap_or(Path::new(""));
+            let base = if path.starts_with(root) { root } else { dir };
             // (a note kept only to say what changed: when it cannot be written, the notice shows again next time)
-            let _ = crate::fsutil::write_atomic(&path, text.as_bytes());
+            if crate::fsutil::ensure_no_links(base, &path).is_ok() {
+                let _ = std::fs::create_dir_all(dir);
+                let _ = crate::fsutil::write_atomic_in(base, &path, text.as_bytes());
+            }
         }
     }
     marks
@@ -111,5 +115,29 @@ mod tests {
         assert!(!has_file_term("[file:x]"), "the property in brackets is the property");
         assert!(!has_file_term("profile:x"));
         assert!(!has_file_term(""));
+    }
+
+    // spec: SEC-056
+    #[cfg(unix)]
+    #[test]
+    fn sec_056_the_notice_note_is_written_normally_and_never_through_a_link() {
+        let rel = Path::new("Boards/Work.md");
+        let first = board(&["file:plan"]);
+        let d = test_dir::TestDir::new("board-file-notice-ok");
+        assert_eq!(marked(&d, rel, &first), [true]);
+        assert!(file_of(&d).is_file(), "the note is written");
+        // the file is a link
+        let d = test_dir::TestDir::new("board-file-notice-link");
+        let outside = test_dir::TestDir::new("board-file-notice-out");
+        std::fs::create_dir_all(d.join(".shale")).unwrap();
+        std::fs::write(outside.join("target.json"), "outside").unwrap();
+        std::os::unix::fs::symlink(outside.join("target.json"), file_of(&d)).unwrap();
+        marked(&d, rel, &first);
+        assert_eq!(std::fs::read_to_string(outside.join("target.json")).unwrap(), "outside");
+        // the folder is a link
+        let d = test_dir::TestDir::new("board-file-notice-dirlink");
+        std::os::unix::fs::symlink(&*outside, d.join(".shale")).unwrap();
+        marked(&d, rel, &first);
+        assert!(!outside.join("board-file-terms.json").exists(), "nothing is written behind a linked folder");
     }
 }

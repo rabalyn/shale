@@ -10,7 +10,7 @@
 //! it follows redirects, to the port of https) and to the port of the proxy the environment names; its environment
 //! is cleaned of everything but the proxy, the certificate and the system variables.
 
-use super::{Budget, Env, Policy};
+use super::{Budget, Env, Policy, Target};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -92,6 +92,46 @@ fn proxy_port(value: &str) -> Option<u16> {
     Some(port.and_then(|p| p.parse().ok()).unwrap_or(1080))
 }
 
+/// The host and port of one proxy setting (see [`proxy_port`]); the host without the brackets of an IPv6 address.
+fn proxy_host_port(value: &str) -> Option<(String, u16)> {
+    let port = proxy_port(value)?;
+    let rest = value.trim().split_once("://").map_or(value.trim(), |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("").rsplit('@').next().unwrap_or("");
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split_once(']').map(|(h, _)| h)?,
+        None => authority.rsplit_once(':').map_or(authority, |(h, _)| h),
+    };
+    (!host.is_empty()).then(|| (host.to_string(), port))
+}
+
+/// Whether `host` is excluded from the proxy by the list of `no_proxy` (comma-separated names: `*` is every host, a name
+/// matches itself and the names below it, with or without a leading dot or `*.`; case does not matter; a port in an
+/// entry is ignored).
+fn no_proxy_matches(list: &str, host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_lowercase();
+    list.split([',', ' ']).map(|e| e.trim().trim_start_matches("*.").trim_start_matches('.').trim_end_matches('.').to_lowercase()).filter(|e| !e.is_empty()).any(|e| {
+        let e = match e.strip_prefix('[') {
+            Some(v6) => v6.split(']').next().unwrap_or("").to_string(),
+            None if e.matches(':').count() == 1 => e.split(':').next().unwrap_or("").to_string(),
+            None => e,
+        };
+        e == "*" || host == e || host.strip_suffix(e.as_str()).is_some_and(|rest| rest.ends_with('.'))
+    })
+}
+
+/// The proxy that `curl` connects to for a request to `host` (`https` says which scheme the request has), as its host
+/// and port, or `None` when it connects to the server itself (SEC-060, SEC-B14): no proxy variable is set for the
+/// scheme (`https_proxy`/`HTTPS_PROXY` for https, `http_proxy` for http, then `all_proxy`/`ALL_PROXY`), or `no_proxy`/`NO_PROXY`
+/// names the host. The address that `curl` really connects to is the proxy's, so that is the one to classify and pin.
+pub fn proxy_for(env: &dyn Fn(&str) -> Option<String>, https: bool, host: &str) -> Option<(String, u16)> {
+    let names: &[&str] = if https { &["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"] } else { &["http_proxy", "all_proxy", "ALL_PROXY"] };
+    let setting = names.iter().find_map(|n| env(n).filter(|v| proxy_port(v).is_some()))?;
+    if ["no_proxy", "NO_PROXY"].iter().filter_map(|n| env(n)).any(|list| no_proxy_matches(&list, host)) {
+        return None;
+    }
+    proxy_host_port(&setting)
+}
+
 /// What one run of `curl` is asked to do.
 #[derive(Clone, Copy, Debug)]
 pub struct Fetch<'a> {
@@ -139,7 +179,7 @@ pub fn curl_with(f: &Fetch, env: &dyn Fn(&str) -> Option<String>) -> Policy {
     }
     let budget = Budget { cpu_secs: Some(f.timeout.as_secs() + 15), file_size: f.max_bytes.filter(|_| f.output_dir.is_some()).map(|b| b + (1 << 20)), address_space: None };
     // names may be resolved over a unix socket (nss-resolve, nscd; SEC-060): curl falls back to UDP only where it can read the resolver's files
-    Policy { read, write, network: true, ports, unix_sockets: resolver_sockets(), budget, env: curl_env() }
+    Policy { read, write, network: true, ports, unix_sockets: resolver_sockets(), budget, env: curl_env(), desktop: false, target: Target::Public }
 }
 
 /// [`curl_with`] for the environment of this run of Shale.
@@ -167,6 +207,8 @@ pub fn tar(archive: &Path, into: &Path, timeout: Duration) -> Policy {
         unix_sockets: vec![],
         budget: Budget { cpu_secs: Some(timeout.as_secs() + 15), file_size: None, address_space: None },
         env: tar_env(),
+        desktop: false,
+        target: Target::Public,
     }
 }
 

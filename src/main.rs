@@ -403,6 +403,8 @@ fn main() -> eframe::Result {
                 }
             });
         }
+        // permissions that a confined run left on the person's files when it died (ADR-0055, SEC-B14) come off again
+        drop(std::thread::Builder::new().name("confine-sweep".into()).spawn(sandbox::container::sweep_stale));
     }
     // the benchmark harness (BUILD-038): modes of their own, before the process is hardened (perf cannot attach to an undumpable one)
     #[cfg(feature = "bench")]
