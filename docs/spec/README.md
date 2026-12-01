@@ -21,6 +21,7 @@ How they work: [ADR-0001](../decisions/0001-spec-driven-development.md).
 | [updates.md](updates.md) | Checking GitHub releases, the checksum, notify / download / install, the install kinds, restart | UPD |
 | [file-picker.md](file-picker.md) | The one file and folder picker: the system's dialog first, Shale's own picker, shortcuts, New folder | PICK |
 | [cli.md](cli.md) | The command line: verb groups, one table, exit codes, JSON output, where a command runs, the vault lock, the user-only socket, credentials, MCP | CLI |
+| [mermaid.md](mermaid.md) | Mermaid diagrams: a native Rust renderer, the first scope, on screen and in the exports (Proposed, all SHOULD BE) | MERM |
 | [engineering.md](engineering.md) | Forge and work tracking, development rules, build and release, background jobs, performance | FORGE, DEV, BUILD, JOB, PERF |
 | [busy-states.md](busy-states.md) | The inventory of every long action: where it runs, whether it can stop, what it shows, what is moved onto the busy registry (JOB-003…JOB-014) | JOB |
 | [notifications.md](notifications.md) | The notification center: the bus, privacy, the recent list and bell, the banner, opening, shortcuts, settings, the sources Tasks, Calendar reminders, Mail, Feeds | NOTIF |

@@ -59,6 +59,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0051](0051-typed-properties.md) | Typed properties: widgets for the front matter, edited in place, the YAML kept as written | Accepted |
 | [0052](0052-obsidian-queries-bases-and-canvas.md) | Obsidian's search embeds, Bases and Canvas: read what a vault has, on the query worker and the renderer of #664 | Proposed |
 | [0053](0053-typst-engine.md) | Typst as a second template engine: embed the compiler behind a cargo feature, one block model and two writers, templates as data built in by default (#705, owner decision 2026-11-27) | Accepted |
+| [0057](0057-mermaid-diagrams.md) | Mermaid diagrams: a native Rust renderer, a small first scope (flowchart, sequence), the code block as the fallback (#738) | Proposed |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.
