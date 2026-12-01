@@ -11,10 +11,19 @@ Keep a vault on several computers with git. Back to [[Start here]]. The easy way
   A token made through the wizard is kept in your system's keyring and given to git by Shale; it is never in a file.
 - **A folder that already is a git repository.** When you open or add a folder that has its own `.git`, Shale asks
   whether to use git sync with it. The question says that auto sync will be turned on and that files not committed yet
-  are committed automatically (and pushed when there is a remote). **Use git sync** keeps it on; **Don't sync** turns
-  "Sync this vault automatically" off for that vault (you can turn it on again in Settings → Sync). Nothing is synced
-  until you answer; Esc leaves the question for later and Shale asks again the next time you open the vault. A `.git`
-  that Shale made itself, and a repository in a parent folder (which Shale does not use), are not asked about.
+  are committed automatically (and pushed when there is a remote). The question also shows where the repository
+  sends your notes (its `origin`) and lists the settings and hooks in it that start programs or talk to other
+  servers: **only use a repository you made yourself or know**, for instance not one that came in a zip file or from
+  someone else's shared folder. **Use git sync** trusts it and keeps auto sync on; **Don't sync** turns
+  "Sync this vault automatically" off for that vault and runs no git in that repository at all (the versions of your
+  notes are then kept outside the vault, as for a vault without `.git`). Settings → Sync has **Review and use it…**
+  to decide again. Nothing is synced until you answer; Esc leaves the question for later and Shale asks again the
+  next time you open the vault. A `.git` that Shale made itself, and a repository in a parent folder (which Shale
+  does not use), are not asked about. Shale remembers the answer on this computer for that very `.git`: a copy of
+  the vault, or a `.git` that was replaced, asks again, and so does a vault you accepted with an older version of
+  Shale. Whatever you answer, Shale runs none of the repository's hooks and no file system monitor or signing
+  program that it names; the repository's own `ssh` command, credential helper and filters still apply once you
+  trust it.
 - Shale then syncs on its own: when the vault opens, every few minutes (default 5; the setting
   is `sync.interval_minutes`) and on **Sync now**. "Sync this vault automatically" switches it
   off (`sync.enabled`). Those settings are in the vault's `.shale/settings.json`, so they travel
@@ -34,6 +43,11 @@ Keep a vault on several computers with git. Back to [[Start here]]. The easy way
   outside the vault ([[Sounds and videos]]) stays where it is: it is not committed or uploaded, and
   another computer shows "Not found" or "Library … is not set up" until it has the file or the library
   folder. Settings → Sync says how many files the vault links from outside.
+- Links are not followed. When another computer or a git client puts a symbolic link into the
+  repository (a folder `z_media` that points to `/somewhere/else`, say), Shale checks it out as a plain
+  file holding the link's target, and Shale never writes a file through a link of the vault: saving a note,
+  a conflict copy or a pasted picture there fails with a message instead of changing a file outside the
+  vault. Keep real folders, not links, in a synced vault.
 
 # Installing git
 
@@ -70,6 +84,47 @@ Shale's own git if you installed one, and which of them is in use.
 - Passwords are git's business unless you used the wizard: then Shale gives git the token from the keyring (see
   [[Turn on sync]]); otherwise a credential helper or an SSH key. Shale's git is run the same way as any other git (no shell, no prompts).
   A key with a passphrase works when your ssh-agent holds it; Shale never asks for or keeps a passphrase, and an agent's own confirmation question stays visible. A new SSH server is asked about first: the wizard shows its fingerprints and connects only after you confirmed them. When the sign-in fails, Shale says why and what to do, with a link into [[Git sync sign-in problems]].
+
+# What is not synced
+
+Settings → Sync has the part **What is not synced**: an editor of the vault's `.gitignore`, the file in which git
+reads which files it leaves alone.
+
+- **Shale's rules for personal data are on from the start.** When you turn sync on, Shale adds a block to the
+  `.gitignore` (between `# shale-ignore-begin` and `# shale-ignore-end`) for the folders that hold other people's data:
+  your address books (every folder in Settings → Vault → Address books, [[Tags and people]]), `Zammad-Kontakte/`, `Zammad-Tickets/` and the folder of
+  your saved chats ([[Chat]]), with the attachments below them. Those notes stay on this computer. Untick a rule to
+  sync that folder after all; a rule you turned off stays in the block as `# off: …`, so Shale does not turn it on again.
+  Shale never changes a line of the file that is not its own, and a vault that syncs already is not changed by itself:
+  the settings list the rules that are missing and offer **Add Shale's rules to .gitignore**.
+- **Your own rules.** Type a pattern (`*.tmp`, `/Drafts/`) and press **Add**, or choose a folder from the list **Add a folder…**.
+  **Remove** takes a rule out again. **Show files** lists the files a rule matches (and how many of them git tracks
+  already); it asks git itself, so the list is what git does. **Edit .gitignore as text…** opens the whole file for
+  those who know the format.
+- **A push waits for your check.** Before a sync pushes, Shale looks at the files it would send. A file in one of
+  those folders, or a note of the type `email`, `event`, `post` or `person`, that you have not checked is **not committed
+  and not pushed**, and the sync says "push held back". The part **Waiting for your check before the push** lists the files and why.
+  **Exclude them** adds an ignore rule for them; **Push anyway (I checked)** lets them go, and Shale remembers that for this
+  version of each file (in `.shale/push-checked.json`): when you change the file, it asks again. A file that is in a commit
+  already is sent with the push whatever the rules say, so for such a file only "Push anyway" lets the push go on.
+- **A rule does not undo what was pushed.** An ignore rule does not stop git from tracking a file it tracks already, and it
+  does not remove the file from the history. The part lists the files that are **tracked and ignored**; **Stop tracking
+  these files…** runs `git rm --cached` for them: they stay in your vault, the next sync removes them from the
+  repository's current files, and **what was pushed before stays in the remote's history**. Another computer that
+  syncs removes its copy of those files from its vault.
+- **A public repository.** Shale cannot tell from an address whether a repository is public. On a service that hosts public
+  repositories (GitHub, GitLab, Codeberg, …) it warns more strongly: check the repository's visibility before you sync personal data.
+
+# What git is allowed to do
+
+A repository can carry settings that make git start programs (a filter, an alias, a pager, a diff program), and a vault that came from someone else is a repository you did not write. So where your system can (see Settings reference → Programs run confined), Shale starts git in a sandbox:
+
+- **A local step** (commit, merge, history, restore, purge, the Git LFS filters) can read the system, git's own folders, your git settings (`~/.gitconfig`, `~/.config/git`, `/etc/gitconfig` and the files they include) and the programs on your `PATH`. It can write only the vault (with its history), a private temporary folder and `/dev/null`. It has no network. A setting of the repository that tries to read another file of yours, such as a note outside the vault or your keys, fails.
+- **A step that talks to a remote** (fetch, push, Git LFS download and upload, the publish of a site) can also read `~/.ssh` (config, keys, `known_hosts`, which it may add a host to) and use the network: to the port of the remote (22 for ssh unless the address names another) and to 443 and 80 for LFS. When you use a proxy, a `ProxyCommand` or `ProxyJump`, a `Port` or `Include` in `~/.ssh/config`, or an `insteadOf` rewrite, Shale cannot tell which port a host uses, so it allows any port; the files stay confined. A remote in a folder of your computer (a path or a `file://` address) needs no network, and only that repository's own folder is added (for a repository with a work tree, only its `.git` folder, not the files of the work tree), and only when it really is a git repository (resolving links) that is not your home, a folder above it, the vault, `~/.ssh`, `~/.gnupg` or Shale's own folders: a repository you were handed cannot name your home as its remote to get write access to it.
+- Your own setup keeps working: `GIT_SSH_COMMAND`, `SSH_AUTH_SOCK` (an ssh-agent), proxies, the token that Shale hands over, and credential helpers (`store`, the macOS keychain) reach git as before. A step that talks to a remote sees only two sockets of your desktop: Shale's own password channel and your ssh-agent (`SSH_AUTH_SOCK`); the session bus, Docker, X11 and the other sockets are hidden from it, so a helper that needs the desktop's keyring (libsecret) does not work there, and Shale's own token does.
+- What does not work: an ssh key or an ssh config outside `~/.ssh`, a `ControlMaster` socket outside `~/.ssh`, a credential helper that keeps its own files in another folder (the Git Credential Manager's store), a hook or filter that needs a file of your home, and a `post-receive` hook of a remote that is a folder of this computer (it runs inside git's sandbox, so it cannot write outside that folder; a server on another computer runs its hooks itself and is not affected). The step fails with a "permission denied" from git. These are rare; tell us if your setup is one of them.
+
+On Windows git is not confined yet.
 
 # Nothing is ever lost
 

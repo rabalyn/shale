@@ -99,7 +99,7 @@ pub fn parse_addresses(list: &str) -> Vec<(String, String)> {
                 _ => (p.to_string(), String::new()),
             };
             let email = email.trim_start_matches("mailto:").to_lowercase();
-            let mut name = clean_name(&name);
+            let mut name = clean_name(&crate::remote_text::plain_name(&name));
             if name.is_empty() || name.contains('@') {
                 name = name_from_email(&email);
             }
@@ -138,16 +138,27 @@ pub fn emails_in(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Name and e-mail address of every address in the contact notes of `dir`, for completing addresses
-/// when writing a mail (MAIL-128): the note's name with each address found in its text.
-pub fn addresses(vault: &Vault, dir: &str) -> Vec<(String, String)> {
-    let dir = dir.trim().trim_matches('/');
-    if dir.is_empty() {
-        return vec![];
-    }
-    let prefix = format!("{}/", dir.to_lowercase());
-    let mut notes: Vec<(&PathBuf, &std::sync::Arc<crate::vault::NoteIndex>)> = vault.notes.iter().filter(|(p, _)| rel_to_string(p).to_lowercase().starts_with(&prefix)).collect();
+/// The notes in the folders `dirs` (the address books, PPL-001) or below them, in path order, each
+/// once; an empty folder name holds nothing.
+fn notes_in<'a, S: AsRef<str>>(vault: &'a Vault, dirs: &[S]) -> Vec<(&'a PathBuf, &'a std::sync::Arc<crate::vault::NoteIndex>)> {
+    let prefixes: Vec<String> = dirs.iter().map(|d| d.as_ref().trim().trim_matches('/')).filter(|d| !d.is_empty()).map(|d| format!("{}/", d.to_lowercase())).collect();
+    let mut notes: Vec<_> = vault
+        .notes
+        .iter()
+        .filter(|(p, _)| {
+            let rel = rel_to_string(p).to_lowercase();
+            prefixes.iter().any(|x| rel.starts_with(x))
+        })
+        .collect();
     notes.sort_by(|a, b| a.0.cmp(b.0));
+    notes
+}
+
+/// Name and e-mail address of every address in the contact notes of the address books `dirs`, for
+/// completing addresses when writing a mail (MAIL-128): the note's name with each address found in
+/// its text.
+pub fn addresses<S: AsRef<str>>(vault: &Vault, dirs: &[S]) -> Vec<(String, String)> {
+    let notes = notes_in(vault, dirs);
     let mut out = vec![];
     for (p, n) in notes {
         let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -159,16 +170,11 @@ pub fn addresses(vault: &Vault, dir: &str) -> Vec<(String, String)> {
 }
 
 impl Contacts {
-    pub fn index(vault: &Vault, dir: &str) -> Self {
-        let dir = dir.trim().trim_matches('/');
+    /// The contact notes of all address books `dirs` (PPL-001); a person in two books is the note
+    /// that comes first in path order.
+    pub fn index<S: AsRef<str>>(vault: &Vault, dirs: &[S]) -> Self {
         let mut c = Contacts::default();
-        if dir.is_empty() {
-            return c;
-        }
-        let prefix = format!("{}/", dir.to_lowercase());
-        let mut notes: Vec<(&PathBuf, &std::sync::Arc<crate::vault::NoteIndex>)> = vault.notes.iter().filter(|(p, _)| rel_to_string(p).to_lowercase().starts_with(&prefix)).collect();
-        notes.sort_by(|a, b| a.0.cmp(b.0));
-        for (p, n) in notes {
+        for (p, n) in notes_in(vault, dirs) {
             let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             c.by_name.entry(name_key(&stem)).or_insert_with(|| p.clone());
             for e in emails_in(&n.text) {
@@ -226,18 +232,22 @@ const FREE_MAIL: [&str; 16] = ["gmail.com", "googlemail.com", "gmx.de", "gmx.net
 
 /// The note for a new contact.
 pub fn note_for(p: &Person) -> String {
-    let domain = p.email.split('@').nth(1).unwrap_or("").to_string();
+    use crate::remote_text::{neutralise, plain_name};
+    // one line, whatever the header held: the address is used below for the property, the domain and the list
+    let email = plain_name(&p.email);
+    let domain = email.split('@').nth(1).unwrap_or("").to_string();
     let org = if domain.is_empty() || FREE_MAIL.contains(&domain.as_str()) { String::new() } else { domain };
     let mut s = String::from("---\ntype: person\n");
-    if !p.email.is_empty() {
-        s.push_str(&format!("email: {}\n", p.email));
+    if !email.is_empty() {
+        // quoted: an address from a header never adds a line or a key to the properties (SEC-042)
+        s.push_str(&format!("email: {}\n", crate::import::yaml(&email)));
     }
     if !org.is_empty() {
-        s.push_str(&format!("organization: {org}\n"));
+        s.push_str(&format!("organization: {}\n", crate::import::yaml(&org)));
     }
     s.push_str("tags: [person]\n---\n\n");
-    s.push_str(&format!("# {}\n\n", p.name));
-    s.push_str(&format!("- **E-mail:** {}\n", p.email));
+    s.push_str(&format!("# {}\n\n", neutralise(&plain_name(&p.name))));
+    s.push_str(&format!("- **E-mail:** {}\n", neutralise(&email)));
     s.push_str("- **Phone:** \n");
     s.push_str(&format!("- **Organization:** {org}\n"));
     s.push_str("- **Role / department:** \n\n## Notes\n\n");
@@ -255,15 +265,17 @@ pub fn link_to(vault: &Vault, rel: &Path) -> String {
     }
 }
 
-/// Make sure the person has a contact note (made in `dir` if needed). Returns its path.
-pub fn ensure_note(vault: &mut Vault, dir: &str, p: &Person) -> Result<PathBuf, String> {
+/// Make sure the person has a contact note (made in `dir`, the people folder, if needed; a note in
+/// any of the `other` address books counts as theirs). Returns its path.
+pub fn ensure_note(vault: &mut Vault, dir: &str, other: &[String], p: &Person) -> Result<PathBuf, String> {
     if let Some(e) = &p.existing {
         if vault.abs(e).exists() {
             return Ok(e.clone());
         }
     }
     // made a moment ago for another item of the same import?
-    if let Some(e) = Contacts::index(vault, dir).find(&p.name, &p.email) {
+    let books: Vec<&str> = std::iter::once(dir).chain(other.iter().map(String::as_str)).collect();
+    if let Some(e) = Contacts::index(vault, &books).find(&p.name, &p.email) {
         return Ok(e);
     }
     let name = markdown::link_safe_name(&markdown::sanitize_note_name(&p.name.replace('/', "-")));
@@ -306,9 +318,9 @@ mod tests {
         std::fs::write(d.join("Other/Not a person.md"), "x@y.example\n").unwrap();
         let mut v = Vault::open(&d).unwrap();
         v.rescan();
-        let a = addresses(&v, "Adressbuch/");
+        let a = addresses(&v, &["Adressbuch/"]);
         assert_eq!(a, vec![("Bauamt Info".to_string(), "bau@uni.example".to_string()), ("Bauamt Info".to_string(), "zweite@uni.example".to_string()), ("Hans Müller".to_string(), "hans@arch.example".to_string())]);
-        assert!(addresses(&v, "").is_empty());
+        assert!(addresses(&v, &[""]).is_empty());
     }
 
     // spec: PPL-002, PPL-003
@@ -320,7 +332,7 @@ mod tests {
         std::fs::write(d.join("Adressbuch/Bauamt Info.md"), "- **E-mail:** bau@uni.example\n").unwrap();
         let mut v = Vault::open(&d).unwrap();
         v.rescan();
-        let c = Contacts::index(&v, "Adressbuch/");
+        let c = Contacts::index(&v, &["Adressbuch/"]);
         let m = crate::mail::Mail { from: "\"Müller, Hans\" <h.mueller@arch.example>".into(), to: "Me <me@uni.example>, noreply@system.example".into(), cc: "Bauamt <bau@uni.example>".into(), ..Default::default() };
         let p = of_mail(&m, &c);
         let short: Vec<(&str, &str, bool, bool)> = p.iter().map(|p| (p.name.as_str(), p.role.label(), p.existing.is_some(), p.on)).collect();
@@ -328,19 +340,44 @@ mod tests {
         assert_eq!(p[2].existing.as_deref(), Some(Path::new("Adressbuch/Bauamt Info.md")));
         // a new person gets a note from the template, once
         let new = Person { name: "Anna Schmidt".into(), email: "anna@lindner.example".into(), role: Role::From, existing: None, on: true };
-        let rel = ensure_note(&mut v, "Adressbuch", &new).unwrap();
+        let rel = ensure_note(&mut v, "Adressbuch", &[], &new).unwrap();
         assert_eq!(rel, PathBuf::from("Adressbuch/Anna Schmidt.md"));
         let text = std::fs::read_to_string(v.abs(&rel)).unwrap();
-        assert!(text.contains("email: anna@lindner.example\norganization: lindner.example\ntags: [person]") && text.contains("# Anna Schmidt"), "{text}");
-        assert_eq!(ensure_note(&mut v, "Adressbuch", &new).unwrap(), rel, "not made twice");
+        assert!(text.contains("email: \"anna@lindner.example\"\norganization: \"lindner.example\"\ntags: [person]") && text.contains("# Anna Schmidt"), "{text}");
+        assert_eq!(ensure_note(&mut v, "Adressbuch", &[], &new).unwrap(), rel, "not made twice");
         assert_eq!(link_to(&v, &rel), "[[Anna Schmidt]]");
         let free = Person { email: "x@gmail.com".into(), ..new.clone() };
         assert!(!note_for(&free).contains("organization:"));
         // events: organizer and attendees as the calendar stores them
         let e = crate::calendar::ics::Event { organizer: "Hans Müller <h.mueller@arch.example>".into(), attendees: vec!["Anna Schmidt <anna@lindner.example>".into(), "Raum 2.04".into()], ..Default::default() };
         v.rescan();
-        let p = of_event(&e, &Contacts::index(&v, "Adressbuch"));
+        let p = of_event(&e, &Contacts::index(&v, &["Adressbuch"]));
         assert_eq!(p.iter().map(|p| (p.name.as_str(), p.existing.is_some(), p.on)).collect::<Vec<_>>(), vec![("Hans Müller", true, true), ("Anna Schmidt", true, true), ("Raum 2.04", false, false)]);
+    }
+
+    // spec: PPL-001, PPL-002, PPL-003, MAIL-128, ZAM-060
+    #[test]
+    fn ppl_001_the_index_the_completion_and_the_note_of_a_person_work_across_all_address_books() {
+        let d = test_dir::TestDir::new("people-books");
+        std::fs::create_dir_all(d.join("Adressbuch")).unwrap();
+        std::fs::create_dir_all(d.join("Zammad-Kontakte")).unwrap();
+        std::fs::write(d.join("Adressbuch/Hans Müller.md"), "- E-mail: hans@arch.example\n").unwrap();
+        std::fs::write(d.join("Zammad-Kontakte/Berta Frei.md"), "- E-mail: berta@amt.example\n").unwrap();
+        std::fs::write(d.join("Other.md"), "x@y.example\n").unwrap();
+        let mut v = Vault::open(&d).unwrap();
+        v.rescan();
+        let books = ["Adressbuch", "Zammad-Kontakte"];
+        let c = Contacts::index(&v, &books);
+        assert_eq!(c.find("", "berta@amt.example"), Some(PathBuf::from("Zammad-Kontakte/Berta Frei.md")), "by address, in the second book");
+        assert_eq!(c.find("Hans Müller", ""), Some(PathBuf::from("Adressbuch/Hans Müller.md")), "by name, in the first");
+        assert_eq!(Contacts::index(&v, &["Adressbuch"]).find("Berta Frei", ""), None, "a book that is not listed is not searched");
+        let a = addresses(&v, &books);
+        assert_eq!(a, vec![("Hans Müller".to_string(), "hans@arch.example".to_string()), ("Berta Frei".to_string(), "berta@amt.example".to_string())], "the completion offers both books");
+        // a person of the second book is not made again, a new one is made in the people folder
+        let known = Person { name: "Berta Frei".into(), email: String::new(), role: Role::To, existing: None, on: true };
+        assert_eq!(ensure_note(&mut v, "Adressbuch", &["Zammad-Kontakte".to_string()], &known).unwrap(), PathBuf::from("Zammad-Kontakte/Berta Frei.md"));
+        let new = Person { name: "Neu Person".into(), ..known };
+        assert_eq!(ensure_note(&mut v, "Adressbuch", &["Zammad-Kontakte".to_string()], &new).unwrap(), PathBuf::from("Adressbuch/Neu Person.md"));
     }
 
     // spec: VAULT-027
@@ -349,11 +386,21 @@ mod tests {
         let d = test_dir::TestDir::new("people-portable");
         let mut v = Vault::open(&d).unwrap();
         let p = Person { name: "Dr. Müller: Hans?".into(), email: "h@x.example".into(), role: Role::From, existing: None, on: true };
-        let rel = ensure_note(&mut v, "Adressbuch", &p).unwrap();
+        let rel = ensure_note(&mut v, "Adressbuch", &[], &p).unwrap();
         assert_eq!(rel, PathBuf::from("Adressbuch/Dr. Müller- Hans-.md"));
         assert_eq!(link_to(&v, &rel), "[[Dr. Müller- Hans-]]", "the link has the name the note got");
         let long = Person { name: "L".repeat(300), email: "l@x.example".into(), role: Role::From, existing: None, on: true };
-        let rel = ensure_note(&mut v, "Adressbuch", &long).unwrap();
+        let rel = ensure_note(&mut v, "Adressbuch", &[], &long).unwrap();
         assert!(rel.file_name().unwrap().len() <= 127, "{rel:?}");
+    }
+
+    // spec: SEC-042
+    #[test]
+    fn a_contact_note_quotes_the_address_and_keeps_a_name_on_one_line() {
+        let p = Person { name: "Eve\u{202E}[[Secret]]\nx".into(), email: "e@x.example\ntype: injected".into(), role: Role::From, existing: None, on: true };
+        let text = note_for(&p);
+        assert!(!text.contains("\ntype: injected") && text.starts_with("---\ntype: person\nemail: \"e@x.example type: injected\"\n"), "{text}");
+        assert!(text.contains("# Eve\\[[Secret]] x\n") && !text.contains('\u{202E}'), "{text}");
+        assert_eq!(parse_addresses("Eve\u{202E}Smith <e@x.example>")[0].0, "EveSmith");
     }
 }

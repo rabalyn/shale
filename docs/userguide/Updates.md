@@ -71,12 +71,16 @@ Settings → Updates shows how this copy was installed and, if it cannot update 
 | Linux, `install.sh` (`~/.local`, or a `--prefix`) | runs the new `install.sh` again; the old program stays as `shale.old` next to it |
 | Linux, from the package manager (AUR `shale-bin`, `/usr/bin`) | **never touched**: a notice says "Update Shale with your package manager (for example `yay -Syu shale-bin`)" |
 | macOS, `Shale.app` | mounts the dmg, puts the new app next to the old one and swaps them, then opens it again. The build is signed ad hoc, so the Keychain may ask for access again |
-| Windows, the unpacked zip | renames the running `shale.exe` to `shale.exe.old`, puts the new files in place and starts it again; the next start removes the old file |
+| Windows, the unpacked zip | renames the running `shale.exe` to `shale.exe.old`, puts the new files in place and starts it again; the next start removes the old file. Shale writes a file `.shale-install` listing the files it put there and replaces only those (and new ones): a `docs` folder or `README.md` of your own next to a bare `shale.exe` is left alone |
 | a development build (a `target` folder) | never touched; only a notice |
 
 A folder you cannot write (for example `install.sh --prefix /usr/local` without root) turns Install into
 Download: Shale downloads and checks the update and the notice shows the command to run, with
-**Copy the command**.
+**Copy the command**. For a system-wide prefix the command lets `sudo` unpack the file into a folder that root
+makes and run `install.sh` from there, so nothing in your own folders runs as root.
+
+**What's new** shows the release notes from GitHub; they are not signed (only the files to install are), so
+treat them as information, not as instructions.
 
 # Going back
 
@@ -84,7 +88,7 @@ Where Shale keeps the old program it is `shale.old` next to `shale` (Linux, unti
 for half a minute; then it is removed). To go back before that, close Shale and run
 `mv shale.old shale` in the folder. After that, install the older release from its download.
 
-The downloads wait in `~/.cache/shale/updates/<version>/` until they are installed. See also
+The downloads wait in `<data folder>/shale/updates/<version>/` (on Linux `~/.local/share/shale/updates/`, a folder only you can enter) until they are installed. Before installing, Shale checks the file against the checksum it verified at download time, so a file that changed while it waited is not installed. See also
 [[Data usage and caches]].
 
 #userguide #settings

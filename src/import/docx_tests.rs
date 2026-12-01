@@ -55,7 +55,7 @@ fn real_pandoc() -> Option<PathBuf> {
 }
 
 fn options(keep_docx: bool) -> Options {
-    Options { folder: PathBuf::from("In"), tags: vec![], keep_original: false, keep_docx, people_dir: "Adressbuch".into(), header_list: false, cut: Default::default() }
+    Options { folder: PathBuf::from("In"), tags: vec![], keep_original: false, keep_docx, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() }
 }
 
 fn month_dir() -> String {
@@ -227,12 +227,12 @@ fn the_whole_folder_name_is_at_most_127_bytes_also_with_a_number_and_never_cut_i
     assert!(!spaced.ends_with('-') && spaced.len() <= 127, "{spaced}");
 }
 
-// spec: IMP-035
+// spec: IMP-035, SEC-038
 #[test]
 fn pandoc_is_started_with_an_argument_list_for_the_file_the_filter_and_the_folder() {
     let a = docx::args(Path::new("/in/My Doc.docx"), Path::new("/tmp/t/filter.lua"), "z_media/2026/11/import_docx_My-Doc", Path::new("/tmp/t/note.md"));
     let a: Vec<String> = a.iter().map(|s| s.to_string_lossy().into_owned()).collect();
-    assert_eq!(a, ["/in/My Doc.docx", "-f", "docx", "-t", "gfm", "--wrap=preserve", "--extract-media=.", "-M", "shale-media=z_media/2026/11/import_docx_My-Doc", "--lua-filter=/tmp/t/filter.lua", "-o", "/tmp/t/note.md"]);
+    assert_eq!(a, ["/in/My Doc.docx", "-f", "docx", "-t", "gfm", "--wrap=preserve", "--extract-media=.", "--sandbox", "-M", "shale-media=z_media/2026/11/import_docx_My-Doc", "--lua-filter=/tmp/t/filter.lua", "-o", "/tmp/t/note.md"]);
 }
 
 // spec: IMP-035, IMP-036
@@ -280,6 +280,8 @@ mod fake {
     use super::*;
 
     pub fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        // the stand-in notes things in the test's folder, where a confined program may not write
+        crate::sandbox::policies::allow_writes_for_this_test(dir);
         let p = dir.join(name);
         crate::test_exec::write_script(&p, &format!("#!/bin/sh\n{body}\n"));
         p
@@ -331,6 +333,22 @@ fn walk(p: &Path) -> Vec<PathBuf> {
         }
     }
     all
+}
+
+// spec: SEC-056
+#[cfg(unix)]
+#[test]
+fn sec_056_a_linked_media_folder_makes_the_word_import_fail_and_nothing_lands_behind_it() {
+    let dir = temp_dir("link");
+    let root = temp_dir("link-vault");
+    let canary = temp_dir("link-canary");
+    std::os::unix::fs::symlink(&*canary, root.join("z_media")).unwrap();
+    let pandoc = fake::script(&dir, "pandoc", fake::WRITES_A_PICTURE);
+    let docx = fake::word_file(&dir, "Linked.docx");
+    let cancel = AtomicBool::new(false);
+    let e = docx::prepare(&convert(&pandoc, &docx, &root, true, docx::TIMEOUT, &cancel), &mut HashSet::new()).unwrap_err();
+    assert!(e.contains("link"), "{e}");
+    assert_eq!(std::fs::read_dir(&*canary).unwrap().count(), 0, "nothing was made behind the link");
 }
 
 // spec: IMP-035, IMP-038
@@ -656,4 +674,30 @@ fn pandoc_gets_the_tagged_copy_and_when_it_cannot_read_that_the_original() {
     let broken = fake::script(&dir, "pandoc-broken", "echo 'Error: cannot read it' >&2; exit 64");
     let e = docx::prepare(&convert(&broken, &docx, &root, false, docx::TIMEOUT, &cancel), &mut HashSet::new()).unwrap_err();
     assert_eq!(e, "pandoc could not read “red.docx”: Error: cannot read it");
+}
+
+// spec: SEC-057
+#[test]
+fn sec_057_a_word_file_cannot_embed_what_it_did_not_bring_or_link_a_file_of_this_computer() {
+    let folder = "z_media/2026/11/import_docx_Evil";
+    let text = format!("![[{folder}/media/image1.png]]\n![[file:///etc/passwd]]\n![[{folder}/../../../../secret.png]]\n![[Private note]]\n![[@Library/a.png]]\n[x](file:///etc/passwd) and [[Boss]] and ![[unclosed\n");
+    let out = docx::inert_text(&text, folder);
+    assert!(out.starts_with(&format!("![[{folder}/media/image1.png]]\n")), "its own picture stays: {out}");
+    let rest = out.split_once('\n').unwrap().1;
+    assert!(!rest.replace("\\[[", "").contains("[["), "no live link or embed outside its folder: {out}");
+    assert!(!rest.to_ascii_lowercase().contains("file:/"), "{out}");
+    assert!(rest.contains("(picture left out: ") && rest.contains("Private note"), "the person is told: {out}");
+}
+
+// spec: SEC-057
+#[test]
+fn sec_057_the_pictures_a_word_file_unpacks_to_have_a_limit_in_size_and_number() {
+    let dir = temp_dir("media-budget");
+    std::fs::create_dir_all(dir.join("media")).unwrap();
+    for n in 0..3 {
+        crate::fsutil::create_new(&dir.join("media").join(format!("p{n}.png")), &[0u8; 100]).unwrap();
+    }
+    assert!(docx::check_media(&dir, 300, 3).is_ok());
+    assert!(docx::check_media(&dir, 299, 3).unwrap_err().contains("larger than"));
+    assert!(docx::check_media(&dir, 300, 2).unwrap_err().contains("more than 2"));
 }

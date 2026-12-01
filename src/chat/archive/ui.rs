@@ -7,6 +7,8 @@ use super::consent;
 use super::search;
 use super::state::Then;
 use crate::app::muted;
+use crate::chat::notify::NotifyMode;
+use crate::chat::notify_ui;
 use crate::chat::state::ChatState;
 use crate::chat::{ChatAccountEntry, ChatRef, EventItem};
 use crate::theme;
@@ -196,10 +198,12 @@ pub fn files_hint(c: super::files::Counts) -> Option<String> {
 pub enum Menu {
     ToggleAuto,
     ToggleSearch,
+    /// the room's notification mode (CHAT-530)
+    Notify(NotifyMode),
 }
 
-/// The ⋯ menu of a room's header.
-pub fn room_menu(ui: &mut Ui, auto_on: bool, rects: &mut Vec<(String, Rect)>) -> Option<Menu> {
+/// The ⋯ menu of a room's header: with the room's notification mode (CHAT-530) and the mode that is being saved, if any.
+pub fn room_menu(ui: &mut Ui, auto_on: bool, notify: (NotifyMode, Option<NotifyMode>), rects: &mut Vec<(String, Rect)>) -> Option<Menu> {
     let mut out = None;
     let r = ui.menu_button(RichText::new("⋯").size(16.0).color(theme::palette().muted), |ui| {
         let auto = crate::clickable::pointer(ui.button(if auto_on { "✓ Archive this room automatically" } else { "Archive this room automatically" }));
@@ -214,8 +218,73 @@ pub fn room_menu(ui: &mut Ui, auto_on: bool, rects: &mut Vec<(String, Rect)>) ->
             out = Some(Menu::ToggleSearch);
             ui.close();
         }
+        if let Some(mode) = notify_ui::items(ui, notify.0, notify.1, "menu", rects) {
+            out = Some(Menu::Notify(mode));
+        }
     });
     rects.push(("room-menu".into(), r.response.rect));
+    out
+}
+
+/// What the right-click menu of a room in a list shows (CHAT-461).
+pub struct ListFacts {
+    /// the room is archived automatically (CHAT-409)
+    pub auto_on: bool,
+    /// the room's own setting for attachments (CHAT-461): None as the account
+    pub attachments: Option<bool>,
+    /// the account-wide setting (CHAT-420), shown after "As the account"
+    pub account_attachments: bool,
+    /// the room has an archive folder (CHAT-412)
+    pub folder: bool,
+    /// the room's notification mode, and the one that is being saved (CHAT-530)
+    pub notify: NotifyMode,
+    pub saving: Option<NotifyMode>,
+}
+
+/// What the room's right-click menu in a list asked for (CHAT-461).
+#[derive(Debug, PartialEq, Eq)]
+pub enum ListMenu {
+    ToggleAuto,
+    Attachments(Option<bool>),
+    Search,
+    OpenFolder,
+    Settings,
+    Notify(NotifyMode),
+}
+
+/// The right-click menu of a room in the room list, in the tab and in the sidebar (CHAT-461): the entries of the
+/// room's ⋯ menu, the room's own setting for attachments, the room's archive folder and the archive's settings.
+pub fn list_menu(ui: &mut Ui, f: &ListFacts, room: &str, rects: &mut Vec<(String, Rect)>) -> Option<ListMenu> {
+    let mut out = None;
+    let mut entry = |ui: &mut Ui, key: &str, text: String, ask: ListMenu| {
+        let r = crate::clickable::pointer(ui.button(text));
+        rects.push((format!("{key}:{room}"), r.rect));
+        if r.clicked() {
+            out = Some(ask);
+            ui.close();
+        }
+    };
+    entry(ui, "ctx-auto", format!("{}Archive this room automatically", if f.auto_on { "✓ " } else { "" }), ListMenu::ToggleAuto);
+    ui.separator();
+    ui.label(muted("Save attachments").size(12.0));
+    let account = format!("As the account ({})", if f.account_attachments { "on" } else { "off" });
+    // the setting is kept with the room's automatic archive, so a room that is not archived has none to set
+    ui.add_enabled_ui(f.auto_on, |ui| {
+        for (key, text, value) in [("ctx-att-on", "On".to_string(), Some(true)), ("ctx-att-off", "Off".to_string(), Some(false)), ("ctx-att-account", account, None)] {
+            entry(ui, key, format!("{}{text}", if f.attachments == value { "✓ " } else { "    " }), ListMenu::Attachments(value));
+        }
+    })
+    .response
+    .on_disabled_hover_text("Switch on “Archive this room automatically” first: the setting is kept with it");
+    ui.separator();
+    entry(ui, "ctx-search", "Search this room's history".into(), ListMenu::Search);
+    if f.folder {
+        entry(ui, "ctx-folder", "Open the room's archive folder".into(), ListMenu::OpenFolder);
+    }
+    entry(ui, "ctx-settings", "Archive settings…".into(), ListMenu::Settings);
+    if let Some(mode) = notify_ui::items(ui, f.notify, f.saving, room, rects) {
+        out = Some(ListMenu::Notify(mode));
+    }
     out
 }
 

@@ -53,11 +53,11 @@ pub fn textures(ctx: &egui::Context, scene: &Scene, vault: &Vault, rel: &Path) -
                 if let Some(cached) = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(key)) {
                     cached
                 } else {
-                    let loaded = decode_data_url(&url).and_then(|b| image::load_from_memory(&b).ok()).map(|img| {
+                    let loaded = decode_data_url(&url).and_then(|b| crate::limits::decode_image(&b)).map(|img| {
                         let img = if img.width() > 2048 || img.height() > 2048 { img.thumbnail(2048, 2048) } else { img };
                         let rgba = img.to_rgba8();
                         let color = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());
-                        ctx.load_texture(format!("drawing-picture-{id}"), color, egui::TextureOptions::LINEAR)
+                        crate::limits::load_texture(ctx, format!("drawing-picture-{id}"), color, egui::TextureOptions::LINEAR)
                     });
                     ctx.data_mut(|d| d.insert_temp(key, loaded.clone()));
                     loaded
@@ -77,8 +77,8 @@ pub fn images(scene: &Scene, vault: &Vault, rel: &Path) -> HashMap<String, image
         .into_iter()
         .filter_map(|(id, src)| {
             let img = match src {
-                Source::File(abs) => image::open(abs).ok()?,
-                Source::Data(url) => image::load_from_memory(&decode_data_url(&url)?).ok()?,
+                Source::File(abs) => crate::limits::open_image(&abs)?,
+                Source::Data(url) => crate::limits::decode_image(&decode_data_url(&url)?)?,
             };
             Some((id, img.to_rgba8()))
         })
@@ -88,7 +88,7 @@ pub fn images(scene: &Scene, vault: &Vault, rel: &Path) -> HashMap<String, image
 /// The bytes of a `data:<type>;base64,<data>` address (raster pictures only).
 fn decode_data_url(url: &str) -> Option<Vec<u8>> {
     let (head, data) = url.strip_prefix("data:")?.split_once(',')?;
-    if !head.ends_with(";base64") || head.contains("svg") {
+    if !head.ends_with(";base64") || head.contains("svg") || data.len() > crate::limits::MAX_DECODED_BYTES {
         return None;
     }
     base64_decode(data)

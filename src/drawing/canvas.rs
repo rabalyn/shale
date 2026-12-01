@@ -149,11 +149,17 @@ pub fn to_scene(text: &str) -> Result<Scene, String> {
     if text.trim().is_empty() {
         return Ok(Scene::default());
     }
+    if text.len() > crate::limits::MAX_CANVAS_FILE_BYTES {
+        return Err("this canvas file is too large to open".into());
+    }
     let canvas: Value = serde_json::from_str(text).map_err(|e| format!("the canvas is not valid JSON: {e}"))?;
     let nodes = canvas.get("nodes").and_then(Value::as_array).cloned().unwrap_or_default();
     let edges = canvas.get("edges").and_then(Value::as_array).cloned().unwrap_or_default();
     if !canvas.is_object() {
         return Err("the canvas is not a JSON object".into());
+    }
+    if nodes.len() + edges.len() > crate::limits::MAX_DRAWING_ELEMENTS {
+        return Err(format!("this canvas has more than {} cards and links, it is too large to open", crate::limits::MAX_DRAWING_ELEMENTS));
     }
 
     // the order of the array is the order of drawing: a node earlier in it is lower (JSON Canvas 1.0, EDIT-184)
@@ -516,5 +522,16 @@ mod tests {
         assert_eq!(shown(&back), shown(&to_scene(SAMPLE).unwrap()));
         assert_eq!(drawing_name_for(rel), "lending system.excalidraw.md");
         assert!(converted_file(rel, "{oops").is_err());
+    }
+
+    // spec: SEC-059
+    #[test]
+    fn sec_059_a_canvas_over_the_size_cap_or_with_too_many_cards_is_refused() {
+        let big = format!("{{\"nodes\":[],\"pad\":\"{}\"}}", "x".repeat(crate::limits::MAX_CANVAS_FILE_BYTES));
+        assert!(to_scene(&big).unwrap_err().contains("too large"));
+        let node = r#"{"id":"a","type":"text","text":"t","x":0,"y":0,"width":1,"height":1},"#;
+        let many = format!("{{\"nodes\":[{}{}]}}", node.repeat(crate::limits::MAX_DRAWING_ELEMENTS), node.trim_end_matches(','));
+        assert!(to_scene(&many).unwrap_err().contains("too large"));
+        assert!(to_scene(SAMPLE).is_ok());
     }
 }

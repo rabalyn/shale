@@ -439,6 +439,11 @@ pub(crate) fn api(method: &str, url: &str, token: Option<&str>, body: Option<&Va
     api_with(method, url, token, body, &[])
 }
 
+/// A GET of JSON from an address another person supplied (the host of a `did:web` account): only servers on the public internet (SEC-050).
+pub(crate) fn api_public(url: &str) -> Result<Value, ApiError> {
+    answer_of(dav::request_bytes_public("GET", url, &["Accept: application/json"], MAX_JSON).map_err(ApiError::plain)?)
+}
+
 /// Like `api` with more headers (`Idempotency-Key: …`, SOC-057): nothing secret may be in them.
 pub(crate) fn api_with(method: &str, url: &str, token: Option<&str>, body: Option<&Value>, extra: &[&str]) -> Result<Value, ApiError> {
     let mut hs = vec!["Accept: application/json"];
@@ -505,7 +510,8 @@ pub fn download(url: &str) -> Result<(Vec<u8>, Option<String>), String> {
 /// Like `download`, with a smaller or larger limit (tests use a small one).
 pub(crate) fn download_up_to(url: &str, limit: u64) -> Result<(Vec<u8>, Option<String>), String> {
     check_url(url)?;
-    let r = dav::request_bytes("GET", url, &[], "", &no_login(), limit)?;
+    // the address comes from a post or a note: only servers on the public internet (SEC-050)
+    let r = dav::request_bytes_public("GET", url, &[], limit)?;
     if !(200..300).contains(&r.status) {
         return Err(format!("the server answered with status {}", r.status));
     }
@@ -929,6 +935,21 @@ pub(crate) mod tests {
         assert_eq!(file_name_from_url("https://files.m.test/media/original/abc.png?x=1", "x.jpg"), "abc.png");
         assert_eq!(file_name_from_url("https://files.m.test/media/abc", "x.jpg"), "abc.jpg");
         assert_eq!(file_name_from_url("https://files.m.test/", "x.jpg"), "x.jpg");
+    }
+
+    // spec: SEC-050
+    #[test]
+    fn a_download_from_this_computer_or_its_network_is_refused_before_anything_is_asked() {
+        crate::netguard::ENFORCE.with(|e| e.set(true));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://127.0.0.1:{}/x.png", listener.local_addr().unwrap().port());
+        let e = download(&url).unwrap_err();
+        assert!(e.contains("not on the internet"), "{e}");
+        assert!(listener.accept().is_err(), "nothing connected to the server on this computer");
+        assert!(download("https://[::1]/x.png").unwrap_err().contains("not on the internet"));
+        assert!(download("https://192.168.1.5/x.png").unwrap_err().contains("not on the internet"));
+        crate::netguard::ENFORCE.with(|e| e.set(false));
     }
 
     // spec: SOC-015

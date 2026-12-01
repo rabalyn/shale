@@ -28,7 +28,7 @@ pub fn pick(visuals: &[Visual]) -> Option<&Visual> {
 
 /// A picture file's bytes as an image of at most 2048 px.
 pub fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
-    let img = image::load_from_memory(bytes).ok()?;
+    let img = crate::limits::decode_image(bytes)?;
     let img = if img.width() > 2048 || img.height() > 2048 { img.thumbnail(2048, 2048) } else { img };
     let rgba = img.to_rgba8();
     Some(egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))

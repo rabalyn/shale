@@ -8,7 +8,7 @@ use std::path::Path;
 
 /// The keys Hugo reserves (SITE-024): a note's value of one is written under `shale` (`shale.date`,
 /// `shale.type`, …) where Hugo does not act on it.
-const RESERVED: [&str; 24] = [
+const RESERVED: &[&str] = &[
     "date",
     "publishdate",
     "expirydate",
@@ -33,6 +33,18 @@ const RESERVED: [&str; 24] = [
     "lang",
     "params",
     "iscjklanguage",
+    // the other names Hugo reads from a page's front matter (SEC-039)
+    "unpublishdate",
+    "_build",
+    "linktitle",
+    "keywords",
+    "summary",
+    "description",
+    "categories",
+    "series",
+    "audio",
+    "images",
+    "videos",
 ];
 
 /// Properties that are not written at all: the page's title and tags have their own rules, and the

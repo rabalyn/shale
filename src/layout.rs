@@ -1209,7 +1209,7 @@ impl ShaleApp {
                             handle_reader_action(&mut self.actions, a, &rel);
                         }
                     } else {
-                        tab.editor.apply_settings(&self.cfg, &self.vdata.settings.people_dir, &self.media);
+                        tab.editor.apply_settings(&self.cfg, &self.vdata.settings, &self.media);
                         tab.editor.thesis = thesis.clone();
                         if let Some(sel) = tab.place.restore_cursor.take() {
                             tab.editor.restore_selection_chars(ui.ctx(), &doc.text, sel);

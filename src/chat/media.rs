@@ -113,6 +113,8 @@ impl MediaCache {
             drop(g);
             wake();
         };
+        // the size the sender claims is no limit: what arrived is measured (SEC-046)
+        let result = result.and_then(|bytes| if bytes.len() > crate::limits::MAX_CHAT_MEDIA_BYTES { Err("The file is too large to open here.".to_string()) } else { Ok(bytes) });
         match result {
             Ok(bytes) => crate::jobs::run(
                 move || {
@@ -148,7 +150,7 @@ impl MediaCache {
         let mut g = self.lock();
         let Some((Slot::Ready { image, texture, .. }, _)) = g.slots.get_mut(&id) else { return None };
         if texture.is_none() {
-            *texture = image.take().map(|i| ctx.load_texture(format!("chat:{id}"), i, egui::TextureOptions::LINEAR));
+            *texture = image.take().map(|i| crate::limits::load_texture(ctx, format!("chat:{id}"), i, egui::TextureOptions::LINEAR));
         }
         texture.clone()
     }
@@ -239,6 +241,17 @@ mod tests {
         assert_eq!(c.peek("a", &pdf), Some(MediaState::Ready), "a file that is here stays");
         c.retry("a", &bad);
         assert_eq!(c.lookup("a", &bad), (MediaState::Loading, true), "after a retry the next look asks again");
+    }
+
+    // spec: SEC-045
+    #[test]
+    fn sec_045_a_file_over_the_byte_cap_is_a_failure_whatever_size_the_sender_named() {
+        let (c, _) = cache(usize::MAX / 2);
+        let key = MediaKey("mxc://x/huge".into());
+        c.lookup("a", &key);
+        c.store("a", &key, Ok(vec![0; crate::limits::MAX_CHAT_MEDIA_BYTES + 1]));
+        assert!(matches!(wait_for(&c, "a", &key), MediaState::Failed(m) if m.contains("too large")));
+        assert!(c.bytes("a", &key).is_none());
     }
 
     // spec: CHAT-107

@@ -9,6 +9,7 @@
 use super::compile::{compile_test_document, WorkDir};
 use super::engine::{self, bin_dir_with, exe_name, managed_bin_dir, managed_root, partial_root, Engine, Kind};
 use super::proc::{self, Ending};
+use super::tool_policy::{self, Tool};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
@@ -110,11 +111,19 @@ pub fn installer_archive() -> &'static str {
     }
 }
 
-/// A repository address that may be used: `https://` or `http://`, with a host and nothing that
-/// could change a command line.
+/// Whether `url` is an `http://` address of this computer (a pretend repository in a test, a mirror of the user's own).
+fn is_loopback_http(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let name = host.strip_prefix('[').and_then(|h| h.split_once(']').map(|(a, _)| a)).unwrap_or_else(|| host.split(':').next().unwrap_or(""));
+    matches!(name, "127.0.0.1" | "localhost" | "::1")
+}
+
+/// A repository address that may be used: `https://`, or `http://` of this computer only (SEC-040: what the install
+/// downloads and runs does not travel in the clear), with a host and nothing that could change a command line.
 pub fn check_repository(url: &str) -> Result<&str, String> {
     let url = url.trim().trim_end_matches('/');
-    let host = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"));
+    let host = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://").filter(|_| is_loopback_http(url)));
     match host {
         Some(h) if !h.is_empty() && !url.chars().any(|c| c.is_whitespace() || c.is_control()) && !h.starts_with('-') => Ok(url),
         _ => Err(format!("{url:?} is not a repository address (https://…)")),
@@ -338,7 +347,7 @@ fn step(handle: &Handle, notify: &dyn Fn(), stage: Stage, what: &str, cmd: Comma
 /// Download a file with `curl` (the way the CalDAV client does its HTTP): https only, no
 /// `.curlrc`, redirects only to https, a size limit.
 pub(super) fn download(handle: &Handle, url: &str, to: &Path) -> Result<(), String> {
-    crate::download::to_file(&handle.cancel, &crate::download::Request { url, max_bytes: 52_428_800, timeout: STEP_TIMEOUT, allow_http: url.starts_with("http://"), headers: &[] }, to)
+    crate::download::to_file(&handle.cancel, &crate::download::Request { url, max_bytes: 52_428_800, timeout: STEP_TIMEOUT, allow_http: is_loopback_http(url), headers: &[] }, to)
 }
 
 /// One concrete mirror for the repository `repo` (#320). A redirector such as `mirror.ctan.org`
@@ -403,7 +412,9 @@ fn resolve_mirror_once(handle: &Handle, repo: &str) -> Result<String, String> {
     let probe = format!("{repo}/{MIRROR_PROBE}");
     // an https repository is only ever left for https; an http one is not made safer by refusing http
     let protos = if repo.starts_with("http://") { "=http,https" } else { "=https" };
-    let mut c = crate::program::command("curl");
+    // follows redirects (to the mirror), writes only the probe file in the work folder (SEC-060)
+    let policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url: &probe, follows: true, output_dir: Some(work.path()), timeout: Duration::from_secs(120), max_bytes: Some(1_048_576), read_also: &[] });
+    let mut c = crate::program::confined("curl", &policy);
     c.args(["-q", "-sS", "-f", "-L", "--max-redirs", "5", "--proto", protos, "--proto-redir", protos, "--connect-timeout", "20", "--max-filesize", "1048576", "-w", "%{url_effective}\n", "-o"]).arg(work.path().join("probe")).arg(&probe);
     let run = proc::run(c, Duration::from_secs(120), Some(&handle.cancel), |_| {}).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
     match run.ending {
@@ -423,11 +434,13 @@ fn resolve_mirror_once(handle: &Handle, repo: &str) -> Result<String, String> {
 /// mirror of `repo` is chosen and tried, [`MIRROR_TRIES`] runs at most (#320); a second run installs
 /// (or updates) only what the first one skipped. The mirror the run that worked used is given back; when
 /// the last run still met damaged packages the error names every mirror tried.
-fn tlmgr_on_mirror(handle: &Handle, notify: &dyn Fn(), stage: Stage, repo: &str, mut mirror: String, cmd: impl Fn(&str) -> Command) -> Result<String, String> {
+fn tlmgr_on_mirror(handle: &Handle, notify: &dyn Fn(), stage: Stage, repo: &str, mut mirror: String, cmd: impl Fn(&str, &Path) -> Command) -> Result<String, String> {
+    // the temporary folder of `tlmgr` is its own (SEC-060): not the shared one of the system
+    let tmp = WorkDir::new().map_err(|e| format!("no temporary folder ({e})"))?;
     let mut runs = 1;
     let mut tried = vec![mirror.clone()];
     loop {
-        match step(handle, notify, stage, "tlmgr", cmd(&mirror)) {
+        match step(handle, notify, stage, "tlmgr", cmd(&mirror, tmp.path())) {
             Err(e) if (e.contains(OLDER_MIRROR) || e.contains(DAMAGED_MIRROR)) && runs < MIRROR_TRIES => {
                 runs += 1;
                 mirror = resolve_mirror(handle, repo)?;
@@ -461,12 +474,27 @@ pub fn perl_problem() -> Option<String> {
 
 /// Whether this program runs as perl does.
 pub(super) fn check_perl_program(program: &str) -> Result<(), String> {
-    let mut c = crate::program::command(program);
+    let mut c = crate::program::confined(program, &tool_policy::probe(Duration::from_secs(20)));
     c.args(["-e", "1"]);
     match proc::run(c, Duration::from_secs(20), None, |_| {}) {
         Ok(r) if r.success() => Ok(()),
         _ => Err("TeX Live is installed with perl, and there is none on this computer: install perl first (for example `sudo apt install perl`, or Xcode's command line tools on a Mac), then try again.".into()),
     }
+}
+
+/// The tree of a TeX Live that its programs write in (what an install, an update and the font names database change);
+/// none for a TeX that is not a TeX Live tree.
+fn tree_of(engine: &Engine) -> Vec<PathBuf> {
+    engine.root().into_iter().collect()
+}
+
+/// `tlmgr <action> <names>` of `engine` on `mirror`, in the sandbox (SEC-060): it writes its tree and the private folder
+/// `tmp`, and connects to the mirror only.
+fn engine_tlmgr<S: AsRef<std::ffi::OsStr>>(engine: &Engine, mirror: &str, tmp: &Path, action: &[&str], names: &[S]) -> Command {
+    let ports = tool_policy::mirror_ports(mirror);
+    let mut tlmgr = engine.tool(tlmgr_name(), &Tool { write: &tree_of(engine), tmp: Some(tmp), ports: &ports, timeout: Some(STEP_TIMEOUT) });
+    tlmgr.args(["--repository", mirror]).args(action).args(names);
+    tlmgr
 }
 
 /// The managed TeX Live as an engine: the programs of `root`.
@@ -523,7 +551,7 @@ fn fonts_after(engine: Result<Engine, String>, handle: &Handle, notify: &dyn Fn(
 /// freshly resolved mirror, the database is rebuilt and the test document is tried once more. The
 /// install itself is complete whatever happens here: every failure is only what the caller says.
 fn fonts(engine: &Engine, handle: &Handle, notify: &dyn Fn(), repo: &str, mirrors: &mut Vec<String>) -> Result<(), String> {
-    let mut update = engine.command("luaotfload-tool");
+    let mut update = engine.tool("luaotfload-tool", &Tool { write: &tree_of(engine), timeout: Some(STEP_TIMEOUT), ..Tool::default() });
     update.arg("--update");
     // a failed update is not the end: the first LuaLaTeX run builds the database as well
     let update_failed = step(handle, notify, Stage::Fonts, "luaotfload-tool", update).err();
@@ -537,13 +565,9 @@ fn fonts(engine: &Engine, handle: &Handle, notify: &dyn Fn(), repo: &str, mirror
     let mut repair = || -> Result<(), String> {
         // a fresh mirror may be older than the installation as well: tried like the packages are (#320)
         let mirror = resolve_mirror(handle, repo)?;
-        let used = tlmgr_on_mirror(handle, notify, Stage::Fonts, repo, mirror, |m| {
-            let mut tlmgr = engine.command(tlmgr_name());
-            tlmgr.args(["--repository", m, "install", "--reinstall"]).args(FONT_PACKAGES);
-            tlmgr
-        })?;
+        let used = tlmgr_on_mirror(handle, notify, Stage::Fonts, repo, mirror, |m, tmp| engine_tlmgr(engine, m, tmp, &["install", "--reinstall"], &FONT_PACKAGES))?;
         add_mirror(mirrors, &used);
-        let mut rebuild = engine.command("luaotfload-tool");
+        let mut rebuild = engine.tool("luaotfload-tool", &Tool { write: &tree_of(engine), timeout: Some(STEP_TIMEOUT), ..Tool::default() });
         rebuild.args(["--update", "--force"]);
         step(handle, notify, Stage::Fonts, "luaotfload-tool", rebuild)
     };
@@ -567,7 +591,8 @@ fn install_into(env: &Env, partial: &Path, handle: &Handle, notify: &dyn Fn()) -
     let platform = platform().ok_or_else(|| format!("TeX Live has no installer for {} {}: install a TeX yourself and choose it in this page", std::env::consts::OS, std::env::consts::ARCH))?;
     check_perl()?;
     let _ = std::fs::remove_dir_all(partial);
-    std::fs::create_dir_all(partial.parent().unwrap_or(partial)).map_err(|e| format!("cannot make the data folder ({e})"))?;
+    // made here and not by `install-tl`: its sandbox may write in this folder only (SEC-060), and a folder that is not there cannot be named
+    std::fs::create_dir_all(partial).map_err(|e| format!("cannot make the data folder ({e})"))?;
     let work = WorkDir::new().map_err(|e| format!("no temporary folder ({e})"))?;
     let archive = work.path().join(installer_archive());
     let inst = work.path().join("installer");
@@ -579,28 +604,33 @@ fn install_into(env: &Env, partial: &Path, handle: &Handle, notify: &dyn Fn()) -
     let mut mirrors = vec![mirror.clone()];
     download(handle, &format!("{mirror}/{}", installer_archive()), &archive)?;
     // the system's tar: bsdtar on Windows 10 and later reads the zip as well
-    let mut tar = crate::program::command("tar");
+    // it reads the archive and writes only in the installer's folder, so no member of it can write anywhere else (SEC-060)
+    let mut tar = crate::program::confined("tar", &tool_policy::tar(&archive, &inst, STEP_TIMEOUT));
     tar.arg("-xf").arg(&archive).arg("-C").arg(&inst).arg("--strip-components=1");
     step(handle, notify, Stage::Unpack, "tar", tar).map_err(|e| format!("the installer could not be unpacked: {e}"))?;
     let profile_file = work.path().join("texlive.profile");
     crate::fsutil::create_new(&profile_file, profile(partial, platform).as_bytes()).map_err(|e| format!("the install profile could not be written ({e})"))?;
+    // the installer runs in the sandbox (SEC-060): it writes the tree it installs, its own folder and a temporary folder of
+    // its own, and connects to the mirror only
+    let tmp = work.path().join("tmp");
+    std::fs::create_dir(&tmp).map_err(|e| e.to_string())?;
+    let policy = tool_policy::installer(&inst, &profile_file, partial, &tmp, &mirror, STEP_TIMEOUT);
     let mut install_tl = if cfg!(windows) {
-        let mut c = crate::program::command(inst.join("install-tl-windows.bat"));
+        let mut c = crate::program::confined(inst.join("install-tl-windows.bat"), &policy);
         c.arg("-no-gui");
         c
     } else {
-        let mut c = crate::program::command("perl");
+        let mut c = crate::program::confined("perl", &policy);
         c.arg(inst.join("install-tl"));
         c
     };
+    install_tl.env("TMPDIR", &tmp).env("TEMP", &tmp).env("TMP", &tmp);
     install_tl.args(["-no-interaction", "-profile"]).arg(&profile_file).args(["-repository", &mirror]).current_dir(&inst);
     step(handle, notify, Stage::Base, "install-tl", install_tl)?;
     let bin = bin_dir_with(partial, tlmgr_name()).ok_or("install-tl made no tlmgr")?;
-    let used = tlmgr_on_mirror(handle, notify, Stage::Packages, repo, mirror, |m| {
-        let mut tlmgr = crate::program::command(bin.join(tlmgr_name()));
-        tlmgr.env("PATH", engine::path_with(&bin)).args(["--repository", m, "install"]).args(packages());
-        tlmgr
-    })?;
+    // `tlmgr` of the tree that was just made, as the engine of its programs
+    let fresh = Engine { confine: true, ..Engine::new(Kind::Managed, bin.clone()) };
+    let used = tlmgr_on_mirror(handle, notify, Stage::Packages, repo, mirror, |m, tmp| engine_tlmgr(&fresh, m, tmp, &["install"], &packages()))?;
     add_mirror(&mut mirrors, &used);
     if !bin.join(exe_name("lualatex")).is_file() || !bin.join(exe_name("biber")).is_file() {
         return Err("the install finished but lualatex or biber is missing".into());
@@ -619,11 +649,7 @@ pub fn update(env: &Env, handle: &Handle, notify: &dyn Fn()) -> Result<Done, Str
     notify();
     let mirror = resolve_mirror(handle, repo)?;
     let mut mirrors = vec![mirror.clone()];
-    let used = tlmgr_on_mirror(handle, notify, Stage::Update, repo, mirror, |m| {
-        let mut tlmgr = engine.command(tlmgr_name());
-        tlmgr.args(["--repository", m, "update", "--self", "--all"]);
-        tlmgr
-    })?;
+    let used = tlmgr_on_mirror(handle, notify, Stage::Update, repo, mirror, |m, tmp| engine_tlmgr(&engine, m, tmp, &["update", "--self", "--all"], &[] as &[&str]))?;
     add_mirror(&mut mirrors, &used);
     // the packages of the list the installation lacks, such as one that was put on the list after it was made (TEX-053)
     let lacking = WorkDir::new().map_err(|e| format!("no temporary folder ({e})")).and_then(|w| engine::missing_in(&engine, w.path())).unwrap_or_default();
@@ -644,11 +670,7 @@ fn mirror_of(mirrors: &[String]) -> String {
 /// `tlmgr install` of these packages of the list on `mirror` (and on fresh ones as in [`tlmgr_on_mirror`]);
 /// the mirror that worked.
 fn install_on_mirror(engine: &Engine, handle: &Handle, notify: &dyn Fn(), repo: &str, mirror: String, names: &[String]) -> Result<String, String> {
-    tlmgr_on_mirror(handle, notify, Stage::Packages, repo, mirror, |m| {
-        let mut tlmgr = engine.command(tlmgr_name());
-        tlmgr.args(["--repository", m, "install"]).args(names);
-        tlmgr
-    })
+    tlmgr_on_mirror(handle, notify, Stage::Packages, repo, mirror, |m, tmp| engine_tlmgr(engine, m, tmp, &["install"], names))
 }
 
 /// Install the packages of the list that the managed TeX Live lacks (TEX-052): `tlmgr install` of

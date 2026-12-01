@@ -30,8 +30,8 @@ handles cryptography has three further ways to do harm, and the design is built 
 shell; data on stdin, results on stdout; and **every result is read from the `--status-fd` lines**
 (`[GNUPG:] GOODSIG`, `VALIDSIG`, `BADSIG`, `ERRSIG`, `EXPKEYSIG`, `REVKEYSIG`, `TRUST_*`,
 `DECRYPTION_OKAY`, `DECRYPTION_FAILED`, `NO_SECKEY`, `SIG_CREATED`, `INV_RECP`, …), never from the
-human text and never from anything in the mail. `--status-fd 2` is used (stderr), so no extra file
-descriptor has to be passed to the child; only lines that start with `[GNUPG:] ` count, and the user-id
+human text and never from anything in the mail. For `gpg`, `--status-file` (a private temp file, not stderr, where text from a message could pose as a status line, SEC-043) is used, so no extra descriptor
+has to be passed to the child; only lines that start with `[GNUPG:] ` count, and the user-id
 text inside them is unescaped (`\x3a`) and shown as plain text.
 
 - **Why programs and not GPGME, Sequoia (`sequoia-openpgp`) or rPGP.** Shale's point in ADR-0007 §5 is

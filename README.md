@@ -15,6 +15,8 @@
 A native Rust notes app for the desktop: Linux, macOS and Windows (licensed under the GPL-3.0-or-later). Your vault is a plain folder of
 markdown files. Notes link to each other with `[[wiki links]]`.
 
+**User guide**: every feature, setting and shortcut, online for every version: <https://rabalyn.github.io/shale/guide/> (also built into the program under Help, and a zip, a PDF and a website with every release).
+
 - **Links you can see**: `[[Note]]` is **blue** when the note exists and **red** when it doesn't.
   Click a blue link to open the note. Click a red link to create the note and open it.
 - **A formatting toolbar and colours**: a row of buttons above the text for bold, headings, lists, links,
@@ -62,6 +64,7 @@ markdown files. Notes link to each other with `[[wiki links]]`.
 - **Feeds**: read your Mastodon and Bluesky timelines in Shale and save a post (or a whole
   thread by one author) as a note, with its pictures and a link back to the post; like, boost, reply,
   quote and write posts with pictures and alt text (a question comes before anything is posted).
+- **Zammad tickets as notes**: add a Zammad account in Settings (a token with `ticket.agent`, kept in the system keyring) and queries in the syntax of Zammad's search box; the tickets they find become notes with one section per article, their attachments and tags, synced in the background on the one computer the vault names (at start and every hour, resumable, asking before more than 2000 tickets). Shale only reads from Zammad and never deletes a note; your own text in them is kept. The folder is on the git sync's ignore list by default.
 - **Chat** (read-only): a Matrix client with end-to-end encryption: a Chat view with a room list of spaces and direct messages, threads, replies, edits, reactions, pictures and files. Sign in to your Matrix account in Settings (OAuth 2.0 or single sign-on in the browser, several accounts), verify the device with another device or the recovery key to read the old encrypted history, and save messages, threads and files into the vault or archive a room month by month (after a typed consent, searchable). Nothing is sent to the server: sending messages is a later phase. Release builds have it; from source build with `cargo build --features matrix`. The guide walks through [Matrix at TU Darmstadt](docs/userguide/Matrix%20at%20TU%20Darmstadt.md).
 - **Linked notes**: backlinks, unlinked mentions, outgoing links, outline, a local graph per note
   and a graph of the whole vault. Headings can be numbered (1, 1.1, 1.2), a note's title line hides a `YYMMDD_` date prefix, links to a heading
@@ -326,7 +329,7 @@ Other options:
 ## Keyboard
 
 Ctrl is Cmd on macOS. No default key is one that the system reserves (the app menu's Cmd+H, AltGr on Windows, the workspace keys of the Linux desktops), so macOS has other keys for six actions, named in the rows below; a key you set yourself is never refused for that reason. The keys below are the defaults of the shortcuts that can be changed in **Settings → Keybindings** (Change replaces the keys of an action, Add gives it one more, Clear leaves it without a key)
-(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode; a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the one exception is Ctrl+H, which is Find and replace in the editor and "keyboard one place to the left" everywhere else, and the Keybindings tab says so under both rows).
+(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode, the chat's input box (text box has the keyboard); a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the one exception is Ctrl+H, which is Find and replace in the editor and "keyboard one place to the left" everywhere else, and the Keybindings tab says so under both rows).
 Text editing keys and vim keys are fixed.
 The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from A to Z with its keys and the Keybindings section they are in.
 
@@ -360,6 +363,7 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 | Ctrl+Alt+V (macOS: Cmd+Opt+V; Windows: no key, bind one in Settings → Keybindings) | Paste as Markdown: the web page on the clipboard goes in at the cursor as Markdown (Ctrl+Shift+V stays a plain paste) |
 | Ctrl+F, F3 / Shift+F3 | Find in the open note: opens the find bar between the toolbar and the text (macOS: Cmd+F, and Cmd+G / Cmd+Shift+G because F3 is Mission Control); Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous one, Esc closes the bar and leaves the cursor on the match |
 | Ctrl+H (macOS: Cmd+Opt+F) | Find and replace in the open note, only while the text box has the keyboard (the scope Editor): opens the find bar with a second row, the field Replace and the buttons Replace and Replace all. **Replace** (or Enter in the field) replaces the current match and goes to the next one; **Replace all** (Ctrl+Enter) replaces every match in one undo step, inside the selected lines when In selection (the `[ ]` button) is on. With Regular expression on, `$1`, `${name}`, `$&`, `$$`, `\n` and `\t` work in the replacement. Elsewhere (file list, reading view, a note that cannot be changed) Ctrl+H keeps putting the keyboard one place to the left |
+| Ctrl+B, Ctrl+I, Ctrl+E, Ctrl+K | The formatting bar of the chat's input box, only while that box has the keyboard (the scope Chat input box): Bold `**x**`, Italic `*x*`, Code `` `x` `` and Link `[text](https://)`; they write Markdown only, and Ctrl+E is the code button there and not the reading view |
 | Alt+V, Alt+P, Alt+D, Alt+N | The buttons of the view header and tab bar of a note: edit / reading view, Markdown preview, the ⋯ menu (opens it), New tab |
 | Alt+1, Alt+2, Alt+3, Alt+4, Alt+5, Alt+6, Alt+7, Alt+8, Alt+9, Alt+0 | The ribbon items by position: the first ten icons of the ribbon, as shown (also after you reordered or removed some) |
 | Alt+, / Alt+. | Show or hide the left / right sidebar |
@@ -443,6 +447,10 @@ cargo test
 
 `scripts/land.sh` runs the tests with [cargo-nextest](https://nexte.st) (faster than `cargo test`),
 which it needs: `cargo install cargo-nextest --locked`. Without it a landing stops at the start and says so.
+Its checks all run even after one failed, so a failed run reports every failed step, test and podman suite
+at once (FORGE-024). `scripts/land.sh --check-only <branch>` is that check without landing (it merges
+like a landing but never pushes), it writes the failed tests to `<git dir>/land/failed-tests.txt`, and
+`scripts/land.sh --rerun-failed <branch>` runs only those tests and the podman suites that failed.
 
 The tests also run against a real vault if there is one: put notes, drawings and files into
 `notes/` next to `Cargo.toml` (it is not committed), or point `SHALE_TEST_VAULT` at a folder.
@@ -456,7 +464,7 @@ demos of `tex_env`) copy its full `.log` into that folder before its work folder
 
 CI also measures line coverage (`cargo llvm-cov`; gaps and the ratchet in
 [docs/coverage.md](docs/coverage.md)) and runs the real-server CalDAV and mail suites in podman
-(`cargo test -- --ignored calendar::env_tests` / `mail_env`, see [tests/caldav-env](tests/caldav-env/README.md)).
+(`cargo test -- --ignored calendar::env_tests` / `mail_env` / `zammad::env_tests`, see [tests/caldav-env](tests/caldav-env/README.md) and [tests/zammad-env](tests/zammad-env/README.md)).
 
 The macOS and Windows code can be checked on Linux before pushing (DEV-015):
 

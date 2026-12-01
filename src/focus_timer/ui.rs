@@ -26,13 +26,13 @@ pub(super) struct Picture {
 const PICTURE_MAX: u32 = 2048;
 
 fn load_picture(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
-    let mut img = image::open(path).ok()?;
+    let mut img = crate::limits::open_image(path)?;
     if img.width() > PICTURE_MAX || img.height() > PICTURE_MAX {
         img = img.thumbnail(PICTURE_MAX, PICTURE_MAX);
     }
     let img = img.to_rgba8();
     let color = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
-    Some(ctx.load_texture(format!("focus-overlay-{}", path.display()), color, egui::TextureOptions::LINEAR))
+    Some(crate::limits::load_texture(ctx, format!("focus-overlay-{}", path.display()), color, egui::TextureOptions::LINEAR))
 }
 
 impl super::FocusTimer {

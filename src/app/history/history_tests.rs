@@ -35,6 +35,7 @@ pub(super) fn setup(tag: &str, git_init: bool) -> T {
     std::fs::create_dir_all(&vault).unwrap();
     if git_init {
         assert!(std::process::Command::new("git").arg("-C").arg(&vault).args(["init", "--quiet"]).envs(hermetic().env.iter().cloned()).status().unwrap().success());
+        crate::gitsync::known::trust(&vault).unwrap();
     }
     write(&vault, "Note.md", "one\n");
     T { app: ShaleApp::build(AppOptions { screenshot: None, vault: Some(vault.clone()), view: None, keys: None }, false), ctx: egui::Context::default(), root, vault }

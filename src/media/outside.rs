@@ -13,7 +13,7 @@
 //! (exports, copy-in, the vault check), and [`look`], which frames use: the disk is asked on a
 //! worker and the answer is kept (MEDIA-024).
 
-use super::{file_uri_path, media_kind, Kind};
+use super::{file_uri_path_for, media_kind, Kind};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
@@ -76,7 +76,9 @@ pub fn spot(target: &str) -> Option<Spot> {
         let (name, rest) = rest.split_once('/')?;
         return (!name.is_empty() && media_kind(Path::new(rest)).is_some()).then(|| Spot::Library { name: name.to_string(), rest: rest.to_string() });
     }
-    let path = file_uri_path(t)?;
+    // the parsing keeps a network path (`file:////host/share/…`), so that the link shows what it names;
+    // `target` then refuses to touch it (SEC-036)
+    let path = file_uri_path_for(t, cfg!(windows))?;
     media_kind(&path).is_some().then_some(Spot::File(path))
 }
 
@@ -93,6 +95,10 @@ pub enum Outside {
     Found { abs: PathBuf, kind: Kind },
     /// The path is clear but nothing is there (a moved disk, a deleted file).
     Missing { abs: PathBuf },
+    /// A file link names another computer (`\\host\share`, `/net/host`) or a device path: nothing
+    /// is read from it, not even to look whether it is there, because that would contact the other
+    /// computer (SEC-036).
+    NetworkHost { abs: PathBuf, host: String },
 
     /// A library link whose library this device has not set up.
     NoLibrary(String),
@@ -106,10 +112,37 @@ impl Outside {
         match self {
             Outside::Found { .. } => None,
             Outside::Missing { abs } => Some(format!("Not found: {}", abs.display())),
+            Outside::NetworkHost { host, .. } => Some(format!("Not opened: this file link points to another computer ({host}); Shale does not read files from the network through a link")),
             Outside::NoLibrary(name) => Some(format!("Library “{name}” is not set up on this device")),
             Outside::LeavesLibrary { name } => Some(format!("This link leaves the library folder “{name}”")),
         }
     }
+}
+
+/// The other computer a path of a file link names, or a label for a device path, when it is not a
+/// file of this computer: `\\host\share\…` (also written `\\?\UNC\host\…`), the device forms
+/// `\\?\` and `\\.\`, and the automounted network folders `/net/host/…` and `/Network/…` of
+/// macOS and Unix. Pure text, so every system tests every form; the disk is never asked (SEC-036).
+pub fn network_host(path: &Path) -> Option<String> {
+    let s = path.to_string_lossy();
+    let host_of = |rest: &str| rest.split(['\\', '/']).next().filter(|h| !h.is_empty()).unwrap_or("?").to_string();
+    for unc in [r"\\?\UNC\", r"\\.\UNC\"] {
+        if let Some(rest) = s.strip_prefix(unc) {
+            return Some(host_of(rest));
+        }
+    }
+    if s.starts_with(r"\\?\") || s.starts_with(r"\\.\") {
+        return Some("a device path".into());
+    }
+    if let Some(rest) = s.strip_prefix(r"\\") {
+        return Some(host_of(rest));
+    }
+    for auto in ["/net/", "/Network/"] {
+        if let Some(rest) = s.strip_prefix(auto) {
+            return Some(host_of(rest));
+        }
+    }
+    None
 }
 
 /// The path inside `library` that `rest` names, or None when it would leave it: only plain names
@@ -131,7 +164,12 @@ fn inside(library: &Path, rest: &str) -> Option<PathBuf> {
 /// Library names match in any case; a library with an empty folder is not set up.
 fn target(spot: &Spot, libraries: &[Library]) -> Result<(PathBuf, Kind), Outside> {
     let abs = match spot {
-        Spot::File(path) => path.clone(),
+        Spot::File(path) => {
+            if let Some(host) = network_host(path) {
+                return Err(Outside::NetworkHost { abs: path.clone(), host });
+            }
+            path.clone()
+        }
         Spot::Library { name, rest } => {
             let Some(lib) = libraries.iter().find(|l| l.name.eq_ignore_ascii_case(name) && !l.path.as_os_str().is_empty()) else { return Err(Outside::NoLibrary(name.clone())) };
             inside(&lib.path, rest).ok_or_else(|| Outside::LeavesLibrary { name: name.clone() })?
@@ -233,6 +271,42 @@ mod tests {
         assert_eq!(file_uri_path_for("file:///usr/a.mp4", true), Some(PathBuf::from(r"\usr\a.mp4")));
         // whichever system this is, the link is a file link
         assert!(matches!(spot(uri), Some(Spot::File(_))));
+    }
+
+    // spec: MEDIA-015, SEC-036
+    #[test]
+    fn a_file_link_to_another_computer_or_a_device_is_never_looked_up() {
+        for (p, host) in [
+            (r"\\nas\share\a.mp4", "nas"),
+            (r"\\?\UNC\nas\share\a.mp4", "nas"),
+            (r"\\.\UNC\nas\s\a.mp4", "nas"),
+            (r"\\?\C:\a.mp4", "a device path"),
+            (r"\\.\X\a.mp4", "a device path"),
+            ("/net/nas/a.mp4", "nas"),
+            ("/Network/Servers/nas/a.mp4", "Servers"),
+        ] {
+            assert_eq!(network_host(Path::new(p)).as_deref(), Some(host), "{p}");
+            // nothing asks the disk: the answer is the same for any path, there or not
+            let out = resolve(&Spot::File(PathBuf::from(p)), &[]);
+            assert!(matches!(&out, Outside::NetworkHost { host: h, .. } if h == host), "{p}: {out:?}");
+            assert!(out.notice().unwrap().contains("another computer"));
+        }
+        for p in ["/home/ada/a.mp4", "/netflix/a.mp4", "/mnt/nas/a.mp4", r"C:\Users\a.mp4", "relative/a.mp4"] {
+            assert_eq!(network_host(Path::new(p)), None, "{p}");
+        }
+        // the Windows address form: parsed, so the link says what it names, and refused where code reads files
+        let uri = "file:////nas/share/a.mp4";
+        assert!(matches!(spot_for_windows(uri), Some(Spot::File(p)) if network_host(&p).as_deref() == Some("nas")));
+        assert_eq!(crate::media::file_uri_path_for(uri, true).filter(|p| network_host(p).is_none()), None);
+        // a library on a network folder is the person's own setting: still fine
+        let libs = [lib("Nas", r"\\nas\media")];
+        assert!(!matches!(target(&library("Nas", "a.mp4"), &libs), Err(Outside::NetworkHost { .. })));
+    }
+
+    /// `spot` as Windows reads an address, on every system.
+    fn spot_for_windows(uri: &str) -> Option<Spot> {
+        let path = file_uri_path_for(uri, true)?;
+        media_kind(&path).is_some().then_some(Spot::File(path))
     }
 
     // spec: MEDIA-014

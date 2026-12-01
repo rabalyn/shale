@@ -2,7 +2,9 @@
 //! folder, then shown from the file (`media::texture`). The window never waits for the network.
 //!
 //! Each address is asked for once (`get` queues it); a file already in the cache folder is used
-//! without a download. An absolute file path instead of an address is used as it is (demo posts).
+//! without a download. An absolute file path instead of an address is used only when it lies in the
+//! cache folder or in the demo pictures' folder; any other path (a server may send one, and on
+//! Windows it may name another computer) is refused (SEC-036).
 
 use eframe::egui;
 use std::collections::HashMap;
@@ -23,6 +25,7 @@ enum Slot {
 type Slots = Arc<Mutex<HashMap<String, Slot>>>;
 
 pub struct ImageCache {
+    dir: PathBuf,
     slots: Slots,
     queue: Sender<String>,
 }
@@ -54,6 +57,12 @@ fn cached(dir: &Path, url: &str) -> Option<PathBuf> {
     EXTS.iter().map(|e| dir.join(format!("{stem}.{e}"))).find(|p| p.is_file())
 }
 
+/// Whether `path` is a file of one of the folders `roots`, by its name alone (no `..`, no network or
+/// device form): the picture loader never opens a path a server named (SEC-036).
+fn own_file(path: &Path, roots: &[&Path]) -> bool {
+    crate::media::outside::network_host(path).is_none() && !path.components().any(|c| matches!(c, std::path::Component::ParentDir)) && roots.iter().any(|r| path.starts_with(r))
+}
+
 /// Fetch one address into the cache folder (blocking).
 pub(crate) fn fetch(dir: &Path, url: &str) -> Result<PathBuf, String> {
     if let Some(p) = cached(dir, url) {
@@ -80,6 +89,7 @@ pub fn cache_files(dir: &Path) -> Vec<crate::data_usage::files::FileEntry> {
 impl ImageCache {
     /// `ctx` is asked to repaint whenever a picture arrives.
     pub fn new(ctx: &egui::Context, dir: PathBuf) -> ImageCache {
+        let own_dir = dir.clone();
         let slots: Slots = Arc::default();
         let (tx, rx) = channel::<String>();
         let rx = Arc::new(Mutex::new(rx));
@@ -97,7 +107,7 @@ impl ImageCache {
                 |_| {},
             );
         }
-        ImageCache { slots, queue: tx }
+        ImageCache { dir: own_dir, slots, queue: tx }
     }
 
     /// The file of this picture, once it is here. The first call for an address starts the download.
@@ -105,10 +115,15 @@ impl ImageCache {
         if url.is_empty() {
             return None;
         }
-        if url.starts_with('/') || Path::new(url).is_absolute() {
-            return Some(PathBuf::from(url));
-        }
         let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        if url.starts_with(['/', '\\']) || Path::new(url).is_absolute() {
+            let path = PathBuf::from(url);
+            if own_file(&path, &[&self.dir, &super::demo::picture_dir()]) {
+                return Some(path);
+            }
+            slots.insert(url.to_string(), Slot::Failed);
+            return None;
+        }
         match slots.get(url) {
             Some(Slot::Ready(p)) => Some(p.clone()),
             Some(_) => None,
@@ -150,11 +165,10 @@ mod tests {
     // spec: SOC-015
     // spec: SOC-013
     #[test]
-    fn local_files_are_used_as_they_are_and_names_are_stable() {
+    fn names_are_stable_and_an_address_that_is_not_allowed_fails_once() {
         let ctx = egui::Context::default();
         let dir = test_dir::TestDir::new("img");
         let c = ImageCache::new(&ctx, dir.to_path_buf());
-        assert_eq!(c.get("/tmp/x.png"), Some(PathBuf::from("/tmp/x.png")));
         assert_eq!(c.get(""), None);
         assert_eq!(fnv("https://a.test/x.jpg"), fnv("https://a.test/x.jpg"));
         assert_ne!(fnv("https://a.test/x.jpg"), fnv("https://a.test/y.jpg"));
@@ -170,6 +184,24 @@ mod tests {
         }
         assert!(c.failed("http://example.invalid/x.png"));
         assert_eq!(c.pending(), 0);
+    }
+
+    // spec: SEC-036
+    #[test]
+    fn a_path_a_server_names_is_refused_and_only_files_of_the_cache_and_the_demo_folder_are_used() {
+        let ctx = egui::Context::default();
+        let dir = test_dir::TestDir::new("img-paths");
+        let c = ImageCache::new(&ctx, dir.to_path_buf());
+        let own = dir.join("0123456789abcdef.png");
+        assert_eq!(c.get(&own.to_string_lossy()), Some(own.clone()), "a file of the cache folder");
+        let demo = super::super::demo::picture_dir().join("demo-a.png");
+        assert_eq!(c.get(&demo.to_string_lossy()), Some(demo));
+        let outside = std::env::temp_dir().join("other-folder").join("x.png");
+        for bad in [outside.to_string_lossy().into_owned(), format!("{}/../x.png", dir.display()), r"\\nas\share\x.png".to_string(), "/net/nas/x.png".to_string(), r"\\?\C:\x.png".to_string(), "/etc/passwd".to_string()] {
+            assert_eq!(c.get(&bad), None, "{bad}");
+            assert!(c.failed(&bad), "{bad}: a placeholder, not a wait");
+        }
+        assert_eq!(c.pending(), 0, "nothing is fetched for a path");
     }
 
     // spec: SOC-013

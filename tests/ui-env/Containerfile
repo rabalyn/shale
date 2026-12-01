@@ -1,0 +1,33 @@
+# The image the UI tests run Shale in (DEV-086, tests/ui-env/README.md): a host-built binary is mounted into it, so it holds only
+# what the binary loads at run time: a virtual X display (Xvfb), Mesa's software OpenGL and Vulkan drivers (llvmpipe, lavapipe),
+# the X, xkbcommon and ALSA libraries winit and the audio code load, fontconfig with a font and the CA bundle.
+#
+# The base is Arch Linux, pinned by the digest of the image index. Why Arch: the binary is built on the developer's machine
+# (CachyOS/Arch, glibc 2.44) and needs a glibc at least as new as the symbols it uses; a binary built there needs GLIBC_2.44
+# (`cosh`, `sinh` of libm), which Fedora 44 (2.43) and Debian/Ubuntu do not have yet. The official Arch image has amd64 only; for
+# arm64 the base is the Arch Linux ARM image `menci/archlinuxarm` (an unofficial image, also pinned by the digest of its index, which
+# also lists arm64: that one is not tried on an arm64 machine yet). `ui-env.sh` picks the base by the CPU of the host and passes it
+# as BASE. `ui-env.sh check` runs `ldd` on the binary in the image and fails on a glibc or library it does not find.
+# Updating: pull the new tag, copy the index digest from `podman image inspect --format '{{.RepoDigests}}'` (the registry's
+# `Docker-Content-Digest` header for the other one), and note it in the change. The tag of the built image is made from the hash of
+# this file and the CPU, so a change here rebuilds it. The packages are upgraded to the mirrors' state at build time (once, not at
+# run time: the container has no network), so two builds weeks apart may carry another Mesa.
+ARG BASE_AMD64=docker.io/library/archlinux:base@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d
+ARG BASE_ARM64=docker.io/menci/archlinuxarm:base@sha256:3c8ac645c989ebec9c75caa5382e4c890a9703fec201b24e589b3986bcaa0fcf
+ARG BASE=${BASE_AMD64}
+FROM ${BASE}
+
+RUN pacman -Syu --noconfirm --needed \
+        xorg-server-xvfb xorg-xauth \
+        mesa vulkan-swrast vulkan-icd-loader libglvnd \
+        libx11 libxcursor libxrandr libxi libxinerama libxcb libxkbcommon libxkbcommon-x11 xkeyboard-config \
+        wayland alsa-lib fontconfig ttf-dejavu \
+        ca-certificates iproute2 procps-ng \
+    && pacman -Scc --noconfirm \
+    && rm -rf /var/cache/pacman /var/lib/pacman/sync/*
+
+# no user data, no display manager, no session bus: the entry point (ui-env.sh run) sets the profile
+ENV LIBGL_ALWAYS_SOFTWARE=1 \
+    GALLIUM_DRIVER=llvmpipe \
+    LANG=C.UTF-8
+WORKDIR /

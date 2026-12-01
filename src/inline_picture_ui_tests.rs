@@ -145,3 +145,65 @@ fn edit_114_a_picture_in_a_table_cell_is_drawn_in_the_cell() {
     let broken = read("| A | B |\n|---|---|\n| one | go ![[broken.png]] on |\n", vec![]);
     assert!(broken.pictures.is_empty() && !broken.has_hidden_text("go "), "an unreadable picture is link text in a cell too");
 }
+
+// spec: EDIT-191
+#[test]
+fn edit_191_a_picture_with_a_small_size_is_drawn_in_the_line_at_that_size() {
+    // 15 points of text: the line is 22.5 high, icon.png is 40 x 30
+    for link in ["![[icon.png|18]]", "![[icon.png|Spell|18]]", "![[icon.png|18x18]]"] {
+        let text = format!("an icon {link} here\n");
+        let frame = read(&text, vec![]);
+        assert_eq!(frame.pictures.len(), 1, "{link}: {:?}", frame.pictures);
+        let (pic, line) = (frame.pictures[0], frame.text("an icon"));
+        let height = if link.ends_with("18x18]]") { 18.0 } else { 13.5 };
+        assert!((pic.width() - 18.0).abs() < 0.6 && (pic.height() - height).abs() < 0.6, "{link}: the size of the link: {:?}", pic.size());
+        assert!((pic.max.y - (baseline(line) + 0.2 * 22.5)).abs() < 1.0, "{link}: sits like a letter: {} {}", pic.max.y, baseline(line));
+        assert!(frame.has_hidden_text("an icon"), "{link}: the link text is invisible");
+        // one line of text: the words after it are on the row of the words before it
+        assert_eq!(line.2.rows.len(), 1, "{link}: one row");
+        let plain = read("an icon here\n", vec![]);
+        assert_eq!(line.2.size().y, plain.text("an icon").2.size().y, "{link}: no taller than text");
+    }
+    // two icons in one line
+    let two = read("a ![[icon.png|18]] b ![[icon.png|18]] c\n", vec![]);
+    assert_eq!(two.pictures.len(), 2);
+    assert!((two.pictures[0].center().y - two.pictures[1].center().y).abs() < 0.5 && two.pictures[0].max.x < two.pictures[1].min.x);
+    assert_eq!(two.text("a ").2.rows.len(), 1);
+}
+
+// spec: EDIT-191
+#[test]
+fn edit_191_a_picture_with_a_large_size_or_none_is_as_before() {
+    // 50 wide is 37.5 high: more than 1.5 lines (33.75), so 0.9 of the line as in EDIT-114
+    for link in ["![[icon.png|50]]", "![[icon.png]]", "![[icon.png|Spell]]"] {
+        let frame = read(&format!("an icon {link} here\n"), vec![]);
+        assert_eq!(frame.pictures.len(), 1, "{link}");
+        assert!((frame.pictures[0].height() - 20.25).abs() < 0.6, "{link}: {:?}", frame.pictures[0].size());
+    }
+    // alone on its line, a small size is a block of that size
+    let frame = read("![[icon.png|18]]\n", vec![]);
+    assert!(frame.pictures.is_empty() && frame.blocks.len() == 1, "{:?} {:?}", frame.pictures, frame.blocks);
+    assert!((frame.blocks[0].width() - 18.0).abs() < 0.6, "{:?}", frame.blocks[0].size());
+}
+
+// spec: EDIT-191
+#[test]
+fn edit_191_a_picture_taller_than_the_line_makes_its_row_taller_and_stays_inside_it() {
+    // 15 points of text: the line is 22.5; icon.png is 40 x 30, so `|40` is 30 high, 1.5 lines at most
+    let plain = read("an icon here\n\nnext\n", vec![]);
+    let tall = read("an icon ![[icon.png|40]] here\n\nnext\n", vec![]);
+    assert_eq!(tall.pictures.len(), 1);
+    let (pic, line) = (tall.pictures[0], tall.text("an icon"));
+    assert!((pic.height() - 30.0).abs() < 0.6, "{:?}", pic.size());
+    let (low, high) = (plain.text("an icon").2.size().y, line.2.size().y);
+    assert!(high > low + 6.0 && high < low + 9.0, "the row grew by what the picture is taller than the line: {low} {high}");
+    let row = Rect::from_min_size(line.1, line.2.size());
+    assert!(pic.min.y >= row.min.y - 1.0 && pic.max.y <= row.max.y + 3.0, "the picture is in its row {row:?}: {pic:?}");
+    // the next paragraph is below it
+    let next = tall.text("next");
+    assert!(next.1.y >= pic.max.y, "no overlap with the next line: {} {}", next.1.y, pic.max.y);
+    // an icon as high as the line leaves the row as it is
+    let level = read("an icon ![[icon.png|30]] here\n\nnext\n", vec![]);
+    assert!((level.pictures[0].height() - 22.5).abs() < 0.6);
+    assert_eq!(level.text("an icon").2.size().y, low);
+}

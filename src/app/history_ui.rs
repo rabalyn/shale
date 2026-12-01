@@ -78,7 +78,7 @@ impl ShaleApp {
                 theme::hint(ui, why);
             }
             None => {
-                let own = self.vault.as_ref().is_some_and(|v| crate::gitsync::is_repo(&v.root));
+                let own = self.vault.as_ref().is_some_and(|v| crate::gitsync::uses_repo(&v.root));
                 let place = if own { "in the git repository of the vault (the .git folder)".to_string() } else { format!("on this computer, outside the vault, in {}", self.usage.places.history.display()) };
                 theme::hint(ui, format!("Versions are kept {place}. Nothing is written into the vault except a small file .shale/history-id."));
                 theme::hint(ui, thinning_note(!own));

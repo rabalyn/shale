@@ -142,7 +142,8 @@ pub fn snapshot(st: &ChatState, only: Option<&ChatRef>) -> Snapshot {
             let room_name = a.rooms.get(&id.room).map(|r| r.name.clone()).unwrap_or_default();
             for item in &tl.items {
                 let TimelineItem::Event(e) = item else { continue };
-                let Some(text) = text_of(e) else { continue };
+                // (a local echo has no event id yet, CHAT-511)
+                let Some(text) = text_of(e).filter(|_| e.send.is_none()) else { continue };
                 // (a message of a thread is in the timeline of the room and in that of the thread)
                 if seen.insert((chat.clone(), e.event_id.clone())) {
                     let who = fold(&format!("{} {}", e.sender.name, e.sender.user_id));

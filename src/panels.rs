@@ -65,8 +65,12 @@ impl ShaleApp {
             }
             // a click on a room opens it in a chat tab (CHAT-109)
             crate::sidebar::Item::Chat => {
-                if let Some(p) = self.side.panes.chat.show(ui, &self.chat, &self.cfg.chat_accounts) {
+                if let Some(p) = self.side.panes.chat.show(ui, &mut self.chat, &self.cfg.chat_accounts, self.cfg.chat_archive_attachments) {
                     self.actions.push(Action::OpenChat { chat: p.chat, new_tab: p.new_tab });
+                }
+                // the right-click menu of a room (CHAT-461)
+                for a in std::mem::take(&mut self.side.panes.chat.asks) {
+                    self.chat_ask(a);
                 }
             }
             _ => {}

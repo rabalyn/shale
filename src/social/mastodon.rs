@@ -317,7 +317,7 @@ pub fn parse_status(s: &Value, server: &str) -> Option<Post> {
 }
 
 pub(super) fn parse_account(a: &Value, server: &str) -> Author {
-    Author { id: text(&a["id"]), handle: full_acct(&text(&a["acct"]), server), display_name: text(&a["display_name"]), profile_url: text(&a["url"]), avatar_url: text(&a["avatar"]) }
+    Author { id: text(&a["id"]), handle: full_acct(&text(&a["acct"]), server), display_name: crate::remote_text::plain_name(&text(&a["display_name"])), profile_url: text(&a["url"]), avatar_url: text(&a["avatar"]) }
 }
 
 fn parse_media(m: &Value, post_id: &str) -> Option<Media> {

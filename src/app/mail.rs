@@ -20,7 +20,7 @@ impl ShaleApp {
         match &self.vault {
             Some(v) if self.mail.vault.as_ref().is_none_or(|i| i.generation != v.generation || i.root != v.root) => {
                 let files = v.files.iter().take(50_000).map(|f| (crate::vault::rel_to_string(&f.rel), f.kind == crate::vault::FileKind::Note)).collect();
-                let people = crate::import::people::addresses(v, &self.vdata.settings.people_dir);
+                let people = crate::import::people::addresses(v, &self.vdata.settings.book_folders());
                 self.mail.vault = Some(crate::mail::compose_ui::VaultInfo { root: v.root.clone(), generation: v.generation, files, people });
             }
             None => self.mail.vault = None,
@@ -168,6 +168,8 @@ impl ShaleApp {
                 };
                 match crate::media::save_bytes(&v.root, &att.name, &att.data, crate::media::local_date()) {
                     Ok(rel) => {
+                        // marked as coming from outside, so the system asks before it runs anything (SEC-035)
+                        let _ = crate::opener::mark_downloaded(&v.root.join(&rel));
                         self.toast(format!("Saved as {}", rel_to_string(&rel)));
                         self.actions.push(super::Action::Rescan);
                     }

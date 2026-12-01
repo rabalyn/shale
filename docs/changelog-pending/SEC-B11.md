@@ -1,0 +1,3 @@
+### Security
+
+- **Chat, network and notification hardening** (SEC-050 to SEC-052, SEC-028): a message of an encrypted room from an unverified sender or device, or sent unencrypted, now shows a badge and gets a marker in the saved chat; the host of a `did:web` account and the addresses of pictures and files of posts and notes are reached only on the public internet; redirects are checked before they are followed and the login goes only to the server it was meant for (CalDAV discovery asks only the entered server); a Matrix homeserver must be https; the body of a desktop notification is shown as text; every ffmpeg and ffprobe run reads only the file itself, as the container it really is.

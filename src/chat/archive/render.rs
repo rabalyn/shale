@@ -50,10 +50,10 @@ pub fn missing_attachment(a: &Attachment) -> String {
 }
 
 /// The line of a block that links the saved file of its attachment, if it has one: a line that is
-/// only a link or an embed of a file in the media folder.
+/// only a link or an embed of a file in the media folder (the last one: the archive writes it after the text).
 pub fn saved_attachment_line(block: &str) -> Option<String> {
     let dir = format!("[[{}/", crate::media::MEDIA_DIR);
-    block.lines().map(str::trim).find(|l| (l.starts_with(&dir) || l.starts_with(&format!("!{dir}"))) && l.ends_with("]]")).map(String::from)
+    block.lines().map(str::trim).rev().find(|l| (l.starts_with(&dir) || l.starts_with(&format!("!{dir}"))) && l.ends_with("]]")).map(String::from)
 }
 
 /// The text of a message as Markdown: the formatted body as for a post, else the plain text.
@@ -62,7 +62,7 @@ fn text_of(m: &Message) -> String {
         Some(html) => crate::social::markup::html_to_markdown(html),
         None => m.body.clone(),
     };
-    md.lines().map(super::transcript::defang).collect::<Vec<_>>().join("\n").trim().to_string()
+    md.lines().map(|l| crate::remote_text::neutralise(&super::transcript::defang(l))).collect::<Vec<_>>().join("\n").trim().to_string()
 }
 
 /// "👍 2 (Ada, Ben) · 🎉 1 (Carla)".
@@ -130,6 +130,14 @@ fn content_parts(e: &EventItem, attachment: Option<&str>) -> Option<Vec<String>>
 /// What a block that cannot be read starts with (CHAT-405).
 pub const WARNING: &str = "> [!warning]";
 
+/// What the marker of a message that cannot be vouched for starts with (SEC-052): a callout at the end of the block.
+pub const SHIELD: &str = "> [!caution] ";
+
+/// The marker line of an event whose shield says something; None for a sound one.
+fn shield_line(e: &EventItem) -> Option<String> {
+    e.shield.words().map(|w| format!("{SHIELD}{w}"))
+}
+
 /// The block of a deleted message (CHAT-410): all it says.
 pub const DELETED: &str = "*Message deleted*";
 
@@ -145,6 +153,7 @@ pub fn refreshed(old: &str, e: &EventItem) -> Option<String> {
     let (lead, core, trail) = split_extras(old);
     let kept = saved_attachment_line(&core);
     let parts = content_parts(e, kept.as_deref())?;
+    let trail = trail.into_iter().filter(|p| !p.starts_with(SHIELD)).chain(shield_line(e));
     Some(lead.into_iter().chain(parts).chain(trail).collect::<Vec<_>>().join("\n\n"))
 }
 
@@ -157,7 +166,7 @@ fn split_extras(block: &str) -> (Vec<String>, String, Vec<String>) {
         lead.push(paras.remove(0).to_string());
     }
     let mut trail = vec![];
-    while paras.len() > 1 && paras.last().is_some_and(|p| !p.contains('\n') && (p.starts_with("Reactions: ") || is_thread_count(p))) {
+    while paras.len() > 1 && paras.last().is_some_and(|p| !p.contains('\n') && (p.starts_with("Reactions: ") || p.starts_with(SHIELD) || is_thread_count(p))) {
         trail.insert(0, paras.pop().unwrap_or_default().to_string());
     }
     (lead, paras.join("\n\n"), trail)
@@ -198,6 +207,7 @@ pub fn message(e: &EventItem, attachment: Option<&str>, cx: &Cx) -> Option<Msg> 
     if !e.reactions.is_empty() {
         parts.push(reactions_line(e));
     }
+    parts.extend(shield_line(e));
     Some(Msg { anchor: anchor(&e.event_id), stamp: local_stamp(e.ts, false), sec: e.ts.rem_euclid(60) as u32, name: inline(&e.sender.name), user: e.sender.user_id.replace(char::is_whitespace, ""), body: parts.join("\n\n") })
 }
 
@@ -301,6 +311,28 @@ pub(crate) mod tests {
         assert_eq!(body(redacted), "*Message deleted*");
         let utd = data.events[DEV].iter().find(|e| matches!(e.content, Content::Undecryptable(_))).unwrap();
         assert_eq!(body(utd), "> [!warning] Unable to decrypt: the sender has not shared the key for this message with this device yet");
+    }
+
+    // spec: CHAT-539, SEC-052
+    #[test]
+    fn a_message_that_cannot_be_vouched_for_carries_a_marker_that_a_refresh_keeps_and_updates() {
+        use crate::chat::{Reaction, Shield};
+        let mut e = demo_event("Back from lunch");
+        assert!(!body(&e).contains("[!caution]"), "a sound message has no marker");
+        e.shield = Shield::Unverified;
+        e.reactions = vec![Reaction { key: "👍".into(), senders: vec!["Ben Weber".into()], own: false }];
+        let marked = body(&e);
+        assert!(marked.starts_with("Back from lunch.") && marked.ends_with(&format!("{SHIELD}{}", Shield::Unverified.words().unwrap())), "{marked}");
+        assert!(marked.contains("Reactions: 👍 1 (Ben Weber)\n\n> [!caution] Not verified"), "{marked}");
+        // read again, now sent in the clear: the one marker is the new one, the reactions stay
+        let mut now = e.clone();
+        now.shield = Shield::InTheClear;
+        let again = refreshed(&marked, &now).unwrap();
+        assert_eq!(again.matches("[!caution]").count(), 1, "{again}");
+        assert!(again.contains("Not encrypted") && again.contains("Reactions: 👍 1"), "{again}");
+        // and a sound one loses it
+        now.shield = Shield::Sound;
+        assert!(!refreshed(&marked, &now).unwrap().contains("[!caution]"));
     }
 
     // spec: CHAT-438, CHAT-440
@@ -408,7 +440,7 @@ pub(crate) mod tests {
         if let Content::Message(m) = &mut cap.content {
             m.body = "The build graph".into();
         }
-        assert_eq!(body(&cap), "The build graph\n\n_Attachment not saved: build-graph.png (84 kB)_");
+        assert_eq!(body(&cap), "The build graph\n\n_Attachment not saved: build-graph.png (200 kB)_");
     }
 
     // spec: CHAT-405

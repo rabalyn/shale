@@ -75,7 +75,7 @@ impl Hub {
 
     async fn sign_in_account(&self, id: &str, key: &str, target: &Target, legacy: bool, cancel: Arc<AtomicBool>) -> Result<Record, String> {
         self.out.send(Event::SignInProgress { step: SignInStep::Discovering });
-        let client = build_client(Source::Discover(&target.server), &self.layout.store_dir(id), key).await?;
+        let client = build_client(Source::Discover(&target.server), &self.layout.store_dir(id), key, self.send_policy().exclude_insecure).await?;
         let oauth_server = if legacy {
             None
         } else {

@@ -6,6 +6,7 @@
 
 use super::accounts::{self, Layout, Method, Record};
 use super::{AccountInfo, Event};
+use crate::chat::{ChatUpdate, SendPolicy};
 use crate::fsutil;
 use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::authentication::oauth::{ClientId, OAuthSession, UserSession};
@@ -68,6 +69,8 @@ pub(super) struct Hub {
     restoring: tokio::sync::Mutex<()>,
     /// The chat of each account that has one (CHAT-150).
     pub(super) chats: Mutex<HashMap<String, super::chat_rt::Slot>>,
+    /// The sending settings (CHAT-516, CHAT-517): shared with every account's chat, read wherever a client is built.
+    pub(super) policy: Arc<Mutex<SendPolicy>>,
 }
 
 /// Where a client finds its homeserver.
@@ -115,21 +118,33 @@ pub(super) async fn clear_media_cache(client: &Client) -> Result<u64, String> {
 
 /// A client for one account with its encrypted store in `dir`. The folder is owner-only (DATA-014). Its cache of
 /// media follows [`media_policy`].
-pub(super) async fn build_client(source: Source<'_>, dir: &std::path::Path, key: &str) -> Result<Client, String> {
+pub(super) async fn build_client(source: Source<'_>, dir: &std::path::Path, key: &str, exclude_insecure: bool) -> Result<Client, String> {
     fsutil::ensure_private_dir(dir).map_err(|e| format!("the folder of the account's local data cannot be made: {e}"))?;
-    let builder = Client::builder().sqlite_store(dir, Some(key)).handle_refresh_tokens();
+    // who gets the keys of a message, and whom is read (CHAT-516): Element X's, set wherever a client is built
+    let (strategy, decryption) = super::chat_send::strategies(exclude_insecure);
+    let builder = Client::builder().sqlite_store(dir, Some(key)).handle_refresh_tokens().with_room_key_recipient_strategy(strategy).with_decryption_settings(decryption);
     let (builder, what) = match source {
         Source::Discover(server) => (builder.server_name_or_homeserver_url(server), server),
         Source::Homeserver(url) => (builder.homeserver_url(url), url),
     };
     let client = builder.build().await.map_err(|e| format!("Could not reach a Matrix server at “{what}”: {}", words(e)))?;
-    client.media().set_media_retention_policy(media_policy()).await.map_err(|e| format!("The cache of media could not be set up: {}", words(e)))?;
+    // a name that `.well-known` answers with a plain http address is not followed (SEC-052): the sign-in and the messages would go unencrypted
+    crate::calendar::dav::check_url(client.homeserver().as_str()).map_err(|e| format!("The Matrix server at “{what}” names {} as its address: {e}", client.homeserver().host_str().unwrap_or("?")))?;
+    let media = client.media();
+    // The SDK starts a cleanup in the background when a policy with a cleanup frequency is set on a store that was never
+    // cleaned, and a `clean()` while one runs does nothing and says Ok. Under load that made the Clear of CHAT-426 free
+    // nothing (#860). So the first cleanup is done here, with the frequency off while it runs, and only then the real
+    // policy is set: the store has been cleaned a moment ago, so the SDK has nothing to start.
+    let setup_error = |e| format!("The cache of media could not be set up: {}", words(e));
+    media.set_media_retention_policy(media_policy().with_cleanup_frequency(None)).await.map_err(setup_error)?;
+    media.clean().await.map_err(setup_error)?;
+    media.set_media_retention_policy(media_policy()).await.map_err(setup_error)?;
     Ok(client)
 }
 
 impl Hub {
     pub(super) fn new(layout: Layout, out: Out, signin_timeout: Duration, allow_local_http: bool) -> Hub {
-        Hub { layout, out, signin_timeout, allow_local_http, live: Mutex::new(HashMap::new()), signin: Mutex::new(None), restoring: tokio::sync::Mutex::new(()), chats: Mutex::new(HashMap::new()) }
+        Hub { layout, out, signin_timeout, allow_local_http, live: Mutex::new(HashMap::new()), signin: Mutex::new(None), restoring: tokio::sync::Mutex::new(()), chats: Mutex::new(HashMap::new()), policy: Arc::default() }
     }
 
     fn live(&self) -> std::sync::MutexGuard<'_, HashMap<String, Live>> {
@@ -187,6 +202,33 @@ impl Hub {
         self.live().insert(id.to_string(), Live { client, watcher });
     }
 
+    /// The sending settings as they are now (CHAT-516, CHAT-517).
+    pub(super) fn send_policy(&self) -> SendPolicy {
+        *self.policy.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The sending settings changed (CHAT-516, c): the strategy is set where a client is built, so every running
+    /// client ends and is built again, and the chats that ran start again. Messages that wait in the SDK's send queue
+    /// are in the account's store and wait there; messages that the window holds (CHAT-509) are not here at all. The window
+    /// is told, so that it opens its timelines again.
+    pub(super) async fn policy_changed(&self, old: SendPolicy, new: SendPolicy) {
+        if old.exclude_insecure == new.exclude_insecure {
+            return;
+        }
+        let ids: Vec<String> = self.live().keys().cloned().collect();
+        for id in ids {
+            let chat = self.chats.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&id);
+            if chat {
+                self.chat_stop(&id).await;
+            }
+            self.release(&id);
+            if chat {
+                self.chat_start(&id).await;
+                self.out.send(Event::Chat { account: id, update: Box::new(ChatUpdate::Restarted) });
+            }
+        }
+    }
+
     /// Stop keeping a client: the task ends and the client is dropped, which closes its store.
     fn release(&self, id: &str) {
         self.chats.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
@@ -217,7 +259,7 @@ impl Hub {
     async fn restore(&self, record: &Record) -> Result<Client, String> {
         let key = accounts::load_store_key(&record.id)?;
         let tokens = accounts::load_tokens(&record.id)?;
-        let client = build_client(Source::Homeserver(&record.homeserver), &self.layout.store_dir(&record.id), key.expose()).await?;
+        let client = build_client(Source::Homeserver(&record.homeserver), &self.layout.store_dir(&record.id), key.expose(), self.send_policy().exclude_insecure).await?;
         let user_id = UserId::parse(&record.user_id).map_err(|_| "The user ID of this account is damaged.".to_string())?;
         let meta = SessionMeta { user_id, device_id: record.device_id.as_str().into() };
         let session = match (record.method, &record.client_id) {

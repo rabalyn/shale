@@ -33,6 +33,11 @@ computer and removes `.git` from the vault, after checking the copy.
 
 # What to avoid
 
+- **Links (symbolic links, junctions) inside the vault.** Shale does not list them and does not
+  write through them: a new note, a saved picture, the trash, the vault settings or a sync's
+  conflict copy in a linked folder stops with an error instead of landing outside the vault. Put
+  the real folder in the vault, or open the linked folder as a vault of its own.
+
 - **A git repository in a synced folder.** Do not run `git init` in a vault that Nextcloud,
   Dropbox, OneDrive, iCloud or Syncthing syncs, and do not clone one there. The sync app copies the
   files of `.git` one at a time and in any order, which breaks the repository. Use [[Git sync]]

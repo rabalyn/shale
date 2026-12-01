@@ -79,6 +79,8 @@ pub enum AccountCmd {
     ClearMediaCache {
         account: String,
     },
+    /// the sending settings (CHAT-516, CHAT-517): global, for every account
+    Policy(super::SendPolicy),
 }
 
 /// What the client tells the settings.

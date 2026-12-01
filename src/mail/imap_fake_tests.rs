@@ -58,6 +58,8 @@ pub struct FakeState {
     pub max_open_connections: usize,
     /// Folders on which a fetch answers a message with a huge literal of this many bytes.
     pub pad_message: Option<(u32, usize)>,
+    /// A fetch is answered for every message of the folder, not only for the UIDs that were asked for (a server that misbehaves).
+    pub answer_all_uids: bool,
     /// Folders that answer EXAMINE with NO.
     pub refuse_examine: Vec<String>,
     /// OAuth2 sign-in: the access tokens that are good. None: the server has no OAuth2.
@@ -234,6 +236,7 @@ impl FakeServer {
             open_connections: 0,
             max_open_connections: 0,
             pad_message: None,
+            answer_all_uids: false,
             refuse_examine: vec![],
             valid_tokens: None,
             oauth_mechs: vec!["XOAUTH2", "OAUTHBEARER"],
@@ -643,7 +646,7 @@ fn session<S: Read + Write + ReadTimeout>(r: &mut BufReader<S>, st: &Arc<Mutex<F
                         let items = args[set.len()..].to_ascii_uppercase();
                         let since: Option<u64> = items.split("CHANGEDSINCE").nth(1).and_then(|x| x.trim().trim_end_matches(')').trim().parse().ok());
                         let max = f.msgs.iter().map(|m| m.uid).max().unwrap_or(0);
-                        let msgs: Vec<FakeMessage> = f.msgs.iter().filter(|m| in_set(set, m.uid, max)).filter(|m| since.map(|s| m.modseq > s).unwrap_or(true)).cloned().collect();
+                        let msgs: Vec<FakeMessage> = f.msgs.iter().filter(|m| g.answer_all_uids || in_set(set, m.uid, max)).filter(|m| since.map(|s| m.modseq > s).unwrap_or(true)).cloned().collect();
                         let ids: Vec<u32> = f.msgs.iter().map(|m| m.uid).collect();
                         drop(g);
                         if let Some(gate) = gate {
@@ -973,6 +976,30 @@ mod tests {
         let Some(Body::Data(d)) = &got[0].body else { panic!("no body") };
         assert!(d.starts_with(b"From: Bob"));
         assert_eq!(got[0].size, Some(d.len() as u64));
+        c.logout();
+    }
+
+    // spec: SEC-044
+    #[test]
+    fn a_fetch_keeps_only_the_uids_that_were_asked_for() {
+        let server = seeded(MailSecurity::ImplicitTls);
+        let mut c = connect(&server).unwrap();
+        c.examine("INBOX").unwrap();
+        server.state().answer_all_uids = true;
+        let mut got = vec![];
+        c.uid_fetch_messages(&[2], Part::Full, |f| {
+            got.push(f.uid);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(got, vec![2], "the answers for the other messages are dropped");
+        let mut none = vec![];
+        c.uid_fetch_messages(&[0], Part::Headers, |f| {
+            none.push(f.uid);
+            Ok(())
+        })
+        .unwrap();
+        assert!(none.is_empty(), "UID 0 is never a message: {none:?}");
         c.logout();
     }
 

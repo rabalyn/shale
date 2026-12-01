@@ -81,11 +81,17 @@ fn the_error_after_several_tries_says_that_trying_again_may_help() {
     assert_eq!(after_tries("it failed".into(), 1), "it failed", "a repository that is not asked again gets no such hint");
 }
 
-// spec: TEX-002
+// spec: TEX-002, SEC-040
 #[test]
-fn only_https_and_http_repositories_are_accepted() {
+fn only_https_and_http_repositories_of_this_computer_are_accepted() {
     assert_eq!(check_repository(" https://mirror.ctan.org/systems/texlive/tlnet/ "), Ok("https://mirror.ctan.org/systems/texlive/tlnet"));
     assert_eq!(check_repository("http://127.0.0.1:8080/tlnet"), Ok("http://127.0.0.1:8080/tlnet"));
+    assert_eq!(check_repository("http://localhost/tlnet"), Ok("http://localhost/tlnet"));
+    assert_eq!(check_repository("http://[::1]:8080/tlnet"), Ok("http://[::1]:8080/tlnet"));
+    // a mirror of another computer is reached over https only (SEC-040)
+    for plain in ["http://mirror.ctan.org/systems/texlive/tlnet", "http://127.0.0.1.example.org/tlnet", "http://localhost.example.org/tlnet", "http://127.0.0.1@example.org/tlnet"] {
+        assert!(check_repository(plain).is_err(), "{plain:?}");
+    }
     for bad in ["", "ftp://x/tlnet", "file:///tmp/tlnet", "/tmp/tlnet", "https://", "https://a b/c", "https://a\n/c", "-o https://x", "http://-x"] {
         assert!(check_repository(bad).is_err(), "{bad:?}");
     }

@@ -14,12 +14,21 @@ fn commits(n: usize) -> String {
 /// exit 6, or with `--wait` waits for the lock.
 pub fn now(ctx: &Ctx) -> Result<Outcome, Failure> {
     let vault = ctx.vault(None)?;
-    if !gitsync::is_repo(&vault) {
+    if !gitsync::uses_repo(&vault) {
         return Err(Failure::failed(format!("{} is not a git repository: there is nothing to sync.", vault.display())));
     }
     let lock = ctx.exclusive_lock(&vault)?;
-    let settings = crate::vault_state::load::<crate::vault_state::VaultSettings>(&crate::vault_state::VaultData::settings_path(&vault)).value.sync;
-    let opts = gitsync::Options { commit_prefix: settings.commit_prefix, commit_suffix: settings.commit_suffix, host: gitsync::host_name(), stamp: gitsync::stamp_now(), holding: gitsync::holding::Holding::of_config(&ctx.env.config) };
+    let vault_settings = crate::vault_state::load::<crate::vault_state::VaultSettings>(&crate::vault_state::VaultData::settings_path(&vault)).value;
+    let private_folders = gitsync::ignore::Sources::of(&vault_settings, &ctx.env.config).folders();
+    let settings = vault_settings.sync;
+    let opts = gitsync::Options {
+        commit_prefix: settings.commit_prefix,
+        commit_suffix: settings.commit_suffix,
+        host: gitsync::host_name(),
+        stamp: gitsync::stamp_now(),
+        holding: gitsync::holding::Holding::of_config(&ctx.env.config),
+        private_folders,
+    };
     (ctx.say)(&format!("syncing {}", vault.display()));
     let report = gitsync::sync(&ctx.env.git, &vault, &opts, &TreeLock::default()).map_err(Failure::failed)?;
     drop(lock);
@@ -36,7 +45,7 @@ pub fn outcome_of_report(vault: &std::path::Path, report: &gitsync::Report) -> O
 
 pub fn status(ctx: &Ctx) -> Result<Outcome, Failure> {
     let vault = ctx.vault(None)?;
-    if !gitsync::is_repo(&vault) {
+    if !gitsync::uses_repo(&vault) {
         return Ok(Outcome::new(format!("{} is not a git repository: a sync would not do anything.", vault.display()), json!({ "vault": vault, "repository": false })));
     }
     let s = gitsync::status::status(&ctx.env.git, &vault)?;

@@ -1,12 +1,13 @@
-//! No code starts an external program without `program::command` (BUILD-043): on Windows that
-//! helper sets `CREATE_NO_WINDOW`, so no console window flashes up for a `git`, `ffmpeg`, `gpg` or
-//! `curl` run of the program with a window (BUILD-042).
+//! No code starts an external program without `program::confined` or `program::unconfined` (BUILD-043,
+//! SEC-060): on Windows they set `CREATE_NO_WINDOW`, so no console window flashes up for a `git`, `ffmpeg`,
+//! `gpg` or `curl` run of the program with a window (BUILD-042); every start has a policy or names why not,
+//! and the files that still say "not yet confined" are listed.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The file with the helper `command` and the exception `relaunch_command`: the only production
-/// code that may call `Command::new`, and exactly twice (one call each).
+/// The file with the chokepoint `confined` and `unconfined` and the exception `relaunch_command`: the
+/// only production code that may call `Command::new`, and exactly three times (one call each).
 const HELPER: &str = "src/program.rs";
 
 /// Whether a file under `src/` is test code as a whole (`x_tests.rs`, `tests.rs`, `tests/…`, `ui_test_support.rs`).
@@ -111,11 +112,11 @@ fn build_043_no_code_starts_a_program_without_the_helper() {
     sources(&root.join("src"), &mut paths);
     paths.sort();
     let files: Vec<(String, String)> = paths.iter().map(|p| (p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/"), fs::read_to_string(p).unwrap())).collect();
-    let users = files.iter().filter(|(rel, t)| !is_test_file(rel) && rel != HELPER && production_lines(t).iter().any(|(_, l)| l.contains("program::command("))).count();
+    let users = files.iter().filter(|(rel, t)| !is_test_file(rel) && rel != HELPER && production_lines(t).iter().any(|(_, l)| l.contains("program::confined(") || l.contains("program::unconfined("))).count();
     assert!(users >= 8, "the code that starts programs is found ({users} files)");
     let (bad, in_helper) = starts(&files);
-    assert!(bad.is_empty(), "start programs with `crate::program::command(…)`, so no console window flashes up on Windows (BUILD-043):\n{}", bad.join("\n"));
-    assert_eq!(in_helper, 2, "{HELPER} has `command` and the one exception `relaunch_command`, nothing else");
+    assert!(bad.is_empty(), "start programs with `crate::program::confined(…)` or `crate::program::unconfined(…)`, so no console window flashes up on Windows (BUILD-043):\n{}", bad.join("\n"));
+    assert_eq!(in_helper, 3, "{HELPER} has `confined`, `unconfined` and the one exception `relaunch_command`, nothing else");
 }
 
 // spec: BUILD-043
@@ -163,10 +164,55 @@ fn last() {
         ("src/a.rs".to_string(), "fn f() { Command::new(\"git\"); }\n#[cfg(test)]\nmod tests {\n    fn t() { Command::new(\"sh\"); }\n}\n".to_string()),
         ("src/a_tests.rs".to_string(), "fn t() { Command::new(\"sh\"); }\n".to_string()),
         ("src/b/tests/c.rs".to_string(), "fn t() { Command::new(\"sh\"); }\n".to_string()),
-        (HELPER.to_string(), "pub fn command() { Command::new(x); }\n".to_string()),
+        (HELPER.to_string(), "pub fn confined() { Command::new(x); }\n".to_string()),
     ];
     let (bad, in_helper) = starts(&files);
     assert_eq!(bad.len(), 1, "only the production code of a.rs: {bad:?}");
     assert!(bad[0].starts_with("src/a.rs:1:"));
     assert_eq!(in_helper, 1);
+}
+
+/// The production files that call `program::unconfined(` without a `Why::…` in the call.
+fn unconfined_starts(files: &[(String, String)]) -> Vec<String> {
+    let mut no_reason = Vec::new();
+    for (rel, text) in files {
+        if is_test_file(rel) || rel == HELPER {
+            continue;
+        }
+        for (n, line) in production_lines(text) {
+            if line.contains("program::unconfined(") && !line.contains("Why::") {
+                no_reason.push(format!("{rel}:{n}: {}", line.trim()));
+            }
+        }
+    }
+    no_reason
+}
+
+// spec: SEC-060, SEC-062
+#[test]
+fn sec_060_every_start_without_a_policy_names_its_reason() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut paths = Vec::new();
+    sources(&root.join("src"), &mut paths);
+    paths.sort();
+    let files: Vec<(String, String)> = paths.iter().map(|p| (p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/"), fs::read_to_string(p).unwrap())).collect();
+    let no_reason = unconfined_starts(&files);
+    assert!(no_reason.is_empty(), "`program::unconfined(…, Why::…)` names why the program has no policy (SEC-060):\n{}", no_reason.join("\n"));
+    let confined = files.iter().filter(|(rel, t)| !is_test_file(rel) && rel != HELPER && production_lines(t).iter().any(|(_, l)| l.contains("program::confined("))).count();
+    assert!(confined >= 1, "at least the TeX engine starts programs with a policy");
+}
+
+// spec: SEC-060, SEC-062
+#[test]
+fn sec_060_the_scan_finds_a_start_without_a_reason() {
+    let files = [
+        ("src/a.rs".to_string(), "fn f() { let c = crate::program::unconfined(\"git\"); }\n".to_string()),
+        ("src/b.rs".to_string(), "fn f() { let c = crate::program::unconfined(\"git\", crate::program::Why::OpensForTheUser); }\n#[cfg(test)]\nmod tests { fn t() { program::unconfined(\"x\"); } }\n".to_string()),
+        ("src/c.rs".to_string(), "fn f() { let c = crate::program::unconfined(\"open\", crate::program::Why::OpensForTheUser); }\n".to_string()),
+        ("src/b_tests.rs".to_string(), "fn t() { program::unconfined(\"x\", Why::TestOnly); }\n".to_string()),
+        (HELPER.to_string(), "pub fn unconfined(p: P, why: Why) {}\n".to_string()),
+    ];
+    let no_reason = unconfined_starts(&files);
+    assert_eq!(no_reason.len(), 1, "{no_reason:?}");
+    assert!(no_reason[0].starts_with("src/a.rs:1:"));
 }

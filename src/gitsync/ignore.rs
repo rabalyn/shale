@@ -1,0 +1,499 @@
+//! The vault's `.gitignore`: Shale's default rules in a block it manages, the person's own lines,
+//! the editor model, the preview that agrees with `git check-ignore`, files that are tracked and
+//! ignored at once, and what can be told about a remote offline (#836, SYNC-088…SYNC-095, ZAM-011).
+//!
+//! The file is the person's. Shale writes only its own block (`# shale-ignore-begin` …
+//! `# shale-ignore-end`) and the lines the person adds in the editor; it never rewrites or removes
+//! any other line. A default rule the person turned off stays in the block as `# off: <pattern>`
+//! (git reads it as a comment), so it is not added again.
+
+use super::*;
+use crate::vault_state::VaultSettings;
+use std::collections::BTreeSet;
+
+/// First line of Shale's block in `.gitignore`.
+pub const BEGIN: &str = "# shale-ignore-begin";
+/// Last line of Shale's block in `.gitignore`.
+pub const END: &str = "# shale-ignore-end";
+const OFF: &str = "# off: ";
+/// The file, in the vault's root.
+pub const FILE: &str = ".gitignore";
+/// The folder of the Zammad tickets (ZAM-050) and of their contacts (ZAM-060).
+pub const ZAMMAD_TICKETS: &str = "Zammad-Tickets";
+pub const ZAMMAD_CONTACTS: &str = "Zammad-Kontakte";
+
+/// Where the folders of the default rules come from: the vault's settings and the global ones.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sources {
+    /// The folders of the address books (PPL-001).
+    pub address_books: Vec<String>,
+    /// The folder of the saved chats (CHAT-412).
+    pub chat_archive: String,
+    /// The ticket folders of the Zammad accounts (ZAM-001), besides `Zammad-Tickets`.
+    pub zammad_folders: Vec<String>,
+}
+
+/// The folders of the address books of a vault: every book of the named list (PPL-001, ZAM-060).
+/// **The one function that says which folders are address books** for the default rules and the
+/// push check.
+pub fn address_book_folders(settings: &VaultSettings) -> Vec<String> {
+    settings.book_folders()
+}
+
+impl Sources {
+    pub fn of(settings: &VaultSettings, config: &crate::config::Config) -> Sources {
+        let zammad_folders = config.zammad_accounts.iter().map(|e| e.account.folder_or_default()).collect();
+        Sources { address_books: address_book_folders(settings), chat_archive: config.chat_archive_folder.clone(), zammad_folders }
+    }
+
+    /// Shale's default rules, one per folder (a folder twice is one rule), in a fixed order.
+    pub fn rules(&self) -> Vec<DefaultRule> {
+        let mut out: Vec<DefaultRule> = vec![];
+        let mut add = |folder: &str, what: &'static str| {
+            let Some(pattern) = folder_pattern(folder) else { return };
+            if !out.iter().any(|r| r.pattern == pattern) {
+                out.push(DefaultRule { pattern, what });
+            }
+        };
+        for f in &self.address_books {
+            add(f, "address book");
+        }
+        add(ZAMMAD_CONTACTS, "Zammad contacts");
+        add(ZAMMAD_TICKETS, "Zammad tickets and their attachments");
+        for f in &self.zammad_folders {
+            add(f, "Zammad tickets and their attachments");
+        }
+        add(&self.chat_archive, "saved chats and their attachments");
+        out
+    }
+
+    /// The folders of the default rules (vault-relative, no slashes at the ends): what the push check treats as personal.
+    pub fn folders(&self) -> Vec<String> {
+        let mut v: Vec<String> = [self.address_books.clone(), vec![ZAMMAD_CONTACTS.into(), ZAMMAD_TICKETS.into(), self.chat_archive.clone()], self.zammad_folders.clone()].concat().iter().filter_map(|f| clean_folder(f)).collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+}
+
+/// One of Shale's default rules.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DefaultRule {
+    /// The `.gitignore` line, `/Folder/`.
+    pub pattern: String,
+    /// What the folder holds, for the settings.
+    pub what: &'static str,
+}
+
+/// A folder as a vault-relative path with `/`, no slash at the ends; None for an empty or
+/// unsafe name (a `..` part, an absolute path, a line break).
+pub fn clean_folder(folder: &str) -> Option<String> {
+    let f = folder.trim().replace('\\', "/");
+    let f = f.trim_matches('/');
+    let bad = f.is_empty() || f == ".git" || f.starts_with(".git/") || f.split('/').any(|p| p.is_empty() || p == ".." || p == ".") || f.contains(['\n', '\r', '\0']) || f.contains(':');
+    (!bad).then(|| f.to_string())
+}
+
+/// The anchored rule `/path` for one file or folder, with the characters git reads as patterns escaped.
+fn anchored(path: &str) -> String {
+    let mut out = String::from("/");
+    for c in path.chars() {
+        if matches!(c, '*' | '?' | '[' | ']' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    // a trailing space is dropped by git unless it is escaped
+    if out.ends_with(' ') {
+        out.pop();
+        out.push_str("\\ ");
+    }
+    out
+}
+
+/// The anchored folder rule `/Folder/`.
+pub fn folder_pattern(folder: &str) -> Option<String> {
+    clean_folder(folder).map(|f| anchored(&f) + "/")
+}
+
+/// The anchored rule `/path/of/File.md` for one file (what "exclude" adds for a note of a private type).
+pub fn file_pattern(path: &str) -> Option<String> {
+    clean_folder(path).map(|f| anchored(&f))
+}
+
+/// One line of Shale's block: a rule that is on, or a default rule the person turned off.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub pattern: String,
+    pub on: bool,
+}
+
+/// A `.gitignore` split into the person's lines before Shale's block, the block, and the lines after it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Doc {
+    head: Vec<String>,
+    block: Option<Vec<Entry>>,
+    tail: Vec<String>,
+}
+
+impl Doc {
+    pub fn parse(text: &str) -> Doc {
+        let lines: Vec<&str> = text.lines().collect();
+        let begin = lines.iter().position(|l| l.trim_end() == BEGIN || l.starts_with(&format!("{BEGIN} ")));
+        let end = begin.and_then(|b| lines.iter().skip(b + 1).position(|l| l.trim_end() == END).map(|e| e + b + 1));
+        let (Some(b), Some(e)) = (begin, end) else {
+            // no block, or a block that was cut: all of it is the person's
+            return Doc { head: lines.iter().map(|l| l.to_string()).collect(), block: None, tail: vec![] };
+        };
+        let entries = lines[b + 1..e]
+            .iter()
+            .filter_map(|l| {
+                if let Some(p) = l.strip_prefix(OFF) {
+                    Some(Entry { pattern: p.trim_end().to_string(), on: false })
+                } else if l.trim().is_empty() || l.starts_with('#') {
+                    None
+                } else {
+                    Some(Entry { pattern: l.trim_end().to_string(), on: true })
+                }
+            })
+            .collect();
+        Doc { head: lines[..b].iter().map(|l| l.to_string()).collect(), block: Some(entries), tail: lines[e + 1..].iter().map(|l| l.to_string()).collect() }
+    }
+
+    pub fn render(&self) -> String {
+        let mut lines: Vec<String> = self.head.clone();
+        if let Some(block) = &self.block {
+            lines.push(format!("{BEGIN} (Shale manages the lines up to {END}: change them in Settings → Sync; a rule turned off stays as \"# off:\")"));
+            for e in block {
+                lines.push(if e.on { e.pattern.clone() } else { format!("{OFF}{}", e.pattern) });
+            }
+            lines.push(END.to_string());
+        }
+        lines.extend(self.tail.iter().cloned());
+        if lines.is_empty() {
+            return String::new();
+        }
+        let mut s = lines.join("\n");
+        s.push('\n');
+        s
+    }
+
+    /// Shale's block, if the file has one.
+    pub fn block(&self) -> Option<&[Entry]> {
+        self.block.as_deref()
+    }
+
+    /// The person's own rules (every line outside the block that is a pattern, not blank and not a comment).
+    pub fn own_patterns(&self) -> Vec<String> {
+        self.head.iter().chain(&self.tail).filter(|l| !l.trim().is_empty() && !l.starts_with('#')).cloned().collect()
+    }
+
+    /// Add one of the person's own rules at the end of the file; false: it is there already.
+    /// Refused (Err): empty, several lines, or a comment (a leading `#` is escaped as `\#`).
+    pub fn add_own(&mut self, pattern: &str) -> Result<bool, String> {
+        let p = pattern.trim_end_matches([' ', '\t']).trim_start();
+        if p.is_empty() {
+            return Err("A rule cannot be empty.".into());
+        }
+        if p.contains(['\n', '\r', '\0']) {
+            return Err("A rule is one line.".into());
+        }
+        if p.starts_with('#') {
+            return Err("A line that starts with # is a comment to git. Write \\# to match a name that starts with #.".into());
+        }
+        if self.own_patterns().iter().any(|o| o == p) {
+            return Ok(false);
+        }
+        self.tail.push(p.to_string());
+        Ok(true)
+    }
+
+    /// Remove one of the person's own rules (every line that equals it); false: there was none.
+    pub fn remove_own(&mut self, pattern: &str) -> bool {
+        let before = self.head.len() + self.tail.len();
+        self.head.retain(|l| l != pattern);
+        self.tail.retain(|l| l != pattern);
+        before != self.head.len() + self.tail.len()
+    }
+
+    /// Put the rules in the block that it lacks (a new file gets the block at its end); a rule that is there, on or off,
+    /// stays as it is. True: the file changed.
+    pub fn ensure_block(&mut self, rules: &[DefaultRule]) -> bool {
+        let mut changed = false;
+        let block = self.block.get_or_insert_with(|| {
+            changed = true;
+            vec![]
+        });
+        for r in rules {
+            if !block.iter().any(|e| e.pattern == r.pattern) {
+                block.push(Entry { pattern: r.pattern.clone(), on: true });
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Turn a rule of the block on or off; false: it is not in the block.
+    pub fn set_on(&mut self, pattern: &str, on: bool) -> bool {
+        match self.block.as_mut().and_then(|b| b.iter_mut().find(|e| e.pattern == pattern)) {
+            Some(e) => {
+                e.on = on;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Take a rule out of the block altogether (a rule of a folder that is no address book any more).
+    pub fn remove_entry(&mut self, pattern: &str) -> bool {
+        match self.block.as_mut() {
+            Some(b) => {
+                let n = b.len();
+                b.retain(|e| e.pattern != pattern);
+                n != b.len()
+            }
+            None => false,
+        }
+    }
+}
+
+/// The vault's `.gitignore` as text; empty when there is none.
+pub fn read_raw(vault: &Path) -> Result<String, String> {
+    match crate::fsutil::read_to_string(vault.join(FILE)) {
+        Ok(t) => Ok(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("The .gitignore could not be read: {e}")),
+    }
+}
+
+/// Write the `.gitignore` as it is (the expert's raw editor); an empty text with no file there leaves no file.
+pub fn write_raw(vault: &Path, text: &str) -> Result<(), String> {
+    let p = vault.join(FILE);
+    if text.is_empty() && !p.exists() {
+        return Ok(());
+    }
+    crate::fsutil::write_atomic(&p, text.as_bytes()).map_err(|e| format!("The .gitignore could not be saved: {e}"))
+}
+
+pub fn read(vault: &Path) -> Result<Doc, String> {
+    read_raw(vault).map(|t| Doc::parse(&t))
+}
+
+/// Write a document, but only when the text differs (the file's time stays).
+pub fn write(vault: &Path, doc: &Doc) -> Result<(), String> {
+    let text = doc.render();
+    if read_raw(vault)? == text {
+        return Ok(());
+    }
+    write_raw(vault, &text)
+}
+
+/// Put Shale's block with these rules into the vault's `.gitignore` when the file has none yet (SYNC-089): the
+/// vault is turning git sync on. True: the file changed. A block that is there is left as the person has it.
+pub fn apply_defaults(vault: &Path, rules: &[DefaultRule]) -> Result<bool, String> {
+    let mut doc = read(vault)?;
+    if doc.block().is_some() {
+        return Ok(false);
+    }
+    doc.ensure_block(rules);
+    write(vault, &doc)?;
+    Ok(true)
+}
+
+/// The default rules a document's block lacks (a changed people folder, a new default).
+pub fn missing(doc: &Doc, rules: &[DefaultRule]) -> Vec<DefaultRule> {
+    rules.iter().filter(|r| !doc.block().is_some_and(|b| b.iter().any(|e| e.pattern == r.pattern))).cloned().collect()
+}
+
+// --- the preview: which files a rule matches, asked of git itself --------------------------------------------------
+
+/// Every file of the vault as a vault-relative path with `/`, `.git` left out, at most `limit` of them (and whether there were more).
+pub fn list_files(vault: &Path, limit: usize) -> (Vec<String>, bool) {
+    let mut out = vec![];
+    let mut stack = vec![PathBuf::new()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(vault.join(&dir)) else { continue };
+        let mut entries: Vec<_> = rd.filter_map(Result::ok).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let name = e.file_name();
+            if name == ".git" {
+                continue;
+            }
+            let rel = dir.join(&name);
+            match e.file_type() {
+                Ok(t) if t.is_dir() => stack.push(rel),
+                Ok(t) if t.is_file() => {
+                    if out.len() >= limit {
+                        return (out, true);
+                    }
+                    out.push(crate::vault::rel_to_string(&rel));
+                }
+                _ => {}
+            }
+        }
+    }
+    (out, false)
+}
+
+/// Run `git check-ignore --no-index --stdin -z` in `dir` for these paths: those that git reads as ignored.
+fn check_ignore(git: &Git, dir: &Path, paths: &[String]) -> Result<BTreeSet<String>, String> {
+    use std::io::Write;
+    if paths.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let mut c = git.command(dir, args!["check-ignore", "--no-index", "--stdin", "-z"]);
+    c.stdin(Stdio::piped());
+    let mut child = c.spawn().map_err(|e| format!("git could not be started ({}): {e}", git.program.display()))?;
+    let mut stdin = child.stdin.take().ok_or("git has no input")?;
+    let mut input = Vec::new();
+    for p in paths {
+        input.extend_from_slice(p.as_bytes());
+        input.push(0);
+    }
+    // the writer runs beside the reader: a long list must not fill the pipe while git fills its own
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+    });
+    let o = child.wait_with_output().map_err(|e| format!("git check-ignore: {e}"))?;
+    let _ = writer.join();
+    // exit 1 means "none of them"
+    if !o.status.success() && o.status.code() != Some(1) {
+        return Err(format!("git check-ignore: {}", hide_passwords(String::from_utf8_lossy(&o.stderr).trim())));
+    }
+    Ok(o.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect())
+}
+
+static SCRATCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Which of `files` the text of a `.gitignore` ignores, asked of `git check-ignore` in a scratch repository that has
+/// only this text, so that the vault's own file does not mix in (SYNC-091). The files need not exist.
+pub fn ignored_by(git: &Git, rules_text: &str, files: &[String]) -> Result<BTreeSet<String>, String> {
+    let root = crate::fsutil::private_temp_root("shale-ignore-preview").map_err(|e| format!("No place for the preview: {e}"))?;
+    let n = SCRATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = root.join(format!("{n}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("No place for the preview: {e}"))?;
+    let r = (|| {
+        git.ok(&dir, args!["init", "--quiet"])?;
+        crate::fsutil::write_atomic(&dir.join(FILE), rules_text.as_bytes()).map_err(|e| e.to_string())?;
+        check_ignore(git, &dir, files)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
+/// What one rule matches in a vault.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Preview {
+    pub rule: String,
+    /// Files the rule matches (the first ones, sorted).
+    pub matched: Vec<String>,
+    /// How many files it matches in all.
+    pub total: usize,
+    /// Of those, how many git tracks already: ignoring does not stop them (SYNC-093).
+    pub tracked: usize,
+    /// The list of files was cut at the limit: more may match.
+    pub cut: bool,
+}
+
+/// How many matches a preview lists.
+pub const PREVIEW_LIST: usize = 200;
+/// How many files of a vault a preview looks at.
+pub const PREVIEW_FILES: usize = 100_000;
+
+/// Which files of the vault `rule` (one `.gitignore` line) matches, as `git check-ignore` reads it (SYNC-091).
+pub fn preview(git: &Git, vault: &Path, rule: &str) -> Result<Preview, String> {
+    let (files, cut) = list_files(vault, PREVIEW_FILES);
+    let hits = ignored_by(git, &format!("{rule}\n"), &files)?;
+    let tracked: BTreeSet<String> = if is_repo(vault) { tracked_files(git, vault)? } else { BTreeSet::new() };
+    Ok(Preview { rule: rule.to_string(), total: hits.len(), tracked: hits.iter().filter(|h| tracked.contains(*h)).count(), matched: hits.into_iter().take(PREVIEW_LIST).collect(), cut })
+}
+
+/// Every file git tracks.
+fn tracked_files(git: &Git, vault: &Path) -> Result<BTreeSet<String>, String> {
+    let o = git.ok(vault, args!["ls-files", "-z"])?;
+    Ok(o.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect())
+}
+
+// --- files that are tracked and ignored ------------------------------------------------------------------------
+
+/// The files git tracks that the vault's `.gitignore` now ignores (SYNC-093): ignoring does not remove them from git.
+pub fn tracked_but_ignored(git: &Git, vault: &Path) -> Result<Vec<String>, String> {
+    if !is_repo(vault) {
+        return Ok(vec![]);
+    }
+    let o = git.ok(vault, args!["ls-files", "-c", "-i", "--exclude-standard", "-z"])?;
+    let mut v: Vec<String> = o.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect();
+    v.sort();
+    Ok(v)
+}
+
+/// `git rm --cached` for these files (SYNC-093): git stops tracking them and the files stay in the vault. The next
+/// sync commits the removal. What was pushed before stays in the history of the remote, and another device that
+/// syncs removes its copy of the file.
+pub fn stop_tracking(git: &Git, vault: &Path, files: &[String]) -> Result<(), String> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let mut a: Vec<OsString> = ["rm", "--cached", "--quiet", "-r", "--ignore-unmatch", "--"].iter().map(OsString::from).collect();
+    a.extend(files.iter().map(|f| OsString::from(format!(":(literal){f}"))));
+    let a: Vec<&OsStr> = a.iter().map(OsString::as_os_str).collect();
+    git.ok(vault, &a).map(|_| ())
+}
+
+// --- what can be told about a remote without the network ---------------------------------------------------------
+
+/// What the address of a remote says about who can read it (SYNC-094).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Exposure {
+    /// A folder or a `file://` address on this computer or its network: no service in between.
+    Folder,
+    /// A service that hosts public repositories (the host is named). **The address does not say whether this
+    /// repository is public**: Shale cannot tell that without asking the service, so it warns as if it could be.
+    PublicService(String),
+    /// Any other server: nothing is known about it.
+    Server(String),
+}
+
+/// Hosts of services where anyone can make a public repository.
+const PUBLIC_SERVICES: [&str; 8] = ["github.com", "gitlab.com", "codeberg.org", "bitbucket.org", "git.sr.ht", "sr.ht", "gitea.com", "framagit.org"];
+
+/// The host of an address, in lower case; None for a folder.
+pub fn host_name_of(url: &str) -> Option<String> {
+    let url = url.trim();
+    let rest = match url.split_once("://") {
+        Some(("file", _)) => return None,
+        Some((_, rest)) => rest.split('/').next()?,
+        None => {
+            let (a, _) = url.split_once(':')?;
+            // a path ("/srv/x:y"), a Windows drive ("C:") or a Windows path is not a host
+            if a.contains(['/', '\\']) || a.len() < 2 {
+                return None;
+            }
+            a
+        }
+    };
+    let hostport = rest.rsplit_once('@').map_or(rest, |(_, h)| h);
+    let host = if let Some(v6) = hostport.strip_prefix('[') { v6.split(']').next()? } else { hostport.split(':').next()? };
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+pub fn exposure(url: &str) -> Exposure {
+    match host_name_of(url) {
+        None => Exposure::Folder,
+        Some(h) if PUBLIC_SERVICES.iter().any(|s| h == *s || h.ends_with(&format!(".{s}"))) => Exposure::PublicService(h),
+        Some(h) => Exposure::Server(h),
+    }
+}
+
+impl Exposure {
+    /// The extra warning for the push list; None where there is nothing to add.
+    pub fn warning(&self) -> Option<String> {
+        match self {
+            Exposure::PublicService(h) => Some(format!(
+                "The remote is on {h}, where repositories can be public. Shale cannot tell from the address whether this one is: check its visibility there. In a public repository anyone can read what is pushed, and a file that was pushed stays in the history even after it is removed."
+            )),
+            _ => None,
+        }
+    }
+}

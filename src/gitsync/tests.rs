@@ -78,7 +78,7 @@ impl Env {
     }
 
     pub(super) fn opts(&self, host: &str) -> Options {
-        Options { commit_prefix: String::new(), commit_suffix: String::new(), host: host.into(), stamp: STAMP.into(), holding: None }
+        Options { commit_prefix: String::new(), commit_suffix: String::new(), host: host.into(), stamp: STAMP.into(), holding: None, private_folders: vec![] }
     }
 
     pub(super) fn sync(&self, vault: &Path) -> Report {
@@ -118,6 +118,44 @@ fn assert_no_markers(dir: &Path) {
     }
 }
 
+// spec: SEC-031
+#[test]
+fn sec_031_a_committed_lfsconfig_cannot_move_the_media_to_another_server() {
+    let env = Env::new("sec-031-lfs");
+    let v = env.folder("v");
+    connect(&env.git, &v, "https://git.example.com/me/notes.git").unwrap();
+    lfs::check_config(&env.git, &v).unwrap();
+    for (text, fine) in [
+        ("[lfs]\n\turl = https://git.example.com/me/notes.git/info/lfs\n", true),
+        ("[core]\n\tfoo = bar\n", true),
+        ("[lfs]\n\turl = https://other.example.net/x/info/lfs\n", false),
+        ("[lfs]\n\turl = http://git.example.com/x/info/lfs\n", false),
+        ("[remote \"origin\"]\n\tlfsurl = https://other.example.net/x\n", false),
+        ("[lfs]\n\tpushurl = file:///somewhere\n", false),
+    ] {
+        write(&v, ".lfsconfig", text);
+        let r = lfs::check_config(&env.git, &v);
+        assert_eq!(r.is_ok(), fine, "{text}: {r:?}");
+        if let Err(e) = r {
+            assert!(e.contains(".lfsconfig"), "{e}");
+        }
+    }
+}
+
+// spec: SEC-031
+#[test]
+fn sec_031_a_token_as_the_user_name_of_an_address_is_refused_and_never_shown() {
+    let token = "ghp_0123456789abcdefghijABCDEFGHIJ012345";
+    assert!(check_url(&format!("https://{token}@github.com/me/notes.git")).unwrap_err().contains("access token"));
+    assert!(check_url("https://0123456789abcdef0123456789abcdef01234567@forge.example.com/me/notes.git").is_err());
+    check_url("https://alice@forge.example.com/me/notes.git").unwrap();
+    check_url("git@github.com:me/notes.git").unwrap();
+    // an address that was set outside Shale shows no token
+    assert_eq!(hide_passwords(&format!("fatal: https://{token}@github.com/me/notes.git denied")), "fatal: https://***@github.com/me/notes.git denied");
+    assert_eq!(hide_passwords("https://alice@forge.example.com/x"), "https://alice@forge.example.com/x");
+    assert_eq!(hide_passwords("https://alice:pw@forge.example.com/x"), "https://alice:***@forge.example.com/x");
+}
+
 // spec: SYNC-006, SYNC-002
 #[test]
 fn commits_everything_with_prefix_and_suffix_but_not_temp_files() {
@@ -130,7 +168,7 @@ fn commits_everything_with_prefix_and_suffix_but_not_temp_files() {
     write(&v, ".shale-tmp-4-5-6", "half written");
     // the undo histories stay on the device (EDIT-022)
     write(&v, ".shale/undo/0123456789abcdef.json", "{}\n");
-    let opts = Options { commit_prefix: "[notes] ".into(), commit_suffix: " #auto".into(), host: "laptop".into(), stamp: STAMP.into(), holding: None };
+    let opts = Options { commit_prefix: "[notes] ".into(), commit_suffix: " #auto".into(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
     let r = sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
     assert_eq!(r.committed, 2);
     assert!(!r.remote);
@@ -254,6 +292,59 @@ fn edits_on_both_sides_become_a_conflict_copy() {
     assert_eq!(read(&a, "Plans/Note.md"), "a's version\n");
     assert!(r.conflicts.is_empty());
     assert_no_markers(&a);
+}
+
+// spec: SEC-056
+#[test]
+#[cfg(unix)]
+fn sec_056_a_link_in_the_repository_is_checked_out_as_a_plain_file() {
+    let env = Env::new("checkout-link");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "base\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    // another client (or a hand-made commit) puts a link into the history: `z_media` pointing out of the vault
+    let outside = test_dir::TestDir::new("sync-checkout-link-outside");
+    std::os::unix::fs::symlink(&*outside, a.join("z_media")).unwrap();
+    let raw = |args: &[&str]| {
+        let out = std::process::Command::new("git").arg("-C").arg(&a).args(["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    raw(&["add", "-A"]);
+    raw(&["commit", "-q", "-m", "a link"]);
+    raw(&["push", "-q", "origin", "HEAD"]);
+    env.sync(&b);
+    let meta = fs::symlink_metadata(b.join("z_media")).expect("the entry arrived");
+    assert!(meta.is_file(), "checked out as a plain file, not a link");
+    assert!(!meta.file_type().is_symlink());
+    assert_eq!(fs::read_dir(&*outside).unwrap().count(), 0, "nothing was written behind the link");
+}
+
+// spec: SEC-047
+#[test]
+#[cfg(unix)]
+fn sec_047_a_conflict_copy_is_never_written_through_a_link() {
+    let env = Env::new("conflict-link");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "base\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    write(&a, "Note.md", "a's version\n");
+    env.sync(&a);
+    // the name the copy would get is a (dangling) link to a file outside the vault
+    let outside = test_dir::TestDir::new("sync-conflict-link-outside");
+    std::os::unix::fs::symlink(outside.join("target.md"), b.join("Note (conflict 2026-11-14 1200).md")).unwrap();
+    write(&b, "Note.md", "b's version\n");
+    // the link's name counts as taken (SEC-056): the copy gets the next name, nothing is written behind the link
+    let report = env.sync(&b);
+    assert!(!outside.join("target.md").exists(), "nothing was written behind the link");
+    assert_eq!(report.conflicts.len(), 1);
+    assert!(fs::symlink_metadata(b.join(&report.conflicts[0].1)).unwrap().is_file(), "the copy is a plain file");
+    assert!(fs::symlink_metadata(b.join("Note (conflict 2026-11-14 1200).md")).unwrap().file_type().is_symlink(), "the link is untouched");
 }
 
 // spec: SYNC-009
@@ -393,7 +484,8 @@ fn a_conflict_that_cannot_be_resolved_is_undone_and_nothing_is_lost() {
     assert!(e.contains("undone"), "{e}");
     assert!(!b.join(env.git(&b, &["rev-parse", "--git-path", "MERGE_HEAD"])).exists());
     assert_eq!(read(&b, "Note.md"), "b's edit\n");
-    assert_eq!(fs::read_link(b.join("link")).unwrap(), PathBuf::from("three"));
+    // git runs with `core.symlinks=false` (SEC-056): after the undo the link is a plain file holding its target
+    assert_eq!(read(&b, "link"), "three");
     assert_eq!(env.git(&b, &["status", "--porcelain"]), "");
     assert_eq!(env.git(&b, &["show", "HEAD:Note.md"]), "b's edit");
 }
@@ -596,6 +688,7 @@ fn without_git_the_sync_reports_it() {
     let env = Env::new("nogit");
     let v = env.folder("v");
     fs::create_dir_all(v.join(".git")).unwrap();
+    known::trust(&v).unwrap();
     let missing = Git { program: env.root.join("no-such-git"), env: vec![] };
     assert_eq!(missing.version(), None);
     let e = sync(&missing, &v, &env.opts("x"), &TreeLock::default()).unwrap_err();
@@ -621,14 +714,15 @@ fn a_repository_in_a_parent_folder_is_not_used() {
 fn git_runs_without_a_shell_prompts_or_inherited_repository_variables() {
     let c = Git::default().command(Path::new("/v"), args!["status"]);
     assert_eq!(c.get_program(), "git");
-    assert_eq!(c.get_args().collect::<Vec<_>>(), vec!["-C", "/v", "status"]);
+    let args = c.get_args().collect::<Vec<_>>();
+    assert_eq!(args[args.len() - 3..], ["-C", "/v", "status"]);
     let envs: Vec<_> = c.get_envs().collect();
     for v in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
         assert!(envs.contains(&(OsStr::new(v), None)), "{v} not removed");
     }
     assert!(envs.contains(&(OsStr::new("GIT_TERMINAL_PROMPT"), Some(OsStr::new("0")))));
     // stdin is closed: a git that reads it gets nothing (the hash of the empty blob)
-    let o = Git::default().run(Path::new("."), args!["hash-object", "--stdin"]).unwrap();
+    let o = Git::default().run(no_hooks_dir(), args!["hash-object", "--stdin"]).unwrap();
     assert_eq!(o.text(), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "{}", o.stderr);
 }
 
