@@ -443,6 +443,7 @@ fn clip_069_the_guide_has_a_web_clipper_note_with_its_pictures_and_the_settings_
         "Paste as Markdown",
         "![[clipper-settings.png]]",
         "![[web-clip-note.png]]",
+        "![[web-clip-modes.png]]",
     ] {
         assert!(note.contains(part), "the note Web clipper says {part:?}");
     }
@@ -458,7 +459,7 @@ fn clip_069_the_guide_has_a_web_clipper_note_with_its_pictures_and_the_settings_
     // the pictures: their files, their recipes and FEATURES.md show them
     let recipes = fs::read_to_string(root().join("docs/screenshots/recipes.conf")).unwrap();
     let features = fs::read_to_string(root().join("docs/FEATURES.md")).unwrap();
-    for picture in ["clipper-settings", "web-clip-note"] {
+    for picture in ["clipper-settings", "web-clip-note", "web-clip-modes"] {
         assert!(guide().join(format!("z_media/screenshots/{picture}.png")).is_file(), "the picture {picture}.png");
         assert!(recipes.contains(&format!("[{picture}]")), "a recipe makes {picture}");
         assert!(features.contains(&format!("screenshots/{picture}.png")), "FEATURES shows {picture}");

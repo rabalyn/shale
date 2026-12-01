@@ -75,6 +75,7 @@ pub const ENTRIES: &[Entry] = &[
     e("editor.format_toolbar", Editor, "Show formatting toolbar", &["format_toolbar"], "buttons bold italic"),
     e("editor.thesis_toolbar", Editor, "Show thesis toolbar", &["thesis_toolbar"], "citation reference label bibliography formula second row"),
     e("editor.toolbar_size", Editor, "Toolbar button size", &["toolbar_size"], "formatting toolbar scale"),
+    e("keybindings.keyboard_layout", Keybindings, "Keyboard layout of the keymap", &["keyboard_layout"], "keymap keyboard layout qwertz azerty german french uk spanish italian nordic key labels"),
     e("editor.peek_hover_delay", Editor, "Preview a link on hover", &["peek_hover_delay_ms"], "peek link preview mouse pointer delay milliseconds"),
     e("editor.font_colours", Editor, "Font colours", &["font_colours"], "palette toolbar text colour color"),
     e("editor.highlight_colours", Editor, "Highlight colours", &["highlight_colours"], "palette toolbar marker background colour color"),
@@ -172,7 +173,7 @@ pub const ENTRIES: &[Entry] = &[
     e("import.docx", Import, "Import Word files as notes", &["docx_import"], "docx pandoc attachment"),
     e("import.pandoc", Import, "pandoc program", &["pandoc_path"], "docx word check again"),
     e("data.usage", Data, "Data usage", &[], "disk space caches what Shale keeps"),
-    e("data.retention", Data, "How long caches are kept", &["caches"], "retention pictures posts index backups undo debug log days megabytes"),
+    e("data.retention", Data, "How long caches are kept", &["caches"], "retention pictures posts index backups undo debug log days megabytes zammad tickets months anonymize delete fetch window horizon"),
     e("tex.setup", Latex, "Set up LaTeX export", &[], "guided setup templates logo"),
     e("tex.engine", Latex, "TeX to use", &["tex.engine"], "lualatex biber auto system managed"),
     e("tex.test", Latex, "Test the TeX", &[], "compile check again"),
@@ -420,7 +421,7 @@ mod tests {
         ids
     }
 
-    // spec: CFG-071, FOCUS-012
+    // spec: CFG-071, FOCUS-012, KEY-066
     #[test]
     fn cfg_071_every_row_of_the_table_has_an_anchor_in_the_code_and_every_anchor_a_row() {
         let drawn = anchored();

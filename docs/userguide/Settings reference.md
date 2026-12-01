@@ -145,6 +145,7 @@ size of the two editor areas when you updated.
 | `normal_cursor_shape` | `block` (the same four words) | Vim, "Cursor in normal mode"; used only with Vim-style editing |
 | `cursor_blink` | on | Editor, "Blinking cursor"; off keeps the cursor steady |
 | `esc_cursor` | `stay` (`stay` or `step_back`; another word is `stay`) | Vim, "Esc from insert mode": where the cursor lands when Esc leaves insert mode, on the character after the typing or one back like Vim; used only with Vim-style editing |
+| `keyboard_layout` | left out: the layout of your system (Linux: the X11 or console setting), else of your language, else `us` | Settings → Keybindings → Keyboard, the row Layout (and the Keymap tab): `us`, `uk`, `de` (German and Swiss German), `fr`, `es`, `it`, `nordic` or `us-intl`; written only when your choice differs from the default; it sets the labels of the keyboard drawing, see [[Keyboard shortcuts]] |
 | `keybindings` | empty (the defaults of [[Keyboard shortcuts]]; macOS has other defaults for some actions) | Settings → Keybindings (the list, or the Keyboard view whose Change goes to a row of the list); only the actions you changed are stored; `global.keymap` opens the Keymap tab (Ctrl+Shift+Y) |
 
 ## Window and vault
@@ -254,7 +255,7 @@ system keyring, never in this file):
 | `zammad_accounts` | empty | Settings → Zammad: the accounts (Add a Zammad account, Edit, Remove, Sync now). The token is in the system keyring (the entry's `secret` is in the file only when there is no keyring); the list holds the settings of each account |
 | `zammad_accounts[].name` | none | the name of the account, also the `zammad-account` of its notes and part of the token's keyring entry; kept when you edit the account |
 | `zammad_accounts[].url` | none | the address of the Zammad server: `https`, or `http` for a server on this computer; a new address asks for the token again |
-| `zammad_accounts[].folder` | `Zammad-Tickets` | the folder of the vault that gets the ticket notes (one folder `<number> files` per ticket next to them holds the attachments) |
+| `zammad_accounts[].folder` | `Zammad-Tickets` | the folder of the vault that gets the ticket notes (the notes are in `<year>/<month>/` of the ticket's creation; one folder `<number> files` per ticket in `data/<year>/<month>/` holds the attachments) |
 | `zammad_accounts[].queries` | empty (an account without a query syncs nothing) | the form's Queries: a list of `{ name, text, paused }`; the text is in the syntax of Zammad's search box |
 | `zammad_accounts[].sync_on_start` | on | the form's Sync menu: a sync when Shale starts, on the computer that syncs the vault |
 | `zammad_accounts[].sync_hours` | `1` (0: no regular sync) | the form's Sync menu: every 1, 3, 6 or 24 hours |
@@ -449,6 +450,10 @@ The last lines of Settings → Help say how Shale was built and **whether the ex
 | `caches.broken_days` | forever (damaged mail index copies) | same |
 | `caches.debug_log_mb` | 10 | same |
 | `caches.undo_days` | 30 (undo steps of notes, days) | same |
+| `caches.zammad_months` | forever = off (Zammad tickets: months since the last update after which the retention acts) | same |
+| `caches.zammad_action` | `delete` (the note and its files go to the trash) or `anonymize` | same |
+| `caches.zammad_confirmed` | false (set by your yes on the Data usage row; a lower limit or the other action asks again) | the row in Data usage |
+| `caches.zammad_fetch_months` | all tickets (Zammad: tickets not updated within this many months are not fetched) | same |
 
 The Matrix media cache of each account (Data usage…, with Matrix support) has no setting in the file: the Matrix client keeps at most 1 GB, no file above 64 MB and nothing not looked at for 30 days (CHAT-423); **Clear** on its row empties it.
 
@@ -460,6 +465,7 @@ Some behaviour is decided by a note's own properties (front matter) instead of a
 `print-heading-color`, `print-heading-weight`, `print-heading-sizes`, `print-break-before`, `print-title`, `print-toc` and `print-toc-page-break` (any of them also switches on the plain paper look of the PDF); each has its values, default and effect in the table of
 [[PDF#Print properties of a note]]. Every one is optional, and a value that cannot be read is ignored.
 `aliases` (or `alias`) lists other names of the note that `[[links]]` find it by ([[Editor#Aliases]]).
+`title` is the title the note shows in its title line and its tab, and what the `[[` suggestions and the quick switcher find it by; editing the title line changes it, not the file name ([[Editor#The title line and pasting]]).
 `bibliography` names the `.bib` file of the note's citations, or several as a list; it wins over the vault's bibliography file ([[Editor#The bibliography of a thesis]]).
 Shale itself writes `created` and `modified` (full ISO 8601 times) into every Markdown note it saves, and reads an optional `priority` (`highest`, `high`, `medium`, `low`, `lowest`); there is no setting for them (see [[Editor#Created, modified and priority]]).
 

@@ -6,7 +6,7 @@ profile, only its test stacks reachable), and writes a report.
 
 ## When it runs
 
-On demand only (DEV-094, [ADR-0056](../../docs/decisions/0056-ui-tests-of-the-real-window.md)): you or a session run
+On demand only (DEV-097, [ADR-0060](../../docs/decisions/0060-ui-tests-of-the-real-window.md)): you or a session run
 `scripts/ui-tests.sh` when you want the answer, for example before a change of a screen and before a release. `scripts/land.sh` and
 the Forgejo CI do not run it. What they run, when the files of the fence, the runner or the scenarios change, is the podman suite
 `ui_env` (the tests of the fence and the runner, with a smoke run). Linux and podman only; the UI of macOS and Windows stays manual.

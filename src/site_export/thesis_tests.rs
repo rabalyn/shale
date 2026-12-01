@@ -89,6 +89,18 @@ fn site_077_lists_of_figures_and_tables_link_to_their_entries_and_an_empty_one_i
     assert!(!p.contains("List of Tables") && !p.contains("shale: list"), "{p}");
 }
 
+// spec: SITE-077, SITE-084
+#[test]
+fn site_077_a_labelled_formula_svg_is_a_figure_with_a_trimmed_caption_and_an_anchor() {
+    let f = Fixture::with("formula-figure", "\"all_notes\": true", &[("Thesis.md", "See @fig:formel.\n\n![[f.svg | The formula]]{#fig:formel}\n"), ("refs.bib", BIB)]);
+    f.bytes("f.svg", &crate::math::svg::write(r"\frac{a}{b}", true, "Thesis.md").unwrap());
+    let e = f.export();
+    let p = page(&e, "thesis.md");
+    assert!(p.contains("<figure id=\"fig-formel\" class=\"shale-figure\">") && p.contains("<figcaption>Figure 1: The formula</figcaption>"), "{p}");
+    assert!(p.contains("/media/files/f.svg") && p.contains("href=\"#fig-formel\">Figure 1</a>"), "{p}");
+    assert!(e.warnings.is_empty(), "{:?}", e.warnings);
+}
+
 // spec: SITE-077
 #[test]
 fn site_077_a_heading_with_a_label_keeps_the_anchor_of_its_text() {

@@ -1,6 +1,7 @@
 //! The settings file as text (CFG-009): TOML with a description comment above every setting.
 //! The file is written by `to_toml` and read by `decode`; `Config` itself is still serde, so the
 //! file goes through the same versioned loading as the vault's JSON files (CFG-004, CFG-007).
+//! Every setting has a description, the keyboard layout of the keymap too (KEY-066, CFG-009).
 
 use super::Config;
 use serde_json::{Map, Value};
@@ -89,6 +90,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("link_preview_width", "The width of the link preview (Shift+K in vim-style editing) in points; dragging its edges changes it. At least 240, at most the window."),
     ("link_preview_height", "The height of the link preview in points; dragging its edges changes it. At least 160, at most the window."),
     ("peek_hover_delay_ms", "How long the pointer rests on a link to a note, in a note, the reading view or a drawing, until the preview of the note opens, in milliseconds (default 1000); 0 turns it off."),
+    ("keyboard_layout", "The keyboard layout of the key labels in the keymap (Settings, Keybindings, Keyboard, and the Keymap tab): us, uk, de (German and Swiss German), fr, es, it, nordic or us-intl. Left out: the layout of the system (Linux: the X11 or console setting), else the one of the language of the system, else us. Written only when your choice differs from that."),
     ("settings_tab_width", "The width of the tab list of the Settings window in points; dragging its border changes it. At least 60, at most half of the window. Left out: as wide as the longest tab name."),
     ("left_sidebar_width", "The width of the left sidebar in points; dragging its border changes it (at least 170, at most 520). Left out: 260."),
     ("right_sidebar_width", "The width of the right sidebar in points; dragging its border changes it (at least 200, at most 560). Left out: 290."),
@@ -229,6 +231,10 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("caches.broken_days", "Damaged mail index copies: days, by the date in their name."),
     ("caches.debug_log_mb", "The key recording of the troubleshooting log: its size in MB."),
     ("caches.undo_days", "Undo histories: days since a step was made."),
+    ("caches.zammad_months", "Zammad tickets: months since the ticket's last update after which the retention deletes or anonymizes its note; \"none\" (the default) is off. It does nothing until you confirmed it in Data usage (zammad_confirmed)."),
+    ("caches.zammad_action", "What the Zammad retention does: \"delete\" moves the note and its files to the vault's trash, \"anonymize\" keeps the ticket without the people."),
+    ("caches.zammad_confirmed", "true once you said yes to the Zammad retention in Data usage; a lower number of months or another action asks again."),
+    ("caches.zammad_fetch_months", "Zammad tickets: the data-collection window, in months since the ticket's last update; a ticket not updated within it is not fetched. \"none\" (the default): every ticket of the queries."),
     ("tex", "The TeX that exports notes to PDF through LaTeX templates."),
     ("tex.engine", "Which TeX is used: Auto (the managed TeX Live when it is installed, else the lualatex of PATH when it is new enough), System (the lualatex of PATH) or Managed (the TeX Live Shale installs)."),
     ("git", "The git that Shale runs for sync, and the git that Shale can install."),
@@ -574,6 +580,7 @@ mod tests {
             mail_accounts: vec![MailAccount { id: "m1".into(), name: "Mail".into(), host: "imap.example.com".into(), user: "ada".into(), signature: "Ada\nLovelace".into(), ..MailAccount::default() }],
             clipper: crate::clip::ClipperConfig { vault: Some("/w".into()), folder: "webclipper".into(), rev: 2 },
             settings_tab_width: Some(150),
+            keyboard_layout: Some("de".into()),
             left_sidebar_width: Some(280),
             right_sidebar_width: Some(310),
             mail_encryption_consent: Some("2026-11-14 12:00".into()),

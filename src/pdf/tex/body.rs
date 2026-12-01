@@ -255,7 +255,12 @@ impl<'a> Body<'a> {
         // a formula SVG is display math of its TeX, not a picture, and its file is not copied (TEX-066)
         let svgs = crate::math::svg::embeds_of(&[(link.clone(), true)], |t| self.look.vault.resolve(t, Some(self.look.rel)).map(|r| self.look.vault.abs(&r)));
         if let Some(svg) = svgs.get(&link.target) {
-            return format!("\\[\n{}\n\\]\n\n", crate::math::latex_of(&svg.tex));
+            let math = format!("\\[\n{}\n\\]\n\n", crate::math::latex_of(&svg.tex));
+            // with a figure label it is a figure float whose body is the display math (TEX-045, TEX-066)
+            return match label.zip(self.look.thesis).filter(|(_, t)| t.has_floats()) {
+                Some((id, t)) => self.figure_float(t, math.trim_end(), &tex_escape(&crate::caption::text(link)), id),
+                None => math,
+            };
         }
         let caption = tex_escape(&crate::caption::text(link));
         let float = label.zip(self.look.thesis).filter(|(_, t)| t.has_floats());

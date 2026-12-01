@@ -8,7 +8,10 @@ use crate::calendar::dav;
 use crate::secret::Secret;
 use serde::{Deserialize, Serialize};
 
-/// The folder of the ticket notes when the account names none (ZAM-001).
+/// The folder of the ticket notes when the account names none (ZAM-001). **The one place that spells the
+/// source folder**: the notes below it (`<YYYY>/<MM>/`, ZAM-050) and the files (`data/<YYYY>/<MM>/`, ZAM-053)
+/// are derived from it (`sync.rs`, `attachments::dir_of`), the ignore, guard and usage rules take it from
+/// here (`gitsync::ignore::Sources`), so moving the source (#890) means changing this one value.
 pub const DEFAULT_FOLDER: &str = "Zammad-Tickets";
 
 /// The settings of one Zammad account. The token is not part of it.

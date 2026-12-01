@@ -402,12 +402,14 @@ impl Writer<'_> {
 
     /// The title of a list of figures or of tables and the room for its lines, which are drawn at the end.
     fn reserve_float_list(&mut self, view: &ThesisView, kind: Kind, base: f32) -> Option<Dest> {
-        let count = view.list_floats(kind).len();
-        if count == 0 {
+        let floats = view.list_floats(kind);
+        if floats.is_empty() {
             return None;
         }
         self.need(base * 6.0);
-        let (at, slots) = self.reserve_list(view.lang.list_heading(kind), &vec![0.0; count], false);
+        // a long caption goes on in more lines, so the room is that of the lines it takes (PDF-032)
+        let lines: Vec<usize> = floats.iter().map(|e| self.wrapped_label(&view.caption_text(e), self.left).1.len()).collect();
+        let (at, slots) = self.reserve_list(view.lang.list_heading(kind), &vec![0.0; floats.len()], &lines, false);
         if let Some(t) = &mut self.thesis {
             t.lists.push((kind, slots));
         }
@@ -437,7 +439,7 @@ impl Writer<'_> {
 
     /// The lines of a list of figures or tables with the pages of the floats, by their landings.
     fn draw_float_list(&mut self, view: &ThesisView, kind: Kind, slots: &[(usize, f32)], landings: &HashMap<String, Dest>, seg: usize) {
-        let entries: Vec<Entry> = view.list_floats(kind).into_iter().map(|e| Entry { level: 1, label: view.caption_text(e), dest: landings.get(&namespaced(seg, &landing_key(kind, &e.id))).copied(), bold: false }).collect();
+        let entries: Vec<Entry> = view.list_floats(kind).into_iter().map(|e| Entry { level: 1, label: view.caption_text(e), dest: landings.get(&namespaced(seg, &landing_key(kind, &e.id))).copied(), bold: false, wrap: true }).collect();
         self.draw_contents(&entries, slots);
     }
 

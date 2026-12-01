@@ -93,6 +93,9 @@ fn typ_001_figures_tables_and_equations_carry_labels_and_a_reference_is_a_ref() 
     assert!(b.contains("$ x = frac(a, b) $ <eq:one>"), "{b}");
     assert!(b.contains("See #ref(<fig:plot>), #ref(<tbl:t1>) and #ref(<eq:one>)."), "{b}");
     assert_eq!(o.files, ["plot.png"]);
+    // the space after the bar is not part of the caption (#877)
+    let spaced = typst("# T\n\n![[plot.png | The plot]]{#fig:plot}\n", &template::THESIS, None);
+    assert!(body(&spaced).contains("caption: [The plot],"), "{}", body(&spaced));
 }
 
 // spec: TYP-001

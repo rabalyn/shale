@@ -1441,14 +1441,16 @@ pub(crate) mod tests {
         assert!(kept.contains("SUMMARY:Standup (late)") && !kept.contains("20260119T090000"), "the series with its changed date, before the change: {kept}");
     }
 
-    /// A pretend CalDAV server whose first PROPFIND of `held` waits for the test: it says it is
-    /// there (`entered`), and answers when `release` is used or dropped. Every answer is an empty list.
-    fn held_server(held: &'static str) -> (String, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    /// A pretend CalDAV server whose first PROPFIND (of `held`, or of any path when `held` is
+    /// `None`) waits for the test: it says it is there (`entered`), and answers when `release` is
+    /// used or dropped. Every answer is an empty list. The server answers one request at a time,
+    /// so while that one waits, no other request of any calendar is answered either.
+    fn held_server(held: Option<&'static str>) -> (String, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
         let (entered_tx, entered) = std::sync::mpsc::channel::<()>();
         let (release, gate) = std::sync::mpsc::channel::<()>();
         let first = std::sync::atomic::AtomicBool::new(true);
         let (base, _h) = crate::calendar::dav::tests::mock_http(60, move |m, path, _, _| {
-            if m == "PROPFIND" && path == held && first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            if m == "PROPFIND" && held.is_none_or(|h| h == path) && first.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 let _ = entered_tx.send(());
                 let _ = gate.recv_timeout(Duration::from_secs(20));
             }
@@ -1473,12 +1475,14 @@ pub(crate) mod tests {
         if std::process::Command::new("curl").arg("--version").output().is_err() {
             return;
         }
-        let (base, entered, release) = held_server("/a/");
+        // whichever calendar asks first is held, and the one-at-a-time server answers the other
+        // only after it, so both tasks certainly run when the list is read
+        let (base, entered, release) = held_server(None);
         let _dir = tmp("job033");
         let mut store = CalendarStore::new(vec![], _dir.to_path_buf());
         let busy = store.busy.clone();
         store.set_sources(vec![dav_source("a", format!("{base}/a/")), dav_source("b", format!("{base}/b/"))]);
-        entered.recv_timeout(Duration::from_secs(20)).expect("the first request of calendar a is on its way");
+        entered.recv_timeout(Duration::from_secs(20)).expect("the first request of a calendar is on its way");
         // both run as tasks of their own, listed at once, with the calendar's name
         let labels: Vec<String> = busy.list().into_iter().map(|t| t.label).collect();
         assert_eq!(labels, ["Syncing the calendar “a”…", "Syncing the calendar “b”…"]);
@@ -1508,7 +1512,7 @@ pub(crate) mod tests {
         if std::process::Command::new("curl").arg("--version").output().is_err() {
             return;
         }
-        let (base, entered, release) = held_server("/a/");
+        let (base, entered, release) = held_server(Some("/a/"));
         let _dir = tmp("job033-quiet");
         let mut store = CalendarStore::new(vec![dav_source("a", format!("{base}/a/"))], _dir.to_path_buf());
         let busy = store.busy.clone();

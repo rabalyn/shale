@@ -31,6 +31,8 @@ pub struct Snapshot {
     drawing_links: Vec<(PathBuf, Vec<PathBuf>)>,
     /// who links and who is linked, made at the first query that asks (QUERY-031)
     linkage: OnceLock<Linkage>,
+    /// the vault's source folders (NAV-076): `orphan` and `no-backlinks` leave the files below them out
+    source_folders: Vec<PathBuf>,
 }
 
 impl Snapshot {
@@ -48,7 +50,18 @@ impl Snapshot {
             })
             .collect();
         let drawing_links = vault.drawings.iter().filter(|(rel, _)| !vault.is_shadow_copy(rel)).map(|(rel, d)| (rel.clone(), d.resolved.iter().flatten().cloned().collect())).collect();
-        Snapshot { notes, drawing_links, linkage: OnceLock::new() }
+        Snapshot { notes, drawing_links, linkage: OnceLock::new(), source_folders: vault.source_folders().to_vec() }
+    }
+
+    /// Whether `rel` is below one of the vault's source folders (NAV-076), where the notes come from an outside source.
+    pub fn in_source_folder(&self, rel: &Path) -> bool {
+        self.source_folders.iter().any(|f| rel.starts_with(f))
+    }
+
+    /// Whether a file is source data (NAV-076): below a source folder, or an imported note
+    /// ([`crate::source_folders::is_imported`], read from the text the snapshot already holds).
+    pub fn is_source_data(&self, n: &SnapNote) -> bool {
+        self.in_source_folder(&n.file.rel) || n.note.as_ref().is_some_and(|i| crate::source_folders::is_imported(&i.text))
     }
 
     /// Whether [`Snapshot::linkage`] was made already.

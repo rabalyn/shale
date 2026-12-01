@@ -1,8 +1,8 @@
-# ADR-0056: UI tests of the real window: scenarios, a fence, and a run on demand only
+# ADR-0060: UI tests of the real window: scenarios, a fence, and a run on demand only
 
 - **Status**: Accepted (owner decisions 2026-11-30 and 2026-12-01; two points stay open, see the end)
 - **Date**: 2026-12-01
-- **Specs**: DEV-080 to DEV-094 ([`docs/spec/engineering.md`](../spec/engineering.md)), BUILD-007
+- **Specs**: DEV-080 to DEV-093 and DEV-097 ([`docs/spec/engineering.md`](../spec/engineering.md)), BUILD-007
 - **Issues**: #887, epic #888 (#883 checks in a script, #884 the fence, #885 the runner, #886 the scenarios)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md) (spec-driven), [ADR-0018](0018-tag-only-ci.md) (CI for tags only)
 
@@ -33,7 +33,7 @@ and the LAN, and a scenario that logs in to a mail or CalDAV server must not tal
 4. **Scenarios wait for labels, not for time** (DEV-058). A step waits with `waitfor:@label` until the thing is drawn. No
    `sleep` stands in for a state. A scenario that passes only sometimes is a bug in the scenario or the app.
 5. **No automatic retries.** A failed run is a failed run. `--repeat N` exists to hunt a flake; it never hides one.
-6. **The suite runs on demand only** (DEV-094). A person or a session runs `scripts/ui-tests.sh` when it wants the answer.
+6. **The suite runs on demand only** (DEV-097). A person or a session runs `scripts/ui-tests.sh` when it wants the answer.
    `scripts/land.sh` does not run it, and neither does the Forgejo CI (not weekly, not at a tag). What `land.sh` does run, when
    its files change, is the podman suite `ui_env`: the tests of the fence and of the runner, including a smoke run of two
    scenarios. So a break of the machinery is found at landing; a break of the app seen through the window is found when someone

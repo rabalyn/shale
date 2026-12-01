@@ -181,7 +181,16 @@ A code block whose first line says `shale-query` is a **query block**: with the 
 Above the first line a note shows its **title line**: the file name without `.md` and without a
 leading date prefix `YYMMDD_` (a note called `261117_Plan.md` shows `Plan`). Edit it to rename the
 note; the prefix stays and links in other notes are updated. Tabs show the name without the prefix
-too; the file list and links keep the full name. Settings → Editor → "Date prefix for new notes"
+too; the file list and links keep the full name.
+
+A note with a `title:` property (a ticket from a sync, a clipped page) shows **that title** in the title line
+and in its tab instead of the file name. Edit the title line and the property changes (one undo step, saved like
+any edit); the file name and the links to the note stay as they are. In a link, `[[ticket-4711|Printer is on fire]]`
+is the portable form: the file name finds the note, the title is only its label, and the link works in Obsidian and
+Zettlr too. A bare `[[Printer is on fire]]` does **not** find a note by its title. The `[[` suggestions and the quick
+switcher (Ctrl+O) match the title, the title line and the aliases: an entry `Printer is on fire → ticket-4711` writes
+`[[ticket-4711|Printer is on fire]]`. Shale does not rewrite such a label when the title changes later: the label is
+your text, so change it by hand where you want it new. Settings → Editor → "Date prefix for new notes"
 (on by default) names the notes Shale makes `YYMMDD_<name>` with today's date. The title line is not
 part of the text, so a `#` heading in the note is an ordinary heading, numbered like the others.
 
@@ -590,7 +599,7 @@ picture, looking like the play button of the sound player: **100%** sets the nat
 fullscreen button shows the picture (or the video, with its controls) over the whole window; Esc,
 the cross or a click beside it closes it.
 
-**Small icons stay in the line.** A picture with text around it on its line and a small size in its link (`an icon ![[icon.png|18]] here`, `![[icon.png|alt|18]]` or `![[icon.png|18x18]]`; small is a height of at most one and a half lines) is drawn inside the line at that size, in the editor and in the [[Reading view]], and the text goes on around it. It has no handles or buttons and no caption; the link text comes back while the cursor is in it. A picture alone on its line, or with a larger size, is a block as before. The web clipper writes the icons of a page this way.
+**Small icons stay in the line.** A picture with text around it on its line and a small size in its link (`an icon ![[icon.png|18]] here`, `![[icon.png|alt|18]]`, `![[icon.png|18x18]]` or Obsidian's Markdown form `![alt|18](icon.png)`; small is a height of at most one and a half lines, of the heading's lines on a heading) is drawn inside the line at that size, in the editor and in the [[Reading view]], and the text goes on around it. It has no handles or buttons and no caption; the link text comes back while the cursor is in it. A picture alone on its line, or with a larger size, is a block as before. The web clipper writes the icons of a page this way. The PDF and LaTeX exports draw such an icon at its size too.
 
 ![[inline-icons-editor.png]]
 

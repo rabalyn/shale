@@ -53,7 +53,12 @@ impl ShaleApp {
         if !self.zammad_here() {
             return;
         }
+        // the retention of the tickets rewrites notes: a sync waits until it has ended (ZAM-049)
+        if self.usage.running(crate::data_usage::CacheId::ZammadTickets) {
+            return;
+        }
         let now = std::time::Instant::now();
+        let horizon = crate::zammad::retention::horizon(&self.cfg.caches, crate::calendar::time::now());
         for i in 0..self.cfg.zammad_accounts.len() {
             let account = &self.cfg.zammad_accounts[i].account;
             // an account without a query has nothing to run; one that waits for a yes is not started again
@@ -62,7 +67,7 @@ impl ShaleApp {
             }
             if self.zammad.due(account, &root, now) {
                 let (entry, c) = (self.cfg.zammad_accounts[i].clone(), ctx.clone());
-                self.zammad.start(&self.busy, &entry, &root, false, move || c.request_repaint());
+                self.zammad.start(&self.busy, &entry, &root, false, horizon, move || c.request_repaint());
             }
         }
         if self.cfg.zammad_accounts.iter().any(|e| self.zammad.is_running(&e.account.name)) {
@@ -161,6 +166,10 @@ impl ShaleApp {
                     }
                 }
                 Action::SyncHere => changed |= self.zammad_sync_here(),
+                Action::OpenRetention => {
+                    self.open_settings(super::SettingsTab::Data);
+                    crate::settings::anchor::start(ctx, "data.retention");
+                }
                 Action::Save => self.zammad_save(ctx),
                 Action::Check => {
                     let Some(f) = &self.zammad.form else { continue };
@@ -196,10 +205,15 @@ impl ShaleApp {
         changed
     }
 
-    fn zammad_start(&mut self, ctx: &Context, name: &str, confirmed: bool) {
+    pub(super) fn zammad_start(&mut self, ctx: &Context, name: &str, confirmed: bool) {
         let (Some(root), Some(e)) = (self.vault_root(), self.cfg.zammad_accounts.iter().find(|e| e.account.name == name).cloned()) else { return };
         let c = ctx.clone();
-        if !self.zammad.start(&self.busy, &e, &root, confirmed, move || c.request_repaint()) {
+        if self.usage.running(crate::data_usage::CacheId::ZammadTickets) {
+            self.toast("The retention of the Zammad tickets is running: try again in a moment".to_string());
+            return;
+        }
+        let horizon = crate::zammad::retention::horizon(&self.cfg.caches, crate::calendar::time::now());
+        if !self.zammad.start(&self.busy, &e, &root, confirmed, horizon, move || c.request_repaint()) {
             self.toast(format!("The sync of “{name}” is running already"));
         }
     }

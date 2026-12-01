@@ -65,9 +65,10 @@ impl LinkSpan {
     }
 
     /// The width an embed asks for (`![[pic.png|300]]`, `|300x200` too: the width counts), if its
-    /// last `|` part is a number (EDIT-052).
+    /// last `|` part is a number (EDIT-052). Obsidian's Markdown form reads it from the label,
+    /// `![alt|300](pic.png)`, but only after a `|`: a label that is a number alone is its alt text (#861).
     pub fn embed_width(&self) -> Option<f32> {
-        if !self.embed || self.markdown_style {
+        if !self.embed || (self.markdown_style && !self.alias.as_deref().is_some_and(|a| a.contains('|'))) {
             return None;
         }
         let a = self.alias.as_deref()?.rsplit('|').next()?.trim();
@@ -94,7 +95,7 @@ impl LinkSpan {
     /// What this embed asks for: a size in the last `|` part, a page and a height after the `#` (a PDF).
     pub fn embed_ask(&self) -> EmbedAsk {
         let mut ask = EmbedAsk { width: self.embed_width(), ..EmbedAsk::default() };
-        if !self.embed || self.markdown_style {
+        if !self.embed {
             return ask;
         }
         let number = |v: &str| v.trim().parse::<u32>().ok().filter(|n| *n > 0);
@@ -102,6 +103,10 @@ impl LinkSpan {
             if let Some((_, h)) = a.trim().split_once(['x', 'X']) {
                 ask.height = ask.width.and(number(h)).map(|h| h as f32);
             }
+        }
+        // a Markdown embed takes its size from the label only, never a page or a height after a `#`
+        if self.markdown_style {
+            return ask;
         }
         for part in self.heading.iter().flat_map(|h| h.split('&')) {
             match part.split_once('=') {
@@ -1366,6 +1371,15 @@ pub fn aliases(text: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// The `title:` property of a note (VAULT-052): its first non-empty value.
+pub fn title_property(text: &str) -> Option<String> {
+    if !text.starts_with("---") {
+        return None;
+    }
+    let (_, values, _) = front_matter_entries(text).into_iter().find(|(k, _, _)| k.trim().eq_ignore_ascii_case("title"))?;
+    values.into_iter().map(|v| v.trim().to_string()).find(|v| !v.is_empty())
 }
 
 /// Headings: (line number, level, title). Fenced code, `$$` math blocks and front matter hold none.

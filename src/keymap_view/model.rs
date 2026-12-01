@@ -1,6 +1,7 @@
 //! The data of the keymap view (KEY-055): for a system and a layer of modifiers, which actions sit on
 //! which key. No drawing here.
 
+use super::layouts::{Layout, Reach, ISO_EXTRA};
 use super::tables::{self, Match, Reserved};
 use crate::keys::{Action, Binding, Chord, Def, Keymap, Scope, DEFS};
 use eframe::egui::Key;
@@ -333,8 +334,19 @@ pub enum Kind {
 /// One action on one key of one layer.
 #[derive(Clone, Debug)]
 pub struct Entry {
+    /// The layer the key is pressed on: the layer of the chord, and Shift where the layout types the key with Shift (KEY-065).
     pub layer: Layer,
+    /// The **position** the key is on (the key of the US keyboard that sits there, KEY-064): the logical key as the layout types it.
     pub key: Key,
+    /// The logical key of the chord, the letter or sign it types, and its layer as it was bound.
+    pub logical: Key,
+    pub bound: Layer,
+    /// How the layout types it: plain, with Shift or with AltGr (KEY-065).
+    pub reach: Reach,
+    /// The key is a dead key on the layout.
+    pub dead: bool,
+    /// The layout has a key for it; if not, the entry is on no key.
+    pub typed: bool,
     pub label: &'static str,
     /// The short name for a chip.
     pub short: String,
@@ -373,14 +385,54 @@ pub struct OnLayer<'a> {
 /// All entries for one system.
 pub struct Model {
     pub system: System,
+    pub layout: Layout,
     entries: Vec<Entry>,
+    reserved: Vec<Resolved>,
+}
+
+/// A row of the table of the keys the system keeps, with the place the layout types it at.
+struct Resolved {
+    kind: Match,
+    mods: Layer,
+    /// For an exact row: the layer and the position it is typed at.
+    at: Option<(Layer, Key)>,
+    label: &'static str,
+}
+
+impl Entry {
+    /// Does Windows make this key unusable: AltGr is Ctrl+Alt there, so a shortcut with Ctrl or Alt on a key typed with AltGr cannot be pressed (KEY-065).
+    pub fn unusable(&self, system: System) -> bool {
+        self.reach == Reach::AltGr && system == System::Windows && (self.bound.ctrl || self.bound.alt)
+    }
+
+    /// How to reach the key where the layout does not type it plainly, or that it cannot be typed (KEY-065).
+    pub fn how_to_type(&self, system: System, layout: Layout) -> Option<String> {
+        let sign = key_text(self.logical);
+        let pos = layout.pos_name(self.key);
+        let dead = if self.dead { format!(" {sign} is a dead key here: press it, then Space.") } else { String::new() };
+        match self.reach {
+            Reach::Plain => self.dead.then(|| format!("{sign} is a dead key on {}: press it, then Space.", layout.name())),
+            Reach::Shift => Some(format!("{sign} needs Shift on {}: press {}.{dead}", layout.name(), chord_text_at(system, layout, self.layer, self.key))),
+            Reach::AltGr if self.unusable(system) => Some(format!("Can't be typed on Windows with {}: {sign} is AltGr+{pos} there and AltGr is Ctrl+Alt on Windows.", layout.name())),
+            Reach::AltGr => {
+                let altgr = if system.is_mac() { "Option" } else { "AltGr" };
+                Some(format!("{sign} needs {altgr} on {}: hold {altgr} and press {pos}.{dead}", layout.name()))
+            }
+        }
+    }
 }
 
 impl Model {
+    /// The model for `system` from the live keymap on the US layout (see `with_layout`).
+    #[cfg(test)]
+    pub fn new(live: &Keymap, system: System) -> Model {
+        Model::with_layout(live, system, Layout::Us)
+    }
+
     /// The model for `system` from the live keymap: the user's changes are in it, the defaults are
     /// those of the system (KEY-019), so another system than the running one gets the changes on its own
-    /// defaults.
-    pub fn new(live: &Keymap, system: System) -> Model {
+    /// defaults. Each action sits on the position where `layout` types the key of its chord (KEY-065).
+    pub fn with_layout(live: &Keymap, system: System, layout: Layout) -> Model {
         let other;
         let km = if live.is_mac() == system.is_mac() && live.is_windows() == (system == System::Windows) {
             live
@@ -396,6 +448,11 @@ impl Model {
                 entries.push(Entry {
                     layer: Layer::of_chord(first),
                     key: first.key,
+                    logical: first.key,
+                    bound: Layer::of_chord(first),
+                    reach: Reach::Plain,
+                    dead: false,
+                    typed: true,
                     label: d.label,
                     short: short_of(d),
                     scope: d.scope.into(),
@@ -410,49 +467,89 @@ impl Model {
         }
         for b in tables::BUILTIN.iter().filter(|b| b.systems.contains(system.flag())) {
             let Some((layer, Some(key))) = Layer::parse(b.keys) else { continue };
-            entries.push(Entry { layer, key, label: b.label, short: b.label.to_string(), scope: b.scope, cat: b.cat, kind: Kind::Fixed, action: None, text: chord_text(system, layer, key), sequence: false, note: b.note });
+            entries.push(Entry {
+                layer,
+                key,
+                logical: key,
+                bound: layer,
+                reach: Reach::Plain,
+                dead: false,
+                typed: true,
+                label: b.label,
+                short: b.label.to_string(),
+                scope: b.scope,
+                cat: b.cat,
+                kind: Kind::Fixed,
+                action: None,
+                text: chord_text(system, layer, key),
+                sequence: false,
+                note: b.note,
+            });
+        }
+        for e in &mut entries {
+            match layout.place(e.logical) {
+                Some(p) => {
+                    e.key = p.pos;
+                    e.reach = p.reach;
+                    e.dead = p.dead;
+                    e.layer = if p.reach == Reach::Shift { e.bound.with(Mod::Shift, true) } else { e.bound };
+                }
+                None => e.typed = false,
+            }
         }
         // the keys of the user first, the fixed ones last, each in the order of the scopes
         entries.sort_by_key(|e| (e.kind == Kind::Fixed, e.scope));
-        Model { system, entries }
+        let table: &[Reserved] = match system {
+            System::Linux => tables::RESERVED_LINUX,
+            System::Windows => tables::RESERVED_WINDOWS,
+            System::MacOs => tables::RESERVED_MACOS,
+        };
+        let reserved = table
+            .iter()
+            .filter_map(|r| {
+                let (mods, exact) = Layer::parse(r.keys)?;
+                let at = match (r.kind, exact) {
+                    (Match::Exact, Some(k)) => {
+                        let p = layout.place(k)?;
+                        Some((if p.reach == Reach::Shift { mods.with(Mod::Shift, true) } else { mods }, p.pos))
+                    }
+                    (Match::Exact, None) => return None,
+                    _ => None,
+                };
+                Some(Resolved { kind: r.kind, mods, at, label: r.label })
+            })
+            .collect();
+        Model { system, layout, entries, reserved }
     }
 
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }
 
-    /// The entries on this key of this layer, in the order the key shows them.
+    /// The entries on this position of this layer, in the order the key shows them.
     pub fn at(&self, layer: Layer, key: Key) -> Vec<&Entry> {
-        self.entries.iter().filter(|e| e.layer == layer && e.key == key).collect()
+        self.entries.iter().filter(|e| e.typed && e.layer == layer && e.key == key).collect()
+    }
+
+    /// The entries the layout has no key for.
+    pub fn untyped(&self) -> Vec<&Entry> {
+        self.entries.iter().filter(|e| !e.typed).collect()
     }
 
     /// What the system keeps this chord for, if it does.
     pub fn reserved(&self, layer: Layer, key: Key) -> Option<&'static str> {
-        let table: &[Reserved] = match self.system {
-            System::Linux => tables::RESERVED_LINUX,
-            System::Windows => tables::RESERVED_WINDOWS,
-            System::MacOs => tables::RESERVED_MACOS,
-        };
-        table.iter().find_map(|r| {
-            let (mods, exact) = Layer::parse(r.keys)?;
-            match r.kind {
-                Match::Exact => (mods == layer && exact == Some(key)).then_some(r.label),
-                Match::AnyKeyWith => layer.holds(mods).then_some(r.label),
-                Match::AnyCharWith => (layer.holds(mods) && types_a_character(key)).then_some(r.label),
-            }
+        self.reserved.iter().find_map(|r| match r.kind {
+            Match::Exact => (r.at == Some((layer, key))).then_some(r.label),
+            Match::AnyKeyWith => layer.holds(r.mods).then_some(r.label),
+            Match::AnyCharWith => (layer.holds(r.mods) && types_a_character(key)).then_some(r.label),
         })
     }
 
     /// Every layer this key has an entry or a reserved chord on, fewest modifiers first.
     pub fn layers_of(&self, key: Key) -> Vec<OnLayer<'_>> {
-        let mut layers: Vec<Layer> = self.entries.iter().filter(|e| e.key == key).map(|e| e.layer).collect();
-        let table: &[Reserved] = match self.system {
-            System::Linux => tables::RESERVED_LINUX,
-            System::Windows => tables::RESERVED_WINDOWS,
-            System::MacOs => tables::RESERVED_MACOS,
-        };
-        for r in table.iter().filter(|r| r.kind == Match::Exact) {
-            if let Some((l, Some(k))) = Layer::parse(r.keys) {
+        let mut layers: Vec<Layer> = self.entries.iter().filter(|e| e.typed && e.key == key).map(|e| e.layer).collect();
+        for r in &self.reserved {
+            if let Some((l, k)) = r.at {
                 if k == key {
                     layers.push(l);
                 }
@@ -472,7 +569,7 @@ impl Model {
 /// A key that types a character: letters, digits and punctuation.
 fn types_a_character(key: Key) -> bool {
     let name = key.name();
-    name.len() == 1 || matches!(key, Key::Comma | Key::Period | Key::Minus | Key::Equals | Key::Plus | Key::Slash | Key::Backslash | Key::OpenBracket | Key::CloseBracket | Key::Semicolon | Key::Quote | Key::Backtick)
+    name.len() == 1 || key == ISO_EXTRA || matches!(key, Key::Comma | Key::Period | Key::Minus | Key::Equals | Key::Plus | Key::Slash | Key::Backslash | Key::OpenBracket | Key::CloseBracket | Key::Semicolon | Key::Quote | Key::Backtick)
 }
 
 /// The short name of an action for its chip.
@@ -505,6 +602,13 @@ pub fn key_text(key: Key) -> String {
 pub fn chord_text(system: System, layer: Layer, key: Key) -> String {
     let mut parts: Vec<String> = [Mod::Super, Mod::Ctrl, Mod::Alt, Mod::Shift].into_iter().filter(|m| layer.has(*m)).map(|m| system.name_of(m).to_string()).collect();
     parts.push(key_text(key));
+    parts.join("+")
+}
+
+/// `Ctrl+Shift+Z` for the key at a position on a layout: the character the position types plain (KEY-065).
+pub fn chord_text_at(system: System, layout: Layout, layer: Layer, pos: Key) -> String {
+    let mut parts: Vec<String> = [Mod::Super, Mod::Ctrl, Mod::Alt, Mod::Shift].into_iter().filter(|m| layer.has(*m)).map(|m| system.name_of(m).to_string()).collect();
+    parts.push(layout.pos_name(pos));
     parts.join("+")
 }
 

@@ -61,7 +61,8 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0053](0053-typst-engine.md) | Typst as a second template engine: embed the compiler behind a cargo feature, one block model and two writers, templates as data built in by default (#705, owner decision 2026-11-27) | Accepted |
 | [0054](0054-zammad-tickets.md) | Zammad tickets as notes: configured queries, an incremental sync that never deletes, ticket cards, quote bars, a contacts address book linked to the own one, guards against publishing and syncing personal data | Accepted |
 | [0055](0055-confinement-at-the-program-chokepoint.md) | Confinement at the program chokepoint: every start of a program has a policy or names why not; per-system backends, Windows restricted token with low integrity (SEC-B13, owner decision 2026-11-29) | Accepted |
-| [0056](0056-ui-tests-of-the-real-window.md) | UI tests of the real window: scenario files, a runner with a report, the podman fence, and the suite runs on demand only, not from land.sh or the Forgejo CI (epic #888, owner decision 2026-12-01) | Accepted |
+| [0058](0058-addons-folder.md) | One addons folder for everything a source brings into a vault: no-escape checks, one dated layout (`<YYYY>/<MM>/` and `data/`), the web clipper brought in line, an automatic one-time move of existing vaults (#890) | Accepted |
+| [0060](0060-ui-tests-of-the-real-window.md) | UI tests of the real window: scenario files, a runner with a report, the podman fence, and the suite runs on demand only, not from land.sh or the Forgejo CI (epic #888, owner decision 2026-12-01) | Accepted |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.

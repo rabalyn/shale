@@ -25,6 +25,8 @@ pub enum Action {
     Answer(String, bool),
     /// this device is the one that syncs this vault (ZAM-044)
     SyncHere,
+    /// open Settings -> Data where the retention and the fetch window of the tickets are (USE-020)
+    OpenRetention,
     Save,
     CancelForm,
     Check,
@@ -171,7 +173,19 @@ pub fn show(ui: &mut Ui, view: &View, form: &mut Option<Form>) -> Vec<Action> {
     } else if ui.button("Add a Zammad account").clicked() {
         actions.push(Action::Add);
     }
+    retention_line(ui, &mut actions);
     actions
+}
+
+/// The link to the retention and the fetch window of the tickets: they are cache settings, kept in one place (USE-020).
+fn retention_line(ui: &mut Ui, actions: &mut Vec<Action>) {
+    theme::section_break(ui);
+    ui.horizontal_wrapped(|ui| {
+        theme::hint(ui, "How far back tickets are fetched, and when old ones are deleted or anonymized, is set for all accounts with the other caches.");
+        if ui.button("How long tickets are kept…").clicked() {
+            actions.push(Action::OpenRetention);
+        }
+    });
 }
 
 /// "Synced on <device>, last at <time>" and the button of ZAM-044.

@@ -291,11 +291,14 @@ impl ShaleApp {
                     SettingsTab::Updates => self.updates_tab(ui),
                     SettingsTab::Help => self.help_tab(ui, asks),
                     SettingsTab::Keybindings => {
+                        keys.board.sync_in(&self.cfg, self.default_layout);
                         let edited = egui::ScrollArea::horizontal().auto_shrink([false, true]).show(ui, |ui| crate::keys_ui::show(ui, keys, &mut self.keymap)).inner;
                         if edited {
                             self.cfg.keybindings = self.keymap.overrides();
                         }
-                        edited
+                        // the layout of the keyboard view is a global setting (KEY-066)
+                        let layout = keys.board.sync_out(&mut self.cfg, self.default_layout);
+                        edited || layout
                     }
                 };
                 if changed {

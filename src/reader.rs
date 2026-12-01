@@ -2418,6 +2418,17 @@ mod tests {
         assert_eq!(room("an icon ![[icon.png|40]] here"), 40.0, "40 wide is 30 high: 1.5 lines (31.5) hold it");
         assert_eq!(room("an icon ![[icon.png|50]] here"), usual, "50 wide is 37.5 high: more than 1.5 lines");
         assert_eq!(room("an icon ![[icon.png|Spell icon]] here"), usual, "words are no size");
+        // Obsidian's Markdown form takes the size from its label, after a `|` (#861); a number alone is an alt text
+        assert_eq!(room("an icon ![alt|18](icon.png) here"), 18.0, "![alt|18](icon.png)");
+        assert_eq!(room("an icon ![alt|18x18](icon.png) here"), 18.0, "![alt|18x18](icon.png)");
+        assert_eq!(room("an icon ![18](icon.png) here"), usual, "a label of a number is no size");
+        assert_eq!(room("an icon ![alt](icon.png) here"), usual, "no size");
+        // on a heading line the limit is 1.5 of the heading's lines (1.75 times as high at the first level): 50 wide is 37.5 high
+        let head = |line: &str| {
+            let (job, ..) = inline_painted(line, &embed_links(line), 14.0 * 1.75, theme::palette().text, false);
+            job.sections.iter().filter(|s| crate::math::paint::is_hidden_formula(&s.format)).map(|s| s.leading_space).fold(0.0, f32::max)
+        };
+        assert_eq!(head("an icon ![[icon.png|50]] here"), 50.0, "small against the heading's line");
         // the picture is drawn at that size too
         let l = &embed_links("an icon ![[icon.png|18]] here")[0].0;
         assert_eq!(inline_picture_size_of(Vec2::new(40.0, 30.0), l, 21.0, 500.0), Vec2::new(18.0, 13.5));

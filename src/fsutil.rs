@@ -172,6 +172,17 @@ pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
     String::from_utf8(bytes).map_err(|_| named(path, io::Error::new(io::ErrorKind::InvalidData, "not valid UTF-8 text")))
 }
 
+/// Read a small text file: `None` when it cannot be read, is not valid UTF-8 text or is `limit`
+/// bytes or more (a file that big is not read whole into memory).
+pub fn read_small_to_string(path: impl AsRef<Path>, limit: usize) -> Option<String> {
+    let mut buf = Vec::new();
+    open_retrying(path.as_ref()).ok()?.take(limit as u64).read_to_end(&mut buf).ok()?;
+    if buf.len() >= limit {
+        return None;
+    }
+    String::from_utf8(buf).ok()
+}
+
 /// Open a file for reading (for files too big or too odd to read whole, such as mailboxes).
 /// The error says which file could not be opened. (The Thunderbird lookup of dropped messages
 /// and the sound decoder use it.)
@@ -1694,6 +1705,20 @@ mod tests {
             }
         }
         bad
+    }
+
+    // spec: DATA-010
+    #[test]
+    fn a_small_text_file_is_read_and_a_big_or_odd_one_is_none() {
+        let d = test_dir::TestDir::new("fsutil-small");
+        std::fs::write(d.join("a.txt"), "abc").unwrap();
+        std::fs::write(d.join("bin"), [0xff, 0xfe]).unwrap();
+        std::fs::write(d.join("big"), "x".repeat(10)).unwrap();
+        assert_eq!(read_small_to_string(d.join("a.txt"), 10).as_deref(), Some("abc"));
+        assert_eq!(read_small_to_string(d.join("big"), 10), None, "the limit is exclusive");
+        assert_eq!(read_small_to_string(d.join("big"), 11).as_deref(), Some("xxxxxxxxxx"));
+        assert_eq!(read_small_to_string(d.join("bin"), 10), None, "not UTF-8");
+        assert_eq!(read_small_to_string(d.join("missing"), 10), None);
     }
 
     // spec: DATA-010

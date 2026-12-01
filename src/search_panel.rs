@@ -22,6 +22,8 @@ pub struct SearchBox {
     check: search_all::query::Cache,
     /// the selected hit while the list is browsed with the keyboard (an index into the hits)
     pub sel: Option<usize>,
+    /// the hit chosen with the list keys while the box still has the keyboard (NAV-077): Enter opens it
+    pub box_sel: Option<usize>,
     /// scroll the selected hit into view on the next frame
     pub(crate) scroll: bool,
     /// focus the search box (and select its text) in the next frame
@@ -93,6 +95,8 @@ impl ShaleApp {
         // ↓ in the box goes into the result list (checked before the box sees the key)
         let box_focused = ui.ctx().memory(|m| m.has_focus(id));
         let down_from_box = box_focused && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown));
+        // the keys of the list windows (Ctrl+J / Ctrl+K) choose a hit with the keyboard staying in the box (NAV-077)
+        let (box_next, box_prev) = if box_focused { ui.input_mut(|i| (self.keymap.take(i, KeyAction::ListNext), self.keymap.take(i, KeyAction::ListPrev))) } else { (false, false) };
         // Tab / Shift+Tab choose the source (NAV-055), in the box and while the list is browsed. They are
         // taken before the box is drawn: egui moves the focus on Tab, and the box must not get it.
         // (A selection means the last frame ended with no widget focused, so what has the focus now
@@ -129,6 +133,11 @@ impl ShaleApp {
             self.search.enter_wanted = false;
         }
         let enter_from_box = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        // Enter with a hit chosen from the box opens that hit (NAV-077)
+        let enter_open = if enter_from_box { self.search.box_sel.take() } else { None };
+        if r.changed() || !(r.has_focus() || enter_from_box) {
+            self.search.box_sel = None;
+        }
         if self.search.query.is_empty() && !r.has_focus() && self.search.sel.is_none() && (!self.search.form_open || ui.memory(|m| m.focused().is_none())) {
             r.request_focus();
         }
@@ -155,6 +164,9 @@ impl ShaleApp {
             ui.ctx().request_repaint_after(search_all::DEBOUNCE);
         }
         let relisted = refreshed == Refreshed::Relisted;
+        if relisted {
+            self.search.box_sel = None;
+        }
         let before = self.search.filter;
         let bar =
             Bar { counts: self.search.results.counts(), limit: search_all::SIDEBAR_GROUP_LIMIT, mail_open: data.mail.is_some(), chat_open: data.chat_open(), listed: ask.listed(), prefixed, searching: self.search.results.is_pending() };
@@ -186,9 +198,23 @@ impl ShaleApp {
         }
         // Enter in the box browses the list of what is typed: when it is still on its way from the
         // worker, the first hit is selected when it arrives
-        self.search.enter_wanted |= enter_from_box;
+        self.search.enter_wanted |= enter_from_box && enter_open.is_none();
         let enter_ready = self.search.enter_wanted && !self.search.results.is_pending();
         self.search.enter_wanted &= !enter_ready;
+        if (box_next || box_prev) && !hits.is_empty() {
+            let last = hits.len() - 1;
+            let new = match (self.search.box_sel, box_next) {
+                (None, true) => Some(0),
+                (None, false) => None,
+                (Some(i), true) => Some((i + 1).min(last)),
+                (Some(i), false) => Some(i.saturating_sub(1)),
+            };
+            self.search.scroll |= new != self.search.box_sel;
+            self.search.box_sel = new;
+        }
+        if let Some(hit) = enter_open.and_then(|i| hits.get(i)) {
+            self.actions.push(hit.action.clone());
+        }
         let entering = (down_from_box || enter_ready) && !hits.is_empty();
         if entering {
             self.search.sel = Some(0);
@@ -225,7 +251,9 @@ impl ShaleApp {
         if typed {
             let source_keys = [(KeyAction::HitSourceNext, "next"), (KeyAction::HitSourcePrev, "previous")].into_iter().filter_map(|(a, what)| self.keymap.hint(a).map(|k| format!("{k} {what} source"))).collect::<Vec<_>>().join(", ");
             let source_keys = if source_keys.is_empty() { String::new() } else { format!(", {source_keys}") };
-            let hint = if self.search.sel.is_some() {
+            let hint = if self.search.box_sel.is_some() {
+                "Enter opens the chosen hit, keep typing to change the search".to_string()
+            } else if self.search.sel.is_some() {
                 format!("j/k hit to hit, Ctrl+J/K next/previous file or group{source_keys}, Enter opens, Esc back")
             } else if hits.is_empty() {
                 if self.search.results.is_made() {
@@ -234,14 +262,21 @@ impl ShaleApp {
                     String::new()
                 }
             } else {
-                "↓ to browse".to_string()
+                // (the arrows are the way into the list; the other keys of the list windows choose a hit from the box)
+                let keys = |a| self.keymap.bindings(a).iter().map(|b| b.display()).filter(|k| k != "↓" && k != "↑").collect::<Vec<_>>().join(" / ");
+                let (next, prev) = (keys(KeyAction::ListNext), keys(KeyAction::ListPrev));
+                if next.is_empty() && prev.is_empty() {
+                    "↓ to browse".to_string()
+                } else {
+                    format!("↓ to browse, {next} next hit, {prev} previous hit")
+                }
             };
             if !hint.is_empty() {
                 ui.label(muted(hint).size(12.0));
             }
         }
         let rendered = self.search_rendered();
-        let selected = self.search.sel;
+        let selected = self.search.sel.or(self.search.box_sel);
         if open_sel {
             if let Some(hit) = selected.and_then(|i| hits.get(i)) {
                 // an open note takes the keyboard into its editor, as after a pick in the picker
@@ -444,6 +479,68 @@ mod tests {
         app.actions.clear();
         press(&mut frame, &mut app, Key::Enter, Modifiers::NONE);
         assert!(matches!(app.actions.pop(), Some(Action::Open { rel, .. }) if rel == Path::new("apple notes.md")));
+    }
+
+    // spec: NAV-077
+    #[test]
+    fn nav_077_ctrl_j_k_choose_a_hit_from_the_search_box() {
+        let (mut app, _d) = browse_app("boxjk");
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut frame = |app: &mut ShaleApp, events: Vec<Event>| {
+            t += 0.05;
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| app.search_panel(ui));
+            });
+            out.textures_delta.clear();
+        };
+        let id = egui::Id::unique("search-input");
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![Event::Text("apple".into())]);
+        pause();
+        frame(&mut app, vec![]);
+        wait(&mut frame, &mut app);
+        // stops: A:0, A:2, "apple notes" (name only), B:0; hit by hit, not block by block
+        let ctrl = |frame: &mut dyn FnMut(&mut ShaleApp, Vec<Event>), app: &mut ShaleApp, k: Key| {
+            frame(app, vec![key(k, CTRL)]);
+            app.search.box_sel
+        };
+        assert_eq!(ctrl(&mut frame, &mut app, Key::K), None, "nothing chosen yet: Ctrl+K stays");
+        assert_eq!(ctrl(&mut frame, &mut app, Key::J), Some(0));
+        assert_eq!(ctrl(&mut frame, &mut app, Key::J), Some(1), "hit by hit");
+        assert_eq!(ctrl(&mut frame, &mut app, Key::J), Some(2));
+        assert_eq!(ctrl(&mut frame, &mut app, Key::J), Some(3));
+        assert_eq!(ctrl(&mut frame, &mut app, Key::J), Some(3), "stops at the end");
+        assert_eq!(ctrl(&mut frame, &mut app, Key::K), Some(2));
+        assert!(ctx.memory(|m| m.has_focus(id)), "the keyboard stays in the box");
+        assert_eq!(app.search.sel, None);
+        assert_eq!(app.search.query, "apple", "Ctrl+J and Ctrl+K did not type");
+        // typing goes on and forgets the choice
+        frame(&mut app, vec![Event::Text("s".into())]);
+        assert_eq!((app.search.query.as_str(), app.search.box_sel), ("apples", None));
+        // ("apples" finds nothing, and Enter below asks for the list again: back to "apple", whose list is settled
+        // before a hit is chosen, so the list does not change under the keys)
+        frame(&mut app, vec![key(Key::Backspace, Modifiers::NONE)]);
+        assert_eq!(app.search.query, "apple");
+        pause();
+        frame(&mut app, vec![]);
+        wait(&mut frame, &mut app);
+        assert_eq!(app.search.results.hits().len(), 4);
+        // Enter opens the chosen hit
+        frame(&mut app, vec![key(Key::J, CTRL)]);
+        assert_eq!(app.search.box_sel, Some(0));
+        app.actions.clear();
+        frame(&mut app, vec![key(Key::Enter, Modifiers::NONE)]);
+        assert!(matches!(app.actions.pop(), Some(Action::GotoMatch { .. })), "Enter opens the chosen hit");
+        assert_eq!((app.search.box_sel, app.search.sel), (None, None));
+        // ↓ still goes into the list
+        ctx.memory_mut(|m| m.request_focus(id));
+        frame(&mut app, vec![]);
+        // (Enter asked the worker for the list again: ↓ needs its answer, or there is no hit to go into yet)
+        wait(&mut frame, &mut app);
+        frame(&mut app, vec![key(Key::ArrowDown, Modifiers::NONE)]);
+        assert_eq!(app.search.sel, Some(0));
     }
 
     // spec: NAV-007, NAV-009

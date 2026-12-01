@@ -1,6 +1,6 @@
 //! The scan and the memory of the personal-data check (SITE-090, SITE-093), with invented data.
 
-use super::{scan_files, scan_vault, Finding, Kind, Memory, ScanFile};
+use super::{month_folder_root, scan_files, scan_vault, Finding, Kind, Memory, ScanFile};
 use std::path::Path;
 
 fn kinds(findings: &[Finding]) -> Vec<(&str, Kind)> {
@@ -45,6 +45,22 @@ fn site_090_a_contact_note_an_imported_note_and_the_attachments_next_to_it_are_f
         ]
     );
     assert!(found.iter().all(|f| f.kind != Kind::Attachment || f.line == 0));
+}
+
+// spec: ZAM-083
+#[test]
+fn zam_083_the_files_of_a_zammad_folder_are_attachments_of_personal_data_whatever_month_they_are_in() {
+    let files = [
+        ScanFile::text("Tickets/Work/2026/11/10001 A.md", "---\ntype: zammad-ticket\n---\nhi\n".into()),
+        ScanFile::other("Tickets/Work/data/2026/11/10001 files/1-2-shot.png", 900),
+        ScanFile::other("Tickets/Work/data/2025/03/10002 files/1-2-scan.pdf", 900),
+        ScanFile::other("Tickets/Other/data/2026/11/10003 files/x.png", 900),
+        ScanFile::other("Plain/2026/11/pic.png", 900),
+    ];
+    let scanned = scan_files(&files, &[]);
+    assert_eq!(kinds(&scanned), [("Tickets/Work/2026/11/10001 A.md", Kind::ImportedNote), ("Tickets/Work/data/2026/11/10001 files/1-2-shot.png", Kind::Attachment), ("Tickets/Work/data/2025/03/10002 files/1-2-scan.pdf", Kind::Attachment)]);
+    assert_eq!(month_folder_root("Tickets/Work/2026/11"), Some("Tickets/Work"));
+    assert_eq!((month_folder_root("2026/11"), month_folder_root("Tickets/x/11"), month_folder_root("Tickets/20a6/11")), (None, None, None));
 }
 
 // spec: SITE-090
