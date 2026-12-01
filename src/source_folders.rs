@@ -79,7 +79,8 @@ pub fn source_folders(vdata: &VaultData, config: &Config) -> Vec<SourceFolder> {
     }
     add(ZAMMAD_CONTACTS, Source::ZammadContacts, true);
     for book in vdata.settings.books().iter().filter(|b| b.kind == BookKind::Zammad) {
-        add(&book.folder, Source::ZammadContacts, true);
+        // an address book folder is stored with or without slashes at the ends (`book_folders` trims them too)
+        add(book.folder.trim().trim_matches('/'), Source::ZammadContacts, true);
     }
     if config.clipper.vault_path(&config.vaults).is_some_and(|v| is_same_vault(&v, &vdata.root)) {
         add(config.clipper.folder(), Source::Clips, true);

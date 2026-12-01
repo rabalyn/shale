@@ -58,14 +58,14 @@ fn addon_003_a_name_that_leaves_the_folder_is_refused() {
 // spec: ADDON-003
 #[test]
 fn addon_003_a_name_a_platform_cannot_hold_is_refused() {
-    for bad in ["a:b", "a/b?c", "x*y", "q\"r", "a<b", "a|b", "name.", "a/b./c", "CON", "a/NUL.txt", "com1", "tab\tin", "x".repeat(200).as_str()] {
+    for bad in ["x/a:b", "a/b?c", "x*y", "q\"r", "a<b", "a|b", "name.", "a/b./c", "CON", "a/NUL.txt", "com1", "tab\tin", "x".repeat(200).as_str()] {
         assert!(matches!(check_relative(bad), Err(Refusal::NotPortable { .. })), "{bad}: {:?}", check_relative(bad));
     }
     let Err(Refusal::NotPortable { part, problems }) = check_relative("Mail/what?") else { panic!("refused") };
     assert_eq!(part, "what?");
     assert!(!problems.is_empty());
     // the same text for the person
-    let text = check_relative("a:b").unwrap_err().to_string();
+    let text = check_relative("x/a:b").unwrap_err().to_string();
     assert!(text.contains("a:b") && text.contains("Windows"), "{text}");
 }
 

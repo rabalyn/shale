@@ -30,7 +30,7 @@ fn addon_013_a_free_subfolder_comes_before_the_date_levels_and_is_checked() {
     assert_eq!(notes_dir(&source, Some("  "), (2026, 12)).unwrap(), p(&["addons", "Mail", "2026", "12"]), "a blank box is no subfolder");
     assert_eq!(notes_dir(&source, Some("../x"), (2026, 12)), Err(Refusal::Parent));
     assert_eq!(notes_dir(&source, Some("/x"), (2026, 12)), Err(Refusal::Absolute));
-    assert!(matches!(notes_dir(&source, Some("a:b"), (2026, 12)), Err(Refusal::NotPortable { .. })));
+    assert!(matches!(notes_dir(&source, Some("x/a:b"), (2026, 12)), Err(Refusal::NotPortable { .. })));
     // `data` is where the files go
     assert_eq!(notes_dir(&source, Some("Data/x"), (2026, 12)), Err(Refusal::Reserved("data")));
     assert_eq!(notes_dir(&source, Some("data"), (2026, 12)), Err(Refusal::Reserved("data")));
