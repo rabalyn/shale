@@ -109,6 +109,7 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
     let batch: HashMap<String, PathBuf> = plans.iter().flat_map(|p| p.mine.iter().map(move |e| (e.event_id.clone(), p.rel.clone()))).collect();
     let link = |id: &str| index.find(user, id).map(|f| f.0.clone()).or_else(|| batch.get(id).cloned()).map(|p| notes::link_target(&p, id));
     let cx = render::Cx { link_of: &link };
+    let media = crate::media::MediaFolder::load(&io.vault().root);
     let mut written = vec![];
     for p in &plans {
         let nav = nav_of(&p.day);
@@ -130,7 +131,7 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
                 let msgs: Vec<_> = live
                     .iter()
                     .filter_map(|e| {
-                        let kept = doc.msgs.iter().find(|m| m.anchor == anchor(&e.event_id)).and_then(|m| render::saved_attachment_line(&m.body));
+                        let kept = doc.msgs.iter().find(|m| m.anchor == anchor(&e.event_id)).and_then(|m| render::saved_attachment_line(&m.body, &media));
                         render::message(e, kept.as_deref(), &cx)
                     })
                     .collect();

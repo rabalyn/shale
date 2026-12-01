@@ -1,4 +1,4 @@
-//! The Trash view and the automatic emptying in the whole window (headless): VAULT-053, VAULT-054, VAULT-055.
+//! The Trash view and the automatic emptying in the whole window (headless): VAULT-056, VAULT-057, VAULT-058.
 
 use super::drops_tests::W;
 use super::Modal;
@@ -25,9 +25,9 @@ fn root(w: &W) -> PathBuf {
     w.app.vault.as_ref().unwrap().root.clone()
 }
 
-// spec: VAULT-053, VAULT-054
+// spec: VAULT-056, VAULT-057
 #[test]
-fn vault_053_the_trash_view_lists_the_items_and_restore_puts_one_back() {
+fn vault_056_the_trash_view_lists_the_items_and_restore_puts_one_back() {
     // the default is 30 days: the old day goes by itself, the others are listed
     let mut w = window("trash-view", &[]);
     w.until("the old day is emptied", |a| !a.vault.as_ref().unwrap().root.join(".trash").join(day_name(time::today() - 40)).exists());
@@ -45,9 +45,9 @@ fn vault_053_the_trash_view_lists_the_items_and_restore_puts_one_back() {
     assert!(w.app.vault.as_ref().unwrap().file(&PathBuf::from("Sub").join("Recent note.md")).is_some(), "the vault knows it again");
 }
 
-// spec: VAULT-054
+// spec: VAULT-057
 #[test]
-fn vault_054_restore_to_a_taken_path_says_so_in_the_view_and_changes_nothing() {
+fn vault_057_restore_to_a_taken_path_says_so_in_the_view_and_changes_nothing() {
     let mut w = window("trash-taken", &[("Today note.md", "# A new one\n")]);
     w.app.actions.push(super::Action::OpenTrash);
     w.frames(4);
@@ -60,9 +60,9 @@ fn vault_054_restore_to_a_taken_path_says_so_in_the_view_and_changes_nothing() {
     assert!(w.hl.text.iter().any(|(t, _)| t.contains("already there")), "the view shows it: {:?}", w.hl.text);
 }
 
-// spec: VAULT-055, CFG-091
+// spec: VAULT-058, CFG-092
 #[test]
-fn vault_055_with_the_setting_off_the_window_empties_nothing() {
+fn vault_058_with_the_setting_off_the_window_empties_nothing() {
     let mut w = window("trash-auto-off", &[(".shale/settings.json", "{\"trash_empty_days\":0}\n")]);
     w.frames(30);
     assert!(w.app.trash_auto.job.is_none(), "no job was started");
@@ -70,9 +70,9 @@ fn vault_055_with_the_setting_off_the_window_empties_nothing() {
     assert!(old.exists(), "a day of any age stays");
 }
 
-// spec: VAULT-055, CFG-091
+// spec: VAULT-058, CFG-092
 #[test]
-fn vault_055_a_changed_number_of_days_empties_by_that_number() {
+fn vault_058_a_changed_number_of_days_empties_by_that_number() {
     let mut w = window("trash-auto-days", &[(".shale/settings.json", "{\"trash_empty_days\":2}\n")]);
     w.until("the days older than 2 are emptied", |a| !a.vault.as_ref().unwrap().root.join(".trash").join(day_name(time::today() - 3)).exists());
     assert!(root(&w).join(".trash").join(day_name(time::today())).join("Today note.md").exists());

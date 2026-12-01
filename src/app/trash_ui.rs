@@ -1,4 +1,4 @@
-//! The Trash view (VAULT-053, VAULT-054) and the automatic emptying of the trash (VAULT-055).
+//! The Trash view (VAULT-056, VAULT-057) and the automatic emptying of the trash (VAULT-058).
 //! The trash itself (what is in it, what is old) is `trash.rs`.
 
 use super::{Modal, ShaleApp};
@@ -18,7 +18,7 @@ pub(super) struct Auto {
 }
 
 impl ShaleApp {
-    /// Open the Trash view: the items of the dated trash of the open vault (VAULT-053).
+    /// Open the Trash view: the items of the dated trash of the open vault (VAULT-056).
     pub(crate) fn open_trash(&mut self) {
         let Some(v) = &self.vault else { return };
         self.trash_view = View::default();
@@ -43,7 +43,7 @@ impl ShaleApp {
         !resp.should_close()
     }
 
-    /// Put `trash_rel` (an entry of `.trash/<date>/`) back at its original path (VAULT-054): never over something that is
+    /// Put `trash_rel` (an entry of `.trash/<date>/`) back at its original path (VAULT-057): never over something that is
     /// there; the message says so in the view and the item stays.
     pub(crate) fn restore_from_trash(&mut self, trash_rel: &Path) {
         let Some(_tree) = self.hold_sync_tree() else { return };
@@ -68,7 +68,7 @@ impl ShaleApp {
     }
 
     /// Every frame: once a day, and when the vault or its setting changed, empty the date folders of the trash that are
-    /// older than the setting `trash_empty_days`, on a thread of their own (VAULT-055).
+    /// older than the setting `trash_empty_days`, on a thread of their own (VAULT-058).
     pub(crate) fn trash_tick(&mut self, ctx: &egui::Context) {
         if let Some(rx) = &self.trash_auto.job {
             match rx.try_recv() {
@@ -153,7 +153,7 @@ fn trash_body(ui: &mut Ui, view: &mut View, keep: u32, today: i64) -> Option<Pat
     asked
 }
 
-/// "moved to the trash 3 days ago, emptied in 27 days" (VAULT-053).
+/// "moved to the trash 3 days ago, emptied in 27 days" (VAULT-056).
 fn when(item: &Item, keep: u32, today: i64) -> String {
     let ago = match today - item.day {
         ..=0 => "today".to_string(),

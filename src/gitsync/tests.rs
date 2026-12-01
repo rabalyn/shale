@@ -762,35 +762,143 @@ fn stored_pointer(env: &Env, vault: &Path, rev_path: &str) -> Option<lfs::Pointe
     lfs::parse_pointer(&o.stdout)
 }
 
+/// The routes of a vault (SYNC-096).
+const V: lfs::Routes = lfs::Routes::Vault;
+
+// spec: SYNC-096
+#[test]
+fn sync_096_a_vault_sends_pdfs_and_pictures_to_lfs_too_a_site_only_media_and_svg_never() {
+    let vault = lfs::patterns(V);
+    for e in ["pdf", "png", "jpg", "jpeg", "webp", "gif", "bmp", "mp3", "mp4"] {
+        for p in [format!("*.{e}"), format!("*.{}", e.to_ascii_uppercase())] {
+            assert!(vault.contains(&p), "{p}");
+        }
+    }
+    assert!(!vault.iter().any(|p| p.to_ascii_lowercase().contains("svg")), "SVG is text and stays plain git (VAULT-049)");
+    assert!(!vault.iter().any(|p| p.to_ascii_lowercase().contains("md")), "no note");
+    let mut unique = vault.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), vault.len(), "no pattern twice");
+    // the repository of a published site keeps pictures and PDFs as plain files: the server that builds the site has no smudge (SITE-069)
+    assert_eq!(lfs::patterns(lfs::Routes::Site), lfs::media_patterns());
+    assert!(!lfs::patterns(lfs::Routes::Site).contains(&"*.png".to_string()));
+    let site = lfs::with_block("", lfs::Routes::Site).unwrap();
+    assert!(site.contains("*.mp3 filter=lfs") && !site.contains("*.png") && !site.contains("*.pdf"));
+}
+
+// spec: SYNC-098
+#[test]
+fn sync_098_the_block_of_an_older_shale_gets_the_pictures_and_pdfs_and_nothing_else_changes() {
+    let dir = test_dir::TestDir::new("lfs-refresh");
+    let old = lfs::with_block("# mine\n*.md text eol=lf\n", lfs::Routes::Site).unwrap();
+    fs::write(dir.join(".gitattributes"), format!("{old}# after\n*.txt text\n")).unwrap();
+    lfs::refresh_block(&dir).unwrap();
+    let now = fs::read_to_string(dir.join(".gitattributes")).unwrap();
+    assert_eq!(now, format!("{}# after\n*.txt text\n", lfs::with_block("# mine\n*.md text eol=lf\n", V).unwrap()), "only Shale's block changed");
+    assert!(now.contains("*.png filter=lfs") && now.contains("*.PDF filter=lfs") && now.contains("*.mp3 filter=lfs"));
+    // current: nothing is written (the file keeps its modification time)
+    let before = fs::metadata(dir.join(".gitattributes")).unwrap().modified().unwrap();
+    lfs::refresh_block(&dir).unwrap();
+    assert_eq!(fs::read_to_string(dir.join(".gitattributes")).unwrap(), now);
+    assert_eq!(fs::metadata(dir.join(".gitattributes")).unwrap().modified().unwrap(), before);
+    // no block of Shale's (the user's own LFS lines, or none): left alone
+    for own in ["*.psd filter=lfs diff=lfs merge=lfs -text\n", "", "*.md text\n"] {
+        fs::write(dir.join(".gitattributes"), own).unwrap();
+        lfs::refresh_block(&dir).unwrap();
+        assert_eq!(fs::read_to_string(dir.join(".gitattributes")).unwrap(), own);
+    }
+    fs::remove_file(dir.join(".gitattributes")).unwrap();
+    lfs::refresh_block(&dir).unwrap();
+    assert!(!dir.join(".gitattributes").exists());
+    // a block without its end is no block (the setup reports it, SYNC-017): left alone
+    let broken = "# shale-media-begin\n*.mp3 filter=lfs\n";
+    fs::write(dir.join(".gitattributes"), broken).unwrap();
+    lfs::refresh_block(&dir).unwrap();
+    assert_eq!(fs::read_to_string(dir.join(".gitattributes")).unwrap(), broken);
+}
+
+// spec: SYNC-097, SYNC-098, SYNC-096
+#[test]
+fn sync_097_pictures_and_pdfs_already_committed_stay_plain_and_new_ones_go_to_lfs_after_the_block_is_current() {
+    let Some(env) = Env::lfs("lfs-pictures") else { return };
+    let remote = env.bare();
+    let v = env.folder("v");
+    env.git(&v, &["init", "--quiet"]);
+    let (photo, plan, song) = (media(11), media(12), media(13));
+    crate::fsutil::write_atomic(&v.join("Photo.png"), &photo).unwrap();
+    crate::fsutil::write_atomic(&v.join("Plan.pdf"), &plan).unwrap();
+    crate::fsutil::write_atomic(&v.join("Song.mp3"), &song).unwrap();
+    write(&v, "Note.md", "a note\n");
+    // old files, as in a vault that has been used for a while (git re-reads a file whose time is not older than its index)
+    for old in ["Photo.png", "Plan.pdf"] {
+        fs::File::options().write(true).open(v.join(old)).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)).unwrap();
+    }
+    env.git(&v, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    env.sync(&v);
+    assert!(stored_pointer(&env, &v, "HEAD:Photo.png").is_none(), "plain so far");
+
+    // setting LFS up converts the sounds and videos only (SYNC-097)
+    let opts = env.opts("t");
+    let tree = TreeLock::default();
+    assert_eq!(lfs::setup(&env.git, &v, &opts, &tree).unwrap(), 2, ".gitattributes and the song");
+    assert!(stored_pointer(&env, &v, "HEAD:Song.mp3").is_some());
+    assert!(stored_pointer(&env, &v, "HEAD:Photo.png").is_none(), "an old picture stays a plain file");
+    assert!(stored_pointer(&env, &v, "HEAD:Plan.pdf").is_none(), "an old PDF stays a plain file");
+    assert!(read(&v, ".gitattributes").contains("*.png filter=lfs"));
+
+    // a new picture and PDF go to LFS, an SVG stays plain, the old ones are not touched by a sync
+    crate::fsutil::write_atomic(&v.join("New.png"), &media(14)).unwrap();
+    crate::fsutil::write_atomic(&v.join("New.PDF"), &media(15)).unwrap();
+    write(&v, "Formula.svg", "<svg/>\n");
+    env.sync(&v);
+    assert_eq!(stored_pointer(&env, &v, "HEAD:New.png").unwrap().size, 70);
+    assert!(stored_pointer(&env, &v, "HEAD:New.PDF").is_some());
+    assert!(stored_pointer(&env, &v, "HEAD:Formula.svg").is_none());
+    assert!(stored_pointer(&env, &v, "HEAD:Photo.png").is_none());
+    assert_eq!(crate::fsutil::read(v.join("New.png")).unwrap(), media(14), "the work tree keeps the real file");
+
+    // a vault set up by an older Shale (sounds and videos only in its block) gets the pictures with its next sync (SYNC-098)
+    let w = env.folder("old");
+    env.git(&w, &["init", "--quiet"]);
+    lfs::prepare_new(&env.git, &w, lfs::Routes::Site).unwrap();
+    assert!(!read(&w, ".gitattributes").contains("*.png"));
+    crate::fsutil::write_atomic(&w.join("Later.jpg"), &media(16)).unwrap();
+    env.sync(&w);
+    assert!(read(&w, ".gitattributes").contains("*.jpg filter=lfs"), "the block was brought up to date");
+    assert_eq!(stored_pointer(&env, &w, "HEAD:Later.jpg").unwrap().size, 70);
+}
+
 // spec: SYNC-017
 #[test]
 fn shales_block_keeps_the_users_lines_and_is_written_the_same_every_time() {
-    let block = lfs::with_block("").unwrap();
+    let block = lfs::with_block("", V).unwrap();
     assert!(block.starts_with("# shale-media-begin\n") && block.ends_with("# shale-media-end\n"));
-    assert_eq!(block.lines().count(), 2 + 2 * crate::media::media_extensions().count());
-    for e in crate::media::media_extensions() {
+    let all: Vec<&str> = crate::media::media_extensions().chain(lfs::document_extensions()).collect();
+    assert_eq!(block.lines().count(), 2 + 2 * all.len());
+    for e in all {
         assert!(block.contains(&format!("\n*.{e} filter=lfs diff=lfs merge=lfs -text\n")), "{e}");
         assert!(block.contains(&format!("\n*.{} filter=lfs diff=lfs merge=lfs -text\n", e.to_ascii_uppercase())), "{e}");
     }
     let mine = "# mine\n*.md text eol=lf\n";
-    let once = lfs::with_block(mine).unwrap();
+    let once = lfs::with_block(mine, V).unwrap();
     assert!(once.starts_with(mine) && once.ends_with(&block));
-    assert_eq!(lfs::with_block(&once).unwrap(), once, "writing it again changes nothing");
+    assert_eq!(lfs::with_block(&once, V).unwrap(), once, "writing it again changes nothing");
     // lines before and after the block, and a last line without a newline, are kept
     let both = format!("first\n{block}last");
-    assert_eq!(lfs::with_block(&both).unwrap(), both);
-    assert_eq!(lfs::with_block("no newline").unwrap(), format!("no newline\n\n{block}"));
+    assert_eq!(lfs::with_block(&both, V).unwrap(), both);
+    assert_eq!(lfs::with_block("no newline", V).unwrap(), format!("no newline\n\n{block}"));
     // a block without its end is not guessed at
-    assert!(lfs::with_block("# shale-media-begin\n*.mp3 filter=lfs\n").unwrap_err().contains("shale-media-end"));
+    assert!(lfs::with_block("# shale-media-begin\n*.mp3 filter=lfs\n", V).unwrap_err().contains("shale-media-end"));
     assert!(lfs::has_block(&once) && !lfs::has_block(mine));
     assert!(lfs::uses_lfs(&once) && !lfs::uses_lfs(mine) && !lfs::uses_lfs("# *.mp3 filter=lfs\n"));
 }
 
-// spec: SYNC-017, MEDIA-001
+// spec: SYNC-017, MEDIA-001, SYNC-096
 #[test]
 fn the_lfs_patterns_cover_exactly_the_extensions_that_have_a_player() {
     // one list (#206): every pattern is a media file that gets a player, in lower and upper case ...
-    let patterns = lfs::patterns();
+    let patterns = lfs::media_patterns();
     for p in &patterns {
         let name = p.replace('*', "file");
         assert!(crate::media::is_media(Path::new(&name)), "{p} has no player");

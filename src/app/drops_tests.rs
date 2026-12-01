@@ -510,6 +510,27 @@ fn imp_031_pictures_and_pdfs_dropped_on_a_note_are_saved_as_files_and_linked_fro
     assert!(!root.join("cat.md").exists() && std::fs::read_dir(&root).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().contains("Files")));
 }
 
+// spec: VAULT-053, IMP-031
+#[test]
+fn vault_053_files_dropped_on_a_note_go_to_the_media_folder_of_the_vault_and_it_is_no_folder_to_import_into() {
+    let mut w = W::with_files("media-setting", &[(".shale/settings.json", r#"{"version": 1, "media": {"folder": "Attachments/Pics", "dated": false}}"#), ("Attachments/Pics/keep.md", "# k\n")]);
+    std::fs::write(w.file("cat.png"), b"meow").unwrap();
+    let at = w.zone("", Some("Welcome.md"), true).center();
+    w.drop_files(at, &[w.file("cat.png")]);
+    w.until("the Import dialog", |a| matches!(a.modal, Some(Modal::Import(_))));
+    let Some(Modal::Import(mut d)) = w.app.modal.take() else { panic!("no dialog") };
+    assert!(w.app.import_action(&mut d, crate::import::dialog::ImportAction::Import));
+    let root = w.app.vault.as_ref().unwrap().root.clone();
+    let (y, m, day) = crate::media::local_date();
+    let stamp = format!("{:02}{m:02}{day:02}", y.rem_euclid(100));
+    assert_eq!(std::fs::read(root.join("Attachments").join("Pics").join(format!("{stamp}_cat.png"))).unwrap(), b"meow");
+    let text = w.app.notes.get(Path::new("Welcome.md")).expect("the open note").text.clone();
+    assert!(text.contains(&format!("- ![[Attachments/Pics/{stamp}_cat.png]]\n")), "{text}");
+    assert!(!root.join("z_media").exists(), "the default folder was not made");
+    let folders = w.app.import_folders();
+    assert!(!folders.iter().any(|f| f.starts_with("Attachments/Pics")) && folders.iter().any(|f| f == "Sub"), "{folders:?}");
+}
+
 /// Drop these files on the open note and take the Import dialog, which the drop opened.
 fn dropped_on_the_note(w: &mut W, names: &[&str]) -> Box<crate::import::dialog::ImportDialog> {
     let at = w.zone("", Some("Welcome.md"), true).center();

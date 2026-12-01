@@ -211,8 +211,7 @@ pub fn prepare(c: &Convert, reserved: &mut HashSet<String>) -> Result<Prepared, 
     let stem = c.docx.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // the dataflow of a Word import (DEV-030): the hidden folder, the look of the file, pandoc, the original
     let folder_step = tracing::info_span!("flow.import_docx.prepare_folder", peer = "vault").entered();
-    let (y, m, _) = c.date;
-    let month = PathBuf::from(crate::media::MEDIA_DIR).join(format!("{y:04}")).join(format!("{m:02}"));
+    let month = crate::media::MediaFolder::load(c.root).rel_dir(c.date);
     let month_abs = c.root.join(&month);
     let name = import_folder_name(&stem, |n| reserved.contains(n) || month_abs.join(n).exists());
     let folder = month.join(&name);

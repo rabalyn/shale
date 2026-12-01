@@ -593,6 +593,23 @@ fn chat_427_the_chat_archive_is_its_notes_and_the_media_files_they_link_each_cou
     assert_eq!(scan::saved(&other).chat_archive, None);
 }
 
+// spec: VAULT-053, CHAT-424
+#[test]
+fn vault_053_the_media_files_are_those_of_the_chosen_folder_and_of_the_old_default() {
+    let d = temp("media-folder-usage");
+    let vault = d.join("vault");
+    write(&vault.join(".shale/settings.json"), br#"{"media": {"folder": "Pics", "dated": false}}"#);
+    let note = "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:x.org\"\n---\n\n![[Pics/a.png]]\n![[z_media/2027/01/old.png]]\n![[Elsewhere/b.png]]\n";
+    write(&vault.join("Chat/Room.md"), note.as_bytes());
+    write(&vault.join("Pics/a.png"), &[1; 100]);
+    write(&vault.join("z_media/2027/01/old.png"), &[2; 10]);
+    write(&vault.join("Elsewhere/b.png"), &[3; 1000]);
+    let mut p = Places::in_folder(&d);
+    p.vault = Some(vault);
+    let line = scan::saved(&p).chat_archive.expect("an archive note");
+    assert_eq!((line.files, line.bytes), (3, note.len() as u64 + 110), "the note and the two files of media folders, not the one elsewhere: {line:?}");
+}
+
 // spec: ZAM-085
 #[test]
 fn zam_085_the_zammad_tickets_are_their_notes_and_the_files_of_their_attachment_folders_counted_once() {

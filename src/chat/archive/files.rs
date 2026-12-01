@@ -247,7 +247,7 @@ fn unsaved_block(io: &dyn NoteIo, index: &Index, user: &str, event_id: &str) -> 
         return None;
     }
     let block = notes::find(&text_of(io, path)?, &anchor(event_id))?;
-    render::saved_attachment_line(&block.body).is_none().then(|| path.clone())
+    render::saved_attachment_line(&block.body, &crate::media::MediaFolder::load(&io.vault().root)).is_none().then(|| path.clone())
 }
 
 /// The files of these events that the archive wants: a message that the archive holds in a daily

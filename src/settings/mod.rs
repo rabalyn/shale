@@ -19,6 +19,8 @@ mod help;
 pub(crate) mod import;
 mod latex;
 mod mail_social;
+#[cfg(test)]
+mod media_folder_ui_tests;
 mod notifications;
 mod publishing;
 pub(crate) mod registry;

@@ -309,7 +309,7 @@ pub enum Modal {
     DataUsage,
     /// the deleted notes (SYNC-040); its state is `ShaleApp::history.deleted`
     History,
-    /// the Trash view of the vault (VAULT-053); its state is `ShaleApp::trash_view`
+    /// the Trash view of the vault (VAULT-056); its state is `ShaleApp::trash_view`
     Trash,
     /// the comparison of two versions of a note (HIST-008); its state is `ShaleApp::history.changes`
     Changes,
@@ -519,7 +519,7 @@ pub enum Action {
     Trash(PathBuf),
     /// put the item moved to the trash last (in this session) back where it was (VAULT-020)
     RestoreTrashed,
-    /// open the Trash view (VAULT-053)
+    /// open the Trash view (VAULT-056)
     OpenTrash,
     NewFolder(PathBuf),
     OpenVault(PathBuf),
@@ -698,7 +698,7 @@ pub struct ShaleApp {
     pub toasts: Vec<(String, Instant)>,
     /// What this session moved to the trash, newest last: where it is in `.trash/` (VAULT-020).
     pub trashed: Vec<PathBuf>,
-    /// The Trash view and the automatic emptying of the trash (VAULT-053, VAULT-055).
+    /// The Trash view and the automatic emptying of the trash (VAULT-056, VAULT-058).
     pub trash_view: crate::trash::View,
     trash_auto: trash_ui::Auto,
     rescan: rescan::RescanState,

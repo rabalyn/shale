@@ -1,4 +1,4 @@
-//! The trash of a vault (VAULT-017, VAULT-053 to VAULT-056): what is in `.trash/<date>/`, and the
+//! The trash of a vault (VAULT-017, VAULT-056 to VAULT-056): what is in `.trash/<date>/`, and the
 //! automatic emptying of the days that are older than the vault setting `trash_empty_days`.
 //! Moving to the trash and restoring one item are in `vault.rs` ([`crate::vault::move_to_trash`],
 //! [`crate::vault::Vault::restore`]); the Trash view is in `app/trash_ui.rs`.
@@ -9,7 +9,7 @@ use crate::vault::{trash_origin, TRASH_DIR};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Days a date folder of the trash is kept by default (VAULT-055).
+/// Days a date folder of the trash is kept by default (VAULT-058).
 pub const DEFAULT_KEEP_DAYS: u32 = 30;
 
 /// The most items the Trash view lists; a trash with more shows the newest of them.
@@ -107,7 +107,7 @@ pub struct Emptied {
 }
 
 /// Remove the date folders of the trash that are `keep_days` or more days before `today` (a day number) with
-/// everything in them, for good (VAULT-055). `keep_days` 0 is off: nothing is removed. A date folder of today or of a
+/// everything in them, for good (VAULT-058). `keep_days` 0 is off: nothing is removed. A date folder of today or of a
 /// later day, an old entry directly in `.trash/` and anything that is not a date folder stay. A link is removed
 /// as a link and never followed.
 pub fn empty_old(root: &Path, keep_days: u32, today: i64) -> Emptied {
@@ -134,7 +134,7 @@ pub fn days_left(day: i64, keep_days: u32, today: i64) -> Option<i64> {
     (keep_days > 0).then(|| (day + i64::from(keep_days) - today).max(0))
 }
 
-/// The Trash view's state (VAULT-053).
+/// The Trash view's state (VAULT-056).
 #[derive(Default)]
 pub struct View {
     pub items: Vec<Item>,
@@ -169,9 +169,9 @@ mod tests {
         Path::new(TRASH_DIR).join(day).join(rest)
     }
 
-    // spec: VAULT-053
+    // spec: VAULT-056
     #[test]
-    fn vault_053_the_list_has_the_newest_day_first_and_only_what_the_dated_trash_holds() {
+    fn vault_056_the_list_has_the_newest_day_first_and_only_what_the_dated_trash_holds() {
         let d = TestDir::new("trash-list");
         let outside = TestDir::new("trash-list-outside");
         put(&outside, "Behind.md", "x\n");
@@ -199,9 +199,9 @@ mod tests {
         assert_eq!(list(&d)[0].day, day_number(new).unwrap());
     }
 
-    // spec: VAULT-053
+    // spec: VAULT-056
     #[test]
-    fn vault_053_a_trash_folder_that_is_a_link_is_not_looked_into() {
+    fn vault_056_a_trash_folder_that_is_a_link_is_not_looked_into() {
         let d = TestDir::new("trash-link");
         let outside = TestDir::new("trash-link-outside");
         put(&outside, "2000-01-01/Elsewhere.md", "x\n");
@@ -211,9 +211,9 @@ mod tests {
         assert!(outside.join("2000-01-01/Elsewhere.md").exists(), "nothing behind the link was removed");
     }
 
-    // spec: VAULT-053
+    // spec: VAULT-056
     #[test]
-    fn vault_053_the_days_left_count_down_to_the_day_it_is_emptied() {
+    fn vault_056_the_days_left_count_down_to_the_day_it_is_emptied() {
         let day = day_number("2026-11-15").unwrap();
         assert_eq!(days_left(day, 30, day), Some(30));
         assert_eq!(days_left(day, 30, day + 29), Some(1));
@@ -224,9 +224,9 @@ mod tests {
         assert_eq!(day_name(day), "2026-11-15");
     }
 
-    // spec: VAULT-054
+    // spec: VAULT-057
     #[test]
-    fn vault_054_restore_puts_an_item_back_at_its_old_path_and_the_links_to_it_work_again() {
+    fn vault_057_restore_puts_an_item_back_at_its_old_path_and_the_links_to_it_work_again() {
         let d = TestDir::new("trash-restore");
         put(&d, "Notes/Plan.md", "# Plan\n");
         put(&d, "Index.md", "See [[Plan]]\n");
@@ -246,9 +246,9 @@ mod tests {
         assert!(!d.join(TRASH_DIR).join(items[0].rel.components().nth(1).unwrap()).exists(), "the day folder is gone with its last item");
     }
 
-    // spec: VAULT-054
+    // spec: VAULT-057
     #[test]
-    fn vault_054_restore_when_the_path_is_taken_replaces_nothing_and_the_item_stays() {
+    fn vault_057_restore_when_the_path_is_taken_replaces_nothing_and_the_item_stays() {
         let d = TestDir::new("trash-taken");
         put(&d, "a/Note.md", "the old one\n");
         let mut v = Vault::open(&d).unwrap();
@@ -265,9 +265,9 @@ mod tests {
         assert_eq!(list(&d), [item]);
     }
 
-    // spec: VAULT-055
+    // spec: VAULT-058
     #[test]
-    fn vault_055_a_day_is_emptied_when_it_is_the_set_number_of_days_old_by_a_frozen_clock() {
+    fn vault_058_a_day_is_emptied_when_it_is_the_set_number_of_days_old_by_a_frozen_clock() {
         let d = TestDir::new("trash-empty");
         let _clock = time::pin_now(time::parse_fake_now("2026-11-15T10:00:00").unwrap());
         let today = time::today();
@@ -289,9 +289,9 @@ mod tests {
         assert_eq!(done.days, [day_name(today), day_name(today - 1), day_name(today - 29)], "everything up to yesterday, as the day has changed");
     }
 
-    // spec: VAULT-055
+    // spec: VAULT-058
     #[test]
-    fn vault_055_with_the_setting_turned_off_nothing_is_emptied() {
+    fn vault_058_with_the_setting_turned_off_nothing_is_emptied() {
         let d = TestDir::new("trash-off");
         put(&d, ".trash/2000-01-01/Old.md", "x\n");
         assert_eq!(empty_old(&d, 0, time::today()), Emptied::default());
@@ -299,9 +299,9 @@ mod tests {
         assert_eq!(empty_old(&d, 30, time::today()).days, ["2000-01-01"], "and with a number of days it goes");
     }
 
-    // spec: VAULT-055
+    // spec: VAULT-058
     #[test]
-    fn vault_055_emptying_a_day_never_follows_a_link_in_it() {
+    fn vault_058_emptying_a_day_never_follows_a_link_in_it() {
         let d = TestDir::new("trash-empty-link");
         let outside = TestDir::new("trash-empty-link-outside");
         put(&outside, "Behind.md", "x\n");
@@ -312,9 +312,9 @@ mod tests {
         assert!(outside.join("Behind.md").exists(), "what the link pointed at is untouched");
     }
 
-    // spec: CFG-091
+    // spec: CFG-092
     #[test]
-    fn cfg_091_the_default_is_thirty_days_and_not_written_off_is_kept() {
+    fn cfg_092_the_default_is_thirty_days_and_not_written_off_is_kept() {
         use crate::vault_state::VaultSettings;
         let s = VaultSettings::default();
         assert_eq!(s.trash_empty_days, 30);

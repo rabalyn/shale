@@ -131,6 +131,7 @@ pub const CHAT_ARCHIVE_LABEL: &str = "Chat archive: notes and the files they lin
 fn chat_archive(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u64>) -> Option<Line> {
     let mut line = Line { label: CHAT_ARCHIVE_LABEL.to_string(), ..Default::default() };
     let mut linked: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let media = crate::media::MediaFolder::load(root);
     for (rel, len) in notes {
         // a look at the first bytes only: the whole note is read when it is an archive note
         let mut head = Vec::new();
@@ -141,21 +142,21 @@ fn chat_archive(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, 
         let Ok(text) = crate::fsutil::read_to_string(root.join(rel)) else { continue };
         line.files += 1;
         line.bytes += len;
-        count_linked_media(&text, sizes, &mut linked, &mut line);
+        count_linked_media(&text, &media, sizes, &mut linked, &mut line);
     }
     (line.files > 0).then_some(line)
 }
 
 /// Add the files of the media folder that `text` links by their path in the vault to `line`, each once over all the notes
 /// of a line (`linked` remembers them).
-fn count_linked_media(text: &str, sizes: &HashMap<PathBuf, u64>, linked: &mut std::collections::HashSet<PathBuf>, line: &mut Line) {
+fn count_linked_media(text: &str, media: &crate::media::MediaFolder, sizes: &HashMap<PathBuf, u64>, linked: &mut std::collections::HashSet<PathBuf>, line: &mut Line) {
     let mut rest = text;
     while let Some(start) = rest.find("[[") {
         let after = &rest[start + 2..];
         let Some(end) = after.find("]]") else { break };
         let target = after[..end].split(['|', '#']).next().unwrap_or_default().trim();
         let target = Path::new(target);
-        if target.starts_with(crate::media::MEDIA_DIR) && linked.insert(target.to_path_buf()) {
+        if media.holds(target) && linked.insert(target.to_path_buf()) {
             if let Some(size) = sizes.get(target) {
                 line.files += 1;
                 line.bytes += size;
@@ -188,6 +189,7 @@ fn web_clips(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u64
 fn typed_notes(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u64>, ty: &str, label: &str) -> Option<Line> {
     let mut line = Line { label: label.to_string(), ..Default::default() };
     let mut linked = std::collections::HashSet::new();
+    let media = crate::media::MediaFolder::load(root);
     for (rel, len) in notes {
         let mut head = Vec::new();
         let looked = crate::fsutil::open_read(root.join(rel)).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 1200), &mut head));
@@ -197,7 +199,7 @@ fn typed_notes(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u
         let Ok(text) = crate::fsutil::read_to_string(root.join(rel)) else { continue };
         line.files += 1;
         line.bytes += len;
-        count_linked_media(&text, sizes, &mut linked, &mut line);
+        count_linked_media(&text, &media, sizes, &mut linked, &mut line);
     }
     (line.files > 0).then_some(line)
 }
@@ -256,6 +258,7 @@ fn count(root: &Path) -> Counted {
     let mut folders: HashMap<PathBuf, u64> = HashMap::new();
     let mut rels = vec![];
     let (mut notes, mut media) = (vec![], HashMap::new());
+    let media_folder = crate::media::MediaFolder::load(root);
     for (abs, len) in files {
         let Ok(rel) = abs.strip_prefix(root) else { continue };
         let k = kind(rel);
@@ -269,9 +272,9 @@ fn count(root: &Path) -> Counted {
             *folders.entry(d.to_path_buf()).or_default() += len;
             p = d.parent();
         }
-        if k == 0 && !rel.starts_with(crate::media::MEDIA_DIR) && !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
+        if k == 0 && !media_folder.holds(rel) && !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
             notes.push((rel.to_path_buf(), len));
-        } else if rel.starts_with(crate::media::MEDIA_DIR) {
+        } else if media_folder.holds(rel) {
             media.insert(rel.to_path_buf(), len);
         }
         rels.push((rel.to_path_buf(), len));

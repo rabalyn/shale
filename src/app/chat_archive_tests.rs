@@ -270,7 +270,7 @@ fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
 
 // spec: CHAT-435, CHAT-419
 #[test]
-fn chat_429_the_search_of_a_room_finds_its_archived_messages_and_opens_the_note_at_the_message() {
+fn chat_435_the_search_of_a_room_finds_its_archived_messages_and_opens_the_note_at_the_message() {
     let mut s = setup("chat-room-search");
     s.consent();
     let chat = s.chat.clone();
@@ -337,7 +337,7 @@ fn chat_429_the_search_of_a_room_finds_its_archived_messages_and_opens_the_note_
 
 // spec: CHAT-437, CHAT-400
 #[test]
-fn chat_431_the_link_to_a_message_is_its_note_and_block_and_an_unsaved_message_is_saved_first_under_the_consent() {
+fn chat_437_the_link_to_a_message_is_its_note_and_block_and_an_unsaved_message_is_saved_first_under_the_consent() {
     let mut s = setup("chat-copy-link");
     let chat = s.chat.clone();
     let id = s.event("Back from lunch");

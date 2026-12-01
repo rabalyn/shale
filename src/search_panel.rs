@@ -519,7 +519,14 @@ mod tests {
         // typing goes on and forgets the choice
         frame(&mut app, vec![Event::Text("s".into())]);
         assert_eq!((app.search.query.as_str(), app.search.box_sel), ("apples", None));
+        // ("apples" finds nothing, and Enter below asks for the list again: back to "apple", whose list is settled
+        // before a hit is chosen, so the list does not change under the keys)
+        frame(&mut app, vec![key(Key::Backspace, Modifiers::NONE)]);
+        assert_eq!(app.search.query, "apple");
+        pause();
+        frame(&mut app, vec![]);
         wait(&mut frame, &mut app);
+        assert_eq!(app.search.results.hits().len(), 4);
         // Enter opens the chosen hit
         frame(&mut app, vec![key(Key::J, CTRL)]);
         assert_eq!(app.search.box_sel, Some(0));
@@ -530,6 +537,8 @@ mod tests {
         // ↓ still goes into the list
         ctx.memory_mut(|m| m.request_focus(id));
         frame(&mut app, vec![]);
+        // (Enter asked the worker for the list again: ↓ needs its answer, or there is no hit to go into yet)
+        wait(&mut frame, &mut app);
         frame(&mut app, vec![key(Key::ArrowDown, Modifiers::NONE)]);
         assert_eq!(app.search.sel, Some(0));
     }

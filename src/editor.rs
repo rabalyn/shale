@@ -3945,7 +3945,7 @@ mod tests {
         let (mut h, mut ed, mut text, v, d, out) = picker_on("doc.pdf", "picker-copy");
         ed.assist.outside = OutsideFiles::Copy;
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        assert!(painted(&h, "Files from outside the vault are copied to z_media/ · Alt+Shift+L: link them instead"), "the footer says what a pick does: {:?}", h.texts);
+        assert!(painted(&h, "Files from outside the vault are copied to the media folder · Alt+Shift+L: link them instead"), "the footer says what a pick does: {:?}", h.texts);
         let (_, a) = h.frame(&mut ed, &mut text, &v, rel, vec![key_event(Key::Enter, Modifiers::NONE)]);
         assert_eq!(text, format!("see [[{stamp}doc.pdf]]"));
         assert!(matches!(a, Some(EditorAction::FilesChanged)) && d.join(format!("{stamp}doc.pdf")).is_file());

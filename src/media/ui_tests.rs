@@ -586,6 +586,19 @@ fn pressing_play_on_a_pointer_downloads_first_and_plays_when_the_file_is_there()
     assert_eq!(fx.app.media.notice(fx.hl.ctx(), &song), None);
 }
 
+// spec: SYNC-096
+#[test]
+fn sync_096_a_pdf_that_is_an_lfs_pointer_says_not_downloaded_in_the_reading_view() {
+    let mut fx = Fx::new("pointer-pdf", "Look:\n\n![[Plan.pdf]]\n\nafter\n", &[]);
+    std::fs::write(fx.dir.join("Plan.pdf"), pointer_text(4_000_000)).unwrap();
+    fx.app.vault.as_mut().unwrap().rescan();
+    fx.disk_changed();
+    let plan = fx.dir.join("Plan.pdf");
+    fx.reading(true);
+    fx.label("Download");
+    assert_eq!(fx.app.media.notice(fx.hl.ctx(), &plan).unwrap().line(), "Not downloaded (4 MB)");
+}
+
 // spec: SYNC-020
 #[test]
 fn a_picture_that_is_an_lfs_pointer_says_not_downloaded_in_the_reading_view_and_the_editor() {

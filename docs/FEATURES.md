@@ -252,9 +252,16 @@ section of Settings → Keybindings that holds them.
   (EDIT-169). A `!` at the start of a line (after blanks only) opens a menu of insert actions: image
   carousel, callout, embed a file; never for the `!` at the end of a sentence (EDIT-170). The toolbar
   has an image carousel button (`note.carousel`, no default key).
+- **The media folder is a vault setting** (VAULT-053, VAULT-054, CFG-091, #924): where Shale saves the files it makes for a note
+  (a pasted picture, a picked, dropped or imported file, mail attachments, formula pictures, the files of saved chats, the
+  pictures of clips) and whether it has year and month folders. Settings → Vault → Media folder has the folder (a path inside
+  the vault: no `..`, nothing hidden such as `.shale`, no name Windows forbids; the default is `z_media`) and a check box for
+  `<folder>/<year>/<month>/`; it is stored as `media` in `.shale/settings.json`. A change moves nothing and every link to the old
+  files keeps working. A vault from Obsidian is offered the `attachmentFolderPath` of its `.obsidian/app.json` (a plain vault
+  folder only, taken without year and month folders; Obsidian's `/`, `./` and `./sub` have no counterpart and are not offered).
 - Type `[!` (outside a quote) to pick a file: `/` starts at the vault, `~/` at your home folder, and Tab completes
   like a shell; ↑/↓ or Ctrl+J/Ctrl+K choose, Enter or a click picks. A file from outside the vault is
-  copied to `z_media/<year>/<month>/`, or (a picture, PDF, sound or video) linked where it is, or
+  copied to the media folder (`z_media/<year>/<month>/` unless the vault chose another one, below), or (a picture, PDF, sound or video) linked where it is, or
   asked about, as Settings → Import → Files from outside the vault says; the last line of the picker
   shows what a pick does and **Alt+Shift+L** changes it for this pick (MEDIA-019).
 - Paste a picture (Ctrl+V, or `p` in vim mode) and it is saved in the media folder as
@@ -339,7 +346,7 @@ section of Settings → Keybindings that holds them.
   new drawing, rename the note (links in other notes are updated: wikilinks, embeds of notes and files, Markdown links and links in properties, also when a file or folder is moved or renamed from the title line; one history step), or move it to the trash. The
   trash keeps the original folder (`.trash/<date>/<path>`) and nothing in it is replaced;
   right-click the empty space of the file list and choose "Restore last deleted" to put
-  the last item you trashed back, or **Trash…** (VAULT-053, VAULT-054, VAULT-055, CFG-091, #927) for the Trash view:
+  the last item you trashed back, or **Trash…** (VAULT-056, VAULT-057, VAULT-058, CFG-092, #927) for the Trash view:
   everything in the trash of the vault, newest first, with **Restore**, which puts an item back at its original path
   (never over a file that is there, and the links that named it find it again). Days of the trash older than 30 days are
   emptied for good, once a day and when the vault opens; Settings → Vault → Trash changes the number of days or turns it off.
@@ -1737,7 +1744,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 - **Only configured queries are synced** (ZAM-013 to ZAM-017): named queries in the syntax of Zammad's search box, with examples to start from (tag, group, state, title, own tickets, a time range, a text in articles), a preview (the count and the first five titles) and a pause switch. A ticket that several queries find is one note that names them all.
 - **The sync** (ZAM-030 to ZAM-040): the first run of a query fetches everything in order of the ticket ids with progress and Cancel, resumes after a stop and asks first above 2000 tickets; later runs ask `(<query>) AND updated_at:[<last good start minus a day> TO *]` (the range form is the one that works), fetch only the tickets whose `updated_at` differs from the note's `zammad-updated-at`, and never record a run that had a failed page or ticket. One task per account in the busy registry, by hand, at start and every hour by default (off, at start, 1, 3, 6, 24 hours). It **never deletes**: nothing of a vanished ticket, a removed query or a removed account leaves the vault, except through the optional retention of the next point.
 - **Retention and the fetch window** (ZAM-046 to ZAM-049, USE-029, USE-030, #878): a cache row "Zammad tickets" in Settings → Data → How long caches are kept and in Data usage, like the other caches. *Keep tickets for N months* (off by default; asks first, with the number of notes it would touch) moves an older ticket's note and files to the vault's trash (its id is retired on this computer) or anonymizes it (names, addresses and phone numbers become `Person-xxxxxx`, the files go to the trash, the sync leaves the note alone); *fetch tickets updated within* limits what the sync fetches. The scheduled cleanup runs it, "Clean up now" runs it at once. Data usage also lists the sync state (a cache) and the retired ids. The account page links to these settings.
-- **Every external source shows the same five things** (USE-031, DEV-089): Saved, Caches, retention settings, the scheduled cleanup and its data-collection window; a table in code and its audit in the spec keep mail, calendar, social, Matrix, Zammad, web pictures, Typst templates and the clipper honest. A vault with saved social posts shows **Saved social posts** (USE-033) and **Web clips** (USE-034, the clipper keeps no cache, CLIP-089) among its lines. The fixed windows are shown with the retention settings (USE-032): mail's first sync (3 years, MAIL-032) and the range of a CalDAV calendar (4 months back to 13 months ahead, CAL-002; it keeps no cache on disk, CAL-035).
+- **Every external source shows the same five things** (USE-031, DEV-094): Saved, Caches, retention settings, the scheduled cleanup and its data-collection window; a table in code and its audit in the spec keep mail, calendar, social, Matrix, Zammad, web pictures, Typst templates and the clipper honest. A vault with saved social posts shows **Saved social posts** (USE-033) and **Web clips** (USE-034, the clipper keeps no cache, CLIP-089) among its lines. The fixed windows are shown with the retention settings (USE-032): mail's first sync (3 years, MAIL-032) and the range of a CalDAV calendar (4 months back to 13 months ahead, CAL-002; it keeps no cache on disk, CAL-035).
 - **One computer syncs** (ZAM-044): the vault names it (`zammad.sync-device` in its settings, "Sync on this computer"); the others show "Synced on …, last at …" and never contact the server.
 - **A note per ticket** (ZAM-050 to ZAM-057): `<YYYY>/<MM>/<number> <title>.md` (the month the ticket was created; the title part is frozen at creation), the properties of the ticket (state, priority, group, owner, customer, people, organisation, tags as `zammad/<tag>`, dates, the queries, `zammad-id`, `zammad-url`, `zammad-updated-at`, a fingerprint), the title, and each article as a heading with a `zammad-article` block and its text as Markdown (nested quotes kept, the signature as the line `-- `). Attachments go to `data/<YYYY>/<MM>/<number> files/` (25 MB cap, a larger one is linked back to Zammad; a tiny signature logo that repeats is left out); a picture pasted into a mail stands in the text where its `<img>` was (ZAM-058); custom ticket attributes named in the account are written as `zammad-<name>`. The same ticket gives the same bytes, a new article is appended and the others are not touched.
 - **Your text survives** (ZAM-038, ZAM-039): other properties, your own tags and everything from `## My notes` on are kept byte for byte; an edit of what the sync owns is kept as a conflict copy `<name> (my edit <date time>).md` when the ticket changes.
@@ -2175,7 +2182,10 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   time. A `.git` Shale made itself, the user guide and the demo vault do not ask. The answer is remembered in Shale's
   data folder for that very `.git`, never inside the vault. Shale runs no hook, file system monitor or signing program
   of any repository. Publishing asks once before it sends to an address of the vault's settings (SEC-030).
-- **Media in Git LFS.** Audio and video files are large, so they do not belong in the git history.
+- **Media in Git LFS.** Audio, video, PDF and picture files are large, so they do not belong in the git history
+  (#930: PDFs and pictures (pdf, png, jpg, jpeg, webp, gif, bmp) go to LFS too, small ones as well; SVG stays plain git;
+  pictures and PDFs already committed as plain files stay so until they change, SYNC-096, SYNC-097; the block of a vault
+  set up by an older Shale is brought up to date by its next sync, SYNC-098).
   With `git-lfs` installed, a repository Shale creates (Connect on a folder that is no repository
   yet) stores media with Git LFS from the start, and for an existing repository Settings → Sync
   has the button **Store media with Git LFS**. The settings show whether git-lfs is installed
