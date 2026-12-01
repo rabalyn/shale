@@ -61,7 +61,7 @@ pub fn fields(id: CacheId) -> Vec<Field> {
             Field { label: "Keep tickets for", unit: "months since their last update", none: "forever (retention off)", range: MONTHS, get: |r| &mut r.zammad_months },
             Field { label: "Fetch tickets updated within", unit: "months", none: "all tickets", range: MONTHS, get: |r| &mut r.zammad_fetch_months },
         ],
-        CacheId::MailIndex | CacheId::TagWords | CacheId::TypstPackages | CacheId::ZammadState => vec![],
+        CacheId::MailIndex | CacheId::TagWords | CacheId::TypstPackages | CacheId::ZammadState | CacheId::MermaidFonts => vec![],
     }
 }
 
@@ -102,6 +102,7 @@ pub fn retention_ui(ui: &mut Ui, id: CacheId, r: &mut CacheRetention) -> bool {
     if id.kept_current() {
         let text = match id {
             CacheId::TypstPackages => "Downloaded on request: kept until you clear it",
+            CacheId::MermaidFonts => "Made again from the system fonts when a diagram is drawn: kept until you clear it",
             CacheId::ZammadState => "Kept current: no retention setting (it mirrors the sync of this computer)",
             _ => "Kept current: no retention setting",
         };
