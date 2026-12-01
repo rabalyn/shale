@@ -101,7 +101,7 @@ fn caldav_env_a_change_on_the_server_meanwhile_refuses_a_drag_and_an_undo() {
     let err = undo(&mut store, name).unwrap_err();
     assert!(err.contains("changed on the server meanwhile"), "{err}");
     assert_eq!(find_one(name, &e.uid).start, e.start + 3600, "the server keeps their version");
-    assert_eq!(store.undo_title(), Some("Contested"), "the step is still there");
+    assert_eq!(store.undo_title(), Some("Changed by somebody else"), "the step is still there");
     // after loading their version, the undo works
     load(&mut store);
     undo(&mut store, name).expect("undo after loading");
