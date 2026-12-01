@@ -83,17 +83,17 @@ impl SocialState {
 /// The pictures pasted into the window this frame, taken out of the events so nothing else pastes
 /// them: a clipboard picture, or a pasted text that is only an `<img>` tag while the clipboard
 /// holds a picture (a picture copied in a browser).
-pub fn take_pasted(ctx: &egui::Context, clipboard_image: impl Fn() -> Option<egui::ColorImage>) -> Vec<Arc<egui::ColorImage>> {
+pub fn take_pasted(ctx: &egui::Context, clipboard_image: impl Fn() -> Option<Result<egui::ColorImage, String>>) -> Vec<Result<Arc<egui::ColorImage>, String>> {
     let mut out = vec![];
     ctx.input_mut(|i| {
         i.events.retain(|e| match e {
             egui::Event::PasteImage(img) => {
-                out.push(img.clone());
+                out.push(Ok(img.clone()));
                 false
             }
             egui::Event::Paste(t) if crate::media::is_lone_img_tag(t) => match clipboard_image() {
                 Some(img) => {
-                    out.push(Arc::new(img));
+                    out.push(img.map(Arc::new));
                     false
                 }
                 None => true,
