@@ -50,7 +50,7 @@ starts with no context, so its prompt says:
 - portable code and tests (DEV-049 in `CLAUDE.md`): no hardcoded paths, `/tmp`, ports or tools of one system;
 - commit with `Closes #N` (or `Refs #N` when the issue stays open), **do not run `land.sh`, do not
   push**, and report: the worktree path and branch, the commits, what was checked (`cargo fmt
-  --check`, clippy, `cargo nextest run`), what is left open.
+  --check`, clippy, `cargo nextest run`, run as `scripts/test-lock.sh run -- cargo nextest run …` after `--no-run`: one test run at a time on the machine, FORGE-025), what is left open.
 
 Start the independent ones together; do not poll them, wait for their reports.
 

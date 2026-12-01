@@ -143,17 +143,27 @@ STEP_T0=0
 write_current() {
   { printf '%s\t%s\t%s\t%s\n' "$CUR_START" "$CUR_BRANCH" "${1//$'\t'/ }" "$2" > "$CURRENT.tmp" && mv -f "$CURRENT.tmp" "$CURRENT"; } 2>/dev/null || true
 }
+# A step's line in $STEPS: name, seconds, status, and (FORGE-025) what else was busy when it started:
+# `lock:<yes|no|?>,slots:<n|?>` (the test lock held by another run, the build slots in use), "" when unknown.
 record_step() {
-  { printf '%s\t%s\t%s\n' "${1//$'\t'/ }" "$(($(date +%s) - $2))" "$3" >> "$STEPS"; } 2>/dev/null || true
+  { printf '%s\t%s\t%s\t%s\n' "${1//$'\t'/ }" "$(($(date +%s) - $2))" "$3" "${4:-}" >> "$STEPS"; } 2>/dev/null || true
 }
+step_context() {
+  local lock slots
+  lock=$(sh "$LAND_SCRIPTS/test-lock.sh" probe 2>/dev/null) || lock='?'
+  slots=$(sh "$LAND_SCRIPTS/test-lock.sh" slots 2>/dev/null) || slots='?'
+  printf 'lock:%s,slots:%s' "${lock:-?}" "${slots:-?}"
+}
+STEP_CTX=""
 begin_step() {
   STEP_NAME=$1
+  STEP_CTX=$(step_context)
   STEP_T0=$(date +%s)
   write_current "$STEP_NAME" "$STEP_T0"
 }
 end_step() {
   [ -n "$STEP_NAME" ] || return 0
-  record_step "$STEP_NAME" "$STEP_T0" "$1"
+  record_step "$STEP_NAME" "$STEP_T0" "$1" "$STEP_CTX"
   STEP_NAME=""
 }
 start_landing() {
@@ -173,6 +183,9 @@ finish_landing() {
     failed=""
     [ "$RESULT" = failed ] && failed=$(awk -F'\t' '$3 != 0 { print $1; exit }' "$STEPS" 2>/dev/null)
     fields=$(awk -F'\t' '{ printf "\t%s=%s", $1, $2 }' "$STEPS" 2>/dev/null)
+    # appended after the step fields (FORGE-025): `ctx[<step>]=lock:<yes|no|?>,slots:<n|?>`, which no reader of
+    # the `name=seconds` fields takes for a step, as it does not end in `=<digits>`
+    fields="$fields$(awk -F'\t' '$4 != "" { printf "\tctx[%s]=%s", $1, $4 }' "$STEPS" 2>/dev/null)"
     printf '%s\t%s\t%s\t%s\t%s\t%s%s\n' "$CUR_START" "$end" "$CUR_BRANCH" "$RESULT" "$failed" "$load" "$fields" >> "$HISTORY"
   } 2>/dev/null || true
   CUR_BRANCH=""
@@ -188,13 +201,14 @@ trap on_exit EXIT
 # step returns its own status, so this holds without `set -e`, which bash ignores in a function
 # called from `if` (a failing `cargo test` once let a branch land).
 step() {
-  local name=$1 t0 rc=0
+  local name=$1 t0 rc=0 ctx
   shift
   echo "-- $name"
+  ctx=$(step_context)
   t0=$(date +%s)
   write_current "$name" "$t0"
   "$@" || rc=$?
-  record_step "$name" "$t0" "$rc"
+  record_step "$name" "$t0" "$rc" "$ctx"
   if [ "$rc" != 0 ]; then
     echo "land.sh: check failed: $name" >&2
     return 1
@@ -224,6 +238,19 @@ no_user_folders_touched() {
 # `nextest build=<s>` (compiling the test binaries) and `nextest run=<s>` (running them) and the
 # first no longer hides in the second. LAND_NEXTEST_BUILD_CMD and LAND_NEXTEST_RUN_CMD replace the
 # two cargo commands (run by `sh -c`; the test of this script).
+# The test lock (FORGE-025, #829): the runs of the tests take the machine-wide test lock (scripts/test-lock.sh), so
+# a landing never runs its tests next to another test run, and a lane's run waits for it. The compile stays
+# outside: `nextest build` above, and `cargo test --no-run` before `cargo test`. Taken last, after the land lock
+# and slot 3 (lock order in test-lock.sh). The real-server suites (podman) are not under it: they run with one
+# or a few test threads and take minutes for their containers, which would keep the agents' runs waiting.
+with_test_lock() {
+  sh "$LAND_SCRIPTS/test-lock.sh" run -- "$@"
+}
+cargo_test_locked() {
+  cargo test -q "$@" --no-run || return 1
+  with_test_lock cargo test -q "$@"
+}
+
 nextest_build() {
   if [ -n "${LAND_NEXTEST_BUILD_CMD:-}" ]; then sh -c "$LAND_NEXTEST_BUILD_CMD"; else cargo nextest run --locked --no-run; fi
 }
@@ -238,9 +265,9 @@ nextest_in_private_tmp() {
   test_tmp=$(mktemp -d "${TMPDIR:-/tmp}/shale-land-tmp-XXXXXX") || return 1
   rm -f "$CARGO_TARGET_DIR/nextest/land/junit.xml" 2>/dev/null || true
   if [ -n "${LAND_NEXTEST_RUN_CMD:-}" ]; then
-    env TMPDIR="$test_tmp" sh -c "$LAND_NEXTEST_RUN_CMD" || rc=1
+    with_test_lock env TMPDIR="$test_tmp" sh -c "$LAND_NEXTEST_RUN_CMD" || rc=1
   else
-    env TMPDIR="$test_tmp" cargo nextest run --locked --no-fail-fast --profile land --status-level slow "$@" || rc=1
+    with_test_lock env TMPDIR="$test_tmp" cargo nextest run --locked --no-fail-fast --profile land --status-level slow "$@" || rc=1
   fi
   sh "$LAND_SCRIPTS/clean-test-homes.sh" --grace 0 "$test_tmp"
   sh "$LAND_SCRIPTS/check-temp-leftovers.sh" "$test_tmp" || rc=1
@@ -343,12 +370,12 @@ run_checks() {
   keep_test_times
   # its tests only when the change touches the harness or the build, and with --release (BUILD-035, #449)
   if [ "$RELEASE" = yes ] || [ "$(sh scripts/bench-tests-wanted.sh "$base" HEAD)" = yes ]; then
-    step "cargo test --features bench bench::" cargo test -q --locked --features bench bench:: || return 1
+    step "cargo test --features bench bench::" cargo_test_locked --locked --features bench bench:: || return 1
   else
     echo "-- SKIPPED (the change touches neither the benchmark harness nor the build): cargo test --features bench bench:: did not run"
   fi
   if [ "$RELEASE" = yes ]; then
-    step "cargo test --release" cargo test -q --release --locked || return 1
+    step "cargo test --release" cargo_test_locked --release --locked || return 1
   fi
   # only the suites the change touches (#447): CalDAV, mail, TeX export, or all of them for the CI files
   env_suites=$(sh .forgejo/scripts/env-tests.sh suites "$base" HEAD)
