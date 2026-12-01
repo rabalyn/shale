@@ -37,15 +37,15 @@ fn setup() -> (FakeZammad, Client, test_dir::TestDir) {
 fn zam_053_a_file_is_saved_next_to_the_note_under_its_ids_and_not_downloaded_twice() {
     let (fake, client, vault) = setup();
     fake.state.lock().unwrap().attachments.insert((5, 11, 2), b"log text".to_vec());
-    let files = Files { client: &client, root: vault.path(), folder: "Zammad-Tickets", month: "2026/11", max_bytes: 1000 };
+    let files = Files { client: &client, root: vault.path(), dir: "Zammad-Tickets/data/2026/11/20260005 Hello files", max_bytes: 1000 };
     let a = article(11, vec![att(2, "vpn client.log", 8, false)]);
-    let got = files.article(5, "20260005", &a, &mut HashSet::new()).unwrap();
+    let got = files.article(5, &a, &mut HashSet::new()).unwrap();
     assert_eq!(got.files, 1);
-    assert_eq!(got.atts, [Att::Saved { id: 2, rel: "Zammad-Tickets/data/2026/11/20260005 files/11-2-vpn client.log".into(), name: "vpn client.log".into(), image: false }]);
-    assert_eq!(std::fs::read(vault.path().join("Zammad-Tickets/data/2026/11/20260005 files/11-2-vpn client.log")).unwrap(), b"log text");
+    assert_eq!(got.atts, [Att::Saved { id: 2, rel: "Zammad-Tickets/data/2026/11/20260005 Hello files/11-2-vpn client.log".into(), name: "vpn client.log".into(), image: false }]);
+    assert_eq!(std::fs::read(vault.path().join("Zammad-Tickets/data/2026/11/20260005 Hello files/11-2-vpn client.log")).unwrap(), b"log text");
     // the same article again: the file is there with its size, nothing is written and nothing is fetched twice
     let before = fake.requests().len();
-    let again = files.article(5, "20260005", &a, &mut HashSet::new()).unwrap();
+    let again = files.article(5, &a, &mut HashSet::new()).unwrap();
     assert_eq!((again.files, again.atts.len()), (0, 1));
     assert_eq!(fake.requests().len(), before, "not asked for again");
 }
@@ -55,9 +55,9 @@ fn zam_053_a_file_is_saved_next_to_the_note_under_its_ids_and_not_downloaded_twi
 fn zam_053_a_file_over_the_cap_is_not_downloaded_and_one_with_a_taken_name_gets_a_number() {
     let (fake, client, vault) = setup();
     fake.state.lock().unwrap().attachments.insert((5, 11, 3), vec![b'x'; 40]);
-    let files = Files { client: &client, root: vault.path(), folder: "Z", month: "2026/11", max_bytes: 100 };
+    let files = Files { client: &client, root: vault.path(), dir: "Z/data/2026/11/1 files", max_bytes: 100 };
     let big = article(11, vec![att(2, "big.csv", 101, false)]);
-    let got = files.article(5, "1", &big, &mut HashSet::new()).unwrap();
+    let got = files.article(5, &big, &mut HashSet::new()).unwrap();
     assert_eq!((got.files, got.too_big), (0, 1));
     assert_eq!(got.atts, [Att::TooBig { id: 2, name: "big.csv".into(), size: 101 }]);
     assert!(fake.requests().is_empty(), "the size is in the list: no request for it");
@@ -66,7 +66,7 @@ fn zam_053_a_file_over_the_cap_is_not_downloaded_and_one_with_a_taken_name_gets_
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("11-3-a.txt"), b"other").unwrap();
     let a = article(11, vec![att(3, "a.txt", 40, false)]);
-    let got = files.article(5, "1", &a, &mut HashSet::new()).unwrap();
+    let got = files.article(5, &a, &mut HashSet::new()).unwrap();
     assert_eq!(got.atts, [Att::Saved { id: 3, rel: "Z/data/2026/11/1 files/11-3-a-2.txt".into(), name: "a.txt".into(), image: false }]);
     assert_eq!(std::fs::read(dir.join("11-3-a.txt")).unwrap(), b"other");
 }
@@ -82,11 +82,11 @@ fn zam_054_a_tiny_inline_logo_seen_before_is_not_saved_again_and_a_bigger_or_a_n
         g.attachments.insert((5, 12, 2), b"another-pic".to_vec());
         g.attachments.insert((5, 12, 3), vec![b'z'; 20_000]);
     }
-    let files = Files { client: &client, root: vault.path(), folder: "Z", month: "2026/11", max_bytes: 1_000_000 };
+    let files = Files { client: &client, root: vault.path(), dir: "Z/data/2026/11/1 files", max_bytes: 1_000_000 };
     let mut seen = HashSet::new();
-    let first = files.article(5, "1", &article(11, vec![att(1, "logo.png", 10, true)]), &mut seen).unwrap();
+    let first = files.article(5, &article(11, vec![att(1, "logo.png", 10, true)]), &mut seen).unwrap();
     assert_eq!((first.files, first.logos), (1, 0), "the first one is saved");
-    let second = files.article(5, "1", &article(12, vec![att(1, "logo.png", 10, true), att(2, "shot.png", 11, true), att(3, "big.png", 20_000, true)]), &mut seen).unwrap();
+    let second = files.article(5, &article(12, vec![att(1, "logo.png", 10, true), att(2, "shot.png", 11, true), att(3, "big.png", 20_000, true)]), &mut seen).unwrap();
     assert_eq!(second.logos, 1, "the same bytes again under 10 KB");
     assert_eq!(second.files, 2, "another picture and a big one stay");
     assert_eq!(second.atts.len(), 2);
@@ -100,27 +100,46 @@ fn zam_054_a_tiny_inline_logo_seen_before_is_not_saved_again_and_a_bigger_or_a_n
 #[test]
 fn zam_008_a_token_that_may_not_read_attachments_is_named_and_the_rest_of_the_article_is_written() {
     let (fake, client, vault) = setup();
-    let files = Files { client: &client, root: vault.path(), folder: "Z", month: "2026/11", max_bytes: 100 };
+    let files = Files { client: &client, root: vault.path(), dir: "Z/data/2026/11/1 files", max_bytes: 100 };
     let a = article(11, vec![att(1, "a.txt", 3, false)]);
     // the pretend server has no such attachment (404), or the token may not read it (403): the client makes
     // both one answer, "not readable"; it is named, no file is made, and it does not stop the article
-    let got = files.article(5, "1", &a, &mut HashSet::new()).unwrap();
+    let got = files.article(5, &a, &mut HashSet::new()).unwrap();
     assert!(got.lacked && got.atts.is_empty() && got.files == 0, "{got:?}");
     fake.state.lock().unwrap().forbid_attachments = true;
-    let got = files.article(5, "1", &a, &mut HashSet::new()).unwrap();
+    let got = files.article(5, &a, &mut HashSet::new()).unwrap();
     assert!(got.lacked && got.atts.is_empty() && got.files == 0, "{got:?}");
     // a server that fails the download is an error of the ticket
     fake.state.lock().unwrap().forbid_attachments = false;
     fake.state.lock().unwrap().fail_503 = 100;
-    assert!(matches!(files.article(5, "1", &a, &mut HashSet::new()), Err(Error::Status { code: 503, .. })));
+    assert!(matches!(files.article(5, &a, &mut HashSet::new()), Err(Error::Status { code: 503, .. })));
 }
 
 // spec: ZAM-053
 #[test]
-fn names_are_safe_and_the_folder_is_the_numbers() {
+fn names_are_safe_and_the_folder_is_named_like_the_note_or_is_the_one_found_by_the_number() {
     assert_eq!(safe_name("a/b\\c:d.txt"), "a-b-c-d.txt");
     assert_eq!(safe_name("   "), "file");
-    let (dir, rel) = dir_of(Path::new("/v"), "Zammad-Tickets", "2026/11", "2026/0001");
-    assert_eq!(rel, "Zammad-Tickets/data/2026/11/2026-0001 files");
-    assert_eq!(dir, Path::new("/v/Zammad-Tickets/data/2026/11/2026-0001 files"));
+    let vault = test_dir::TestDir::new("zammad-attachments-dir");
+    let month = (2026, 11);
+    let (dir, rel) = dir_of(vault.path(), "addons/Zammad-Tickets", month, "2026/0001", "2026-0001 Drucker.md");
+    assert_eq!(rel, "addons/Zammad-Tickets/data/2026/11/2026-0001 Drucker files");
+    assert_eq!(dir, vault.path().join("addons/Zammad-Tickets/data/2026/11/2026-0001 Drucker files"));
+    // a folder that is there for the number is the one, whatever the note is called now; another number is not it
+    let data = vault.path().join("addons/Zammad-Tickets/data/2026/11");
+    for name in ["2026-0001 Old title files", "2026-00011 Other files", "2026-0001 not a files folder"] {
+        std::fs::create_dir_all(data.join(name)).unwrap();
+    }
+    assert_eq!(dir_of(vault.path(), "addons/Zammad-Tickets", month, "2026/0001", "2026-0001 New name.md").1, "addons/Zammad-Tickets/data/2026/11/2026-0001 Old title files");
+    assert_eq!(find_dir(vault.path(), "addons/Zammad-Tickets", month, "2026/0002"), None);
+    assert_eq!(find_dir(vault.path(), "addons/Zammad-Tickets", (2025, 1), "2026/0001"), None, "another month is another folder");
+}
+
+// spec: ZAM-053, ADDON-026
+#[test]
+fn zam_053_the_longest_file_name_of_the_articles_is_what_the_windows_limit_counts() {
+    let a = article(11, vec![att(2, "a.log", 1, false), att(3, "a-much-longer-name.log", 1, false)]);
+    let b = article(12, vec![]);
+    assert_eq!(longest_file(&[a, b]), "11-3-a-much-longer-name.log".len());
+    assert_eq!(longest_file(&[]), 0);
 }

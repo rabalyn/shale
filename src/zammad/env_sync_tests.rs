@@ -7,6 +7,7 @@
 //! folder, so a test never touches the settings or the keyring of the person who runs it (DEV-047).
 
 use super::*;
+use crate::vault_state::VaultSettings;
 use crate::zammad::state::AccountState;
 use crate::zammad::sync::{Run, RunResult};
 
@@ -36,7 +37,7 @@ impl SyncVault {
     fn run(&self, client: &Client) -> RunResult {
         let (root, state) = (self.root(), self.state_file());
         let cancel = crate::busy::Cancel::default();
-        crate::zammad::sync::run(&Run { account: &self.account, client, root: &root, state_path: &state, confirmed: true, cancel: &cancel, horizon: None }, |_, _| {})
+        crate::zammad::sync::run(&Run { account: &self.account, client, root: &root, settings: &VaultSettings::default(), state_path: &state, confirmed: true, cancel: &cancel, horizon: None }, |_, _| {})
     }
 
     /// The notes, in the month folders below the folder of the tickets (`data/` holds the files).
@@ -54,7 +55,7 @@ impl SyncVault {
             }
         }
         let mut v = Vec::new();
-        walk(&self.root().join("Zammad-Tickets"), true, &mut v);
+        walk(&self.root().join("addons/Zammad-Tickets"), true, &mut v);
         v.sort();
         v
     }
@@ -71,14 +72,17 @@ impl SyncVault {
         panic!("no note of ticket {id} in {:?}", self.notes());
     }
 
-    /// The folder of the files of a ticket, `data/<YYYY>/<MM>/<number> files`, as a vault path (None when there is none).
+    /// The folder of the files of a ticket, `data/<YYYY>/<MM>/<number> <title> files`, as a vault path (None when there is none).
     fn files_rel(&self, number: &str) -> Option<String> {
-        let data = self.root().join("Zammad-Tickets/data");
-        let name = format!("{number} files");
+        let data = self.root().join("addons/Zammad-Tickets/data");
+        let start = format!("{number} ");
         for year in std::fs::read_dir(&data).into_iter().flatten().flatten() {
             for month in std::fs::read_dir(year.path()).into_iter().flatten().flatten() {
-                if month.path().join(&name).is_dir() {
-                    return Some(format!("Zammad-Tickets/data/{}/{}/{name}", year.file_name().to_string_lossy(), month.file_name().to_string_lossy()));
+                for dir in std::fs::read_dir(month.path()).into_iter().flatten().flatten() {
+                    let name = dir.file_name().to_string_lossy().into_owned();
+                    if dir.path().is_dir() && name.starts_with(&start) && name.ends_with(" files") {
+                        return Some(format!("addons/Zammad-Tickets/data/{}/{}/{name}", year.file_name().to_string_lossy(), month.file_name().to_string_lossy()));
+                    }
                 }
             }
         }
@@ -127,9 +131,10 @@ fn zam_089_the_seed_run_writes_one_note_per_ticket_with_front_matter_headings_at
     assert!(std::fs::read_to_string(v.root().join(&rel).join(log)).unwrap().contains("TLS handshake failed"));
     assert!(n.contains(&format!("- [[{rel}/{log}]]")), "{n}");
     // the note and its files are in the month of the ticket's creation (ZAM-050, ZAM-053), the same one
-    let month = crate::zammad::note::month_dir(vpn.raw["created_at"].as_str().unwrap());
-    assert!(month.len() == 7 && rel.starts_with(&format!("Zammad-Tickets/data/{month}/")), "{rel} {month}");
-    let root = v.root().join("Zammad-Tickets");
+    let (y, m) = crate::zammad::note::month_of_created(vpn.raw["created_at"].as_str().unwrap()).unwrap();
+    let month = format!("{y:04}/{m:02}");
+    assert!(month.len() == 7 && rel.starts_with(&format!("addons/Zammad-Tickets/data/{month}/")), "{rel} {month}");
+    let root = v.root().join("addons/Zammad-Tickets");
     assert!(v.notes().iter().all(|p| p.strip_prefix(&root).unwrap().components().count() == 3), "every note is in <YYYY>/<MM>/");
     assert!(v.notes().iter().any(|p| p.starts_with(root.join(&month))), "the note of the ticket is in its month");
     // the 1.2 MB CSV is under the cap of 25 MB and saved
@@ -308,7 +313,7 @@ fn zam_047_the_retention_trashes_the_seeded_old_tickets_and_no_run_fetches_them_
     let v = SyncVault::new(ALL);
     let r = v.run(&env.agent());
     assert!(r.new >= 10 && r.failed == 0, "{r:?}");
-    let place = retention::Place { account: "Env".into(), folder: "Zammad-Tickets".into() };
+    let place = retention::Place { account: "Env".into(), folder: "addons/Zammad-Tickets".into() };
     let before = retention::notes(&v.root(), &place);
     let oldest = before.iter().filter_map(|n| n.updated).min().expect("the tickets have an update date");
     // a clock a year and a day after the oldest update: the oldest ticket is older than 12 months, and the retention takes what is
@@ -345,7 +350,7 @@ fn zam_047_the_retention_trashes_the_seeded_old_tickets_and_no_run_fetches_them_
         std::fs::remove_file(&state).unwrap();
     }
     let (root, cancel) = (v.root(), crate::busy::Cancel::default());
-    let r = crate::zammad::sync::run(&Run { account: &v.account, client: &env.agent(), root: &root, state_path: &state, confirmed: true, cancel: &cancel, horizon: Some(cutoff) }, |_, _| {});
+    let r = crate::zammad::sync::run(&Run { account: &v.account, client: &env.agent(), root: &root, settings: &VaultSettings::default(), state_path: &state, confirmed: true, cancel: &cancel, horizon: Some(cutoff) }, |_, _| {});
     assert!(r.skipped as usize >= due.len() && r.new == 0, "{r:?}");
     assert_eq!(retention::notes(&v.root(), &place).len(), after.len());
 }

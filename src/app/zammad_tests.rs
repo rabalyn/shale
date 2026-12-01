@@ -28,8 +28,12 @@ fn entry(fake: &FakeZammad, name: &str) -> ZammadAccountEntry {
     ZammadAccountEntry { account, secret: Secret::new(TOKEN) }
 }
 
+/// The ticket notes below the account folder in the addons folder (in their month folders).
 fn notes(app: &ShaleApp) -> usize {
-    std::fs::read_dir(app.vault.as_ref().unwrap().root.join("Zammad-Tickets")).map(|d| d.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "md")).count()).unwrap_or(0)
+    fn count(dir: &std::path::Path) -> usize {
+        std::fs::read_dir(dir).map(|d| d.flatten().map(|e| if e.path().is_dir() { count(&e.path()) } else { usize::from(e.path().extension().is_some_and(|x| x == "md")) }).sum()).unwrap_or(0)
+    }
+    count(&app.vault.as_ref().unwrap().root.join("addons/Zammad-Tickets"))
 }
 
 // spec: ZAM-044, ZAM-033

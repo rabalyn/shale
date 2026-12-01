@@ -8,10 +8,10 @@ use crate::calendar::dav;
 use crate::secret::Secret;
 use serde::{Deserialize, Serialize};
 
-/// The folder of the ticket notes when the account names none (ZAM-001). **The one place that spells the
-/// source folder**: the notes below it (`<YYYY>/<MM>/`, ZAM-050) and the files (`data/<YYYY>/<MM>/`, ZAM-053)
-/// are derived from it (`sync.rs`, `attachments::dir_of`), the ignore, guard and usage rules take it from
-/// here (`gitsync::ignore::Sources`), so moving the source (#890) means changing this one value.
+/// The folder of the ticket notes when the account names none (ZAM-001), **below the addons folder** (ZAM-045,
+/// ADR-0058): the notes below it (`<YYYY>/<MM>/`, ZAM-050) and the files (`data/<YYYY>/<MM>/`, ZAM-053) are
+/// derived from it (`sync.rs`, `attachments::dir_of`) through `addons::source_path`, the ignore, guard and usage
+/// rules take it from here (`gitsync::ignore::Sources`).
 pub const DEFAULT_FOLDER: &str = "Zammad-Tickets";
 
 /// The settings of one Zammad account. The token is not part of it.
@@ -22,7 +22,7 @@ pub struct ZammadAccount {
     pub name: String,
     /// The address of the instance: `https`, or `http` on this computer (SOC-015).
     pub url: String,
-    /// The vault folder of the ticket notes.
+    /// The folder of the ticket notes, relative to the addons folder (ZAM-045); empty: the default.
     pub folder: String,
     /// The queries that choose the tickets (ZAM-013).
     pub queries: Vec<Query>,
@@ -73,8 +73,11 @@ impl ZammadAccount {
         if let Err(e) = dav::check_url(self.base().as_str()) {
             return Some(format!("The address: {e}."));
         }
-        if let Err(e) = crate::vault_path::VaultPath::parse(&self.folder_or_default()) {
-            return Some(format!("The folder: {e}"));
+        // the folder is a name below the addons folder (ADDON-002, ADDON-003); an empty one is the default
+        if !self.folder.trim().is_empty() {
+            if let Err(e) = crate::addons::path::check_relative(&self.folder) {
+                return Some(format!("{}: {e}", crate::source_folders::Source::ZammadTickets.setting_name()));
+            }
         }
         None
     }

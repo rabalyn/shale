@@ -41,7 +41,11 @@ impl ShaleApp {
     /// The Zammad accounts and the retention numbers that the count of the tickets needs (USE-029).
     fn usage_zammad(&mut self) {
         let r = &self.cfg.caches;
-        self.usage.places.zammad = crate::data_usage::ZammadPlaces { accounts: crate::zammad::retention::places(&self.cfg.zammad_accounts), months: r.zammad_months, action: r.zammad_action };
+        self.usage.places.zammad = crate::data_usage::ZammadPlaces {
+            accounts: self.vault.as_ref().map(|v| crate::zammad::retention::places(&v.root, &self.vdata.settings, &self.cfg.zammad_accounts)).unwrap_or_default(),
+            months: r.zammad_months,
+            action: r.zammad_action,
+        };
     }
 
     /// What a button of the dialog asked for; true when the dialog closes.

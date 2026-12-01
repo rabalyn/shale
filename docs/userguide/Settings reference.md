@@ -257,7 +257,7 @@ system keyring, never in this file):
 | `zammad_accounts` | empty | Settings → Zammad: the accounts (Add a Zammad account, Edit, Remove, Sync now). The token is in the system keyring (the entry's `secret` is in the file only when there is no keyring); the list holds the settings of each account |
 | `zammad_accounts[].name` | none | the name of the account, also the `zammad-account` of its notes and part of the token's keyring entry; kept when you edit the account |
 | `zammad_accounts[].url` | none | the address of the Zammad server: `https`, or `http` for a server on this computer; a new address asks for the token again |
-| `zammad_accounts[].folder` | `Zammad-Tickets` | the folder of the vault that gets the ticket notes (the notes are in `<year>/<month>/` of the ticket's creation; one folder `<number> files` per ticket in `data/<year>/<month>/` holds the attachments) |
+| `zammad_accounts[].folder` | `Zammad-Tickets` | the folder that gets the ticket notes, **relative to the addons folder** of the vault (`addons/Zammad-Tickets`; a name that leaves the addons folder is refused and stops the sync; the notes are in `<year>/<month>/` of the ticket's creation; one folder `<number> <title> files` per ticket in `data/<year>/<month>/` holds the attachments) |
 | `zammad_accounts[].queries` | empty (an account without a query syncs nothing) | the form's Queries: a list of `{ name, text, paused }`; the text is in the syntax of Zammad's search box |
 | `zammad_accounts[].sync_on_start` | on | the form's Sync menu: a sync when Shale starts, on the computer that syncs the vault |
 | `zammad_accounts[].sync_hours` | `1` (0: no regular sync) | the form's Sync menu: every 1, 3, 6 or 24 hours |
