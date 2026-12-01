@@ -220,18 +220,50 @@ no_user_folders_touched() {
   fi
 }
 
+# The tests are compiled first and run after (FORGE-024, #830), as two steps, so history.tsv has
+# `nextest build=<s>` (compiling the test binaries) and `nextest run=<s>` (running them) and the
+# first no longer hides in the second. LAND_NEXTEST_BUILD_CMD and LAND_NEXTEST_RUN_CMD replace the
+# two cargo commands (run by `sh -c`; the test of this script).
+nextest_build() {
+  if [ -n "${LAND_NEXTEST_BUILD_CMD:-}" ]; then sh -c "$LAND_NEXTEST_BUILD_CMD"; else cargo nextest run --locked --no-run; fi
+}
+
 # `cargo nextest run` with a temp folder of its own (TMPDIR), and a failure when a test left something in
 # it (DEV-055, #751): every test folder is removed by its `test_dir::TestDir` guard. The one allowed
 # leftover is `shale-test-home-<pid>` of `src/userdirs.rs` (it lives as long as its process, DEV-047):
-# those are removed after the run, as every test process is gone then.
+# those are removed after the run, as every test process is gone then. The `land` profile of
+# .config/nextest.toml writes the JUnit report with the time of every test and flags a slow one (FORGE-024).
 nextest_in_private_tmp() {
   local test_tmp rc=0
   test_tmp=$(mktemp -d "${TMPDIR:-/tmp}/shale-land-tmp-XXXXXX") || return 1
-  env TMPDIR="$test_tmp" cargo nextest run --locked --no-fail-fast --status-level fail "$@" || rc=1
+  rm -f "$CARGO_TARGET_DIR/nextest/land/junit.xml" 2>/dev/null || true
+  if [ -n "${LAND_NEXTEST_RUN_CMD:-}" ]; then
+    env TMPDIR="$test_tmp" sh -c "$LAND_NEXTEST_RUN_CMD" || rc=1
+  else
+    env TMPDIR="$test_tmp" cargo nextest run --locked --no-fail-fast --profile land --status-level slow "$@" || rc=1
+  fi
   sh "$LAND_SCRIPTS/clean-test-homes.sh" --grace 0 "$test_tmp"
-  sh scripts/check-temp-leftovers.sh "$test_tmp" || rc=1
+  sh "$LAND_SCRIPTS/check-temp-leftovers.sh" "$test_tmp" || rc=1
   rm -rf "$test_tmp"
   return $rc
+}
+
+# After the tests (also after failing ones): keeps the JUnit report as the latest one (`test-junit.xml` in
+# $HOME_DIR), prints the totals and the tests over the slow threshold, and adds a line to the trend file
+# `test-times.tsv` (scripts/test-times.sh). The wall time is this landing's `nextest run`, from its step
+# file (the landing's line in history.tsv is written when it ends). None of this fails a landing.
+keep_test_times() {
+  local junit="$CARGO_TARGET_DIR/nextest/land/junit.xml" kept="$HOME_DIR/test-junit.xml" wall
+  if [ ! -s "$junit" ]; then
+    echo "-- no JUnit report at $junit: no test times kept"
+    return 0
+  fi
+  {
+    cp "$junit" "$kept.tmp" && mv -f "$kept.tmp" "$kept"
+    wall=$(awk -F'\t' '$1 == "nextest run" { w = $2 } END { if (w != "") print w }' "$STEPS")
+    sh "$LAND_SCRIPTS/test-times.sh" --junit "$kept" --wall "${wall:-0}" --brief >&2
+    sh "$LAND_SCRIPTS/test-times.sh" --junit "$kept" --wall "${wall:-0}" --trend-line "$CUR_BRANCH" >> "$HOME_DIR/test-times.tsv"
+  } || true
 }
 
 # The checks of FORGE-011 on the merged tree in the current folder, then the check of the user's
@@ -268,6 +300,12 @@ run_checks() {
     while IFS= read -r line; do
       step "$line" sh -c "$line" || return 1
     done <<< "$LAND_CHECK_CMD"
+    # the test of the nextest steps (FORGE-024): the same two steps with the commands of the test
+    if [ -n "${LAND_NEXTEST_RUN_CMD:-}" ]; then
+      step "nextest build" nextest_build || return 1
+      step "nextest run" nextest_in_private_tmp || { keep_test_times; return 1; }
+      keep_test_times
+    fi
     return 0
   fi
   step "commits name an issue (FORGE-008)" sh .forgejo/scripts/check-commit-issues.sh "$base" HEAD || return 1
@@ -299,7 +337,10 @@ run_checks() {
     threads=$(command grep -hs -m1 '^[[:space:]]*RUST_TEST_THREADS[[:space:]]*=' "${CARGO_HOME:-$HOME/.cargo}/config.toml" .cargo/config.toml | sed 's/[^0-9]//g' | head -n 1 || true)
   fi
   [ -z "$threads" ] || nextest_threads=(--test-threads "$threads")
-  step "cargo nextest run, no test leaves its temp folders (DEV-055)" nextest_in_private_tmp "${nextest_threads[@]}" || return 1
+  echo "-- the tests: compiled by 'nextest build', run by 'nextest run' (no test leaves its temp folders, DEV-055; times in the JUnit report, FORGE-024)"
+  step "nextest build" nextest_build || return 1
+  step "nextest run" nextest_in_private_tmp "${nextest_threads[@]}" || { keep_test_times; return 1; }
+  keep_test_times
   # its tests only when the change touches the harness or the build, and with --release (BUILD-035, #449)
   if [ "$RELEASE" = yes ] || [ "$(sh scripts/bench-tests-wanted.sh "$base" HEAD)" = yes ]; then
     step "cargo test --features bench bench::" cargo test -q --locked --features bench bench:: || return 1

@@ -1,0 +1,11 @@
+# cargo-nextest profiles (FORGE-011, FORGE-024, #830).
+#
+# `land`: the profile of `scripts/land.sh`'s test run. It writes a JUnit report with the time of every test
+# (`<target dir>/nextest/land/junit.xml`), which land.sh keeps as the latest one in `<git dir>/land/test-junit.xml`
+# for `scripts/test-times.sh`, and flags a test that runs longer than 30 seconds as SLOW in the landing output
+# (the same threshold as `test-times.sh --slow`). A slow test is not stopped (no `terminate-after`).
+[profile.land]
+slow-timeout = { period = "30s" }
+
+[profile.land.junit]
+path = "junit.xml"

@@ -237,6 +237,25 @@ expect "dev_025: a bad mirror in the file exits 2 and names the file" 2 "(from $
 rm -f "$LANDDIR/tex-mirror"
 export LAND_CHECK_CMD=true
 
+# FORGE-024, #830: the tests are built and run as two steps (history.tsv has `nextest build=` and `nextest run=`), and the
+# JUnit report of the run is kept as the latest one, with a line for the trend; the report script reads it
+export LAND_NEXTEST_BUILD_CMD='echo building-the-tests'
+export LAND_NEXTEST_RUN_CMD='mkdir -p "$CARGO_TARGET_DIR/nextest/land" && printf "%s\n" "<testsuites><testsuite name=\"shale\">" "<testcase name=\"mail::imap::slow_one\" classname=\"shale\" time=\"41.5\"></testcase>" "<testcase name=\"calendar::quick\" classname=\"shale\" time=\"0.25\"></testcase>" "</testsuite></testsuites>" > "$CARGO_TARGET_DIR/nextest/land/junit.xml"; echo running-the-tests'
+branch nx1 nx1.txt nx1
+expect "forge_024: the tests are built, then run" 0 "landed nx1" nx1
+check "forge_024: the landing output names both steps" 'printf "%s" "$OUT" | grep -Fq -- "-- nextest build" && printf "%s" "$OUT" | grep -Fq -- "-- nextest run" && printf "%s" "$OUT" | grep -Fq building-the-tests'
+check "forge_024: history.tsv has the build and the run time as two fields" 'hist_has "nextest build" && hist_has "nextest run"'
+check "forge_024: the build comes before the run" 'last_hist | awk -F"\t" "{ for (i = 7; i <= NF; i++) { if (\$i ~ /^nextest build=/) b = i; if (\$i ~ /^nextest run=/) r = i } } END { exit !(b && r && b < r) }"'
+check "forge_024: the JUnit report of the run is kept in the land folder" 'grep -Fq mail::imap::slow_one "$LANDDIR/test-junit.xml"'
+check "forge_024: the landing output has the totals and the slow test" 'printf "%s" "$OUT" | grep -Fq "tests: 2" && printf "%s" "$OUT" | grep -Fq "mail::imap::slow_one"'
+check "forge_024: the trend file has one line with the branch, count and slowest test" '[ "$(wc -l < "$LANDDIR/test-times.tsv")" = 1 ] && awk -F"\t" "\$2 == \"nx1\" && \$3 == 2 && \$6 == 41.5 && \$7 == \"mail::imap::slow_one\" { ok = 1 } END { exit !ok }" "$LANDDIR/test-times.tsv"'
+branch nx2 nx2.txt nx2
+export LAND_NEXTEST_RUN_CMD='exit 1'
+before=$(git rev-parse origin/main)
+expect "forge_024: failing tests fail the landing" 1 "check failed: nextest run" nx2
+check "forge_024: failing tests land nothing and the history names the step" "main_is $before && hist_is failed nx2 'nextest run'"
+unset LAND_NEXTEST_BUILD_CMD LAND_NEXTEST_RUN_CMD
+
 # the lock held by a release script (FORGE-011, #348): trusted only from the parent that names itself
 LOCK="$(git rev-parse --path-format=absolute --git-common-dir)/land/lock"
 branch locked j.txt j

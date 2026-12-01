@@ -107,6 +107,12 @@ fn build_035_test_bench_wanted_script_passes() {
     run("scripts/test-bench-wanted.sh");
 }
 
+// spec: FORGE-024
+#[test]
+fn forge_024_test_test_times_script_passes() {
+    run("scripts/test-test-times.sh");
+}
+
 // spec: DEV-011, DEV-034
 #[test]
 fn dev_011_test_env_tests_script_passes() {
