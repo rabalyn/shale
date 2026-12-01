@@ -239,6 +239,7 @@ mod outside_open;
 pub mod panes;
 mod pick;
 mod rescan;
+mod rescan_watch;
 mod screenshot;
 mod social;
 pub(crate) mod sync;
@@ -864,6 +865,8 @@ impl ShaleApp {
         self.pick = crate::file_picker::Host::with_native(std::sync::Arc::new(crate::file_picker::NoSystem));
         self.clip_import = clip_import::ClipImport::default();
         self.notify = crate::notify::Notifier::new_silent(None).0;
+        // no system watcher of the vault: the 3 s poll, unless a test of the watching installs a source
+        self.rescan.watch.with_source(rescan_watch::Source::off());
         self
     }
 
@@ -2669,6 +2672,18 @@ impl ShaleApp {
                     self.import_calendar_event(&drag, None);
                 }
             }
+            CalAction::Reschedule { occ, start, end, scope } => {
+                let Some(sid) = self.calendar.sources.get(occ.source).map(|s| s.id.clone()) else { return };
+                match self.calendar.reschedule(&sid, &occ, start, end, scope, self.ctx.clone()) {
+                    Ok(job) => self.cal.jobs.push((job, sid)),
+                    Err(e) => self.toast(format!("Could not move the event: {e}")),
+                }
+            }
+            CalAction::Undo => match self.calendar.undo_last(self.ctx.clone()) {
+                Ok((job, sid)) => self.cal.jobs.push((job, sid)),
+                Err(e) => self.toast(e),
+            },
+            CalAction::Notice(m) => self.toast(m),
             CalAction::NewEventAt(start) => {
                 let srcs = &self.calendar.sources;
                 let target = self.cal.last_event_calendar.as_ref().and_then(|id| srcs.iter().find(|s| s.id == *id)).or_else(|| srcs.iter().find(|s| s.enabled)).or_else(|| srcs.first()).map(|s| s.id.clone());
@@ -3951,12 +3966,13 @@ impl ShaleApp {
         let mut finished = Vec::new();
         self.cal.jobs.retain(|(job, sid)| match crate::calendar::store::job_result(job) {
             Some(r) => {
-                finished.push((r, sid.clone()));
+                finished.push((job.clone(), r, sid.clone()));
                 false
             }
             None => true,
         });
-        for (r, sid) in finished {
+        for (job, r, sid) in finished {
+            self.calendar.job_done(&job, r.is_ok());
             self.calendar.after_write(&[sid]);
             match r {
                 Ok(m) | Err(m) => self.toast(m),

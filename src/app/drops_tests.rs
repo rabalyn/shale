@@ -88,15 +88,24 @@ impl W {
         matches!(self.app.modal, Some(Modal::Import(_)))
     }
 
-    /// Another program drops `paths` at `at` (what `wl_drop` sends for a file list).
+    /// Another program drops `paths` at `at` (what `wl_drop` sends for a file list). Returns when the drop has been taken
+    /// and its background read has ended, so a drop onto an open Import dialog is already in it (#918).
     pub(super) fn drop_files(&mut self, at: Pos2, paths: &[PathBuf]) {
         let list: String = paths.iter().map(|p| format!("{}\r\n", crate::import::file_uri(p))).collect();
-        self.app.drag.fake_drops.push(DropEvent::Drop { x: at.x, y: at.y, parts: vec![("text/uri-list".into(), list.into_bytes())], offered: vec!["text/uri-list".into()], report: vec![] });
+        self.drop_event(DropEvent::Drop { x: at.x, y: at.y, parts: vec![("text/uri-list".into(), list.into_bytes())], offered: vec!["text/uri-list".into()], report: vec![] });
     }
 
+    /// The same for one piece of data of a MIME type, which also waits for the Import dialog to be open.
     pub(super) fn drop_data(&mut self, at: Pos2, mime: &str, data: &[u8]) {
-        self.app.drag.fake_drops.push(DropEvent::Drop { x: at.x, y: at.y, parts: vec![(mime.into(), data.to_vec())], offered: vec![mime.into()], report: vec![] });
+        self.drop_event(DropEvent::Drop { x: at.x, y: at.y, parts: vec![(mime.into(), data.to_vec())], offered: vec![mime.into()], report: vec![] });
         self.until("the Import dialog", |a| matches!(a.modal, Some(Modal::Import(_))));
+    }
+
+    /// Feed a drop to the window and step frames (bounded by `until`) until it is taken and the job that reads it has
+    /// ended, whose result `handle_drops` adds to the dialog in the same frame.
+    fn drop_event(&mut self, e: DropEvent) {
+        self.app.drag.fake_drops.push(e);
+        self.until("the drop taken and read", |a| a.drag.fake_drops.is_empty() && a.drag.pending_drops.is_empty());
     }
 
     pub(super) fn close_dialog(&mut self) {
@@ -157,6 +166,20 @@ fn imp_002_a_drop_into_an_open_import_dialog_adds_to_it() {
     w.drop_files(sub, &[w.file("second.md")]);
     w.until("the second file", |a| matches!(&a.modal, Some(Modal::Import(d)) if d.items.len() == 2));
     assert_eq!(w.dialog().folder, "Sub");
+}
+
+// spec: IMP-002
+#[test]
+fn imp_002_the_drop_helpers_return_when_the_drop_is_in_the_open_dialog() {
+    let mut w = W::new("helpers");
+    let at = w.zone("", Some("Welcome.md"), true).center();
+    w.drop_files(at, &[w.file("first drop.md")]);
+    assert_eq!(w.dialog().items.len(), 1);
+    // no waiting by the caller: the read of the second drop is a background job (#918)
+    w.drop_files(at, &[w.file("second.md")]);
+    assert_eq!(w.dialog().items.len(), 2, "a drop onto an open dialog is added when the helper returns");
+    w.drop_data(at, "text/plain", b"dropped text");
+    assert_eq!(w.dialog().items.len(), 3, "the same for data");
 }
 
 // spec: IMP-015
@@ -392,8 +415,6 @@ fn imp_076_notes_made_from_a_dropped_file_and_dropped_text_stay_orphans_in_their
     w.drop_files(sub, &[md, txt]);
     w.until("the Import dialog", |a| matches!(a.modal, Some(Modal::Import(_))));
     w.drop_data(sub, "text/plain", "Beamer tauschen\nim Hoersaal".as_bytes());
-    // the dialog is open from the first drop, so the second one is read in a job and added when the job is done
-    w.until("the dropped text in the open dialog", |a| matches!(&a.modal, Some(Modal::Import(d)) if d.items.len() == 3));
     assert_eq!(w.dialog().items.len(), 3);
     let Some(Modal::Import(mut d)) = w.app.modal.take() else { panic!("no dialog") };
     assert!(w.app.import_action(&mut d, crate::import::dialog::ImportAction::Import));
