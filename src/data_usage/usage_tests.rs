@@ -226,7 +226,7 @@ fn clear_asks_first_only_for_the_mail_index_the_damaged_copies_the_undo_historie
     for id in CacheId::ALL {
         u.confirm = None;
         let asked = dialog::clear_clicked(&mut u, id);
-        let slow = matches!(id, CacheId::MailIndex | CacheId::MailBroken | CacheId::UndoHistories | CacheId::TypstPackages | CacheId::ZammadTickets | CacheId::ZammadState);
+        let slow = matches!(id, CacheId::MailIndex | CacheId::MailBroken | CacheId::UndoHistories | CacheId::TypstPackages | CacheId::ZammadTickets | CacheId::ZammadState | CacheId::MermaidFonts);
         assert_eq!(asked.is_none(), slow, "{id:?}");
         assert_eq!(u.confirm == Some(id), slow);
         assert_eq!(id.confirm_text().is_some(), slow);

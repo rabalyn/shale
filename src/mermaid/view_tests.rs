@@ -78,11 +78,12 @@ fn merm_004_the_window_is_asked_to_repaint_when_the_answer_is_in() {
 fn merm_007_the_reading_view_shows_the_code_while_the_diagram_is_pending_and_the_reason_when_it_failed() {
     let ctx = egui::Context::default();
     let mut shown = None;
-    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+    let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
         egui::CentralPanel::default().show(ui, |ui| {
             // not a diagram of the scope: the helper (the test program here) cannot answer, so the code stays
             shown = Some(reader_block(ui, Id::unique("mermaid-test"), "flowchart TD\nview-reader-pending", 14.0));
         });
     });
+    frame.textures_delta.clear();
     assert!(matches!(shown, Some(Shown::Code(None))), "a diagram that is not ready is its code");
 }

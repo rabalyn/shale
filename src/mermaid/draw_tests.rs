@@ -8,13 +8,14 @@ use eframe::egui;
 fn painted(list: &PaintList, width: f32) -> (Vec<Shape>, Rect) {
     let ctx = egui::Context::default();
     let mut out = None;
-    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+    let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
         egui::CentralPanel::default().show(ui, |ui| {
             let size = fit(list, width);
             let rect = Rect::from_min_size(ui.cursor().min, size);
             out = Some((shapes(list, rect, ui), rect));
         });
     });
+    frame.textures_delta.clear();
     out.expect("a frame ran")
 }
 

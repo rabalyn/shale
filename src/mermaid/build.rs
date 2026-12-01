@@ -290,9 +290,15 @@ impl Build<'_> {
         let sw = n.style.stroke_width.unwrap_or(1.0);
         let dash = n.style.stroke_dasharray.as_deref().and_then(dash_of);
         let stroke = self.stroke(line, sw, dash);
-        let solid = Some(Stroke { color: line, width: sw, dash: None });
+        let solid = Stroke { color: line, width: sw, dash: None };
         let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-        let text_color = n.style.text_color.as_deref().and_then(|c| self.color(c)).unwrap_or_else(|| self.text_color());
+        // a fill of the block's own (`classDef`, `style`) may not suit the theme's text colour: dark text on a light fill, light on a dark one
+        let own_fill = n.style.fill.as_deref().and_then(|c| self.color(c));
+        let text_color = n.style.text_color.as_deref().and_then(|c| self.color(c)).unwrap_or_else(|| match own_fill {
+            Some(f) if f.luma() > 0.6 => Rgba::opaque(0x1f, 0x23, 0x28),
+            Some(f) if f.luma() < 0.4 => Rgba::opaque(0xf2, 0xf2, 0xf2),
+            _ => self.text_color(),
+        });
         match n.shape {
             NodeShape::Rectangle | NodeShape::ActorBox => self.items.push(Item::Rect { x, y, w, h, radius: 3.0, fill, stroke }),
             NodeShape::ForkJoin => {
@@ -323,7 +329,7 @@ impl Build<'_> {
                 let fill = if empty { Some(self.text_color()) } else { fill };
                 self.items.push(Item::Ellipse { cx, cy, rx: r, ry: r, fill, stroke });
                 if n.shape == NodeShape::DoubleCircle && r > 4.0 {
-                    self.items.push(Item::Ellipse { cx, cy, rx: r - 4.0, ry: r - 4.0, fill: None, stroke: solid });
+                    self.items.push(Item::Ellipse { cx, cy, rx: r - 4.0, ry: r - 4.0, fill: None, stroke: Some(solid) });
                 }
             }
             NodeShape::Cylinder => {
@@ -331,14 +337,14 @@ impl Build<'_> {
                 let rx = w / 2.0;
                 self.items.push(Item::Rect { x, y: y + ry, w, h: (h - 2.0 * ry).max(0.0), radius: 0.0, fill, stroke: None });
                 self.items.push(Item::Ellipse { cx, cy: y + ry, rx, ry, fill, stroke });
-                self.items.push(Item::Line { points: vec![[x, y + ry], [x, y + h - ry]], stroke: solid.unwrap_or(Stroke { color: line, width: sw, dash: None }) });
-                self.items.push(Item::Line { points: vec![[x + w, y + ry], [x + w, y + h - ry]], stroke: solid.unwrap_or(Stroke { color: line, width: sw, dash: None }) });
+                self.items.push(Item::Line { points: vec![[x, y + ry], [x, y + h - ry]], stroke: solid });
+                self.items.push(Item::Line { points: vec![[x + w, y + ry], [x + w, y + h - ry]], stroke: solid });
                 let lower = arc_points(cx, y + h - ry, rx, ry, 0.0, std::f32::consts::PI, 16);
-                self.items.push(Item::Line { points: lower, stroke: solid.unwrap_or(Stroke { color: line, width: sw, dash: None }) });
+                self.items.push(Item::Line { points: lower, stroke: solid });
             }
             NodeShape::Subroutine => {
                 self.items.push(Item::Rect { x, y, w, h, radius: 6.0, fill, stroke });
-                let s = solid.unwrap_or(Stroke { color: line, width: sw, dash: None });
+                let s = solid;
                 self.items.push(Item::Line { points: vec![[x + 6.0, y + 2.0], [x + 6.0, y + h - 2.0]], stroke: s });
                 self.items.push(Item::Line { points: vec![[x + w - 6.0, y + 2.0], [x + w - 6.0, y + h - 2.0]], stroke: s });
             }

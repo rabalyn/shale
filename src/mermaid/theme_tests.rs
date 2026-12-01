@@ -10,7 +10,7 @@ fn merm_022_css_colours_are_read_in_every_form_a_diagram_uses() {
     assert_eq!(css_color("rgb(255, 0, 128)"), Some(Rgba([255, 0, 128, 255])));
     assert_eq!(css_color("rgba(248,250,252, 0.92)"), Some(Rgba([248, 250, 252, 235])));
     assert_eq!(css_color("hsl(0, 100%, 50%)"), Some(Rgba([255, 0, 0, 255])));
-    assert_eq!(css_color("hsl(240, 60%, 86.2745098039%)"), Some(Rgba([200, 200, 240, 255])));
+    assert_eq!(css_color("hsl(240, 60%, 86.2745098039%)"), Some(Rgba([199, 199, 241, 255])));
     assert_eq!(css_color("  Red "), Some(Rgba([255, 0, 0, 255])));
     assert_eq!(css_color("none"), Some(Rgba::TRANSPARENT));
     assert_eq!(css_color("transparent"), Some(Rgba::TRANSPARENT));

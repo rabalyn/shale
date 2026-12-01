@@ -30,7 +30,6 @@ impl Rgba {
     }
 
     /// The relative luminance in 0..=1 (sRGB weights, no gamma), to choose a readable text colour.
-    #[cfg(test)]
     pub fn luma(self) -> f32 {
         (0.299 * f32::from(self.0[0]) + 0.587 * f32::from(self.0[1]) + 0.114 * f32::from(self.0[2])) / 255.0
     }
