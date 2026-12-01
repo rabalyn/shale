@@ -193,7 +193,7 @@ mod tests {
         assert!(scan::ZAMMAD_RETIRED_LABEL.starts_with("Zammad tickets retired"));
     }
 
-    // spec: USE-031, DEV-094
+    // spec: USE-031, DEV-094, CLIP-089
     #[test]
     fn use_031_the_audit_table_of_the_spec_has_a_row_for_every_source_and_says_missing_where_the_table_has_a_gap() {
         let spec = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/spec/vault-and-files.md")).unwrap();
@@ -203,7 +203,7 @@ mod tests {
         }
     }
 
-    // spec: USE-032, MAIL-032
+    // spec: USE-032, MAIL-032, CAL-035
     #[test]
     fn use_032_the_fixed_windows_of_mail_and_caldav_are_shown() {
         let w = crate::data_usage::dialog::fixed_windows();
