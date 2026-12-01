@@ -182,7 +182,9 @@ async fn check_rooms(client: &Client, manifest: &Manifest, user: &str, key: &str
             missing_total += room.events.len();
             continue;
         };
-        client.encryption().backups().download_room_keys_for_room(&room_id).await.ok();
+        if let Err(e) = client.encryption().backups().download_room_keys_for_room(&room_id).await {
+            println!("check-restore: {name}: downloading the room keys from the backup failed: {e}");
+        }
         let mut options = MessagesOptions::backward();
         options.limit = 500u32.into();
         let messages = joined.messages(options).await?;
