@@ -606,6 +606,47 @@ fn vault_052_the_title_line_shows_the_title_property_and_editing_it_leaves_the_f
     assert_eq!(w.app.tab_title(&crate::app::View::Note("TICKET-4711.md".into())), "Printer is fixed");
 }
 
+// spec: VAULT-052
+#[test]
+fn vault_052_the_title_line_follows_an_undo_and_a_redo_of_a_title_edit_unless_it_has_the_keyboard() {
+    let mut w = W::new("title-undo");
+    std::fs::write(w.dir.join("TICKET-4711.md"), "---\ntitle: Printer is on fire\n---\nBody.\n").unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open(std::path::Path::new("TICKET-4711.md"), false);
+    w.frames(4);
+    let lowest = |w: &W, text: &str| w.hl.text.iter().filter(|(t, _)| t == text).map(|(_, p)| *p).max_by(|a, b| a.y.total_cmp(&b.y));
+    let key = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    let title = lowest(&w, "Printer is on fire").unwrap();
+    w.click_at(title + Vec2::new(10.0, 8.0));
+    w.frame(vec![key(egui::Key::A, Modifiers::COMMAND)]);
+    w.frame(vec![Event::Text("Printer is fixed".into())]);
+    w.frame(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    w.frames(4);
+    assert!(lowest(&w, "Printer is fixed").is_some_and(|p| p.y > 40.0), "{:?}", w.hl.text);
+    let rel = std::path::Path::new("TICKET-4711.md");
+    // the undo, as the editor does it: the text goes back and the vault is told
+    let step = |w: &mut W, undo: bool| {
+        let mut text = w.app.notes.get(rel).unwrap().text.clone();
+        let done = if undo { w.app.undo.of(rel).undo(&mut text) } else { w.app.undo.of(rel).redo(&mut text) };
+        assert!(done.is_some(), "a step to {}", if undo { "undo" } else { "redo" });
+        w.app.notes.get_mut(rel).unwrap().text = text.clone();
+        w.app.vault.as_mut().unwrap().set_note_text(rel, &text);
+        w.frames(4);
+    };
+    step(&mut w, true);
+    assert!(lowest(&w, "Printer is on fire").is_some_and(|p| p.y > 40.0), "the title line shows the old title again: {:?}", w.hl.text);
+    assert!(lowest(&w, "Printer is fixed").is_none(), "{:?}", w.hl.text);
+    step(&mut w, false);
+    assert!(lowest(&w, "Printer is fixed").is_some_and(|p| p.y > 40.0), "and the new one after a redo: {:?}", w.hl.text);
+    // a field with the keyboard keeps what is typed in it
+    let title = lowest(&w, "Printer is fixed").unwrap();
+    w.click_at(title + Vec2::new(10.0, 8.0));
+    w.frame(vec![key(egui::Key::A, Modifiers::COMMAND)]);
+    w.frame(vec![Event::Text("Typing".into())]);
+    step(&mut w, true);
+    assert!(lowest(&w, "Typing").is_some(), "the edit in progress stays: {:?}", w.hl.text);
+}
+
 // spec: LINK-007, LINK-014, LINK-015, CFG-042
 #[test]
 fn the_outline_shows_the_numbers_and_a_click_scrolls_the_reading_view_to_the_heading_and_keeps_the_mode() {
