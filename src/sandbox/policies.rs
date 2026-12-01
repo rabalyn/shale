@@ -1,0 +1,264 @@
+//! The policies of the programs that work on outside files (SEC-060, SEC-B13): pandoc (the Word import and export),
+//! ffmpeg and ffprobe (the player), the screen recorder's ffmpeg. Each is a pure function from what the caller knows
+//! (the program, the files it is given, the folder it writes in) to a [`Policy`], so it is tested on every system;
+//! how a policy is kept is [`crate::sandbox`]'s business. The rule of them all: the program reads the folders of the
+//! system, its own install folder and the files it is named, writes only where it is told to, and has no network.
+
+pub mod git;
+
+use super::{Budget, Env, Policy};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+/// The folders of the system that programs and their libraries live in, and that hold nothing of the user's.
+const SYSTEM_READ: [&str; 14] = ["/usr", "/lib", "/lib32", "/lib64", "/libx32", "/bin", "/sbin", "/etc", "/opt", "/nix", "/gnu", "/var/lib", "/var/cache/fontconfig", "/dev"];
+
+/// The folders of macOS (and of Homebrew and MacPorts) that programs and their libraries live in; only read on macOS.
+const MACOS_READ: [&str; 8] = ["/System", "/Library", "/private/etc", "/private/var/db", "/opt/homebrew", "/opt/local", "/Applications", "/Volumes"];
+
+/// The variables of Shale's environment that these programs get: where programs are, the language and the clock, the
+/// runtime options of pandoc's heap limit (`GHCRTS`), and what Windows needs to start any program. Nothing else, so
+/// no token or key of Shale's environment reaches them.
+const KEEP_ENV: [&str; 11] = ["PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ", "GHCRTS", "SOURCE_DATE_EPOCH", "SystemRoot", "TEMP", "TMP"];
+
+/// What a pandoc run that reads and writes no file of its own may use up while it asks (`--version`, the default
+/// reference document), in CPU seconds.
+const QUERY_SECS: u64 = 20;
+
+/// The folders of the system that a confined program reads (the TeX compile uses the same).
+pub fn system_read() -> Vec<PathBuf> {
+    let mut read: Vec<PathBuf> = SYSTEM_READ.iter().map(PathBuf::from).collect();
+    if cfg!(target_os = "macos") {
+        read.extend(MACOS_READ.iter().map(PathBuf::from));
+    }
+    read
+}
+
+fn clean_env() -> Env {
+    Env::Clean(KEEP_ENV.iter().map(std::ffi::OsString::from).collect())
+}
+
+/// The folder the program `program` is installed in, the folder of its real file when `program` is a link, and its
+/// `share/pandoc` data (a program that is not in a system folder reads its libraries and data from there). A bare
+/// name (`ffmpeg`) is looked up where Shale looks for programs.
+pub fn install_dirs(program: &Path) -> Vec<PathBuf> {
+    let found;
+    let program = if program.is_absolute() {
+        program
+    } else {
+        let Some(name) = program.to_str() else { return vec![] };
+        let Some(p) = crate::program::find_in(name, &crate::program::search_dirs(&[])) else { return vec![] };
+        found = p;
+        &found
+    };
+    let real = program.canonicalize().ok();
+    let mut dirs: Vec<PathBuf> = [Some(program), real.as_deref()].into_iter().flatten().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
+    // `<root>/bin/pandoc` with `<root>/share/pandoc` (a relocatable install)
+    for root in dirs.clone().iter().filter_map(|d| d.parent()) {
+        let data = root.join("share").join("pandoc");
+        if data.is_dir() {
+            dirs.push(data);
+        }
+    }
+    dirs.dedup();
+    dirs
+}
+
+/// Folders that the stand-in programs of tests write their records in (a test's stand-in for pandoc notes its
+/// arguments in a file of the test's folder, which no real program is allowed to write); every policy built while
+/// the entry is there gets them. An entry is removed when its [`TestWrite`] guard is dropped.
+#[cfg(all(test, unix))]
+static TEST_WRITE: std::sync::Mutex<Vec<(u64, PathBuf)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(all(test, unix))]
+static TEST_WRITE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The permission of [`allow_writes_in_tests`]; dropping it takes back exactly that folder.
+#[cfg(all(test, unix))]
+#[must_use = "the folder is allowed only while the guard lives"]
+pub struct TestWrite(u64);
+
+#[cfg(all(test, unix))]
+impl Drop for TestWrite {
+    fn drop(&mut self) {
+        TEST_WRITE.lock().unwrap_or_else(|e| e.into_inner()).retain(|(id, _)| *id != self.0);
+    }
+}
+
+#[cfg(all(test, unix))]
+std::thread_local! {
+    static HELD: std::cell::RefCell<Vec<TestWrite>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Let the programs of the policies built from now on write in `dir` too (for the records of a stand-in program),
+/// until the guard is dropped.
+#[cfg(all(test, unix))]
+pub fn allow_writes_in_tests(dir: &Path) -> TestWrite {
+    let id = TEST_WRITE_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    TEST_WRITE.lock().unwrap_or_else(|e| e.into_inner()).push((id, dir.to_path_buf()));
+    TestWrite(id)
+}
+
+/// [`allow_writes_in_tests`] for as long as the calling thread lives, which is one test: the helper that makes a
+/// stand-in program cannot hand the guard to the test, and the permission ends with the test's thread.
+#[cfg(all(test, unix))]
+pub fn allow_writes_for_this_test(dir: &Path) {
+    let guard = allow_writes_in_tests(dir);
+    HELD.with(|h| h.borrow_mut().push(guard));
+}
+
+#[cfg(all(test, unix))]
+fn test_writes() -> Vec<PathBuf> {
+    TEST_WRITE.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(_, d)| d.clone()).collect()
+}
+
+#[cfg(not(all(test, unix)))]
+fn test_writes() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// The base of every policy: the system folders and the install folders of `program`; `/dev/null` is writable.
+fn base(program: &Path) -> Policy {
+    let mut read = system_read();
+    read.extend(install_dirs(program));
+    let write = std::iter::once(PathBuf::from("/dev/null")).chain(test_writes()).collect();
+    Policy { read, write, env: clean_env(), ..Policy::default() }
+}
+
+/// Put the private folder `home` in the environment of `cmd` as the home and the temporary folder, so a program
+/// that wants a cache or a configuration finds an empty one that is its own (it must be in the policy's `write`).
+pub fn private_home(cmd: &mut Command, home: &Path) {
+    for name in ["HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"] {
+        cmd.env(name, home);
+    }
+}
+
+/// pandoc asked something that needs no file (`--version`, `--print-default-data-file`): it writes nothing.
+pub fn pandoc_query(pandoc: &Path) -> Policy {
+    Policy { budget: Budget { cpu_secs: Some(QUERY_SECS), ..Budget::default() }, ..base(pandoc) }
+}
+
+/// The Word import (IMP-035): pandoc reads the Word file `input` (the tagged copy is in `work`), the Lua filter and
+/// the system, and writes in `work`, the import's temporary folder (the pictures, the note, its own home). `limit`
+/// is the time the import allows; the CPU budget is the same.
+pub fn pandoc_import(pandoc: &Path, input: &Path, filter: &Path, work: &Path, limit: Duration) -> Policy {
+    let mut p = base(pandoc);
+    p.read.extend([input.to_path_buf(), filter.to_path_buf()]);
+    p.write.push(work.to_path_buf());
+    p.budget = Budget { cpu_secs: Some(limit.as_secs().max(1)), ..Budget::default() };
+    p
+}
+
+/// The Word export (DOCX-002): pandoc reads the system, the vault (the pictures of the note, which the filter vets,
+/// SEC-038), the folders `pictures` of the web pictures that Shale wrote, and its work folder `work` (the note, the
+/// filter, the reference document, the bibliography), and writes only in `work`.
+pub fn pandoc_export(pandoc: &Path, vault: &Path, pictures: &[PathBuf], work: &Path, limit: Duration) -> Policy {
+    let mut p = base(pandoc);
+    p.read.push(vault.to_path_buf());
+    p.read.extend(pictures.iter().cloned());
+    p.write.push(work.to_path_buf());
+    p.budget = Budget { cpu_secs: Some(limit.as_secs().max(1)), ..Budget::default() };
+    p
+}
+
+/// ffmpeg or ffprobe (MEDIA-009): reads the one file `input` and the system, writes nothing (its output is a pipe).
+pub fn media(program: &Path, input: &Path) -> Policy {
+    let mut p = base(program);
+    p.read.push(std::path::absolute(input).unwrap_or_else(|_| input.to_path_buf()));
+    p
+}
+
+/// The recorder's ffmpeg (DEV-019): reads the system, writes in the folder `out` of the clip, takes frames on a pipe.
+pub fn recorder(program: &Path, out: &Path) -> Policy {
+    let mut p = base(program);
+    p.write.push(std::path::absolute(out).unwrap_or_else(|_| out.to_path_buf()));
+    p
+}
+
+// ---------------------------------------------------------------- GnuPG (SEC-060, SEC-043, SEC-053)
+
+/// What `gpgconf --list-dirs` says about the GnuPG of a home: the folders that a confined `gpg` or `gpgsm` needs
+/// besides the system's. A folder that is not there is left out when the program starts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GnupgDirs {
+    /// `GNUPGHOME`
+    pub home: PathBuf,
+    /// where the agent, `dirmngr` and `keyboxd` of that home keep their sockets (`/run/user/<uid>/gnupg`, or
+    /// `/run/user/<uid>/gnupg/d.<hash>` for a home that is not the default one; the home itself where there is none)
+    pub socket: PathBuf,
+    /// where the GnuPG programs live (`bindir`, `libexecdir`, `libdir`) and its data (`datadir`)
+    pub install: Vec<PathBuf>,
+}
+
+/// The variables of Shale's environment that a GnuPG run gets: where programs are, the language and the clock, and what
+/// Windows needs to start any program. `GNUPGHOME` and `TMPDIR` are set by the caller.
+const GNUPG_ENV: [&str; 9] = ["PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TZ", "SystemRoot", "TEMP"];
+
+/// What a run on the person's own keys also gets: the session that the agent tells its pinentry about (`gpg` sends the
+/// display, the terminal and the session type along with a request; reading a mail in a throw-away home asks nothing,
+/// so it gets none of them), and the place Windows keeps GnuPG's home.
+const GNUPG_OWN_ENV: [&str; 6] = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "GPG_TTY", "XDG_SESSION_TYPE", "APPDATA"];
+
+/// What a GnuPG run of either kind may touch: the system, GnuPG's install folders, the files it is named (`inputs`, a
+/// signature that Shale wrote in a private folder) and writes in `temp` (its status file, its `TMPDIR`), the home
+/// `dirs.home` and the socket folder of that home; `/dev/null` is writable; no network.
+fn gnupg_base(program: &Path, dirs: &GnupgDirs, inputs: &[PathBuf], temp: &Path, env: &[&[&str]]) -> Policy {
+    let mut p = base(program);
+    p.read.extend(dirs.install.iter().cloned());
+    p.read.extend(inputs.iter().cloned());
+    p.write.extend([temp.to_path_buf(), dirs.home.clone(), dirs.socket.clone()]);
+    p.read.extend([dirs.home.clone(), dirs.socket.clone()]);
+    // opt in to unix sockets (SEC-060): gpg talks to its gpg-agent (and the agent to dirmngr and keyboxd) over sockets, in a throw-away home as well;
+    // only those of its socket folder (SEC-B13 I-14), everything else of the desktop is hidden from it
+    p.unix_sockets = vec![dirs.socket.clone()];
+    p.env = Env::Clean(env.iter().flat_map(|names| names.iter()).map(std::ffi::OsString::from).collect());
+    p
+}
+
+/// The folders in which GnuPG makes the socket folder of a home (`gnupg/d.<hash>` in the runtime folder of the person).
+/// `gpgconf --list-dirs` makes it when it is not there and falls back to the home itself when it may not, so the query
+/// may write there: the run that follows then finds the same folder.
+fn gnupg_runtime_dirs() -> Vec<PathBuf> {
+    let xdg: Vec<PathBuf> = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()).map(|d| PathBuf::from(d).join("gnupg")).into_iter().collect();
+    #[cfg(unix)]
+    {
+        // SAFETY: `getuid` takes no argument and cannot fail
+        let uid = unsafe { libc::getuid() };
+        [format!("/run/user/{uid}/gnupg"), format!("/var/run/user/{uid}/gnupg")].map(PathBuf::from).into_iter().chain(xdg).collect()
+    }
+    #[cfg(not(unix))]
+    xdg
+}
+
+/// A GnuPG program asked what it is (`--version`) or where its folders are (`gpgconf --list-dirs`): reads the system
+/// and the program's folders, writes only the folder that GnuPG keeps its socket folders in (it makes the one of a
+/// home there), 20 CPU seconds; `HOME` is kept, which names the default `GNUPGHOME`.
+pub fn gnupg_query(program: &Path) -> Policy {
+    let mut p = base(program);
+    p.write.extend(gnupg_runtime_dirs());
+    p.env = Env::Clean(GNUPG_ENV.iter().chain(&GNUPG_OWN_ENV).chain(&["HOME", "USERPROFILE", "GNUPGHOME"]).map(std::ffi::OsString::from).collect());
+    p.budget = Budget { cpu_secs: Some(QUERY_SECS), ..Budget::default() };
+    p
+}
+
+/// Reading a message in a throw-away home (SEC-043, SEC-044): `dirs.home` is the copy of the public certificates that
+/// Shale made, and the person's own `GNUPGHOME` is not named at all, so nothing that a mail says (a `--homedir`
+/// smuggled in, an include, a key server) reaches it. The agent and `dirmngr` of the throw-away home are started by
+/// this run and so are confined as it is: no network, no pinentry, no display in the environment.
+pub fn gnupg_verify(program: &Path, dirs: &GnupgDirs, inputs: &[PathBuf], temp: &Path) -> Policy {
+    gnupg_base(program, dirs, inputs, temp, &[&GNUPG_ENV])
+}
+
+/// A run on the person's own keys (sign, decrypt, encrypt, list): reads and writes their `GNUPGHOME` (the trust
+/// database, the random seed, the lock files) and the socket folder of their agent, no network. The agent, `dirmngr`
+/// and `keyboxd` are started unconfined first (`gpgconf --launch`), because the agent starts the pinentry window and
+/// must not be confined with `gpg`, which only talks to it over a socket; `dirmngr` is the one that fetches
+/// revocation lists, so the run itself has no need of a network.
+pub fn gnupg_own(program: &Path, dirs: &GnupgDirs, inputs: &[PathBuf], temp: &Path) -> Policy {
+    gnupg_base(program, dirs, inputs, temp, &[&GNUPG_ENV, &GNUPG_OWN_ENV])
+}
+
+#[cfg(test)]
+#[path = "policies_tests.rs"]
+mod tests;

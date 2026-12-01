@@ -118,6 +118,7 @@ mod keys;
 mod keys_ui;
 mod known_vaults;
 mod layout;
+mod limits;
 mod link_assist;
 mod link_preview;
 #[cfg(test)]
@@ -136,6 +137,7 @@ mod matrix;
 mod media;
 #[cfg(test)]
 mod modal_keys_ui_tests;
+mod netguard;
 #[cfg(test)]
 mod netshare_env_tests;
 mod note_props;
@@ -153,6 +155,7 @@ mod panels;
 #[cfg(test)]
 mod panes_ui_tests;
 mod pdf;
+mod personal_data;
 mod picker;
 #[cfg(test)]
 mod preview_ui_tests;
@@ -166,12 +169,21 @@ mod property_test_support;
 mod query_block;
 #[cfg(test)]
 mod query_block_ui_tests;
+mod quote_levels;
+#[cfg(test)]
+mod quote_levels_ui_tests;
 mod reader;
 mod reader_find;
 #[cfg(test)]
 mod reader_find_ui_tests;
 mod recorder;
 mod recovery;
+mod remote_text;
+mod sandbox;
+#[cfg(test)]
+mod sandbox_profile_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod sandbox_tests;
 mod script;
 mod search_all;
 mod search_form;
@@ -251,6 +263,7 @@ mod web_images;
 mod xml_limits;
 #[cfg(test)]
 mod xml_limits_tests;
+mod zammad;
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -373,6 +386,21 @@ fn main() -> eframe::Result {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if clip::requested(&args) {
             std::process::exit(clip::run(&args));
+        }
+    }
+    // the trampoline of the Windows sandbox (SEC-060, ADR-0055): lowers its own token, starts the program and ends with its
+    // exit code; before anything of the app, so no window, vault or instance lock is touched
+    #[cfg(windows)]
+    {
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        if let Some(start) = sandbox::trampoline::decode(&args) {
+            std::process::exit(match start {
+                Ok(inv) => sandbox::windows::run(inv),
+                Err(e) => {
+                    eprintln!("shale: {e}");
+                    sandbox::windows::FAILED
+                }
+            });
         }
     }
     // the benchmark harness (BUILD-038): modes of their own, before the process is hardened (perf cannot attach to an undumpable one)

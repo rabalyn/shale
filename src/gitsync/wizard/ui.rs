@@ -342,6 +342,8 @@ impl ShaleApp {
                 w.message = None;
             }
             Ok(Msg::Inspected(remote, notes, moved)) => {
+                // sync is being turned on: Shale's rules for personal data come before the first sync (SYNC-089)
+                self.apply_default_ignore_rules();
                 w.inspected = Some(remote);
                 w.vault_has_notes = notes;
                 w.history_moved |= moved;
@@ -472,6 +474,7 @@ impl ShaleApp {
             Ok(moved) if same_vault => {
                 self.sync.remote = Some(url);
                 self.sync.last_start = None;
+                self.apply_default_ignore_rules();
                 self.toast(if moved { "Remote set; the versions kept on this computer moved into the vault; syncing now" } else { "Remote set; syncing now" });
                 self.refresh_lfs();
                 self.start_sync();

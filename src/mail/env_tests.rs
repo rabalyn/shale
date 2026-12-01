@@ -1075,7 +1075,7 @@ fn mail_env_a_reply_thread_from_the_server_is_imported_into_a_chain_in_date_orde
     let vault_dir = dir.join("vault");
     std::fs::create_dir_all(&vault_dir).unwrap();
     let mut vault = crate::vault::Vault::open(&vault_dir).unwrap();
-    let options = Options { folder: PathBuf::from("Threads"), tags: vec![], keep_original: false, keep_docx: false, people_dir: "Adressbuch".into(), header_list: false, cut: Default::default() };
+    let options = Options { folder: PathBuf::from("Threads"), tags: vec![], keep_original: false, keep_docx: false, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
     let import_one = |vault: &mut crate::vault::Vault, subject: &str| -> (PathBuf, import::Imported) {
         let m = all.iter().find(|m| m.subject == subject).unwrap_or_else(|| panic!("{subject} was not synced"));
         let mut items = vec![import::eml_item(store.read_raw(m).unwrap(), None)];

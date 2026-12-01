@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests scripts/sign-release.sh (UPD-025, UPD-022, ADR-0037) with a stub `gh` that serves a folder as the
+# Tests scripts/sign-release.sh (UPD-025, UPD-022, FORGE-027, ADR-0037) with a stub `gh` that serves a folder as the
 # release and records its calls, and a throwaway ssh key standing in for the owner's: the real
 # GitHub and the real key are never touched. Skipped (with a note) when ssh-keygen is missing.
 #   bash scripts/test-sign-release.sh
@@ -21,6 +21,13 @@ unset SHALE_SIGNING_KEY SHALE_RELEASE_PUB
 ssh-keygen -q -t ed25519 -N "" -C owner -f "$TMP/owner"
 ssh-keygen -q -t ed25519 -N "" -C stranger -f "$TMP/stranger"
 export SHALE_RELEASE_PUB="$TMP/owner.pub"
+# the checkout the owner signs from: the tag v1.2.3 is a commit of it (FORGE-027)
+mkdir "$TMP/repo"
+git -C "$TMP/repo" init -q
+git -C "$TMP/repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m one
+git -C "$TMP/repo" tag v1.2.3
+export SHALE_TAG_REPO="$TMP/repo"
+TAG_COMMIT=$(git -C "$TMP/repo" rev-parse v1.2.3)
 export SHALE_SIGNING_KEY="$TMP/owner"
 
 # the release: three downloads and a guide with their checksums, and the attestation bundle
@@ -31,6 +38,8 @@ for f in shale-1.2.3-linux-x86_64.tar.gz shale-1.2.3-macos-arm64.dmg shale-1.2.3
   (cd "$REL" && sha256sum "$f" > "$f.sha256")
 done
 echo '{}' > "$REL/shale-1.2.3-linux-x86_64.tar.gz.sigstore.json"
+# another bundle, listed first by name: it must not be the one that is used
+echo '{}' > "$REL/a-other.sigstore.json"
 
 cat > "$TMP/bin/gh" <<'GH'
 #!/bin/bash
@@ -59,14 +68,17 @@ case "$1 $2" in
     ;;
   "attestation verify")
     [ -z "${GH_NO_ATTESTATION:-}" ] || exit 1
+    case "$*" in *a-other.sigstore.json*) exit 1 ;; esac
+    # what a real verification prints with --format json: the commit the attestation names
+    printf '[{"verificationResult":{"signature":{"certificate":{"sourceRepositoryDigest":"%s"}}}}]\n' "${GH_DIGEST:-$TAG_COMMIT}"
     ;;
   *) exit 1 ;;
 esac
 GH
 chmod +x "$TMP/bin/gh"
-export PATH="$TMP/bin:$PATH" REL GH_LOG="$TMP/gh.log"
+export PATH="$TMP/bin:$PATH" REL TAG_COMMIT GH_LOG="$TMP/gh.log"
 sign() { bash "$SRC/scripts/sign-release.sh" "$@"; }
-reset() { rm -f "$REL"/*.sig "$GH_LOG"; unset GH_DRAFT GH_TAMPER GH_NO_ATTESTATION; export SHALE_SIGNING_KEY="$TMP/owner"; }
+reset() { rm -f "$REL"/*.sig "$GH_LOG"; unset GH_DRAFT GH_TAMPER GH_NO_ATTESTATION GH_DIGEST; export SHALE_SIGNING_KEY="$TMP/owner"; }
 sigs() { n=0; for f in "$REL"/*.sig; do [ -e "$f" ] && n=$((n + 1)); done; echo "$n"; }
 check() { if "${@:2}"; then ok "$1"; else nok "$1"; fi; }
 
@@ -103,6 +115,12 @@ reset; export GH_TAMPER=shale-1.2.3-macos-arm64.dmg
 if out=$(sign v1.2.3 2>&1); then nok "a download that does not match its checksum was signed"; elif echo "$out" | command grep -q 'does not match its .sha256' && [ "$(sigs)" = 0 ] && ! command grep -q 'release upload' "$GH_LOG"; then ok "a file that does not match its checksum stops everything"; else nok "tamper: $out"; fi
 reset; export GH_NO_ATTESTATION=1
 if out=$(sign v1.2.3 2>&1); then nok "a file without a valid attestation was signed"; elif echo "$out" | command grep -q 'no valid build attestation' && [ "$(sigs)" = 0 ]; then ok "a file without a valid build attestation is not signed"; else nok "attestation: $out"; fi
+reset; export GH_DIGEST=0123456789012345678901234567890123456789
+if out=$(sign v1.2.3 2>&1); then nok "a build of another commit than the tag was signed"; elif echo "$out" | command grep -q 'was built from the commit' && [ "$(sigs)" = 0 ]; then ok "an attestation for another commit than the tag is refused (FORGE-027)"; else nok "digest: $out"; fi
+reset; git -C "$TMP/repo" tag -d v1.2.3 >/dev/null
+if out=$(sign v1.2.3 2>&1); then nok "a tag missing in the checkout was accepted"; elif echo "$out" | command grep -q 'is not in this checkout'; then ok "a tag that is not in the checkout is refused"; else nok "no tag: $out"; fi
+git -C "$TMP/repo" tag v1.2.3
+reset; export GH_NO_ATTESTATION=1
 if sign --no-attestation v1.2.3 >/dev/null 2>&1 && [ "$(sigs)" = 4 ]; then ok "--no-attestation skips that check"; else nok "--no-attestation"; fi
 reset; export GH_DRAFT=true
 if out=$(sign v1.2.3 2>&1); then nok "a draft was signed"; elif echo "$out" | command grep -q 'is a draft'; then ok "a draft release is refused"; else nok "draft: $out"; fi

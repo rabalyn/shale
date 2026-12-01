@@ -38,12 +38,12 @@ jobs:
     runs-on: ubuntu-latest
     # same compiler as rust-toolchain.toml (rustup in the image reads it and agrees)
     container:
-      image: docker.io/library/rust:1.100.0-bookworm
+      image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
       # kept between runs on the runner's host (allowed in its config.yaml `valid_volumes`):
       # the crates, git dependencies and build folder, so a run compiles only what changed
       volumes:
-        - /srv/data/deployments/forgejo-runner/cache/shale/registry:/usr/local/cargo/registry
-        - /srv/data/deployments/forgejo-runner/cache/shale/git:/usr/local/cargo/git
+        - /srv/data/deployments/forgejo-runner/cache/shale/registry-build:/usr/local/cargo/registry
+        - /srv/data/deployments/forgejo-runner/cache/shale/git-build:/usr/local/cargo/git
         - /srv/data/deployments/forgejo-runner/cache/shale/target:/cache/target
     env:
       # always strict: any warning (also in vendored crates) fails the build
@@ -126,12 +126,12 @@ jobs:
           sh .github/check-release.sh "${GITHUB_REF_NAME#v}"
 
       # jq: the test of scripts/report-advisories.sh runs the script (BUILD-021), and the release script
-      # tests (scripts/test-release.sh) filter JSON with it, so this runs before them (#522)
+      # tests (scripts/test-release.sh) filter JSON with it, so this runs before them (#522); zip and unzip: tests/extension_package.rs packs with scripts/extension-pack.sh (BUILD-048, #849)
       - name: Libraries for the window (Wayland, X11, OpenGL) and jq
         run: |
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends pkg-config libasound2-dev libwayland-dev libxkbcommon-dev \
-            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev jq git-lfs ffmpeg >/dev/null
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev jq git-lfs ffmpeg zip unzip >/dev/null
 
       # Hugo: the tests of the site export build the exported tree with it (SITE-070); the distribution's is too old
       - name: Hugo
@@ -219,7 +219,6 @@ jobs:
           sha256sum -c shale-linux-x86_64.tar.gz.sha256
           tar -tzf shale-linux-x86_64.tar.gz shale/shale >/dev/null
           tar -tzf shale-linux-x86_64.tar.gz "shale/docs/userguide/Start here.md" >/dev/null
-          command -v zip >/dev/null || (apt-get update -qq && apt-get install -y -qq --no-install-recommends zip unzip >/dev/null)
           scripts/userguide-dist.sh dist/zip/userguide
           (cd dist/zip && zip -qr ../../shale-userguide.zip userguide)
           sha256sum shale-userguide.zip > shale-userguide.zip.sha256
@@ -238,10 +237,10 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     container:
-      image: docker.io/library/rust:1.100.0-bookworm
+      image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
       volumes:
-        - /srv/data/deployments/forgejo-runner/cache/shale/registry:/usr/local/cargo/registry
-        - /srv/data/deployments/forgejo-runner/cache/shale/tools:/cache/tools
+        - /srv/data/deployments/forgejo-runner/cache/shale/registry-unused-deps:/usr/local/cargo/registry
+        - /srv/data/deployments/forgejo-runner/cache/shale/tools-unused-deps:/cache/tools
     steps:
       - name: Trust the runner's extra CA, if any
         run: |
@@ -293,11 +292,11 @@ jobs:
     if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     container:
-      image: docker.io/library/rust:1.100.0-bookworm
+      image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
       volumes:
-        - /srv/data/deployments/forgejo-runner/cache/shale/registry:/usr/local/cargo/registry
-        - /srv/data/deployments/forgejo-runner/cache/shale/git:/usr/local/cargo/git
-        - /srv/data/deployments/forgejo-runner/cache/shale/tools:/cache/tools
+        - /srv/data/deployments/forgejo-runner/cache/shale/registry-coverage:/usr/local/cargo/registry
+        - /srv/data/deployments/forgejo-runner/cache/shale/git-coverage:/usr/local/cargo/git
+        - /srv/data/deployments/forgejo-runner/cache/shale/tools-coverage:/cache/tools
         - /srv/data/deployments/forgejo-runner/cache/shale/target-cov:/cache/target-cov
     env:
       CARGO_TARGET_DIR: /cache/target-cov
@@ -332,12 +331,12 @@ jobs:
             git checkout -q FETCH_HEAD
           fi
 
-      # jq: the test of scripts/report-advisories.sh runs the script (BUILD-021)
+      # jq: the test of scripts/report-advisories.sh runs the script (BUILD-021); zip and unzip: tests/extension_package.rs packs with scripts/extension-pack.sh (BUILD-048, #849)
       - name: Libraries for the window (Wayland, X11, OpenGL) and jq
         run: |
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends pkg-config libasound2-dev libwayland-dev libxkbcommon-dev \
-            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev jq git-lfs ffmpeg >/dev/null
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev jq git-lfs ffmpeg zip unzip >/dev/null
 
       # Hugo: the tests of the site export build the exported tree with it (SITE-070); the distribution's is too old
       - name: Hugo
@@ -372,10 +371,10 @@ jobs:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     container:
-      image: docker.io/library/rust:1.100.0-bookworm
+      image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
       volumes:
-        - /srv/data/deployments/forgejo-runner/cache/shale/registry:/usr/local/cargo/registry
-        - /srv/data/deployments/forgejo-runner/cache/shale/git:/usr/local/cargo/git
+        - /srv/data/deployments/forgejo-runner/cache/shale/registry-env-tests:/usr/local/cargo/registry
+        - /srv/data/deployments/forgejo-runner/cache/shale/git-env-tests:/usr/local/cargo/git
         - /srv/data/deployments/forgejo-runner/cache/shale/target-env:/cache/target-env
         # podman's image storage, kept between runs (ADR-0022): a tag run reuses the TeX image and the
         # CalDAV and mail images instead of building and pulling them again
@@ -528,7 +527,7 @@ jobs:
   # (BUILD-012); a pre-release check tag (`vX.Y.Z-rc.N`, FORGE-013) stays here. Only the commit of
   # a tag that is on Forgejo's `main`, never a branch. The write credential is the owner's: a fine-grained GitHub
   # token for rabalyn/shale only, with Contents and Workflows read and write (a deploy key may not
-  # push changes to .github/workflows/, raba/shale#52) and Issues read and write (BUILD-021), kept
+  # push changes to .github/workflows/, raba/shale#52), kept
   # as the Forgejo Actions secret MIRROR_DEPLOY_KEY (the name is from the deploy key it replaced;
   # Forgejo refuses names that start with GITHUB_). Without it the job says so and fails.
   mirror:
@@ -536,7 +535,7 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     container:
-      image: docker.io/library/rust:1.100.0-bookworm
+      image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
     steps:
       - name: Trust the runner's extra CA, if any
         run: |

@@ -1,0 +1,8 @@
+# The versions of the user guide that are archived (BUILD-052, rabalyn/shale#831): the website at
+# https://rabalyn.github.io/shale/guide/ leaves them out from the next deployment on. The owner edits this
+# list, and only after the issue "GitHub Pages site size" (BUILD-053) named them; nothing archives a version
+# by itself. A version's release files stay on its release page, so an archived guide can still be
+# downloaded (`shale-userguide-site-<version>.tar.gz`, the zip and the PDF).
+#
+# archived = ["0.1.0", "0.2.0"]
+archived = []

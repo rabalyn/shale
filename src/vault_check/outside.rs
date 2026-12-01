@@ -87,7 +87,7 @@ impl OutsideCheck {
 fn problem(l: &Looked) -> Option<Problem> {
     match &l.outside {
         Outside::Found { .. } => matches!(l.spot, Spot::File(_)).then_some(Problem::FileLink),
-        Outside::Missing { abs } => Some(Problem::Missing(abs.clone())),
+        Outside::Missing { abs } | Outside::NetworkHost { abs, .. } => Some(Problem::Missing(abs.clone())),
         Outside::NoLibrary(name) => Some(Problem::NoLibrary(name.clone())),
         Outside::LeavesLibrary { name } => Some(Problem::LeavesLibrary(name.clone())),
     }

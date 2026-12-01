@@ -998,3 +998,28 @@ fn edit_189_a_math_fence_of_four_backticks_holds_a_fence_of_three() {
     assert!(!math[1].block);
     assert!(find_math("````md\n```math\nx\n```\n````\n").is_empty(), "a math fence inside a long fence is code");
 }
+
+// spec: SEC-046
+#[test]
+fn sec_046_a_line_of_open_brackets_and_code_spans_is_scanned_in_linear_time() {
+    let limit = std::time::Duration::from_secs(5);
+    let one = |text: String| {
+        let started = std::time::Instant::now();
+        let links = find_links(&text);
+        assert!(started.elapsed() < limit, "{:?} for {} bytes", started.elapsed(), text.len());
+        links
+    };
+    // many `[[` and one `]]` at the end: one link at most
+    let links = one(format!("{}x]]", "[[".repeat(100_000)));
+    assert!(links.len() <= 1);
+    // `[[` and nothing that closes
+    assert!(one("[[".repeat(100_000)).is_empty());
+    // many labels without a closing parenthesis
+    assert!(one("[a](".repeat(50_000)).is_empty());
+    // many code spans and brackets
+    let links = one(format!("{}[[Note]]", "`a`".repeat(50_000)));
+    assert_eq!(links.len(), 1);
+    // the work stays right for what is short
+    let links = find_links("see [[A]] and [b](c.md) and <img src=\"p.png\">");
+    assert_eq!(links.len(), 3);
+}

@@ -77,7 +77,7 @@ pub fn fetch_saved(client: &mut Client, post: &Post, stop: &dyn Fn() -> bool) ->
             }
             n += 1;
             match client.download_media(p, m) {
-                Ok((data, content_type)) => saved.media.push(SavedMedia { file_name: media_file_name(p, m, n, content_type.as_deref()), data, post: pi, item: mi }),
+                Ok((data, content_type)) => saved.media.push(SavedMedia { file_name: media_file_name(p, m, n, content_type.as_deref(), &data), data, post: pi, item: mi }),
                 Err(error) => saved.failed_media.push(FailedMedia { url: m.url.clone(), error, post: pi, item: mi }),
             }
         }
@@ -85,27 +85,42 @@ pub fn fetch_saved(client: &mut Client, post: &Post, stop: &dyn Fn() -> bool) ->
     Some(saved)
 }
 
-/// "ada_m.test-1.jpg": author and running number, the extension from the address or the content type.
-fn media_file_name(p: &Post, m: &Media, n: usize, content_type: Option<&str>) -> String {
+/// The extensions a saved post medium may have: pictures, sound and video. The name a server sends is
+/// not trusted for anything else (`.exe`, `.html`), and a file that is a program inside is `.bin`
+/// whatever it is called (SEC-036).
+const MEDIA_EXTS: [&str; 17] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "mp4", "m4v", "webm", "mov", "mkv", "mp3", "m4a", "ogg", "opus", "wav", "flac"];
+
+/// "ada_m.test-1.jpg": author and running number, the extension from the address or the content type
+/// when it is one of [`MEDIA_EXTS`], else from the first bytes of a picture, else `bin`.
+fn media_file_name(p: &Post, m: &Media, n: usize, content_type: Option<&str>, data: &[u8]) -> String {
     let stem: String = p.author.handle.chars().map(|c| if c.is_alphanumeric() || matches!(c, '-' | '.') { c } else { '_' }).collect();
-    let ext = Path::new(&m.file_name_hint).extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty() && e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric())).map(|e| e.to_ascii_lowercase()).or_else(|| {
-        content_type.and_then(|c| {
-            match c {
-                "image/jpeg" => "jpg",
-                "image/png" => "png",
-                "image/webp" => "webp",
-                "image/gif" => "gif",
-                "video/mp4" => "mp4",
-                "video/webm" => "webm",
-                "audio/mpeg" => "mp3",
-                "audio/ogg" => "ogg",
-                _ => return None,
-            }
-            .to_string()
-            .into()
-        })
-    });
-    format!("{}-{n}.{}", stem.trim_matches('.'), ext.unwrap_or_else(|| "bin".into()))
+    let ext = Path::new(&m.file_name_hint)
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty() && e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+        .map(|e| e.to_ascii_lowercase())
+        .filter(|e| MEDIA_EXTS.contains(&e.as_str()))
+        .or_else(|| {
+            content_type.and_then(|c| {
+                match c {
+                    "image/jpeg" => "jpg",
+                    "image/png" => "png",
+                    "image/webp" => "webp",
+                    "image/gif" => "gif",
+                    "video/mp4" => "mp4",
+                    "video/webm" => "webm",
+                    "audio/mpeg" => "mp3",
+                    "audio/ogg" => "ogg",
+                    _ => return None,
+                }
+                .to_string()
+                .into()
+            })
+        });
+    let ext = ext.or_else(|| super::images::sniff(data).map(String::from));
+    // a program inside is never given a name that says picture or video
+    let is_program = matches!(crate::opener::judge_attachment("x.png", data), crate::opener::Opening::Refused(_));
+    format!("{}-{n}.{}", stem.trim_matches('.'), if is_program { "bin".into() } else { ext.unwrap_or_else(|| "bin".into()) })
 }
 
 /// The date of a post in the local time zone (today when the post has no date).
@@ -153,14 +168,14 @@ pub fn post_title(p: &Post) -> String {
 
 /// The front matter line that marks a note as made from this post (to spot a second import).
 pub fn marker(post_id: &str) -> String {
-    format!("post-id: {}", yaml(post_id))
+    format!("post-id: {}", yaml(&crate::remote_text::neutralise(&crate::remote_text::plain_name(post_id))))
 }
 
 /// Whether a note's text says it was made from this post (as the first post of its thread, or
 /// as any other post of the thread): look at the first lines.
 pub fn note_has_post(note_text: &str, post_id: &str) -> bool {
     let m = marker(post_id);
-    let quoted = yaml(post_id);
+    let quoted = yaml(&crate::remote_text::neutralise(&crate::remote_text::plain_name(post_id)));
     note_text.lines().take(40).any(|l| {
         let l = l.trim();
         l == m || (l.starts_with("thread-ids:") && l.contains(&quoted))
@@ -282,12 +297,53 @@ pub fn post_ident(saved: &SavedPost) -> crate::thread::Ident {
     }
 }
 
+/// A copy of the post with every text of other people made inert: link and embed syntax and `file:`
+/// addresses escaped (`remote_text::neutralise`), names, handles, ids and addresses on one line
+/// without invisible or direction characters (SEC-057). Only web and mail addresses are ever linked
+/// (`md_url`); any other address stays text.
+fn inert(saved: &SavedPost) -> SavedPost {
+    use crate::remote_text::{neutralise, plain_name};
+    let one_line = |s: &str| neutralise(&plain_name(s));
+    let author = |a: &Author| Author { id: one_line(&a.id), handle: one_line(&a.handle), display_name: one_line(&a.display_name), profile_url: one_line(&a.profile_url), avatar_url: one_line(&a.avatar_url) };
+    let media = |m: &Media| Media { alt: neutralise(&m.alt), ..m.clone() };
+    let post = |p: &Post| Post {
+        id: one_line(&p.id),
+        url: one_line(&p.url),
+        reply_to: p.reply_to.as_deref().map(one_line),
+        author: author(&p.author),
+        text_markdown: neutralise(&p.text_markdown),
+        content_warning: p.content_warning.as_deref().map(neutralise),
+        media: p.media.iter().map(media).collect(),
+        quote: p.quote.as_ref().map(|q| {
+            let mut q = q.clone();
+            q.author = author(&q.author);
+            q.id = one_line(&q.id);
+            q.url = one_line(&q.url);
+            q.text_markdown = neutralise(&q.text_markdown);
+            q.content_warning = q.content_warning.as_deref().map(neutralise);
+            q.media = q.media.iter().map(media).collect();
+            q
+        }),
+        link_card: p.link_card.as_ref().map(|c| {
+            let mut c = c.clone();
+            c.title = neutralise(&c.title);
+            c.description = neutralise(&c.description);
+            c
+        }),
+        ..p.clone()
+    };
+    SavedPost { thread: saved.thread.iter().map(post).collect(), reposted_by: saved.reposted_by.as_ref().map(author), replies: saved.replies.iter().map(|r| Reply { post: post(&r.post), ..r.clone() }).collect(), ..saved.clone() }
+}
+
 /// The note for a saved post or thread. `media_rel_paths`: where each of `saved.media` was saved
 /// in the vault (same order). `tags` and `people_links` (e.g. `[[Ada Lovelace]]`) as for e-mails.
 /// The properties are the one record of the header (IMP-050, IMP-058); `header_list` also writes
 /// them as a list below the title (IMP-052). `chain`: the `previous` / `next` links of the post's
 /// thread (SOC-072).
 pub fn post_note(saved: &SavedPost, media_rel_paths: &[PathBuf], tags: &[String], people_links: &[String], header_list: bool, chain: &crate::import::Chain) -> String {
+    // the text of strangers is made inert before anything is written (SEC-041)
+    let inert = inert(saved);
+    let saved = &inert;
     let first = &saved.thread[0];
     let n = saved.thread.len();
     let when = |p: &Post| if p.created_at == 0 { String::new() } else { local_stamp(p.created_at, false) };
@@ -295,6 +351,7 @@ pub fn post_note(saved: &SavedPost, media_rel_paths: &[PathBuf], tags: &[String]
     let mut s = front(
         &[
             ("type", "social-post".into()),
+            ("source", "social".into()),
             ("network", first.network.key().into()),
             ("author", yaml(&format!("@{}", first.author.handle))),
             ("author-name", if first.author.display_name.trim().is_empty() { String::new() } else { yaml(&first.author.display_name) }),
@@ -444,7 +501,7 @@ mod tests {
         let n = post_note(&saved, &paths, &["social".into(), "recipes".into()], &["[[Ada]]".into()], true, &Default::default());
         let (y, m, d) = local_day(1_715_941_800);
         let stamp = local_stamp(1_715_941_800, false);
-        assert!(n.starts_with("---\ntype: social-post\nnetwork: mastodon\nauthor: \"@ada@m.test\"\nauthor-name: \"Ada \\\"Countess\\\" L.\"\n"), "{n}");
+        assert!(n.starts_with("---\ntype: social-post\nsource: social\nnetwork: mastodon\nauthor: \"@ada@m.test\"\nauthor-name: \"Ada \\\"Countess\\\" L.\"\n"), "{n}");
         for line in
             [format!("date: {stamp}"), "url: \"https://m.test/@ada/42\"".into(), "post-id: \"42\"".into(), "tags: [social, recipes]".into(), format!("# {y:04}-{m:02}-{d:02} @ada@m.test – Lunch #yum second paragraph").replace("#yum", "yum")]
         {
@@ -543,10 +600,27 @@ mod tests {
     fn media_names() {
         let p = post("1", "ada", 0, None);
         let m = media(MediaKind::Image, "https://f.test/media/abc.PNG?x=1", "");
-        assert_eq!(media_file_name(&p, &m, 3, None), "ada_m.test-3.png");
+        assert_eq!(media_file_name(&p, &m, 3, None, b""), "ada_m.test-3.png");
         let m = Media { file_name_hint: "weird".into(), ..m };
-        assert_eq!(media_file_name(&p, &m, 1, Some("image/webp")), "ada_m.test-1.webp");
-        assert_eq!(media_file_name(&p, &m, 2, None), "ada_m.test-2.bin");
+        assert_eq!(media_file_name(&p, &m, 1, Some("image/webp"), b""), "ada_m.test-1.webp");
+        assert_eq!(media_file_name(&p, &m, 2, None, b""), "ada_m.test-2.bin");
+        assert_eq!(media_file_name(&p, &m, 4, None, b"\x89PNG\r\n"), "ada_m.test-4.png", "the first bytes of a picture give its type");
+    }
+
+    // spec: SEC-036
+    #[test]
+    fn a_saved_medium_gets_only_a_media_extension_and_a_program_is_never_named_like_one() {
+        let p = post("1", "ada", 0, None);
+        let hinted = |hint: &str| media(MediaKind::Image, &format!("https://f.test/{hint}"), hint);
+        for ext in ["exe", "html", "svg", "js", "lnk", "sh"] {
+            let m = hinted(&format!("pic.{ext}"));
+            assert_eq!(media_file_name(&p, &m, 1, None, b"x"), "ada_m.test-1.bin", ".{ext} is not taken from the server");
+        }
+        let program = [b"MZ".as_slice(), b"\x7fELF".as_slice(), b"#!/bin/sh".as_slice()];
+        for head in program {
+            assert_eq!(media_file_name(&p, &hinted("pic.png"), 2, Some("image/png"), head), "ada_m.test-2.bin", "a program inside is not a picture");
+        }
+        assert_eq!(media_file_name(&p, &hinted("clip.MP4"), 3, None, b"x"), "ada_m.test-3.mp4");
     }
 
     // spec: JOB-036
@@ -583,5 +657,48 @@ mod tests {
         // never asked to stop: both files
         let saved = fetch_saved(&mut client, &p, &|| false).expect("saved");
         assert_eq!(saved.media.len(), 2);
+    }
+
+    // spec: SEC-041, SEC-042
+    #[test]
+    fn a_post_of_a_stranger_has_no_live_embeds_or_file_links_and_is_marked_as_imported() {
+        let mut p = post("1", "eve", 1_715_941_800, None);
+        p.author.display_name = "Eve\u{202E}\u{200B}[[Boss]]".into();
+        p.text_markdown = "![[private]] ![[@Library/a.png]] [[Private note]] ![](file:///etc/x.png) [f](file:////host/share/a.png)".into();
+        p.content_warning = Some("![[cw]]".into());
+        p.media.push(media(MediaKind::Image, "https://f.test/a.png", "alt ![[alt]]"));
+        let mut reply = post("2", "mal", 1_715_941_900, Some("1"));
+        reply.text_markdown = "[[reply]] file:///x".into();
+        let mut saved = saved_of(vec![p]);
+        saved.replies = vec![Reply { post: reply, depth: 0 }];
+        let note = post_note(&saved, &[], &[], &["[[Ada]]".to_string()], true, &Default::default());
+        assert!(note.contains("source: social\n"), "{note}");
+        let text = note.replace("\\[[", "").replace("[[Ada]]", "").replace("\"[[Ada]]\"", "");
+        assert!(!text.contains("[["), "no wiki link or embed of stranger text: {note}");
+        assert!(!note.to_ascii_lowercase().contains("file:/") && !note.contains('\u{202E}') && !note.contains('\u{200B}'), "{note}");
+        assert!(note.contains("[[Ada]]"), "the person's own links stay: {note}");
+    }
+
+    // spec: SEC-057
+    #[test]
+    fn sec_057_handles_ids_and_addresses_of_a_post_are_one_inert_line() {
+        let mut p = post("1\nevil: yes", "eve", 1_715_941_800, Some("9\n![[secret]]"));
+        p.author.handle = "eve\u{202E}\nrole: admin[[x]]".into();
+        p.author.profile_url = "file:///etc/passwd".into();
+        p.url = "https://m.test/a\ninjected: 1".into();
+        let mut saved = saved_of(vec![p]);
+        saved.reposted_by = Some(Author { handle: "cy\n![[boss]]".into(), display_name: "Cy".into(), profile_url: "https://m.test/@cy\u{200B}".into(), ..Default::default() });
+        let note = post_note(&saved, &[], &[], &[], true, &Default::default());
+        let head = note.split("\n---\n").next().unwrap_or_default();
+        let keys: Vec<&str> = head.lines().filter_map(|l| l.split_once(':').map(|(k, _)| k)).filter(|k| !k.starts_with(' ')).collect();
+        for bad in ["evil", "role", "injected"] {
+            assert!(!keys.contains(&bad), "{bad} became a property: {note}");
+        }
+        for bad in ["\n![[", "\u{202E}", "\u{200B}"] {
+            assert!(!note.contains(bad), "{bad:?} in {note}");
+        }
+        assert!(!note.replace("\\[[", "").contains("[["), "{note}");
+        assert!(!head.to_ascii_lowercase().contains("file:/"), "{note}");
+        assert!(note_has_post(&note, "1\nevil: yes"), "the marker still matches the same id");
     }
 }

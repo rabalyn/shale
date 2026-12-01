@@ -13,7 +13,7 @@ const MIN: (u32, u32) = (0, 158);
 
 /// Whether a usable Hugo is installed; says so when not (BUILD-018).
 pub(super) fn hugo_here() -> bool {
-    let version = crate::program::command("hugo").arg("version").output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let version = crate::program::unconfined("hugo", crate::program::Why::TestOnly).arg("version").output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
     let parsed = version.as_deref().and_then(|v| v.split_whitespace().nth(1)?.strip_prefix('v')).and_then(|v| {
         let mut p = v.split('.').map(|n| n.split(['-', '+']).next().unwrap_or("").parse::<u32>().ok());
         Some((p.next()??, p.next()??))
@@ -33,7 +33,7 @@ pub(super) fn hugo_here() -> bool {
 
 /// Whether Pagefind is installed (`scripts/install-pagefind.sh`); says so when not (BUILD-018).
 pub(super) fn pagefind_here() -> bool {
-    let found = crate::program::command("pagefind").arg("--version").output().ok().is_some_and(|o| o.status.success());
+    let found = crate::program::unconfined("pagefind", crate::program::Why::TestOnly).arg("--version").output().ok().is_some_and(|o| o.status.success());
     if !found {
         println!("skipping: pagefind is not installed (scripts/install-pagefind.sh)");
     }
@@ -52,7 +52,7 @@ pub(super) fn build(f: &Fixture) -> (PathBuf, String) {
     let args = Args { vault: f.dir.clone(), out: f.out(), dry_run: false };
     export(&args, &[], false, &mut Vec::new(), &mut Vec::new()).unwrap();
     let public = f.root.join("public");
-    let run = crate::program::command("hugo").arg("--source").arg(f.out()).arg("--destination").arg(&public).arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache")).output().unwrap();
+    let run = crate::program::unconfined("hugo", crate::program::Why::TestOnly).arg("--source").arg(f.out()).arg("--destination").arg(&public).arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache")).output().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
     assert!(run.status.success(), "hugo failed:\n{said}");
     assert!(!said.contains("ERROR") && !said.contains("WARN"), "hugo has something to say:\n{said}");
@@ -279,7 +279,9 @@ fn site_048_the_pages_have_the_search_box_for_pagefind_and_only_the_notes_are_in
     let (public, _) = build(&f);
     let plan = html(&public, "plan");
     assert!(plan.contains("<div class=\"search\" id=\"search\" role=\"search\">"), "{plan}");
-    assert!(plan.contains("src=\"/pagefind/pagefind-ui.js\"") && plan.contains("href=\"/pagefind/pagefind-ui.css\"") && plan.contains("new PagefindUI({ element: \"#search\""));
+    // (the start of the search box is a file of the site, not a script in the page, SEC-039)
+    assert!(plan.contains("src=\"/pagefind/pagefind-ui.js\"") && plan.contains("href=\"/pagefind/pagefind-ui.css\"") && plan.contains("src=\"/shale-search.js\"") && !plan.contains("<script>"));
+    assert!(std::fs::read_to_string(public.join("shale-search.js")).unwrap().contains("new PagefindUI({ element: \"#search\""));
     // Pagefind indexes what is inside `data-pagefind-body`: the note, not the search box, the header or the backlinks
     assert_eq!(plan.matches("data-pagefind-body").count(), 1);
     let body = plan.split("data-pagefind-body").nth(1).unwrap().split("</article>").next().unwrap();
@@ -296,7 +298,7 @@ fn site_048_pagefind_finds_the_words_of_a_published_note_and_no_word_of_an_unpub
     }
     let f = Fixture::with("s048p", "\"all_notes\": true", &[("Harbour.md", "Zebrafish swim in the harbour.\n"), ("Closed.md", "---\npublish: false\n---\nQuokka secrets of the closed note.\n")]);
     let (public, _) = build(&f);
-    let run = crate::program::command("pagefind").arg("--site").arg(&public).output().unwrap();
+    let run = crate::program::unconfined("pagefind", crate::program::Why::TestOnly).arg("--site").arg(&public).output().unwrap();
     assert!(run.status.success(), "pagefind failed:\n{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
     let index = public.join("pagefind");
     let mut parts = Vec::new();
@@ -330,4 +332,59 @@ fn site_001_the_hello_world_page_is_the_index_of_a_site_without_a_note() {
     assert!(index.contains("Hello from Shale") && index.contains("This page was published with Shale.") && index.contains("No notes are chosen for publishing yet."), "{index}");
     assert!(index.contains("open Settings → Publishing in Shale") && index.contains(&format!("href=\"{}\"", super::plan::HELLO_GUIDE)), "{index}");
     assert!(!index.contains("Plan") && !index.contains("Folders") && !index.contains("Recently changed"), "{index}");
+}
+
+// spec: SEC-039, SITE-047
+#[test]
+fn sec_039_a_link_or_picture_of_another_scheme_is_its_text_and_every_page_carries_a_content_security_policy() {
+    if !hugo_here() {
+        return;
+    }
+    // (the exporter writes a link that is no note and no file of the vault as its text; the addresses with `://` pass it, and the render hooks are the second check)
+    let plan_text = "[js](javascript://%0aalert(1)) [mixed](JAVASCRIPT://example.org/%0Aalert(2)) [tab](java&#9;script://x/%0Aalert(3)) [data](data://text/html;base64,AAAA) [vb](vbscript://x) [ok](https://example.org/a) [mail](mailto:a@b.c) [rel](/plan/) [anchor](#x)\n\n![img](javascript://%0aalert(4)) ![web](https://example.org/p.png)\n";
+    let f = Fixture::with("hugo-schemes", "\"all_notes\": true", &[("index.md", "Home.\n"), ("Plan.md", plan_text)]);
+    let (public, _) = build(&f);
+    let plan = html(&public, "plan");
+    let lower = plan.to_lowercase();
+    assert!(!lower.contains("javascript") && !lower.contains("vbscript") && !lower.contains("data://") && !lower.contains("java\tscript"), "{plan}");
+    for kept in ["href=\"https://example.org/a\"", "href=\"mailto:a@b.c\"", "href=\"#x\"", "src=\"https://example.org/p.png\""] {
+        assert!(plan.contains(kept), "{kept} is missing: {plan}");
+    }
+    assert!(plan.contains("js "), "the text of a refused link stays: {plan}");
+    // the policy: no script of the page, none from another site
+    for page in [plan, std::fs::read_to_string(public.join("index.html")).unwrap()] {
+        assert!(page.contains("http-equiv=\"Content-Security-Policy\"") && page.contains("script-src 'self'") && !page.contains("script-src 'unsafe-inline'"), "{page}");
+        assert!(!page.contains("<script>"), "no inline script is left in the theme");
+    }
+}
+
+// spec: SITE-088
+#[test]
+fn site_088_the_version_switcher_is_off_by_default_and_has_plain_links_when_asked_for() {
+    if !hugo_here() {
+        return;
+    }
+    let f = Fixture::with("hugo-s088", "\"all_notes\": true", &[("Note.md", "Words.\n")]);
+    let args = Args { vault: f.dir.clone(), out: f.out(), dry_run: false };
+    export(&args, &[], false, &mut Vec::new(), &mut Vec::new()).unwrap();
+    let hugo = |env: &[(&str, &str)], dest: &str| {
+        let mut c = crate::program::unconfined("hugo", crate::program::Why::TestOnly);
+        c.arg("--source").arg(f.out()).arg("--destination").arg(f.root.join(dest)).arg("--baseURL").arg("https://x.example/guide/1.2.3/").arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache"));
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        let run = c.output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        std::fs::read_to_string(f.root.join(dest).join("note/index.html")).unwrap()
+    };
+    // a person's export has no switcher and loads no script for it
+    let plain = hugo(&[], "off");
+    assert!(!plain.contains("class=\"versions\"") && !plain.contains("shale-versions.js"), "{plain}");
+    // with the parameters: the version, the links of the fallback, and the script
+    let on = hugo(&[("HUGO_PARAMS_VERSIONINDEX", "/guide/"), ("HUGO_PARAMS_VERSION", "1.2.3")], "on");
+    assert!(on.contains("class=\"versions\"") && on.contains("Version 1.2.3"), "{on}");
+    assert!(on.contains("href=\"/guide/latest/\"") && on.contains("href=\"/guide/versions.html\"") && on.contains("href=\"/guide/../\""), "the plain links: {on}");
+    assert!(on.contains("data-index=\"/guide/\"") && on.contains("data-version=\"1.2.3\"") && on.contains("data-base=\"/guide/1.2.3/\""), "{on}");
+    assert!(on.contains("src=\"/guide/1.2.3/shale-versions.js\""), "{on}");
+    assert!(f.root.join("on/shale-versions.js").is_file());
 }

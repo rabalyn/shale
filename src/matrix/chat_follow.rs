@@ -139,7 +139,7 @@ impl ChatRt {
     async fn current_event(&self, room: &Room, ctx: &Ctx<'_>, id: &str) -> Option<EventItem> {
         let event_id = EventId::parse(id).ok()?;
         let event = room.event(&event_id, None).await.ok()?;
-        let mut fetched = chat_sdk::fetched(&event)?;
+        let mut fetched = chat_sdk::fetched(&event, room.encryption_state().is_encrypted())?;
         if matches!(fetched.what, What::Message(..)) {
             let options = RelationsOptions { include_relations: IncludeRelations::RelationsOfType(RelationType::Replacement), limit: Some(uint!(20)), ..Default::default() };
             let replacements = room.relations(event_id.clone(), options).await.ok()?.chunk;
@@ -153,7 +153,18 @@ impl ChatRt {
             What::Unreadable | What::Other => return None,
         };
         let name = room.get_member_no_sync(&fetched.sender).await.ok().flatten().and_then(|m| m.display_name().map(String::from));
-        let raw = RawEvent { event_id: id.to_string(), sender: RawPerson { user_id: fetched.sender.to_string(), name, avatar: None }, ts_ms: fetched.ts_ms, content, reactions: vec![], in_reply_to: None, thread_root: None, thread: None };
+        let raw = RawEvent {
+            event_id: id.to_string(),
+            sender: RawPerson { user_id: fetched.sender.to_string(), name, avatar: None },
+            ts_ms: fetched.ts_ms,
+            content,
+            reactions: vec![],
+            in_reply_to: None,
+            thread_root: None,
+            thread: None,
+            shield: fetched.shield,
+            send: None,
+        };
         match chat_map::item(RawItem::Event(Box::new(raw)), ctx)? {
             TimelineItem::Event(e) if !matches!(e.content, Content::State(_)) => Some(*e),
             _ => None,

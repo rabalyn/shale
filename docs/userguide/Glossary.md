@@ -34,6 +34,7 @@ the settings themselves in [[Settings reference]].
 | Calendar | Local and CalDAV calendars, events as notes ([[Calendar]]) | none | none |
 | Callout | A highlighted box made of a quote that starts with `[!type]`; 13 types, a fold mark `-` or `+` makes it foldable, and folding writes that one character into the note ([[Callouts]], [[Editor]], [[Reading view]]) | none | none |
 | Chat | Read Matrix rooms, threads and files, read-only ([[Chat]]) | none | none |
+| Chat input box | Formatting bar (Markdown only), emoji picker and `:shortcode:` completion in the chat's input box ([[Chat]]); `chat.bold`, `chat.italic`, `chat.code`, `chat.link` | `Ctrl+B`, `Ctrl+I`, `Ctrl+E`, `Ctrl+K` | Chat input box (text box has the keyboard) |
 | Citations and references | `[@key]` for a source, `@fig:id` for a figure, table, equation or section; numbers are worked out, never typed ([[Writing a thesis]], [[Editor]]) | `note.cite`, `note.reference`: none at first | Note view |
 | Clear formatting | The button that removes the formatting of the selection ([[Editor]]) | `Alt+X` | Note view |
 | Close a pane | Close the pane with all its tabs ([[Window layout]]) | `Ctrl+Shift+W` | Everywhere |
@@ -208,3 +209,9 @@ the settings themselves in [[Settings reference]].
 | Wiki links | Link to a note by name, with suggestions ([[Notes and links]]) | `Alt+L` | Note view |
 | Window layout | Ribbon, sidebars and dialogs ([[Window layout]]) | see Ribbon, Sidebars, Panes | Everywhere |
 | Writing a thesis | Chapters as notes, citations, numbered figures, tables and equations, front matter, the lists and the exports ([[Writing a thesis]]) | none | none |
+
+# Z
+
+| Feature | What it does | Keys | Section |
+|---|---|---|---|
+| Zammad | The tickets of your helpdesk as notes: queries, an incremental sync on one computer, attachments and tags ([[Zammad]]) | none | none |

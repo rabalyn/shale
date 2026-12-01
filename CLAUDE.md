@@ -38,7 +38,7 @@ Shale is a native Rust notes app. These rules are binding; the full versions are
 - **Landing changes** (FORGE-010, FORGE-011, [ADR-0016](docs/decisions/0016-local-landing.md)):
   `main` changes only through `scripts/land.sh <branch>…`, which merges each branch into the
   current `origin/main`, runs fmt, clippy (Linux, and macOS and Windows via `scripts/cross-check.sh`), `cargo nextest run` (and the podman suites when CalDAV or mail
-  code changed) and pushes `main` when all pass; one landing at a time (its test runs hold the machine-wide test lock of FORGE-025: run your own tests as `scripts/test-lock.sh run -- cargo nextest run …` after compiling with `--no-run`, and never start a build slot while holding it). It then fast-forwards the
+  code changed) and pushes `main` when all pass; one landing at a time (its test runs hold the machine-wide test lock of FORGE-031: run your own tests as `scripts/test-lock.sh run -- cargo nextest run …` after compiling with `--no-run`, and never start a build slot while holding it). It then fast-forwards the
   local `main` (when its checkout is clean), so new sessions start from the landed state. Push
   your branch (or keep it local), then land it; there is no CI run to wait for. `land.sh` is the
   only check before `main`, so never skip it. A conflict:
@@ -79,7 +79,9 @@ This file is read by opencode and by Claude desktop alike; several sessions of b
   change, and whose branch is in `origin/main` (or whose issue was closed another way). Remove the
   worktrees you made for subagents after landing; leave your own to the tool or the owner.
 - **A batch of issues**: load the `lead` skill (`.claude/skills/lead/SKILL.md`) and orchestrate
-  subagents from one session instead of opening one session per issue.
+  subagents from one session in batch mode, the rule for every orchestrator: lanes branch from and merge into one
+  local `dev/<name>`, `scripts/land.sh --check-only dev/<name>` checks the batch as a whole and reports every
+  failure at once, and `scripts/land.sh dev/<name>` lands it once after the owner's go (no landing per lane).
 
 ## Specs first (ADR-0001)
 

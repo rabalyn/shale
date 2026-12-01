@@ -33,7 +33,7 @@ pub fn insert(root: &Path, note: &Path, place: &Place, req: &Insert, date: (i32,
             Some((file, old)) => {
                 // rewritten in place: the note it was made in stays what the file says
                 let bytes = svg::write(&req.tex, req.display, &old.source)?;
-                crate::fsutil::write_atomic(&root.join(file), &bytes).map_err(|e| format!("could not write {}: {e}", file.display()))?;
+                crate::fsutil::write_atomic_in(root, &root.join(file), &bytes).map_err(|e| format!("could not write {}: {e}", file.display()))?;
                 Ok(Written { edit: None, file: Some(file.to_path_buf()) })
             }
             None => {

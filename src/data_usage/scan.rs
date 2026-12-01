@@ -34,6 +34,9 @@ pub struct Saved {
     /// the notes the chat archive wrote (`type: chat-…`) and the files in `z_media/` they link, each counted once
     /// (CHAT-427): part of the lines above, shown apart; None when the vault has no such note
     pub chat_archive: Option<Line>,
+    /// the notes of the Zammad tickets (`type: zammad-ticket`) and the files in their `<number> files` folders (ZAM-085):
+    /// part of the lines above, shown apart; None when the vault has no such note
+    pub zammad: Option<Line>,
     /// the stores of the Matrix accounts (CHAT-427)
     #[cfg(feature = "matrix")]
     pub matrix: Vec<crate::matrix::usage::StoreUsage>,
@@ -108,7 +111,7 @@ type Largest = Vec<(PathBuf, u64)>;
 /// Count the vault (USE-002, USE-003): the lines, the largest files and folders (the tests' view of [`count`]).
 #[cfg(test)]
 pub fn vault(root: &Path) -> (Vec<Line>, Largest, Largest) {
-    let (lines, files, folders, _) = count(root);
+    let (lines, files, folders, _, _) = count(root);
     (lines, files, folders)
 }
 
@@ -150,8 +153,41 @@ fn chat_archive(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, 
     (line.files > 0).then_some(line)
 }
 
-/// [`vault`] and the chat archive's line, from one walk.
-fn count(root: &Path) -> (Vec<Line>, Largest, Largest, Option<Line>) {
+/// The label of the line of the Zammad tickets.
+pub const ZAMMAD_LABEL: &str = "Zammad tickets of this vault: notes and their attachments";
+
+/// What the ticket notes of the Zammad sync and their attachment folders take (ZAM-085): the notes whose front
+/// matter says `type: zammad-ticket` and, next to each, the files of the folder `<number> files` (the number is
+/// the note's `number`). There is no button to delete them: they are the person's notes (USE-002).
+fn zammad_tickets(root: &Path, notes: &[(PathBuf, u64)], all: &[(PathBuf, u64)]) -> Option<Line> {
+    let mut line = Line { label: ZAMMAD_LABEL.to_string(), ..Default::default() };
+    for (rel, len) in notes {
+        let mut head = Vec::new();
+        let looked = crate::fsutil::open_read(root.join(rel)).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 1200), &mut head));
+        if looked.is_err() {
+            continue;
+        }
+        let head = String::from_utf8_lossy(&head).into_owned();
+        let values = crate::markdown::front_matter_values(&format!("{head}\n---\n"));
+        let get = |k: &str| values.iter().find(|(key, _)| key == k).and_then(|(_, v)| v.first().cloned());
+        if get("type").as_deref() != Some("zammad-ticket") {
+            continue;
+        }
+        line.files += 1;
+        line.bytes += len;
+        if let (Some(number), Some(dir)) = (get("number"), rel.parent()) {
+            let files = dir.join(format!("{} files", crate::fsutil::portable_name(&number, 40)));
+            for (_, size) in all.iter().filter(|(p, _)| p.starts_with(&files)) {
+                line.files += 1;
+                line.bytes += size;
+            }
+        }
+    }
+    (line.files > 0).then_some(line)
+}
+
+/// [`vault`] and the chat archive's and the Zammad tickets' lines, from one walk.
+fn count(root: &Path) -> (Vec<Line>, Largest, Largest, Option<Line>, Option<Line>) {
     let (files, problem) = walk(root);
     let mut lines: Vec<Line> = KINDS.iter().map(|k| Line { label: (*k).to_string(), ..Default::default() }).collect();
     let mut folders: HashMap<PathBuf, u64> = HashMap::new();
@@ -182,7 +218,8 @@ fn count(root: &Path) -> (Vec<Line>, Largest, Largest, Option<Line>) {
     }
     lines.retain(|l| l.files > 0 || l.problem.is_some() || KINDS[..5].contains(&l.label.as_str()));
     let archive = chat_archive(root, &notes, &media);
-    (lines, largest(rels), largest(folders.into_iter().collect()), archive)
+    let tickets = zammad_tickets(root, &notes, &rels);
+    (lines, largest(rels), largest(folders.into_iter().collect()), archive, tickets)
 }
 
 fn largest(mut v: Vec<(PathBuf, u64)>) -> Vec<(PathBuf, u64)> {
@@ -215,7 +252,7 @@ pub fn outside(p: &Places) -> Vec<Line> {
     lines.push(folder_line("Calendar trash", &p.calendar_trash, |_| true));
     lines.push(folder_line("Recovered notes", &p.recovery, |_| true));
     // a vault with `.git` keeps its history there, which is counted with the vault (USE-002)
-    if let Some(v) = p.vault.as_ref().filter(|v| !crate::gitsync::is_repo(v)) {
+    if let Some(v) = p.vault.as_ref().filter(|v| !crate::gitsync::uses_repo(v)) {
         lines.push(match crate::gitsync::history::vault_id(v) {
             Some(id) => folder_line("File history of this vault", &p.history.join(id), |_| true),
             None => Line { label: "File history of this vault".into(), path: Some(p.history.clone()), ..Default::default() },
@@ -241,9 +278,9 @@ pub const LINKED_LABEL: &str = "Outside media linked by this vault";
 /// Everything "Saved" shows (a background job).
 pub fn saved(p: &Places) -> Saved {
     let _flow = tracing::info_span!("flow.data_usage_scan", peer = "app").entered();
-    let (vault, largest_files, largest_folders, chat_archive) = match &p.vault {
+    let (vault, largest_files, largest_folders, chat_archive, zammad) = match &p.vault {
         Some(v) => count(v),
-        None => (vec![], vec![], vec![], None),
+        None => (vec![], vec![], vec![], None, None),
     };
     // (only a build with the Matrix client adds its stores)
     #[cfg(feature = "matrix")]
@@ -261,6 +298,7 @@ pub fn saved(p: &Places) -> Saved {
         outside: elsewhere,
         linked: linked(p),
         chat_archive,
+        zammad,
         #[cfg(feature = "matrix")]
         matrix,
     }

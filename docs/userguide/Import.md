@@ -21,6 +21,14 @@ Turn mails, events and files into notes. Back to [[Start here]].
   Import → Import Word files as notes** and pandoc is installed (see below). Otherwise it is saved as an
   attachment, as before; if the box is ticked but pandoc is missing, the dialog says "pandoc was not found
   (Settings → Import)".
+- **Text from other people stays text.** What a mail, an event (its title, place, organizer, attendees and
+  description), a saved post or a Word file says never becomes a link or an embed of your vault: `[[…]]`,
+  `![[…]]` and `file:` addresses are made inert, names, handles and addresses are written on one line, and a
+  Word file embeds only the pictures it brought itself (a picture it points at elsewhere is left out and the
+  note says so). A Word file whose pictures add up to more than 256 MB, or more than 2000 files, is not
+  imported. A `.eml` or `.ics` file larger than 64 MB is skipped with a message.
+- **A file is typed by what it contains.** A program or script that is called like a document or a picture
+  (`invoice.pdf` that is really a program) is saved as `invoice.pdf.bin`, and the import says so.
 - Imported notes keep their details (sender, date, event time, Word page setup, tags) as properties at the
   top. The reading view shows them as a card, not as raw lines (see [[Reading view]]); the editor folds
   them to one line, and an imported mail also starts with its quoted replies and signature folded (see [[Editor]]).
@@ -101,6 +109,13 @@ tracking link becomes a short link with the host as its text, and the pictures a
 are shown small (200 points wide: `![[photo.jpg|200]]`; change the number to make one bigger). The signature of the mail starts
 at a line that is exactly `-- ` and earlier messages stay quoted with `>`, as in the mail.
 
+Text that comes from other people (a mail, a post, a chat message) is made safe when it is written into a
+note: a `[[…]]` link or `![[…]]` embed in it is shown as plain text (with a backslash before it) and never
+links or embeds a file of your vault, a `file:` address is not a link to a file on your computer, and names
+lose line breaks and invisible or direction-changing characters. Notes made from a mail or a post have the
+property `source: email` or `source: social`. An attachment that is a Markdown file is saved as a file
+with `.txt` added (`plan.md.txt`), so it does not become a note of the vault.
+
 If you read your notes in a program that does not show properties, tick **Header list in the note
 body** in the Import dialog: the list of From, To, Date (event: When, Where, Attendees, …) is then also
 written below the title (a saved post: Author, Posted, Source, …). **Settings → Import → Header list in the note body** sets whether the box starts
@@ -120,6 +135,7 @@ ticked.
 3. Drop a `.docx` on the window. Import runs pandoc in the background (a file that takes longer than
    two minutes is stopped, and so is one for which pandoc needs more than 2 GB of memory; the message says so and
    nothing is written).
+   pandoc runs confined where your system can (see Settings reference → Programs run confined): it sees the Word file, its own folders and a temporary folder, no other file of yours, and has no network, so a crafted Word file cannot make it read your other files.
 
 The note is made in the folder of the dialog. It keeps headings, bold, italic, underline, strike-through,
 sub- and superscript, links, lists, tables (tables with merged cells become plain tables, a cell with
@@ -199,5 +215,7 @@ People and tags are found automatically: [[Tags and people]]. On Wayland Shale r
 Thunderbird hands over; when that is only a link to the message, Shale finds the message in
 Thunderbird's local copy (IMAP accounts need "Keep messages for this account on this
 computer").
+
+**Size limits.** Shale refuses an input that is far bigger than any real one, and says so instead of using all the memory: a Word or PDF file over 256 MB, an iCalendar file over 32 MB (or with more than 100 000 events), a chat file that is longer than its message said. A mailbox of Thunderbird is searched up to 16 GB and a search keeps at most 1 000 messages.
 
 #userguide #import

@@ -155,7 +155,7 @@ has 'shale_land_step_last_duration_seconds{step="merge"} 3'
 has 'shale_land_step_last_duration_seconds{step="cargo test"} 60'
 has 'shale_land_step_last_duration_seconds{step="push"} 3'
 has 'shale_land_step_duration_seconds_sum{step="cargo test"} 120'
-# FORGE-025: the ctx fields appended to a history line (what was busy when a step started) are no steps
+# FORGE-031: the ctx fields appended to a history line (what was busy when a step started) are no steps
 hasnot 'ctx['
 hasnot 'slots:'
 has 'shale_land_step_duration_seconds_count{step="cargo test"} 3'

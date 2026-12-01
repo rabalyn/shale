@@ -46,6 +46,21 @@
       <p id="target-message" role="status" aria-live="polite"></p>
     </section>
 
+    <section id="content">
+      <h2>What a page save takes</h2>
+      <p>This choice stays in the browser and is never sent to Shale. A selection is always saved as selected.</p>
+      <div class="mode">
+        <label><input type="radio" name="content" id="content-article" value="article"> <strong>Article</strong></label>
+        <p>The main content of the page, as the reader view of a browser shows it: no menus, banners, footers or
+          link cards. Boxes of notes and warnings and folded sections inside it are kept. When the page has no
+          article, the whole page is saved and the result says so.</p>
+      </div>
+      <div class="mode">
+        <label><input type="radio" name="content" id="content-page" value="page"> <strong>Whole page</strong></label>
+        <p>Everything the page shows, from its header to its footer.</p>
+      </div>
+    </section>
+
     <section id="images">
       <h2>Images</h2>
       <p>This choice stays in the browser and is never sent to Shale.</p>
@@ -77,6 +92,8 @@
         <li><strong>Other sites' content.</strong> Content from another site (a picture without permission to be read) stays a link in
           the readable mode.</li>
         <li><strong>A selection</strong> saves only what is selected, and the page's own address.</li>
+        <li><strong>The article</strong> is a guess (Mozilla's Readability, run on a copy of the page, without its style sheets).
+          When it guessed wrong, save the whole page.</li>
       </ul>
     </section>
 

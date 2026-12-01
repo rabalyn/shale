@@ -5,10 +5,8 @@
 //! the namespace, the hash algorithm (`sha512` only) and then the ed25519 signature over the data
 //! that PROTOCOL.sshsig defines, whose hash is made from the file in chunks.
 
-use aws_lc_rs::digest::{self, Context, SHA512};
+use aws_lc_rs::digest::{self, SHA512};
 use aws_lc_rs::signature::{UnparsedPublicKey, ED25519};
-use std::io::Read;
-use std::path::Path;
 
 /// The public key of the release signing key, as `ssh-keygen` writes it (`ssh-ed25519 AAAA… comment`).
 /// The same file is what a person puts into an `allowed_signers` file to check a download by hand.
@@ -127,23 +125,10 @@ fn unarmor(text: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The SHA-512 of a file, read in chunks.
-fn hash_file(path: &Path) -> Result<digest::Digest, String> {
-    let mut file = crate::fsutil::open_read(path).map_err(|e| format!("the file could not be read ({e})"))?;
-    let mut context = Context::new(&SHA512);
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        match file.read(&mut buf) {
-            Ok(0) => return Ok(context.finish()),
-            Ok(n) => context.update(&buf[..n]),
-            Err(e) => return Err(format!("the file could not be read ({e})")),
-        }
-    }
-}
-
-/// Whether `signature` (the text of a `.sig` file) is the signature of the file at `path` that
-/// the owner of `key` made in `namespace`. The error says in words what is wrong.
-pub fn verify_file(path: &Path, signature: &str, key: &[u8; 32], namespace: &str) -> Result<(), String> {
+/// Whether `signature` (the text of a `.sig` file) is the signature of `data` that the owner of
+/// `key` made in `namespace`. The error says in words what is wrong. The caller checks the very
+/// bytes it then installs from (UPD-027).
+pub fn verify_bytes(data: &[u8], signature: &str, key: &[u8; 32], namespace: &str) -> Result<(), String> {
     let blob = unarmor(signature).map_err(|e| format!("the signature file is damaged: {e}"))?;
     let bad = |e: String| format!("the signature file is damaged: {e}");
     let mut w = Wire(&blob);
@@ -175,13 +160,20 @@ pub fn verify_file(path: &Path, signature: &str, key: &[u8; 32], namespace: &str
     if sig_kind != KEY_TYPE {
         return Err("the signature is not an ssh-ed25519 signature".into());
     }
-    let hash = hash_file(path)?;
+    let hash = digest::digest(&SHA512, data);
     let mut data = MAGIC.to_vec();
     put(&mut data, signed_in);
     put(&mut data, reserved);
     put(&mut data, algorithm);
     put(&mut data, hash.as_ref());
     UnparsedPublicKey::new(&ED25519, key).verify(&data, sig).map_err(|_| "the signature does not match the file".to_string())
+}
+
+/// [`verify_bytes`] for the file at `path` (tests).
+#[cfg(test)]
+pub fn verify_file(path: &std::path::Path, signature: &str, key: &[u8; 32], namespace: &str) -> Result<(), String> {
+    let data = crate::fsutil::read(path).map_err(|e| format!("the file could not be read ({e})"))?;
+    verify_bytes(&data, signature, key, namespace)
 }
 
 /// Signing for tests: the same format `ssh-keygen -Y sign` writes, from a seed.

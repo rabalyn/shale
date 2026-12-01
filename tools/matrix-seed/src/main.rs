@@ -1,6 +1,6 @@
 //! Seeds the Matrix test stack (rabalyn/shale#757, epic #764). Subcommands: `seed [--force]`,
 //! `seed-notify`, `status`, `verify-responder`, `check-restore`, `scratch-room`, `scratch-send`, `scratch-edit`,
-//! `scratch-redact` (a room of bob's own for tests that change messages, rabalyn/shale#827); gaia-ansible runs it
+//! `scratch-redact`, `scratch-clean` (a room of bob's own for tests that change messages, rabalyn/shale#827); gaia-ansible runs it
 //! (`playbooks/matrix-test-seed.yml`).
 // matrix-sdk's futures nest deep enough for `tokio::spawn`'s Send check
 #![recursion_limit = "256"]
@@ -82,6 +82,11 @@ enum Command {
     },
     /// Bob makes an encrypted room of his own and invites alice (printed as `room: …`), for tests that change messages
     ScratchRoom,
+    /// Bob and alice leave and forget the scratch rooms of earlier runs (older than an hour, or all with `--all`)
+    ScratchClean {
+        #[arg(long)]
+        all: bool,
+    },
     /// Bob sends a text message to a scratch room (printed as `event: …`)
     ScratchSend {
         #[arg(long)]
@@ -141,6 +146,7 @@ async fn main() -> Result<()> {
         Command::VerifyRequest { user, mode, delay_secs } => verify::request(&envfile::Env::load(&env_file)?, &dirs, &user, mode, Duration::from_secs(delay_secs)).await,
         Command::CheckRestore { user } => verify::check_restore(&envfile::Env::load(&env_file)?, &dirs, &user).await,
         Command::ScratchRoom => scratch::make_room(&envfile::Env::load(&env_file)?, &dirs).await,
+        Command::ScratchClean { all } => scratch::clean(&envfile::Env::load(&env_file)?, &dirs, all).await,
         Command::ScratchSend { room, text } => scratch::send(&envfile::Env::load(&env_file)?, &dirs, &room, &text).await,
         Command::ScratchEdit { room, event, text } => scratch::edit(&envfile::Env::load(&env_file)?, &dirs, &room, &event, &text).await,
         Command::ScratchRedact { room, event } => scratch::redact(&envfile::Env::load(&env_file)?, &dirs, &room, &event).await,

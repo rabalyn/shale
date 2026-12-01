@@ -16,6 +16,11 @@ use std::path::{Path, PathBuf};
 /// The folder of the files that were refused (CLIP-010).
 pub const QUARANTINE: &str = "quarantine";
 
+/// A picture drawn at most this wide and this high (CSS pixels) is small: an icon in a line of text, not a figure
+/// (CLIP-083). It is written with its size, `![[path|18x18]]` (EDIT-052, EDIT-165).
+const SMALL_WIDTH: u32 = 64;
+const SMALL_HEIGHT: u32 = 32;
+
 /// The files a clip made, vault-relative.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Written {
@@ -120,12 +125,22 @@ pub fn prepare(root: &Path, clip: &Clip, now: i64, tags: &[String]) -> Result<(S
     }
     let mut text = front(&lines, tags);
     text.push('\n');
-    if !title.is_empty() {
+    // CLIP-081: an article that starts with the page's own title says it once
+    if !title.is_empty() && !starts_with_heading(&body, &title) {
         text.push_str(&format!("# {}\n\n", escape(&title)));
     }
     text.push_str(&body);
     text.push('\n');
     Ok((text, images))
+}
+
+/// Whether the first line of `body` is a heading (`#` to `######`) with the words of `title`, ignoring case and the
+/// spaces between words (CLIP-081).
+fn starts_with_heading(body: &str, title: &str) -> bool {
+    let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let Some(first) = body.lines().next() else { return false };
+    let hashes = first.chars().take_while(|c| *c == '#').count();
+    (1..=6).contains(&hashes) && first[hashes..].starts_with(' ') && words(first[hashes..].trim()) == words(&escape(title))
 }
 
 /// The Markdown of the clip's HTML, with its pictures written below `root` (CLIP-046): what a note and a pasted web
@@ -164,11 +179,14 @@ pub fn render_body(root: &Path, clip: &Clip, now: i64) -> Result<(String, Vec<Pa
         made.insert(&image.src, Some(rel));
     }
 
-    let mut sink = |src: &str, alt: &str, _title: &str| match made.get(src) {
+    let mut sink = |src: &str, alt: &str, _title: &str, size: Option<(u32, u32)>| match made.get(src) {
         Some(Some(rel)) => {
             let words = caption(alt);
             let path = crate::vault::rel_to_string(rel);
-            if words.is_empty() {
+            // CLIP-083: a small picture keeps the size the page drew it at; the size form of Obsidian has no room for words
+            if let Some((w, h)) = size.filter(|&(w, h)| w <= SMALL_WIDTH && h <= SMALL_HEIGHT) {
+                format!("![[{path}|{w}x{h}]]")
+            } else if words.is_empty() {
                 format!("![[{path}]]")
             } else {
                 format!("![[{path}|{words}]]")

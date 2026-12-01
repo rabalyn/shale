@@ -87,7 +87,9 @@ fn seed(server: &FakeServer) {
     s.add_message("INBOX", dated("Invoice 2026", "Bob <bob@x.de>", "Please pay the invoice for the lecture hall.", 10), NOW - 4 * 86_400);
     s.add_message("INBOX", dated("Lunch plans", "Dora <dora@x.de>", "Pizza at noon, projector later.", 11), NOW - 3 * 86_400);
     s.add_message("INBOX", with_attachment(12), NOW - 2 * 86_400);
-    s.add_message("Sent", dated("Re: Invoice 2026", "ada@example.com", "Paid, thanks.", 13), NOW - 86_400);
+    // the answer went to Bob: he is somebody the person wrote to
+    let answer = String::from_utf8(dated("Re: Invoice 2026", "ada@example.com", "Paid, thanks.", 13)).unwrap().replace("To: ada@example.com", "To: Bob <bob@x.de>");
+    s.add_message("Sent", answer.into_bytes(), NOW - 86_400);
     s.add_message("Trash", dated("Old newsletter", "News <n@x.de>", "Unsubscribe me.", 5), NOW - 9 * 86_400);
     s.add_message("Trash", dated("Spam offer", "Spam <s@x.de>", "Buy now, a lot of text to be loaded.", 6), NOW - 8 * 86_400);
     s.add_message("[Gmail]/All Mail", dated("Invoice 2026", "Bob <bob@x.de>", "copy", 10), NOW - 4 * 86_400);
@@ -637,7 +639,7 @@ fn sound_bytes(ext: &str) -> Vec<u8> {
     v
 }
 
-// spec: MAIL-240
+// spec: MAIL-240, SEC-028
 #[test]
 fn mail_240_the_reading_pane_offers_the_player_for_every_audio_type_and_nothing_plays_by_itself() {
     let mut w = W::new("audio", true);
@@ -648,6 +650,8 @@ fn mail_240_the_reading_pane_offers_the_player_for_every_audio_type_and_nothing_
     cases.push(("Nameless sound".into(), "voice".into(), "audio/x-wav".into(), sound_bytes("wav"), true));
     cases.push(("Unknown sound".into(), "voice".into(), "audio/x-unknown".into(), vec![1, 2, 3], false));
     cases.push(("Plain text".into(), "notes.txt".into(), "text/plain".into(), b"hello".to_vec(), false));
+    // SEC-028: what is called a sound but starts like a playlist gets no player
+    cases.push(("Playlist".into(), "voice.mp3".into(), "audio/mpeg".into(), b"#EXTM3U\n#EXT-X-VERSION:3\n".to_vec(), false));
     {
         let mut s = w.server.state();
         for (subject, name, mime, data, _) in &cases {
@@ -673,7 +677,7 @@ fn mail_240_the_reading_pane_offers_the_player_for_every_audio_type_and_nothing_
             assert!(crate::media::is_audio(&file), "{subject}: the player knows it by its extension: {file:?}");
             last = Some(file);
         } else {
-            assert!(w.app.mail.att_audio.is_none(), "{subject}: nothing is copied");
+            assert!(w.app.mail.att_audio.as_ref().is_none_or(|a| a.files.iter().all(Option::is_none)), "{subject}: nothing is copied");
         }
         assert!(w.app.media.current().is_none(), "{subject}: nothing plays by itself");
     }
@@ -749,6 +753,56 @@ fn mail_240_the_player_plays_from_the_temp_copy_when_asked_and_leaving_the_messa
     assert!(w.app.media.current().is_none(), "the sound stopped");
     assert!(!file.exists(), "the copy is removed");
     assert!(w.app.mail.att_audio.is_none());
+}
+
+// spec: SEC-034
+#[test]
+fn sec_034_an_attachment_of_another_type_asks_first_with_no_as_the_default_and_a_program_never_opens() {
+    let fake = crate::opener::FakeXdgOpen::install();
+    let mut w = W::new("att-ask", true);
+    {
+        let mut s = w.server.state();
+        s.add_message("INBOX", with_sound("Archive", "bundle.zip", "application/zip", b"PK\x03\x04 zip"), NOW - 86_400);
+        s.add_message("INBOX", with_sound("Program", "setup.exe", "application/octet-stream", b"MZ\x90\x00"), NOW - 86_400);
+        s.add_message("INBOX", with_sound("Document", "paper.pdf", "application/pdf", b"%PDF-1.4"), NOW - 86_400);
+    }
+    w.sync_and_wait();
+    // a document opens at once
+    w.open_mail("Document");
+    w.frame(vec![]);
+    w.click("mail:att-open:0");
+    w.frame(vec![]);
+    assert!(!w.has("mail:open-ask-confirm"));
+    assert_eq!(fake.calls(1).len(), 1);
+    // an archive asks; Cancel and Esc open nothing
+    w.open_mail("Archive");
+    w.frame(vec![]);
+    w.click("mail:att-open:0");
+    w.frame(vec![]);
+    assert!(w.has("mail:open-ask-confirm") && w.has("mail:open-ask-cancel") && w.shows("Open this attachment?"));
+    assert_eq!(fake.recorded().len(), 1, "nothing opened yet");
+    w.click("mail:open-ask-cancel");
+    w.frame(vec![]);
+    assert!(!w.has("mail:open-ask-confirm") && fake.recorded().len() == 1);
+    w.click("mail:att-open:0");
+    w.frame(vec![]);
+    w.press(Key::Escape, Modifiers::NONE);
+    assert!(!w.has("mail:open-ask-confirm") && fake.recorded().len() == 1, "Esc is No");
+    // "Open anyway" opens the copy
+    w.click("mail:att-open:0");
+    w.frame(vec![]);
+    w.click("mail:open-ask-confirm");
+    w.frame(vec![]);
+    assert_eq!(fake.calls(2).len(), 2);
+    // a program is refused without a question
+    w.open_mail("Program");
+    w.frame(vec![]);
+    w.click("mail:att-open:0");
+    w.frame(vec![]);
+    assert!(!w.has("mail:open-ask-confirm") && fake.recorded().len() == 2, "a program never opens");
+    for c in fake.recorded() {
+        let _ = std::fs::remove_dir_all(PathBuf::from(&c[0]).parent().unwrap());
+    }
 }
 
 // spec: MAIL-053
@@ -2214,7 +2268,7 @@ fn compose_with_c_complete_an_address_send_with_ctrl_enter_and_the_mail_appears_
     assert_eq!(w.compose_field("to"), "", "the letter c was not typed into the window");
     assert!(w.shows("Ada Lovelace") && w.shows("ada@example.com"), "the sender is shown");
     assert!(w.compose_field("body").contains("-- \nAda"), "the signature is below the cursor");
-    // completion: "bo" offers Bob, from the addresses in the mail index; a click takes it
+    // completion: "bo" offers Bob, whom the person wrote to (a mail in Sent); a click takes it
     w.click("mail:compose:to");
     w.type_text("bo");
     w.frame(vec![]);
@@ -3016,7 +3070,7 @@ fn a_gnupg_call_that_waits_for_a_dialog_never_blocks_the_window_and_cancel_stops
     let script = dir.join("slow-gpg");
     crate::test_exec::write_script(&script, "#!/bin/sh\nexec sleep 60\n");
     let mut w = W::new("slow-gpg", true);
-    w.app.mail.gnupg = crate::mail::gpg::Gnupg { gpg: script.to_string_lossy().into_owned(), gpgsm: script.to_string_lossy().into_owned(), gpgconf: "/nonexistent/gpgconf".into(), home: None };
+    w.app.mail.gnupg = crate::mail::gpg::Gnupg { gpg: script.to_string_lossy().into_owned(), gpgsm: script.to_string_lossy().into_owned(), gpgconf: "/nonexistent/gpgconf".into(), home: None, offline: false };
     w.app.cfg.mail_encryption_consent = Some("2026-11-14 12:00".into());
     let alice = TestHome::new();
     let signed = testmail::pgp_signed(&alice, &alice.gen_pgp("Alice Test", "alice@example.org", "never", None), testmail::ENTITY);
@@ -4323,4 +4377,55 @@ fn job_032_the_browser_sign_in_is_a_listed_task_that_cancel_and_closing_the_dial
     assert!(secrets::mail_secret(&id, MailSecret::RefreshToken).is_some());
     secrets::clear_mail_secret(&id, MailSecret::RefreshToken);
     crate::mail::oauth::forget_source(&id);
+}
+
+// spec: MAIL-244
+#[test]
+fn an_answer_to_a_decrypted_mail_starts_encrypted() {
+    use crate::config::CryptoStandard;
+    use crate::mail::crypto::{Encryption, Security};
+    let (mut w, _smtp) = compose_world("answer-enc", 10);
+    w.app.cfg.mail_accounts[0].pgp_key = "0123456789ABCDEF0123456789ABCDEF01234567".into();
+    w.app.cfg.mail_encryption_consent = Some("2026-11-14 12:00".into());
+    w.frame(vec![]);
+    // a plain mail is answered plain
+    w.open_mail("Invoice 2026");
+    w.click("mail:reply");
+    w.until("the answer opens", |a| a.mail.compose.is_some());
+    let d = w.app.mail.compose.as_ref().unwrap().draft.clone();
+    assert_eq!((d.encrypt, d.quotes_encrypted), (false, false));
+    w.esc();
+    // the same mail, decrypted before: the answer starts encrypted
+    let msg = w.app.mail.open.as_ref().unwrap().msg.clone();
+    let store = w.app.mail.ready_store().unwrap();
+    let mut sec = Security::new();
+    sec.encryption = Encryption::Decrypted(CryptoStandard::OpenPgp);
+    store.save_decrypted(&msg, &store.read_raw(&msg).unwrap(), &sec, "2026-11-28").unwrap();
+    w.click("mail:reply");
+    w.until("the answer opens", |a| a.mail.compose.is_some());
+    let d = w.app.mail.compose.as_ref().unwrap().draft.clone();
+    assert_eq!((d.encrypt, d.quotes_encrypted, d.standard), (true, true, CryptoStandard::OpenPgp));
+    assert!(!crate::mail::compose::confirmations(&d).contains(&crate::mail::compose::Confirm::QuotesEncryptedInPlain), "encrypted: nothing to ask");
+    w.esc();
+    // without a key for it the answer is plain, and sending it asks first
+    w.app.cfg.mail_accounts[0].pgp_key.clear();
+    w.frame(vec![]);
+    w.click("mail:reply");
+    w.until("the answer opens", |a| a.mail.compose.is_some());
+    let d = w.app.mail.compose.as_ref().unwrap().draft.clone();
+    assert_eq!((d.encrypt, d.quotes_encrypted), (false, true));
+    assert!(crate::mail::compose::confirmations(&d).contains(&crate::mail::compose::Confirm::QuotesEncryptedInPlain));
+}
+
+// spec: MAIL-245
+#[test]
+fn the_address_completion_learns_only_the_people_that_were_written_to() {
+    let (mut w, _smtp) = compose_world("complete-sent", 10);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    assert!(w.compose_open());
+    let known: Vec<String> = w.app.mail.compose.as_ref().unwrap().contacts.iter().map(|c| c.1.to_lowercase()).collect();
+    assert!(known.contains(&"bob@x.de".to_string()), "the recipient of a mail in Sent is known: {known:?}");
+    for sender in ["dora@x.de", "carol@x.de", "n@x.de"] {
+        assert!(!known.contains(&sender.to_string()), "{sender} only wrote to the person: {known:?}");
+    }
 }

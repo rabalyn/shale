@@ -1,5 +1,5 @@
 #!/bin/sh
-# The machine-wide test lock (spec FORGE-025, #829): one test run at a time, so the 20 threads of a run
+# The machine-wide test lock (spec FORGE-031, #829): one test run at a time, so the 20 threads of a run
 # (RUST_TEST_THREADS) do not compete with the 20 of another one (two runs at once take twice as long each,
 # the pair finishes no sooner). Builds are not limited by it: they use the build slots.
 #   scripts/test-lock.sh run [--] <command> [args…]   wait for the lock, hold it while the command runs, say

@@ -1,15 +1,16 @@
 ---
 features:
-  - "Chat: read Matrix rooms (read-only)"
+  - "Chat: Matrix rooms"
 ---
 ![[chat-rooms.png]]
 
 Read your Matrix rooms next to your notes. The **Chat** icon (a speech bubble) is in the ribbon once
 a Matrix account has been added in **Settings → Matrix**. Back to [[Start here]].
 
-This version is read-only: it shows rooms, threads, replies, edits, deleted messages, reactions,
-pictures and files, and sends nothing you wrote to the server (no messages, no reactions, no "read"
-marks, no typing notice). Messages can be saved into the vault as notes
+It shows rooms, threads, replies, edits, deleted messages, reactions, pictures and files, and you can write
+(see **Writing messages** below: messages, replies, thread replies, reactions, and editing and deleting your own
+messages). Nothing is sent that you did not start yourself in the box or in a menu, and "read" marks and typing notices
+are off unless you turn them on. Messages can be saved into the vault as notes
 (see **Saving chats into the vault** below). New to it? [[Matrix at TU Darmstadt]] walks through the first
 sign-in, the verification and the first archived room (for any server, not only the TU's).
 Related: [[Feeds]] (Mastodon and Bluesky), [[Mail]].
@@ -78,8 +79,8 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
   tab; Shift or middle click opens it in a tab of its own. Without a room the right side says "Choose a room."
   A pinned Chat tab stays pinned and shows the other room itself; notes you open from it still open in a new tab. Tabs come back after a restart with their room.
 - **Notification settings are respected.** Shale reads each room's setting from your account (the "Notifications"
-  of a room in Element: all messages, mentions and keywords only, or muted) and keeps it up to date; it never
-  changes it. A room with *all messages* shows how many messages are unread; with *mentions and keywords only*
+  of a room in Element: all messages, mentions and keywords only, or muted) and keeps it up to date, also when
+  you change it in Element or on another device. A room with *all messages* shows how many messages are unread; with *mentions and keywords only*
   it counts only the messages that name you; a **muted** room has no count at all and shows a crossed-out
   speaker instead. A message that names you has its own look: `@1` in bold and in the warning colour (`4 @1`:
   four unread, one of them names you). The headings of the spaces, of the direct messages and of the other rooms,
@@ -88,8 +89,14 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
   center (see [[Notifications]]): the banner, the bell and, when you chose them, a sound and your system's
   notification. It says the room and who wrote, never what they wrote, and a click opens the room scrolled to
   the message. A muted room, or a room set to mentions only whose message does not name you, says nothing.
-  *Settings → Notifications → Chat messages* switches it off or sets how often it may speak. Change a room's setting in Element for now; Shale will do it itself when it
-  can send (#800).
+  *Settings → Notifications → Chat messages* switches it off or sets how often it may speak.
+- **Change a room's notification setting** in the **⋯** menu of the room's header, under **Notifications**: *All
+  messages*, *Mentions and keywords only* or *Mute*, the current one ticked (the room list's context menu, a
+  right click on a room, has the same three). The setting is saved in your account, so Element and your other
+  devices follow it. The room says **Saving…** until the server has taken it and the badge, the tick and the
+  crossed-out speaker change then, not at the click; if it could not be saved, a message says why and the room
+  stays as it was. Only this one setting is written: Shale creates no keyword and changes no setting for
+  all your rooms.
 - **Find a room**: type in the **Filter rooms** field above the list. It narrows the list to the rooms
   and direct messages whose name contains what you typed; upper and lower case and accents do not matter
   ("cafe" finds "Café"), and a space stays in the list when one of its rooms matches. **Esc** clears the field,
@@ -106,6 +113,11 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
 - Each message shows who wrote it and when. Replies quote the message they answer, an edited message
   says "(edited)", a deleted one says "Message deleted", reactions show their counts, and a message
   that cannot be read says why ("Unable to decrypt: …"). Scroll to the top for older messages.
+- In an encrypted room a message that cannot be vouched for has a small badge by its time: "⚠ unverified"
+  (the sender or their device is not verified), "⚠ not trusted" (the sending device is unknown or does
+  not match the sender) or "⚠ not encrypted" (the message was sent in the clear into an encrypted room).
+  Hover over it for the reason. Such a message may not be from who it says; verify the person (Settings →
+  Matrix) to get rid of the first two. A saved chat gets a `> [!caution]` line at the end of that message.
 - A message with a thread shows its number of replies; click it to read the thread beside the room.
 
 # Pictures and files
@@ -115,6 +127,169 @@ Pictures load when they come into view. A file shows its name and size; **Downlo
 file" first. Decrypted files stay in memory (a bounded cache; nothing decrypted is written to disk by Shale) until you save one. Formatted messages keep bold, italic, code and code blocks.
 
 Try it without an account: `shale --screenshot out.png --view chat` shows made-up rooms.
+
+# Writing messages
+
+![[chat-compose.png]]
+
+You can write in any room of a signed-in account, and in the demo account's rooms (**Settings → Matrix → Advanced → Add
+demo account**) to try it without a server. Everything here is built so that a message does not go out by accident, and so
+that you know who can read it.
+
+- The **input box** is under the room's timeline. It grows to six lines and then scrolls. What you type stays in
+  the box of its room while Shale runs (switching rooms keeps each draft) and is **never written to disk**. A message that
+  is empty or only white space is never sent.
+- You write **Markdown**: `**bold**`, `*italic*`, `` `code` ``, fenced code blocks, quotes (`>`), lists, links, `~~struck~~`
+  and tables with pipes. It goes out as the HTML subset that every Matrix client shows, and the plain text of the message is
+  your Markdown as typed. Raw HTML you type is sent as text. A link is a link only with `https`, `http`, `mailto`, `ftp` or
+  `magnet`; any other kind (`javascript:`, `file:`, `shale:`) is sent as its text.
+- What only Shale knows is **not passed on as if it rendered**: a callout (`> [!note] Title`) becomes a quote with its
+  title in bold, `[[a note]]` is its name (or its alias), never its path or content (but a link to exactly one file of your vault
+  attaches that file, see **Files as attachments** below), an embed `![[note]]` is just the
+  name (the note or picture is not sent), `%%comments%%` are dropped, and `$math$`, `==highlights==` and `#tags` stay the
+  text you typed.
+- **Preview** (a toggle below the box, on by default): shows what other clients will show, as it will be sent, with
+  every keystroke; a text over 20,000 characters says "Preview off for long text". Switch the default off with
+  **Settings → Matrix → Sending → Show a preview below the box**.
+- **Ctrl+Enter** (Cmd+Enter on macOS) sends and **Enter** adds a line; the hint under the box says which. Choose
+  **Enter** to send and Shift+Enter for a new line in **Settings → Matrix → Sending**. Enter never sends while an
+  input method (for Japanese, Chinese, Korean) has its candidate list open. The **Send** button works with either setting.
+- The **formatting bar** above the box has the buttons Bold, Italic, Code, Code block, Quote, List and Link. They write
+  **Markdown into the text** and nothing else (no HTML, nothing that only Shale knows), so what a button writes is what
+  you could have typed, and the preview shows it. With words selected a button wraps them (press again to unwrap them);
+  with none it puts the markers in and the cursor between them. Quote and List act on every line you selected, and a second
+  press takes the marker off. Code block puts a fence on lines of its own with the cursor after the opening fence, for the
+  language; Link writes `[text](https://)` with the address selected. **Ctrl+B**, **Ctrl+I**, **Ctrl+E** (code) and
+  **Ctrl+K** (link) press the buttons while the box has the keyboard (Cmd on macOS); you can change them in
+  **Settings → Keybindings** (the group *Chat input box*), and the tooltips show them.
+- **Emoji**: the smiley button under the box opens a picker with the emoji grouped as Unicode groups them and a search
+  field that finds by name or shortcode, ignoring case and accents. A click or Enter puts the emoji at the cursor and the
+  picker stays open until Esc or a click outside; a right click (or a long press) on an emoji that has skin tones offers
+  them. The recently used emoji come first; that list is kept only while Shale runs and is never written to disk. Emoji
+  that your fonts cannot draw are not offered. Typing `:` and two letters (`:sm`) opens a list of up to eight emoji under
+  the cursor: Up and Down choose, **Tab or Enter** take one (Enter then does not send), Esc closes. A finished `:smile:`
+  becomes the emoji when you type the last colon. The message carries the emoji itself, not the shortcode, and nothing
+  is completed in code, in a link address or in a time like `10:30`.
+![[chat-emoji.png]]
+
+- **Links with `[[`**: typing `[[` opens the same list of your notes and files as the notes editor does, under the cursor
+  (type a `.` in the name to see files too). Up and Down choose, **Tab or Enter** take an entry (Enter then does not send),
+  Esc closes. The entry is written as a link, and when it names a file of your vault the **chip** of **Files as attachments**
+  below appears under the box. The list shows only what that chip would accept: a name that two files have (write the folder),
+  a file that is gone or has become a link to somewhere outside the vault, and anything in a hidden folder are left out. Nothing
+  is completed inside code, in the address of a link, or when no vault is open. A box that sends no file (the box of a thread,
+  a box with a "Replying to" strip, or one that edits a message) lists **notes only**, each row says "plain link, no file", and
+  the link goes as the plain text of its name.
+![[chat-link-list.png]]
+
+- **Undo window**: after the send key or **Send**, the message is **not** sent. It waits on your computer for 5 seconds
+  (**Settings → Matrix → Sending → Undo window**, 0 to 30; 0 sends at once). A line under the timeline says "Sending in 4 s…"
+  with **Undo** (the text comes back into the box and nothing has left your computer) and **Send now**. Messages leave
+  in the order you wrote them, also when you change room, tab or view meanwhile (the line then names the room). When you
+  close the window with messages waiting, Shale asks "N messages are waiting to be sent: Send now, Discard, Cancel"; signing
+  out or removing the account discards them and says so. A message that cannot be handed over when its time is up
+  (the account is not connected, or the room is not encrypted any more) is not lost: it goes back into the box with the reason.
+- **Sending, failing, retrying**: once the hold is over the message shows in the timeline at once, as yours, with
+  "Sending…". When the server has it, it is a normal message (no second copy). If the connection is down it says "Waiting for
+  the connection…" and goes out by itself when it is back; a message still waiting when you quit goes out the next time the
+  account connects (the timeline says so). **Cancel** takes back a message that has not been sent. A message that failed says
+  "Not sent:" with the reason in words (no connection, the server refused it, too large, a trust problem, or something else)
+  and offers **Retry** and **Discard**. A message you sent is saved to a chat note (see below) only when the server's own copy
+  comes back with the sync: one that was undone or discarded is in no note.
+- **Edit your own message**: right-click a message of yours that is a text (not a file, not one that is still sending) and choose
+  **Edit**. The box then holds the message as you typed it, a strip says "Editing your message" with **Cancel**, and **Send** is
+  **Save**. Saving works like sending: the same Markdown rules, the same key, the same undo window ("Saving in 4 s…" with
+  **Undo**, which puts the box back in edit mode). A text you did not change sends nothing. What you had typed before is kept and comes back
+  when the edit ends. The message then shows the new text with "(edited)". An edit is **not** a deletion: the earlier text stays
+  visible to others in their edit history ("Earlier versions stay visible to others"), on the server, and in your vault's file
+  history for as long as the holding window of deleted messages allows. If Shale cannot hand the edit over, it goes back into
+  the box with the reason. You edit only your own messages, at any age.
+- **Delete your own message**: right-click it and choose **Delete…**. A question names the room: "Delete this message for
+  everyone in ‹room›? Other clients will show it as deleted." It also says that Shale removes its own copies of the text
+  once the server confirms the deletion, and lists what no deletion can reach (see [[Chat#Deleted messages]]). You may add a reason, which the room
+  sees. **Cancel** has the keyboard; there is no undo window, because a deletion cannot be taken back. The message says
+  "Deleting…" until the server's deletion arrives and then "Message deleted". **Shale purges its copies when that deletion
+  arrives from the server, not when you click**: a deletion the server refuses (you may not delete it) purges nothing, and the message
+  stays. A message that is not sent yet is not deleted but cancelled (**Cancel** under it). Messages of other people are not
+  deleted or edited from Shale.
+![[chat-edit.png]]
+![[chat-delete.png]]
+- **Reply to a message**: right-click any message you can read (not a deleted one, not one that cannot be decrypted) and choose
+  **Reply**. A strip above the box says "Replying to Ben: the first line of his message" with a **✕** that drops it. The reply
+  goes through the same Markdown rules, the same key and the same undo window as any message (**Undo** puts the strip back too);
+  other clients show it with a quote of the message, and the person you answer is mentioned, so their client may notify them
+  (not when you answer yourself). Your own timeline shows the reply with the quote above it.
+![[chat-reply.png]]
+- **Reply in a thread**: **Reply in thread** in the same menu opens the thread's panel beside the room for that message, with
+  the keyboard in the panel's box. A message that has no thread yet becomes the root of one with your first reply. The panel's box
+  is a box like the room's (its own draft per thread, the same key, undo window, warnings and states, and the same **Reply**
+  for a message inside the thread); what you write there is a reply in the thread, shown in the panel, and as the count and the
+  latest reply under the root in the room. If the thread's first message was deleted, the box says so and is off. In the panel
+  your own messages can be deleted but not edited yet.
+![[chat-thread-box.png]]
+- **React to a message**: move the pointer over a message: a bar at its top right offers six emoji (👍 ❤ 😂 😮 😢 🎉) and a button for the
+  whole emoji picker; **React…** in the message's menu opens the same picker. A click on an emoji puts your reaction on the message; a click on a
+  chip under a message (it shows who reacted on hover, and is highlighted when it is yours) adds yours or takes it back. There is no undo window and
+  no question: click again to undo. If the server refuses it, a message says why and the chip is as it was. A deleted message and one that cannot
+  be read take no reaction.
+![[chat-react.png]]
+- **In your chat notes** (see below) all of this arrives with the sync like anyone else's messages: a reply has its quote line (with a link when the
+  message it answers is in the note), a thread reply says it is one, reactions are counted under the message, and a reaction you add or take back, or
+  a message you edit, changes the block where it is. The local echo of a message you just sent is never in a note.
+- **Is the room encrypted?** A room that is **not encrypted** says so above the box, in the warning colour: "This room is
+  not encrypted. The server and its administrators can read what you send.", and the **Send** button carries an open lock.
+  An encrypted room says "Encrypted" with a closed lock. While the device cannot tell yet, the box is off and says why.
+- **Your device**: a device that is not verified may send, but other people see a warning on your messages, and the box says
+  so. Sending never starts a verification or creates keys; the banner above the box (see [[Chat#Verify this device]]) stays.
+- **Who gets the key of an encrypted message** follows **Element X**: the message goes to every device of the people in the room,
+  except that a send **fails** when a person *you verified* has a new device that is not signed by them, or has a new identity.
+  Shale then says whose device or identity it is and offers **Withdraw verification…** or **Pin the new identity…** (each asks first, naming
+  the person), then **Retry**; it never does either by itself and never sends to that device without one of them. The switch
+  **Settings → Matrix → Sending → Exclude insecure devices when sending** (off by default, as in Element X) sends keys only to
+  devices that their owner has signed and shows messages of devices that are not cross-signed as unreadable; the box then says
+  "Devices that are not cross-signed cannot read your messages." Changing it ends the connection of the accounts and builds it
+  again; messages that wait are not lost.
+- **Read receipts** (**Settings → Matrix → Sending → Read receipts**, `off` by default): `private` or `public` tells the
+  server that you read the room **only** for the room that is open in the focused window, scrolled to its last message, after it was shown for 2 seconds. Never for a room in the
+  background and never by the archive. With `off` Shale's own unread counts still reset when you read a room here; other clients
+  keep showing it as unread.
+- **Typing notices** (**Settings → Matrix → Sending → Tell the room while I type**, off by default): when on, the room sees that you type
+  (at most one notice every 4 seconds, ended when the box is idle for 5 seconds, sent, emptied, left or the account goes offline).
+  Off sends nothing, not even the end of a notice. The notices of others are not shown.
+- **Saving a chat to notes stays read-only** toward the server: archiving, searching and the notification center never send a
+  message, a receipt or a typing notice; only what you start in the box and the menu of a message does.
+- **Files as attachments**: a `[[link]]` in the box to **one file of your vault** (`[[Report.pdf]]`, `[[Notes/Plan]]`, a note
+  or a picture) sends that file, as a message of its own **after** your text. Under the box a **chip** shows the file's name,
+  kind and size, with a cross that takes the link out of the text. A link that names no file, several files of the same name
+  (write the folder too), a folder, or something outside the vault is shown in red with the reason and goes as the plain text of
+  its name, never as a file. Only the file you linked leaves: the notes and files that a note links or embeds, its backlinks,
+  its folder and its attachments are **not** sent (a chip for a note says "It links to 3 other files; they are not sent."). Files
+  are read through the vault only: nothing outside it, nothing hidden (`.shale/` and other folders whose name starts with a
+  dot), and a symbolic link, or a file in a folder that is a link, is not followed and is refused with the reason on its chip. A file is read within a size limit (the server's, never more than 25 MB), and the name that goes out is one line without hidden or control characters. The message carries the file's **name** and type, not its path,
+  front matter or note id; a note goes as `m.file` with its Markdown exactly as it is on disk, a picture as `m.image`. In an
+  encrypted room the file is encrypted before it leaves.
+![[chat-confirm.png]]
+- **Every file asks first**: pressing Send opens a **question for each file**, one after the other, also for a file you sent a moment
+  ago. It names the room and the account, whether the room is encrypted ("Encrypted: only the room's devices can read it", or
+  "**NOT encrypted: the server and its administrators can read it**" in the warning colour), how many people will receive the file,
+  the file and its size (and the most that can be sent: what the server takes, never more than 25 MB). **Cancel has the focus**, so Enter says no, and the key that sends the box
+  does not answer it. Nothing is remembered: there is no "don't ask again" and no "yes to all". **Cancel** at any of them ends the whole
+  send: nothing was sent, and the text and the chips stay in the box. Only after the last **Send file** does the text go (through the undo
+  window above) and the files after it. A file larger than the server takes, or larger than the 25 MB that Shale sends at most, is refused, naming the file and the limit. If a file changed after you
+  answered, it is **not** sent: the question comes again with the file as it is now.
+- **The personal-data check**: for a note the question runs the same check as publishing a site (see [[Publishing a vault]]) before
+  its button is enabled, on this computer and offline. When it finds something (an address, a phone number, an IBAN…) it lists
+  what, where and a preview, and **Send anyway (I checked)** works only after you used **Open the note** (it opens in a tab) and the
+  question was asked again. Notes of the chat archive (below your chat folder, `type: chat-messages`) and guarded data (address books,
+  the ticket folder, imported mail and tickets) always need this step, finding or not. A choice that publishing remembers is not used
+  here. If the check cannot run, fails or takes too long, the note is **not sent** and the question says why; there is no switch that
+  skips it. A picture, a PDF or an archive is not read for personal data ("Not checked for personal data (a picture)"); it is only
+  checked by where it lies.
+- **While it uploads**: the file is a task in the **corner indicator** ("Sending *name*… (40 %)") with **Cancel**, and the timeline
+  shows your file as yours with "Uploading *name* 40 %" and **Cancel**; when it has gone it is a normal message. Cancel before the
+  file left sends nothing. Closing the window while a file waits asks first, like for a message that is held. When the server refuses
+  a file, or it cannot be handed over, you are told in words what happened; an error never holds the text of a message or the
+  content of a file.
 
 # Saving chats into the vault
 
@@ -185,7 +360,15 @@ already written stay. Nothing is written before the consent.
   (250 MB by default), or one whose size the message does not give, is left alone; save it by hand from its
   message, whatever its size. The room's header and Settings → Matrix say how many files are still being
   saved and which ones could not be, with **Retry**. A file is saved once: restarting Shale or the sync
-  never fetches it again. Switch the setting off and nothing is fetched.
+  never fetches it again. Switch the setting off and nothing is fetched, unless a room says otherwise (below).
+- **Right-click a room** in the room list (the Chat tab or the sidebar's Chat pane) for its archive menu:
+  **Archive this room automatically** (ticked while on; switching it on asks for the consent, as the ⋯ menu does),
+  **Save attachments** (**On**, **Off** or **As the account**, which says what the account's setting is now),
+  **Search this room's history**, **Open the room's archive folder** (only when the room has one; your file manager
+  shows it) and **Archive settings…** (Settings → Matrix). A room's own choice for attachments overrules the
+  account's setting for that room only, so a room can save its files while the account does not, or the other way
+  round. It is kept with the room's automatic archive, so the choices are dimmed until the room is archived, and
+  **Stop** brings the room back to **As the account**.
 
 ![[chat-archive-settings.png]]
 - The folder (`Chat` by default) is set in Settings → Matrix. Chat notes are private for
@@ -202,11 +385,13 @@ already written stay. Nothing is written before the consent.
 # Deleted messages
 
 Sometimes a password is shared in a chat and deleted a minute later. A message that is deleted in Matrix
-must not stay in your vault, so Shale removes it from **everything it keeps**, without asking:
+must not stay in your vault, so Shale removes it from **everything it keeps**, without asking. This is the same
+for a message of **yours** that you delete from Shale (see [[Chat#Writing messages]]): the purge starts when the server's deletion comes
+back with the sync, not at your click.
 
 - Its note says *Message deleted* (the open note changes in its tab). A reply that quotes it, in any note of the vault, keeps its link
   to it, but not the preview of its text; a copy of the message saved by hand loses it too.
-- The picture or file that was saved into `z_media/` is deleted (unless one of your own notes links it).
+- The picture or file that Shale saved for that message into `z_media/` is deleted, and only that one (never a file the text of a message names, and not when any note of yours, a board or a link in another message names it).
 - The undo steps of that note are dropped, so no **Undo** brings the text back. The copies of the note and of the
   file in `.trash/` lose it too. If the clipboard holds the text, it is emptied.
 - **The file history and git history on your computer.** The older versions of the note are rewritten without the
@@ -229,7 +414,7 @@ history and force-pushes)** in Settings → Matrix → Deleted messages, by typi
 rewrites and where it pushes, and does it only when you say **Rewrite and push**. The push is made only while
 the server still is as it was when you were asked; if it moved, nothing happens and Shale says so. Every commit
 after the first rewritten one gets a new id. Your **other devices** with Shale notice the rewrite in their next
-sync (a file `.shale/rewrites.json` in the vault tells them) and rewrite their own copy: what they have not
+sync (a file `.shale/rewrites.json` in the vault tells them, and Shale believes it only when the remote's history really lost what it names, and then only for notes of the vault and files below `z_media/` and `.trash/`) and rewrite their own copy: what they have not
 synced yet is kept and put on top, and nothing is merged back from the old history. Until then, and on a device
 that is off, the old history is still there.
 
@@ -237,3 +422,5 @@ that is off, the old history is still there.
 removes what it keeps, and leaves a deleted message in the Matrix server's hands (a redaction is the server's job).
 
 Related: [[Settings reference]] lists what Settings → Matrix keeps.
+
+Saved chat notes and the pictures and files saved with them are readable only by you (file mode 0600 on Linux and macOS; on Windows the access list names only you). A note you edit later keeps that.

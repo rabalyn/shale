@@ -4,7 +4,25 @@
 # there and pushes `main` only when all of them pass. One landing at a time: a lock in the git
 # folder makes a second `land.sh` (another agent) wait.
 #
-#   scripts/land.sh [--release] [--no-env-tests] <branch>…
+#   scripts/land.sh [--release] [--no-env-tests] [--fail-fast] <branch>…
+#   scripts/land.sh --check-only [--release] [--no-env-tests] [--fail-fast] <branch>
+#   scripts/land.sh --rerun-failed [--no-env-tests] <branch>
+#
+# Every failure in one run (FORGE-024, #859): the checks below all run even after one failed (keep-going,
+# for a landing and a check alike; --fail-fast stops at the first failure as before). The output of each
+# step is also kept in a log file (`<git dir>/land/logs/`, `check-logs/` for a check), and a run that
+# failed ends with a summary of every failed step, test and podman suite with the log of each, and writes
+# `failed-tests.txt` (`<nextest binary id> <test>` per line), `failed-suites.txt` and `failed-steps.txt` in
+# `<git dir>/land/`, each starting with `# <branch>`. A landing still pushes `main` only when every check
+# passed. --check-only is the check for a batch branch (`dev/<name>`): it merges the branch into the current
+# `origin/main` in a worktree of its own, exactly as a landing does (so its result holds for the landing,
+# and a conflict is reported the same way), runs every check and says the result, but never makes the
+# lines-of-code commit, never pushes and never moves the local `main`. It has a lock, a worktree and a
+# sandbox of its own, so a landing never waits for it (they share only the build folder, which cargo
+# locks while it builds). --rerun-failed merges again (the branch may have been fixed since) and runs only
+# the tests of `failed-tests.txt` (nextest filterset `binary_id(=ID) & test(=NAME)` for each, exact) and the
+# podman suites of `failed-suites.txt`, then updates the files; other failed steps (fmt, clippy, …) are
+# listed, not run again: fix them and run --check-only. It needs the record of the same branch.
 #
 # A branch is a local branch if one has the name, else `origin/<branch>`, else any commit.
 # The checks: every new commit names an issue (FORGE-008), a changed or removed property test changes
@@ -12,13 +30,15 @@
 # (`.ok();`, `cfg!(test)`, `#[allow(`, `#[coverage(off)]`, a bare `#[ignore]`) without a `pattern-ok: reason` comment or commit line
 # (DEV-060; `let _ =` and `_ =>` are only listed for review), `cargo fmt --check` (also of `tools/matrix-seed`, whose clippy runs when the change touches it), clippy with
 # `-D warnings` for Linux (also with `--features bench` and without the default feature `matrix`), and for macOS and Windows (`scripts/cross-check.sh`), the Word schemas of the docx tests fetched into their cache (`scripts/validate-docx.sh --fetch`, DEV-036), `cargo nextest run --locked --no-fail-fast` (#451; cargo-nextest is required, a landing without it stops at the start; `--test-threads` from RUST_TEST_THREADS or the cargo config's [env], because nextest does not read it itself; also `cargo test --features bench bench::` when the change touches the harness or the build, `scripts/bench-tests-wanted.sh` (BUILD-035, #449), or with --release, and also `cargo test --release` with --release, CHAT-008), and the real-server
-# suites of tests/caldav-env, tests/mail-env and tests/forgejo-env, the LuaLaTeX suite of tests/tex-env, the Playwright suite of the browser extension (tests/ext-env, no network at test time) and the suite `matrix_env` against the
+# suites of tests/caldav-env, tests/mail-env, tests/forgejo-env and tests/zammad-env, the LuaLaTeX suite of tests/tex-env, the Playwright suite of the browser extension (tests/ext-env, no network at test time) and the suite `matrix_env` against the
 # Matrix test stack on the homelab (CHAT-240; no podman stack, the LAN and ~/.config/shale-test/matrix-env.env), each only when the
 # change touches its code or environment (`.forgejo/scripts/env-tests.sh suites`, #447); --no-env-tests skips them and
 # says so. When they passed, a last step makes the lines-of-code report (DEV-045, `cargo run -q --locked
 # --example loc_report -- --out docs/loc-report.md`) and, when `docs/loc-report.md`, `docs/loc-history.svg`
 # or `docs/loc-history.tsv` (the chart per tag and its counts, DEV-046) changed, commits them on
 # top of the merge as `no-issue: lines-of-code report for <branch> (DEV-045)`; it is pushed with the merge.
+# After the tests, `scripts/userguide-site.sh --check` builds the user guide as a website with its own settings (DEV-062, #831: the
+# program's site export and Hugo, offline, no Pagefind; it says so and passes when `hugo` is missing).
 # The checks (and the podman suites) run with XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_CACHE_HOME and
 # XDG_STATE_HOME pointed at a fresh empty folder in `<git dir>/land/xdg-sandbox` (with `containers` in its data and config
 # folders linked to the real ones when they exist: rootless podman keeps its images there), and a last step fails the landing when
@@ -33,6 +53,7 @@
 # The worktree and the build folder stay in `<git dir>/land/`, so the next landing builds only
 # what changed. Environment, for the test of this script: LAND_REMOTE (default origin),
 # LAND_CHECK_CMD (a shell command run in the worktree instead of the checks above; the user's-folders check still follows),
+# LAND_ENV_TESTS_SH (the script `run` of the podman suites, default .forgejo/scripts/env-tests.sh; the test of --rerun-failed),
 # LAND_REPORT_CMD (a shell command run in the worktree instead of the report command of DEV-045),
 # SHALE_LAND_LOCK_HELD=<pid of the parent> (the parent holds the lock already: release scripts).
 #
@@ -49,18 +70,30 @@ REMOTE=${LAND_REMOTE:-origin}
 LAND_SCRIPTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 RELEASE=no
 ENV_TESTS=yes
+MODE=land
+KEEP_GOING=yes
 BRANCHES=()
 for a in "$@"; do
   case $a in
     --release) RELEASE=yes ;;
     --no-env-tests) ENV_TESTS=no ;;
+    --check-only) MODE=check ;;
+    --rerun-failed) MODE=rerun ;;
+    --keep-going) KEEP_GOING=yes ;;
+    --fail-fast) KEEP_GOING=no ;;
     -h|--help) sed -n '2,/^set -euo/{/^#/p}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "land.sh: unknown option $a" >&2; exit 2 ;;
     *) BRANCHES+=("$a") ;;
   esac
 done
 if [ ${#BRANCHES[@]} -eq 0 ]; then
-  echo "usage: scripts/land.sh [--release] [--no-env-tests] <branch>…" >&2
+  echo "usage: scripts/land.sh [--release] [--no-env-tests] [--fail-fast] <branch>…" >&2
+  echo "       scripts/land.sh --check-only [--release] [--no-env-tests] <branch>" >&2
+  echo "       scripts/land.sh --rerun-failed [--no-env-tests] <branch>" >&2
+  exit 2
+fi
+if [ "$MODE" != land ] && [ ${#BRANCHES[@]} -ne 1 ]; then
+  echo "land.sh: --check-only and --rerun-failed take exactly one branch" >&2
   exit 2
 fi
 
@@ -74,8 +107,19 @@ fi
 
 COMMON=$(git rev-parse --path-format=absolute --git-common-dir)
 HOME_DIR="$COMMON/land"
-WT="$HOME_DIR/worktree"
 mkdir -p "$HOME_DIR"
+# A landing and a check (--check-only, --rerun-failed) share the build folder (cargo serializes its
+# own builds there) and nothing else: each has a worktree, a sandbox of user folders, a lock, a
+# record of the running step, a history and a folder of step logs of its own, so a check never
+# waits for a landing nor a landing for a check (FORGE-024).
+if [ "$MODE" = land ]; then P=""; else P="check-"; fi
+WT="$HOME_DIR/${P}worktree"
+LOCK_FILE="$HOME_DIR/${P}lock"
+LOGS="$HOME_DIR/${P}logs"
+FAILED_TESTS="$HOME_DIR/failed-tests.txt"
+FAILED_SUITES="$HOME_DIR/failed-suites.txt"
+FAILED_STEPS="$HOME_DIR/failed-steps.txt"
+ENV_TESTS_SH=${LAND_ENV_TESTS_SH:-.forgejo/scripts/env-tests.sh}
 export CARGO_TARGET_DIR="${LAND_TARGET_DIR:-$HOME_DIR/target}"
 
 # The TeX Live mirror (DEV-025, #371): SHALE_TEX_MIRROR, else the file `tex-mirror` in $HOME_DIR.
@@ -115,7 +159,7 @@ fi
 if [ "${SHALE_LAND_LOCK_HELD:-}" = "$PPID" ]; then
   echo "(the landing lock is held by the release script that started this)"
 else
-  exec 9>"$HOME_DIR/lock"
+  exec 9>"$LOCK_FILE"
   if ! flock -n 9; then
     echo "Another landing is running; waiting for it…"
     flock 9
@@ -131,9 +175,9 @@ remove_worktree() {
 # step start; tab-separated, written atomically), `current.steps` collects `name<TAB>seconds<TAB>
 # status` of every step (the checks run in a subshell, so it is a file), and when a branch's
 # landing ends one line goes to `history.tsv`. None of this may fail a landing: errors are ignored.
-CURRENT="$HOME_DIR/current"
-STEPS="$HOME_DIR/current.steps"
-HISTORY="$HOME_DIR/history.tsv"
+CURRENT="$HOME_DIR/${P}current"
+STEPS="$HOME_DIR/${P}current.steps"
+HISTORY="$HOME_DIR/${P}history.tsv"
 CUR_BRANCH=""
 CUR_START=0
 RESULT=error
@@ -143,10 +187,11 @@ STEP_T0=0
 write_current() {
   { printf '%s\t%s\t%s\t%s\n' "$CUR_START" "$CUR_BRANCH" "${1//$'\t'/ }" "$2" > "$CURRENT.tmp" && mv -f "$CURRENT.tmp" "$CURRENT"; } 2>/dev/null || true
 }
-# A step's line in $STEPS: name, seconds, status, and (FORGE-025) what else was busy when it started:
-# `lock:<yes|no|?>,slots:<n|?>` (the test lock held by another run, the build slots in use), "" when unknown.
+# A step's line in $STEPS: name, seconds, status, the log file ("" for a step without one), and (FORGE-031) what
+# else was busy when it started: `lock:<yes|no|?>,slots:<n|?>` (the test lock held by another run, the build
+# slots in use), "" when unknown.
 record_step() {
-  { printf '%s\t%s\t%s\t%s\n' "${1//$'\t'/ }" "$(($(date +%s) - $2))" "$3" "${4:-}" >> "$STEPS"; } 2>/dev/null || true
+  { printf '%s\t%s\t%s\t%s\t%s\n' "${1//$'\t'/ }" "$(($(date +%s) - $2))" "$3" "${4:-}" "${5:-}" >> "$STEPS"; } 2>/dev/null || true
 }
 step_context() {
   local lock slots
@@ -163,7 +208,7 @@ begin_step() {
 }
 end_step() {
   [ -n "$STEP_NAME" ] || return 0
-  record_step "$STEP_NAME" "$STEP_T0" "$1" "$STEP_CTX"
+  record_step "$STEP_NAME" "$STEP_T0" "$1" "" "$STEP_CTX"
   STEP_NAME=""
 }
 start_landing() {
@@ -172,6 +217,8 @@ start_landing() {
   RESULT=error
   STEP_NAME=""
   { : > "$STEPS"; } 2>/dev/null || true
+  rm -rf "$LOGS"
+  mkdir -p "$LOGS"
 }
 finish_landing() {
   [ -n "$CUR_BRANCH" ] || return 0
@@ -183,9 +230,9 @@ finish_landing() {
     failed=""
     [ "$RESULT" = failed ] && failed=$(awk -F'\t' '$3 != 0 { print $1; exit }' "$STEPS" 2>/dev/null)
     fields=$(awk -F'\t' '{ printf "\t%s=%s", $1, $2 }' "$STEPS" 2>/dev/null)
-    # appended after the step fields (FORGE-025): `ctx[<step>]=lock:<yes|no|?>,slots:<n|?>`, which no reader of
+    # appended after the step fields (FORGE-031): `ctx[<step>]=lock:<yes|no|?>,slots:<n|?>`, which no reader of
     # the `name=seconds` fields takes for a step, as it does not end in `=<digits>`
-    fields="$fields$(awk -F'\t' '$4 != "" { printf "\tctx[%s]=%s", $1, $4 }' "$STEPS" 2>/dev/null)"
+    fields="$fields$(awk -F'\t' '$5 != "" { printf "\tctx[%s]=%s", $1, $5 }' "$STEPS" 2>/dev/null)"
     printf '%s\t%s\t%s\t%s\t%s\t%s%s\n' "$CUR_START" "$end" "$CUR_BRANCH" "$RESULT" "$failed" "$load" "$fields" >> "$HISTORY"
   } 2>/dev/null || true
   CUR_BRANCH=""
@@ -197,22 +244,35 @@ on_exit() {
 }
 trap on_exit EXIT
 
-# One check: its name, then the command. A failing one ends the checks with its name. Every
-# step returns its own status, so this holds without `set -e`, which bash ignores in a function
-# called from `if` (a failing `cargo test` once let a branch land).
+# One check: its name, then the command. Its output goes to the screen and to a log file of its
+# own in $LOGS (the summary of failures names it, FORGE-024). A failing one is reported with its
+# name. Every step returns its own status, so this holds without `set -e`, which bash ignores in a
+# function called from `if` (a failing `cargo test` once let a branch land).
 step() {
-  local name=$1 t0 rc=0 ctx
+  local name=$1 t0 rc=0 log ctx
   shift
+  log="$LOGS/$(printf '%02d' $(($(ls "$LOGS" 2>/dev/null | wc -l) + 1)))-$(printf '%s' "$name" | tr -c 'A-Za-z0-9' '-' | cut -c1-50).log"
   echo "-- $name"
   ctx=$(step_context)
   t0=$(date +%s)
   write_current "$name" "$t0"
-  "$@" || rc=$?
-  record_step "$name" "$t0" "$rc" "$ctx"
+  { "$@" && :; } 2>&1 | tee "$log" && :
+  rc=${PIPESTATUS[0]}
+  record_step "$name" "$t0" "$rc" "$log" "$ctx"
   if [ "$rc" != 0 ]; then
     echo "land.sh: check failed: $name" >&2
     return 1
   fi
+}
+
+# A check of a list: when it fails the list goes on (keep-going, the default, FORGE-024), so that
+# one run reports every failure; with --fail-fast it ends the list at the first failure. The list
+# ends with a non-zero status when any check failed (ANY_FAILED).
+ANY_FAILED=no
+s() {
+  step "$@" && return 0
+  ANY_FAILED=yes
+  [ "$KEEP_GOING" = yes ]
 }
 
 # The checks run with the user's folders of the XDG standard (settings, data, cache, state) pointed
@@ -221,7 +281,7 @@ step() {
 # write there instead and fail the landing. HOME stays (cargo and rustup need it). The unit tests
 # are kept away from the real folders by `src/userdirs.rs` as well; this is the second net, for what
 # bypasses it (a test that starts the real program, a new way to name a folder).
-XDG_SANDBOX="$HOME_DIR/xdg-sandbox"
+XDG_SANDBOX="$HOME_DIR/${P}xdg-sandbox"
 no_user_folders_touched() {
   local d found=""
   for d in config data cache state; do
@@ -293,6 +353,24 @@ keep_test_times() {
   } || true
 }
 
+# The tests as two steps (FORGE-032, #830): `nextest build` compiles the test binaries (outside the test lock), then the
+# step $1 runs them under the machine-wide test lock (FORGE-031). The rest of the arguments go to `cargo nextest run`.
+# When the compile fails the tests are not run: the list ends with a failure (and goes on after it unless --fail-fast).
+# Only the full run (`nextest run`) keeps the test times, a run of a few tests again would spoil the trend.
+nextest_steps() {
+  local run_name=$1
+  shift
+  if step "nextest build" nextest_build; then
+    s "$run_name" nextest_in_private_tmp "$@" || { [ "$run_name" != "nextest run" ] || keep_test_times; return 1; }
+    [ "$run_name" != "nextest run" ] || keep_test_times
+  else
+    ANY_FAILED=yes
+    [ "$KEEP_GOING" = yes ] || return 1
+    echo "-- $run_name did not run: the tests did not compile"
+  fi
+  return 0
+}
+
 # The checks of FORGE-011 on the merged tree in the current folder, then the check of the user's
 # folders (DEV-047). Every test runs in the environment of XDG_SANDBOX.
 checks() {
@@ -305,7 +383,11 @@ checks() {
   [ ! -d "$real_config/containers" ] || ln -s "$real_config/containers" "$XDG_SANDBOX/config/containers"
   export XDG_CONFIG_HOME="$XDG_SANDBOX/config" XDG_DATA_HOME="$XDG_SANDBOX/data" XDG_CACHE_HOME="$XDG_SANDBOX/cache" XDG_STATE_HOME="$XDG_SANDBOX/state"
   touch "$XDG_SANDBOX/started"
-  run_checks "$1" && step "the tests left the user's folders alone (DEV-047)" no_user_folders_touched || rc=1
+  # $2 is the list of checks: run_checks, or run_rerun for --rerun-failed
+  ANY_FAILED=no
+  "${2:-run_checks}" "$1" || rc=1
+  s "the tests left the user's folders alone (DEV-047)" no_user_folders_touched || rc=1
+  [ "$ANY_FAILED" = no ] || rc=1
   drop_test_homes
   return $rc
 }
@@ -325,57 +407,51 @@ run_checks() {
   local base=$1 line
   if [ -n "${LAND_CHECK_CMD:-}" ]; then
     while IFS= read -r line; do
-      step "$line" sh -c "$line" || return 1
+      s "$line" sh -c "$line" || return 1
     done <<< "$LAND_CHECK_CMD"
-    # the test of the nextest steps (FORGE-026): the same two steps with the commands of the test
+    # the test of the nextest steps (FORGE-032): the same two steps with the commands of the test
     if [ -n "${LAND_NEXTEST_RUN_CMD:-}" ]; then
-      step "nextest build" nextest_build || return 1
-      step "nextest run" nextest_in_private_tmp || { keep_test_times; return 1; }
-      keep_test_times
+      nextest_steps "nextest run" || return 1
     fi
     return 0
   fi
-  step "commits name an issue (FORGE-008)" sh .forgejo/scripts/check-commit-issues.sh "$base" HEAD || return 1
-  step "property tests change with their rule (DEV-043)" sh .forgejo/scripts/check-property-rules.sh "$base" HEAD || return 1
-  step "added lines without evasion patterns (DEV-060)" sh .forgejo/scripts/check-added-patterns.sh "$base" HEAD || return 1
-  step "cargo fmt --check" cargo fmt --check || return 1
+  s "commits name an issue (FORGE-008)" sh .forgejo/scripts/check-commit-issues.sh "$base" HEAD || return 1
+  s "property tests change with their rule (DEV-043)" sh .forgejo/scripts/check-property-rules.sh "$base" HEAD || return 1
+  s "added lines without evasion patterns (DEV-060)" sh .forgejo/scripts/check-added-patterns.sh "$base" HEAD || return 1
+  s "cargo fmt --check" cargo fmt --check || return 1
   # the Matrix seeding tool is a crate of its own (tools/matrix-seed, not a workspace member): its format always, its clippy
   # (a build of the whole SDK) only when the change touches it
-  step "cargo fmt --check (tools/matrix-seed)" cargo fmt --check --manifest-path tools/matrix-seed/Cargo.toml || return 1
+  s "cargo fmt --check (tools/matrix-seed)" cargo fmt --check --manifest-path tools/matrix-seed/Cargo.toml || return 1
   if git diff --name-only "$base" HEAD | command grep -q '^tools/matrix-seed/'; then
-    step "cargo clippy (tools/matrix-seed)" cargo clippy -q --all-targets --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir "${SHALE_MATRIX_SEED_TARGET:-$HOME/.cache/shale-test/matrix-seed-target}" -- -D warnings || return 1
+    s "cargo clippy (tools/matrix-seed)" cargo clippy -q --all-targets --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir "${SHALE_MATRIX_SEED_TARGET:-$HOME/.cache/shale-test/matrix-seed-target}" -- -D warnings || return 1
   fi
-  step "cargo clippy" cargo clippy -q --all-targets --locked -- -D warnings || return 1
+  s "cargo clippy" cargo clippy -q --all-targets --locked -- -D warnings || return 1
   # the benchmark harness is a cargo feature that no shipped build has: it must not rot (BUILD-035)
-  step "cargo clippy --features bench" cargo clippy -q --all-targets --locked --features bench -- -D warnings || return 1
+  s "cargo clippy --features bench" cargo clippy -q --all-targets --locked --features bench -- -D warnings || return 1
   # the Matrix client is a default cargo feature: the build without it must keep compiling (CHAT-008)
-  step "cargo clippy --no-default-features --features typst" cargo clippy -q --all-targets --locked --no-default-features --features typst -- -D warnings || return 1
+  s "cargo clippy --no-default-features --features typst" cargo clippy -q --all-targets --locked --no-default-features --features typst -- -D warnings || return 1
   # code used only from Linux-only `cfg` code is dead on macOS and Windows (BUILD-004, DEV-015)
-  step "macOS and Windows clippy (scripts/cross-check.sh)" sh scripts/cross-check.sh || return 1
+  s "macOS and Windows clippy (scripts/cross-check.sh)" sh scripts/cross-check.sh || return 1
   # nextest runs all tests in one pool, ~30 % faster than libtest (#451); it does not read
   # RUST_TEST_THREADS (only NEXTEST_TEST_THREADS), so the thread budget is passed on: the variable,
   # else the `RUST_TEST_THREADS = "N"` of the cargo config's [env] (which only `cargo test` applies
   # to libtest, so this shell does not have it), else nextest's default (all cores)
   # the Word schemas the docx tests check against (DEV-036): without them those checks skip, so a landing
   # fetches them once into the cache (about 1 s; nothing to do after that) and stops when it cannot
-  step "Word schemas (scripts/validate-docx.sh --fetch)" bash scripts/validate-docx.sh --fetch || return 1
-  local nextest_threads=() threads=${RUST_TEST_THREADS:-}
-  if [ -z "$threads" ]; then
-    threads=$(command grep -hs -m1 '^[[:space:]]*RUST_TEST_THREADS[[:space:]]*=' "${CARGO_HOME:-$HOME/.cargo}/config.toml" .cargo/config.toml | sed 's/[^0-9]//g' | head -n 1 || true)
-  fi
-  [ -z "$threads" ] || nextest_threads=(--test-threads "$threads")
-  echo "-- the tests: compiled by 'nextest build', run by 'nextest run' (no test leaves its temp folders, DEV-055; times in the JUnit report, FORGE-026)"
-  step "nextest build" nextest_build || return 1
-  step "nextest run" nextest_in_private_tmp "${nextest_threads[@]}" || { keep_test_times; return 1; }
-  keep_test_times
+  s "Word schemas (scripts/validate-docx.sh --fetch)" bash scripts/validate-docx.sh --fetch || return 1
+  set_nextest_threads
+  echo "-- the tests: compiled by 'nextest build', run by 'nextest run' (no test leaves its temp folders, DEV-055; times in the JUnit report, FORGE-032)"
+  nextest_steps "nextest run" "${NEXTEST_THREADS[@]}" || return 1
+  # the user guide builds as a website with its own settings (DEV-062, #831): the program's site export and Hugo, offline, no Pagefind
+  s "the guide builds as a website (DEV-062)" sh scripts/userguide-site.sh --check || return 1
   # its tests only when the change touches the harness or the build, and with --release (BUILD-035, #449)
   if [ "$RELEASE" = yes ] || [ "$(sh scripts/bench-tests-wanted.sh "$base" HEAD)" = yes ]; then
-    step "cargo test --features bench bench::" cargo_test_locked --locked --features bench bench:: || return 1
+    s "cargo test --features bench bench::" cargo_test_locked --locked --features bench bench:: || return 1
   else
     echo "-- SKIPPED (the change touches neither the benchmark harness nor the build): cargo test --features bench bench:: did not run"
   fi
   if [ "$RELEASE" = yes ]; then
-    step "cargo test --release" cargo_test_locked --release --locked || return 1
+    s "cargo test --release" cargo_test_locked --release --locked || return 1
   fi
   # only the suites the change touches (#447): CalDAV, mail, TeX export, or all of them for the CI files
   env_suites=$(sh .forgejo/scripts/env-tests.sh suites "$base" HEAD)
@@ -387,9 +463,53 @@ run_checks() {
       install_tests=$(sh .forgejo/scripts/env-tests.sh install-wanted "$base" HEAD)
       # and so are the downloads of the template sets
       import_tests=$(sh .forgejo/scripts/env-tests.sh import-wanted "$base" HEAD)
-      step "real-server suites (podman)" env SHALE_ENV_TESTS_SUITES="$env_suites" SHALE_ENV_TESTS_TEX_INSTALL="$install_tests" SHALE_ENV_TESTS_TEX_IMPORT="$import_tests" sh .forgejo/scripts/env-tests.sh run || return 1
+      s "real-server suites (podman)" env SHALE_ENV_TESTS_SUITES="$env_suites" SHALE_ENV_TESTS_TEX_INSTALL="$install_tests" SHALE_ENV_TESTS_TEX_IMPORT="$import_tests" sh "$ENV_TESTS_SH" run || return 1
     fi
   fi
+}
+
+# The thread budget of nextest (see run_checks): NEXTEST_THREADS is the argument list, empty or `--test-threads N`.
+NEXTEST_THREADS=()
+set_nextest_threads() {
+  local threads=${RUST_TEST_THREADS:-}
+  NEXTEST_THREADS=()
+  if [ -z "$threads" ]; then
+    threads=$(command grep -hs -m1 '^[[:space:]]*RUST_TEST_THREADS[[:space:]]*=' "${CARGO_HOME:-$HOME/.cargo}/config.toml" .cargo/config.toml | sed 's/[^0-9]//g' | head -n 1 || true)
+  fi
+  [ -z "$threads" ] || NEXTEST_THREADS=(--test-threads "$threads")
+}
+
+# --rerun-failed (FORGE-024): only the tests and the podman suites that the last run of this branch
+# recorded as failed (`failed-tests.txt`, `failed-suites.txt`). A test is named by its nextest binary
+# id and its name, and the filterset of nextest is exact for each: `binary_id(=ID) & test(=NAME)`.
+run_rerun() {
+  local id name filter="" n=0 suites="" install=no import=no sname
+  while read -r id name; do
+    [ -n "$name" ] || continue
+    filter="${filter:+$filter | }(binary_id(=$id) & test(=$name))"
+    n=$((n + 1))
+  done < <(grep -v '^#' "$FAILED_TESTS" 2>/dev/null || true)
+  if [ -n "$filter" ]; then
+    set_nextest_threads
+    nextest_steps "cargo nextest run, the $n failed tests again (FORGE-024)" "${NEXTEST_THREADS[@]}" -E "$filter" || return 1
+  fi
+  for sname in $(grep -v '^#' "$FAILED_SUITES" 2>/dev/null | tr '+' ' ' || true); do
+    case $sname in
+      tex_install) install=yes ;;
+      tex_import) import=yes ;;
+      *) suites="$suites $sname" ;;
+    esac
+  done
+  # the two TeX downloads run with `tex_env`'s image: `run` takes them as flags next to a suite
+  if [ -z "$suites" ] && { [ $install = yes ] || [ $import = yes ]; }; then suites=" tex_env"; fi
+  if [ -n "$suites" ]; then
+    if [ "$ENV_TESTS" = no ]; then
+      echo "-- SKIPPED (--no-env-tests): the failed real-server suites did not run:$suites"
+    else
+      s "real-server suites again (podman, FORGE-024)" env SHALE_ENV_TESTS_SUITES="${suites# }" SHALE_ENV_TESTS_TEX_INSTALL="$install" SHALE_ENV_TESTS_TEX_IMPORT="$import" sh "$ENV_TESTS_SH" run || return 1
+    fi
+  fi
+  if [ -z "$filter$suites" ]; then echo "-- nothing to run again: the last run recorded no failed test and no failed suite"; fi
 }
 
 # The lines-of-code report of DEV-045 on the checked merge in the current folder: made by the
@@ -466,8 +586,103 @@ update_local_main() {
   echo "local main is now $(git rev-parse --short "$new")"
 }
 
+# The failures of the run that just ended (FORGE-024): the steps of $STEPS that failed, the tests
+# that nextest named in their logs (`FAIL [ 1.2s] (3/9) <binary id> <test>`, also TIMEOUT and the
+# signals), and the podman suites that env-tests.sh named (`FAILED suites: a b`). They go to the
+# screen with the log file of each, and to the files failed-tests.txt (`<binary id> <test>` per
+# line), failed-suites.txt and failed-steps.txt in the land folder, each starting with `# <branch>`
+# (empty after a run that passed). A --rerun-failed run keeps what it did not run again.
+ran_step() { awk -F'\t' -v p="$1" 'index($1, p) == 1 { ok = 1 } END { exit !ok }' "$STEPS" 2>/dev/null; }
+failed_step() { awk -F'\t' -v p="$1" 'index($1, p) == 1 && $3 != 0 { ok = 1 } END { exit !ok }' "$STEPS" 2>/dev/null; }
+write_record() { # file branch lines…
+  local f=$1 b=$2
+  shift 2
+  { printf '# %s\n' "$b"; [ $# -eq 0 ] || printf '%s\n' "$@"; } > "$f"
+}
+summarize() {
+  local ran_ok=$2
+  local b=$1 name secs rc log line ctx
+  local step_lines=() test_lines=() test_logs=() suite_words=() step_names=() i old_tests old_suites
+  while IFS=$'\t' read -r name secs rc log ctx; do
+    [ "$rc" != 0 ] || continue
+    step_lines+=("$name"$'\t'"$log")
+    step_names+=("$name")
+    [ -f "$log" ] || continue
+    while IFS= read -r line; do
+      test_lines+=("$line")
+      test_logs+=("$log")
+    done < <(sed -n -E 's/^[[:space:]]*(FAIL|TIMEOUT|SIGABRT|SIGSEGV|SIGBUS|SIGILL|SIGFPE|SIGKILL|SIGTERM|ABORT|EXEC-FAIL|LEAK-FAIL)[[:space:]]+\[[^]]*\][[:space:]]+(\([[:space:]]*[0-9]+\/[[:space:]]*[0-9]+\)[[:space:]]+)?([^[:space:]]+)[[:space:]]+([^[:space:]]+)[[:space:]]*$/\3 \4/p' "$log")
+    for line in $(sed -n 's/^FAILED suites://p' "$log" | tr '+' ' '); do suite_words+=("$line"); done
+  done < "$STEPS"
+  # unique tests, each with the log where it was first named
+  local uniq_tests=() uniq_logs=() seen=$'\n'
+  for i in "${!test_lines[@]}"; do
+    case $seen in *$'\n'"${test_lines[$i]}"$'\n'*) continue ;; esac
+    seen+="${test_lines[$i]}"$'\n'
+    uniq_tests+=("${test_lines[$i]}")
+    uniq_logs+=("${test_logs[$i]}")
+  done
+  local uniq_suites=() w
+  for w in "${suite_words[@]}"; do
+    case " ${uniq_suites[*]:-} " in *" $w "*) ;; *) uniq_suites+=("$w") ;; esac
+  done
+  if [ "$MODE" = rerun ]; then
+    # what was not run again (or ended before it could name its failures) stays recorded
+    if ! ran_step "cargo nextest run, the" || { failed_step "cargo nextest run, the" && [ ${#uniq_tests[@]} -eq 0 ]; }; then
+      while IFS= read -r line; do uniq_tests+=("$line"); uniq_logs+=("(not run again; recorded earlier)"); done < <(grep -v '^#' "$FAILED_TESTS" 2>/dev/null || true)
+    fi
+    if ! ran_step "real-server suites again" || { failed_step "real-server suites again" && [ ${#uniq_suites[@]} -eq 0 ]; }; then
+      for w in $(grep -v '^#' "$FAILED_SUITES" 2>/dev/null | tr '+' ' ' || true); do uniq_suites+=("$w"); done
+    fi
+    # a failed step is dropped from the record only when its re-run took its place: the nextest step that
+    # named failed tests (the tests are run again), the podman step that named failed suites. One that named
+    # none (a build error, a crash) cannot be confirmed by a re-run and stays.
+    old_tests=$(grep -vc '^#' "$FAILED_TESTS" 2>/dev/null || true)
+    old_suites=$(grep -vc '^#' "$FAILED_SUITES" 2>/dev/null || true)
+    while IFS= read -r line; do
+      case $line in
+        "cargo nextest run"*) [ "${old_tests:-0}" -gt 0 ] && ran_step "cargo nextest run, the" && continue ;;
+        "nextest build"*) ran_step "nextest build" && continue ;;
+        "real-server suites"*) [ "${old_suites:-0}" -gt 0 ] && ran_step "real-server suites again" && continue ;;
+      esac
+      step_names+=("$line"); step_lines+=("$line"$'\t'"(not run again)")
+    done < <(grep -v '^#' "$FAILED_STEPS" 2>/dev/null || true)
+  fi
+  write_record "$FAILED_TESTS" "$b" "${uniq_tests[@]}"
+  write_record "$FAILED_SUITES" "$b" "${uniq_suites[@]}"
+  write_record "$FAILED_STEPS" "$b" "${step_names[@]}"
+  if [ ${#step_lines[@]} -eq 0 ] && [ ${#uniq_tests[@]} -eq 0 ] && [ ${#uniq_suites[@]} -eq 0 ]; then
+    return 0
+  fi
+  if [ "$ran_ok" = yes ]; then
+    # a re-run that passed: what it did not run stays recorded, and a full check clears it
+    echo "note: everything run again passed; still recorded as failed, not run again: ${#step_lines[@]} steps, ${#uniq_tests[@]} tests, ${#uniq_suites[@]} podman suites (in ${FAILED_STEPS%/*}): run scripts/land.sh --check-only $b after fixing them" >&2
+    return 0
+  fi
+  {
+    echo "== failures of $b: ${#step_lines[@]} steps, ${#uniq_tests[@]} tests, ${#uniq_suites[@]} podman suites"
+    for line in "${step_lines[@]}"; do echo "  failed step: ${line%%$'\t'*} (log: ${line#*$'\t'})"; done
+    for i in "${!uniq_tests[@]}"; do echo "  failed test: ${uniq_tests[$i]} (log: ${uniq_logs[$i]})"; done
+    for w in "${uniq_suites[@]}"; do echo "  failed podman suite: $w"; done
+    echo "The failed tests are in $FAILED_TESTS, the suites in $FAILED_SUITES, the steps in $FAILED_STEPS."
+    echo "Run only them again with: scripts/land.sh --rerun-failed $b"
+  } >&2
+}
+
 for b in "${BRANCHES[@]}"; do
   echo "== $b"
+  if [ "$MODE" = rerun ]; then
+    for f in "$FAILED_TESTS" "$FAILED_SUITES" "$FAILED_STEPS"; do
+      if [ ! -f "$f" ]; then
+        echo "land.sh: no record of failures ($f): run scripts/land.sh --check-only $b first" >&2
+        exit 2
+      fi
+      if [ "$(head -n 1 "$f")" != "# $b" ]; then
+        echo "land.sh: $f is the record of '$(head -n 1 "$f" | sed 's/^# //')', not of $b: run scripts/land.sh --check-only $b first" >&2
+        exit 2
+      fi
+    done
+  fi
   start_landing "$b"
   begin_step merge
   git fetch -q "$REMOTE"
@@ -477,7 +692,7 @@ for b in "${BRANCHES[@]}"; do
   fi
   base=$(git rev-parse "refs/remotes/$REMOTE/main")
   if git merge-base --is-ancestor "$ref" "$base"; then
-    echo "already on $REMOTE/main, nothing to land"
+    echo "already on $REMOTE/main, nothing to land or to check"
     STEP_NAME=""
     RESULT=nothing
     finish_landing
@@ -493,10 +708,27 @@ for b in "${BRANCHES[@]}"; do
     exit 1
   fi
   end_step 0
-  if ! (cd "$WT" && checks "$base"); then
-    echo "land.sh: a check failed for $b; $REMOTE/main is unchanged." >&2
+  checks_ok=yes
+  if [ "$MODE" = rerun ]; then
+    (cd "$WT" && checks "$base" run_rerun) || checks_ok=no
+  else
+    (cd "$WT" && checks "$base") || checks_ok=no
+  fi
+  summarize "$b" "$checks_ok"
+  if [ "$checks_ok" = no ]; then
+    if [ "$MODE" = land ]; then
+      echo "land.sh: a check failed for $b; $REMOTE/main is unchanged." >&2
+    else
+      echo "land.sh: the check of $b failed; nothing was pushed." >&2
+    fi
     RESULT=failed
     exit 1
+  fi
+  if [ "$MODE" != land ]; then
+    echo "checked $b merged with $REMOTE/main ($(git -C "$WT" rev-parse --short HEAD)): all checks passed; nothing was pushed."
+    RESULT=checked
+    finish_landing
+    continue
   fi
   if ! (cd "$WT" && report "$b"); then
     echo "land.sh: the lines-of-code report failed for $b; $REMOTE/main is unchanged." >&2

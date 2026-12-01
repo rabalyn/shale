@@ -2,9 +2,12 @@
 //! tab: the accounts, each with its spaces, direct messages and other rooms, with unread counts.
 //! A click on a room asks the window to show it in a chat view.
 
+use super::archive::state::ArchiveState;
+use super::archive::{consent, ui as aui};
 use super::notify::{badge, Badge, NotifyMode};
 use super::state::{AccountRt, ChatState};
-use super::{ChatAccountEntry, ChatRef, RoomKind, SyncState, TrustState};
+use super::view::Ask;
+use super::{ChatAccountEntry, ChatRef, Encryption, RoomKind, SyncState, TrustState};
 use crate::app::muted;
 use crate::theme;
 use eframe::egui::{self, Rect, RichText, Ui};
@@ -25,11 +28,24 @@ pub struct ChatPane {
     pub filter: String,
     /// controls drawn in the last frame, by name (for the UI tests)
     pub rects: Vec<(String, Rect)>,
+    /// what the right-click menu of a room asked for in the last frame (CHAT-461); the window does it
+    pub asks: Vec<Ask>,
+}
+
+/// What the right-click menu of a room needs and where its asks go (CHAT-461).
+pub struct ListCx<'a> {
+    /// the accounts as the settings have them: the archive's rooms and their own settings
+    pub entries: &'a [ChatAccountEntry],
+    /// the account-wide setting for attachments (CHAT-420)
+    pub account_attachments: bool,
+    pub archive: &'a mut ArchiveState,
+    pub asks: &'a mut Vec<Ask>,
 }
 
 impl ChatPane {
-    pub fn show(&mut self, ui: &mut Ui, st: &ChatState, entries: &[ChatAccountEntry]) -> Option<Pick> {
+    pub fn show(&mut self, ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], account_attachments: bool) -> Option<Pick> {
         self.rects.clear();
+        self.asks.clear();
         if entries.is_empty() {
             ui.label(muted("No chat account yet. Add one in Settings → Matrix."));
             return None;
@@ -46,14 +62,20 @@ impl ChatPane {
                 }
             });
         }
-        let account = st.account(&current)?;
+        let ChatState { accounts, archive, .. } = st;
+        let account = accounts.iter().find(|a| a.entry.id == current)?;
         status(ui, account);
         ui.separator();
         let mut rects = std::mem::take(&mut self.rects);
         filter_box(ui, egui::Id::unique("chat-pane-filter"), &mut self.filter, "chatpane:filter", &mut rects);
         // the scroll area has the height that is left, or a long list would just grow
         let (filter, height) = (self.filter.clone(), ui.available_height());
-        let pick = egui::ScrollArea::vertical().id_salt("chat-pane-rooms").max_height(height).auto_shrink([false, false]).show(ui, |ui| tree(ui, account, None, &filter, &mut rects)).inner;
+        let pick = egui::ScrollArea::vertical()
+            .id_salt("chat-pane-rooms")
+            .max_height(height)
+            .auto_shrink([false, false])
+            .show(ui, |ui| tree(ui, account, None, &filter, &mut rects, &mut ListCx { entries, account_attachments, archive, asks: &mut self.asks }))
+            .inner;
         self.rects = rects;
         pick
     }
@@ -111,7 +133,7 @@ fn mute_icon(ui: &mut Ui, size: f32, color: egui::Color32) -> egui::Response {
 
 /// The rooms of an account in groups, only those whose name has `filter` in it. `selected` is the
 /// room shown in the tab.
-pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, rects: &mut Vec<(String, Rect)>) -> Option<Pick> {
+pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, rects: &mut Vec<(String, Rect)>, cx: &mut ListCx) -> Option<Pick> {
     if !a.rooms.loaded {
         ui.label(muted(if a.problem.is_some() { "No connection." } else { "Loading the rooms…" }));
         return None;
@@ -140,14 +162,19 @@ pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, re
                 let resp = ui.horizontal(|ui| {
                     let resp = ui.selectable_label(selected == Some(r.id.as_str()), if b.is_empty() { label } else { label.strong() });
                     room_badge(ui, r.notify, b, rects, &r.id);
+                    if a.notify_saving.contains_key(&r.id) {
+                        let saving = ui.label(muted("Saving…"));
+                        rects.push((format!("saving:{}", r.id), saving.rect));
+                    }
                     let when = super::item_ui::activity(r.last_activity);
                     if !when.is_empty() {
                         ui.label(RichText::new(when).size(11.0).color(theme::palette().faint));
                     }
                     resp
                 });
-                let resp = crate::clickable::pointer(if r.encrypted { resp.inner.on_hover_text("End-to-end encrypted") } else { resp.inner });
+                let resp = crate::clickable::pointer(if r.encryption == Encryption::Encrypted { resp.inner.on_hover_text("End-to-end encrypted") } else { resp.inner });
                 rects.push((format!("room:{}", r.id), resp.rect));
+                room_menu(&resp, &ChatRef { account: a.entry.id.clone(), room: r.id.clone() }, (r.notify, a.notify_saving.get(&r.id).copied()), rects, cx);
                 if resp.clicked() || resp.middle_clicked() {
                     pick = Some(Pick { chat: ChatRef { account: a.entry.id.clone(), room: r.id.clone() }, new_tab: resp.middle_clicked() || ui.input(|i| i.modifiers.shift) });
                 }
@@ -155,4 +182,34 @@ pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, re
         });
     }
     pick
+}
+
+/// The right-click menu of a room (CHAT-461), in the tab's list and in the sidebar: what it asks for goes to `cx.asks`.
+fn room_menu(resp: &egui::Response, chat: &ChatRef, notify: (NotifyMode, Option<NotifyMode>), rects: &mut Vec<(String, Rect)>, cx: &mut ListCx) {
+    resp.context_menu(|ui| {
+        let entry = cx.entries.iter().find(|e| e.id == chat.account);
+        let folder = cx.archive.room_dir(chat);
+        let facts = aui::ListFacts {
+            auto_on: entry.is_some_and(|e| consent::auto_since(e, &chat.room).is_some()),
+            attachments: entry.and_then(|e| consent::attachments_override(e, &chat.room)),
+            account_attachments: cx.account_attachments,
+            folder: folder.is_some(),
+            notify: notify.0,
+            saving: notify.1,
+        };
+        let Some(asked) = aui::list_menu(ui, &facts, &chat.room, rects) else { return };
+        cx.asks.push(match asked {
+            aui::ListMenu::ToggleAuto => Ask::Auto { chat: chat.clone(), on: !facts.auto_on },
+            aui::ListMenu::Attachments(value) => Ask::Attachments { chat: chat.clone(), value },
+            aui::ListMenu::Search => Ask::Search(chat.clone()),
+            // the room's notification mode (CHAT-530)
+            aui::ListMenu::Notify(mode) => Ask::Notify { chat: chat.clone(), mode },
+            aui::ListMenu::OpenFolder => match folder {
+                Some(dir) => Ask::OpenFolder(dir),
+                None => return,
+            },
+            // Settings → Matrix, at the account: the settings have no anchor for one room
+            aui::ListMenu::Settings => Ask::Accounts,
+        });
+    });
 }

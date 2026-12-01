@@ -1,0 +1,200 @@
+//! The ignore-rules editor and the push check in the window (#836, SYNC-088…SYNC-095, ZAM-011, ZAM-082).
+
+use super::*;
+use crate::app::Options;
+use crate::gitsync::Git;
+use std::ffi::OsString;
+use std::time::{Duration, Instant};
+
+fn hermetic() -> Git {
+    let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "init.defaultBranch"), ("GIT_CONFIG_VALUE_0", "main")];
+    let mut git = Git { program: "git".into(), env: env.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))).collect() };
+    crate::gitsync::hide_lfs(&mut git);
+    git
+}
+
+fn run(git: &Git, dir: &Path, args: &[&str]) -> String {
+    let o = std::process::Command::new("git").arg("-C").arg(dir).args(args).envs(git.env.iter().cloned()).output().unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+/// A vault with a bare remote, an address book and a note, open in the window.
+fn app_with_remote(tag: &str) -> (ShaleApp, test_dir::TestDir, std::path::PathBuf, std::path::PathBuf, Git) {
+    let root = test_dir::TestDir::new(tag);
+    let git = hermetic();
+    let remote = root.join("remote.git");
+    std::fs::create_dir_all(&remote).unwrap();
+    run(&git, &remote, &["init", "--quiet", "--bare"]);
+    let v = root.join("vault");
+    std::fs::create_dir_all(v.join("Adressbuch")).unwrap();
+    crate::fsutil::write_atomic(&v.join("Note.md"), b"hi\n").unwrap();
+    crate::fsutil::write_atomic(&v.join("Adressbuch/Max.md"), b"---\ntype: person\n---\nMax\n").unwrap();
+    gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(v.clone()), view: None, keys: None }, false);
+    app.sync.git = git.clone();
+    (app, root, v, remote, git)
+}
+
+fn wait(app: &mut ShaleApp) {
+    let ctx = egui::Context::default();
+    let t = Instant::now();
+    while app.sync.running() || app.sync.ignore.running() {
+        assert!(t.elapsed() < Duration::from_secs(30), "the job did not finish");
+        std::thread::sleep(Duration::from_millis(10));
+        app.sync_tick(&ctx);
+    }
+}
+
+fn page(app: &mut ShaleApp) -> Vec<String> {
+    fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+            _ => {}
+        }
+    }
+    let ctx = egui::Context::default();
+    let mut texts = vec![];
+    for i in 0..3 {
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 1400.0))), time: Some(f64::from(i) * 0.05), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.ignore_settings_ui(ui));
+        });
+        out.textures_delta.clear();
+        texts.clear();
+        out.shapes.iter().for_each(|c| collect(&c.shape, &mut texts));
+        app.sync_tick(&ctx);
+    }
+    texts
+}
+
+fn has(texts: &[String], part: &str) -> bool {
+    texts.iter().any(|t| t.contains(part))
+}
+
+// spec: SYNC-088
+#[test]
+fn the_editor_adds_and_removes_rules_in_the_file() {
+    let (mut app, _root, v, _remote, _git) = app_with_remote("ignore-ui-edit");
+    crate::fsutil::write_atomic(&v.join(".gitignore"), b"# mine\n*.log\n").unwrap();
+    let rules = app.ignore_sources().rules();
+    app.ignore_apply(vec![Act::AddOwn("*.tmp".into()), Act::AddFolder("Adressbuch".into())], &v, &rules);
+    let text = ignore::read_raw(&v).unwrap();
+    assert_eq!(text, "# mine\n*.log\n*.tmp\n/Adressbuch/\n");
+    // a rule that cannot be one says why and changes nothing
+    app.ignore_apply(vec![Act::AddOwn("# hello".into())], &v, &rules);
+    assert!(app.sync.ignore.message.as_ref().is_some_and(|(m, ok)| !ok && m.contains("comment")), "{:?}", app.sync.ignore.message);
+    assert_eq!(ignore::read_raw(&v).unwrap(), text);
+    // the file is read again before a change: a line written by hand in between stays
+    crate::fsutil::write_atomic(&v.join(".gitignore"), format!("{text}by-hand/\n").as_bytes()).unwrap();
+    app.ignore_apply(vec![Act::RemoveOwn("*.tmp".into())], &v, &rules);
+    assert_eq!(ignore::read_raw(&v).unwrap(), "# mine\n*.log\n/Adressbuch/\nby-hand/\n");
+    // the page shows the rules
+    let texts = page(&mut app);
+    assert!(has(&texts, "What is not synced") && has(&texts, "/Adressbuch/") && has(&texts, "by-hand/"), "{texts:?}");
+}
+
+// spec: SYNC-091
+#[test]
+fn show_files_lists_what_a_rule_matches_in_a_job() {
+    let (mut app, _root, v, _remote, _git) = app_with_remote("ignore-ui-preview");
+    let rules = app.ignore_sources().rules();
+    app.ignore_apply(vec![Act::Preview("/Adressbuch/".into())], &v, &rules);
+    wait(&mut app);
+    let p = app.sync.ignore.preview.clone().unwrap().unwrap();
+    assert_eq!((p.total, p.matched), (1, vec!["Adressbuch/Max.md".to_string()]));
+    let texts = page(&mut app);
+    assert!(has(&texts, "1 file(s) match") && has(&texts, "Adressbuch/Max.md"), "{texts:?}");
+}
+
+// spec: SYNC-090
+#[test]
+fn the_raw_editor_saves_the_text_as_it_is() {
+    let (mut app, _root, v, _remote, _git) = app_with_remote("ignore-ui-raw");
+    let rules = app.ignore_sources().rules();
+    app.ignore_apply(vec![Act::RawOpen], &v, &rules);
+    assert_eq!(app.sync.ignore.raw.as_deref(), Some(""));
+    let texts = page(&mut app);
+    assert!(has(&texts, "Save") && has(&texts, "Cancel"), "{texts:?}");
+    app.ignore_apply(vec![Act::RawSave("# by hand\n\n*.zip\n!a.zip\n".into())], &v, &rules);
+    assert_eq!(ignore::read_raw(&v).unwrap(), "# by hand\n\n*.zip\n!a.zip\n");
+    assert!(app.sync.ignore.raw.is_none());
+    app.ignore_apply(vec![Act::RawOpen, Act::RawCancel], &v, &rules);
+    assert!(app.sync.ignore.raw.is_none());
+}
+
+// spec: SYNC-092, SYNC-095, ZAM-082
+#[test]
+fn a_blocked_push_is_listed_and_push_anyway_lets_it_go() {
+    let (mut app, _root, v, remote, git) = app_with_remote("ignore-ui-blocked");
+    // the person turned Shale's rule for the address book off: its notes would be synced
+    let mut d = ignore::Doc::default();
+    d.ensure_block(&app.ignore_sources().rules());
+    d.set_on("/Adressbuch/", false);
+    ignore::write(&v, &d).unwrap();
+    app.start_sync();
+    wait(&mut app);
+    let blocked = app.sync.last_report.clone().unwrap().blocked;
+    assert_eq!(blocked.len(), 1, "{blocked:?}");
+    assert!(app.toasts.iter().any(|(t, _)| t.contains("wait for your check")), "{:?}", app.toasts);
+    assert!(matches!(&app.sync.last, Some((_, Ok(s))) if s.contains("push held back")), "{:?}", app.sync.last);
+    let texts = page(&mut app);
+    assert!(has(&texts, "Waiting for your check") && has(&texts, "Adressbuch/Max.md") && has(&texts, "Push anyway (I checked)") && has(&texts, "Exclude them"), "{texts:?}");
+    assert!(run(&git, &remote, &["for-each-ref", "refs/heads"]).is_empty(), "nothing was pushed");
+
+    let rules = app.ignore_sources().rules();
+    app.ignore_apply(vec![Act::PushAnyway], &v, &rules);
+    wait(&mut app);
+    assert!(app.sync.last_report.clone().unwrap().pushed);
+    assert!(run(&git, &remote, &["ls-tree", "-r", "--name-only", "main"]).contains("Adressbuch/Max.md"));
+}
+
+// spec: SYNC-092, ZAM-082
+#[test]
+fn exclude_turns_shales_rule_back_on_and_the_rest_goes_to_the_remote() {
+    let (mut app, _root, v, remote, git) = app_with_remote("ignore-ui-exclude");
+    let mut d = ignore::Doc::default();
+    d.ensure_block(&app.ignore_sources().rules());
+    d.set_on("/Adressbuch/", false);
+    ignore::write(&v, &d).unwrap();
+    app.start_sync();
+    wait(&mut app);
+    assert_eq!(app.sync.last_report.clone().unwrap().blocked.len(), 1);
+    let rules = app.ignore_sources().rules();
+    app.ignore_apply(vec![Act::Exclude], &v, &rules);
+    wait(&mut app);
+    assert!(ignore::read_raw(&v).unwrap().contains("\n/Adressbuch/\n"), "{}", ignore::read_raw(&v).unwrap());
+    let r = app.sync.last_report.clone().unwrap();
+    assert!(r.pushed && r.blocked.is_empty(), "{r:?}");
+    let files = run(&git, &remote, &["ls-tree", "-r", "--name-only", "main"]);
+    assert!(files.contains("Note.md") && !files.contains("Adressbuch"), "{files}");
+}
+
+// spec: SYNC-093
+#[test]
+fn files_that_are_tracked_and_ignored_are_listed_and_stop_tracking_asks_first() {
+    let (mut app, _root, v, _remote, git) = app_with_remote("ignore-ui-tracked");
+    app.start_sync();
+    wait(&mut app);
+    // the person checked the address book and let it go (SYNC-095)
+    let rules = app.ignore_sources().rules();
+    app.ignore_apply(vec![Act::PushAnyway], &v, &rules);
+    wait(&mut app);
+    assert!(run(&git, &v, &["ls-files"]).contains("Adressbuch/Max.md"), "the address book was synced before any rule");
+    // the rule comes later
+    app.ignore_apply(vec![Act::AddMissing], &v, &rules);
+    // the page looks the files up in a job, then lists them
+    let _ = page(&mut app);
+    wait(&mut app);
+    let texts = page(&mut app);
+    assert!(has(&texts, "Tracked, and ignored now") && has(&texts, "Adressbuch/Max.md") && has(&texts, "Stop tracking these files"), "{texts:?}");
+    app.ignore_apply(vec![Act::AskUntrack], &v, &rules);
+    let texts = page(&mut app);
+    assert!(has(&texts, "stays in the remote's history") || has(&texts, "stays in the remote"), "{texts:?}");
+    assert!(run(&git, &v, &["ls-files"]).contains("Adressbuch/Max.md"), "nothing happens before the answer");
+    app.ignore_apply(vec![Act::Untrack], &v, &rules);
+    wait(&mut app);
+    assert!(!run(&git, &v, &["ls-files"]).contains("Adressbuch"));
+    assert!(v.join("Adressbuch/Max.md").exists());
+}

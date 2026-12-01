@@ -21,7 +21,7 @@ fn data_image(src: &str) -> Option<Image> {
 pub fn paste_markdown(html: &str, root: &Path, now: i64) -> Result<String, Cannot> {
     // the pictures first: which addresses of the page are data pictures
     let mut found: Vec<Image> = Vec::new();
-    to_markdown(html, &mut |src, _alt, _title| {
+    to_markdown(html, &mut |src, _alt, _title, _size| {
         if !found.iter().any(|i| i.src == src) {
             found.extend(data_image(src));
         }

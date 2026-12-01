@@ -1305,7 +1305,7 @@ impl<'a> Writer<'a> {
                         i += 1;
                         continue;
                     } else if crate::media::is_image(&t) {
-                        if let Ok(img) = image::open(&abs) {
+                        if let Some(img) = crate::limits::open_image(&abs) {
                             let img = img.to_rgba8();
                             let size = self.page_size(crate::embed_size::picture_asked(natural_size(img.width(), img.height()), asked, ask.height, ref_w));
                             self.image(&img, size, caption.as_deref());
@@ -1317,31 +1317,38 @@ impl<'a> Writer<'a> {
                         i += 1;
                         continue;
                     } else if crate::pdf::view::is_pdf(&t) {
-                        if let Ok(r) = crate::fsutil::read(&abs).map_err(|e| e.to_string()).and_then(|d| crate::pdf::view::render_pages(d, ask.page.unwrap_or(0).max(40), 2.0)) {
-                            // `#page=3` is that page alone, and `#height=400` its height (PDF-045)
-                            let mut r = r;
-                            if let Some(p) = ask.page {
-                                let keep = r.images.len().min(p).saturating_sub(1);
-                                r.images = r.images.drain(keep..).take(1).collect();
-                            }
-                            let last = r.images.len().saturating_sub(1);
+                        if let Ok(data) = crate::pdf::view::read_pdf(&abs) {
+                            // `#page=3` is that page alone, and `#height=400` its height (PDF-045); the pages are drawn
+                            // one at a time, so only one is in memory
+                            let (skip, take) = ask.page.map_or((0, 40), |p| (p.saturating_sub(1), 1));
                             // the caption below a labelled figure goes after its last page
                             let mut below = self.take_float_below();
-                            for (n, img) in r.images.iter().enumerate() {
+                            let mut drawn = false;
+                            let mut stopped = false;
+                            let shown = crate::pdf::view::render_each(data, skip, take, 2.0, crate::limits::PDF_RENDER_BUDGET, |n, count, img| {
                                 if self.stopped() {
-                                    return places;
+                                    stopped = true;
+                                    return false;
                                 }
-                                if let Some(rgba) = rgba_of(img) {
+                                if let Some(rgba) = rgba_of(&img) {
                                     // the editor shows its pages rendered at 1.5; these are at 2.0
                                     let size = self.page_size(crate::embed_size::pdf_page_asked(Vec2::new(img.size[0] as f32, img.size[1] as f32) * 0.75, ref_w, ask.height));
-                                    if n == last {
+                                    let last = n + 1 == count;
+                                    if last {
                                         self.put_float_below(below.take());
                                     }
-                                    self.image(&rgba, size, caption.as_deref().filter(|_| n == last));
+                                    self.image(&rgba, size, caption.as_deref().filter(|_| last));
+                                    drawn = true;
                                 }
+                                true
+                            });
+                            if stopped {
+                                return places;
                             }
-                            i += 1;
-                            continue;
+                            if shown.is_ok() || drawn {
+                                i += 1;
+                                continue;
+                            }
                         }
                     }
                 }
@@ -1504,7 +1511,7 @@ impl<'a> Writer<'a> {
             vault,
             |t| vault.resolve_media(t, Some(rel)),
             |abs| {
-                let known = images.entry(abs.to_path_buf()).or_insert_with(|| image::open(abs).ok().map(|img| (doc.add_image(pdf_image(&img.to_rgba8())), Vec2::new(img.width() as f32, img.height() as f32))));
+                let known = images.entry(abs.to_path_buf()).or_insert_with(|| crate::limits::open_image(abs).map(|img| (doc.add_image(pdf_image(&img.to_rgba8())), Vec2::new(img.width() as f32, img.height() as f32))));
                 known.map(|(_, size)| (size, None))
             },
         )

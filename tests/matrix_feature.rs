@@ -40,7 +40,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 fn chat_001_the_matrix_client_is_a_default_cargo_feature_that_a_build_can_leave_out() {
     let cargo = read("Cargo.toml");
     let features = table(&cargo, "features");
-    assert!(features.contains("matrix = [\"dep:matrix-sdk\", \"dep:matrix-sdk-base\", \"dep:matrix-sdk-ui\", \"dep:futures-util\", \"dep:tokio\"]"), "{features}");
+    assert!(features.contains("matrix = [\"dep:matrix-sdk\", \"dep:matrix-sdk-base\", \"dep:matrix-sdk-ui\", \"dep:futures-util\", \"dep:tokio\", \"dep:mime\"]"), "{features}");
     assert!(features.contains("default = [\"typst\", \"matrix\"]"), "the Matrix client is on by default, with `typst` (#843, ADR-0053)");
     let deps = table(&cargo, "dependencies");
     for krate in ["matrix-sdk", "matrix-sdk-base", "matrix-sdk-ui", "futures-util", "tokio"] {

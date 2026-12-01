@@ -20,7 +20,7 @@ the help, the usage lines and the error messages always match.
 | `shale update install` | downloads, verifies and installs the newest Shale |
 | `shale typst-template install <entry> [--dry-run]` | installs a template of the Typst Universe list (for example `modern-hsh-thesis`) as the **Install** button of the PDF dialog does: pinned versions, checked checksums, no plugins; exit code 2 lists the entries there are ([[PDF]]) |
 | `shale completions <bash\|zsh\|fish\|powershell>` | prints the completion script of a shell, made from the same table as the help |
-| `shale publish site [--take-over]` | the site, pushed to the publish remote of the vault ([[Publishing a vault]]) |
+| `shale publish site [--take-over] [--personal-data-checked] [--confirm-target]` | the site, pushed to the publish remote of the vault; it stops and lists what looks like personal data unless `--personal-data-checked` says you checked it, and when this computer has not confirmed the publish address unless `--confirm-target` says it is right ([[Publishing a vault]]) |
 | `shale vault check [--fix]` | the files and folders whose names break on another system; `--fix` renames them and updates the links (needs the vault alone) |
 | `shale update check` | whether a newer Shale was released ([[Updates]]) |
 | `shale sync now` | syncs the vault with git: commit, fetch, merge and push, like **Sync now** in the window ([[Git sync]]) |

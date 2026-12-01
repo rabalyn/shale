@@ -10,6 +10,9 @@ local COLUMN = 720
 -- the width of the Word page's text in inches, which Shale gives with `-M shale-text-width=<inches>`: pandoc's docx
 -- writer takes no share of the page, so a size is a width in inches (without it, a share of the page)
 local text_width
+-- the files outside the vault that Shale itself wrote into the text (the pictures downloaded for the box "Include images
+-- from the web"), as the exact addresses it wrote: no other picture of the note may come from outside the vault (DOCX-023)
+local allowed = {}
 local PICTURES = {png = true, jpg = true, jpeg = true, gif = true, bmp = true, tif = true, tiff = true, svg = true, emf = true, wmf = true}
 
 local function lower(s) return s:lower() end
@@ -334,11 +337,37 @@ local function thesis_blocks(list)
   return out
 end
 
+-- DOCX-023: a picture is a file of the vault (a path below it, no folder up, no address, no drive) or one of the
+-- addresses Shale wrote itself; a picture of any other place (a local file, a web address) is only its words, so
+-- pandoc never reads or fetches it
+local function inside_vault(src)
+  local s = src:gsub('%%(%x%x)', function(h) return string.char(tonumber(h, 16)) end):gsub('\\', '/')
+  if s == '' or s:find('\0', 1, true) or s:find('^/') or s:find('^%a[%w+.%-]*:') then return false end
+  for part in s:gmatch('[^/]+') do
+    if part == '..' then return false end
+  end
+  return true
+end
+
+local function vet_image(img)
+  if allowed[img.src] or inside_vault(img.src) then return nil end
+  local words = pandoc.utils.stringify(img.caption)
+  if words == '' then words = img.src:match('([^/\\]+)$') or '' end
+  return pandoc.Str(words)
+end
+
 -- the title block the import writes (IMP-042, IMP-046): a centred `#` heading at the very top, with an
 -- italic line below it, becomes Word's Title and Subtitle
 local function title(doc)
   local w = doc.meta['shale-text-width']
   text_width = w and tonumber(pandoc.utils.stringify(w)) or nil
+  allowed = {}
+  local list = doc.meta['shale-media']
+  if list and list.t == 'MetaList' then
+    for _, item in ipairs(list) do allowed[pandoc.utils.stringify(item)] = true end
+  elseif list then
+    allowed[pandoc.utils.stringify(list)] = true
+  end
   local data = doc.meta['shale-thesis']
   thesis = data and dofile(pandoc.utils.stringify(data)) or nil
   local b = doc.blocks
@@ -360,4 +389,5 @@ return {
   {Str = thesis_str},
   {Inlines = inlines},
   {Blocks = blocks},
+  {Image = vet_image},
 }

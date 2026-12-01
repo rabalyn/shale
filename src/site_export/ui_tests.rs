@@ -33,6 +33,11 @@ impl T {
     /// The window on Settings → Publishing of a vault with these notes. `settings`: the `publish`
     /// members of `.shale/settings.json` (the address of the bare repository is `REMOTE` in it).
     fn new(tag: &str, settings: &str, files: &[(&str, &str)]) -> T {
+        T::build(tag, settings, files, true)
+    }
+
+    /// `confirmed`: this computer already confirmed the address of the settings (SEC-030), as if the person had typed it.
+    fn build(tag: &str, settings: &str, files: &[(&str, &str)], confirmed: bool) -> T {
         let f = Fixture::new(tag);
         let remote = f.root.join("remote.git");
         std::fs::create_dir_all(&remote).unwrap();
@@ -46,6 +51,9 @@ impl T {
         }
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(f.dir.clone()), view: None, keys: None }, false);
         app.sync.git = hermetic(false);
+        if let (true, Some((url, branch))) = (confirmed, publish::unconfirmed_target(&f.dir, &app.publish_base())) {
+            publish::confirm_target(&f.dir, &app.publish_base(), &url, &branch).unwrap();
+        }
         app.open_settings(SettingsTab::Publishing);
         let mut t = T { app, hl: Headless::new(), f, remote };
         t.hl.set_size(eframe::egui::Vec2::new(1500.0, 1700.0));
@@ -143,6 +151,19 @@ fn site_058_the_page_counts_the_notes_the_rules_choose_and_a_button_lists_the_sa
     assert!(!lists.apply(&mut s), "applying it again changes nothing");
 }
 
+// spec: SITE-058, ZAM-081
+#[test]
+fn site_058_the_page_counts_the_private_notes_it_holds_back_and_says_why() {
+    let mut t = T::new("held", ON, &[("A.md", "a\n"), ("Mail.md", "---\ntype: email\n---\nm\n"), ("Ada.md", "---\ntype: person\n---\nx\n"), ("Own.md", "---\ntype: email\npublish: true\n---\no\n")]);
+    assert!(t.shows("2 notes are chosen by these rules."), "{:?}", t.hl.text);
+    assert!(t.shows("2 notes are held back") && t.shows("their type is not ticked above"));
+    // ticking a type chooses its notes and shrinks the count
+    t.app.vdata.settings.publish.private_types = vec!["person".into()];
+    assert!(t.shows("3 notes are chosen by these rules.") && t.shows("1 note is held back"));
+    t.app.vdata.settings.publish.private_types = vec!["person".into(), "email".into()];
+    assert!(t.shows("4 notes are chosen by these rules.") && !t.shows("held back"));
+}
+
 // spec: SITE-064, SITE-052
 #[test]
 fn site_064_an_address_with_a_password_is_refused_on_the_page_and_publish_does_nothing() {
@@ -178,6 +199,8 @@ fn site_065_the_button_publishes_in_the_background_and_the_page_says_what_was_pu
     assert!(t.app.busy.is_running(&PUBLISH), "a task of the registry");
     std::fs::write(gate, "go").unwrap();
     t.wait();
+    // the toast first: it fades after a few seconds, which a slow machine can outlast while the checks below run
+    assert!(t.app.toasts.iter().any(|(m, _)| m.starts_with("Published 2 notes")), "{:?}", t.app.toasts);
     assert!(t.shows("Published at "), "{:?}", t.hl.text);
     assert!(t.shows("2 notes, 0 media files and 1 link; 2 links became plain text."));
     // every warning is listed, among them the file of outside the vault that did not resolve (SITE-067)
@@ -188,10 +211,91 @@ fn site_065_the_button_publishes_in_the_background_and_the_page_says_what_was_pu
     assert!(t.shows(&format!("Last published from {host} at ")), "{:?}", t.hl.text);
     assert!(t.shows("Last published from") && !t.shows("not this one"));
     // the toast and the button are back
-    assert!(t.app.toasts.iter().any(|(m, _)| m.starts_with("Published 2 notes")));
     t.click("Publish");
     t.wait();
     assert_eq!(git_ok(&hermetic(false), &t.remote, &["rev-list", "--count", "site"]), "1", "still one snapshot");
+}
+
+// spec: SEC-030, SITE-065
+#[test]
+fn sec_030_an_address_from_the_vault_s_settings_is_asked_about_once_before_anything_is_sent() {
+    let mut t = T::build("confirm", ON, &[("A.md", "a note\n")], false);
+    // the page does not look at an address it was not told to use
+    t.hl.frames(&mut t.app, 5);
+    assert!(t.shows("Not looked at yet."), "{:?}", t.hl.text);
+    assert!(!t.app.busy.is_running(&PUBLISH));
+    t.click("Publish");
+    assert!(t.shows("Publish to this address?") && t.shows("has not confirmed yet"), "{:?}", t.hl.text);
+    assert!(!t.app.busy.is_running(&PUBLISH) && t.tip().is_empty(), "nothing was sent");
+    assert!(t.app.shortcuts_blocked(), "the keys belong to the question");
+    // Cancel: still nothing, and it asks again next time
+    t.click("Cancel");
+    assert!(!t.shows("Publish to this address?"));
+    assert!(t.tip().is_empty());
+    t.click("Publish");
+    assert!(t.shows("Publish to this address?"));
+    t.click("Publish there");
+    t.wait();
+    assert!(t.shows("Published at "), "{:?}", t.hl.text);
+    assert_eq!(git_ok(&hermetic(false), &t.remote, &["rev-list", "--count", "site"]), "1");
+    // the answer is kept on this computer: the next publish does not ask
+    t.click("Publish");
+    t.wait();
+    assert!(!t.shows("Publish to this address?"));
+}
+
+// spec: SITE-092, SITE-093
+#[test]
+fn site_092_the_dialog_lists_the_findings_and_publish_anyway_publishes_and_is_not_asked_again() {
+    let mut t = T::new("personal", ON, &[("Plan.md", "Mail Ada at ada@example.org\n"), ("Clean.md", "fine\n")]);
+    t.click("Publish");
+    t.wait();
+    assert!(t.shows("Check for personal data before publishing") && t.shows("Plan.md") && t.shows("e-mail address (line 1)") && t.shows("Mail Ada at ada@example.org"), "{:?}", t.hl.text);
+    assert!(t.shows("Open the note") && t.shows("Exclude this note") && !t.shows("Exclude the folder"), "a note in the top folder has no folder to exclude");
+    assert!(!t.shows("Clean.md"));
+    assert_eq!(git_ok(&hermetic(false), &t.remote, &["for-each-ref", "refs/heads"]), "", "nothing was pushed");
+    t.click("Publish anyway (I checked)");
+    t.wait();
+    assert!(t.app.publishing.personal.is_none() && t.shows("Published at "), "{:?}", t.hl.text);
+    assert_eq!(git_ok(&hermetic(false), &t.remote, &["rev-list", "--count", "site"]), "1");
+    // the decision is remembered: the next publish does not ask
+    t.click("Publish");
+    t.wait();
+    assert!(t.app.publishing.personal.is_none() && !t.shows("Check for personal data"));
+    // until the note changes
+    t.f.file("Plan.md", "Mail Ada at ada@example.org\nor Bob at bob@example.org\n");
+    t.click("Publish");
+    t.wait();
+    assert!(t.shows("Check for personal data before publishing") && t.shows("or Bob at bob@example.org"));
+}
+
+// spec: SITE-092, SITE-091
+#[test]
+fn site_092_the_dialog_excludes_a_note_or_a_folder_and_opens_a_note() {
+    let mut t = T::new("personal-exclude", ON, &[("Mail/Hi.md", "ada@example.org\n"), ("Mail/Two.md", "bob@example.org\n"), ("Top.md", "carl@example.org\n")]);
+    t.click("Publish");
+    t.wait();
+    assert!(t.shows("Exclude the folder Mail"));
+    t.click("Exclude the folder Mail");
+    assert_eq!(t.app.vdata.settings.publish.exclude_folders, ["Mail"]);
+    assert!(t.app.publishing.lists.exclude_folders.contains("Mail"), "the page's list shows it");
+    assert!(t.shows("Top.md") && !t.shows("Mail/Hi.md"), "the findings of the folder left the list");
+    t.click("Exclude this note");
+    assert_eq!(t.app.vdata.settings.publish.exclude_notes, ["Top.md"]);
+    assert!(t.app.publishing.personal.is_none(), "nothing is left to check");
+    assert!(t.app.toasts.iter().any(|(m, _)| m.contains("Publish again")));
+    // all that is left is chosen and clean: the next publish goes through
+    t.click("Publish");
+    t.wait();
+    assert!(t.app.publishing.personal.is_none() && t.shows("Published at "), "{:?}", t.hl.text);
+    // and a note is opened from the dialog
+    t.f.file("Top.md", "carl@example.org\n");
+    t.app.vdata.settings.publish.exclude_notes.clear();
+    t.click("Publish");
+    t.wait();
+    t.click("Open the note");
+    assert!(t.app.publishing.personal.is_none());
+    assert_eq!(t.app.current_path().as_deref(), Some(std::path::Path::new("Top.md")));
 }
 
 // spec: SITE-065
@@ -227,7 +331,7 @@ fn site_074_a_target_of_another_vault_asks_first_and_is_replaced_only_when_the_p
     let other = Fixture::with("takeover-other", "\"all_notes\": true, \"url\": \"x\"", &[("Z.md", "from the other vault\n")]);
     other.file(".shale/settings.json", &format!("{{\"version\": 1, \"publish\": {{\"enabled\": true, \"all_notes\": true, \"url\": {}, \"branch\": \"site\"}}}}", serde_json::to_string(&t.remote.to_string_lossy()).unwrap()));
     other.file(".shale/history-id", &format!("{}\n", "9a".repeat(16)));
-    let theirs = publish::publish(&hermetic(false), &Request { vault: &other.dir, libraries: &[], base: &other.root.join("data"), device: "their pc", take_over: false }, &Cancel::default(), &|_| {}).unwrap();
+    let theirs = publish::publish(&hermetic(false), &Request { vault: &other.dir, libraries: &[], base: &other.root.join("data"), device: "their pc", take_over: false, checked: false }, &Cancel::default(), &|_| {}).unwrap();
     // who is there is read from the server
     t.click("Check the target");
     t.wait();

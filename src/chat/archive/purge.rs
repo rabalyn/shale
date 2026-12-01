@@ -37,9 +37,11 @@ pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body:
         }
     };
     let mut files: Vec<String> = vec![];
-    for f in holding::media_links(old_body) {
-        if !linked_elsewhere(&root, &f, rel) {
-            note(remove_file(&root.join(&f)));
+    // only the file the archive saved for this message: its own line, never a link the sender's text holds (SEC-033)
+    for f in render::saved_attachment_line(old_body).iter().flat_map(|l| holding::media_links(l)) {
+        let Some(abs) = purge::file_path(&crate::vault::rel_to_string(&f)).and_then(|p| purge::confined(&root, &p)) else { continue };
+        if !linked_elsewhere(io, &root, &f) {
+            note(remove_file(&abs));
             files.push(crate::vault::rel_to_string(&f));
         }
     }
@@ -80,11 +82,18 @@ fn remove_file(p: &Path) -> io::Result<()> {
     }
 }
 
-/// Does another note link the file? (A person's note may embed a saved picture.)
-fn linked_elsewhere(root: &Path, file: &Path, except: &Path) -> bool {
+/// Does anything else in the vault name the file (SEC-033)? Any note, also the note of the message itself (another
+/// message may link it), a board, a Markdown link (`](z_media/a%20b.png)`) or a wiki link: the name of the file, plain or
+/// percent-encoded, anywhere in the text of a note counts.
+fn linked_elsewhere(io: &dyn NoteIo, root: &Path, file: &Path) -> bool {
+    let plain = crate::vault::rel_to_string(file);
+    let encoded = plain.replace(' ', "%20");
     let mut notes = vec![];
     holding::notes_below(root, Path::new(""), &mut notes);
-    notes.iter().filter(|n| n.as_path() != except).any(|n| crate::fsutil::read_to_string(root.join(n)).is_ok_and(|t| holding::media_links(&t).iter().any(|l| l == file)))
+    notes.iter().any(|n| {
+        let text = io.open_text(n).map(String::from).or_else(|| crate::fsutil::read_to_string(root.join(n)).ok());
+        text.is_some_and(|t| t.contains(&plain) || t.contains(&encoded))
+    })
 }
 
 /// The copies of the note and of the files in `.trash/<day>/` (also those the trash numbered): the note loses the text
@@ -100,7 +109,7 @@ fn scrub_trash(root: &Path, rel: &Path, event_id: &str, files: &mut Vec<String>,
         for copy in variants(&day.path(), rel) {
             let Ok(text) = crate::fsutil::read_to_string(&copy) else { continue };
             if let Some(new) = super::follow::redact_text(&text, event_id) {
-                if let Err(e) = crate::fsutil::write_atomic(&copy, new.as_bytes()) {
+                if let Err(e) = crate::fsutil::write_atomic_in(root, &copy, new.as_bytes()) {
                     failure.get_or_insert(e);
                 }
                 also.push(in_trash(&copy));
@@ -185,13 +194,46 @@ mod tests {
         assert!(variants(&d.join("2026-11-28"), Path::new("Nowhere/Day.md")).is_empty());
     }
 
+    // spec: CHAT-444, SEC-033
+    #[test]
+    fn only_the_attachment_line_of_the_archive_names_the_file_to_delete_and_a_file_named_elsewhere_stays() {
+        let (mut v, _d) = vault("chat-purge-attachment-only");
+        let root = v.root.clone();
+        let theirs = crate::media::save_bytes(&root, "theirs.png", b"the message's own file", (2026, 11, 20)).unwrap();
+        let owners = crate::media::save_bytes(&root, "owners.png", b"somebody else's file", (2026, 11, 20)).unwrap();
+        let owners_linked = crate::media::save_bytes(&root, "linked.png", b"linked from a note", (2026, 11, 20)).unwrap();
+        std::fs::write(root.join("Mine.md"), format!("a [picture](<{}>)\n", crate::vault::rel_to_string(&owners_linked).replace(' ', "%20"))).unwrap();
+        // an older block whose text has a link line of its own: the one the archive wrote last is the attachment
+        let body = format!("![[{}]]\n\n![[{}]]", crate::vault::rel_to_string(&owners), crate::vault::rel_to_string(&theirs));
+        let note = Path::new("Chat/Day.md");
+        std::fs::create_dir_all(root.join("Chat")).unwrap();
+        std::fs::write(root.join(note), "x\n").unwrap();
+        after_deletion(&mut v, note, "$e:x", &body).unwrap();
+        assert!(!root.join(&theirs).exists() && root.join(&owners).exists(), "only the attachment of the message goes");
+        let linked = format!("![[{}]]", crate::vault::rel_to_string(&owners_linked));
+        after_deletion(&mut v, note, "$f:x", &linked).unwrap();
+        assert!(root.join(&owners_linked).exists(), "a Markdown link of another note keeps the file");
+        // a line that climbs out of the folder names nothing
+        let outside = root.parent().unwrap().join("outside-sec033.txt");
+        std::fs::write(&outside, "x").unwrap();
+        after_deletion(&mut v, note, "$g:x", "![[z_media/../../outside-sec033.txt]]").unwrap();
+        assert!(outside.exists());
+        let _ = std::fs::remove_file(outside);
+    }
+
+    // spec: SEC-033
+    #[test]
+    fn the_text_of_a_message_escapes_double_brackets_once() {
+        assert_eq!(crate::remote_text::escape_links("a [[b]] \\[[c]]"), "a \\[[b]] \\[[c]]");
+    }
+
     // spec: CHAT-444
     #[test]
     fn a_block_is_read_before_it_is_deleted_and_a_deleted_one_is_not_read_again() {
         let events = demo_events("Back from lunch", "Merged");
         let (mut v, _d) = vault("chat-purge-block");
         let mut entry = consenting();
-        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0 });
+        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0, attachments: None });
         let room = Room { entry: &entry, room_id: DEV, room_name: "Development", folder: Path::new("Chat"), since: 0 };
         let note = sync_room(&mut v, &room, &events).unwrap()[0].path.clone();
         let body = block_of(&v, &note, &events[0].event_id).unwrap();
@@ -199,5 +241,48 @@ mod tests {
         assert!(block_of(&v, &note, "$nobody:x").is_none() && block_of(&v, Path::new("No.md"), &events[0].event_id).is_none());
         super::super::follow::redact_block(&mut v, &note, &events[0].event_id).unwrap();
         assert!(block_of(&v, &note, &events[0].event_id).is_none());
+    }
+    // spec: CHAT-534, CHAT-438, CHAT-444, CHAT-513, CHAT-538
+    #[test]
+    fn chat_534_an_own_deletion_purges_only_when_the_sync_brings_the_redaction() {
+        use super::super::follow::{Acct, Follow};
+        use crate::chat::state::testing::state_with;
+        use crate::chat::{ChatCommand, ChatRef, ChatUpdate, Content};
+        use std::time::Instant;
+        let events = demo_events("Back from lunch", "Merged");
+        let (mut v, _d) = vault("chat-534-purge");
+        let mut entry = consenting();
+        entry.auto_archive.push(super::super::AutoRoom { room: DEV.into(), since: 0, attachments: None });
+        let room = Room { entry: &entry, room_id: DEV, room_name: "Development", folder: Path::new("Chat"), since: 0 };
+        let note = sync_room(&mut v, &room, &events).unwrap()[0].path.clone();
+        let before = std::fs::read_to_string(v.root.join(&note)).unwrap();
+        let victim = events[0].clone();
+        // the window of the account that archives it deletes the message: only the command leaves
+        let (mut st, script) = state_with("ada");
+        st.accounts[0].entry = entry.clone();
+        let chat = ChatRef { account: entry.id.clone(), room: DEV.into() };
+        st.delete_message(&chat, &victim.event_id, Some("oops".into()));
+        assert_eq!(script.commands(), vec![ChatCommand::Delete { room: DEV.into(), item: victim.event_id.clone(), reason: Some("oops".into()) }]);
+        // nothing is purged by the click: the note is as it was, nothing is queued, the archive has nothing to look at
+        assert_eq!(std::fs::read_to_string(v.root.join(&note)).unwrap(), before);
+        assert!(crate::gitsync::purge::pending(&NoteIo::purge_store(&v).unwrap()).is_empty() && !st.archive.follow.busy());
+        // a refusal (the sync brings no redaction) leaves the archive alone too
+        script.push(ChatUpdate::DeleteFailed { room: DEV.into(), item: victim.event_id.clone(), why: "no right".into() });
+        st.poll();
+        assert!(!st.archive.follow.busy() && std::fs::read_to_string(v.root.join(&note)).unwrap() == before);
+        // the sync brings the redaction: the archive is told, asks for the event, and what it gets is deleted and purged
+        script.push(ChatUpdate::ArchiveTouched { room: DEV.into(), events: vec![victim.event_id.clone()] });
+        st.poll();
+        assert!(st.archive.follow.busy(), "the redaction of the sync is what the archive follows");
+        let mut follow = Follow::default();
+        follow.touched(&entry.id, DEV, vec![victim.event_id.clone()]);
+        let plan = follow.plan(&v, &[Acct { entry: &entry, ready: true }], Instant::now());
+        assert!(plan.iter().any(|(_, c)| matches!(c, ChatCommand::ArchiveRefresh { events, .. } if events.contains(&victim.event_id))), "{plan:?}");
+        let mut gone = victim.clone();
+        gone.content = Content::Redacted;
+        super::super::follow::apply(&mut v, &entry, &[gone]).unwrap();
+        let after = std::fs::read_to_string(v.root.join(&note)).unwrap();
+        assert!(after.contains("*Message deleted*") && !after.contains("Back from lunch") && after.contains("Merged"), "{after}");
+        assert_eq!(crate::gitsync::purge::pending(&NoteIo::purge_store(&v).unwrap()).len(), 1, "queued for the history (CHAT-446)");
     }
 }

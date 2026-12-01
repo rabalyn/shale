@@ -131,7 +131,7 @@ struct Kid {
     attrs: Vec<(String, String)>,
 }
 
-fn escape(v: &str) -> String {
+pub(super) fn escape(v: &str) -> String {
     v.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;")
 }
 

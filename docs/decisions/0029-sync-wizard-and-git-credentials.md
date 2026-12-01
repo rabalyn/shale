@@ -28,7 +28,7 @@ store safely, and a warning when the vault is on a network share or in a cloud-s
    keyring the wizard refuses to keep the token and recommends an SSH key (nothing is written to a file).
 4. **The credential mechanism is `GIT_ASKPASS` pointing at the Shale executable in a helper mode.** Git asks
    `GIT_ASKPASS` for a password (the prompt names `https://user@host`); the helper is started as
-   `shale <prompt>` with `SHALE_GIT_ASKPASS=1` in its environment, answers from the keyring on standard
+   `shale <prompt>` with `SHALE_GIT_ASKPASS=1` in its environment, gets the token from the Shale that started the git run (a private channel and a one-run nonce, SEC-054; the helper itself reads no keyring) and answers on standard
    output and exits, without opening a window. Why this and not the alternatives:
    - A git *credential helper* (`credential.helper=…`) would be a program git runs through a shell
      (`!…`) or a `git-credential-*` program on `PATH`; the first breaks SYNC-001 (no shell), the second

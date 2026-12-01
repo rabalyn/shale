@@ -16,7 +16,7 @@ git config --global user.name test
 git config --global commit.gpgsign false
 git config --global init.defaultBranch main
 
-# the test lock and the build slots are the test's own, not the machine's (FORGE-025)
+# the test lock and the build slots are the test's own, not the machine's (FORGE-031)
 export SHALE_TEST_LOCK="$TMP/test.lock" SHALE_BUILD_SLOTS_DIR="$TMP/slots"
 mkdir -p "$SHALE_BUILD_SLOTS_DIR"
 
@@ -106,11 +106,29 @@ export LAND_CHECK_CMD=false
 expect "a failing check pushes nothing" 1 "a check failed for broken" broken
 check "main is unchanged after a failing check" "main_is $before"
 check "history: a failing check names its step" 'hist_is failed broken false && hist_has false'
-# a failing step stops the checks even when a later one passes (the bug that landed a red tree)
+# a failing step is not hidden by a passing one after it (the bug that landed a red tree), with or without keep-going
 export LAND_CHECK_CMD=$'false\ntrue'
 expect "a failing step is not hidden by a passing one after it" 1 "check failed: false" broken
 check "main is unchanged after a failing step" "main_is $before"
-check "history: only the steps that ran are recorded" 'hist_is failed broken false && ! hist_has true'
+expect "forge_011: --fail-fast stops at the first failing step" 1 "check failed: false" --fail-fast broken
+check "forge_011: --fail-fast: only the steps that ran are recorded" 'hist_is failed broken false && ! hist_has true'
+
+# FORGE-024, #859: every failure in one run. Two failing steps and a passing one between them: all three run,
+# the summary names both failed steps with their logs, the failed tests and the failed podman suites
+export LAND_CHECK_CMD=$'echo "        FAIL [   0.010s] (1/3) shale::bin/shale mod_a::t_one"; echo "     FAIL [   0.010s] shale::bin/shale mod_b::t_two"; echo "        FAIL [   0.010s] (3/3) shale::bin/shale mod_a::t_one"; false\ntrue\necho "FAILED suites: mail_env tex_install+tex_import" >&2; false'
+expect "forge_024: a landing with two failing steps runs every step and reports both" 1 "2 steps, 2 tests, 3 podman suites" broken
+check "forge_024: main is unchanged after a landing with several failures" "main_is $before"
+failed_step_starts_with() { last_hist | awk -F'\t' -v p="$1" '$4 == "failed" && index($5, p) == 1 { ok = 1 } END { exit !ok }'; }
+check "forge_024: the passing step between the failures ran" 'failed_step_starts_with "echo" && hist_has true'
+check "forge_024: the summary names both failed steps, each with its log file" '[ "$(printf "%s" "$OUT" | grep -c "failed step: ")" = 2 ] && printf "%s" "$OUT" | grep -Eq "failed step: .*FAILED suites.* \(log: .*/land/logs/03-.*\.log\)"'
+check "forge_024: the summary names each failed test once, with the log it was found in" '[ "$(printf "%s" "$OUT" | grep -c "failed test: ")" = 2 ] && printf "%s" "$OUT" | grep -Eq "failed test: shale::bin/shale mod_b::t_two \(log: .*/land/logs/01-"'
+check "forge_024: the failed tests, suites and steps are written, each file of the branch" '[ "$(cat "$LANDDIR/failed-tests.txt")" = "# broken
+shale::bin/shale mod_a::t_one
+shale::bin/shale mod_b::t_two" ] && [ "$(cat "$LANDDIR/failed-suites.txt")" = "# broken
+mail_env
+tex_install
+tex_import" ] && [ "$(sed -n 1p "$LANDDIR/failed-steps.txt")" = "# broken" ] && [ "$(grep -vc "^#" "$LANDDIR/failed-steps.txt")" = 2 ]'
+check "forge_024: the log file of a step holds its output" 'grep -Fq "mod_b::t_two" "$LANDDIR"/logs/01-*.log'
 export LAND_CHECK_CMD='test -f d.txt'
 expect "the checks run in the merged tree" 0 "landed broken" broken
 
@@ -241,26 +259,26 @@ expect "dev_025: a bad mirror in the file exits 2 and names the file" 2 "(from $
 rm -f "$LANDDIR/tex-mirror"
 export LAND_CHECK_CMD=true
 
-# FORGE-026, #830: the tests are built and run as two steps (history.tsv has `nextest build=` and `nextest run=`), and the
+# FORGE-032, #830: the tests are built and run as two steps (history.tsv has `nextest build=` and `nextest run=`), and the
 # JUnit report of the run is kept as the latest one, with a line for the trend; the report script reads it
 export LAND_NEXTEST_BUILD_CMD='echo building-the-tests'
 export LAND_NEXTEST_RUN_CMD='mkdir -p "$CARGO_TARGET_DIR/nextest/land" && printf "%s\n" "<testsuites><testsuite name=\"shale\">" "<testcase name=\"mail::imap::slow_one\" classname=\"shale\" time=\"41.5\"></testcase>" "<testcase name=\"calendar::quick\" classname=\"shale\" time=\"0.25\"></testcase>" "</testsuite></testsuites>" > "$CARGO_TARGET_DIR/nextest/land/junit.xml"; echo running-the-tests'
 branch nx1 nx1.txt nx1
-expect "forge_026: the tests are built, then run" 0 "landed nx1" nx1
-check "forge_026: the landing output names both steps" 'printf "%s" "$OUT" | grep -Fq -- "-- nextest build" && printf "%s" "$OUT" | grep -Fq -- "-- nextest run" && printf "%s" "$OUT" | grep -Fq building-the-tests'
-check "forge_026: history.tsv has the build and the run time as two fields" 'hist_has "nextest build" && hist_has "nextest run"'
-check "forge_026: the build comes before the run" 'last_hist | awk -F"\t" "{ for (i = 7; i <= NF; i++) { if (\$i ~ /^nextest build=/) b = i; if (\$i ~ /^nextest run=/) r = i } } END { exit !(b && r && b < r) }"'
-check "forge_026: the JUnit report of the run is kept in the land folder" 'grep -Fq mail::imap::slow_one "$LANDDIR/test-junit.xml"'
-check "forge_026: the landing output has the totals and the slow test" 'printf "%s" "$OUT" | grep -Fq "tests: 2" && printf "%s" "$OUT" | grep -Fq "mail::imap::slow_one"'
-check "forge_026: the trend file has one line with the branch, count and slowest test" '[ "$(wc -l < "$LANDDIR/test-times.tsv")" = 1 ] && awk -F"\t" "\$2 == \"nx1\" && \$3 == 2 && \$6 == 41.5 && \$7 == \"mail::imap::slow_one\" { ok = 1 } END { exit !ok }" "$LANDDIR/test-times.tsv"'
+expect "forge_032: the tests are built, then run" 0 "landed nx1" nx1
+check "forge_032: the landing output names both steps" 'printf "%s" "$OUT" | grep -Fq -- "-- nextest build" && printf "%s" "$OUT" | grep -Fq -- "-- nextest run" && printf "%s" "$OUT" | grep -Fq building-the-tests'
+check "forge_032: history.tsv has the build and the run time as two fields" 'hist_has "nextest build" && hist_has "nextest run"'
+check "forge_032: the build comes before the run" 'last_hist | awk -F"\t" "{ for (i = 7; i <= NF; i++) { if (\$i ~ /^nextest build=/) b = i; if (\$i ~ /^nextest run=/) r = i } } END { exit !(b && r && b < r) }"'
+check "forge_032: the JUnit report of the run is kept in the land folder" 'grep -Fq mail::imap::slow_one "$LANDDIR/test-junit.xml"'
+check "forge_032: the landing output has the totals and the slow test" 'printf "%s" "$OUT" | grep -Fq "tests: 2" && printf "%s" "$OUT" | grep -Fq "mail::imap::slow_one"'
+check "forge_032: the trend file has one line with the branch, count and slowest test" '[ "$(wc -l < "$LANDDIR/test-times.tsv")" = 1 ] && awk -F"\t" "\$2 == \"nx1\" && \$3 == 2 && \$6 == 41.5 && \$7 == \"mail::imap::slow_one\" { ok = 1 } END { exit !ok }" "$LANDDIR/test-times.tsv"'
 branch nx2 nx2.txt nx2
 export LAND_NEXTEST_RUN_CMD='exit 1'
 before=$(git rev-parse origin/main)
-expect "forge_026: failing tests fail the landing" 1 "check failed: nextest run" nx2
-check "forge_026: failing tests land nothing and the history names the step" "main_is $before && hist_is failed nx2 'nextest run'"
+expect "forge_032: failing tests fail the landing" 1 "check failed: nextest run" nx2
+check "forge_032: failing tests land nothing and the history names the step" "main_is $before && hist_is failed nx2 'nextest run'"
 unset LAND_NEXTEST_BUILD_CMD LAND_NEXTEST_RUN_CMD
 
-# FORGE-025, #829: the run of the tests takes the machine-wide test lock (scripts/test-lock.sh), the compile does not;
+# FORGE-031, #829: the run of the tests takes the machine-wide test lock (scripts/test-lock.sh), the compile does not;
 # the holder is written to <lock>.who while it runs; history.tsv gets `ctx[<step>]=lock:…,slots:…` fields appended
 export LAND_NEXTEST_BUILD_CMD='echo building-the-tests'
 export LAND_NEXTEST_RUN_CMD='cat "$SHALE_TEST_LOCK.who" > "$TMP_WHO"; echo running-the-tests'
@@ -268,10 +286,10 @@ export TMP_WHO="$TMP/who.seen"
 branch lk1 lk1.txt lk1
 printf '%s %s /somewhere :: cargo build\n' "$$" "$(date +%H:%M:%S)" > "$SHALE_BUILD_SLOTS_DIR/slot1.who"
 : > "$SHALE_BUILD_SLOTS_DIR/slot2.who"
-expect "forge_025: the tests run with the test lock free" 0 "landed lk1" lk1
-check "forge_025: the .who line has pid, ISO time, directory and command while the tests run" 'grep -Eq "^[0-9]+ [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+[+-][0-9:]+ .+ :: .*sh -c" "$TMP_WHO"'
-check "forge_025: the .who line is gone when they end" '[ ! -e "$SHALE_TEST_LOCK.who" ]'
-check "forge_025: history.tsv appends ctx fields (lock free, the build slots in use counted) after the step fields" 'last_hist | awk -F"\t" "{ for (i = 7; i <= NF; i++) { if (\$i ~ /^ctx\[nextest run\]=lock:no,slots:1\$/) c = i; if (\$i ~ /^nextest run=[0-9]+\$/) r = i } } END { exit !(c && r && r < c) }"'
+expect "forge_031: the tests run with the test lock free" 0 "landed lk1" lk1
+check "forge_031: the .who line has pid, ISO time, directory and command while the tests run" 'grep -Eq "^[0-9]+ [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+[+-][0-9:]+ .+ :: .*sh -c" "$TMP_WHO"'
+check "forge_031: the .who line is gone when they end" '[ ! -e "$SHALE_TEST_LOCK.who" ]'
+check "forge_031: history.tsv appends ctx fields (lock free, the build slots in use counted) after the step fields" 'last_hist | awk -F"\t" "{ for (i = 7; i <= NF; i++) { if (\$i ~ /^ctx\[nextest run\]=lock:no,slots:1\$/) c = i; if (\$i ~ /^nextest run=[0-9]+\$/) r = i } } END { exit !(c && r && r < c) }"'
 rm -f "$SHALE_BUILD_SLOTS_DIR/slot1.who"
 branch lk2 lk2.txt lk2
 N=$((N + 1))
@@ -280,11 +298,11 @@ HOLDER=$!
 sleep 1
 OUT=$(timeout 4 bash "$LAND" lk2 2>&1); GOT=$?
 if [ "$GOT" = 124 ] && printf '%s' "$OUT" | grep -Fq "building-the-tests" && printf '%s' "$OUT" | grep -Fq "test-lock: waiting for the test run of" && ! printf '%s' "$OUT" | grep -Fq running-the-tests; then
-  echo "ok $N - forge_025: while another test run holds the lock, the tests wait, the compile does not, and the holder is named"
+  echo "ok $N - forge_031: while another test run holds the lock, the tests wait, the compile does not, and the holder is named"
 else
-  echo "not ok $N - forge_025: a held test lock is waited for (exit $GOT): $OUT"; FAILED=1
+  echo "not ok $N - forge_031: a held test lock is waited for (exit $GOT): $OUT"; FAILED=1
 fi
-check "forge_025: the message names the holder's command and directory" 'printf "%s" "$OUT" | grep -Fq "/other/work :: cargo nextest run --locked"'
+check "forge_031: the message names the holder's command and directory" 'printf "%s" "$OUT" | grep -Fq "/other/work :: cargo nextest run --locked"'
 wait "$HOLDER" 2>/dev/null
 sleep 1 # the run the timeout left behind takes the lock now, runs its two commands and ends
 rm -f "$SHALE_TEST_LOCK.who"
@@ -293,11 +311,94 @@ git fetch -q origin
 (exec 6>>"$SHALE_TEST_LOCK"; flock 6; sleep 2) 8>&- 9>&- &
 HOLDER=$!
 sleep 0.5
-expect "forge_025: when the other run ends, the waiting tests run and the landing lands" 0 "landed lk2" lk2
+expect "forge_031: when the other run ends, the waiting tests run and the landing lands" 0 "landed lk2" lk2
 wait "$HOLDER" 2>/dev/null
-check "forge_025: the step that waited has lock:yes in the history" 'last_hist | tr "\t" "\n" | grep -Fxq "ctx[nextest run]=lock:yes,slots:0"'
-check "forge_025: the build step is not under the lock (lock:yes comes from the run only)" 'last_hist | tr "\t" "\n" | grep -Eq "^nextest build=[0-9]+$"'
+check "forge_031: the step that waited has lock:yes in the history" 'last_hist | tr "\t" "\n" | grep -Fxq "ctx[nextest run]=lock:yes,slots:0"'
+check "forge_031: the build step is not under the lock (lock:yes comes from the run only)" 'last_hist | tr "\t" "\n" | grep -Eq "^nextest build=[0-9]+$"'
 unset LAND_NEXTEST_BUILD_CMD LAND_NEXTEST_RUN_CMD TMP_WHO
+# FORGE-024, #859: --check-only merges and checks like a landing but pushes nothing; --rerun-failed runs only the failed
+# tests and suites. The re-run uses the real nextest step, which calls scripts/check-temp-leftovers.sh: a stub is landed first.
+git checkout -q -b rr0 origin/main && mkdir -p scripts && printf 'exit 0\n' > scripts/check-temp-leftovers.sh && git add scripts && git commit -qm "stub (Refs #1)" && git push -q origin rr0 && git checkout -q --detach
+expect "forge_024: the stub for the re-run lands" 0 "landed rr0" rr0
+branch chk1 k1.txt k1
+before=$(git rev-parse origin/main)
+mainref=$(git rev-parse main)
+histlines=$(wc -l < "$LANDDIR/history.tsv")
+export LAND_CHECK_CMD=$'echo "        FAIL [   0.010s] (1/3) a::bin/a t1"; echo "        FAIL [   0.010s] (2/3) a::bin/a t2"; echo "        FAIL [   0.010s] (3/3) a::bin/a t3"; false\ntrue\necho "FAILED suites: mail_env tex_install+tex_import" >&2; false'
+LAND_REPORT_CMD='mkdir -p docs && printf "report\n" > docs/loc-report.md' expect "forge_024: --check-only with two failing steps reports both and says nothing was pushed" 1 "2 steps, 3 tests, 3 podman suites" --check-only chk1
+check "forge_024: --check-only names the check and pushes nothing" 'printf "%s" "$OUT" | grep -Fq "the check of chk1 failed; nothing was pushed" && main_is $before && [ "$(git rev-parse main)" = "$mainref" ]'
+check "forge_024: --check-only ran the step after the first failure, with logs of its own" 'printf "%s" "$OUT" | grep -Fq "land/check-logs/" && [ -f "$LANDDIR/check-logs/02-true.log" ] && [ ! -e "$LANDDIR/check-worktree" ]'
+check "forge_024: --check-only leaves the history of landings alone and keeps its own" '[ "$(wc -l < "$LANDDIR/history.tsv")" = "$histlines" ] && [ -s "$LANDDIR/check-history.tsv" ]'
+check "forge_024: the record of the check is of its branch" '[ "$(sed -n 1p "$LANDDIR/failed-tests.txt")" = "# chk1" ] && [ "$(grep -vc "^#" "$LANDDIR/failed-tests.txt")" = 3 ]'
+export LAND_CHECK_CMD=true
+LAND_REPORT_CMD='mkdir -p docs && printf "report\n" > docs/loc-report.md' expect "forge_024: --check-only of a good branch passes" 0 "all checks passed; nothing was pushed" --check-only chk1
+check "forge_024: a passing --check-only pushes nothing, makes no report commit and clears the record" 'main_is $before && [ "$(git rev-parse main)" = "$mainref" ] && [ "$(grep -vc "^#" "$LANDDIR/failed-tests.txt")" = 0 ]'
+expect "forge_024: --check-only of a landed branch has nothing to check" 0 "already on origin/main" --check-only rr0
+expect "forge_024: --check-only takes exactly one branch" 2 "exactly one branch" --check-only chk1 rr0
+# the lock: a check never waits for a landing (it has a lock of its own), and a landing never waits for a check
+N=$((N + 1))
+if (exec 7>"$LANDDIR/lock"; flock 7; timeout 20 bash "$LAND" --check-only chk1 7>&- > "$TMP/chk-lock.out" 2>&1; [ $? = 0 ] && grep -Fq "all checks passed" "$TMP/chk-lock.out" && ! grep -Fq "waiting" "$TMP/chk-lock.out"); then
+  echo "ok $N - forge_024: a check does not wait while a landing holds the landing lock"
+else
+  echo "not ok $N - forge_024: a check does not wait while a landing holds the landing lock"; FAILED=1
+fi
+N=$((N + 1))
+if (exec 7>"$LANDDIR/check-lock"; flock 7; timeout 20 bash "$LAND" chk1 7>&- > "$TMP/land-lock.out" 2>&1; [ $? = 0 ] && grep -Fq "landed chk1" "$TMP/land-lock.out" && ! grep -Fq "waiting" "$TMP/land-lock.out"); then
+  echo "ok $N - forge_024: a landing does not wait while a check holds the check lock"
+else
+  echo "not ok $N - forge_024: a landing does not wait while a check holds the check lock"; FAILED=1
+fi
+
+# --rerun-failed, with a fake cargo (nextest) and a fake podman-suites script that record what they were asked to run
+FAKE2="$TMP/fakebin2"
+mkdir -p "$FAKE2"
+cat > "$FAKE2/cargo" <<'EOF'
+#!/bin/sh
+[ "$1 $2" = "nextest --version" ] && exit 0
+if [ "$1 $2" = "nextest run" ]; then
+  printf '%s\n' "$*" >> "$FAKE_REC"
+  case $* in *"test(=t2)"*) if [ "$FAKE_T2" = fail ]; then echo "        FAIL [   0.010s] (1/1) a::bin/a t2"; exit 100; fi ;; esac
+  exit 0
+fi
+exit 0
+EOF
+chmod +x "$FAKE2/cargo"
+cat > "$TMP/fake-env-tests.sh" <<'EOF'
+#!/bin/sh
+printf 'suites=%s install=%s import=%s\n' "$SHALE_ENV_TESTS_SUITES" "$SHALE_ENV_TESTS_TEX_INSTALL" "$SHALE_ENV_TESTS_TEX_IMPORT" >> "$FAKE_REC"
+if [ "$FAKE_SUITE" = fail ]; then echo "FAILED suites: mail_env" >&2; exit 1; fi
+EOF
+branch rer1 rr1.txt rr1
+export LAND_CHECK_CMD=$'echo "        FAIL [   0.010s] (1/3) a::bin/a t1"; echo "        FAIL [   0.010s] (2/3) a::bin/a t2"; echo "        FAIL [   0.010s] (3/3) a::bin/a t3"; false\necho "FAILED suites: mail_env tex_install+tex_import" >&2; false\necho "other step failed" >&2; false'
+bash "$LAND" --check-only rer1 > "$TMP/rer-check.out" 2>&1
+export LAND_CHECK_CMD=true
+export FAKE_REC="$TMP/rec.txt"
+: > "$FAKE_REC"
+before=$(git rev-parse origin/main)
+PATH="$FAKE2:$PATH" FAKE_T2=fail FAKE_SUITE=fail LAND_ENV_TESTS_SH="$TMP/fake-env-tests.sh" expect "forge_024: --rerun-failed fails while a test and a suite still fail" 1 "5 steps, 1 tests, 1 podman suites" --rerun-failed rer1
+check "forge_024: the re-run asks nextest once, for exactly the failed tests, each as its binary and its name" '[ "$(grep -c "^nextest run" "$FAKE_REC")" = 1 ] && grep -Fq -- "-E (binary_id(=a::bin/a) & test(=t1)) | (binary_id(=a::bin/a) & test(=t2)) | (binary_id(=a::bin/a) & test(=t3))" "$FAKE_REC"'
+check "forge_024: the re-run runs only the suites that failed (the TeX downloads as flags)" 'grep -Fxq "suites=mail_env install=yes import=yes" "$FAKE_REC" && [ "$(wc -l < "$FAKE_REC")" = 2 ]'
+check "forge_024: the re-run pushed nothing; its record keeps what still fails and the steps it did not run" 'main_is $before && [ "$(grep -v "^#" "$LANDDIR/failed-tests.txt")" = "a::bin/a t2" ] && [ "$(grep -v "^#" "$LANDDIR/failed-suites.txt")" = "mail_env" ] && grep -Fq "other step failed" "$LANDDIR/failed-steps.txt"'
+# with --no-env-tests the suite is not run, so it stays recorded; the test passes now
+: > "$FAKE_REC"
+PATH="$FAKE2:$PATH" FAKE_T2=pass LAND_ENV_TESTS_SH="$TMP/fake-env-tests.sh" expect "forge_024: --rerun-failed --no-env-tests: what ran again passed" 0 "SKIPPED (--no-env-tests): the failed real-server suites did not run: mail_env" --rerun-failed --no-env-tests rer1
+check "forge_024: the test that passed is gone from the record, the suite that did not run stays" '[ "$(grep -vc "^#" "$LANDDIR/failed-tests.txt")" = 0 ] && [ "$(grep -v "^#" "$LANDDIR/failed-suites.txt")" = "mail_env" ] && [ "$(grep -c "^nextest run" "$FAKE_REC")" = 1 ] && grep -Fq -- "-E (binary_id(=a::bin/a) & test(=t2))" "$FAKE_REC" && ! grep -Fq "t1" "$FAKE_REC"'
+: > "$FAKE_REC"
+PATH="$FAKE2:$PATH" FAKE_SUITE=pass LAND_ENV_TESTS_SH="$TMP/fake-env-tests.sh" expect "forge_024: --rerun-failed with no failed test runs only the suite" 0 "still recorded as failed, not run again: 3 steps, 0 tests, 0 podman suites" --rerun-failed rer1
+check "forge_024: no nextest run when no test is recorded; the suite ran with its flags off" '[ "$(grep -c "^nextest" "$FAKE_REC")" = 0 ] && grep -Fxq "suites=mail_env install=no import=no" "$FAKE_REC"'
+check "forge_024: --rerun-failed of a branch with another record is refused" 'bash "$LAND" --rerun-failed chk1 > "$TMP/rer2.out" 2>&1; [ $? = 2 ] && grep -Fq "not of chk1" "$TMP/rer2.out"'
+# a failed nextest step that named no test (a build error) cannot be confirmed by a re-run: it stays recorded
+FAKE3="$TMP/fakebin3"
+mkdir -p "$FAKE3"
+printf '#!/bin/sh\necho "error: could not compile" >&2\nexit 101\n' > "$FAKE3/cargo"
+chmod +x "$FAKE3/cargo"
+branch rer2 rr2.txt rr2
+LAND_CHECK_CMD='cargo nextest run' PATH="$FAKE3:$PATH" bash "$LAND" --check-only rer2 > "$TMP/rer3-check.out" 2>&1
+expect "forge_024: --rerun-failed keeps a failed nextest step that named no test" 0 "still recorded as failed, not run again: 1 steps, 0 tests, 0 podman suites" --rerun-failed rer2
+check "forge_024: that step is still in the record" 'grep -Fxq "cargo nextest run" "$LANDDIR/failed-steps.txt"'
+rm -f "$LANDDIR/failed-tests.txt"
+expect "forge_024: --rerun-failed without a record asks for --check-only first" 2 "run scripts/land.sh --check-only rer1 first" --rerun-failed rer1
+export LAND_CHECK_CMD=true
 
 # the lock held by a release script (FORGE-011, #348): trusted only from the parent that names itself
 LOCK="$(git rev-parse --path-format=absolute --git-common-dir)/land/lock"

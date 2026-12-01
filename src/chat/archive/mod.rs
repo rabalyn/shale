@@ -43,6 +43,10 @@ pub struct AutoRoom {
     /// unix seconds: the messages from this time on are archived (the start of the month it was
     /// switched on in), older ones only when the person saves them
     pub since: i64,
+    /// the room's own say about saving attachments (CHAT-461): Some(true) on, Some(false) off, None as the account
+    /// (`chat_archive_attachments`, CHAT-420). An old file has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<bool>,
 }
 
 /// What the archive writes through: the vault, and where a note is open in a tab, its buffer
@@ -76,13 +80,13 @@ impl NoteIo for Vault {
         None
     }
     fn create(&mut self, rel: &Path, text: &str) -> io::Result<PathBuf> {
-        self.create_file(rel, text)
+        self.create_file_private(rel, text)
     }
     fn edit(&mut self, rel: &Path, f: &dyn Fn(&str) -> Option<String>) -> io::Result<bool> {
         self.edit_note(rel, f)
     }
     fn save_media(&mut self, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
-        crate::media::save_bytes(&self.root.clone(), name, data, date)
+        crate::media::save_bytes_private(&self.root.clone(), name, data, date)
     }
     fn forget_undo(&mut self, rel: &Path) {
         crate::undo::forget_on_disk(&self.root, rel);

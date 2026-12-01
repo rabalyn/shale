@@ -207,7 +207,7 @@ const MAX_ARCHIVE: u64 = 20 << 20;
 
 /// Where the program keeps the packages it installed (a folder of the app's data, which Data usage lists, USE-028).
 pub fn default_store() -> Store {
-    Store::new(crate::userdirs::data_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("typst-packages"))
+    Store::new(crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("typst-packages"))
 }
 
 /// What the export says of a template whose packages are not installed (TYP-011): where the button is.

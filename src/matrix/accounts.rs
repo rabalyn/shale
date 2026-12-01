@@ -76,7 +76,7 @@ static FILES: Mutex<()> = Mutex::new(());
 impl Layout {
     /// The folder of this person's client: `<data>/shale/matrix`.
     pub fn default_root() -> PathBuf {
-        crate::userdirs::data_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("matrix")
+        crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("matrix")
     }
 
     pub fn new(root: PathBuf) -> Layout {

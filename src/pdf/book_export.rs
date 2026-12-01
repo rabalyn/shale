@@ -35,7 +35,7 @@ pub(super) fn logo_picture(vault: &Vault, plan: &Plan) -> Result<Option<image::R
         crate::vault::Shown::Vault(rel) => rel,
         _ => return Err(format!("the logo “{target}” is not a file of the vault")),
     };
-    let img = image::open(vault.abs(&rel)).map_err(|e| format!("the logo “{target}” cannot be read as a picture: {e}"))?;
+    let img = crate::limits::open_image(&vault.abs(&rel)).ok_or_else(|| format!("the logo “{target}” cannot be read as a picture (or it is too large)"))?;
     Ok(Some(img.to_rgba8()))
 }
 
