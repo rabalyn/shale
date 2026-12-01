@@ -985,7 +985,7 @@ mod tests {
 
     // spec: CHAT-436, QUERY-002, QUERY-006
     #[test]
-    fn chat_430_in_and_room_id_limit_the_notes_to_the_archive_of_one_room() {
+    fn chat_436_in_and_room_id_limit_the_notes_to_the_archive_of_one_room() {
         let dir = test_dir::TestDir::new("chat-in-room-search");
         let note = |room: &str, id: &str, kind: &str| {
             format!("---\ntype: {kind}\nnetwork: matrix\naccount: \"@ada:x\"\nroom: \"{room}\"\nroom-id: \"{id}\"\n---\n\n# {room}\n\n**09:00** Ada · @ada:x ^m-0000000000000001\n\nbanana split in {room}\n")

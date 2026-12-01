@@ -46,6 +46,9 @@ was never written down as a rule that a test checks.
    big-bang retagging. A known defect may get an `#[ignore]` test named after its SHOULD BE ID.
    Later, a unit test can check that every ID in the specs is used by a test or marked
    `untested` (OPEN-012).
+   *Note, 2026-12-01, owner: done (#929). DEV-014, DEV-033, DEV-039 and DEV-096 (`tests/spec_refs.rs`)
+   check it both ways: every test an IS NOW row names exists and carries the row's ID, every ID in
+   a `// spec:` comment or a test name is a row, and `untested` says why.*
 6. **Workflow for a behaviour change**:
    1. Add or change the rule as `SHOULD BE`, plus an ADR if it is a real decision.
    2. Implement it and write the test that carries the ID.
