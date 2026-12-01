@@ -225,6 +225,13 @@ fn saved_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
                 );
             });
         }
+        if let Some(l) = &saved.clips {
+            egui::Grid::new("usage-clips").num_columns(3).show(ui, |ui| {
+                size_row(ui, l).on_hover_text(
+                    "The notes that the web clipper made and the files in the media folder that they link. These are counted in the lines above too, and there is no button to delete them: they are your notes. The clipper keeps no cache.",
+                );
+            });
+        }
         egui::CollapsingHeader::new(format!("Largest {} files", scan::LARGEST)).id_salt("usage-largest-files").show_pointer(ui, |ui| {
             for (rel, n) in &saved.largest_files {
                 ui.horizontal(|ui| {

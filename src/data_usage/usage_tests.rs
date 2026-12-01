@@ -656,6 +656,40 @@ fn use_033_the_saved_social_posts_are_their_notes_and_the_files_they_link_counte
     assert_eq!(scan::saved(&other).social, None);
 }
 
+// spec: USE-034, CLIP-089
+#[test]
+fn use_034_the_web_clips_are_their_notes_and_the_files_they_link_counted_once() {
+    let d = temp("clips-line");
+    let vault = d.join("vault");
+    let one = "---\ntype: web-clip\nurl: \"https://example.test/a\"\n---\n\n![[z_media/2026/11/a.png]]\n";
+    let two = "---\ntype: web-clip\n---\n\n![[z_media/2026/11/a.png|40x20]] ![[z_media/2026/11/b.png]]\n";
+    write(&vault.join("webclipper/2026/11/One.md"), one.as_bytes());
+    // a clip that the person moved
+    write(&vault.join("Mine/Two.md"), two.as_bytes());
+    write(&vault.join("z_media/2026/11/a.png"), &[1; 300]);
+    write(&vault.join("z_media/2026/11/b.png"), &[2; 50]);
+    // not theirs: a social post that links a picture, a note of no type, and a picture nobody links
+    write(&vault.join("Post.md"), b"---\ntype: social-post\n---\n![[z_media/2026/11/c.png]]\n");
+    write(&vault.join("Plain.md"), b"# plain\n");
+    write(&vault.join("z_media/2026/11/c.png"), &[3; 5000]);
+    let mut p = Places::in_folder(&d);
+    p.vault = Some(vault);
+    let saved = scan::saved(&p);
+    let line = saved.clips.expect("the vault has web clips");
+    assert_eq!(line.label, scan::CLIPS_LABEL);
+    assert_eq!((line.files, line.bytes), (4, (one.len() + two.len()) as u64 + 300 + 50), "two notes and the two files they link, the shared one once: {line:?}");
+    assert_eq!(saved.social.map(|l| l.files), Some(2), "a post and its picture are not a clip");
+    // a vault without such a note has no line
+    let mut other = Places::in_folder(&d.join("elsewhere"));
+    let empty = d.join("empty-vault");
+    write(&empty.join("A.md"), b"# a");
+    other.vault = Some(empty);
+    assert_eq!(scan::saved(&other).clips, None);
+    // the clipper has no cache row (CLIP-089)
+    let source = crate::data_usage::sources::SOURCES.iter().find(|s| s.name == "Web clipper").unwrap();
+    assert!(matches!(source.caches, crate::data_usage::sources::Point::NotApplicable(_)) && source.gaps().is_empty());
+}
+
 // spec: CHAT-427, CHAT-426
 #[cfg(feature = "matrix")]
 #[test]

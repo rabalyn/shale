@@ -40,6 +40,9 @@ pub struct Saved {
     /// the notes that saved social posts made (`type: social-post`) and the files in `z_media/` they link, each counted
     /// once (#905, USE-033): part of the lines above, shown apart; None when the vault has no such note
     pub social: Option<Line>,
+    /// the notes that web clips made (`type: web-clip`) and the files in `z_media/` they link, each counted once (#906,
+    /// USE-034): part of the lines above, shown apart; None when the vault has no such note
+    pub clips: Option<Line>,
     /// the stores of the Matrix accounts (CHAT-427)
     #[cfg(feature = "matrix")]
     pub matrix: Vec<crate::matrix::usage::StoreUsage>,
@@ -172,6 +175,15 @@ fn social_posts(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, 
     typed_notes(root, notes, sizes, "social-post", SOCIAL_LABEL)
 }
 
+/// The label of the line of the web clips.
+pub const CLIPS_LABEL: &str = "Web clips: notes and the files they link";
+
+/// What the notes of web clips (`type: web-clip`, CLIP-036) and the files they link in the media folder take (#906,
+/// USE-034), each file once; no button deletes them, they are the person's notes.
+fn web_clips(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u64>) -> Option<Line> {
+    typed_notes(root, notes, sizes, "web-clip", CLIPS_LABEL)
+}
+
 /// The notes whose front matter says `type: <ty>` and the files of the media folder they link, as one line.
 fn typed_notes(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u64>, ty: &str, label: &str) -> Option<Line> {
     let mut line = Line { label: label.to_string(), ..Default::default() };
@@ -271,7 +283,8 @@ fn count(root: &Path) -> Counted {
     let archive = chat_archive(root, &notes, &media);
     let tickets = zammad_tickets(root, &notes, &rels);
     let social = social_posts(root, &notes, &media);
-    Counted { lines, files: largest(rels), folders: largest(folders.into_iter().collect()), archive, tickets, social }
+    let clips = web_clips(root, &notes, &media);
+    Counted { lines, files: largest(rels), folders: largest(folders.into_iter().collect()), archive, tickets, social, clips }
 }
 
 /// What one walk of the vault counted.
@@ -282,6 +295,7 @@ struct Counted {
     archive: Option<Line>,
     tickets: Option<Line>,
     social: Option<Line>,
+    clips: Option<Line>,
 }
 
 fn largest(mut v: Vec<(PathBuf, u64)>) -> Vec<(PathBuf, u64)> {
@@ -341,9 +355,9 @@ pub const LINKED_LABEL: &str = "Outside media linked by this vault";
 /// Everything "Saved" shows (a background job).
 pub fn saved(p: &Places) -> Saved {
     let _flow = tracing::info_span!("flow.data_usage_scan", peer = "app").entered();
-    let Counted { lines: vault, files: largest_files, folders: largest_folders, archive: chat_archive, tickets: zammad, social } = match &p.vault {
+    let Counted { lines: vault, files: largest_files, folders: largest_folders, archive: chat_archive, tickets: zammad, social, clips } = match &p.vault {
         Some(v) => count(v),
-        None => Counted { lines: vec![], files: vec![], folders: vec![], archive: None, tickets: None, social: None },
+        None => Counted { lines: vec![], files: vec![], folders: vec![], archive: None, tickets: None, social: None, clips: None },
     };
     // (only a build with the Matrix client adds its stores)
     #[cfg(feature = "matrix")]
@@ -363,6 +377,7 @@ pub fn saved(p: &Places) -> Saved {
         chat_archive,
         zammad,
         social,
+        clips,
         #[cfg(feature = "matrix")]
         matrix,
     }
