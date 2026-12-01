@@ -27,6 +27,7 @@ pub enum Menu {
     Highlight,
     Font,
     Heading,
+    Callout,
 }
 
 /// The buttons that run a command, with their Alt keys (KEY-015).
@@ -349,6 +350,7 @@ impl FormatBar {
                 cmds.push(text_cmd(ui, bar, on(Cmd::Numbered), Cmd::Numbered, "1.", Label::default(), "Numbered list: 1. item"));
                 cmds.push(draw_cmd(ui, bar, on(Cmd::Task), Cmd::Task, "Task: - [ ] item", draw_task));
                 cmds.push(draw_cmd(ui, bar, on(Cmd::Quote), Cmd::Quote, "Quote: > text", draw_quote));
+                cmds.push(callout_menu(ui, bar, open == Some(Menu::Callout)));
                 separator(ui, sc);
                 cmds.push(draw_cmd(ui, bar, on(Cmd::Align(Align::Left)), Cmd::Align(Align::Left), "Align left: no wrapper", draw_align_left));
                 cmds.push(draw_cmd(ui, bar, on(Cmd::Align(Align::Center)), Cmd::Align(Align::Center), "Centre the paragraph: <div align=\"center\">", draw_align_center));
@@ -528,6 +530,48 @@ fn heading_menu(ui: &mut Ui, b: Look, text: &str, sel: &Range<usize>, open_now: 
     });
     out
 }
+
+/// The callout button: a menu of the 13 built-in types, each with its icon and colour (EDIT-193, EDIT-161).
+/// Off in a table cell, with the reason in its tooltip.
+fn callout_menu(ui: &mut Ui, b: Look, open_now: bool) -> Option<Cmd> {
+    let (s, cell) = (b.scale, b.cell);
+    let tip = if cell { CALLOUT_CELL_TIP } else { CALLOUT_TIP };
+    let resp = tool(ui, s, BUTTON + 14.0, false, !cell, tip, |p, r, c, s| {
+        crate::callout::icons::paint(p, Rect::from_center_size(r.center() - Vec2::new(4.0 * s, 0.0), Vec2::splat(16.0 * s)), crate::callout::Kind::Note, c);
+        caret(p, Pos2::new(r.right() - 7.0 * s, r.center().y), c, s);
+    });
+    if !cell {
+        b.badges.paint(ui, resp.rect, Action::NoteCallout);
+        if open_now {
+            egui::Popup::toggle_id(ui.ctx(), egui::Popup::default_response_id(&resp));
+        }
+    }
+    let mut out = None;
+    egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
+        ui.set_min_width(150.0);
+        let pal = theme::palette();
+        for kind in crate::callout::Kind::BUILTIN {
+            let name = kind.label(crate::thesis::Lang::En);
+            let label = format!("{CALLOUT_ITEM}{name}");
+            let colour = crate::callout::palette::tokens(&pal, kind).bar;
+            let item = ui.add(egui::Button::new(egui::RichText::new(format!("      {name}")).color(pal.text)).frame(false).min_size(Vec2::new(140.0, 22.0)));
+            let icon = Rect::from_min_size(item.rect.left_center() + Vec2::new(6.0, -8.0), Vec2::splat(16.0));
+            crate::callout::icons::paint(ui.painter(), icon, kind, colour);
+            crate::script::hint(ui.ctx(), &label, item.rect);
+            item.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+            if item.clicked() {
+                out = Some(Cmd::Callout(kind));
+            }
+        }
+    });
+    out
+}
+
+/// The tooltip of the callout button, and the one it has in a table cell (where it is off).
+const CALLOUT_TIP: &str = "Callout: a box of one of 13 types (> [!type])";
+const CALLOUT_CELL_TIP: &str = "Callout: not in a table cell";
+/// The start of the label of an item of its menu, followed by the name of the type.
+const CALLOUT_ITEM: &str = "Callout: ";
 
 /// How many preset colours a palette can have.
 pub const MAX_PRESETS: usize = 8;

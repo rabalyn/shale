@@ -1146,9 +1146,9 @@ impl NoteEditor {
         self.key_format(if highlight { crate::format::Cmd::HighlightColour(Some(mark)) } else { crate::format::Cmd::FontColour(Some(font)) });
     }
 
-    /// The key of a toolbar button that opens a popup (KEY-015); the heading menu is greyed out in a cell.
+    /// The key of a toolbar button that opens a popup (KEY-015); the heading and callout menus are greyed out in a cell.
     pub fn key_menu(&mut self, menu: crate::format_bar::Menu) {
-        if menu != crate::format_bar::Menu::Heading || self.grid.cell.is_none() {
+        if !matches!(menu, crate::format_bar::Menu::Heading | crate::format_bar::Menu::Callout) || self.grid.cell.is_none() {
             self.bar.open(menu);
         }
     }

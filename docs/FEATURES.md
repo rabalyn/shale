@@ -251,7 +251,9 @@ section of Settings → Keybindings that holds them.
   carousel and the vault's own), filtered as you type; Enter or Tab writes the type and the `]`
   (EDIT-169). A `!` at the start of a line (after blanks only) opens a menu of insert actions: image
   carousel, callout, embed a file; never for the `!` at the end of a sentence (EDIT-170). The toolbar
-  has an image carousel button (`note.carousel`, no default key).
+  has an image carousel button (`note.carousel`, no default key) and a callout button with a menu of the 13 types (`note.callout`, no default key; EDIT-193).
+
+  ![The Callout button of the toolbar with its menu of the 13 types](userguide/z_media/screenshots/editor-callout-menu.png)
 - **The media folder is a vault setting** (VAULT-053, VAULT-054, CFG-091, #924): where Shale saves the files it makes for a note
   (a pasted picture, a picked, dropped or imported file, mail attachments, formula pictures, the files of saved chats, the
   pictures of clips) and whether it has year and month folders. Settings → Vault → Media folder has the folder (a path inside
