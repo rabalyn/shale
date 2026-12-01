@@ -107,6 +107,12 @@ fn build_035_test_bench_wanted_script_passes() {
     run("scripts/test-bench-wanted.sh");
 }
 
+// spec: DEV-061
+#[test]
+fn dev_061_test_stack_up_script_passes() {
+    run("scripts/test-stack-up.sh");
+}
+
 // spec: DEV-011, DEV-034
 #[test]
 fn dev_011_test_env_tests_script_passes() {
