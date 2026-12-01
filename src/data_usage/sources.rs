@@ -64,7 +64,7 @@ pub const SOURCES: &[Source] = &[
     },
     Source {
         name: "Social",
-        saved: Point::Gap("the saved posts (the `Social` source folder) have no line of their own like the chat archive (CHAT-427) and the Zammad tickets (ZAM-085)"),
+        saved: Point::Has(&["Saved social posts"]),
         caches: Point::Has(&["social_pictures", "post_index"]),
         retention: Point::Has(&["caches.picture_days", "caches.picture_mb", "caches.post_days", "caches.posts_per_account"]),
         cleanup: Point::Has(&["social_pictures", "post_index"]),
@@ -187,6 +187,7 @@ mod tests {
             assert!(prefixes.iter().any(|p| l.label.starts_with(p)) || own.contains(&l.label.as_str()), "the line “{}” belongs to no source in data_usage/sources.rs", l.label);
         }
         // the lines in the vault have their labels as constants
+        assert!(prefixes.contains(&"Saved social posts") && scan::SOCIAL_LABEL.starts_with("Saved social posts"));
         assert!(prefixes.contains(&"Zammad tickets of this vault") && scan::ZAMMAD_LABEL.starts_with("Zammad tickets of this vault"));
         assert!(scan::ZAMMAD_RETIRED_LABEL.starts_with("Zammad tickets retired"));
     }

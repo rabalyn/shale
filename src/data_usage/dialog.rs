@@ -218,6 +218,13 @@ fn saved_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
                 size_row(ui, l).on_hover_text("The notes that the Zammad sync made and the files in their attachment folders. These are counted in the lines above too, and there is no button to delete them: they are your notes, and neither the sync nor anything else deletes them unless you switched the retention on (Caches → Zammad tickets).");
             });
         }
+        if let Some(l) = &saved.social {
+            egui::Grid::new("usage-social").num_columns(3).show(ui, |ui| {
+                size_row(ui, l).on_hover_text(
+                    "The notes that Save to vault made from social posts and the files in the media folder that they link. These are counted in the lines above too, and there is no button to delete them: they are your notes.",
+                );
+            });
+        }
         egui::CollapsingHeader::new(format!("Largest {} files", scan::LARGEST)).id_salt("usage-largest-files").show_pointer(ui, |ui| {
             for (rel, n) in &saved.largest_files {
                 ui.horizontal(|ui| {

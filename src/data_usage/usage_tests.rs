@@ -626,6 +626,36 @@ fn zam_085_the_zammad_tickets_are_their_notes_and_the_files_of_their_attachment_
     assert_eq!(scan::saved(&other).zammad, None);
 }
 
+// spec: USE-033, SOC-081
+#[test]
+fn use_033_the_saved_social_posts_are_their_notes_and_the_files_they_link_counted_once() {
+    let d = temp("social-line");
+    let vault = d.join("vault");
+    let one = "---\ntype: social-post\nsource: social\nnetwork: mastodon\n---\n\n![[z_media/2026/11/a.png]]\n";
+    let two = "---\ntype: social-post\nsource: social\n---\n\n![[z_media/2026/11/a.png]] and ![[z_media/2026/11/b.png]]\n";
+    write(&vault.join("Social/2026/11/One.md"), one.as_bytes());
+    // a note that the person moved
+    write(&vault.join("Mine/Two.md"), two.as_bytes());
+    write(&vault.join("z_media/2026/11/a.png"), &[1; 300]);
+    write(&vault.join("z_media/2026/11/b.png"), &[2; 50]);
+    // not theirs: a note of another type that links a picture, and a picture nobody links
+    write(&vault.join("Plain.md"), b"---\ntype: note\n---\n![[z_media/2026/11/c.png]]\n");
+    write(&vault.join("z_media/2026/11/c.png"), &[3; 5000]);
+    let mut p = Places::in_folder(&d);
+    p.vault = Some(vault);
+    let saved = scan::saved(&p);
+    let line = saved.social.expect("the vault has saved posts");
+    assert_eq!(line.label, scan::SOCIAL_LABEL);
+    assert_eq!((line.files, line.bytes), (4, (one.len() + two.len()) as u64 + 300 + 50), "two notes and the two files they link, the shared one once: {line:?}");
+    assert_eq!(saved.vault.iter().find(|l| l.label == "Notes").unwrap().files, 3, "part of the vault's own lines, not another count");
+    // a vault without such a note has no line
+    let mut other = Places::in_folder(&d.join("elsewhere"));
+    let empty = d.join("empty-vault");
+    write(&empty.join("A.md"), b"# a");
+    other.vault = Some(empty);
+    assert_eq!(scan::saved(&other).social, None);
+}
+
 // spec: CHAT-427, CHAT-426
 #[cfg(feature = "matrix")]
 #[test]
