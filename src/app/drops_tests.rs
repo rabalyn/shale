@@ -392,6 +392,8 @@ fn imp_076_notes_made_from_a_dropped_file_and_dropped_text_stay_orphans_in_their
     w.drop_files(sub, &[md, txt]);
     w.until("the Import dialog", |a| matches!(a.modal, Some(Modal::Import(_))));
     w.drop_data(sub, "text/plain", "Beamer tauschen\nim Hoersaal".as_bytes());
+    // the dialog is open from the first drop, so the second one is read in a job and added when the job is done
+    w.until("the dropped text in the open dialog", |a| matches!(&a.modal, Some(Modal::Import(d)) if d.items.len() == 3));
     assert_eq!(w.dialog().items.len(), 3);
     let Some(Modal::Import(mut d)) = w.app.modal.take() else { panic!("no dialog") };
     assert!(w.app.import_action(&mut d, crate::import::dialog::ImportAction::Import));

@@ -104,7 +104,7 @@ pub fn default_layout() -> Layout {
     *LAYOUT.get_or_init(|| {
         let env = |k: &str| std::env::var(k).ok();
         // a small file only: the files are a few lines
-        let file = |path: &str| std::fs::read_to_string(path).ok().filter(|t| t.len() < 16 * 1024);
+        let file = |path: &str| crate::fsutil::read_small_to_string(path, 16 * 1024);
         default_with(&Probe { system: System::running(), env: &env, file: &file })
     })
 }
