@@ -200,8 +200,8 @@ const DATA = {
   {"cat":"App","id":"global.quick_switcher","label":"Quick switcher","lin":["Ctrl+O"],"mac":["Ctrl+O"],"scope":"Global","short":"Quick switcher"},
   {"cat":"App","id":"global.new_note","label":"New note","lin":["Ctrl+N"],"mac":["Ctrl+N"],"scope":"Global","short":"New note"},
   {"cat":"App","id":"global.toggle_reading","label":"Edit / reading view","lin":["Ctrl+E"],"mac":["Ctrl+E"],"scope":"Global","short":"Edit / reading"},
-  {"cat":"Moving","id":"global.back","label":"Back","lin":["Alt+Left"],"mac":["Ctrl+OpenBracket"],"scope":"Global","short":"Back"},
-  {"cat":"Moving","id":"global.forward","label":"Forward","lin":["Alt+Right"],"mac":["Ctrl+CloseBracket"],"scope":"Global","short":"Forward"},
+  {"cat":"Moving","id":"global.back","label":"Back","lay":{"de":{"l":["Alt+Left"],"m":["Ctrl+Alt+Z"],"w":["Alt+Left"]},"es":{"l":["Alt+Left"],"m":["Ctrl+Alt+Z"],"w":["Alt+Left"]},"fr":{"l":["Alt+Left"],"m":["Ctrl+Alt+Z"],"w":["Alt+Left"]},"it":{"l":["Alt+Left"],"m":["Ctrl+Alt+Z"],"w":["Alt+Left"]},"nordic":{"l":["Alt+Left"],"m":["Ctrl+Alt+Z"],"w":["Alt+Left"]}},"lin":["Alt+Left"],"mac":["Ctrl+OpenBracket"],"scope":"Global","short":"Back"},
+  {"cat":"Moving","id":"global.forward","label":"Forward","lay":{"de":{"l":["Alt+Right"],"m":["Ctrl+Alt+X"],"w":["Alt+Right"]},"es":{"l":["Alt+Right"],"m":["Ctrl+Alt+X"],"w":["Alt+Right"]},"fr":{"l":["Alt+Right"],"m":["Ctrl+Alt+X"],"w":["Alt+Right"]},"it":{"l":["Alt+Right"],"m":["Ctrl+Alt+X"],"w":["Alt+Right"]},"nordic":{"l":["Alt+Right"],"m":["Ctrl+Alt+X"],"w":["Alt+Right"]}},"lin":["Alt+Right"],"mac":["Ctrl+CloseBracket"],"scope":"Global","short":"Forward"},
   {"cat":"App","id":"global.close_tab","label":"Close tab","lin":["Ctrl+W"],"mac":["Ctrl+W"],"scope":"Global","short":"Close tab"},
   {"cat":"App","id":"global.save","label":"Save now","lin":["Ctrl+S"],"mac":["Ctrl+S"],"scope":"Global","short":"Save"},
   {"cat":"App","id":"global.settings","label":"Settings","lin":["Ctrl+Comma"],"mac":["Ctrl+Comma"],"scope":"Global","short":"Settings"},
@@ -210,7 +210,7 @@ const DATA = {
   {"cat":"App","id":"global.user_guide","label":"Open the user guide","lin":["F1"],"mac":["F1"],"scope":"Global","short":"User guide"},
   {"cat":"Moving","id":"global.prev_tab","label":"Previous tab","lin":["Ctrl+PageUp","Ctrl+Shift+Tab"],"mac":["Ctrl+Alt+Left"],"scope":"Global","short":"Prev tab"},
   {"cat":"Moving","id":"global.next_tab","label":"Next tab","lin":["Ctrl+PageDown","Ctrl+Tab"],"mac":["Ctrl+Alt+Right"],"scope":"Global","short":"Next tab"},
-  {"cat":"Moving","id":"global.split_right","label":"Split right: open this tab in a new pane to the right","lin":["Ctrl+Backslash"],"mac":["Ctrl+Backslash"],"scope":"Global","short":"Split right"},
+  {"cat":"Moving","id":"global.split_right","label":"Split right: open this tab in a new pane to the right","lay":{"de":{"l":["Ctrl+F6"],"m":["Ctrl+F6"],"w":["Ctrl+F6"]},"es":{"l":["Ctrl+F6"],"m":["Ctrl+F6"],"w":["Ctrl+F6"]},"fr":{"l":["Ctrl+F6"],"m":["Ctrl+F6"],"w":["Ctrl+F6"]},"nordic":{"l":["Ctrl+F6"],"m":["Ctrl+F6"],"w":["Ctrl+F6"]}},"lin":["Ctrl+Backslash"],"mac":["Ctrl+Backslash"],"scope":"Global","short":"Split right"},
   {"cat":"Moving","id":"global.next_pane","label":"Focus the next pane","lin":["F6"],"mac":["F6"],"scope":"Global","short":"Next pane"},
   {"cat":"Moving","id":"global.prev_pane","label":"Focus the previous pane","lin":["Shift+F6"],"mac":["Shift+F6"],"scope":"Global","short":"Prev pane"},
   {"cat":"Moving","id":"global.close_pane","label":"Close the pane (with its tabs)","lin":["Ctrl+Shift+W"],"mac":["Ctrl+Shift+W"],"scope":"Global","short":"Close pane"},
@@ -336,7 +336,7 @@ const DATA = {
   {"cat":"Mail","id":"mail.sync","label":"Sync, or cancel the sync","lin":["Ctrl+R"],"mac":["Ctrl+R"],"scope":"MailView","short":"Sync"},
   {"cat":"Mail","id":"mail.accounts","label":"Account settings","lin":["A"],"mac":["A"],"scope":"MailView","short":"Accounts"},
   {"cat":"Mail","id":"mail.undo_send","label":"Take back the mail waiting to be sent","lin":["Z"],"mac":["Z"],"scope":"MailView","short":"Undo send"},
-  {"cat":"Mail","id":"mail.attachment_next","label":"Select the next attachment","lin":["CloseBracket"],"mac":["CloseBracket"],"scope":"MailView","short":"Next attachment"},
+  {"cat":"Mail","id":"mail.attachment_next","label":"Select the next attachment","lay":{"de":{"l":["N"],"m":["N"],"w":["N"]},"es":{"l":["N"],"m":["N"],"w":["N"]},"fr":{"l":["N"],"m":["N"],"w":["N"]},"it":{"l":["N"],"m":["N"],"w":["N"]},"nordic":{"l":["N"],"m":["N"],"w":["N"]}},"lin":["CloseBracket"],"mac":["CloseBracket"],"scope":"MailView","short":"Next attachment"},
   {"cat":"Mail","id":"mail.attachment_open","label":"Open the selected attachment","lin":["O"],"mac":["O"],"scope":"MailView","short":"Open attachment"},
   {"cat":"Mail","id":"mail.edit","label":"Edit the draft, or take a mail of the outbox back into the editor","lin":["E"],"mac":["E"],"scope":"MailView","short":"Edit draft"},
   {"cat":"Mail","id":"mail.button_import","label":"Open mail: Import to vault button","lin":["Alt+I"],"mac":[],"scope":"MailView","short":"Import"},
@@ -698,8 +698,8 @@ function fmtBinding(str, plat) {
 function fmtLayer(plat) { const L = layerNow(); return L.size ? fmt(L, "", plat).replace(/\+$/, "") : "no modifier"; }
 
 /* ---------- data for the current view ---------- */
-/* the default keys of an action on a system: Windows has its own only where they differ from Linux (a.win) */
-function defOf(a, plat) { return plat === "m" ? a.mac : (plat === "w" && a.win) ? a.win : a.lin; }
+/* the default keys of an action on a system: Windows has its own only where they differ from Linux (a.win); a layout that types a default key only with AltGr has other ones (a.lay, keyed by the layout: l, w and m for Linux, Windows and macOS) */
+function defOf(a, plat) { const L = a.lay && a.lay[ST.layout]; if (L) return L[plat]; return plat === "m" ? a.mac : (plat === "w" && a.win) ? a.win : a.lin; }
 function bindingsOf(a, plat) {
   const def = defOf(a, plat);
   if (Object.prototype.hasOwnProperty.call(ST.overrides, a.id)) return { keys: ST.overrides[a.id], changed: JSON.stringify(ST.overrides[a.id]) !== JSON.stringify(def) };
@@ -860,7 +860,7 @@ function renderMine() {
 function renderTable() {
   const plat = ST.plat, q = ST.q.trim().toLowerCase();
   const rows = [];
-  for (const a of ACTIONS) rows.push({ cat: a.cat, label: a.label, scope: a.scope, lin: (a.lin.map(k => fmtBinding(k, "l")).join(", ") || "—") + (a.win ? " · Windows: " + (a.win.map(k => fmtBinding(k, "w")).join(", ") || "none") : ""), mac: a.mac.map(k => fmtBinding(k, "m")).join(", ") || "none", mine: Object.prototype.hasOwnProperty.call(ST.overrides, a.id) ? (ST.overrides[a.id].map(k => fmtBinding(k, plat)).join(", ") || "unbound") : "", first: defOf(a, plat)[0], fixed: false });
+  for (const a of ACTIONS) { const L = a.lay && a.lay[ST.layout], alin = L ? L.l : a.lin, awin = L ? (JSON.stringify(L.w) !== JSON.stringify(L.l) ? L.w : null) : a.win, amac = L ? L.m : a.mac; rows.push({ cat: a.cat, label: a.label, scope: a.scope, lin: (alin.map(k => fmtBinding(k, "l")).join(", ") || "—") + (awin ? " · Windows: " + (awin.map(k => fmtBinding(k, "w")).join(", ") || "none") : ""), mac: amac.map(k => fmtBinding(k, "m")).join(", ") || "none", mine: Object.prototype.hasOwnProperty.call(ST.overrides, a.id) ? (ST.overrides[a.id].map(k => fmtBinding(k, plat)).join(", ") || "unbound") : "", first: defOf(a, plat)[0], fixed: false }); }
   for (const b of BUILTIN) { const c = b.c; rows.push({ cat: b.cat, label: b.label + (b.note ? " — " + b.note : ""), scope: b.scope, lin: /[lw]/.test(b.p) ? fmtBinding(c, "l") : "—", mac: b.p.includes("m") ? fmtBinding(c, "m") : "—", mine: "", first: b.p.includes(plat) ? c : null, fixed: true }); }
   let h = "";
   for (const [c, d] of Object.entries(CATS)) {

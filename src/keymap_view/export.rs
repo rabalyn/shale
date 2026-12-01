@@ -18,6 +18,11 @@ fn texts(km: &Keymap, d: &crate::keys::Def) -> Vec<String> {
     km.bindings(d.action).iter().map(|b| b.to_text()).collect()
 }
 
+/// The keymap of `km`'s system with the defaults of a layout.
+fn lin_for(km: &Keymap, layout: Layout) -> Keymap {
+    Keymap::from_overrides_on(&Default::default(), km.is_mac(), km.is_windows()).with_layout(Some(layout))
+}
+
 fn actions() -> Vec<Value> {
     let (lin, win, mac) = (Keymap::for_os(false), Keymap::for_windows(), Keymap::for_os(true));
     DEFS.iter()
@@ -26,6 +31,17 @@ fn actions() -> Vec<Value> {
             // Windows has keys of its own only where they differ from Linux's (KEY-019, CLIP-056): the page takes `lin` for it otherwise
             if texts(&win, d) != texts(&lin, d) {
                 row["win"] = json!(texts(&win, d));
+            }
+            // a layout that types a default key only with AltGr has other defaults (KEY-069): the three systems' lists for it
+            let mut lay = serde_json::Map::new();
+            for l in Layout::ALL {
+                let (l_lin, l_win, l_mac) = (lin_for(&lin, l), lin_for(&win, l), lin_for(&mac, l));
+                if (texts(&l_lin, d), texts(&l_win, d), texts(&l_mac, d)) != (texts(&lin, d), texts(&win, d), texts(&mac, d)) {
+                    lay.insert(l.id().to_string(), json!({ "l": texts(&l_lin, d), "w": texts(&l_win, d), "m": texts(&l_mac, d) }));
+                }
+            }
+            if !lay.is_empty() {
+                row["lay"] = Value::Object(lay);
             }
             row
         })
@@ -182,6 +198,19 @@ mod tests {
         assert_eq!(page.matches(r#""win":["#).count(), DEFS.iter().filter(|d| d.action.is_unbound_on_windows()).count(), "only the actions Windows differs on have one");
         // the script reads it for the Windows system and says it in the list of all shortcuts
         assert!(page.contains(r#"(plat === "w" && a.win) ? a.win : a.lin"#) && page.contains(r#" · Windows: " +"#));
+    }
+
+    // spec: KEY-069, KEY-060
+    #[test]
+    fn key_069_the_page_has_the_defaults_of_a_layout_that_types_a_default_key_with_altgr() {
+        let page = page();
+        // split right: Ctrl+\ is on AltGr on four of the layouts, which have Ctrl+F6; the others have no list of their own
+        assert!(page.contains(r#""lay":{"de":{"l":["Ctrl+F6"],"m":["Ctrl+F6"],"w":["Ctrl+F6"]},"es":"#), "the German list of Split right");
+        assert!(page.contains(r#""id":"global.keymap","label":"Keymap (the keyboard with every shortcut, in a tab)","lin":["Ctrl+Shift+Y"]"#));
+        assert_eq!(page.matches(r#""lay":{"#).count(), DEFS.iter().filter(|d| Layout::ALL.iter().any(|l| [false, true].iter().any(|m| d.action.altgr_default(*m, *l).is_some()))).count());
+        // the script takes the list of the layout in use, for the keyboard and for the list of all shortcuts
+        assert!(page.contains("const L = a.lay && a.lay[ST.layout]; if (L) return L[plat];"));
+        assert!(page.contains("alin = L ? L.l : a.lin"));
     }
 
     // spec: KEY-060

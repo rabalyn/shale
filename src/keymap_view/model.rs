@@ -434,10 +434,11 @@ impl Model {
     /// defaults. Each action sits on the position where `layout` types the key of its chord (KEY-065).
     pub fn with_layout(live: &Keymap, system: System, layout: Layout) -> Model {
         let other;
-        let km = if live.is_mac() == system.is_mac() && live.is_windows() == (system == System::Windows) {
+        let km = if live.is_mac() == system.is_mac() && live.is_windows() == (system == System::Windows) && (live.layout() == Some(layout) || (live.layout().is_none() && layout == Layout::Us)) {
             live
         } else {
-            other = Keymap::from_overrides_on(&live.overrides(), system.is_mac(), system == System::Windows);
+            // the defaults of that system and that layout (KEY-019, KEY-069)
+            other = Keymap::from_overrides_on(&live.overrides(), system.is_mac(), system == System::Windows).with_layout(Some(layout));
             &other
         };
         let mut entries = vec![];

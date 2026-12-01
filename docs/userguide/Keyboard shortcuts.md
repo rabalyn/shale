@@ -37,6 +37,8 @@ changes to the shape those keyboards usually have (ISO, with the tall Enter and 
 setting, saved only when it differs from your default: Shale starts with the layout of your system where it can read it
 (on Windows the first keyboard layout of your user, on macOS the current input source, on Linux the KDE or GNOME setting or the X11 or console setting), otherwise with the layout of your language, otherwise US.
 
+Where a default shortcut sits on a key your layout types only with AltGr (a bracket or the backslash on a German, French, Spanish, Italian or Nordic keyboard), Shale uses another default there: Split right is **Ctrl+F6**, the next attachment of a mail is **N**, and on a Mac Back and Forward are **Ctrl+Alt+Z** and **Ctrl+Alt+X**. A key you set yourself is never changed; choosing another layout in the Layout row changes these defaults with it.
+
 Every action is on the key that types its letter or sign. On a German keyboard **Ctrl+Z** is on the key labelled Z (the key of Y
 on a US keyboard), on a French one **Ctrl+A** is on the key labelled A, which is the key of Q on a US keyboard.
 Where a layout does not type a sign with the key alone, the key has a **mark** in its corner and its panel has a line that says how to reach it:
