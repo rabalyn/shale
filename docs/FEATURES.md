@@ -741,7 +741,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - Links in drawings and canvases count like links in notes: the linked note lists the drawing
   under Backlinks, and the graph shows the connection. Renaming or moving a note updates the
   links in drawings and in canvases too (a canvas file node's path and the `[[links]]` in its text
-  cards; nothing else in the canvas file changes, EDIT-190).
+  cards and in the labels of its groups and arrows; nothing else in the canvas file changes, EDIT-190).
 - Pictures in drawings show up: pictures of Obsidian Excalidraw drawings (from the vault) and of
   excalidraw.com files (stored in the file), also in drawings embedded in notes and in PDF
   export.

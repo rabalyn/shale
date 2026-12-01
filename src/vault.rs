@@ -1773,7 +1773,7 @@ impl Vault {
 
     /// Rewrite the links of the canvas at `rel` (EDIT-190): the `file` of file nodes that is one of
     /// the old `triples` becomes the full path of the file it points to now, and the links in text
-    /// nodes change as in notes. Only those JSON strings are replaced; the rest of the file stays
+    /// nodes and in group and edge labels change as in notes. Only those JSON strings are replaced; the rest of the file stays
     /// byte for byte.
     fn rewrite_canvas(&mut self, rel: &Path, triples: &[(String, String, PathBuf)], done: &mut LinkUpdate) -> io::Result<()> {
         let abs = self.abs_checked(rel)?;
