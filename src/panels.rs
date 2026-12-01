@@ -286,7 +286,7 @@ impl ShaleApp {
         {
             let f = row.rel.clone();
             let open = self.tree.expanded.contains(&f);
-            let resp = tree_row(ui, row.depth, &row.name, Some(open), false, theme::palette().text, "", false);
+            let resp = tree_row(ui, row.depth, &row.name, Lead::Folder(open), false, theme::palette().text, "");
             self.mark_tree_sel(ui, &f, &resp);
             self.drag.add_drop_zone(resp.rect.intersect(ui.clip_rect()), f.clone(), None);
             self.drag.tree_targets.push((resp.rect.intersect(ui.clip_rect()), f.clone(), !open));
@@ -342,7 +342,7 @@ impl ShaleApp {
     /// opened, dragged or dropped on, and has no menu that changes anything: Shale never goes
     /// through a link.
     fn tree_link(&mut self, ui: &mut Ui, row: &Row, link: &crate::tree_rows::LinkRow) {
-        let resp = tree_row(ui, row.depth, &row.name, None, false, theme::palette().muted, &row.badge, true);
+        let resp = tree_row(ui, row.depth, &row.name, Lead::Link, false, theme::palette().muted, &row.badge);
         self.mark_tree_sel(ui, &row.rel, &resp);
         let note = link.note();
         let resp = resp.on_hover_text(note.clone());
@@ -362,7 +362,7 @@ impl ShaleApp {
         {
             let (rel, kind) = (row.rel.clone(), row.kind.unwrap_or(FileKind::Other));
             let color = if kind == FileKind::Other { theme::palette().muted } else { theme::palette().text };
-            let resp = tree_row(ui, row.depth, &row.name, None, active, color, &row.badge, false);
+            let resp = tree_row(ui, row.depth, &row.name, Lead::File, active, color, &row.badge);
             self.mark_tree_sel(ui, &rel, &resp);
             // dropping on a file puts the dragged thing next to it
             self.drag.tree_targets.push((resp.rect.intersect(ui.clip_rect()), rel.parent().map(|p| p.to_path_buf()).unwrap_or_default(), false));
@@ -1441,7 +1441,17 @@ pub(crate) const EMPTY_LIST_SPACE: &str = "Empty space below the file list (righ
 /// How far above and below the view rows are drawn too, so a scroll step finds them ready.
 const TREE_MARGIN: f32 = 150.0;
 
-fn tree_row(ui: &mut Ui, depth: usize, name: &str, open: Option<bool>, active: bool, color: egui::Color32, badge: &str, link: bool) -> egui::Response {
+/// What a row of the file list starts with.
+#[derive(Clone, Copy)]
+enum Lead {
+    /// the arrow of a folder, open or closed
+    Folder(bool),
+    File,
+    /// the chain of a symbolic link, not followed (VAULT-008)
+    Link,
+}
+
+fn tree_row(ui: &mut Ui, depth: usize, name: &str, lead: Lead, active: bool, color: egui::Color32, badge: &str) -> egui::Response {
     let h = TREE_ROW_H;
     // click to open, drag to move into another folder
     let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click_and_drag());
@@ -1459,7 +1469,7 @@ fn tree_row(ui: &mut Ui, depth: usize, name: &str, open: Option<bool>, active: b
         ui.painter().line_segment([Pos2::new(gx, r.min.y), Pos2::new(gx, r.max.y)], egui::Stroke::new(1.0, theme::palette().border));
     }
     let mut tx = x;
-    if let Some(o) = open {
+    if let Lead::Folder(o) = lead {
         let c = Pos2::new(x + 6.0, r.center().y);
         let pts = if o { vec![c + Vec2::new(-4.0, -2.0), c + Vec2::new(0.0, 2.5), c + Vec2::new(4.0, -2.0)] } else { vec![c + Vec2::new(-2.0, -4.0), c + Vec2::new(2.5, 0.0), c + Vec2::new(-2.0, 4.0)] };
         ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.4, theme::palette().muted)));
@@ -1467,7 +1477,7 @@ fn tree_row(ui: &mut Ui, depth: usize, name: &str, open: Option<bool>, active: b
     } else {
         tx += 4.0;
     }
-    if link {
+    if matches!(lead, Lead::Link) {
         // a chain: this row is a symbolic link, not followed (VAULT-008)
         let ir = Rect::from_center_size(Pos2::new(tx + 7.0, r.center().y), Vec2::splat(14.0));
         paint_icon(ui.painter(), ir, Icon::Link, theme::palette().muted);
