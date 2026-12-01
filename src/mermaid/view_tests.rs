@@ -56,7 +56,7 @@ fn merm_004_the_answer_is_cached_by_the_text_and_the_theme() {
     assert_eq!(RUNS.load(Ordering::SeqCst), 3, "so does another text");
 }
 
-// spec: MERM-003
+// spec: MERM-003, MERM-009
 #[test]
 fn merm_003_a_diagram_that_failed_keeps_its_reason_and_a_job_that_crashed_is_a_failure_too() {
     let State::Failed(why) = settled("flowchart TD\nview-failed", &Colors::light(), || Response::Failed("too big".to_string())) else { panic!("failed") };
