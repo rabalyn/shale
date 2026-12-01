@@ -69,6 +69,12 @@ impl W {
         *p + eframe::egui::vec2(3.0, 6.0)
     }
 
+    /// Like [`W::at`] for a text that the tab and the title line show too (VAULT-052): the lowest one, the field of the card.
+    fn at_card(&self, shown: &str) -> Pos2 {
+        let (_, p) = self.hl.text.iter().filter(|(t, _)| t == shown).max_by(|a, b| a.1.y.total_cmp(&b.1.y)).unwrap_or_else(|| panic!("{shown:?} is painted: {:?}", self.hl.text));
+        *p + eframe::egui::vec2(3.0, 6.0)
+    }
+
     fn key(&mut self, key: Key) {
         let ev = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
         self.hl.frame(&mut self.app, vec![ev(true)]);
@@ -152,13 +158,13 @@ fn edit_180_a_number_and_a_text_are_written_when_the_field_loses_the_focus_and_e
     w.key(Key::Enter);
     assert_eq!(w.unmoved(), text_of(OLD).replace("n: 5", "n: 12"));
     // the title: typing and Escape change nothing; typing and Enter write it, quoted where YAML needs it
-    let at = w.at("Plan");
+    let at = w.at_card("Plan");
     w.hl.click(&mut w.app, at, PointerButton::Primary);
     w.key(Key::End);
     w.type_text(": two");
     w.key(Key::Escape);
     assert_eq!(w.unmoved(), text_of(OLD).replace("n: 5", "n: 12"));
-    let at = w.at("Plan");
+    let at = w.at_card("Plan");
     w.hl.click(&mut w.app, at, PointerButton::Primary);
     w.key(Key::End);
     w.type_text(": two");

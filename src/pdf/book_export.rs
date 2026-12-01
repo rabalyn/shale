@@ -631,18 +631,18 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
         }
     }
     // the contents list, now that the pages are known
-    let board_entry = drawn.as_ref().map(|d| Entry { level: 1, label: "Board".to_string(), dest: Some(Dest { page: d.first, y: w.top }), bold: false });
+    let board_entry = drawn.as_ref().map(|d| Entry { level: 1, label: "Board".to_string(), dest: Some(Dest { page: d.first, y: w.top }), bold: false, wrap: false });
     let entries: Vec<Entry> = board_entry
         .into_iter()
         .chain(listed.iter().map(|(i, h)| match h {
             _ if *i >= secs.len() => {
                 let b = &bibs[*i - secs.len()];
-                Entry { level: b.level, label: b.at.as_ref().map(|(t, _)| t.clone()).unwrap_or_default(), dest: b.at.as_ref().map(|(_, at)| *at), bold: false }
+                Entry { level: b.level, label: b.at.as_ref().map(|(t, _)| t.clone()).unwrap_or_default(), dest: b.at.as_ref().map(|(_, at)| *at), bold: false, wrap: false }
             }
-            h if *h == usize::MAX => Entry { level: secs[*i].level, label: secs[*i].label(), dest: starts[*i], bold: secs[*i].kind == Kind::Part },
+            h if *h == usize::MAX => Entry { level: secs[*i].level, label: secs[*i].label(), dest: starts[*i], bold: secs[*i].kind == Kind::Part, wrap: false },
             h => {
                 let head = &secs[*i].heads[*h];
-                Entry { level: head.level, label: head.label.clone(), dest: places[*i].get(&head.line).copied(), bold: false }
+                Entry { level: head.level, label: head.label.clone(), dest: places[*i].get(&head.line).copied(), bold: false, wrap: false }
             }
         }))
         .collect();

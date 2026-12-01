@@ -72,8 +72,10 @@ case "${1:-}" in
       *.test.mjs) files=test/$2 ;;
       *) filter="--test-name-pattern=$2" ;;
     esac
+    # --test-force-exit: with a name filter a file whose tests are all filtered out still runs its file-level `before`
+    # (a browser) but not always its `after`, and the open browser kept `node --test` alive for ever (#872)
     # shellcheck disable=SC2086
-    in_image none node --test --test-reporter=tap --test-concurrency=1 --test-timeout=180000 $filter $files
+    in_image none node --test --test-force-exit --test-reporter=tap --test-concurrency=1 --test-timeout=180000 $filter $files
     ;;
   lint)
     image_there || { echo "the image is missing: run $0 setup first" >&2; exit 1; }

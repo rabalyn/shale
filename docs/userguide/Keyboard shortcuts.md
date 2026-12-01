@@ -28,6 +28,28 @@ Click a key to see all its actions on every layer, and **Change** to go to the r
 
 ![[keymap-linux-ctrl.png]]
 
+# The keyboard layout
+
+The shortcuts are bound to the letter or sign a key types, so the picture has to know your keyboard layout: the row **Layout**
+above the keyboard (in the Keymap tab and in Settings → Keybindings → Keyboard) chooses US QWERTY, UK, German QWERTZ (also Swiss
+German), French AZERTY, Spanish, Italian, Nordic (Swedish, Finnish, Norwegian, Danish) or US International, and the keyboard
+changes to the shape those keyboards usually have (ISO, with the tall Enter and the key left of Z, or ANSI). It is a global
+setting, saved only when it differs from your default: Shale starts with the layout of your system where it can read it
+(on Linux the X11 or console setting), otherwise with the layout of your language, otherwise US.
+
+Every action is on the key that types its letter or sign. On a German keyboard **Ctrl+Z** is on the key labelled Z (the key of Y
+on a US keyboard), on a French one **Ctrl+A** is on the key labelled A, which is the key of Q on a US keyboard.
+Where a layout does not type a sign with the key alone, the key has a **mark** in its corner and its panel has a line that says how to reach it:
+**⇧** needs Shift (the digits of a French keyboard: Alt+1 is Alt+Shift+&), **AltGr** needs AltGr (Option on a Mac; `[` is AltGr+8 on a German keyboard),
+**dead** is a dead key (press it, then Space). A red **✕ AltGr** means the shortcut can not be typed at all on Windows, where AltGr is
+Ctrl+Alt: Ctrl+[ (Back) on a German keyboard is one of them, so choose another key for it in Settings → Keybindings.
+
+![[keymap-layout-de-iso.png|German QWERTZ, Ctrl layer|900]]
+
+![[keymap-layout-fr-iso.png|French AZERTY, Ctrl layer|900]]
+
+![[keymap-layout-us-ansi.png|US QWERTY, Ctrl layer|900]]
+
 # The keyboard, layer by layer
 
 Each system has its own keys (see below), so here is the keyboard for each of the three, one picture per layer of modifiers. Use the buttons, the dots or **← and →** under the pointer to go from layer to layer (see [[Reading view]]).
@@ -56,7 +78,7 @@ Each system has its own keys (see below), so here is the keyboard for each of th
 > ![[keymap-macos-cmd-shift.png|Cmd+Shift|900]]
 > ![[keymap-macos-option-shift.png|Option+Shift|900]]
 
-The same keyboard as a web page, where you can hold the modifiers on your own keyboard and paste your own `[keybindings]` to see your keys, is at https://rabalyn.github.io/shale/ and comes as one file, `shale-keymap-<version>.html`, with every release; the pictures are also in `docs/KEYMAP.md` of the source.
+The same keyboard as a web page (with the same choice of layout, which starts with the layout of your browser's language), where you can hold the modifiers on your own keyboard and paste your own `[keybindings]` to see your keys, is at https://rabalyn.github.io/shale/ and comes as one file, `shale-keymap-<version>.html`, with every release; the pictures are also in `docs/KEYMAP.md` of the source.
 
 Ctrl is Cmd on macOS. No default key is one that the system reserves (the app menu's Cmd+H, AltGr on Windows, the workspace keys of the Linux desktops), so macOS has other keys for six actions, named in the rows below; a key you set yourself is never refused for that reason. The keys below are the defaults of the shortcuts that can be changed in **Settings → Keybindings** (Change replaces the keys of an action, Add gives it one more, Clear leaves it without a key)
 (everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode; a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the one exception is Ctrl+H, which is Find and replace in the editor and "keyboard one place to the left" everywhere else, and the Keybindings tab says so under both rows).
@@ -84,6 +106,7 @@ Text editing keys and vim keys are fixed.
 | Ctrl+Shift+W | Close the pane with all its tabs (macOS: Cmd+Shift+W) |
 | Ctrl+Shift+B | File list with the keyboard in it: j / k (or ↓ / ↑) next / previous file, Ctrl+J / Ctrl+K next / previous folder, Space opens or closes a folder, Enter opens, Esc back |
 | ↓ or Enter in the search box | Browse the results (notes, mail and posts): j / k (or ↓ / ↑) next / previous hit, Ctrl+J / Ctrl+K first hit of the next / previous file or group, Enter opens the hit, Esc back to the box |
+| Ctrl+J / Ctrl+K in the search box | Choose the next / previous hit one by one, as in the pickers, while the box keeps the keyboard (typing goes on); Enter opens the chosen hit. Inside the list the same keys go from file to file |
 | Tab / Shift+Tab | In the search over everything (the sidebar search, in its box and while you browse the results, and the picker of Space f g): list only the next / previous source (Notes, Mail, Posts), then the default sources again. Not while the query starts with a prefix (`f:`, `m:`, `s:`). Both can be changed in Settings → Keybindings ("Search results", "List windows") |
 | Ctrl+Shift+G | In the search over everything (the sidebar search box and the picker of Space f g): show or hide the filter form (the gear button) and put the keyboard in it. Can be changed in Settings → Keybindings ("Search results", "List windows") |
 | Ctrl+Shift+M | Mail view (its keys are listed below) |

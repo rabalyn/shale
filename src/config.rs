@@ -313,6 +313,27 @@ pub struct CacheRetention {
     pub debug_log_mb: Option<u32>,
     /// Undo histories: days since a step was made (EDIT-022).
     pub undo_days: Option<u32>,
+    /// Zammad tickets: months by the ticket's last update after which the retention deletes or anonymizes a note (ZAM-046);
+    /// `None` ("forever") is off, which is the default.
+    pub zammad_months: Option<u32>,
+    /// What the Zammad retention does with a ticket note older than `zammad_months` (ZAM-047, ZAM-048).
+    pub zammad_action: ZammadAction,
+    /// The person said yes to the Zammad retention (ZAM-046): without it `zammad_months` does nothing.
+    pub zammad_confirmed: bool,
+    /// Zammad tickets: the data-collection window, months by the ticket's last update; an older ticket is not fetched
+    /// (ZAM-049). `None` ("all tickets") is the default.
+    pub zammad_fetch_months: Option<u32>,
+}
+
+/// What the Zammad retention does with a ticket that is older than its limit (ZAM-046).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ZammadAction {
+    /// The note and its files go to the vault's trash (ZAM-047).
+    #[default]
+    Delete,
+    /// The note stays as a skeleton without the people, its files go to the trash (ZAM-048).
+    Anonymize,
 }
 
 impl Default for CacheRetention {
@@ -328,6 +349,10 @@ impl Default for CacheRetention {
             broken_days: None,
             debug_log_mb: Some(10),
             undo_days: Some(30),
+            zammad_months: None,
+            zammad_action: ZammadAction::Delete,
+            zammad_confirmed: false,
+            zammad_fetch_months: None,
         }
     }
 }
@@ -402,6 +427,10 @@ pub struct Config {
     pub link_preview_height: u32,
     /// How long the pointer rests on a link to a note until its preview opens, in milliseconds; 0: off (EDIT-168, CFG-086).
     pub peek_hover_delay_ms: u32,
+    /// The keyboard layout of the keymap view's key labels (KEY-066, rabalyn/shale#896): its id (`de`, `fr`, …); none: the default of
+    /// the machine (read from the system, else its language, else US), so the file has the key only when the choice differs from it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keyboard_layout: Option<String>,
     /// The width of the tab list of the Settings dialog in points (CFG-041); none: as wide as its
     /// longest name.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -602,6 +631,7 @@ impl Default for Config {
             link_preview_width: crate::link_preview::DEFAULT_WIDTH,
             link_preview_height: crate::link_preview::DEFAULT_HEIGHT,
             peek_hover_delay_ms: crate::link_preview::DEFAULT_HOVER_DELAY_MS,
+            keyboard_layout: None,
             settings_tab_width: None,
             left_sidebar_width: None,
             right_sidebar_width: None,
@@ -771,6 +801,18 @@ fn legacy_json_path(current: &Path) -> PathBuf {
 }
 
 impl Config {
+    /// The layout of the key labels of the keymap view: the setting, else `default`, the one the app read at startup (KEY-066).
+    pub fn keyboard_layout(&self, default: crate::keymap_view::Layout) -> crate::keymap_view::Layout {
+        self.keyboard_layout.as_deref().and_then(crate::keymap_view::Layout::from_id).unwrap_or(default)
+    }
+
+    /// Set the layout; the setting is left out of the file when it is the default one. True when the setting changed.
+    pub fn set_keyboard_layout(&mut self, layout: crate::keymap_view::Layout, default: crate::keymap_view::Layout) -> bool {
+        let before = self.keyboard_layout.clone();
+        self.keyboard_layout = (layout != default).then(|| layout.id().to_string());
+        self.keyboard_layout != before
+    }
+
     /// Load the settings; a problem the user should hear about comes back too. A file that
     /// fails to parse is kept as `config.toml.broken-<date>` (CFG-004). Settings in the JSON
     /// file of an older Shale move into `config.toml` first (CFG-010).
@@ -951,7 +993,7 @@ mod tests {
         assert_eq!(Config::load().0.fonts, c.fonts);
     }
 
-    // spec: CFG-001, CFG-083, CFG-088, CFG-042, CFG-043, CFG-050, CFG-053, EDIT-016, EDIT-017, EDIT-018, EDIT-026, EDIT-030
+    // spec: CFG-001, CFG-083, CFG-088, CFG-042, CFG-043, CFG-050, CFG-053, EDIT-016, EDIT-017, EDIT-018, EDIT-026, EDIT-030, KEY-066
     #[test]
     fn old_config_files_still_load() {
         let (c, newer) = crate::vault_state::parse::<Config>(br#"{"vault": "/tmp/v"}"#).unwrap();

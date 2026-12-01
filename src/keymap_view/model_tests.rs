@@ -1,6 +1,7 @@
 //! Tests of the data of the keymap view (KEY-055).
 
-use super::model::{chord_text, short_of, Category, Filter, Kind, Layer, Mod, Model, System, Where};
+use super::layouts::{Layout, Reach};
+use super::model::{chord_text, chord_text_at, short_of, Category, Filter, Kind, Layer, Mod, Model, System, Where};
 use super::tables::{self, Match};
 use crate::keys::{Action, Binding, Keymap, DEFS};
 use eframe::egui::Key;
@@ -242,4 +243,98 @@ fn key_058_the_default_key_of_the_keymap_action_is_free_on_every_system_and_noth
         assert_eq!(on[0].action, Some(Action::KeymapView));
         assert_eq!(on[0].cat, Category::App);
     }
+}
+
+fn on(layout: Layout, system: System) -> Model {
+    Model::with_layout(&if system.is_mac() { mac() } else { linux() }, system, layout)
+}
+
+// spec: KEY-065
+#[test]
+fn key_065_a_qwertz_fixture_shows_ctrl_z_on_the_position_of_us_y() {
+    let us = on(Layout::Us, System::Linux);
+    assert!(us.at(Layer::CTRL, Key::Z).iter().any(|e| e.label == "Undo"), "US: Undo is on Z");
+    let de = on(Layout::German, System::Linux);
+    let undo: Vec<_> = de.at(Layer::CTRL, Key::Y).into_iter().filter(|e| e.label == "Undo").collect();
+    assert_eq!(undo.len(), 1, "QWERTZ: Ctrl+Z is on the position of US Y");
+    assert_eq!((undo[0].logical, undo[0].reach, undo[0].dead), (Key::Z, Reach::Plain, false));
+    assert!(undo[0].how_to_type(System::Linux, Layout::German).is_none(), "a plain key has no note and no mark");
+    assert!(de.at(Layer::CTRL, Key::Y).iter().all(|e| e.label != "Redo"), "Redo (Ctrl+Y) went to the position of Z");
+    assert!(de.at(Layer::CTRL, Key::Z).iter().any(|e| e.label == "Redo"));
+    // the panel names the key as the layout does
+    assert_eq!(chord_text_at(System::Linux, Layout::German, Layer::CTRL, Key::Y), "Ctrl+Z");
+}
+
+// spec: KEY-065
+#[test]
+fn key_065_azerty_swaps_a_and_q_and_the_digits_need_shift() {
+    let fr = on(Layout::French, System::Linux);
+    let has = |layer, key, label: &str| fr.at(layer, key).iter().any(|e| e.label == label);
+    assert!(has(Layer::CTRL, Key::Q, "Select all"), "Ctrl+A is on the position of US Q");
+    assert!(has(Layer::CTRL, Key::A, "Quit"), "Ctrl+Q is on the position of US A");
+    assert!(!has(Layer::CTRL, Key::A, "Select all"));
+    // Alt+1 (the first item of the ribbon) is Alt+Shift+& on AZERTY: the layer gets the Shift
+    let e = fr.at(Layer::ALT_SHIFT, Key::Num1).into_iter().find(|e| e.action == Some(Action::RibbonSlot1)).expect("Alt+1 on the Shift layer of the 1 key");
+    assert_eq!((e.reach, e.bound), (Reach::Shift, Layer::ALT));
+    assert!(e.how_to_type(System::Linux, Layout::French).unwrap().contains("needs Shift on French AZERTY: press Alt+Shift+&"));
+    assert!(fr.at(Layer::ALT, Key::Num1).iter().all(|e| e.action != Some(Action::RibbonSlot1)));
+}
+
+// spec: KEY-065
+#[test]
+fn key_065_an_action_on_a_bracket_is_marked_on_qwertz_and_cannot_be_typed_with_ctrl_on_windows() {
+    // Back on Ctrl+[ (the default on a Mac, a key of the user on Linux and Windows): on QWERTZ the bracket is AltGr+8
+    let bracket = |mut k: Keymap| {
+        k.set(Action::Back, Binding::parse("Ctrl+[").unwrap()).unwrap();
+        k
+    };
+    let de = Model::with_layout(&bracket(linux()), System::Linux, Layout::German);
+    let e = de.at(Layer::CTRL, Key::Num8).into_iter().find(|e| e.action == Some(Action::Back)).expect("Back on the 8 key");
+    assert_eq!((e.reach, e.logical), (Reach::AltGr, Key::OpenBracket));
+    assert!(!e.unusable(System::Linux));
+    let how = e.how_to_type(System::Linux, Layout::German).unwrap();
+    assert!(how.contains("[ needs AltGr on German QWERTZ: hold AltGr and press 8"), "{how}");
+    // the mac names it Option
+    assert!(on(Layout::German, System::MacOs).at(Layer::CTRL, Key::Num8).iter().any(|e| e.action == Some(Action::Back) && e.how_to_type(System::MacOs, Layout::German).unwrap().contains("needs Option")));
+    // Windows: AltGr is Ctrl+Alt, so Ctrl+AltGr cannot be typed
+    let win = Model::with_layout(&bracket(Keymap::for_windows()), System::Windows, Layout::German);
+    let e = win.at(Layer::CTRL, Key::Num8).into_iter().find(|e| e.action == Some(Action::Back)).expect("Back on Windows");
+    assert!(e.unusable(System::Windows));
+    assert!(e.how_to_type(System::Windows, Layout::German).unwrap().starts_with("Can't be typed on Windows"));
+    // on the US layout the bracket is a plain key
+    let us = Model::with_layout(&bracket(linux()), System::Linux, Layout::Us);
+    let e = us.at(Layer::CTRL, Key::OpenBracket).into_iter().find(|e| e.action == Some(Action::Back)).unwrap();
+    assert!(e.how_to_type(System::Linux, Layout::Us).is_none() && !e.unusable(System::Windows));
+    // a dead key is said so
+    let intl = on(Layout::UsIntl, System::Linux);
+    assert!(intl.entries().iter().filter(|e| e.logical == Key::Quote).all(|e| e.dead && e.how_to_type(System::Linux, Layout::UsIntl).unwrap().contains("dead key")));
+}
+
+// spec: KEY-065
+#[test]
+fn key_065_the_keys_the_system_keeps_are_on_the_position_the_layout_types_them_at() {
+    // Cmd+Q quits on a Mac: on AZERTY it is the position of A
+    let fr = on(Layout::French, System::MacOs);
+    assert!(fr.reserved(Layer::CTRL, Key::A).is_some_and(|r| r.contains("Quit")));
+    assert!(fr.reserved(Layer::CTRL, Key::Q).is_none());
+    let us = on(Layout::Us, System::MacOs);
+    assert!(us.reserved(Layer::CTRL, Key::Q).is_some_and(|r| r.contains("Quit")));
+    assert!(fr.layers_of(Key::A).iter().any(|l| l.layer == Layer::CTRL && l.reserved.is_some()));
+}
+
+// spec: KEY-065
+#[test]
+fn key_065_the_us_layout_changes_nothing_for_the_plain_keys_and_a_sign_the_layout_lacks_is_on_no_key() {
+    let m = on(Layout::Us, System::Linux);
+    assert!(m.at(Layer::CTRL, Key::O).iter().any(|e| e.action == Some(Action::QuickSwitcher)));
+    // a sign the layout has no key for is on no key
+    for l in Layout::ALL {
+        let m = on(l, System::Linux);
+        for e in m.entries().iter().filter(|e| !e.typed) {
+            assert!(l.place(e.logical).is_none());
+        }
+    }
+    // a sign no key of the layout types (the curly brace on the UK keyboard is Shift+[, so it is typed; the pipe on AZERTY is AltGr+6)
+    assert!(Layout::French.place(Key::Pipe).is_some_and(|p| p.reach == Reach::AltGr));
+    assert!(Layout::Uk.place(Key::OpenCurlyBracket).is_some());
 }

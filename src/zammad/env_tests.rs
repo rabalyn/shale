@@ -42,6 +42,8 @@ const TITLE_OLD: &str = "Wiederkehrender Druckerfehler im Lager";
 const TITLE_MERGE_SOURCE: &str = "Drucker PRN01 druckt leere Seiten (Doppelmeldung)";
 const TITLE_MERGE_TARGET: &str = "Drucker im 2. OG druckt nur leere Seiten";
 const TITLE_BIG: &str = "Festplatte fileserver01 zu 95% voll";
+/// the ticket whose first mail has a picture between two paragraphs (ZAM-058)
+const TITLE_PICTURE: &str = "Neuer Mitarbeiter: Zugänge einrichten";
 const TITLE_VPN: &str = "VPN bricht nach 5 Minuten ab";
 const TITLE_NETWORK: &str = "DNS-Auflösung intern sporadisch langsam";
 const HELP: &str = "Start the environment first: tests/zammad-env/zammad-env.sh up";

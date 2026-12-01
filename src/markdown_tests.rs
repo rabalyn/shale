@@ -954,6 +954,23 @@ fn edit_165_an_embed_asks_for_a_size_and_a_pdf_for_a_page_and_a_height() {
     assert_eq!(ask("![a](doc.pdf#page=3)"), EmbedAsk::default(), "nor does a markdown link");
 }
 
+// spec: EDIT-052, EDIT-165, EDIT-191
+#[test]
+fn edit_052_obsidians_markdown_form_asks_for_a_size_after_a_bar_in_its_label() {
+    let ask = |t: &str| find_links(t).remove(0).embed_ask();
+    let a = ask("![alt|18](pic.png)");
+    assert_eq!((a.width, a.height), (Some(18.0), None), "![alt|18](pic.png)");
+    let a = ask("![alt|18x12](pic.png)");
+    assert_eq!((a.width, a.height), (Some(18.0), Some(12.0)), "![alt|18x12](pic.png)");
+    assert_eq!(ask("![a|b|40](pic.png)").width, Some(40.0), "the last part");
+    assert_eq!(ask("![18](pic.png)").width, None, "a number alone is the alt text");
+    let a = ask("![alt](pic.png)");
+    assert_eq!((a.width, a.height), (None, None));
+    let a = ask("![alt|18](doc.pdf#page=3&height=400)");
+    assert_eq!((a.width, a.height, a.page), (Some(18.0), None, None), "a page and a height after the # are for the wiki form");
+    assert_eq!(ask("[alt|18](pic.png)"), EmbedAsk::default(), "a link that is no embed asks for nothing");
+}
+
 // spec: EDIT-189
 #[test]
 fn edit_189_a_fence_closes_only_at_a_fence_of_the_same_character_that_is_as_long() {

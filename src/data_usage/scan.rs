@@ -153,12 +153,15 @@ fn chat_archive(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, 
     (line.files > 0).then_some(line)
 }
 
+/// The label of the line of the tickets that the Zammad retention deleted, which this computer remembers (ZAM-047, USE-030).
+pub const ZAMMAD_RETIRED_LABEL: &str = "Zammad tickets retired by the retention (this computer)";
+
 /// The label of the line of the Zammad tickets.
 pub const ZAMMAD_LABEL: &str = "Zammad tickets of this vault: notes and their attachments";
 
 /// What the ticket notes of the Zammad sync and their attachment folders take (ZAM-085): the notes whose front
-/// matter says `type: zammad-ticket` and, next to each, the files of the folder `<number> files` (the number is
-/// the note's `number`). There is no button to delete them: they are the person's notes (USE-002).
+/// matter says `type: zammad-ticket` and the files of the folder `<number> files` (the number is the note's
+/// `number`) in `data/<YYYY>/<MM>/` of the ticket folder, or next to the note. There is no button to delete them: they are the person's notes (USE-002).
 fn zammad_tickets(root: &Path, notes: &[(PathBuf, u64)], all: &[(PathBuf, u64)]) -> Option<Line> {
     let mut line = Line { label: ZAMMAD_LABEL.to_string(), ..Default::default() };
     for (rel, len) in notes {
@@ -176,8 +179,13 @@ fn zammad_tickets(root: &Path, notes: &[(PathBuf, u64)], all: &[(PathBuf, u64)])
         line.files += 1;
         line.bytes += len;
         if let (Some(number), Some(dir)) = (get("number"), rel.parent()) {
-            let files = dir.join(format!("{} files", crate::fsutil::portable_name(&number, 40)));
-            for (_, size) in all.iter().filter(|(p, _)| p.starts_with(&files)) {
+            // (the files are in `<folder>/data/<YYYY>/<MM>/<number> files`, or next to the note)
+            let name = format!("{} files", crate::fsutil::portable_name(&number, 40));
+            let theirs = |p: &Path| {
+                let parts: Vec<_> = p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+                parts.iter().position(|c| *c == name).is_some_and(|at| p.starts_with(dir.join(&name)) || parts[..at].iter().any(|c| c == "data"))
+            };
+            for (_, size) in all.iter().filter(|(p, _)| theirs(p)) {
                 line.files += 1;
                 line.bytes += size;
             }
@@ -251,6 +259,7 @@ pub fn outside(p: &Places) -> Vec<Line> {
     lines.push(folder_line("Local calendars", &p.calendars, |rel| !rel.starts_with(".calendar-trash")));
     lines.push(folder_line("Calendar trash", &p.calendar_trash, |_| true));
     lines.push(folder_line("Recovered notes", &p.recovery, |_| true));
+    lines.push(folder_line(ZAMMAD_RETIRED_LABEL, &p.zammad_state, |rel| rel.to_string_lossy().ends_with(crate::zammad::retention::RETIRED_END)));
     // a vault with `.git` keeps its history there, which is counted with the vault (USE-002)
     if let Some(v) = p.vault.as_ref().filter(|v| !crate::gitsync::uses_repo(v)) {
         lines.push(match crate::gitsync::history::vault_id(v) {

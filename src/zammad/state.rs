@@ -80,6 +80,9 @@ pub(crate) fn path_for_run(dir: &Path, account: &str, vault_root: &Path) -> Path
 /// Whether `file_name` is a state file of exactly this account, in any vault: `<account part>-<10 hex digits>.json`
 /// (ZAM-010), or the first format `<portable name>-<10 hex digits>.json`. The state of `a-b` is never the state of `a`.
 pub(crate) fn is_state_of(file_name: &str, account: &str) -> bool {
+    // (the retired tickets of the account, ZAM-047, go with it: `<account part>-<hash>.retired.json`)
+    let file_name = file_name.strip_suffix(super::retention::RETIRED_END).map_or_else(|| file_name.to_string(), |n| format!("{n}.json"));
+    let file_name = file_name.as_str();
     let hex10 = |rest: &str| rest.strip_suffix(".json").is_some_and(|h| h.len() == 10 && h.bytes().all(|b| b.is_ascii_hexdigit()));
     [account_part(account), crate::fsutil::portable_name(account, 60)].iter().any(|p| file_name.strip_prefix(p.as_str()).and_then(|r| r.strip_prefix('-')).is_some_and(hex10))
 }

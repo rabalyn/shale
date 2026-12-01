@@ -1,6 +1,6 @@
-//! The files of the articles (ZAM-053, ZAM-054): saved next to the ticket's note in
-//! `<folder>/<number> files/` as `<article>-<attachment>-<name>`, never overwritten, not downloaded
-//! twice, nothing over the cap, and a tiny signature logo that came before is not saved again.
+//! The files of the articles (ZAM-053, ZAM-054): saved in `<folder>/data/<YYYY>/<MM>/<number> files/`
+//! (the ticket's creation month, ZAM-050) as `<article>-<attachment>-<name>`, never overwritten, not
+//! downloaded twice, nothing over the cap, and a tiny signature logo that came before is not saved again.
 
 use super::client::{Article, Attachment, Client, Error};
 use super::note::Att;
@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 
 /// An inline image under this size whose bytes were seen before in the ticket is a repeated logo (ZAM-054).
 pub(crate) const LOGO_MAX: u64 = 10_000;
+
+/// The folder below the notes' folder that holds the files of the tickets (ZAM-053).
+pub(crate) const DATA: &str = "data";
 
 /// What the files of one article came to.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -30,6 +33,8 @@ pub(crate) struct Files<'a> {
     pub(crate) root: &'a Path,
     /// the vault folder of the notes (`Zammad-Tickets`)
     pub(crate) folder: &'a str,
+    /// the ticket's creation month, `2026/11` (ZAM-050); empty when the ticket has no creation time
+    pub(crate) month: &'a str,
     pub(crate) max_bytes: u64,
 }
 
@@ -48,11 +53,12 @@ fn safe_name(name: &str) -> String {
     }
 }
 
-/// The folder of the files of a ticket, below the vault root, and the same folder as a vault path.
-pub(crate) fn dir_of(root: &Path, folder: &str, number: &str) -> (PathBuf, String) {
+/// The folder of the files of a ticket, below the vault root, and the same folder as a vault path:
+/// `<folder>/data/<YYYY>/<MM>/<number> files` (ZAM-053), `month` being `2026/11` or empty.
+pub(crate) fn dir_of(root: &Path, folder: &str, month: &str, number: &str) -> (PathBuf, String) {
     let name = format!("{} files", crate::fsutil::portable_name(number, 40));
-    let rel = format!("{folder}/{name}");
-    (root.join(folder).join(name), rel)
+    let rel = if month.is_empty() { format!("{folder}/{DATA}/{name}") } else { format!("{folder}/{DATA}/{month}/{name}") };
+    (root.join(&rel), rel)
 }
 
 fn hash_of(bytes: &[u8]) -> String {
@@ -78,19 +84,19 @@ impl Files<'_> {
     /// Save the files of an article. A repeated logo is left out (`seen` holds the hashes of the
     /// logos of the ticket, and grows); a file over the cap is not downloaded.
     pub(crate) fn article(&self, ticket: u64, number: &str, article: &Article, seen: &mut HashSet<String>) -> Result<Fetched, Error> {
-        let (dir, rel_dir) = dir_of(self.root, self.folder, number);
+        let (dir, rel_dir) = dir_of(self.root, self.folder, self.month, number);
         let mut out = Fetched::default();
         for a in &article.attachments {
             let name = if a.filename.trim().is_empty() { format!("file-{}", a.id) } else { a.filename.trim().to_string() };
             if a.size > self.max_bytes {
-                out.atts.push(Att::TooBig { name, size: a.size });
+                out.atts.push(Att::TooBig { id: a.id, name, size: a.size });
                 out.too_big += 1;
                 continue;
             }
             // a file that is there with its size is not downloaded again
             let file = format!("{}-{}-{}", article.id, a.id, safe_name(&name));
             if std::fs::metadata(dir.join(&file)).is_ok_and(|m| m.len() == a.size) {
-                out.atts.push(Att::Saved { rel: format!("{rel_dir}/{file}"), name, image: is_image(a) });
+                out.atts.push(Att::Saved { id: a.id, rel: format!("{rel_dir}/{file}"), name, image: is_image(a) });
                 continue;
             }
             let bytes = match self.client.attachment(ticket, article.id, a.id, self.max_bytes) {
@@ -116,7 +122,7 @@ impl Files<'_> {
                     Err(e) => return Err(Error::Setup(format!("could not write {}: {e}", path.display()))),
                 }
             }
-            out.atts.push(Att::Saved { rel: format!("{rel_dir}/{file}"), name, image: is_image(a) });
+            out.atts.push(Att::Saved { id: a.id, rel: format!("{rel_dir}/{file}"), name, image: is_image(a) });
         }
         Ok(out)
     }

@@ -1,0 +1,198 @@
+use super::*;
+use crate::config::{CacheRetention, ZammadAction};
+
+const NOW: i64 = 1_795_000_000; // 2026-11-18
+
+fn note_text(id: u64, number: &str, updated: &str) -> String {
+    format!(
+        "---\ntype: zammad-ticket\nzammad-account: Work\nzammad-id: {id}\nnumber: \"{number}\"\ntitle: Drucker von Max Mustermann\ncustomer: Max Mustermann\nowner: Julia Agent\npeople: [Max Mustermann, Julia Agent]\ncreated: 2024-01-05T10:00:00Z\nupdated: {updated}\nzammad-queries: [all]\nzammad-updated-at: \"{updated}\"\nzammad-hash: abc\n---\n\n# Drucker von Max Mustermann\n\n## 1. Max Mustermann, 2024-01-05 10:00, email\n\n```zammad-article\nid: {id}00\nfrom: \"Max Mustermann <max@kunde.example>\"\nto: support@example.com\nattachments: [secret plan.pdf]\n```\n\nHallo, ich bin Max Mustermann, max@kunde.example, Tel +49 170 1234567.\n![[Zammad-Tickets/data/2024/01/{number} files/1-2-plan.png]]\n\n## My notes\n"
+    )
+}
+
+struct Vault {
+    dir: test_dir::TestDir,
+}
+
+impl Vault {
+    fn new() -> Vault {
+        let dir = test_dir::TestDir::new("zammad-retention");
+        std::fs::create_dir_all(dir.path().join("vault")).unwrap();
+        Vault { dir }
+    }
+    fn root(&self) -> PathBuf {
+        self.dir.path().join("vault")
+    }
+    fn state(&self) -> PathBuf {
+        self.dir.path().join("state")
+    }
+    fn write(&self, rel: &str, bytes: &[u8]) {
+        let p = self.root().join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, bytes).unwrap();
+    }
+    /// an old ticket (2024) with a file, a young one (2026-11)
+    fn seed(&self) {
+        self.write("Zammad-Tickets/2024/01/100 Drucker.md", note_text(1, "100", "2024-01-06T10:00:00.000Z").as_bytes());
+        self.write("Zammad-Tickets/data/2024/01/100 files/1-2-plan.png", &[1; 50]);
+        self.write("Zammad-Tickets/2026/11/200 Neu.md", note_text(2, "200", "2026-11-15T10:00:00.000Z").as_bytes());
+    }
+}
+
+fn place() -> Vec<Place> {
+    vec![Place { account: "Work".into(), folder: "Zammad-Tickets".into() }]
+}
+
+fn on(action: ZammadAction) -> CacheRetention {
+    CacheRetention { zammad_months: Some(12), zammad_confirmed: true, zammad_action: action, ..Default::default() }
+}
+
+// spec: ZAM-046
+#[test]
+fn zam_046_the_retention_is_off_by_default_and_does_nothing_until_the_person_said_yes() {
+    let d = CacheRetention::default();
+    assert_eq!((d.zammad_months, d.zammad_confirmed, d.zammad_fetch_months), (None, false, None));
+    let v = Vault::new();
+    v.seed();
+    assert_eq!(run(&v.root(), &place(), &v.state(), &d, NOW), Ok(Freed::default()));
+    let unconfirmed = CacheRetention { zammad_months: Some(12), ..Default::default() };
+    assert_eq!(run(&v.root(), &place(), &v.state(), &unconfirmed, NOW), Ok(Freed::default()));
+    assert!(v.root().join("Zammad-Tickets/2024/01/100 Drucker.md").exists());
+    // what it would touch is counted before the yes
+    let s = survey(&v.root(), &place(), Some((12, ZammadAction::Delete)), NOW);
+    assert_eq!((s.entries, s.due), (2, 1));
+}
+
+// spec: ZAM-047
+#[test]
+fn zam_047_delete_moves_the_old_note_and_its_files_to_the_trash_and_retires_the_id() {
+    let v = Vault::new();
+    v.seed();
+    let freed = run(&v.root(), &place(), &v.state(), &on(ZammadAction::Delete), NOW).unwrap();
+    assert_eq!(freed.entries, 1);
+    assert!(!v.root().join("Zammad-Tickets/2024/01/100 Drucker.md").exists());
+    assert!(!v.root().join("Zammad-Tickets/data/2024/01/100 files").exists());
+    assert!(v.root().join("Zammad-Tickets/2026/11/200 Neu.md").exists(), "a young ticket stays");
+    let trashed: Vec<_> = walk(&v.root().join(".trash"));
+    assert!(trashed.iter().any(|p| p.ends_with("100 Drucker.md")) && trashed.iter().any(|p| p.ends_with("1-2-plan.png")), "{trashed:?}");
+    let retired = Retired::load(&retired_path(&state::path_of(&v.state(), "Work", &v.root())));
+    assert_eq!(retired.ids.into_iter().collect::<Vec<_>>(), vec![1]);
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.path().is_dir() {
+            out.extend(walk(&e.path()));
+        } else {
+            out.push(e.path());
+        }
+    }
+    out
+}
+
+// spec: ZAM-048
+#[test]
+fn zam_048_anonymize_keeps_the_ticket_and_replaces_the_people_by_stable_pseudonyms() {
+    let v = Vault::new();
+    v.seed();
+    let freed = run(&v.root(), &place(), &v.state(), &on(ZammadAction::Anonymize), NOW).unwrap();
+    assert_eq!(freed.entries, 1);
+    let text = std::fs::read_to_string(v.root().join("Zammad-Tickets/2024/01/100 Drucker.md")).unwrap();
+    for gone in ["Max Mustermann", "Julia Agent", "max@kunde.example", "1234567", "plan.pdf", "zammad-hash"] {
+        assert!(!text.contains(gone), "{gone} is still in:\n{text}");
+    }
+    assert!(text.contains("zammad-anonymized: 2026-11-"), "{text}");
+    assert!(text.contains("number: \"100\"") && text.contains("Drucker von Person-") && text.contains("Hallo, ich bin Person-"), "{text}");
+    assert!(text.contains("(file removed)"), "{text}");
+    // stable: the same name is the same pseudonym everywhere
+    let p = pseudonym("salt", "Max Mustermann");
+    assert_eq!(p, pseudonym("salt", " max mustermann "));
+    assert_ne!(p, pseudonym("other", "Max Mustermann"));
+    assert!(text.matches(&pseudonym(&salt(&v.root()).unwrap(), "Max Mustermann")).count() >= 4, "{text}");
+    assert!(!v.root().join("Zammad-Tickets/data/2024/01/100 files").exists(), "its files went to the trash");
+    // a second run has nothing left to anonymize, and the note is not due again
+    assert_eq!(run(&v.root(), &place(), &v.state(), &on(ZammadAction::Anonymize), NOW), Ok(Freed::default()));
+}
+
+// spec: ZAM-049
+#[test]
+fn zam_049_the_horizon_is_the_narrower_of_the_fetch_window_and_a_confirmed_retention() {
+    assert_eq!(horizon_months(&CacheRetention::default()), None);
+    assert_eq!(horizon_months(&CacheRetention { zammad_fetch_months: Some(6), ..Default::default() }), Some(6));
+    assert_eq!(horizon_months(&CacheRetention { zammad_months: Some(3), ..Default::default() }), None, "unconfirmed: no effect");
+    assert_eq!(horizon_months(&CacheRetention { zammad_months: Some(3), zammad_confirmed: true, zammad_fetch_months: Some(6), ..Default::default() }), Some(3));
+    // 2026-03-31 minus one month is the last day of February
+    let t = time::days_from_civil(2026, 3, 31) * 86_400;
+    assert_eq!(months_before(t, 1), time::days_from_civil(2026, 2, 28) * 86_400);
+    assert_eq!(months_before(t, 12), time::days_from_civil(2025, 3, 31) * 86_400);
+}
+
+// spec: ZAM-048
+#[test]
+fn zam_048_an_address_is_replaced_bare_in_angle_brackets_and_in_quoted_front_matter_and_a_lone_at_sign_stays() {
+    let p = pseudonym("s", "max@kunde.example");
+    assert_eq!(replace_addresses("mail max@kunde.example now", "s"), format!("mail {p} now"));
+    assert_eq!(replace_addresses("Max <max@kunde.example>", "s"), format!("Max <{p}>"));
+    assert_eq!(replace_addresses("from: \"Max Mustermann <Max@Kunde.example>\"", "s"), format!("from: \"Max Mustermann <{p}>\""), "the case of the address does not matter");
+    assert_eq!(replace_addresses("a. user.name+tag@sub.host.example, ok", "s").matches("Person-").count(), 1);
+    // nothing to replace: an @ with no host, a handle without a dot, a trailing dot of a sentence
+    assert_eq!(replace_addresses("meet @ noon, @alice and a@b", "s"), "meet @ noon, @alice and a@b");
+    assert_eq!(replace_addresses("write max@kunde.example.", "s"), format!("write {p}."));
+}
+
+// spec: ZAM-048
+#[test]
+fn zam_048_a_phone_number_is_replaced_in_its_formats_and_a_date_a_ticket_number_and_a_short_number_stay() {
+    for number in ["+49 170 1234567", "0170 1234567", "+49-30-123 456 78", "0049 30 1234567"] {
+        let line = format!("Call {number} today");
+        let out = replace_phones(&line, "s");
+        assert!(out.starts_with("Call Person-") && out.ends_with(" today"), "{number}: {out}");
+    }
+    for stays in ["on 2026-11-20 at 10:15", "ticket 20260001 is open", "room 0815, floor 3", "version 1.2.3456789", "12345678 items"] {
+        assert_eq!(replace_phones(stays, "s"), stays);
+    }
+    // the same number is the same pseudonym, however it is written with spaces
+    assert_eq!(replace_phones("+49 170 1234567", "s"), replace_phones("+49 170 1234567", "s"));
+}
+
+// spec: ZAM-048
+#[test]
+fn zam_048_a_link_to_a_person_becomes_plain_text_with_and_without_an_alias_and_other_links_stay() {
+    assert_eq!(unlink_people("see [[Person-1a2b3c]] here"), "see Person-1a2b3c here");
+    // (an alias after the bar is part of the link text; the link goes, the pseudonym stays)
+    assert_eq!(unlink_people("see [[Person-1a2b3c|Max]] here"), "see Person-1a2b3c|Max here");
+    assert_eq!(unlink_people("[[Other note]] and [[Person-aaaaaa]] and ![[x.png]]"), "[[Other note]] and Person-aaaaaa and ![[x.png]]");
+    assert_eq!(unlink_people("an open [[Person-1a2b3c"), "an open [[Person-1a2b3c", "an unclosed link is left as it is");
+}
+
+// spec: ZAM-048
+#[test]
+fn zam_048_a_link_into_the_files_folder_of_the_ticket_is_dropped_and_another_link_stays() {
+    let line = "![[Zammad-Tickets/data/2024/01/100 files/1-2-plan.png]] and [[Zammad-Tickets/data/2024/01/100 files/1-3-a.pdf]] and [[Other note]] and [[Zammad-Tickets/2024/01/101 Other.md]]";
+    assert_eq!(drop_file_links(line), "(file removed) and (file removed) and [[Other note]] and [[Zammad-Tickets/2024/01/101 Other.md]]");
+    assert_eq!(drop_file_links("no links at all"), "no links at all");
+    assert_eq!(drop_file_links("broken [[Zammad-Tickets/data/x files/a"), "broken [[Zammad-Tickets/data/x files/a");
+}
+
+// spec: ZAM-048
+#[test]
+fn zam_048_the_known_names_come_from_the_properties_and_the_article_blocks_and_a_note_without_people_has_none() {
+    let none = "---\ntype: zammad-ticket\nnumber: \"1\"\n---\n\n# T\n\nplain text\n";
+    assert!(known_names(none).is_empty());
+    let text = "---\ntype: zammad-ticket\nowner: Julia Agent\ncustomer: \"Max Mustermann\"\npeople: [Max Mustermann, Ed]\n---\n\n# T\n\n```zammad-article\nid: 1\nfrom: \"Erika Muster via Support <e@x.example>\"\nto: support@example.com\ncc: \"Tom Cc <t@x.example>\", plain@x.example\n```\n";
+    let names: Vec<String> = known_names(text).into_iter().collect();
+    assert_eq!(names, ["Erika Muster", "Julia Agent", "Max Mustermann", "Support", "Tom Cc"], "a name under three letters and a bare address are no names");
+    // a note with no front matter is returned as it is
+    assert_eq!(anonymize("# just text\n", "s", "2026-11-30"), "# just text\n");
+}
+
+// spec: ZAM-048
+#[test]
+fn zam_048_a_pseudonym_is_stable_for_one_salt_ignores_case_and_spaces_and_differs_between_salts_and_values() {
+    let p = pseudonym("salt-a", "Max Mustermann");
+    assert_eq!(p, pseudonym("salt-a", "Max Mustermann"));
+    assert_eq!(p, pseudonym("salt-a", "  max mustermann "));
+    assert_ne!(p, pseudonym("salt-b", "Max Mustermann"));
+    assert_ne!(p, pseudonym("salt-a", "Erika Muster"));
+    assert!(p.starts_with("Person-") && p.len() == "Person-".len() + 6 && p["Person-".len()..].chars().all(|c| c.is_ascii_hexdigit()));
+}

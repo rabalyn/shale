@@ -29,6 +29,10 @@ impl ShaleApp {
                     ui.add_space(14.0);
                     ui.label(egui::RichText::new("Unlinked notes").size(28.0).color(theme::palette().text_strong));
                     ui.label(muted(format!("{} · {}", st.mode.hint(), if list.len() == 1 { "1 file".to_string() } else { format!("{} files", list.len()) })));
+                    let left_out = st.left_out();
+                    if left_out > 0 {
+                        ui.label(muted(left_out_line(left_out)).size(12.0));
+                    }
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         for m in Mode::ALL {
@@ -63,6 +67,15 @@ impl ShaleApp {
                 });
             });
         });
+    }
+}
+
+/// The line that says what the list leaves out (NAV-076), so that nothing looks lost.
+fn left_out_line(n: usize) -> String {
+    if n == 1 {
+        "1 note in source folders is not listed".into()
+    } else {
+        format!("{n} notes in source folders are not listed")
     }
 }
 

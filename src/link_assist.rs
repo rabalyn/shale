@@ -660,7 +660,11 @@ impl LinkAssist {
             labels = items.iter().map(|i| i.0.clone()).collect();
             list = items.into_iter().map(|i| (i.1, true)).collect();
             let qt = q.trim();
-            if !qt.is_empty() && !list.iter().any(|(n, _)| crate::vault::name_key(n) == crate::vault::name_key(qt)) && !vault.all_aliases().iter().any(|(a, _)| crate::vault::name_key(a) == crate::vault::name_key(qt)) {
+            if !qt.is_empty()
+                && !list.iter().any(|(n, _)| crate::vault::name_key(n) == crate::vault::name_key(qt))
+                && !vault.all_aliases().iter().any(|(a, _)| crate::vault::name_key(a) == crate::vault::name_key(qt))
+                && !vault.all_titles().iter().any(|(t, _)| crate::vault::name_key(t) == crate::vault::name_key(qt))
+            {
                 list.push((qt.to_string(), false));
                 labels.push(format!("＋ Create “{qt}”"));
             }
@@ -861,7 +865,9 @@ pub(crate) fn note_items(vault: &Vault, q: &str, keep: &dyn Fn(&str) -> bool) ->
     let mut items: Vec<(i32, String, String, String)> =
         vault.files.iter().filter(|f| f.kind.is_note_or_drawing() || q.contains('.')).filter_map(|f| markdown::fuzzy_score(q, &f.link_name).map(|s| (s, f.link_name.clone(), f.link_name.clone(), f.link_name.clone()))).collect();
     // the aliases of the notes (LINK-020): `Alias → Note`, written `[[Note|Alias]]`
-    for (alias, rel) in vault.all_aliases() {
+    // the title lines and `title:` properties (VAULT-052) are named the same way
+    let titles = vault.all_titles();
+    for (alias, rel) in vault.all_aliases().into_iter().chain(titles.iter().map(|(t, p)| (t.as_str(), *p))) {
         if let (Some(s), Some(f)) = (markdown::fuzzy_score(q, alias), vault.file(rel)) {
             let note = if vault.resolve(&f.link_name, None).as_deref() == Some(rel) { f.link_name.clone() } else { markdown::strip_md_ext(&crate::vault::rel_to_string(rel)).to_string() };
             items.push((s, alias.to_string(), format!("{alias} → {}", f.link_name), format!("{note}|{alias}")));
@@ -931,5 +937,37 @@ mod tests {
         assert!(assist.ac_items.iter().all(|(_, exists)| *exists), "no “Create” for a name an alias has: {:?}", assist.ac_items);
         assist.fill_suggestions(&vault, "Plan", "");
         assert_eq!(assist.ac_items[0], ("Plan".to_string(), true), "the note itself comes first");
+    }
+
+    // spec: VAULT-052, LINK-021
+    #[test]
+    fn vault_052_the_completion_offers_title_lines_and_title_properties_and_writes_note_pipe_title() {
+        let dir = test_dir::TestDir::new("test-title-assist");
+        std::fs::write(dir.join("261117_Roadmap.md"), "x\n").unwrap();
+        std::fs::write(dir.join("TICKET-4711.md"), "---\ntitle: Printer is on fire\naliases: [Burning]\n---\n").unwrap();
+        std::fs::create_dir_all(dir.join("A")).unwrap();
+        std::fs::write(dir.join("A/TICKET-1.md"), "---\ntitle: Printer again\n---\n").unwrap();
+        std::fs::write(dir.join("TICKET-1.md"), "").unwrap();
+        let vault = Vault::open(&dir).unwrap();
+        let mut assist = LinkAssist::new(egui::Id::unique("title"));
+        // the title line of a name with a date prefix
+        assist.fill_suggestions(&vault, "Roadm", "");
+        assert_eq!(assist.ac_labels[..2], ["Roadmap → 261117_Roadmap", "261117_Roadmap"], "the title matches from its start, the name does not");
+        assert_eq!(assist.ac_items[..2], [("261117_Roadmap|Roadmap".to_string(), true), ("261117_Roadmap".to_string(), true)]);
+        // the `title:` property
+        assist.fill_suggestions(&vault, "Printer is", "");
+        assert_eq!(assist.ac_labels, ["Printer is on fire → TICKET-4711", "＋ Create “Printer is”"]);
+        assert_eq!(assist.ac_items[0], ("TICKET-4711|Printer is on fire".to_string(), true));
+        // the path when the name alone would find another file
+        assist.fill_suggestions(&vault, "Printer ag", "");
+        assert_eq!(assist.ac_items[0], ("A/TICKET-1|Printer again".to_string(), true));
+        // an alias still works, and no “Create” for a whole title
+        assist.fill_suggestions(&vault, "Burning", "");
+        assert_eq!(assist.ac_items[0], ("TICKET-4711|Burning".to_string(), true));
+        assist.fill_suggestions(&vault, "Printer is on fire", "");
+        assert!(assist.ac_items.iter().all(|(_, exists)| *exists), "{:?}", assist.ac_items);
+        // a bare `[[Title]]` does not resolve by title: links stay portable
+        assert_eq!(vault.resolve("Printer is on fire", None), None);
+        assert_eq!(vault.resolve("Roadmap", None), None);
     }
 }

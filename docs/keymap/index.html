@@ -118,6 +118,10 @@ tr.grp td { font-family: var(--f-display); font-weight: 700; font-size: .95rem; 
 tr.row { cursor: pointer; }
 tr.row:hover td { background: var(--bg); }
 .none { color: var(--muted); }
+.key .mk { position: absolute; top: 3px; right: 5px; font-size: .62rem; line-height: 1; color: var(--accent); font-weight: 600; }
+.key .mk.bad { color: var(--sys); }
+.how { font-size: .8rem; color: var(--accent); flex-basis: 100%; }
+.how.bad { color: var(--sys); }
 .note { font-size: .8rem; color: var(--muted); }
 footer { color: var(--muted); font-size: .8rem; max-width: 80ch; }
 @media (prefers-reduced-motion: no-preference) { .key { transition: background-color .12s, border-color .12s; } }
@@ -134,7 +138,8 @@ footer { color: var(--muted); font-size: .8rem; max-width: 80ch; }
 
   <div class="controls">
     <div class="ctl"><span>System</span><div class="seg" id="plat"></div></div>
-    <div class="ctl"><span>Keyboard</span><div class="seg" id="layout"></div></div>
+    <div class="ctl"><span>Keyboard</span><div class="seg" id="shape"></div></div>
+    <div class="ctl"><span>Layout</span><div class="seg" id="layout"></div></div>
     <div class="ctl"><span>Show</span><div style="display:flex;gap:8px;flex-wrap:wrap">
       <label class="toggle"><input type="checkbox" id="ovSys" checked><span class="swatch-sys"></span>System keys</label>
       <label class="toggle"><input type="checkbox" id="ovFixed" checked>Built-in keys</label>
@@ -591,7 +596,20 @@ const DATA = {
   {"keys":"Ctrl+Alt+Minus","kind":"exact","label":"Zoom out (screen)"},
   {"keys":"Super+Ctrl+D","kind":"exact","label":"Look up"},
   {"keys":"Super+Alt","kind":"any","label":"VoiceOver keys (⌃⌥ + any key)"}
- ]
+ ],
+ "layouts": [
+  {"about":"US QWERTY","cells":[["`","~",""],["1","!",""],["2","@",""],["3","#",""],["4","$",""],["5","%",""],["6","^",""],["7","&",""],["8","*",""],["9","(",""],["0",")",""],["-","_",""],["=","+",""],["q","Q",""],["w","W",""],["e","E",""],["r","R",""],["t","T",""],["y","Y",""],["u","U",""],["i","I",""],["o","O",""],["p","P",""],["[","{",""],["]","}",""],["a","A",""],["s","S",""],["d","D",""],["f","F",""],["g","G",""],["h","H",""],["j","J",""],["k","K",""],["l","L",""],[";",":",""],["'","\"",""],["\\","|",""],["z","Z",""],["x","X",""],["c","C",""],["v","V",""],["b","B",""],["n","N",""],["m","M",""],[",","<",""],[".",">",""],["/","?",""],["","",""]],"dead":"","id":"us","iso":false,"legends":["`","1","2","3","4","5","6","7","8","9","0","-","=","Q","W","E","R","T","Y","U","I","O","P","[","]","A","S","D","F","G","H","J","K","L",";","'","\\","Z","X","C","V","B","N","M",",",".","/",""],"name":"US QWERTY"},
+  {"about":"UK","cells":[["`","¬","¦"],["1","!",""],["2","\"",""],["3","£",""],["4","$","€"],["5","%",""],["6","^",""],["7","&",""],["8","*",""],["9","(",""],["0",")",""],["-","_",""],["=","+",""],["q","Q",""],["w","W",""],["e","E",""],["r","R",""],["t","T",""],["y","Y",""],["u","U",""],["i","I",""],["o","O",""],["p","P",""],["[","{",""],["]","}",""],["a","A",""],["s","S",""],["d","D",""],["f","F",""],["g","G",""],["h","H",""],["j","J",""],["k","K",""],["l","L",""],[";",":",""],["'","@",""],["#","~",""],["z","Z",""],["x","X",""],["c","C",""],["v","V",""],["b","B",""],["n","N",""],["m","M",""],[",","<",""],[".",">",""],["/","?",""],["\\","|",""]],"dead":"","id":"uk","iso":true,"legends":["`","1","2","3","4","5","6","7","8","9","0","-","=","Q","W","E","R","T","Y","U","I","O","P","[","]","A","S","D","F","G","H","J","K","L",";","'","#","Z","X","C","V","B","N","M",",",".","/","\\"],"name":"UK"},
+  {"about":"German (DE) and Swiss German (CH-de)","cells":[["^","°",""],["1","!",""],["2","\"",""],["3","§",""],["4","$",""],["5","%",""],["6","&",""],["7","/","{"],["8","(","["],["9",")","]"],["0","=","}"],["ß","?","\\"],["´","`",""],["q","Q","@"],["w","W",""],["e","E","€"],["r","R",""],["t","T",""],["z","Z",""],["u","U",""],["i","I",""],["o","O",""],["p","P",""],["ü","Ü",""],["+","*","~"],["a","A",""],["s","S",""],["d","D",""],["f","F",""],["g","G",""],["h","H",""],["j","J",""],["k","K",""],["l","L",""],["ö","Ö",""],["ä","Ä",""],["#","'",""],["y","Y",""],["x","X",""],["c","C",""],["v","V",""],["b","B",""],["n","N",""],["m","M","µ"],[",",";",""],[".",":",""],["-","_",""],["<",">","|"]],"dead":"^´`","id":"de","iso":true,"legends":["^","1","2","3","4","5","6","7","8","9","0","ß","´","Q","W","E","R","T","Z","U","I","O","P","Ü","+","A","S","D","F","G","H","J","K","L","Ö","Ä","#","Y","X","C","V","B","N","M",",",".","-","<"],"name":"German QWERTZ"},
+  {"about":"French AZERTY","cells":[["²","",""],["&","1",""],["é","2","~"],["\"","3","#"],["'","4","{"],["(","5","["],["-","6","|"],["è","7","`"],["_","8","\\"],["ç","9","^"],["à","0","@"],[")","°","]"],["=","+","}"],["a","A",""],["z","Z",""],["e","E","€"],["r","R",""],["t","T",""],["y","Y",""],["u","U",""],["i","I",""],["o","O",""],["p","P",""],["^","¨",""],["$","£","¤"],["q","Q",""],["s","S",""],["d","D",""],["f","F",""],["g","G",""],["h","H",""],["j","J",""],["k","K",""],["l","L",""],["m","M",""],["ù","%",""],["*","µ",""],["w","W",""],["x","X",""],["c","C",""],["v","V",""],["b","B",""],["n","N",""],[",","?",""],[";",".",""],[":","/",""],["!","§",""],["<",">",""]],"dead":"^¨","id":"fr","iso":true,"legends":["²","& 1","É 2","\" 3","' 4","( 5","- 6","È 7","_ 8","Ç 9","À 0",")","=","A","Z","E","R","T","Y","U","I","O","P","^","$","Q","S","D","F","G","H","J","K","L","M","Ù","*","W","X","C","V","B","N",",",";",":","!","<"],"name":"French AZERTY"},
+  {"about":"Spanish","cells":[["º","ª","\\"],["1","!","|"],["2","\"","@"],["3","·","#"],["4","$","~"],["5","%",""],["6","&","¬"],["7","/",""],["8","(",""],["9",")",""],["0","=",""],["'","?",""],["¡","¿",""],["q","Q",""],["w","W",""],["e","E","€"],["r","R",""],["t","T",""],["y","Y",""],["u","U",""],["i","I",""],["o","O",""],["p","P",""],["`","^","["],["+","*","]"],["a","A",""],["s","S",""],["d","D",""],["f","F",""],["g","G",""],["h","H",""],["j","J",""],["k","K",""],["l","L",""],["ñ","Ñ",""],["´","¨","{"],["ç","§","}"],["z","Z",""],["x","X",""],["c","C",""],["v","V",""],["b","B",""],["n","N",""],["m","M",""],[",",";",""],[".",":",""],["-","_",""],["<",">",""]],"dead":"`^´¨","id":"es","iso":true,"legends":["º","1","2","3","4","5","6","7","8","9","0","'","¡","Q","W","E","R","T","Y","U","I","O","P","`","+","A","S","D","F","G","H","J","K","L","Ñ","´","Ç","Z","X","C","V","B","N","M",",",".","-","<"],"name":"Spanish"},
+  {"about":"Italian","cells":[["\\","|",""],["1","!",""],["2","\"",""],["3","£",""],["4","$","€"],["5","%",""],["6","&",""],["7","/",""],["8","(",""],["9",")",""],["0","=",""],["'","?",""],["ì","^",""],["q","Q",""],["w","W",""],["e","E","€"],["r","R",""],["t","T",""],["y","Y",""],["u","U",""],["i","I",""],["o","O",""],["p","P",""],["è","é","["],["+","*","]"],["a","A",""],["s","S",""],["d","D",""],["f","F",""],["g","G",""],["h","H",""],["j","J",""],["k","K",""],["l","L",""],["ò","ç","@"],["à","°","#"],["ù","§",""],["z","Z",""],["x","X",""],["c","C",""],["v","V",""],["b","B",""],["n","N",""],["m","M",""],[",",";",""],[".",":",""],["-","_",""],["<",">",""]],"dead":"","id":"it","iso":true,"legends":["\\","1","2","3","4","5","6","7","8","9","0","'","Ì","Q","W","E","R","T","Y","U","I","O","P","È","+","A","S","D","F","G","H","J","K","L","Ò","À","Ù","Z","X","C","V","B","N","M",",",".","-","<"],"name":"Italian"},
+  {"about":"Swedish, Finnish, Norwegian and Danish: they differ in the letters ä ö å æ ø, which no shortcut uses","cells":[["§","½",""],["1","!",""],["2","\"","@"],["3","#","£"],["4","¤","$"],["5","%","€"],["6","&",""],["7","/","{"],["8","(","["],["9",")","]"],["0","=","}"],["+","?","\\"],["´","`",""],["q","Q",""],["w","W",""],["e","E","€"],["r","R",""],["t","T",""],["y","Y",""],["u","U",""],["i","I",""],["o","O",""],["p","P",""],["å","Å",""],["¨","^","~"],["a","A",""],["s","S",""],["d","D",""],["f","F",""],["g","G",""],["h","H",""],["j","J",""],["k","K",""],["l","L",""],["ö","Ö",""],["ä","Ä",""],["'","*",""],["z","Z",""],["x","X",""],["c","C",""],["v","V",""],["b","B",""],["n","N",""],["m","M",""],[",",";",""],[".",":",""],["-","_",""],["<",">","|"]],"dead":"´`¨^~","id":"nordic","iso":true,"legends":["§","1","2","3","4","5","6","7","8","9","0","+","´","Q","W","E","R","T","Y","U","I","O","P","Å","¨","A","S","D","F","G","H","J","K","L","Ö","Ä","'","Z","X","C","V","B","N","M",",",".","-","<"],"name":"Nordic (SE, FI, NO, DK)"},
+  {"about":"US keyboard with dead keys for ' \" ` ~ ^","cells":[["`","~",""],["1","!",""],["2","@",""],["3","#",""],["4","$",""],["5","%",""],["6","^",""],["7","&",""],["8","*",""],["9","(",""],["0",")",""],["-","_",""],["=","+",""],["q","Q",""],["w","W",""],["e","E",""],["r","R",""],["t","T",""],["y","Y",""],["u","U",""],["i","I",""],["o","O",""],["p","P",""],["[","{",""],["]","}",""],["a","A",""],["s","S",""],["d","D",""],["f","F",""],["g","G",""],["h","H",""],["j","J",""],["k","K",""],["l","L",""],[";",":",""],["'","\"",""],["\\","|",""],["z","Z",""],["x","X",""],["c","C",""],["v","V",""],["b","B",""],["n","N",""],["m","M",""],[",","<",""],[".",">",""],["/","?",""],["","",""]],"dead":"`~'\"^","id":"us-intl","iso":false,"legends":["`","1","2","3","4","5","6","7","8","9","0","-","=","Q","W","E","R","T","Y","U","I","O","P","[","]","A","S","D","F","G","H","J","K","L",";","'","\\","Z","X","C","V","B","N","M",",",".","/",""],"name":"US International"}
+ ],
+ "positions": ["Backtick","1","2","3","4","5","6","7","8","9","0","Minus","Equals","Q","W","E","R","T","Y","U","I","O","P","OpenBracket","CloseBracket","A","S","D","F","G","H","J","K","L","Semicolon","Quote","Backslash","Z","X","C","V","B","N","M","Comma","Period","Slash","F35"],
+ "keychars": {"0":"0","1":"1","2":"2","3":"3","4":"4","5":"5","6":"6","7":"7","8":"8","9":"9","A":"A","B":"B","Backslash":"\\","Backtick":"`","C":"C","CloseBracket":"]","CloseCurlyBracket":"}","Colon":":","Comma":",","D":"D","E":"E","Equals":"=","Exclamationmark":"!","F":"F","G":"G","H":"H","I":"I","J":"J","K":"K","L":"L","M":"M","Minus":"-","N":"N","O":"O","OpenBracket":"[","OpenCurlyBracket":"{","P":"P","Period":".","Pipe":"|","Plus":"+","Q":"Q","Questionmark":"?","Quote":"'","R":"R","S":"S","Semicolon":";","Slash":"/","T":"T","U":"U","V":"V","W":"W","X":"X","Y":"Y","Z":"Z"},
+ "langs": {"da":"nordic","de":"de","en":"us","en_AU":"uk","en_GB":"uk","en_IE":"uk","en_NZ":"uk","es":"es","es_MX":"us","es_US":"us","fi":"nordic","fr":"fr","fr_CH":"de","it":"it","nb":"nordic","nn":"nordic","no":"nordic","sv":"nordic"}
 };
 const ACTIONS = DATA.actions;
 const CATS = Object.fromEntries(DATA.cats.map(c => [c.id, { name: c.name, v: "--c-" + c.id.toLowerCase() }]));
@@ -619,29 +637,42 @@ const NAVBLOCK = [
   [["Left", "←", 1], ["Down", "↓", 1], ["Right", "→", 1]],
 ];
 const FROW = [["Escape", "Esc", 1], ["", "", 1], ["F1", "F1", 1], ["F2", "F2", 1], ["F3", "F3", 1], ["F4", "F4", 1], ["", "", .5], ["F5", "F5", 1], ["F6", "F6", 1], ["F7", "F7", 1], ["F8", "F8", 1], ["", "", .5], ["F9", "F9", 1], ["F10", "F10", 1], ["F11", "F11", 1], ["F12", "F12", 1]];
-const L = (s) => s.split("").map(c => [c, c, 1]);
-const DIG = "1234567890".split("").map(c => [c, c, 1]);
-const LAYOUTS = {
-  us: [
-    [["Backtick", "`", 1], ...DIG, ["Minus", "-", 1], ["Equals", "=", 1], ["Backspace", "Backspace", 2]],
-    [["Tab", "Tab", 1.5], ...L("QWERTYUIOP"), ["OpenBracket", "[", 1], ["CloseBracket", "]", 1], ["Backslash", "\\", 1.5]],
-    [[null, "Caps", 1.75], ...L("ASDFGHJKL"), ["Semicolon", ";", 1], ["Quote", "'", 1], ["Enter", "Enter", 2.25]],
-    [["@S", "Shift", 2.25], ...L("ZXCVBNM"), ["Comma", ",", 1], ["Period", ".", 1], ["Slash", "/", 1], ["@S", "Shift", 2.75]],
-  ],
-  de: [
-    [[null, "^", 1], ...DIG, [null, "ß", 1], [null, "´", 1], ["Backspace", "Backspace", 2]],
-    [["Tab", "Tab", 1.5], ...L("QWERTZUIOP"), [null, "Ü", 1], ["Plus", "+", 1], ["Enter", "Enter", 1.5]],
-    [[null, "Caps", 1.75], ...L("ASDFGHJKL"), [null, "Ö", 1], [null, "Ä", 1], [null, "#", 1], ["Enter", "↵", 1.25]],
-    [["@S", "Shift", 1.25], [null, "<", 1], ...L("YXCVBNM"), ["Comma", ",", 1], ["Period", ".", 1], ["Minus", "-", 1], ["@S", "Shift", 2.75]],
-  ],
-};
+/* The layouts come from the program (DATA.layouts, made from src/keymap_view/layouts.rs): for each position a cell [plain, Shift, AltGr] and the legend of the cap.
+   A logical key (the letter or sign a shortcut is bound to) is placed on the position where the layout types it, the same way as Layout::place in the program. */
+const LAY = Object.fromEntries(DATA.layouts.map(l => [l.id, l]));
+const POS = DATA.positions;
+function legendOf(pos) { const i = POS.indexOf(pos); return i < 0 ? pos : LAY[ST.layout].legends[i]; }
+function posName(pos) { const i = POS.indexOf(pos); if (i < 0) return null; const l = LAY[ST.layout].legends[i]; return l ? l.split(" ")[0] : null; }
+const upper = (c) => /^[a-z]$/.test(c) ? c.toUpperCase() : c;
+/* where the layout types the logical key: { pos, how: 0 plain, 1 Shift, 2 AltGr, dead }, null for a sign it has no key for; a key that types no sign stays where it is */
+function placeKey(key, layout) {
+  const want = DATA.keychars[key];
+  if (!want) return { pos: key, how: 0, dead: false };
+  const L = LAY[layout];
+  for (let how = 0; how < 3; how++) for (let i = 0; i < POS.length; i++) { const c = L.cells[i][how]; if (c && upper(c) === want) return { pos: POS[i], how, dead: L.dead.includes(want) }; }
+  return null;
+}
+function shiftMods(mods, how) { return how === 1 ? new Set([...mods, "S"]) : mods; }
+/* the rows of the main block: [key id or null, legend, width in key units] */
+function mainRows() {
+  const p = (id, w = 1) => [id, legendOf(id), w];
+  const ids = (t) => t.split(" ").map(i => p(i));
+  const num = [...ids("Backtick 1 2 3 4 5 6 7 8 9 0 Minus Equals"), ["Backspace", "Backspace", 2]];
+  const top = [["Tab", "Tab", 1.5], ...ids("Q W E R T Y U I O P OpenBracket CloseBracket"), ST.iso ? ["Enter", "Enter", 1.5] : p("Backslash", 1.5)];
+  const home = [[null, "Caps", 1.75], ...ids("A S D F G H J K L Semicolon Quote"), ...(ST.iso ? [p("Backslash"), ["Enter", "↵", 1.25]] : [["Enter", "Enter", 2.25]])];
+  const bottom = [["@S", "Shift", ST.iso ? 1.25 : 2.25], ...(ST.iso ? [p("F35")] : []), ...ids("Z X C V B N M Comma Period Slash"), ["@S", "Shift", 2.75]];
+  return [num, top, home, bottom];
+}
 const BOTTOM = {
   lw: (p) => [["@P", "Ctrl", 1.25], ["@X", p === "w" ? "Win" : "Super", 1.25], ["@A", "Alt", 1.25], ["Space", "Space", 6.25], [null, "AltGr", 1.25], ["@X", p === "w" ? "Win" : "Super", 1.25], ["Menu", "Menu", 1.25], ["@P", "Ctrl", 1.25]],
   m: () => [[null, "fn", 1], ["@X", "⌃ control", 1.25], ["@A", "⌥ option", 1.25], ["@P", "⌘ cmd", 1.5], ["Space", "Space", 6], ["@P", "⌘ cmd", 1.5], ["@A", "⌥ option", 1.25], ["@X", "⌃", 1.25]],
 };
 
 const MODS = ["X", "P", "A", "S"];
-const ST = { plat: guessPlat(), layout: "us", layer: new Set(["P"]), peek: null, sel: "K", cats: new Set(Object.keys(CATS)), scopes: new Set(SCOPE_ORDER), sys: true, fixed: true, q: "", overrides: {}, overridesFrom: "none" };
+const ST = { plat: guessPlat(), layout: guessLayout(), iso: false, layer: new Set(["P"]), peek: null, sel: "K", cats: new Set(Object.keys(CATS)), scopes: new Set(SCOPE_ORDER), sys: true, fixed: true, q: "", overrides: {}, overridesFrom: "none" };
+ST.iso = LAY[ST.layout].iso;
+/* the layout of the language of the browser (the program reads the system too; a page cannot), from DATA.langs */
+function guessLayout() { const l = (navigator.language || "en-US").replace("-", "_"); return DATA.langs[l] || DATA.langs[l.split("_")[0]] || "us"; }
 function guessPlat() { const p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || ""; return /mac/i.test(p) ? "m" : /win/i.test(p) ? "w" : "l"; }
 
 /* ---------- chords ---------- */
@@ -653,10 +684,12 @@ const KEYSYM = { Comma: ",", Period: ".", Slash: "/", Backslash: "\\", OpenBrack
 const MACSYM = { Enter: "↩", Backspace: "⌫", Delete: "⌦", Tab: "⇥", Escape: "⎋", PageUp: "⇞", PageDown: "⇟", Home: "↖", End: "↘" };
 function keyName(k, plat) { if (plat === "m" && MACSYM[k]) return MACSYM[k]; if (KEYSYM[k]) return KEYSYM[k]; if (k === "Delete") return "Del"; return k; }
 function modName(m, plat) { if (plat === "m") return { X: "⌃", A: "⌥", S: "⇧", P: "⌘" }[m]; return { X: plat === "w" ? "Win" : "Super", P: "Ctrl", A: "Alt", S: "Shift" }[m]; }
-function fmt(mods, key, plat) {
-  if (plat === "m") return ["X", "A", "S", "P"].filter(m => mods.has(m)).map(m => modName(m, plat)).join("") + keyName(key, plat);
-  return [...MODS.filter(m => mods.has(m)).map(m => modName(m, plat)), keyName(key, plat)].join("+");
+function fmt(mods, key, plat, shown = keyName(key, plat)) {
+  if (plat === "m") return ["X", "A", "S", "P"].filter(m => mods.has(m)).map(m => modName(m, plat)).join("") + shown;
+  return [...MODS.filter(m => mods.has(m)).map(m => modName(m, plat)), shown].join("+");
 }
+/* a chord as typed on a position of the layout: the sign the position types plain */
+function fmtAt(mods, pos, plat) { return fmt(mods, pos, plat, posName(pos) || keyName(pos, plat)); }
 function fmtBinding(str, plat) {
   const chords = str.split(" ").map(parseChord);
   if (chords.length > 1) return chords.map((c, i) => (i && !c.mods.size && c.key.length === 1) ? c.key.toLowerCase() : fmt(c.mods, c.key, plat)).join(" ");
@@ -687,9 +720,9 @@ function entries(plat) {
 function visible(e) { return ST.cats.has(e.cat) && ST.scopes.has(e.scope); }
 function sysFor(plat, mods, key) {
   if (!ST.sys) return null;
-  for (const s of SYS[plat]) {
-    if (Array.isArray(s)) { const c = parseChord(s[0]); if (cid(c.mods, c.key) === cid(mods, key)) return s[1]; }
-    else if ([...s.w].every(m => mods.has(m)) && !(key === "" )) { if (s.chars && !/^([A-Z0-9]|Comma|Period|Minus|Equals|Plus|Slash|Backslash|OpenBracket|CloseBracket|Semicolon|Quote|Backtick)$/.test(key)) continue; return s.label; }
+  for (const s of RES) {
+    if (s.exact) { if (cid(s.mods, s.key) === cid(mods, key)) return s.label; }
+    else if ([...s.w].every(m => mods.has(m)) && !(key === "" )) { if (s.chars && !/^([A-Z0-9]|Comma|Period|Minus|Equals|Plus|Slash|Backslash|OpenBracket|CloseBracket|Semicolon|Quote|Backtick|F35)$/.test(key)) continue; return s.label; }
   }
   return null;
 }
@@ -708,7 +741,8 @@ function seg(el, opts, cur, on) {
 }
 function renderControls() {
   seg($("plat"), [["l", "Linux · KDE"], ["w", "Windows 11"], ["m", "macOS"]], ST.plat, v => { ST.plat = v; render(); });
-  seg($("layout"), [["us", "US"], ["de", "German"]], ST.layout, v => { ST.layout = v; render(); });
+  seg($("shape"), [["ansi", "ANSI"], ["iso", "ISO"]], ST.iso ? "iso" : "ansi", v => { ST.iso = v === "iso"; render(); });
+  seg($("layout"), DATA.layouts.map(l => [l.id, l.name]), ST.layout, v => { ST.layout = v; ST.iso = LAY[v].iso; render(); });
   const p = ST.plat, order = p === "m" ? ["X", "A", "S", "P"] : ["P", "A", "S", "X"];
   $("mods").innerHTML = order.map(m => `<button type="button" class="modchip" data-m="${m}" aria-pressed="${ST.layer.has(m)}">${modName(m, p)}${p === "m" ? " " + { X: "control", A: "option", S: "shift", P: "command" }[m] : ""}</button>`).join("");
   $("layerNow").textContent = fmtLayer(p) + (ST.peek ? " · held" : "");
@@ -717,12 +751,29 @@ function toggleMod(m) { ST.layer.has(m) ? ST.layer.delete(m) : ST.layer.add(m); 
 $("mods").addEventListener("click", ev => { const b = ev.target.closest("[data-m]"); if (b) toggleMod(b.dataset.m); });
 
 let INDEX = new Map(), ALL = [];
+/* an entry on the position where the layout types its key: the layer gets Shift where the layout needs it; a sign the layout lacks sits on no key */
+function placed(e) {
+  const p = placeKey(e.key, ST.layout);
+  if (!p) return { ...e, lkey: e.key, key: "~" + e.key, missing: true, how: 0 };
+  return { ...e, lkey: e.key, bound: e.mods, key: p.pos, mods: shiftMods(e.mods, p.how), how: p.how, dead: p.dead };
+}
+/* the line of the panel for a key the layout does not type plainly, and whether it can be pressed at all (AltGr is Ctrl+Alt on Windows) */
+function unusable(e) { return e.how === 2 && ST.plat === "w" && (e.bound.has("P") || e.bound.has("A")); }
+function howText(e) {
+  const L = LAY[ST.layout].name, sign = keyName(e.lkey, ST.plat), pos = posName(e.key) || e.key, dead = e.dead ? ` ${sign} is a dead key here: press it, then Space.` : "";
+  if (e.how === 1) return `${sign} needs Shift on ${L}: press ${fmtAt(e.mods, e.key, ST.plat)}.${dead}`;
+  if (e.how === 2) { const ag = ST.plat === "m" ? "Option" : "AltGr"; return unusable(e) ? `Can't be typed on Windows with ${L}: ${sign} is AltGr+${pos} there and AltGr is Ctrl+Alt on Windows.` : `${sign} needs ${ag} on ${L}: hold ${ag} and press ${pos}.${dead}`; }
+  return e.dead ? `${sign} is a dead key on ${L}: press it, then Space.` : "";
+}
+function markOf(list) { const e = list.find(x => x.how || x.dead); return e ? { text: e.how === 1 ? "⇧" : e.how === 2 ? (unusable(e) ? "✕ AltGr" : ST.plat === "m" ? "Option" : "AltGr") : "dead", bad: unusable(e) } : null; }
 function buildIndex() {
-  ALL = entries(ST.plat); INDEX = new Map();
+  ALL = entries(ST.plat).map(placed); INDEX = new Map();
   for (const e of ALL) { const k = cid(e.mods, e.key); if (!INDEX.has(k)) INDEX.set(k, []); INDEX.get(k).push(e); }
   for (const l of INDEX.values()) l.sort(sortEnt);
+  RES = SYS[ST.plat].map(r => { if (!Array.isArray(r)) return r; const c = parseChord(r[0]), p = placeKey(c.key, ST.layout); return p ? { exact: true, mods: shiftMods(c.mods, p.how), key: p.pos, label: r[1] } : null; }).filter(Boolean);
 }
-function onLayout() { const ids = new Set(); for (const r of [...LAYOUTS[ST.layout], FROW, ...NAVBLOCK]) for (const k of r) if (k[0] && k[0][0] !== "@") ids.add(k[0]); ids.add("Space"); if (ST.plat !== "m") ids.add("Menu"); return ids; }
+let RES = [];
+function onLayout() { const ids = new Set(); for (const r of [...mainRows(), FROW, ...NAVBLOCK]) for (const k of r) if (k[0] && k[0][0] !== "@") ids.add(k[0]); ids.add("Space"); if (ST.plat !== "m") ids.add("Menu"); return ids; }
 
 function capHTML(k) {
   const [id, leg, w] = k;
@@ -733,17 +784,18 @@ function capHTML(k) {
   const L = layerNow(), key = id;
   const list = (INDEX.get(cid(L, key)) || []).filter(visible);
   const sys = sysFor(ST.plat, L, key);
-  let inner = `<span class="leg">${esc(leg)}</span>`;
+  const mk = markOf(list);
+  let inner = `<span class="leg">${esc(leg)}</span>` + (mk ? `<span class="mk${mk.bad ? " bad" : ""}">${mk.text}</span>` : "");
   const shown = list.slice(0, 2);
   for (const e of shown) inner += `<span class="cmd ${e.kind}" style="${ccv(e.cat)}">${esc(e.seq ? fmtBinding(e.seq, ST.plat) + " " + e.short : e.short)}</span>`;
   if (list.length > 2) inner += `<span class="more">+${list.length - 2} more</span>`;
   if (sys && !list.length) inner += `<span class="oslbl">${esc(sys)}</span>`;
   const cls = ["key", sys ? "sys" : "", ST.sel === key ? "sel" : ""].join(" ");
-  const tip = [fmt(L, key, ST.plat), ...list.map(e => e.label), sys ? "System: " + sys : ""].filter(Boolean).join("\n");
+  const tip = [fmtAt(L, key, ST.plat), ...list.map(e => e.label), ...list.map(howText).filter(Boolean), sys ? "System: " + sys : ""].filter(Boolean).join("\n");
   return `<button type="button" class="${cls}" data-k="${key}" style="${style}" title="${esc(tip)}">${inner}</button>`;
 }
 function renderKeyboard() {
-  const rows = LAYOUTS[ST.layout], bottom = ST.plat === "m" ? BOTTOM.m() : BOTTOM.lw(ST.plat);
+  const rows = mainRows(), bottom = ST.plat === "m" ? BOTTOM.m() : BOTTOM.lw(ST.plat);
   const main = [FROW, ...rows, bottom].map((r, i) => `<div class="krow${i === 0 ? " frow" : ""}">${r.map(capHTML).join("")}</div>`).join("");
   const nav = NAVBLOCK.map((r, i) => r.length ? `<div class="krow${i === 0 ? " frow" : ""}">${r.map(capHTML).join("")}</div>` : `<div class="krow"></div>`).join("");
   $("kb").innerHTML = `<div class="block">${main}</div><div class="block">${nav}</div>`;
@@ -772,20 +824,20 @@ $("scopes").addEventListener("click", ev => {
 function entHTML(e) {
   const badge = e.kind === "changed" ? `<span class="badge changed">your key</span>` : e.kind === "fixed" ? `<span class="badge">built in 🔒</span>` : `<span class="badge">default</span>`;
   const seq = e.seq ? `<span class="chord">${esc(fmtBinding(e.seq, ST.plat))}</span> · ` : "";
-  return `<div class="ent" style="${ccv(e.cat)}"><span class="dot"></span><span>${seq}${esc(e.label)}</span>${badge}<span class="sub">${CATS[e.cat].name} · ${SCOPES[e.scope]}${e.note ? " · " + esc(e.note) : ""}</span></div>`;
+  return `<div class="ent" style="${ccv(e.cat)}"><span class="dot"></span><span>${seq}${esc(e.label)}</span>${badge}<span class="sub">${CATS[e.cat].name} · ${SCOPES[e.scope]}${e.note ? " · " + esc(e.note) : ""}</span>${howText(e) ? `<span class="how${unusable(e) ? " bad" : ""}">${esc(howText(e))}</span>` : ""}</div>`;
 }
 function renderDetail() {
   const plat = ST.plat, L = layerNow(), key = ST.sel;
   const list = (INDEX.get(cid(L, key)) || []);
   const sys = sysFor(plat, L, key);
-  let h = `<h2><span class="chord big">${esc(fmt(L, key, plat))}</span></h2>`;
+  let h = `<h2><span class="chord big">${esc(fmtAt(L, key, plat))}</span></h2>`;
   if (sys) h += `<div class="ent" style="--cc: var(--sys)"><span class="dot"></span><span>${esc(sys)}</span><span class="badge sys">system</span><span class="sub">The operating system or desktop takes this key. Shale must not bind it.</span></div>`;
   h += list.length ? list.map(entHTML).join("") : `<p class="none">${sys ? "" : "Free: nothing in Shale uses this key on this layer."}</p>`;
   const layers = new Map();
   for (const e of ALL) if (e.key === key) { const id = cid(e.mods, ""); if (!layers.has(id)) layers.set(id, { mods: e.mods, list: [] }); layers.get(id).list.push(e); }
-  for (const s of SYS[plat]) if (Array.isArray(s)) { const c = parseChord(s[0]); if (c.key === key) { const id = cid(c.mods, ""); if (!layers.has(id)) layers.set(id, { mods: c.mods, list: [] }); layers.get(id).list.push({ short: "System: " + s[1], sys: true }); } }
+  for (const s of RES) if (s.exact && s.key === key) { const id = cid(s.mods, ""); if (!layers.has(id)) layers.set(id, { mods: s.mods, list: [] }); layers.get(id).list.push({ short: "System: " + s.label, sys: true }); }
   const rows = [...layers.values()].sort((a, b) => a.mods.size - b.mods.size || cid(a.mods, "").localeCompare(cid(b.mods, "")));
-  h += `<h3>This key on every layer</h3><div class="layers">` + rows.map(r => `<button type="button" data-layer="${MODS.filter(m => r.mods.has(m)).join("")}"><span class="chord">${esc(fmt(r.mods, key, plat))}</span><span class="what">${esc([...new Set(r.list.sort(sortEnt).map(e => e.short))].join(" · "))}</span></button>`).join("") + `</div>`;
+  h += `<h3>This key on every layer</h3><div class="layers">` + rows.map(r => `<button type="button" data-layer="${MODS.filter(m => r.mods.has(m)).join("")}"><span class="chord">${esc(fmtAt(r.mods, key, plat))}</span><span class="what">${esc([...new Set(r.list.sort(sortEnt).map(e => e.short))].join(" · "))}</span></button>`).join("") + `</div>`;
   $("detail").innerHTML = h;
 }
 $("detail").addEventListener("click", ev => { const b = ev.target.closest("[data-layer]"); if (!b) return; ST.layer = new Set(b.dataset.layer.split("").filter(Boolean)); render(); });
@@ -795,7 +847,7 @@ function renderOffboard() {
   const off = ALL.filter(e => !keys.has(e.key) && visible(e));
   const seqs = ALL.filter(e => e.seq && visible(e));
   let h = `<h2>Not on this keyboard</h2>`;
-  h += off.length ? `<p class="note">${ST.layout === "de" ? "A German keyboard has no own key for these: [ ] \\ / ; ' ` and = need Shift or AltGr there, which changes the shortcut." : plat === "m" ? "Mac keyboards have no Menu key." : "These keys need Shift on a US keyboard."}</p><div class="tray">` + off.map(e => `<span class="cmd" style="${ccv(e.cat)}"><span class="chord">${esc(fmt(e.mods, e.key, plat))}</span>${esc(e.short)}</span>`).join("") + `</div>` : `<p class="none">Every key Shale binds is on this keyboard.</p>`;
+  h += off.length ? `<p class="note">${[off.some(e => e.missing) ? LAY[ST.layout].name + " has no key for some of these signs." : "", off.some(e => e.key === "Menu") ? "Mac keyboards have no Menu key." : "", ST.iso ? "" : off.some(e => !e.missing && e.key !== "Menu") ? "An ANSI keyboard lacks the key left of Z." : ""].filter(Boolean).join(" ") || "These keys are not on the keyboard shown."}</p><div class="tray">` + off.map(e => `<span class="cmd" style="${ccv(e.cat)}"><span class="chord">${esc(fmt(e.bound || e.mods, e.lkey || e.key, plat))}</span>${esc(e.short)}</span>`).join("") + `</div>` : `<p class="none">Every key Shale binds is on this keyboard.</p>`;
   h += `<h3>Sequences (press one key after the other)</h3><div class="tray">` + seqs.map(e => `<span class="cmd" style="${ccv(e.cat)}"><span class="chord">${esc(fmtBinding(e.seq, plat))}</span>${esc(e.short)}</span>`).join("") + `</div>`;
   $("offboard").innerHTML = h;
 }
@@ -821,7 +873,8 @@ function renderTable() {
 }
 function jumpTo(first) {
   if (!first) return; const c = parseChord(first.split(" ")[0]);
-  ST.layer = new Set(c.mods); ST.sel = c.key; ST.cats = new Set(Object.keys(CATS)); ST.scopes = new Set(SCOPE_ORDER); render();
+  const pl = placeKey(c.key, ST.layout) || { pos: c.key, how: 0 };
+  ST.layer = new Set(shiftMods(c.mods, pl.how)); ST.sel = pl.pos; ST.cats = new Set(Object.keys(CATS)); ST.scopes = new Set(SCOPE_ORDER); render();
   $("kb").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
 }
 $("tbody").addEventListener("click", ev => { const r = ev.target.closest("tr.row"); if (r) jumpTo(r.dataset.first); });
@@ -862,13 +915,14 @@ for (const [id, k] of [["ovSys", "sys"], ["ovFixed", "fixed"]]) $(id).addEventLi
 
 /* ---------- the real keyboard: hold modifiers to peek, press a key to select it ---------- */
 function heldMods(ev) { const s = new Set(); const mac = ST.plat === "m"; if (mac ? ev.metaKey : ev.ctrlKey) s.add("P"); if (mac ? ev.ctrlKey : ev.metaKey) s.add("X"); if (ev.altKey) s.add("A"); if (ev.shiftKey) s.add("S"); return s; }
-const CODEMAP = { Comma: "Comma", Period: "Period", Slash: "Slash", Backslash: "Backslash", BracketLeft: "OpenBracket", BracketRight: "CloseBracket", Semicolon: "Semicolon", Quote: "Quote", Backquote: "Backtick", Minus: "Minus", Equal: "Equals", ArrowLeft: "Left", ArrowRight: "Right", ArrowUp: "Up", ArrowDown: "Down", Escape: "Escape", Tab: "Tab", Space: "Space", Enter: "Enter", Backspace: "Backspace", Delete: "Delete", Insert: "Insert", Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown", ContextMenu: "Menu", PrintScreen: "PrintScreen" };
+const CODEMAP = { Comma: "Comma", Period: "Period", Slash: "Slash", Backslash: "Backslash", BracketLeft: "OpenBracket", BracketRight: "CloseBracket", Semicolon: "Semicolon", Quote: "Quote", Backquote: "Backtick", Minus: "Minus", Equal: "Equals", ArrowLeft: "Left", ArrowRight: "Right", ArrowUp: "Up", ArrowDown: "Down", Escape: "Escape", Tab: "Tab", Space: "Space", Enter: "Enter", Backspace: "Backspace", Delete: "Delete", Insert: "Insert", Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown", ContextMenu: "Menu", PrintScreen: "PrintScreen", IntlBackslash: "F35" };
 function typing(ev) { const t = ev.target; return t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT"); }
 document.addEventListener("keydown", ev => {
   if (typing(ev)) return;
   if (["Control", "Alt", "Shift", "Meta"].includes(ev.key)) { ST.peek = heldMods(ev); if (!ST.peek.size) ST.peek = null; renderControls(); renderKeyboard(); renderLegend(); renderDetail(); return; }
   let k = null;
-  if (/^Key[A-Z]$/.test(ev.code)) k = ST.layout === "de" && /^[a-z]$/i.test(ev.key) ? ev.key.toUpperCase() : ev.code.slice(3);
+  /* the code names the position, which is what the picture draws, whatever the layout types there */
+  if (/^Key[A-Z]$/.test(ev.code)) k = ev.code.slice(3);
   else if (/^Digit\d$/.test(ev.code)) k = ev.code.slice(5);
   else if (/^F\d{1,2}$/.test(ev.code)) k = ev.code;
   else if (CODEMAP[ev.code]) k = CODEMAP[ev.code];
