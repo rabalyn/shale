@@ -40,6 +40,18 @@ impl Auth {
     }
 }
 
+/// Where and how a sync runs.
+pub struct Target<'a> {
+    /// the vault's folder
+    pub root: &'a Path,
+    /// the vault's settings: they name the addons folder
+    pub settings: &'a VaultSettings,
+    /// the person said yes to a seed over the limit (ZAM-031)
+    pub confirmed: bool,
+    /// the time before which a ticket is not fetched (ZAM-049)
+    pub horizon: Option<i64>,
+}
+
 /// A finished sync, as the window takes it in.
 pub struct Done {
     pub account: String,
@@ -99,9 +111,10 @@ impl ZammadState {
         }
     }
 
-    /// Start a sync of the account into the vault at `root` with the settings `settings` (they name the addons folder); `horizon` is the time before which a ticket is not
-    /// fetched (ZAM-049). False when one of this account runs already (ZAM-030). `notify` repaints the window when it ends.
-    pub fn start(&mut self, busy: &Busy, entry: &ZammadAccountEntry, root: &Path, settings: &VaultSettings, confirmed: bool, horizon: Option<i64>, notify: impl FnOnce() + Send + 'static) -> bool {
+    /// Start a sync of the account into the vault `to` names (ZAM-030). False when one of this account runs already.
+    /// `notify` repaints the window when it ends.
+    pub fn start(&mut self, busy: &Busy, entry: &ZammadAccountEntry, to: Target, notify: impl FnOnce() + Send + 'static) -> bool {
+        let Target { root, settings, confirmed, horizon } = to;
         let name = entry.account.name.clone();
         self.started.insert((root.to_path_buf(), name.clone()), Instant::now());
         let Some(mut task) = busy.begin(ZAMMAD_SYNC.with(&name), format!("Syncing the Zammad tickets of “{name}”…")) else { return false };
