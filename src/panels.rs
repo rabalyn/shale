@@ -49,6 +49,8 @@ impl ShaleApp {
             // a click on an event shows it in the Calendar tab (LAY-033)
             crate::sidebar::Item::Calendar => {
                 let monday = self.cfg.week_starts_monday;
+                // a drop on the pane that is not on a day moves nothing and imports nothing: the pane is the calendar's (CAL-041)
+                self.drag.add_calendar_area(ui.available_rect_before_wrap());
                 let font = self.fonts.area(crate::fonts::Area::Calendar);
                 let out = crate::fonts::with_area(ui, &font, |ui| self.side.panes.calendar.show(ui, &self.calendar, monday));
                 if let Some(o) = out.clicked {

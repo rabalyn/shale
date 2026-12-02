@@ -1907,19 +1907,24 @@ fn cal_041_an_event_of_the_pane_dragged_onto_a_day_of_its_month_moves_there_and_
 
 // spec: CAL-041
 #[test]
-fn cal_041_a_drop_outside_the_month_changes_nothing() {
+fn cal_041_a_drop_outside_the_month_changes_nothing_opens_no_import_and_the_next_drag_works() {
     use crate::calendar::time as t;
     let today = t::days_from_civil(2026, 11, 25);
     let _clock = t::pin_now(t::local_to_utc(today, 12 * 3600));
     let mut w = W::with_calendar("cal-pane-outside");
     w.copy_right(Item::Calendar);
-    let from = w.cal_pane(&format!("calpane:event:Gym:{today}")).center();
+    let from = w.cal_pane(&format!("calpane:event:Team standup:{today}")).center();
     w.drag_and_drop(from, from + Vec2::new(0.0, 30.0));
     w.hl.settle(&mut w.app);
     w.frames(3);
     assert!(w.app.side.panes.calendar.drag.gesture.is_none() && w.app.side.panes.calendar.drag.ask.is_none());
-    assert_eq!(pane_event_start(&w, "Gym", today), Some(t::local_to_utc(today, 18 * 3600)));
+    assert!(w.app.modal.is_none(), "a drop on the pane is no import");
     assert!(w.app.calendar.undo_title().is_none(), "no step to undo");
+    // the next drag in the same window asks as usual
+    let to = w.cal_pane(&format!("calpane:day:{}", today + 1)).center();
+    w.drag_and_drop(from, to);
+    w.frames(2);
+    assert!(w.cal_pane_has("move-this"), "the question of CAL-038 after the next drag");
 }
 
 // spec: CAL-041
