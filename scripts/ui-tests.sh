@@ -297,7 +297,18 @@ cleanup() {
     local rc=$? s
     trap - EXIT
     for s in $STACKS; do
-        if [ -n "${started[$s]:-}" ]; then
+        if [ -n "${dirty[$s]:-}" ]; then
+            # the last scenario that needed it changed its data (DEV-090): back to the seeded data, so no later run starts from it;
+            # a stack started here stays down (`reset` is `down -v`), one that ran before is brought up again
+            echo "ui-tests: resetting the $s stack" >&2
+            if ! bash "$(stack_script "$s")" reset >/dev/null 2>&1; then
+                echo "ui-tests: the $s stack did not reset (tests/$s-env/$s-env.sh reset)" >&2
+                [ "$rc" -ne 0 ] || rc=1
+            elif [ -z "${started[$s]:-}" ] && ! bash "$(stack_script "$s")" up >/dev/null 2>&1; then
+                echo "ui-tests: the $s stack did not come up again (tests/$s-env/$s-env.sh up)" >&2
+                [ "$rc" -ne 0 ] || rc=1
+            fi
+        elif [ -n "${started[$s]:-}" ]; then
             echo "ui-tests: stopping the $s stack" >&2
             bash "$(stack_script "$s")" down >/dev/null 2>&1 || echo "ui-tests: the $s stack did not stop (tests/$s-env/$s-env.sh down)" >&2
         fi
