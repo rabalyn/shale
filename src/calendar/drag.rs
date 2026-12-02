@@ -354,10 +354,11 @@ mod tests {
     fn geom() -> State {
         let gr = Rect::from_min_size(Pos2::new(0.0, 0.0), eframe::egui::Vec2::new(440.0, 2400.0));
         let days = vec![day(2026, 11, 20), day(2026, 11, 21)];
-        let mut s = State::default();
-        s.hours = Some(HoursGeom { gr, vis: Rect::from_min_size(Pos2::new(0.0, 0.0), eframe::egui::Vec2::new(440.0, 1000.0)), gutter: 40.0, col_w: 200.0, hour_h: 100.0, days });
-        s.month = Some(MonthGeom { grid: Rect::from_min_size(Pos2::new(0.0, 0.0), eframe::egui::Vec2::new(700.0, 300.0)), cw: 100.0, ch: 100.0, first: day(2026, 11, 1) - 6, rows: 3 });
-        s
+        State {
+            hours: Some(HoursGeom { gr, vis: Rect::from_min_size(Pos2::new(0.0, 0.0), eframe::egui::Vec2::new(440.0, 1000.0)), gutter: 40.0, col_w: 200.0, hour_h: 100.0, days }),
+            month: Some(MonthGeom { grid: Rect::from_min_size(Pos2::new(0.0, 0.0), eframe::egui::Vec2::new(700.0, 300.0)), cw: 100.0, ch: 100.0, first: day(2026, 11, 1) - 6, rows: 3 }),
+            ..Default::default()
+        }
     }
 
     // spec: CAL-036
