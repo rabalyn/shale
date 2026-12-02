@@ -50,9 +50,13 @@ impl ShaleApp {
             crate::sidebar::Item::Calendar => {
                 let monday = self.cfg.week_starts_monday;
                 let font = self.fonts.area(crate::fonts::Area::Calendar);
-                let clicked = crate::fonts::with_area(ui, &font, |ui| self.side.panes.calendar.show(ui, &self.calendar, monday));
-                if let Some(o) = clicked {
+                let out = crate::fonts::with_area(ui, &font, |ui| self.side.panes.calendar.show(ui, &self.calendar, monday));
+                if let Some(o) = out.clicked {
                     self.actions.push(Action::OpenCalendarEvent(Box::new(o)));
+                }
+                // a move by dragging, or Ctrl+Z, as in the calendar views (CAL-041)
+                if let Some(a) = out.action {
+                    self.calendar_action(a);
                 }
             }
             // a click on a post opens its conversation in the Feeds tab (LAY-034)

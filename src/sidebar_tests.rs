@@ -1870,3 +1870,75 @@ fn lay_034_the_pane_asks_for_the_first_page_once_also_while_the_tab_opens_and_wi
     assert!(w.right_has("text of n0"), "{:?}", w.right_text());
     assert_eq!(*script.page_calls.lock().unwrap(), ["home"]);
 }
+
+/// The start of the event called `summary` on `day` in the shared store.
+fn pane_event_start(w: &W, summary: &str, day: i64) -> Option<i64> {
+    w.app.calendar.occurrences(day, day).into_iter().find(|o| w.app.calendar.event(o).is_some_and(|e| e.summary == summary)).map(|o| o.start)
+}
+
+// spec: CAL-041
+#[test]
+fn cal_041_an_event_of_the_pane_dragged_onto_a_day_of_its_month_moves_there_and_ctrl_z_undoes_it() {
+    use crate::calendar::time as t;
+    // a Wednesday: the next day is in the month grid of the pane
+    let today = t::days_from_civil(2026, 11, 25);
+    let _clock = t::pin_now(t::local_to_utc(today, 12 * 3600));
+    let mut w = W::with_calendar("cal-pane-move");
+    w.copy_right(Item::Calendar);
+    let from = w.cal_pane(&format!("calpane:event:Gym:{today}")).center();
+    let to = w.cal_pane(&format!("calpane:day:{}", today + 1)).center();
+    w.drag_and_drop(from, to);
+    w.hl.settle(&mut w.app);
+    w.frames(3);
+    assert_eq!(pane_event_start(&w, "Gym", today), None, "the event left its day");
+    assert_eq!(pane_event_start(&w, "Gym", today + 1), Some(t::local_to_utc(today + 1, 18 * 3600)), "it kept its time of day");
+    assert!(w.cal_pane_has(&format!("calpane:event:Gym:{}", today + 1)), "the pane shows it on the new day");
+    // Ctrl+Z with the pointer over the pane undoes it, with the undo of the calendar
+    assert!(w.app.calendar.undo_title().is_some());
+    w.frame(vec![Event::PointerMoved(w.cal_pane(&format!("calpane:day:{today}")).center())]);
+    let z = |pressed| Event::Key { key: egui::Key::Z, physical_key: None, pressed, repeat: false, modifiers: Modifiers::COMMAND };
+    w.frame(vec![z(true)]);
+    w.frame(vec![z(false)]);
+    w.hl.settle(&mut w.app);
+    w.frames(3);
+    assert_eq!(pane_event_start(&w, "Gym", today), Some(t::local_to_utc(today, 18 * 3600)));
+    assert_eq!(pane_event_start(&w, "Gym", today + 1), None);
+}
+
+// spec: CAL-041
+#[test]
+fn cal_041_a_drop_outside_the_month_changes_nothing() {
+    use crate::calendar::time as t;
+    let today = t::days_from_civil(2026, 11, 25);
+    let _clock = t::pin_now(t::local_to_utc(today, 12 * 3600));
+    let mut w = W::with_calendar("cal-pane-outside");
+    w.copy_right(Item::Calendar);
+    let from = w.cal_pane(&format!("calpane:event:Gym:{today}")).center();
+    w.drag_and_drop(from, from + Vec2::new(0.0, 30.0));
+    w.hl.settle(&mut w.app);
+    w.frames(3);
+    assert!(w.app.side.panes.calendar.drag.gesture.is_none() && w.app.side.panes.calendar.drag.ask.is_none());
+    assert_eq!(pane_event_start(&w, "Gym", today), Some(t::local_to_utc(today, 18 * 3600)));
+    assert!(w.app.calendar.undo_title().is_none(), "no step to undo");
+}
+
+// spec: CAL-041
+#[test]
+fn cal_041_a_repeating_event_of_the_pane_asks_this_date_or_all_repeats() {
+    use crate::calendar::time as t;
+    let today = t::days_from_civil(2026, 11, 25);
+    let _clock = t::pin_now(t::local_to_utc(today, 12 * 3600));
+    let mut w = W::with_calendar("cal-pane-ask");
+    w.copy_right(Item::Calendar);
+    let from = w.cal_pane(&format!("calpane:event:Team standup:{today}")).center();
+    let to = w.cal_pane(&format!("calpane:day:{}", today + 1)).center();
+    w.drag_and_drop(from, to);
+    w.frames(2);
+    let state = format!("ask {:?}, gesture {:?}", w.app.side.panes.calendar.drag.ask.is_some(), w.app.side.panes.calendar.drag.gesture.is_some());
+    assert!(w.cal_pane_has("move-this") && w.cal_pane_has("move-all") && w.cal_pane_has("move-cancel"), "{state}: {:?}", w.app.side.panes.calendar.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+    w.click_at(w.cal_pane("move-this").center());
+    w.hl.settle(&mut w.app);
+    w.frames(3);
+    assert_eq!(pane_event_start(&w, "Team standup", today + 1), Some(t::local_to_utc(today + 1, 9 * 3600)), "only this date moved, to the next day");
+    assert_eq!(pane_event_start(&w, "Team standup", today), None, "and left its own day");
+}

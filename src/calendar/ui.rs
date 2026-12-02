@@ -506,7 +506,7 @@ impl CalendarView {
         if let Some(o) = self.import_asked.take() {
             action = Some(CalAction::Import(o));
         }
-        if let Some(a) = self.drag_frame(ui, store) {
+        if let Some(a) = self.drag.frame(ui, store, &mut self.rects) {
             action = Some(a);
         }
         action
@@ -854,6 +854,15 @@ impl CalendarView {
                 egui::DragAndDrop::set_payload(ui.ctx(), d);
             }
             self.drag.start(o, Kind::Move, Grid::Hours, day, ui.input(|i| i.pointer.press_origin()).unwrap_or(r.center()), store.why_not_movable(o));
+        }
+        // the top edge of the first block of an event over several days changes where it starts (CAL-042)
+        if !o.all_day && o.start_day() != o.end_day() && o.start >= t::local_to_utc(day, 0) && r.height() > 14.0 {
+            let strip = Rect::from_min_max(r.min, Pos2::new(r.max.x, r.min.y + 5.0));
+            let edge = ui.interact(strip, ui.scope_id().with((&key, o.start, "resize-start")), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeVertical);
+            self.rec(key.replacen("event:", "resize-start:", 1), strip);
+            if edge.drag_started() {
+                self.drag.start(o, Kind::ResizeStart, Grid::Hours, day, ui.input(|i| i.pointer.press_origin()).unwrap_or(strip.center()), store.why_not_movable(o));
+            }
         }
         // the bottom edge changes the length (CAL-037); a block that goes on the next day has it where it ends
         if !o.all_day && o.end <= t::local_to_utc(day + 1, 0) && r.height() > 14.0 {

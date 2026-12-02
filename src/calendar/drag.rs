@@ -19,6 +19,8 @@ pub enum Kind {
     Move,
     /// the bottom edge goes to another time
     Resize,
+    /// the top edge of an event that spans several days goes to another time (CAL-042)
+    ResizeStart,
 }
 
 /// Where the dragged event was grabbed, which says what the pointer is measured on.
@@ -73,6 +75,16 @@ pub fn resized(ev: &Event, start: i64, end: i64, new_end: i64) -> (i64, i64) {
     (start, e.max(start + MIN_SECS))
 }
 
+/// The occurrence with its start at `new_start` (UTC), on the grid and at least [`MIN_SECS`] before
+/// the end; the end never moves (CAL-042). An all-day event has no edge to drag.
+pub fn resized_start(ev: &Event, start: i64, end: i64, new_start: i64) -> (i64, i64) {
+    if ev.all_day {
+        return (start, end);
+    }
+    let s = at_wall_secs(ev, snap(wall_secs(ev, new_start)));
+    (s.min(end - MIN_SECS), end)
+}
+
 /// Everything of a drag in progress that is known when it starts.
 #[derive(Clone, Debug)]
 pub struct Gesture {
@@ -85,6 +97,8 @@ pub struct Gesture {
     pub grab_secs: i64,
     /// why this event cannot be moved, when it cannot (CAL-039)
     pub blocked: Option<String>,
+    /// a timed event that spans several days: its edges follow the pointer over the days (CAL-042)
+    pub multi: bool,
 }
 
 /// The question "only this date or all repeats?" after a drop on a repeating event (CAL-038).
@@ -164,6 +178,12 @@ impl HoursGeom {
         (((y - self.gr.min.y) / self.hour_h * 3600.0).round() as i64).clamp(0, 86_400)
     }
 
+    /// The day of the column under `x`, the first or the last one when the pointer is beside the columns.
+    fn day_near(&self, x: f32) -> i64 {
+        let c = ((x - self.gr.min.x - self.gutter) / self.col_w).floor().max(0.0) as usize;
+        self.days[c.min(self.days.len() - 1)]
+    }
+
     fn col_at(&self, x: f32) -> Option<usize> {
         let c = ((x - self.gr.min.x - self.gutter) / self.col_w).floor();
         (c >= 0.0 && (c as usize) < self.days.len()).then_some(c as usize)
@@ -194,7 +214,8 @@ impl State {
             (Some(h), Grid::Hours) => h.secs_at(grab.y),
             _ => 0,
         };
-        self.gesture = Some(Gesture { occ: occ.clone(), kind, grid, day, grab_secs, blocked });
+        let multi = !occ.all_day && occ.start_day() != occ.end_day();
+        self.gesture = Some(Gesture { occ: occ.clone(), kind, grid, day, grab_secs, blocked, multi });
     }
 
     /// Where `g` would put its event with the pointer at `p`; None when the pointer is not over
@@ -202,11 +223,14 @@ impl State {
     pub fn target(&self, g: &Gesture, ev: &Event, p: Pos2) -> Option<Target> {
         let (o, e) = (&g.occ, ev);
         match (g.kind, g.grid) {
-            (Kind::Resize, _) => {
+            (Kind::Resize | Kind::ResizeStart, _) => {
                 let h = self.hours.as_ref()?;
-                let end = t::local_to_utc(g.day, h.secs_at(p.y));
-                let (start, end) = resized(e, o.start, o.end, end);
-                Some(Target { start, end, rect: h.block(g.day, start, end), label: clock_text(start, end) })
+                // an event within a day keeps its edge on that day; one over several days follows the pointer over the days
+                let day = if g.multi { h.day_near(p.x) } else { g.day };
+                let at = t::local_to_utc(day, h.secs_at(p.y));
+                let (start, end) = if g.kind == Kind::Resize { resized(e, o.start, o.end, at) } else { resized_start(e, o.start, o.end, at) };
+                let edge = t::utc_to_local(if g.kind == Kind::Resize { end - 1 } else { start }).0;
+                Some(Target { start, end, rect: h.block(edge, start, end), label: clock_text(start, end) })
             }
             (Kind::Move, Grid::Month) => {
                 let m = self.month.as_ref()?;
@@ -412,5 +436,45 @@ mod tests {
         assert_eq!(t::utc_to_local(tg.start), (first + 10, 10 * H + 7 * 60), "the clock time is kept");
         assert!(s.target(&g, &e, Pos2::new(350.0, 350.0)).is_none(), "below the grid");
         assert!(s.target(&g, &e, Pos2::new(-5.0, 150.0)).is_none(), "left of the grid");
+    }
+
+    // spec: CAL-042
+    #[test]
+    fn cal_042_the_start_snaps_stays_before_the_end_and_an_all_day_event_has_none() {
+        let e = local(2026, 11, 20, 15, 0, 44 * H);
+        let at = |d: u32, h: i64, m: i64| t::local_to_utc(day(2026, 11, d), h * H + m * 60);
+        // 08:07 on the 21st snaps to 08:00; the end stays
+        assert_eq!(resized_start(&e, e.start, e.end, at(21, 8, 7)), (at(21, 8, 0), e.end));
+        // behind the end: 15 minutes before it
+        assert_eq!(resized_start(&e, e.start, e.end, e.end + 5 * H), (e.end - MIN_SECS, e.end));
+        let all = Event { all_day: true, start: 86_400, end: 3 * 86_400, ..Default::default() };
+        assert_eq!(resized_start(&all, all.start, all.end, 0), (all.start, all.end));
+    }
+
+    // spec: CAL-042
+    #[test]
+    fn cal_042_the_edges_of_an_event_over_several_days_follow_the_pointer_over_the_days_and_those_of_one_day_do_not() {
+        let mut s = geom();
+        let h = s.hours.as_ref().unwrap().clone();
+        let (x0, w) = (h.gr.min.x + h.gutter, h.col_w);
+        let e = local(2026, 11, 20, 15, 0, 20 * H);
+        let o = Occ { source: 0, event: 0, start: e.start, end: e.end, all_day: false };
+        let first = h.days[0];
+        s.start(&o, Kind::Resize, Grid::Hours, first + 1, Pos2::new(x0, 100.0), None);
+        let g = s.gesture.clone().unwrap();
+        assert!(g.multi);
+        // a column further on and a pointer beside the columns (the last one)
+        let y = h.gr.min.y + h.hour_h * 10.0;
+        assert_eq!(t::utc_to_local(s.target(&g, &e, Pos2::new(x0 + w * 1.5, y)).unwrap().end), (h.days[1], 10 * H));
+        assert_eq!(t::utc_to_local(s.target(&g, &e, Pos2::new(x0 + w * 99.0, y)).unwrap().end).0, *h.days.last().unwrap());
+        assert_eq!(t::utc_to_local(s.target(&g, &e, Pos2::new(x0 - 50.0, y)).unwrap().end).0, first);
+        // an event within one day stays on its day
+        let one = local(2026, 11, 20, 10, 0, H);
+        let o = Occ { source: 0, event: 0, start: one.start, end: one.end, all_day: false };
+        s.start(&o, Kind::Resize, Grid::Hours, day(2026, 11, 20), Pos2::new(x0, 100.0), None);
+        let g = s.gesture.clone().unwrap();
+        assert!(!g.multi);
+        let y = h.gr.min.y + h.hour_h * 12.0;
+        assert_eq!(t::utc_to_local(s.target(&g, &one, Pos2::new(x0 + w * 1.5, y)).unwrap().end), (day(2026, 11, 20), 12 * H));
     }
 }
