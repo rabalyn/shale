@@ -15,6 +15,8 @@ pub const PAPERLESS_CHECK: Key = Key::new("paperless-check");
 #[derive(Default)]
 pub struct DmsState {
     pub form: Option<Form>,
+    /// the downloads that run, each with the placeholder link that waits in a note (DMS-040)
+    pub downloads: Vec<super::fetch::Running>,
 }
 
 /// The typed values of one vault's page.

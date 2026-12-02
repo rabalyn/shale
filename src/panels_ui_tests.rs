@@ -1739,3 +1739,109 @@ fn dms_025_the_paperless_tab_saves_the_server_in_the_vault_and_the_token_in_the_
     // the settings are found by the search (CFG-072)
     assert!(crate::settings::registry::ENTRIES.iter().any(|e| e.id == "paperless.server" && e.tab == SettingsTab::Paperless));
 }
+
+// spec: DMS-037, DMS-039, DMS-040, DMS-041, DMS-042, DMS-043, DMS-044, DMS-045, DMS-046, DMS-047
+#[test]
+fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_person_allowed_it() {
+    use crate::dms::fake_server::{FakePaperless, Response};
+    use crate::dms::settings::{PaperlessVault, Pick};
+    let fake = FakePaperless::start(|r| if r.path().ends_with("/download/") { Response::bytes(200, b"%PDF-1.4 a document of the server".to_vec()) } else { Response::json(404, &serde_json::json!({})) });
+    let mut p = P::new("dms-download", &[("Inbox.md", "# Inbox\n\nSee here:\n")]);
+    let note = std::path::Path::new("Inbox.md");
+    p.app.open(note, false);
+    let ctx = p.ctx.clone();
+    // no server: nothing to insert (DMS-030)
+    assert_eq!(p.app.dms_pick(7, "Rechnung", note, false, &ctx), None);
+    p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), ..PaperlessVault::default() };
+    crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok-dl"));
+    let link = format!("[Rechnung]({}/documents/7/details)", fake.address());
+    // the vault's default is a link: no question, no download
+    assert_eq!(p.app.dms_pick(7, "Rechnung", note, false, &ctx), Some(link.clone()));
+    assert!(p.app.modal.is_none() && p.app.dms.downloads.is_empty());
+    // Alt+Shift+L takes the other one: a download, which asks first (DMS-043)
+    assert_eq!(p.app.dms_pick(7, "Rechnung", note, true, &ctx), Some(link.clone()), "the link is the placeholder");
+    assert!(matches!(p.app.modal, Some(Modal::PaperlessConsent { id: 7, .. })));
+    assert!(p.app.dms.downloads.is_empty(), "nothing is fetched before the yes");
+    // the placeholder is in the note
+    let seen = p.app.notes.get(note).unwrap().text.clone();
+    p.app.edit_note_text(note, &seen, |t| Some(format!("{t}{link}\n")));
+    for text in ["Save Paperless documents in this vault?", "Allow", "Not now"] {
+        assert!(p.shows(Show::Modals, text), "{text}");
+    }
+    p.click(Show::Modals, "Allow");
+    assert!(p.app.modal.is_none());
+    assert_eq!(p.app.dms.downloads.len(), 1, "the download runs");
+    let mut ticks = 0;
+    while !p.app.dms.downloads.is_empty() && ticks < 400 {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        p.app.dms_tick(&ctx);
+        ticks += 1;
+    }
+    assert!(p.app.dms.downloads.is_empty(), "the download ended");
+    // the link became the file (DMS-040), with the source next to it (DMS-042)
+    let text = p.app.notes.get(note).unwrap().text.clone();
+    assert!(!text.contains(&format!("{link}\n")), "the placeholder is gone: {text}");
+    let at = text.find("[[z_media/").unwrap_or_else(|| panic!("{text}"));
+    let tail = &text[at..];
+    let file = &tail[2..tail.find("]]").unwrap()];
+    assert!(file.ends_with(".pdf") && file.contains("Rechnung"), "{file}");
+    assert!(tail.contains(&format!("([Rechnung in Paperless]({}/documents/7/details))", fake.address())), "{tail}");
+    // an ordinary PDF of the vault in the media folder (DMS-046, DMS-047), and the record (DMS-042)
+    let root = p.app.vault.as_ref().unwrap().root.clone();
+    assert_eq!(std::fs::read(root.join(file)).unwrap(), b"%PDF-1.4 a document of the server");
+    let record = crate::dms::origin::load(&root);
+    assert_eq!((record.len(), record[0].file.as_str(), record[0].id), (1, file, 7));
+    assert_eq!(fake.requests()[0].header("authorization"), Some("Token tok-dl"));
+    // the answer is kept: the next download of this vault asks no more (DMS-043)
+    assert!(crate::dms::consent::given(&root));
+    assert_eq!(p.app.dms_pick(7, "Rechnung", note, true, &ctx), Some(link.clone()));
+    assert!(p.app.modal.is_none());
+    assert_eq!(p.app.dms.downloads.len(), 1);
+    p.app.vdata.settings.paperless.pick = Pick::Download;
+    // a note that says `paperless: link` keeps the link although the vault downloads (DMS-039)
+    let seen = p.app.notes.get(note).unwrap().text.clone();
+    p.app.edit_note_text(note, &seen, |t| Some(format!("---\npaperless: link\n---\n{t}")));
+    for _ in 0..400 {
+        if p.app.dms.downloads.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        p.app.dms_tick(&ctx);
+    }
+    let before = std::fs::read_dir(root.join("z_media")).map(|d| d.count()).unwrap_or(0);
+    assert!(p.app.dms_pick(8, "Brief", note, false, &ctx).is_some());
+    assert!(p.app.dms.downloads.is_empty(), "the note's key wins over the vault's default");
+    assert_eq!(std::fs::read_dir(root.join("z_media")).map(|d| d.count()).unwrap_or(0), before);
+}
+
+// spec: DMS-040
+#[test]
+fn dms_040_a_download_that_fails_leaves_the_link_and_says_why() {
+    use crate::dms::fake_server::{FakePaperless, Response};
+    use crate::dms::settings::{PaperlessVault, Pick};
+    let fake = FakePaperless::start(|_| Response::json(404, &serde_json::json!({"detail": "Not found."})));
+    let mut p = P::new("dms-download-fail", &[("Inbox.md", "# Inbox\n")]);
+    let note = std::path::Path::new("Inbox.md");
+    p.app.open(note, false);
+    let ctx = p.ctx.clone();
+    p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), pick: Pick::Download, ..PaperlessVault::default() };
+    // no token on this computer yet: it is said, and the document stays a link
+    assert!(crate::secrets::paperless_secret(&fake.address()).is_none());
+    let root = p.app.vault.as_ref().unwrap().root.clone();
+    crate::dms::consent::give(&root).unwrap();
+    assert!(p.app.dms_pick(3, "Brief", note, false, &ctx).is_some());
+    assert!(p.app.dms.downloads.is_empty());
+    crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok"));
+    let before = p.app.notes.get(note).unwrap().text.clone();
+    assert!(p.app.dms_pick(3, "Brief", note, false, &ctx).is_some());
+    for _ in 0..400 {
+        if p.app.dms.downloads.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        p.app.dms_tick(&ctx);
+    }
+    assert!(p.app.dms.downloads.is_empty());
+    assert_eq!(p.app.notes.get(note).unwrap().text, before, "the note is untouched");
+    assert!(crate::dms::origin::load(&root).is_empty() && !root.join("z_media").exists(), "nothing was saved");
+}

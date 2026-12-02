@@ -200,6 +200,7 @@ mod clip_import_tests;
 pub mod conflict;
 #[cfg(test)]
 mod conflict_ui_tests;
+mod dms;
 mod docx_export;
 mod drops;
 #[cfg(all(test, target_os = "linux"))]
@@ -345,6 +346,12 @@ pub enum Modal {
     /// pasted files outside the vault: copy them into the vault or link them where they are? (MEDIA-019)
     OutsideFiles {
         text: String,
+    },
+    /// the first Paperless document that is to be saved into this vault: allow it? (DMS-043)
+    PaperlessConsent {
+        id: u64,
+        title: String,
+        note: PathBuf,
     },
     /// an Obsidian canvas is being opened: convert it or open it read-only?
     ConvertCanvas {
@@ -3964,6 +3971,7 @@ impl ShaleApp {
         self.trash_tick(&ctx);
         self.mail_tick(&ctx);
         self.zammad_tick(&ctx);
+        self.dms_tick(&ctx);
         self.notify_tick(&ctx);
         if self.calendar.poll() {
             ui.ctx().request_repaint();
