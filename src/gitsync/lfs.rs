@@ -183,23 +183,119 @@ pub fn setup(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result
     // only tracked files can be converted (a pattern without a match would make `git add` fail);
     // files not tracked yet are cleaned by the next sync's `git add`. Pictures and PDFs that are
     // already in the history as plain files are left as they are (SYNC-097): only sounds and videos are converted.
-    let pats = media_patterns();
+    let tracked = tracked_matching(git, vault, &media_patterns())?;
+    renormalize(git, vault, &tracked)?;
+    let staged = staged_count(git, vault)?;
+    if staged > 0 {
+        let msg = opts.message("Store media files with Git LFS", super::history::Reason::Sync);
+        commit(git, vault, &ident, &["commit", "--quiet", "-m", &msg])?;
+    }
+    Ok(staged)
+}
+
+/// The tracked files whose names match `patterns` (`git ls-files`).
+fn tracked_matching(git: &Git, vault: &Path, patterns: &[String]) -> Result<Vec<String>, String> {
     let mut ls: Vec<&OsStr> = vec![OsStr::new("ls-files"), OsStr::new("-z"), OsStr::new("--")];
-    ls.extend(pats.iter().map(OsStr::new));
+    ls.extend(patterns.iter().map(OsStr::new));
     let listing = git.ok(vault, &ls)?;
-    let tracked: Vec<String> = listing.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect();
+    Ok(listing.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
+}
+
+/// `git add --renormalize` of tracked files, so the clean filter turns them into pointers (staged, not committed).
+fn renormalize(git: &Git, vault: &Path, tracked: &[String]) -> Result<(), String> {
     for chunk in tracked.chunks(100) {
         let specs: Vec<String> = chunk.iter().map(|p| format!(":(literal){p}")).collect();
         let mut a: Vec<&OsStr> = vec![OsStr::new("add"), OsStr::new("--renormalize"), OsStr::new("--")];
         a.extend(specs.iter().map(OsStr::new));
         git.ok(vault, &a)?;
     }
-    let staged = git.ok(vault, args!["diff", "--cached", "--name-only", "-z"])?.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).count();
-    if staged > 0 {
-        let msg = opts.message("Store media files with Git LFS", super::history::Reason::Sync);
+    Ok(())
+}
+
+/// The files staged for the next commit, with their names.
+fn staged_names(git: &Git, vault: &Path) -> Result<Vec<String>, String> {
+    Ok(git.ok(vault, args!["diff", "--cached", "--name-only", "-z"])?.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
+}
+
+fn staged_count(git: &Git, vault: &Path) -> Result<usize, String> {
+    staged_names(git, vault).map(|n| n.len())
+}
+
+/// The pictures and PDFs that a repository holds as plain files (SYNC-100), with their size in the work tree.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Plain {
+    pub files: Vec<String>,
+    pub bytes: u64,
+}
+
+/// The tracked pictures and PDFs (`document_extensions`) that are not stored in LFS and are in the work tree as real files
+/// (SYNC-100): what the convert button would move. Runs git, so on a worker.
+pub fn plain_documents(git: &Git, vault: &Path) -> Result<Plain, String> {
+    if !uses_repo(vault) {
+        return Err("The vault is not a git repository".into());
+    }
+    if git.lfs_version().is_none() {
+        return Err(missing());
+    }
+    plain_documents_in(git, vault)
+}
+
+fn plain_documents_in(git: &Git, vault: &Path) -> Result<Plain, String> {
+    let tracked = tracked_matching(git, vault, &both_cases(document_extensions()))?;
+    if tracked.is_empty() {
+        return Ok(Plain::default());
+    }
+    // what LFS already holds (HEAD and the index) is not plain; the names are the repository's own, so they compare as they are
+    let stored = git.ok(vault, args!["lfs", "ls-files", "--name-only"])?;
+    let stored: std::collections::HashSet<String> = String::from_utf8_lossy(&stored.stdout).lines().map(str::to_string).collect();
+    let mut plain = Plain::default();
+    for file in tracked.into_iter().filter(|f| !stored.contains(f)) {
+        // gone from the work tree, or a pointer already (not downloaded): nothing to convert
+        let abs = vault.join(&file);
+        let Ok(meta) = std::fs::metadata(&abs) else { continue };
+        if !meta.is_file() || pointer_of(&abs).is_some() {
+            continue;
+        }
+        plain.bytes += meta.len();
+        plain.files.push(file);
+    }
+    Ok(plain)
+}
+
+/// Move the plain pictures and PDFs of the repository into LFS in one commit (SYNC-100): the filter and Shale's block are
+/// made current, then `git add --renormalize` of exactly the files of [`plain_documents`] and one commit. History is
+/// never rewritten (SYNC-012). Returns how many files the commit moved (0: nothing to do, nothing committed).
+pub fn convert_documents(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<usize, String> {
+    if !uses_repo(vault) {
+        return Err("The vault is not a git repository".into());
+    }
+    let _tree = tree.hold();
+    ensure_idle(git, vault)?;
+    if git.lfs_version().is_none() {
+        return Err(missing());
+    }
+    let attributes = read_attributes(vault)?;
+    if !uses_lfs(&attributes) {
+        return Err("This vault does not store files with Git LFS yet: use “Store pictures, PDFs and media with Git LFS” in the settings first".into());
+    }
+    let ident = identity(git, vault)?;
+    install_local(git, vault)?;
+    // an older Shale's block has no line for the pictures and PDFs: without it the filter would not turn them into pointers
+    refresh_block(vault)?;
+    let current = read_attributes(vault)?;
+    if let Some(p) = both_cases(document_extensions()).into_iter().find(|p| !current.lines().any(|l| l.split_whitespace().next() == Some(p.as_str()) && l.contains("filter=lfs"))) {
+        return Err(format!("{ATTRIBUTES} does not send “{p}” to Git LFS (a line `{p} filter=lfs diff=lfs merge=lfs -text`), so the pictures and PDFs cannot be moved"));
+    }
+    git.ok(vault, args!["add", "--", ATTRIBUTES])?;
+    let found = plain_documents_in(git, vault)?;
+    renormalize(git, vault, &found.files)?;
+    let staged = staged_names(git, vault)?;
+    let moved = staged.iter().filter(|n| *n != ATTRIBUTES).count();
+    if !staged.is_empty() {
+        let msg = opts.message("Move pictures and PDFs to Git LFS", super::history::Reason::Sync);
         commit(git, vault, &ident, &["commit", "--quiet", "-m", &msg])?;
     }
-    Ok(staged)
+    Ok(moved)
 }
 
 /// The guard of every sync (SYNC-019): when `.gitattributes` sends paths to LFS, the repository

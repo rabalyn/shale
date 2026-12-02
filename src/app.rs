@@ -215,6 +215,7 @@ pub(crate) mod ignore_ui;
 mod include_books;
 #[cfg(test)]
 mod include_books_tests;
+mod lfs_convert;
 mod link_preview;
 mod mail;
 mod outside_copy;

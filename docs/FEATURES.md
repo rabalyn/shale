@@ -2235,7 +2235,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   set up by an older Shale is brought up to date by its next sync, SYNC-098); a picture or PDF that is not downloaded yet is left out of the exports with a warning and refused by mail, chat and import, SYNC-099).
   With `git-lfs` installed, a repository Shale creates (Connect on a folder that is no repository
   yet) stores media with Git LFS from the start, and for an existing repository Settings → Sync
-  has the button **Store media with Git LFS**. The settings show whether git-lfs is installed
+  has the button **Store pictures, PDFs and media with Git LFS**. The settings show whether git-lfs is installed
   (and where to get it if not) and whether the repository uses it. Shale sets LFS up in this
   repository only (never your global git configuration), routes mp3, ogg, oga, opus, flac, m4a,
   aac, wav, mp4, m4v, mov, webm, mkv, avi and ogv (any case) to it with a block in `.gitattributes` (your
@@ -2244,7 +2244,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   files to the remote's LFS store before it pushes. Other computers get small pointer files and
   download a file when it is needed: a sound or picture that is still a pointer shows "Not
   downloaded (12 MB) — Download" (pressing play downloads first, then plays; a spinner shows while
-  it runs and a failure is said in words). Settings → Sync has "Download media files after every
+  it runs and a failure is said in words). Settings → Sync has "Download Git LFS files after every
   sync" (vault setting `sync.lfs_download`: `on_demand`, the default, or `always`). A conflict copy of a media file is stored in LFS too. On a
   computer without git-lfs, a vault that stores media with LFS is not synced (nothing is
   committed) and the settings say why.
@@ -2323,7 +2323,7 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
 - **A spinner and what happens.** A running action shows a spinner and a short phrase that names it
   ("Syncing with git…", "Checking file names and links…", "Exporting “Handbook” to PDF…"). Where the work can stop, **Cancel**
   stands next to it; a sync is not stopped half way, so it has none.
-- **No double trigger.** The buttons that start the action (Sync now, Store media with Git LFS, Check names, Export) are off
+- **No double trigger.** The buttons that start the action (Sync now, Store pictures, PDFs and media with Git LFS, Move existing pictures and PDFs to Git LFS, Check names, Export) are off
   while it runs, and say why when you point at them; a key or the timer cannot start it a second time either.
 - **The indicator.** While anything runs in the background, a small indicator sits in the top right of the editor pane (in the
   row of the tabs; with panes side by side, of the rightmost one): a spinner and the text of the task, or "2 tasks running".
