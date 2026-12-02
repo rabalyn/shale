@@ -28,6 +28,7 @@ cargo test -- --ignored zammad::env_tests --test-threads=1
 ```
 
 `SHALE_ZAMMAD_ENV_COMPOSE="docker compose"` and `SHALE_ZAMMAD_ENV_ENGINE=docker` select Docker.
+`SHALE_ZAMMAD_ENV_INIT_WAIT=<seconds>` is how long `up` waits for `zammad-init` (default 2400, for a slow ARM64 runner); a failed init stops it at once, and either way it prints the last 40 lines of the init log.
 The seeded tickets are dated relative to the first `up` (over the last 14 months), so after a long time
 `reset` and `up` again.
 
