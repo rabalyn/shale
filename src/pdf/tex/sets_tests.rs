@@ -240,7 +240,7 @@ fn a_sample_document_of_every_mapping_has_its_class_options_fields_and_body() {
     assert!(no_options.starts_with("\\documentclass{c}\n"), "{no_options}");
 }
 
-// spec: TEX-026
+// spec: TEX-026, TEX-111
 #[test]
 fn the_test_page_uses_the_pub_kind_else_the_first_article_like_one() {
     let v = vault("testkind");

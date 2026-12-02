@@ -1,4 +1,4 @@
-//! The format of the editor's text block by block (EDIT-109): the text is cut into blocks of whole
+//! The format of the editor's text block by block (EDIT-109, EDIT-195): the text is cut into blocks of whole
 //! lines at blank lines where nothing is carried over (no open code fence, no front matter, no
 //! formula over several lines), each block is formatted on its own, and the result is kept under
 //! the block's text and everything else the block's format depends on. An edit of one block formats

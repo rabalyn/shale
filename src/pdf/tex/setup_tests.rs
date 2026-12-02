@@ -111,7 +111,7 @@ fn the_author_and_the_department_of_the_settings_are_what_is_left_when_nothing_e
     assert_eq!(settings_default(&SetSettings::default(), "author"), None, "empty is none");
 }
 
-// spec: TEX-017, TEX-018
+// spec: TEX-017, TEX-018, TEX-111
 #[test]
 fn the_test_page_is_a_publication_with_the_author_and_a_thesis_when_a_department_is_given() {
     let (vault, _dir) = temp_vault("setup-page", &[]);

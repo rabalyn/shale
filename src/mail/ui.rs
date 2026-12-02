@@ -3059,7 +3059,7 @@ mod tests {
         let dir = test_dir::TestDir::new("mail-pointer");
         std::fs::write(dir.join("photo.png"), crate::gitsync::lfs::test_pointer(3_000_000)).unwrap();
         std::fs::write(dir.join("real.png"), [0x89, b'P', b'N', b'G', 1, 2, 3]).unwrap();
-        let e = read_for_attachment(&dir.join("photo.png")).err().expect("refused");
+        let e = read_for_attachment(&dir.join("photo.png")).expect_err("refused");
         assert!(e.contains("“photo.png” is not downloaded (3 MB)") && e.contains("cannot be attached"), "{e}");
         assert_eq!(read_for_attachment(&dir.join("real.png")).unwrap().data.len(), 7);
     }

@@ -240,7 +240,7 @@ struct Parser {
 /// What `\over` and its kin make of the two sides of a row.
 #[derive(Clone, Copy)]
 enum Over {
-    Over,
+    Bar,
     Atop,
     Choose,
 }
@@ -387,7 +387,7 @@ impl Parser {
                         "textstyle" => Some(Mark::Style(1)),
                         "scriptstyle" => Some(Mark::Style(2)),
                         "scriptscriptstyle" => Some(Mark::Style(3)),
-                        "over" => Some(Mark::Over(Over::Over)),
+                        "over" => Some(Mark::Over(Over::Bar)),
                         "atop" => Some(Mark::Over(Over::Atop)),
                         "choose" => Some(Mark::Over(Over::Choose)),
                         _ => None,

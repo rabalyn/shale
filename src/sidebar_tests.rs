@@ -1111,9 +1111,9 @@ fn lay_030_the_pane_lists_the_folders_with_unread_counts_and_the_messages_with_t
     for name in ["Sent", "Trash", "Hall B"] {
         assert!(w.right_has(name), "{name}: {text:?}");
     }
-    assert!(w.right_has("8 messages"), "{text:?}");
+    assert!(w.right_has("9 messages"), "{text:?}");
     assert!(w.right_has("Lecture hall B"), "{text:?}");
-    assert_eq!(w.pane_unread(), 2, "two of the eight are unread");
+    assert_eq!(w.pane_unread(), 2, "two of the nine are unread");
     // a folder click lists that folder: Sent has one mail, read
     w.click_at(w.pane(&format!("mailpane:folder:{}", w.mail_folder("Sent"))).center());
     w.frames(2);

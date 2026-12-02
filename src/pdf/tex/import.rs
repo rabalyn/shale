@@ -458,7 +458,7 @@ fn copy_assets(root: &Path, tex: &Path, files: &[PathBuf]) -> Result<(), String>
     let mut names: Vec<String> = vec![];
     let mut dirs: Vec<String> = vec![String::new()];
     for rel in files.iter().filter(|p| has_ext(p, &ASSET_READERS)) {
-        let Ok(text) = std::fs::read_to_string(root.join(rel)) else { continue };
+        let Some(text) = crate::fsutil::read_small_to_string(root.join(rel), archive::MAX_FILE as usize) else { continue };
         let (n, d) = graphics_names(&text);
         names.extend(n);
         dirs.extend(d);

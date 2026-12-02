@@ -760,6 +760,7 @@ fn sync_099_a_picture_or_pdf_that_is_an_lfs_pointer_is_not_downloaded_in_the_lat
     assert_eq!(out.warnings, ["not downloaded: photo.png", "not downloaded: plan.pdf", "not downloaded: photo.png"]);
 }
 
+// spec: TEX-031
 #[test]
 fn a_picture_inside_a_line_is_as_high_as_the_line_and_a_missing_one_says_so() {
     let assets = rich_assets();

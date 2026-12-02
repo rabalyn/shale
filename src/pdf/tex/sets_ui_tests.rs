@@ -486,7 +486,7 @@ mod fake {
         assert!(page.contains("\\xdepartment_logo\n") && page.find("\\xdepartment_logo").unwrap() < page.find("\\begin{document}").unwrap(), "{page}");
     }
 
-    // spec: TEX-024
+    // spec: TEX-024, TEX-111
     #[test]
     fn test_page_says_when_there_is_no_tex_or_no_article_kind() {
         let mut t = T::new("sets-page-none", nothing_found());

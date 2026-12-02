@@ -791,30 +791,30 @@ fn sync_096_a_vault_sends_pdfs_and_pictures_to_lfs_too_a_site_only_media_and_svg
 fn sync_098_the_block_of_an_older_shale_gets_the_pictures_and_pdfs_and_nothing_else_changes() {
     let dir = test_dir::TestDir::new("lfs-refresh");
     let old = lfs::with_block("# mine\n*.md text eol=lf\n", lfs::Routes::Site).unwrap();
-    fs::write(dir.join(".gitattributes"), format!("{old}# after\n*.txt text\n")).unwrap();
+    crate::fsutil::write_atomic(&dir.join(".gitattributes"), format!("{old}# after\n*.txt text\n").as_bytes()).unwrap();
     lfs::refresh_block(&dir).unwrap();
-    let now = fs::read_to_string(dir.join(".gitattributes")).unwrap();
+    let now = crate::fsutil::read_to_string(dir.join(".gitattributes")).unwrap();
     assert_eq!(now, format!("{}# after\n*.txt text\n", lfs::with_block("# mine\n*.md text eol=lf\n", V).unwrap()), "only Shale's block changed");
     assert!(now.contains("*.png filter=lfs") && now.contains("*.PDF filter=lfs") && now.contains("*.mp3 filter=lfs"));
     // current: nothing is written (the file keeps its modification time)
     let before = fs::metadata(dir.join(".gitattributes")).unwrap().modified().unwrap();
     lfs::refresh_block(&dir).unwrap();
-    assert_eq!(fs::read_to_string(dir.join(".gitattributes")).unwrap(), now);
+    assert_eq!(crate::fsutil::read_to_string(dir.join(".gitattributes")).unwrap(), now);
     assert_eq!(fs::metadata(dir.join(".gitattributes")).unwrap().modified().unwrap(), before);
     // no block of Shale's (the user's own LFS lines, or none): left alone
     for own in ["*.psd filter=lfs diff=lfs merge=lfs -text\n", "", "*.md text\n"] {
-        fs::write(dir.join(".gitattributes"), own).unwrap();
+        crate::fsutil::write_atomic(&dir.join(".gitattributes"), own.as_bytes()).unwrap();
         lfs::refresh_block(&dir).unwrap();
-        assert_eq!(fs::read_to_string(dir.join(".gitattributes")).unwrap(), own);
+        assert_eq!(crate::fsutil::read_to_string(dir.join(".gitattributes")).unwrap(), own);
     }
     fs::remove_file(dir.join(".gitattributes")).unwrap();
     lfs::refresh_block(&dir).unwrap();
     assert!(!dir.join(".gitattributes").exists());
     // a block without its end is no block (the setup reports it, SYNC-017): left alone
     let broken = "# shale-media-begin\n*.mp3 filter=lfs\n";
-    fs::write(dir.join(".gitattributes"), broken).unwrap();
+    crate::fsutil::write_atomic(&dir.join(".gitattributes"), broken.as_bytes()).unwrap();
     lfs::refresh_block(&dir).unwrap();
-    assert_eq!(fs::read_to_string(dir.join(".gitattributes")).unwrap(), broken);
+    assert_eq!(crate::fsutil::read_to_string(dir.join(".gitattributes")).unwrap(), broken);
 }
 
 // spec: SYNC-097, SYNC-098, SYNC-096
@@ -1004,9 +1004,9 @@ fn pointer_files_are_recognised_and_other_files_are_not() {
 #[test]
 fn sync_099_the_one_pointer_check_finds_pointers_by_content_not_by_name_and_words_never_the_pointer_text() {
     let dir = test_dir::TestDir::new("sync099-pointer-of");
-    std::fs::write(dir.join("a.png"), lfs::test_pointer(4_000_000)).unwrap();
-    std::fs::write(dir.join("real.png"), media(1)).unwrap();
-    std::fs::write(dir.join("big.png"), vec![b'x'; 2000]).unwrap();
+    crate::fsutil::write_atomic(&dir.join("a.png"), lfs::test_pointer(4_000_000).as_bytes()).unwrap();
+    crate::fsutil::write_atomic(&dir.join("real.png"), &media(1)).unwrap();
+    crate::fsutil::write_atomic(&dir.join("big.png"), &[b'x'; 2000]).unwrap();
     assert_eq!(lfs::pointer_of(&dir.join("a.png")).map(|p| p.size), Some(4_000_000));
     assert_eq!((lfs::pointer_of(&dir.join("real.png")), lfs::pointer_of(&dir.join("big.png")), lfs::pointer_of(&dir.join("none.png")), lfs::pointer_of(dir.path())), (None, None, None, None));
     assert_eq!(lfs::not_downloaded_words(&dir.join("a.png")).as_deref(), Some("“a.png” is not downloaded (4 MB): download it in Shale first"));
