@@ -1869,7 +1869,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   the pointer on a key shows its entry and on a reference its number and caption (Ctrl+click keeps it open); an unknown
   key, a reference to a label that does not exist and a label used twice are red like a broken link, and so is text
   that looks like a label and is none (`{#fig: a caption}`: a space in the id, or a place where no label is read),
-  its peek giving the reason and, after an embed, the line to write instead (EDIT-192); every export warns of it.
+  its peek giving the reason and, after an embed, the line to write instead (EDIT-192) with a button that writes it, one undo step (right click, EDIT-199); every export warns of it.
   **In the reading
   view** a citation is drawn as the chosen style writes it (`citation-style:` `numeric`, `authoryear`, `alphabetic`,
   `ieee` or `apa`, formatted with the CSL engine `hayagriva`), a reference as its word and number in the language of the
