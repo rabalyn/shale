@@ -12,6 +12,7 @@ pub mod download;
 pub mod embed;
 pub mod engine;
 pub mod ffmpeg;
+pub mod in_folder;
 pub mod intake;
 pub mod linked;
 pub mod look;
@@ -508,27 +509,6 @@ fn numbered_media_path(name: &str, date: (i32, u32, u32), i: u32) -> PathBuf {
     media_rel_path(&format!("{stem}{suffix}{ext}"), date)
 }
 
-/// Like [`save_bytes`], but a file of the name this one would get (or of its numbered variants) that
-/// holds exactly these bytes is reused and nothing is written: the file an earlier, interrupted save
-/// left behind (CHAT-425). `.0` is the path, `.1` is true when it was already there.
-pub fn save_bytes_reusing(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<(PathBuf, bool)> {
-    let mut i = 0;
-    // a link is no file to reuse (SEC-056): it is stepped over like anything else that is there
-    loop {
-        let rel = numbered_media_path(name, date, i);
-        let abs = vault_root.join(&rel);
-        if i > MAX_NAME_TRIES {
-            return Err(io::Error::other("no free name for the file"));
-        }
-        match fs::symlink_metadata(&abs) {
-            Ok(m) if m.is_file() && m.len() == data.len() as u64 && fs::read(&abs)? == data => return Ok((rel, true)),
-            Ok(_) => i += 1,
-            Err(_) => break,
-        }
-    }
-    save_bytes_with(vault_root, name, data, date, true).map(|p| (p, false))
-}
-
 /// Where a new formula SVG made in the note `note` is written (VAULT-048): `z_media/YYYY/MM/
 /// YYMMDD_<note name> formula <N>.svg`, the note name without `.md` and without its own date
 /// prefix, N the first number from 1 whose file is not there. The name is portable (VAULT-026) and
@@ -584,17 +564,6 @@ pub fn renamed_formula_name(file: &str, old: &Path, new: &Path, taken: impl Fn(&
     (n..=u32::MAX).map(|i| format!("{date}{}", formula_svg_name(new, i))).find(|name| name == file || !taken(name)).filter(|name| name != file)
 }
 
-/// Store data (an e-mail attachment, a message) in the media folder under `name`.
-pub fn save_bytes(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
-    save_bytes_with(vault_root, name, data, date, false)
-}
-
-/// [`save_bytes`] for a file only the owner may read (mode 0600): the pictures and files of a saved
-/// chat, like its notes (SEC-048).
-pub fn save_bytes_private(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
-    save_bytes_with(vault_root, name, data, date, true)
-}
-
 /// The name a file that came from outside is saved under: no invisible characters, no separators, no
 /// leading dot, and never a note or a drawing (`.md` and the like get `.txt`, SEC-041). Empty when nothing is left.
 pub(crate) fn outside_file_name(name: &str) -> String {
@@ -607,13 +576,13 @@ pub(crate) fn outside_file_name(name: &str) -> String {
     }
 }
 
-fn save_bytes_with(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32), private: bool) -> io::Result<PathBuf> {
+/// Store data (an e-mail attachment, a message) in the media folder under `name`.
+pub fn save_bytes(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
     let clean = outside_file_name(name);
     let clean = clean.as_str();
     for _ in 0..MAX_NAME_TRIES {
         let rel = free_media_path(vault_root, if clean.is_empty() { "file" } else { clean }, date)?;
-        let made = if private { crate::fsutil::create_new_private(&vault_root.join(&rel), data) } else { crate::fsutil::create_new(&vault_root.join(&rel), data) };
-        match made {
+        match crate::fsutil::create_new(&vault_root.join(&rel), data) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             r => return r.map(|_| rel),
         }
@@ -691,24 +660,8 @@ mod tests {
         assert_ne!(rel, first, "the link's name is taken");
         assert!(!gone.exists(), "nothing was written behind the link");
         assert_eq!(std::fs::read(d.join(&rel)).unwrap(), b"x");
-        let (again, reused) = super::save_bytes_reusing(&d, "pic.png", b"x", date).unwrap();
-        assert!(reused && again == rel, "the file next to the link is reused");
         let free = super::free_media_path(&d, "pic.png", date).unwrap();
         assert_ne!(free, first);
-    }
-
-    // spec: SEC-048
-    #[cfg(unix)]
-    #[test]
-    fn sec_048_a_chat_file_is_saved_readable_by_the_owner_only() {
-        use std::os::unix::fs::PermissionsExt;
-        let d = test_dir::TestDir::new("media-private");
-        let mode = |rel: &std::path::Path| std::fs::metadata(d.join(rel)).unwrap().permissions().mode() & 0o777;
-        let rel = super::save_bytes_private(&d, "pic.png", b"x", (2026, 1, 2)).unwrap();
-        assert_eq!(mode(&rel), 0o600);
-        let (again, reused) = super::save_bytes_reusing(&d, "other.png", b"y", (2026, 1, 2)).unwrap();
-        assert!(!reused);
-        assert_eq!(mode(&again), 0o600);
     }
 
     // spec: EDIT-019
@@ -869,28 +822,6 @@ mod tests {
     fn local_date_is_sane() {
         let (y, m, d) = local_date();
         assert!(y >= 2024 && (1..=12).contains(&m) && (1..=31).contains(&d));
-    }
-
-    // spec: CHAT-425
-    #[test]
-    fn a_file_left_by_an_interrupted_save_is_reused_and_a_different_one_of_the_name_gets_a_number() {
-        let root = tmp("reuse");
-        let date = (2026, 11, 17);
-        let first = save_bytes(&root, "report.pdf", b"%PDF one", date).unwrap();
-        // the same bytes: the file is there already, nothing is written
-        assert_eq!(save_bytes_reusing(&root, "report.pdf", b"%PDF one", date).unwrap(), (first.clone(), true));
-        // other bytes of the same name (and of the same size): a number, as a plain save gives
-        let (second, reused) = save_bytes_reusing(&root, "report.pdf", b"%PDF two", date).unwrap();
-        assert!(!reused && second.to_string_lossy().ends_with("_report 1.pdf"), "{second:?}");
-        assert_eq!(fs::read(root.join(&first)).unwrap(), b"%PDF one", "the other file is not touched");
-        // the numbered variant is found too, and the first copy again
-        assert_eq!(save_bytes_reusing(&root, "report.pdf", b"%PDF two", date).unwrap(), (second, true));
-        assert_eq!(save_bytes_reusing(&root, "report.pdf", b"%PDF one", date).unwrap().0, first);
-        assert_eq!(walk_count(&root.join("z_media")), 2, "no third copy");
-    }
-
-    fn walk_count(dir: &Path) -> usize {
-        fs::read_dir(dir).map(|d| d.flatten().map(|e| if e.path().is_dir() { walk_count(&e.path()) } else { 1 }).sum()).unwrap_or(0)
     }
 
     // spec: VAULT-027

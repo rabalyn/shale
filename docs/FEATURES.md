@@ -1305,7 +1305,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   ![The Import tab of Settings](userguide/z_media/screenshots/settings-import.png)
 - **Clip target of the web clipper** (CLIP-057, CLIP-058, CLIP-062, CLIP-063, rabalyn/shale#614): **Settings → Import → Web clipper**
   picks the vault (from the known vaults; one that was forgotten stays chosen and is shown as "missing" until another is picked) and the folder in it
-  (default `webclipper`, checked by the vault path rules; empty means the default, never the top folder) where web pages saved with the browser extension become notes. The choice is global and
+  (relative to the addons folder of that vault, default `Clips`, checked by the addons path rules; empty means the default, never the top of the addons folder) where web pages saved with the browser extension become notes: `<addons>/<clip folder>/<year>/<month>/` for the note and `<clip folder>/data/<year>/<month>/<note name> files/` for its pictures (ADDON-017, ADDON-018). The choice is global and
   device-local (`[clipper]` in `config.toml`), never written into a vault, and counted by `clipper.rev`, which every change raises by one. The browser
   extension can ask for a change through the native host (`set_target`); Shale is the only writer of the settings, so it applies the request when it
   sees the file, only when the extension saw the current revision and named a known vault and a good folder, and otherwise drops it with a message.
@@ -1687,7 +1687,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   `chat-thread`) with the network, account, room, event ids and senders in the front matter, replies quoted and linked,
   reactions summarized, edits as their latest text; a message is written once, saving it again or an overlapping range
   adds only what is new. A room's **⋯** menu has **Archive this room automatically**: one note per room and day, in the order sent (CHAT-432 … CHAT-434),
-  `Chat/<account>/<room>/YYYY-MM/<room> YYYY-MM-DD.md` with the days before and after linked, a message put at its place in time as it arrives, edits and deletions changing it in place.
+  `addons/Chat/<account>/<room>/YYYY/MM/<room> YYYY-MM-DD.md` (the chat folder is below the addons folder, ADDON-014; its files go to `addons/Chat/data/YYYY/MM/<note name> files/`) with the days before and after linked, a message put at its place in time as it arrives, edits and deletions changing it in place.
   Such a room also saves the **attachments** of its messages into `z_media/` in the background (a setting, on by default,
   with a largest file of 250 MB; waiting and failed files are shown with a Retry; a larger file is saved by hand, CHAT-420 … CHAT-424).
   Nothing is written before you type the same consent as for decrypted mail (once per account, Settings → Matrix, where it

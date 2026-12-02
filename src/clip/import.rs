@@ -6,9 +6,11 @@
 use super::convert::{escape, to_markdown};
 use super::image::{reencode, Skip};
 use super::{check_spool_file, Action, Clip, Message, SetTarget};
+use crate::addons::layout::{self, Month};
+use crate::addons::path::addon_path;
 use crate::calendar::time as t;
 use crate::import::{front, safe_title, yaml};
-use crate::media::MEDIA_DIR;
+use crate::source_folders::Source;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -78,44 +80,115 @@ fn image_link(src: &str, alt: &str) -> String {
     }
 }
 
-/// Write the note and the images of `clip` below `root` (CLIP-012, CLIP-046). The images are written first and
-/// the note last, so a note that exists has all of its images. `now` is the capture time, seconds since 1970.
-pub fn write_clip(root: &Path, folder: &str, clip: &Clip, now: i64) -> Result<Written, Cannot> {
-    if !root.is_dir() {
-        return Err(Cannot::NoVault);
+/// Where a clip lands below the addons folder of its vault (ADDON-017, ADDON-018, CLIP-012, CLIP-046): the clip
+/// folder (relative to the addons folder, CLIP-057) and the month of the capture time in local time. Every path it
+/// gives is checked on the disk again each time it is asked for (ADDON-006): a refusal names the setting
+/// (`Clip folder`), stops that one clip and writes nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    addons: String,
+    folder: String,
+    month: Month,
+}
+
+impl Place {
+    /// The place of a clip captured at `now` (seconds since 1970) in the vault at `root`, whose addons folder
+    /// setting is `addons` and whose clip folder setting is `folder` (an empty one is the default, CLIP-057).
+    pub fn new(root: &Path, addons: &str, folder: &str, now: i64) -> Result<Place, Cannot> {
+        if !root.is_dir() {
+            return Err(Cannot::NoVault);
+        }
+        let folder = super::check_folder(folder).map_err(|e| Cannot::Folder(format!("{}: {e}", Source::Clips.setting_name())))?;
+        let place = Place { addons: addons.to_string(), folder, month: layout::month_of(now) };
+        place.checked(root, Path::new(&place.folder))?;
+        Ok(place)
     }
-    // an empty folder is the default one: a clip never lands in the top folder (CLIP-057)
-    let folder = crate::vault_path::VaultPath::parse(&super::check_folder(folder).map_err(Cannot::Folder)?).map_err(|e| Cannot::Folder(e.to_string()))?;
-    let (text, images) = prepare(root, clip, now, &[])?;
-    let dir = root.join(folder.as_path());
-    std::fs::create_dir_all(&dir).map_err(|e| Cannot::Folder(e.to_string()))?;
-    let stem = stem(clip, now);
-    let mut n = 1;
-    loop {
-        let name = if n == 1 { format!("{stem}.md") } else { format!("{stem} {n}.md") };
-        match crate::fsutil::create_new(&dir.join(&name), text.as_bytes()) {
-            Ok(()) => return Ok(Written { root: root.to_path_buf(), note: folder.as_path().join(name), images }),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => n += 1,
+
+    /// `value` (relative to the addons folder) as a vault-relative path, checked as text and on the resolved path
+    /// (ADDON-006).
+    fn checked(&self, root: &Path, value: &Path) -> Result<PathBuf, Cannot> {
+        addon_path(root, &self.addons, Source::Clips.setting_name(), &crate::vault::rel_to_string(value)).map(|p| p.as_path().to_path_buf()).map_err(|e| Cannot::Folder(e.to_string()))
+    }
+
+    /// The vault-relative folder of the clip's note: `<addons>/<clip folder>/<YYYY>/<MM>` (ADDON-017).
+    pub fn notes_rel(&self, root: &Path) -> Result<PathBuf, Cannot> {
+        let dir = layout::notes_dir(Path::new(&self.folder), None, self.month).map_err(|e| Cannot::Folder(e.to_string()))?;
+        self.checked(root, &dir)
+    }
+
+    /// The vault-relative folder of the files of all notes of the month: `<addons>/<clip folder>/data/<YYYY>/<MM>`.
+    fn data_rel(&self, root: &Path) -> Result<PathBuf, Cannot> {
+        self.checked(root, &layout::data_dir(Path::new(&self.folder), self.month))
+    }
+
+    /// The vault-relative folder of the pictures of the note `note_name`: `…/data/<YYYY>/<MM>/<note name> files`
+    /// (ADDON-018).
+    pub fn files_rel(&self, root: &Path, note_name: &str) -> Result<PathBuf, Cannot> {
+        self.checked(root, &layout::item_files_dir(Path::new(&self.folder), self.month, note_name))
+    }
+}
+
+/// The length of the longest file name in a note's pictures folder, in UTF-16 units: `<sha256>.png` (CLIP-046).
+const LONGEST_PICTURE: usize = 64 + ".png".len();
+
+/// Write the note and the images of `clip` below the addons folder of the vault at `root` (CLIP-012, CLIP-046,
+/// ADDON-017, ADDON-018): `addons` is the vault's addons folder setting, `folder` the clip folder setting. The
+/// images are written first and the note last, so a note that exists has all of its images. `now` is the capture
+/// time, seconds since 1970.
+pub fn write_clip(root: &Path, addons: &str, folder: &str, clip: &Clip, now: i64) -> Result<Written, Cannot> {
+    write_clip_limited(root, addons, folder, clip, now, layout::platform_limit())
+}
+
+/// [`write_clip`] with the path limit of the system as a parameter, so the rule of Windows is tested everywhere
+/// (ADDON-026).
+pub fn write_clip_limited(root: &Path, addons: &str, folder: &str, clip: &Clip, now: i64, limit: Option<usize>) -> Result<Written, Cannot> {
+    let place = Place::new(root, addons, folder, now)?;
+    let dir = place.notes_rel(root)?;
+    let data = place.data_rel(root)?;
+    std::fs::create_dir_all(root.join(&dir)).map_err(|e| Cannot::Folder(e.to_string()))?;
+    let (prefix, title) = stem_parts(clip, now);
+    // room for the number of a second note of the same name (" 99")
+    let limit = limit.map(|l| l.saturating_sub(3));
+    let fitted = layout::fit_name(limit, &root.join(&dir), &root.join(&data), LONGEST_PICTURE, &prefix, &title, ".md");
+    for _ in 0..1000 {
+        let name = layout::free_name(&root.join(&dir), &fitted, false);
+        let files = place.files_rel(root, &name)?;
+        let (text, images) = prepare(root, clip, now, &[], &files)?;
+        match crate::fsutil::create_new(&root.join(&dir).join(&name), text.as_bytes()) {
+            Ok(()) => return Ok(Written { root: root.to_path_buf(), note: dir.join(name), images }),
+            // someone made the name since it was free: the next number
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e.into()),
         }
     }
+    Err(Cannot::Io("no free name for the note".into()))
 }
 
 /// The name a clip's note gets unless the person changes it: `YYYY-MM-DD <page title>`, like an imported mail
 /// (CLIP-012), made portable.
 pub fn stem(clip: &Clip, now: i64) -> String {
+    let (prefix, title) = stem_parts(clip, now);
+    format!("{prefix}{title}")
+}
+
+/// The date part of a clip's note name (`YYYY-MM-DD `, kept whole) and its title part (the one a path that is too
+/// long on Windows shortens, ADDON-026), made portable together.
+fn stem_parts(clip: &Clip, now: i64) -> (String, String) {
     let date = t::civil_from_days(t::utc_to_local(now).0);
+    let prefix = format!("{:04}-{:02}-{:02} ", date.0, date.1, date.2);
     let title: String = clip.title.split_whitespace().collect::<Vec<_>>().join(" ");
     let name = safe_title(&title);
     let name = if name.is_empty() { "Web clip".to_string() } else { name };
-    crate::fsutil::portable_name(&format!("{:04}-{:02}-{:02} {name}", date.0, date.1, date.2), crate::fsutil::MADE_NAME_MAX - 3)
+    let whole = crate::fsutil::portable_name(&format!("{prefix}{name}"), crate::fsutil::MADE_NAME_MAX - 3);
+    let title = whole.strip_prefix(&prefix).unwrap_or(&whole).to_string();
+    (prefix, title)
 }
 
-/// Write the pictures of `clip` below `root` and make the text of its note, with `tags` in the front matter
-/// (CLIP-046, CLIP-068). The note itself is the caller's: the importer writes it at once, the Import dialog after
-/// the person confirmed (CLIP-073).
-pub fn prepare(root: &Path, clip: &Clip, now: i64, tags: &[String]) -> Result<(String, Vec<PathBuf>), Cannot> {
-    let (body, images) = render_body(root, clip, now)?;
+/// Write the pictures of `clip` into the vault folder `files` (below `root`, the note's `… files` folder,
+/// ADDON-018) and make the text of its note, with `tags` in the front matter (CLIP-046, CLIP-068). The note itself
+/// is the caller's: the importer writes it at once, the Import dialog after the person confirmed (CLIP-073).
+pub fn prepare(root: &Path, clip: &Clip, now: i64, tags: &[String], files: &Path) -> Result<(String, Vec<PathBuf>), Cannot> {
+    let (body, images) = render_body(root, clip, files)?;
     let (day, secs) = t::utc_to_local(now);
     let date = t::civil_from_days(day);
     let title: String = clip.title.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -143,12 +216,9 @@ fn starts_with_heading(body: &str, title: &str) -> bool {
     (1..=6).contains(&hashes) && first[hashes..].starts_with(' ') && words(first[hashes..].trim()) == words(&escape(title))
 }
 
-/// The Markdown of the clip's HTML, with its pictures written below `root` (CLIP-046): what a note and a pasted web
-/// page (CLIP-056) have in common.
-pub fn render_body(root: &Path, clip: &Clip, now: i64) -> Result<(String, Vec<PathBuf>), Cannot> {
-    let date = t::civil_from_days(t::utc_to_local(now).0);
-    let media_dir = PathBuf::from(MEDIA_DIR).join(format!("{:04}", date.0)).join(format!("{:02}", date.1));
-
+/// The Markdown of the clip's HTML, with its pictures written into the vault folder `media_dir` below `root`
+/// (CLIP-046): what a note and a pasted web page (CLIP-056) have in common.
+pub fn render_body(root: &Path, clip: &Clip, media_dir: &Path) -> Result<(String, Vec<PathBuf>), Cannot> {
     // the images: each of the page's addresses is its picture, or a link (CLIP-048)
     let mut used = 0;
     let mut made: HashMap<&str, Option<PathBuf>> = HashMap::new();
@@ -218,6 +288,9 @@ pub fn quarantine(spool: &Path, file: &Path) -> io::Result<()> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     pub root: PathBuf,
+    /// The vault's addons folder setting (ADDON-001), read from its own settings file.
+    pub addons: String,
+    /// The clip folder setting, relative to the addons folder (CLIP-057).
     pub folder: String,
     /// The vault's answer to "Show the Import dialog"; None while it has not been asked (CLIP-071).
     pub show_dialog: Option<bool>,
@@ -229,6 +302,8 @@ pub struct Pending {
     pub file: PathBuf,
     pub clip: Clip,
     pub target: Target,
+    /// Where the clip lands (ADDON-017, ADDON-018).
+    pub place: Place,
 }
 
 /// What one pass over the spool did (CLIP-009).
@@ -282,18 +357,26 @@ pub fn import_spool(spool: &Path, target: &dyn Fn() -> Option<Target>, now: i64)
             report.waiting = Some("no clip vault is set".into());
             continue;
         };
+        // a path that fails the check on use stops this clip and names the setting (ADDON-006)
+        let place = match Place::new(&target.root, &target.addons, &target.folder, now) {
+            Ok(place) => place,
+            Err(why) => {
+                report.waiting = Some(why.to_string());
+                continue;
+            }
+        };
         match (clip.action, target.show_dialog) {
             (Action::Dialog, _) | (_, Some(true)) => {
-                report.for_dialog.push(Pending { file, clip, target });
+                report.for_dialog.push(Pending { file, clip, target, place });
                 continue;
             }
             (Action::Save, None) => {
-                report.undecided.push(Pending { file, clip, target });
+                report.undecided.push(Pending { file, clip, target, place });
                 continue;
             }
             (Action::Save, Some(false)) => {}
         }
-        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| write_clip(&target.root, &target.folder, &clip, now)));
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| write_clip(&target.root, &target.addons, &target.folder, &clip, now)));
         match run {
             Ok(Ok(written)) => {
                 if std::fs::remove_file(&file).is_ok() {

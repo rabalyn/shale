@@ -267,9 +267,10 @@ pub fn wanted(io: &dyn NoteIo, entry: &ChatAccountEntry, chat: &ChatRef, since: 
     out
 }
 
-/// Is the file of this event still to be saved: its message is archived and its block links nothing?
-pub fn still_needed(io: &dyn NoteIo, entry: &ChatAccountEntry, event_id: &str) -> bool {
-    unsaved_block(io, &Index::read(io), &entry.user_id, event_id).is_some()
+/// The folder the file of this event is saved into: the files folder of the note that holds its message (ADDON-014).
+/// None when the file is not needed (any more): the message is not archived, or its block links a file already.
+pub fn files_dir(io: &dyn NoteIo, folder: &Path, entry: &ChatAccountEntry, e: &EventItem) -> Option<PathBuf> {
+    unsaved_block(io, &Index::read(io), &entry.user_id, &e.event_id).map(|note| super::save::files_dir(folder, &note, e))
 }
 
 /// Put the link of a saved file into the block of its message, where the block is (CHAT-410). False
@@ -367,13 +368,13 @@ mod tests {
     fn a_linked_file_is_no_longer_wanted_and_linking_twice_changes_nothing() {
         let (mut v, d, entry, events) = archived("chat-files-link");
         let report = events.iter().find(|e| attachment_of(e).is_some_and(|a| a.name == "report.pdf")).unwrap();
-        assert!(still_needed(&v, &entry, &report.event_id));
-        let rel = v.save_media("report.pdf", b"%PDF", super::super::save::day_of(report)).unwrap();
+        assert!(files_dir(&v, Path::new("Chat"), &entry, report).is_some());
+        let rel = v.save_media(&files_dir(&v, Path::new("Chat"), &entry, report).unwrap(), "report.pdf", b"%PDF").unwrap();
         assert!(link(&mut v, &entry, report, &rel).unwrap());
         let text = |v: &crate::vault::Vault| v.notes.keys().map(|p| std::fs::read_to_string(v.root.join(p)).unwrap()).find(|t| t.contains("backup.tar.zst")).unwrap();
         let t = text(&v);
         assert!(t.contains(&format!("[[{}]]", crate::vault::rel_to_string(&rel))) && t.contains("_Attachment not saved: backup.tar.zst"), "{t}");
-        assert!(!still_needed(&v, &entry, &report.event_id));
+        assert!(files_dir(&v, Path::new("Chat"), &entry, report).is_none());
         assert_eq!(names(&wanted(&v, &entry, &chat(), 0, 250 * MB, &events)), ["build-graph.png", "old-photo.jpg"]);
         // a second link (a second window, a repeated answer) writes nothing
         assert!(!link(&mut v, &entry, report, &rel).unwrap());

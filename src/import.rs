@@ -105,6 +105,8 @@ pub enum Source {
     Clip {
         clip: Box<crate::clip::Clip>,
         file: PathBuf,
+        /// where its note and pictures go below the addons folder (ADDON-017, ADDON-018)
+        place: crate::clip::import::Place,
     },
 }
 
@@ -574,9 +576,9 @@ pub fn markdown_item(name: String, text: String) -> Item {
 }
 
 /// An item for a web page of the spool (CLIP-073): its name is the one the importer would give the note.
-pub fn clip_item(file: PathBuf, clip: crate::clip::Clip) -> Item {
+pub fn clip_item(file: PathBuf, clip: crate::clip::Clip, place: crate::clip::import::Place) -> Item {
     let title = crate::clip::import::stem(&clip, crate::calendar::time::now());
-    Item { source: Source::Clip { clip: Box::new(clip), file }, include: true, title, att_on: vec![], already: None, people: vec![], continues: None }
+    Item { source: Source::Clip { clip: Box::new(clip), file, place }, include: true, title, att_on: vec![], already: None, people: vec![], continues: None }
 }
 
 /// An item for a picture, PDF or audio file; its title is the file name the file is saved under.
@@ -1183,7 +1185,11 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                 }
                 Source::Media { .. } => unreachable!("media items are saved above"),
                 // the pictures are written now, after the person confirmed; the file name and the tags are the dialog's (CLIP-073)
-                Source::Clip { clip, .. } => crate::clip::import::prepare(&root, clip, crate::calendar::time::now(), &o.tags).map_err(|e| e.to_string())?.0,
+                // the pictures go to the note's own files folder below the clip folder (ADDON-018), checked again now (ADDON-006)
+                Source::Clip { clip, place, .. } => {
+                    let files = place.files_rel(&root, &format!("{title}.md")).map_err(|e| e.to_string())?;
+                    crate::clip::import::prepare(&root, clip, crate::calendar::time::now(), &o.tags, &files).map_err(|e| e.to_string())?.0
+                }
                 Source::Social { saved, replies, .. } => {
                     // only the ticked files are saved; the others stay links to their web address
                     let chain;

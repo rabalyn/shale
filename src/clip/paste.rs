@@ -28,6 +28,9 @@ pub fn paste_markdown(html: &str, root: &Path, now: i64) -> Result<String, Canno
         String::new()
     });
     let clip = Clip { version: VERSION, action: Action::Save, scope: Scope::Selection, url: String::new(), title: String::new(), html: html.to_string(), skipped: false, images: found };
-    let (body, _images) = render_body(root, &clip, now)?;
+    // the pasted pictures are the person's own files: the media folder of the month (EDIT-003), not an addon
+    let date = crate::calendar::time::civil_from_days(crate::calendar::time::utc_to_local(now).0);
+    let media_dir = std::path::PathBuf::from(crate::media::MEDIA_DIR).join(format!("{:04}", date.0)).join(format!("{:02}", date.1));
+    let (body, _images) = render_body(root, &clip, &media_dir)?;
     Ok(body.trim().to_string())
 }
