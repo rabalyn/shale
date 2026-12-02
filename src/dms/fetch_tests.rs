@@ -57,7 +57,7 @@ fn dms_044_the_same_document_with_the_same_bytes_is_linked_again_and_other_bytes
     assert!(!save(&vault, download(&fake, &dir, 5, "Brief"), BASE, 5, 4, (2026, 12, 2)).unwrap().reused);
 }
 
-// spec: DMS-041
+// spec: DMS-041, DMS-045
 #[test]
 fn dms_041_a_file_that_cannot_be_saved_leaves_no_temporary_copy_and_no_record() {
     let dir = test_dir::TestDir::new("dms-fetch-fail");
