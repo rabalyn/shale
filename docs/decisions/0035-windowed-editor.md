@@ -315,6 +315,52 @@ panels around the editor; the two full-text copies named in #953 (`LayoutKey.tex
 are one memcpy each (well under 0.1 ms for this note) and were left. A flamegraph of part b was not made
 (the sandbox refused `perf record` from the lane); part c measures again.
 
+**Step 2, part c and the result of step 2 (2026-12-02, #953, EDIT-196):** typing undo is moved into
+`undo::History` (owner decision of 2026-12-01): without vim-lite, Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z are taken by
+the editor before the text box sees them; typing that rests for a second is one step (`TYPING_REST`), the
+program's own changes were steps already, and the cursor goes where the step was, moved by it. The text box
+keeps feeding its own undoer with two copies of the whole text per frame (egui 0.37 does that in
+`TextEdit`, whatever is done with the result: it cannot be switched off from outside), so the move gains
+memory (the up to a hundred snapshots of the note are dropped at each step) and persistence (typing steps
+survive a restart, EDIT-022), and **no time on a key**: `ui.type.editor.long` is the same before and after
+part c, within the noise.
+
+Final measurement of step 2, release build (`bench-release`, `quick` profile), the base, the part-b and the
+part-c binary in turns, four runs each, a workstation that was building other lanes (the milliseconds move
+by 10 to 20 % from run to run; the order of the three is the same in every round):
+
+| `quick` profile | Before step 2 | After part b | After part c | Gate |
+|---|---|---|---|---|
+| `ui.type.editor.long` | 14.9 to 15.8 ms | 12.5 to 13.8 ms | 12.6 to 13.8 ms | step 1: at most 12 ms, **missed** by about 1 ms; step 2: 6 ms, not met |
+| allocations of that scenario | 58 966 | 51 468 | 51 470 | not worse: met |
+| peak bytes | 18.9 MiB | 18.9 MiB | 18.9 MiB | not worse: met |
+| `ui.frame.editor.long` | 3.3 to 3.6 ms | 2.0 to 2.5 ms | 2.0 to 2.5 ms | not worse: met |
+| `ui.scroll.editor.long` | 3.3 to 3.7 ms | 2.4 to 2.5 ms | 2.2 to 2.4 ms | not worse: met |
+
+So step 2 takes about 2 ms (13 %) off a key in a note of 20 000 lines; the 12 ms gate of step 1 is missed by
+about 1 ms (EDIT-193 stays SHOULD BE) and the 6 ms target of step 2 is far. The gates of steps 2 and 3 stay
+the owner's targets (decision of 2026-12-01), but **they cannot be met without step 3's windowing or a
+block-incremental layouter**: what remains is made of passes that each walk the whole note for each key and
+that no per-key shortcut of the kind used so far removes, because each of them is a function of the whole
+text and its results are not kept per block. The remaining O(note) passes, named from the code and the
+step-0 profile (a flamegraph of the final binary is for the owner to make, the command is in the report of
+#953) and the share each had at step 0, are the starting point of step 3:
+
+- `FormatCache::highlight_marked`: `cuts` (a walk over every line), the key of every block (a hash of its
+  text), the block table, and `join` (the job of the whole note: its text copied, its sections put together);
+  0.9 ms at step 0;
+- the hidden rows made for each key from the whole text: `table_rows` and `Parse::tables`, `query_ui::hidden`,
+  `mermaid_ui::hidden`, `carousel::hidden_lines`, the byte ranges of the folds (`View::byte_ranges`,
+  `veiled_bytes`);
+- `cite_cache.get` (the citations and references of the text) and `remap_images` for the embeds;
+- `callout_ui::make_room` and `make_room_for_numbers` cutting the sections of the job (each a rebuild of the
+  list of sections of the whole note), and `LayoutCache::get` (the key and its text copy and compare);
+- the stitcher: `sections_of`, the hash of each block over its sections, `Galley::concat` of all the blocks
+  (2.3 % at step 1);
+- `GalleyIndex::new` over the whole galley, and the painters over it;
+- the panels around the editor, about 5 ms at step 0: status bar, backlinks, tasks, unlinked mentions, format
+  bar.
+
 ## Open questions for the owner (not decided)
 
 1. **The targets.** Are 6 ms (step 2) and 4 ms (step 3) for a key in a 20 000-line note right, and

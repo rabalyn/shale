@@ -862,6 +862,18 @@ fn shifted_links(old: &str, links: &[(LinkSpan, bool)], new: &str) -> Option<Vec
     )
 }
 
+/// Typing that is not a step of the note's history yet (EDIT-196): the note, when it began and when the last key came.
+struct Typing {
+    rel: std::path::PathBuf,
+    first: f64,
+    last: f64,
+}
+
+/// How long typing rests before it is a step of the history, in seconds (as egui's undo of the text box merged it).
+const TYPING_REST: f64 = 1.0;
+/// Typing that never rests is a step after this many seconds.
+const TYPING_LONGEST: f64 = 30.0;
+
 /// The note an editor shows: its vault path and the undo histories (the note's is found by the path).
 pub struct Note<'a> {
     pub rel: &'a Path,
@@ -874,6 +886,8 @@ pub struct NoteEditor {
     /// sizes embeds in proportion to it (PDF-005).
     pub column: Option<f32>,
     cache: Cache,
+    /// the typing since the last step of the note's history (EDIT-196)
+    typing: Option<Typing>,
     /// the footnotes and tables of the text, found once for each version of it (EDIT-104)
     parse: crate::editor_cache::Parse,
     /// the laid-out note, kept while nothing it depends on changes (EDIT-105)
@@ -1011,6 +1025,7 @@ impl NoteEditor {
             id,
             column: None,
             cache: Cache::default(),
+            typing: None,
             parse: Default::default(),
             layout: Default::default(),
             index: None,
@@ -2056,6 +2071,55 @@ impl NoteEditor {
         }
     }
 
+    /// The typing of the note as steps of its history (EDIT-196, ADR-0035 step 2): typing that rests for a second (or goes
+    /// on for 30) becomes one step; Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z in the text box take one step back or forth, with the
+    /// typing so far a step of its own first. True when the keys changed the text; the cursor goes where the step was.
+    fn typing_history(&mut self, ui: &Ui, text: &mut String, rel: &Path, hist: &mut crate::undo::History, focused: bool) -> bool {
+        let now = ui.input(|i| i.time);
+        // the text the first typing of a note goes on from: it can only be typed into while the box has the keyboard
+        if focused {
+            hist.seed(text);
+        }
+        if let Some(t) = &self.typing {
+            if t.rel != rel {
+                self.typing = None;
+            } else if now - t.last >= TYPING_REST || now - t.first >= TYPING_LONGEST {
+                self.flush_typing(ui.ctx(), text, hist);
+            } else {
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(TYPING_REST - (now - t.last)));
+            }
+        }
+        if !focused {
+            return false;
+        }
+        let (redo, undo) = ui.input_mut(|i| (i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::COMMAND, Key::Y), i.consume_key(Modifiers::COMMAND, Key::Z)));
+        if !redo && !undo {
+            return false;
+        }
+        self.flush_typing(ui.ctx(), text, hist);
+        let cursor = self.text_cursor(ui).map(|c| c.0);
+        let Some(m) = (if redo { hist.redo_step(text) } else { hist.undo_step(text) }) else { return false };
+        // the cursor stays where it was in the text, moved by the step; in the place the step changed it goes behind it
+        self.pending_cursor = Some(match cursor {
+            Some(c) if c < m.at => c,
+            Some(c) if c > m.at + m.removed => c + m.inserted - m.removed,
+            Some(_) => m.at + m.inserted,
+            None => m.landing,
+        });
+        true
+    }
+
+    /// The typing so far is a step of the history; the text box's own undo points, which this replaces, are dropped (they
+    /// hold a copy of the whole text each).
+    fn flush_typing(&mut self, ctx: &egui::Context, text: &str, hist: &mut crate::undo::History) {
+        hist.checkpoint(text);
+        if self.typing.take().is_some() {
+            let mut state = TextEditState::load(ctx, self.id).unwrap_or_default();
+            state.set_undoer(Default::default());
+            state.store(ctx, self.id);
+        }
+    }
+
     fn show_text(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
         let Note { rel, undo } = note;
         // the size of what is not text of a line: pictures' captions, tables, the line numbers
@@ -2067,6 +2131,10 @@ impl NoteEditor {
         let focused = ui.ctx().memory(|m| m.has_focus(self.id));
         if focused || !ui.input(|i| i.pointer.any_down()) {
             self.focus_before_press = focused;
+        }
+        // Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z walk the note's history, not the text box's snapshots of the whole text (EDIT-196)
+        if !self.vim_enabled {
+            changed |= self.typing_history(ui, text, rel, undo.of(rel), focused);
         }
         if let Some((n, change)) = self.table_edit.take() {
             changed |= self.apply_table_edit(ui, text, undo.of(rel), n, &change, true);
@@ -2190,11 +2258,13 @@ impl NoteEditor {
                     }
                 }
                 if let Some((t, r)) = result {
+                    undo.of(rel).checkpoint(text);
                     let before = std::mem::replace(text, t);
                     changed = true;
                     let cs = markdown::byte_to_char(text, r.start);
                     let ce = markdown::byte_to_char(text, r.end);
                     // a line move, a list item or an indent is a step of its own for Ctrl+Z
+                    undo.of(rel).checkpoint(text);
                     self.record_edit(ui.ctx(), &before, text, CCursorRange::two(CCursor::new(cs), CCursor::new(ce)));
                     self.refresh_links(text, vault, rel);
                 }
@@ -2623,6 +2693,13 @@ impl NoteEditor {
         let resp = &output.response.response;
         if resp.changed() {
             changed = true;
+            // typed, pasted or deleted in the text box: a step of the history once it rests (EDIT-196)
+            if !self.vim_enabled {
+                let now = ui.input(|i| i.time);
+                let first = self.typing.as_ref().filter(|t| t.rel == rel).map_or(now, |t| t.first);
+                self.typing = Some(Typing { rel: rel.to_path_buf(), first, last: now });
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(TYPING_REST));
+            }
         }
 
         // the text box moved the cursor to the press: put the selection back
@@ -5544,7 +5621,7 @@ mod tests {
 
     const BUTTONS: [&str; 5] = ["add-column", "delete-column", "insert-row", "add-row", "delete-row"];
 
-    // spec: EDIT-025, EDIT-021
+    // spec: EDIT-025, EDIT-021, EDIT-196
     #[test]
     fn ctrl_z_without_vim_undoes_one_button_click_per_press_and_ctrl_y_and_ctrl_shift_z_redo() {
         let original = note_with(TABLE);
@@ -5571,7 +5648,7 @@ mod tests {
         }
     }
 
-    // spec: EDIT-025, EDIT-021
+    // spec: EDIT-025, EDIT-021, EDIT-196
     #[test]
     fn a_button_click_is_its_own_undo_step_between_typing_in_both_modes() {
         let original = note_with(TABLE);
@@ -5614,7 +5691,7 @@ mod tests {
         assert_eq!(g.text, original, "u takes back the typing before it");
     }
 
-    // spec: EDIT-025, EDIT-021
+    // spec: EDIT-025, EDIT-021, EDIT-196
     #[test]
     fn line_moves_enter_in_a_list_and_tab_are_their_own_ctrl_z_steps_without_vim() {
         let mut g = Grid::new("program-edits", "one\ntwo\nthree", false);
@@ -5645,6 +5722,35 @@ mod tests {
         assert_eq!(g.text, "- items", "then the new list item only");
         g.key(Key::Z, Modifiers::COMMAND);
         assert_eq!(g.text, "- item", "then the typing");
+    }
+
+    // spec: EDIT-196, EDIT-021
+    #[test]
+    fn edit_196_typing_is_a_step_of_the_notes_history_for_each_rest_and_ctrl_z_ctrl_y_and_ctrl_shift_z_walk_it() {
+        let mut g = Grid::new("typing-undo", "one", false);
+        g.ed.pending_cursor = Some(3);
+        g.frames(2);
+        // two keys within the rest are one step, a key after the rest another
+        g.type_text("a");
+        g.type_text("b");
+        g.t += 2.0;
+        g.frames(1);
+        g.type_text("c");
+        assert_eq!(g.text, "oneabc");
+        g.key(Key::Z, Modifiers::COMMAND);
+        assert_eq!(g.text, "oneab", "the typing since the rest, which is a step of its own first");
+        g.key(Key::Z, Modifiers::COMMAND);
+        assert_eq!(g.text, "one");
+        g.key(Key::Z, Modifiers::COMMAND);
+        assert_eq!(g.text, "one", "nothing before the first step");
+        g.key(Key::Y, Modifiers::COMMAND);
+        assert_eq!(g.text, "oneab");
+        g.key(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
+        assert_eq!(g.text, "oneabc");
+        // the cursor is where the step was made
+        let cursor = egui::text_edit::TextEditState::load(&g.ctx, g.ed.id).and_then(|st| st.cursor.char_range()).map(|r| r.primary.index.0);
+        assert_eq!(cursor, Some(6));
+        assert_eq!(g.history_steps(), 2, "the note's history holds the two steps of the typing");
     }
 
     // spec: EDIT-025
@@ -6516,7 +6622,7 @@ mod tests {
         }
     }
 
-    // spec: LINK-014
+    // spec: LINK-014, EDIT-195
     #[test]
     fn room_for_a_number_is_made_in_the_section_where_the_title_starts_and_adds_no_text() {
         let ctx = egui::Context::default();
@@ -6536,7 +6642,7 @@ mod tests {
         assert!(job.sections.windows(2).all(|w| w[0].byte_range.end == w[1].byte_range.start), "the sections still tile the text");
     }
 
-    // spec: BOOK-025
+    // spec: BOOK-025, EDIT-195
     #[test]
     fn book_025_the_editor_draws_the_numbers_of_the_book_instead_of_those_of_the_note() {
         let ctx = egui::Context::default();
