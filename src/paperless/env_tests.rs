@@ -56,9 +56,11 @@ fn dms_006_the_stack_answers_api_version_10_and_holds_the_seed() {
     assert_eq!(count("/api/tags/?page_size=1"), 5, "tags");
     let (_, found) = api_get("/api/documents/?title__icontains=Caf%C3%A9&fields=id,title");
     assert_eq!(found["results"][0]["title"], "Café Zürich – Quittung");
-    // document 14 is document 1 again: the server lists it as its duplicate
-    let (_, last) = api_get("/api/documents/?archive_serial_number=14&fields=id,duplicate_documents");
-    let duplicates = last["results"][0]["duplicate_documents"].as_array().expect("a list of duplicates");
-    assert_eq!(duplicates.len(), 1, "{last}");
+    // document 14 is document 1 again: the server lists it as its duplicate (on the document itself, not in the list)
+    let (_, last) = api_get("/api/documents/?archive_serial_number=14&fields=id");
+    let id = last["results"][0]["id"].as_u64().expect("document 14");
+    let (_, detail) = api_get(&format!("/api/documents/{id}/"));
+    let duplicates = detail["duplicate_documents"].as_array().expect("a list of duplicates");
+    assert_eq!(duplicates.len(), 1, "{detail}");
     assert_eq!(duplicates[0]["title"], "Rechnung Müller & Söhne März 2024");
 }
