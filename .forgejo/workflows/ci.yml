@@ -429,7 +429,10 @@ jobs:
         run: |
           # catatonit: `podman run --init` (ext-env) and the pod infra container (podman-compose) need
           # it, and --no-install-recommends drops it from podman's Recommends (#855)
-          (apt-get update -qq && apt-get install -y -qq --no-install-recommends podman catatonit python3-pip openssl curl netcat-openbsd util-linux openssh-client git-lfs zstd >/dev/null) \
+          # netavark + aardvark-dns: bookworm's podman is not told to pull them in and falls back to CNI
+          # without the dnsname plugin, so containers of a compose stack cannot resolve each other's
+          # service names (zammad-init waited for zammad-postgresql forever, #855)
+          (apt-get update -qq && apt-get install -y -qq --no-install-recommends podman catatonit netavark aardvark-dns python3-pip openssl curl netcat-openbsd util-linux openssh-client git-lfs zstd >/dev/null) \
             || echo "Could not install Podman here."
           # bookworm's podman-compose (1.0.3) does not know `network_mode: "service:…"`, which the mail
           # stack uses: a pinned newer one from PyPI
@@ -457,6 +460,20 @@ jobs:
           # graphroot is on the runner volume above (ADR-0022), so keep the driver: a different one cannot read it
           mkdir -p /etc/containers
           printf '[storage]\ndriver = "vfs"\nrunroot = "/run/containers/storage"\ngraphroot = "/var/lib/containers/storage"\n' > /etc/containers/storage.conf
+          # netavark is the backend with container DNS (aardvark-dns); set it explicitly (#855)
+          printf '[network]\nnetwork_backend = "netavark"\n' > /etc/containers/containers.conf
+          # a graphroot kept from an earlier run may have pinned podman to "cni" in its state database
+          # (libpod/bolt_state.db; the job container's own containers are gone, images are not in it):
+          # only on a mismatch drop that database, never the images
+          if command -v podman >/dev/null 2>&1; then
+            backend=$(podman info --format '{{.Host.NetworkBackend}}' 2>&1 || true)
+            if [ "$backend" != netavark ]; then
+              echo "Podman network backend is '$backend', not netavark: resetting its state database (#855)"
+              rm -f /var/lib/containers/storage/libpod/bolt_state.db /var/lib/containers/storage/libpod/bolt_state.db.lock
+              backend=$(podman info --format '{{.Host.NetworkBackend}}' 2>&1 || true)
+            fi
+            echo "Podman network backend: $backend"
+          fi
 
       - name: Detect whether containers can run here
         id: engine
