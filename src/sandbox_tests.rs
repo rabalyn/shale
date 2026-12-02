@@ -440,6 +440,24 @@ fn sec_060_names_are_still_resolved_and_the_resolver_files_read_under_the_curl_p
 
 // spec: SEC-060
 #[test]
+fn sec_060_a_public_name_is_resolved_under_the_curl_policy_with_the_roots_hidden() {
+    if !can_hide() {
+        eprintln!("SKIPPED: no Landlock, or no user and mount namespaces (see the line above)");
+        return;
+    }
+    if !free("resolve:github.com") {
+        eprintln!("SKIPPED: github.com does not resolve outside the sandbox either (no network)");
+        return;
+    }
+    use crate::sandbox::curl::{curl, Fetch};
+    let fetch = Fetch { url: "https://github.com/", follows: true, output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
+    let policy = curl(&fetch);
+    let _d = desktop("sandbox-resolve-public");
+    assert!(attempt(&policy, "resolve:github.com").0, "github.com is resolved under {:?}", policy.unix_sockets);
+}
+
+// spec: SEC-060
+#[test]
 fn sec_060_a_program_that_starts_in_a_hidden_root_works_in_its_folder_again_and_reads_and_writes_what_its_policy_names() {
     if !can_hide() {
         return;
