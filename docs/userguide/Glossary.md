@@ -33,7 +33,7 @@ the settings themselves in [[Settings reference]].
 |---|---|---|---|
 | Calendar | Local and CalDAV calendars, events as notes ([[Calendar]]) | none | none |
 | Diagram | A fenced code block with the language `mermaid`, drawn as a flowchart, state, pie, sequence, class or ER diagram in the reading view; one that cannot be drawn stays code with a line that says why ([[Diagrams]]) | none | none |
-| Callout | A highlighted box made of a quote that starts with `[!type]`; 13 types, a fold mark `-` or `+` makes it foldable, and folding writes that one character into the note ([[Callouts]], [[Editor]], [[Reading view]]) | none | none |
+| Callout | A highlighted box made of a quote that starts with `[!type]` (the Callout button of the toolbar writes one, no key until you give it one); 13 types, a fold mark `-` or `+` makes it foldable, and folding writes that one character into the note ([[Callouts]], [[Editor]], [[Reading view]]) | none | none |
 | Chat | Read Matrix rooms, threads and files, read-only ([[Chat]]) | none | none |
 | Chat input box | Formatting bar (Markdown only), emoji picker and `:shortcode:` completion in the chat's input box ([[Chat]]); `chat.bold`, `chat.italic`, `chat.code`, `chat.link` | `Ctrl+B`, `Ctrl+I`, `Ctrl+E`, `Ctrl+K` | Chat input box (text box has the keyboard) |
 | Citations and references | `[@key]` for a source, `@fig:id` for a figure, table, equation or section; numbers are worked out, never typed ([[Writing a thesis]], [[Editor]]) | `note.cite`, `note.reference`: none at first | Note view |

@@ -61,6 +61,7 @@ impl<'a> Body<'a> {
             Block::Para(lines) => format!("{}\n\n", self.lines(lines)),
             Block::Quote(lines) => self.quote(lines),
             Block::List(lines) => self.list(lines),
+            Block::Code { lang, lines } if lang.trim() == "mermaid" => self.diagram(lines),
             Block::Code { lang, lines } => code(lang, lines),
             Block::Table(t) => self.table(t, false),
             Block::Math(tex) => format!("\\[\n{}\n\\]\n\n", crate::math::latex_of(tex)),
@@ -365,6 +366,27 @@ impl<'a> Body<'a> {
     fn placeholder(&self, what: &str) -> String {
         let text = self.look.files.borrow_mut().missing(what);
         format!("\\par\\medskip\\noindent{text}\\par\\medskip\n\n")
+    }
+
+    /// A `mermaid` block (MERM-011): a one-diagram PDF next to the `.tex` and an `\\includegraphics` of it, as wide as the
+    /// diagram is on a screen and no wider than the text, or, when it cannot be drawn, the code block of TEX-030 with a line
+    /// that says why and a warning. The text of the diagram goes into the picture file only, never into the TeX.
+    fn diagram(&self, lines: &[String]) -> String {
+        let text = lines.join("\n");
+        match crate::mermaid::export::draw(&text) {
+            Ok(list) => {
+                let name = crate::mermaid::export::file_name_as(&text, "pdf");
+                self.look.files.borrow_mut().keep_diagram(&name, crate::pdf::diagram::one_page(&list));
+                let column = self.opts.column();
+                let share = crate::embed_size::picture(Vec2::new(list.width.max(1.0), list.height.max(1.0)), None, column).x / column;
+                format!("\\begin{{center}}\n\\includegraphics[width={:.3}\\linewidth,height=0.8\\textheight,keepaspectratio]{{{name}}}\n\\end{{center}}\n\n", share.clamp(0.02, 1.0))
+            }
+            Err(why) => {
+                let note = crate::vault::rel_to_string(self.look.rel);
+                self.look.files.borrow_mut().warnings.push(format!("{note}: {}: {why}", crate::mermaid::export::PRINTED_AS_CODE));
+                format!("{}\\par\\noindent{{\\footnotesize\\textit{{{}}}}}\\par\\medskip\n\n", code("mermaid", lines).trim_end(), tex_escape(&format!("Not drawn as a diagram: {why}.")))
+            }
+        }
     }
 
     /// Remember a file for the work folder.

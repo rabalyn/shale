@@ -2606,6 +2606,7 @@ impl ShaleApp {
             KeyAction::NoteHighlightPalette if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Highlight),
             KeyAction::NoteFontPalette if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Font),
             KeyAction::NoteHeading if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Heading),
+            KeyAction::NoteCallout if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Callout),
             // the buttons of the thesis bar, and the key that shows it (EDIT-130, EDIT-150)
             KeyAction::NoteThesisBar => self.toggle_thesis_bar(),
             a if a.is_thesis_button() => self.thesis_key(a),

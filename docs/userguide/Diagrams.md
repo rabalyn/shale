@@ -19,7 +19,9 @@ A fenced block whose language is `mermaid` is a **diagram**, as in Obsidian: a f
 | Class diagram | `classDiagram` | classes with their members, inheritance, composition, dependency, cardinalities |
 | ER diagram | `erDiagram` | entities with attributes and keys, the relations with their crow's feet |
 
-Every other kind of Mermaid diagram (Gantt, mind map, timeline, Git graph and the rest) stays its code block for now; they are wanted later.
+Every other kind of Mermaid diagram (Gantt, mind map, timeline, Git graph and the rest) stays its code block for now: the renderer built into Shale does not draw them yet, and a diagram shown as code is better than one drawn wrong. They are wanted later.
+
+Shale draws a diagram with a renderer of its own, not with Mermaid itself, so the picture is close to what Mermaid (in Obsidian or on GitHub) draws but not identical: the layout, the spacing and the line routes can differ a little.
 
 ```mermaid
 flowchart LR
@@ -72,4 +74,8 @@ With the **Markdown preview** on ([[Editor]]), the editor draws a diagram in pla
 - **PDF** (the built-in one): a diagram is printed as **vector** drawing and real text, not as a picture, so it stays sharp at any zoom. It is as big as it is on screen, made smaller to fit the width of the text and the height of the page, and it is always in the light colours of the paper, whatever theme you use. Its labels use the font of the PDF.
 - **Site** ([[Publishing a vault]]): each diagram is written as an **SVG file** below `media/diagrams/` (its name comes from a hash of the diagram, so it does not change between exports), and the page shows it as an image with the diagram's code as its alt text. It needs no JavaScript, is drawn in the light colours on a white card in a dark page too, and a link of the diagram is never part of the file.
 - A diagram that cannot be drawn is printed or published as its **code block**, and the export's warnings name the note and say why, as the line under the block does on screen.
-- LaTeX, Typst and Word still print a diagram block as code until they learn it.
+- **LaTeX**: a diagram is a **one-page PDF** of vector drawing and text, written next to the `.tex` (`diagram-<hash>.pdf`) and included with `\includegraphics`, as wide as it is on screen and no wider than the text. The labels are part of the picture, never of the TeX.
+- **Typst**: a diagram is an **SVG file** that the document shows as an image, as wide as it is on paper and no wider than the text.
+- **Word**: a diagram is a **PNG picture** (two pixels for each unit of the diagram, so it stays sharp on a dense screen), on a transparent ground in the light colours, as wide as it is on screen and no wider than the text of the page. Word needs pandoc as before; the picture is made by Shale.
+- A **book** or a folder export does the same for each note of it, with any engine.
+- A diagram that cannot be drawn is the code block in these too, with the line "Not drawn as a diagram: why." under it.

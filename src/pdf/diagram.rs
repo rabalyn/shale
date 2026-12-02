@@ -70,6 +70,15 @@ pub fn draw(page: &mut Page, list: &PaintList, x: f32, y: f32, scale: f32, sans:
     }
 }
 
+/// A PDF of one page that holds only `list`, at the size it has on paper (a diagram unit is [`POINTS_PER_UNIT`] points): the
+/// picture file of a diagram for the LaTeX export (MERM-011), which includes it with `\includegraphics` and scales it itself.
+pub fn one_page(list: &PaintList) -> Vec<u8> {
+    let mut doc = super::write::Doc::new("");
+    let page = doc.add_page((list.width * POINTS_PER_UNIT).max(1.0), (list.height * POINTS_PER_UNIT).max(1.0));
+    draw(doc.page(page), list, 0.0, 0.0, POINTS_PER_UNIT, FontKind::Sans, FontKind::Mono);
+    doc.finish()
+}
+
 #[cfg(test)]
 #[path = "diagram_tests.rs"]
 mod tests;

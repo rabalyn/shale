@@ -251,7 +251,9 @@ section of Settings → Keybindings that holds them.
   carousel and the vault's own), filtered as you type; Enter or Tab writes the type and the `]`
   (EDIT-169). A `!` at the start of a line (after blanks only) opens a menu of insert actions: image
   carousel, callout, embed a file; never for the `!` at the end of a sentence (EDIT-170). The toolbar
-  has an image carousel button (`note.carousel`, no default key).
+  has an image carousel button (`note.carousel`, no default key) and a callout button with a menu of the 13 types (`note.callout`, no default key; EDIT-194).
+
+  ![The Callout button of the toolbar with its menu of the 13 types](userguide/z_media/screenshots/editor-callout-menu.png)
 - **The media folder is a vault setting** (VAULT-053, VAULT-054, CFG-091, #924): where Shale saves the files it makes for a note
   (a pasted picture, a picked, dropped or imported file, mail attachments, formula pictures, the files of saved chats, the
   pictures of clips) and whether it has year and month folders. Settings → Vault → Media folder has the folder (a path inside
@@ -560,10 +562,12 @@ section of Settings → Keybindings that holds them.
   it that says why. `->` is drawn like `->>` and an `actor` like a participant, which is not detected.
 - Text is measured with the system fonts; the crate's font cache is a folder of Shale's own (`<cache folder>/shale/mermaid`, on Windows `<temp folder>/shale/mermaid` so that the helper is confined there too), a row
   in Data usage ("Mermaid fonts"), not a hidden `~/.cache/mmdr`. Every other diagram type is code for now.
-- **Exports** (MERM-010, MERM-014): the built-in PDF draws a diagram as vector paths and text in the light colours, scaled to
+- **Exports** (MERM-010 to MERM-015): the built-in PDF draws a diagram as vector paths and text in the light colours, scaled to
   the text width and the page; the site export writes it as an SVG file below `media/diagrams/` (a name from a hash of the
-  diagram) shown as an image with the code as its alt text. A diagram that cannot be drawn stays the code block and the
-  export's warnings say why. LaTeX, Typst and Word follow in the next part of #738.
+  diagram) shown as an image with the code as its alt text; the LaTeX export writes a one-page PDF of it next to the `.tex` and
+  includes it, the Typst export an SVG file as an `image`, and the Word export a PNG picture (2 pixels for each unit, drawn by
+  `resvg`), each as wide as the text allows; a book or a folder does the same per note. A diagram that cannot be drawn stays the
+  code block with a line under it, and the export's warnings name the note and say why.
 
 ![A state diagram](userguide/z_media/screenshots/diagram-state.png)
 

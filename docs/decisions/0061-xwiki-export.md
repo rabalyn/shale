@@ -1,4 +1,4 @@
-# ADR-0060: Export to a stock XWiki through its REST API, in XWiki 2.1 syntax
+# ADR-0061: Export to a stock XWiki through its REST API, in XWiki 2.1 syntax
 
 - **Status**: Accepted (owner decisions of 2026-12-01 on #864); the login method is open (OPEN-023)
 - **Date**: 2026-12-01

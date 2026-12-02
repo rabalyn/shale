@@ -1683,8 +1683,8 @@ fn matrix_env_send_the_encryption_of_a_room_is_known_to_the_list_before_anything
     use crate::chat::Encryption;
     let Some(stack) = Stack::up() else { return };
     let Some(tool) = seed_tool() else { return };
-    // (this stack's Synapse encrypts every room it makes, `encryption_enabled_by_default_for_room_type: all`, so a room
-    // without encryption cannot be had here: the warning for one is tested with the made-up source and the unit tests)
+    // (this test uses an encrypted scratch room; the stack's Synapse no longer encrypts rooms by default, #920, and the
+    // unencrypted room is `send_open`; the warning for one is also tested with the made-up source and the unit tests)
     let dir = TestDir::new("matrix-env-send-plain");
     let room = scratch_room(&tool);
     let mut duo = Duo::up(&stack, &dir);
@@ -2054,8 +2054,8 @@ fn matrix_env_send_a_linked_note_arrives_as_m_file_decryptable_by_bob_in_the_enc
     use crate::chat::{ChatCommand, Content, MediaKey, MsgKind};
     let Some(stack) = Stack::up() else { return };
     let Some(tool) = seed_tool() else { return };
-    // (this stack's Synapse encrypts every room it makes, so the upload of a file to a room that is not encrypted cannot be had here;
-    // the SDK's own `send_attachment` takes that branch, and the confirmation says "NOT encrypted", CHAT-525, made-up source)
+    // (this test uses an encrypted scratch room; the upload of a file to a room that is not encrypted is the SDK's own
+    // `send_attachment` branch and is not tested here, and the confirmation says "NOT encrypted", CHAT-525, made-up source)
     let dir = TestDir::new("matrix-env-send-file");
     let group = scratch_room(&tool);
     let mut duo = Duo::up(&stack, &dir);

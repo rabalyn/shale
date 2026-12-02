@@ -367,7 +367,7 @@ pub struct VaultSettings {
     /// (VAULT-053, CFG-091); left out of the file while it is the default, `z_media`, dated.
     #[serde(skip_serializing_if = "crate::media::MediaFolder::is_default")]
     pub media: crate::media::MediaFolder,
-    /// What is pushed to an XWiki (XWIKI-040, ADR-0060); left out of the file while it is all default. The password is
+    /// What is pushed to an XWiki (XWIKI-040, ADR-0061); left out of the file while it is all default. The password is
     /// never here: it is in the keyring (XWIKI-011).
     #[serde(skip_serializing_if = "XwikiSettings::is_default")]
     pub xwiki: XwikiSettings,

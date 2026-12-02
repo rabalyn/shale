@@ -32,9 +32,10 @@ Without them the tests print `SKIPPED`.
 - `seed-send` (#862; `seed` includes it; idempotent, only what is missing): the sending tests' stack. Bob gets
   cross-signing and alice (SEEDALICE) signs his identity, so a new device of alice that unlocks her keys counts him as
   verified (CHAT-516); bob gets a second device `SEEDBOB2` that nobody signs (manifest user `bob2`); the rooms
-  `send_second` ("Seed: Second", encrypted) and `send_open` ("Seed: Open") are made. The test Synapse encrypts every
-  room it makes (`encryption_enabled_by_default_for_room_type`), so `send_open` exists only if the server lets a room
-  be made without encryption; otherwise the manifest says so in the notes of `send_second` (`unencrypted_room`; delete that note to try again).
+  `send_second` ("Seed: Second", encrypted) and `send_open` ("Seed: Open") are made. The stack's Synapse no longer
+  encrypts rooms by default (gaia-ansible role `matrix_test`, `encryption_enabled_by_default_for_room_type: off`, #920),
+  so `send_open` is made. On a server that still encrypts every room, the seeder writes the note `unencrypted_room`
+  into `send_second` and does not try again until that note is deleted.
 - `receipt-seen --room R --event E [--wait-secs N]` (#862): bob's client waits for alice's **public** read receipt on
   the event and prints `receipt: seen` or `receipt: none` (bob never sees a private one), the observer of CHAT-517.
 - The suite: `.forgejo/scripts/env-tests.sh run` with `SHALE_ENV_TESTS_SUITES=matrix_env` sources the files, builds
