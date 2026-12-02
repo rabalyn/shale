@@ -260,7 +260,7 @@ These are the settings of the vault, kept in `.shale/settings.json` under `paper
 |---|---|---|
 | `paperless.url` | none (no server) | Settings → Paperless → Address: the address of the server, `https` (or `http` for a server on this computer); no user name, password, query or fragment, a trailing slash and a `/api` suffix are removed. Empty: no server |
 | `paperless.aliases` | empty | Settings → Paperless → Other addresses: more addresses of the same server, up to 8, one per line; links to them are Paperless links too |
-| `paperless.prefix` | `d` | Settings → Paperless → Prefix: one to three letters or digits that follow `[[` (`[[d `) to ask the server; not `p` (the people) |
+| `paperless.prefix` | `d` | Settings → Paperless → Prefix: one to three letters or digits that follow `[[` (`[[d `) to ask the server (the search starts 250 ms after the last key, from two characters; see [[Paperless]]); not `p` (the people) |
 | `paperless.pick` | `link` | Settings → Paperless → A picked document: `link` puts a link into the note, `download` saves the PDF in the vault; a note's front matter `paperless:` decides for that note |
 
 ## Zammad ([[Zammad]])

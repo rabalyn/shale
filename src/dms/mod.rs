@@ -2,11 +2,13 @@
 //! seam shaped like the Shale Source Protocol, the `curl` client with its version check, title search,
 //! download of the archived PDF/A and upload with a duplicate check and task polling. Nothing here
 //! reaches the UI before the settings of phase 3 (#968): the settings (`settings`, `form`) are the first caller.
+//! The `[[d ` completion of phase 4 (#969) is `completion`, drawn by `link_assist`.
 //! The test stack of phase 1 (#966) is `tests/paperless-env/`; its smoke test is `env_tests`.
 
 pub(crate) mod client;
 #[cfg(test)]
 mod client_tests;
+pub(crate) mod completion;
 #[cfg(test)]
 mod env_tests;
 #[cfg(test)]
