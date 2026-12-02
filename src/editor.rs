@@ -15,6 +15,8 @@ mod format;
 #[cfg(test)]
 mod insert_assist_ui_tests;
 mod mermaid_ui;
+#[cfg(test)]
+mod paperless_ui_tests;
 mod query_ui;
 mod quote_ui;
 #[cfg(test)]
@@ -1999,6 +2001,7 @@ impl NoteEditor {
         self.assist.books = vault_settings.book_folders();
         self.assist.numbered_headings = cfg.numbered_headings;
         self.assist.outside = cfg.outside_files;
+        self.assist.set_paperless(&vault_settings.paperless);
         self.dark_canvas = cfg.dark_canvas;
         self.media = media.clone();
     }

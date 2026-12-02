@@ -4,12 +4,9 @@
 //! hostile input: it is read within a size cap, its text is one plain line (`remote_text::plain_name`) and an id that is
 //! not a sane number drops that one hit.
 
-#[cfg(test)]
-use super::seam::Hit;
 use crate::calendar::dav;
 use crate::secret::Secret;
 use serde_json::Value;
-#[cfg(test)]
 use std::collections::BTreeMap;
 #[cfg(test)]
 use std::path::PathBuf;
@@ -29,11 +26,25 @@ const MAX_RETRY_AFTER: u64 = 60;
 /// The longest back-off without a `Retry-After`, in seconds.
 const MAX_BACKOFF: u64 = 8;
 /// The biggest id taken from an answer (anything above is a made-up number, not a document).
-#[cfg(test)]
 const MAX_ID: u64 = u32::MAX as u64;
 /// The most hits one search asks for.
-#[cfg(test)]
 pub(crate) const MAX_HITS: usize = 50;
+
+/// One hit of a title search: what the completion list shows (ids of the correspondent, type and tags
+/// are looked up with [`Client::names`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Hit {
+    pub(crate) id: u64,
+    /// one plain line
+    pub(crate) title: String,
+    /// `YYYY-MM-DD` or empty
+    pub(crate) created: String,
+    pub(crate) correspondent: Option<u64>,
+    pub(crate) document_type: Option<u64>,
+    /// read by the details form of the upload (#971); the completion does not show tags
+    #[cfg(test)]
+    pub(crate) tags: Vec<u64>,
+}
 
 /// Why a request did not give an answer (DMS-022: each kind has its own words).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,7 +107,6 @@ pub(crate) fn clean_base(url: &str) -> Result<String, Error> {
 }
 
 /// A text for a query string: everything but the unreserved characters in `%XX`.
-#[cfg(test)]
 pub(crate) fn encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -127,20 +137,20 @@ pub(crate) struct Reply {
 }
 
 /// The kinds of names the server lists (the completion shows them, the details form picks from them).
-#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Names {
     Correspondents,
     DocumentTypes,
+    #[cfg(test)]
     Tags,
 }
 
-#[cfg(test)]
 impl Names {
     fn path(self) -> &'static str {
         match self {
             Names::Correspondents => "correspondents",
             Names::DocumentTypes => "document_types",
+            #[cfg(test)]
             Names::Tags => "tags",
         }
     }
@@ -281,7 +291,6 @@ impl Client {
     }
 
     /// Title search (DMS-014): the field list and nothing else, the query percent-encoded as one value.
-    #[cfg(test)]
     pub(crate) fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>, Error> {
         let limit = limit.clamp(1, MAX_HITS);
         let v = self.get_json(&format!("/api/documents/?title_search={}&fields=id,title,created,correspondent,document_type,tags&page_size={limit}", encode(query)))?;
@@ -289,7 +298,6 @@ impl Client {
         Ok(results.iter().filter_map(hit_of).take(limit).collect())
     }
 
-    #[cfg(test)]
     /// The names of correspondents, document types or tags by id (the first page of 1000; `fields=id,name`).
     pub(crate) fn names(&self, kind: Names) -> Result<BTreeMap<u64, String>, Error> {
         let v = self.get_json(&format!("/api/{}/?page_size=1000&fields=id,name", kind.path()))?;
@@ -309,13 +317,11 @@ impl Client {
     }
 }
 
-#[cfg(test)]
 /// An id from an answer: a positive whole number that is not absurd.
 pub(crate) fn id_of(v: &Value) -> Option<u64> {
     v.as_u64().filter(|n| (1..=MAX_ID).contains(n))
 }
 
-#[cfg(test)]
 fn hit_of(v: &Value) -> Option<Hit> {
     let id = id_of(&v["id"])?;
     let created = v["created"].as_str().unwrap_or("");
@@ -327,6 +333,7 @@ fn hit_of(v: &Value) -> Option<Hit> {
         created,
         correspondent: id_of(&v["correspondent"]),
         document_type: id_of(&v["document_type"]),
+        #[cfg(test)]
         tags: v["tags"].as_array().map(|a| a.iter().filter_map(id_of).collect()).unwrap_or_default(),
     })
 }

@@ -93,6 +93,10 @@ pub struct LinkAssist {
     /// the open list is the `[[p` people list
     ac_people: bool,
     pub(crate) media: MediaPicker,
+    /// the `[[d ` list of Paperless documents (DMS-031): idle while no server is configured
+    pub(crate) dms: crate::dms::completion::Completion,
+    /// this frame: the Paperless row picked by keyboard
+    dms_pick: Option<usize>,
     /// the tag list for `#ta` and `tags:` (EDIT-120)
     pub(crate) tags: crate::tag_assist::ListAssist,
     /// the list of citation keys and labels after `@` (EDIT-124)
@@ -138,6 +142,8 @@ impl LinkAssist {
             ac_labels: vec![],
             ac_people: false,
             media: MediaPicker::default(),
+            dms: Default::default(),
+            dms_pick: None,
             tags: Default::default(),
             cites: Default::default(),
             callouts: Default::default(),
@@ -156,7 +162,7 @@ impl LinkAssist {
 
     /// Is a suggestion list or the file picker open?
     pub fn is_open(&self) -> bool {
-        self.media.active || self.ac_active || self.tags.active || self.cites.is_open() || self.callouts.is_open() || self.bang.is_open()
+        self.media.active || self.ac_active || self.dms.open || self.tags.active || self.cites.is_open() || self.callouts.is_open() || self.bang.is_open()
     }
 
     /// Short description of the picker state (testing aid).
@@ -208,11 +214,33 @@ impl LinkAssist {
                 }
             });
         }
+        self.dms_pick = None;
+        if self.dms.open {
+            let n = self.dms.rows.len();
+            ui.input_mut(|i| {
+                if n > 0 {
+                    if down_key(i) {
+                        self.dms.sel = (self.dms.sel + 1) % n;
+                    }
+                    if up_key(i) {
+                        self.dms.sel = (self.dms.sel + n - 1) % n;
+                    }
+                    // the download of #970 (DMS-039): Alt+Shift+L is taken here, next to the pick
+                    if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab) {
+                        self.dms_pick = Some(self.dms.sel.min(n - 1));
+                    }
+                }
+                if i.consume_key(Modifiers::NONE, Key::Escape) {
+                    self.dms.open = false;
+                    self.ac_dismissed = self.ac_start;
+                }
+            });
+        }
         self.tags.take_keys(ui, self.id.with("tags"));
         self.cites.take_keys(ui, self.id.with("cites"));
         self.callouts.take_keys(ui, self.id.with("callout-types"));
         self.bang.take_keys(ui, self.id.with("bang-menu"));
-        out.picking = self.ac_pick.is_some() || self.tags.pick.is_some() || self.cites.pick.is_some() || self.callouts.pick.is_some() || self.bang.pick.is_some();
+        out.picking = self.ac_pick.is_some() || self.dms_pick.is_some() || self.tags.pick.is_some() || self.cites.pick.is_some() || self.callouts.pick.is_some() || self.bang.pick.is_some();
 
         // `[!path` file picker: Tab completes, arrows choose, Enter picks, Esc closes.
         let home = crate::userdirs::home_dir().unwrap_or_default();
@@ -351,6 +379,9 @@ impl LinkAssist {
             }
         }
         let query = query.filter(|(qs, _)| Some(*qs) != self.ac_dismissed);
+        // after `[[d ` (the prefix of the vault's Paperless server) the list is the server's, not the notes' (DMS-031)
+        let paperless = query.as_ref().and_then(|(qs, q)| self.dms.context(q).map(|t| (*qs, t.to_string())));
+        let query = query.filter(|_| paperless.is_none());
         match query {
             Some((qstart_byte, q)) => {
                 self.ac_start = Some(qstart_byte);
@@ -409,6 +440,20 @@ impl LinkAssist {
             None => {
                 self.ac_active = false;
                 self.ac_start = None;
+            }
+        }
+
+        // --- [[d  Paperless documents (DMS-031 to DMS-038)
+        match paperless {
+            Some((qstart_byte, typed)) => {
+                self.ac_start = Some(qstart_byte);
+                let (c, a) = self.paperless_list(ui, text, output, cursor, qstart_byte, &typed);
+                changed |= c;
+                action = action.or(a);
+            }
+            None => {
+                self.dms.poll(None, std::time::Instant::now(), ui.ctx());
+                self.dms.open = false;
             }
         }
 
@@ -557,6 +602,48 @@ impl LinkAssist {
             ui.ctx().request_repaint();
         }
         (changed, action)
+    }
+
+    /// Follow the vault's Paperless settings (DMS-030): without a server the `[[d ` list never opens and nothing is asked.
+    pub fn set_paperless(&mut self, s: &crate::dms::settings::PaperlessVault) {
+        self.dms.configure(s);
+    }
+
+    /// A Paperless search is running on its worker (a settling test waits for it).
+    #[cfg(test)]
+    pub(crate) fn dms_busy(&self) -> bool {
+        self.dms.busy()
+    }
+
+    /// The `[[d ` list: ask (debounced, on a worker), draw, and write the link of a pick (DMS-032 to DMS-037).
+    fn paperless_list(&mut self, ui: &mut Ui, text: &mut String, output: &egui::text_edit::TextEditOutput, cursor: Option<usize>, qstart_byte: usize, typed: &str) -> (bool, Option<EditorAction>) {
+        self.ac_active = false;
+        self.dms.poll(Some(typed), std::time::Instant::now(), ui.ctx());
+        self.dms.open = true;
+        let picked = match self.dms_pick.take() {
+            Some(p) => Some(p),
+            None => {
+                let c = cursor.unwrap_or(0);
+                let r = output.galley.pos_from_cursor(CCursor::new(c));
+                let pos = output.galley_pos + r.left_bottom().to_vec2() + Vec2::new(0.0, 4.0);
+                let clicked = self.dms.popup(ui, self.id.with("dms"), pos);
+                if clicked.is_some() {
+                    ui.ctx().memory_mut(|m| m.request_focus(self.id));
+                }
+                clicked
+            }
+        };
+        let Some(row) = picked.and_then(|i| self.dms.rows.get(i).cloned()) else { return (false, None) };
+        let cur_byte = markdown::char_to_byte(text, cursor.unwrap_or(0));
+        // the `]]` a typed `[[` may have closed already goes with the query
+        let end = if text[cur_byte..].starts_with("]]") { cur_byte + 2 } else { cur_byte };
+        let link = crate::dms::completion::pick_text(&row, self.dms.base());
+        let start = qstart_byte - 2;
+        text.replace_range(start..end, &link);
+        self.set_cursor_byte(ui, text, start + link.len());
+        self.dms.open = false;
+        ui.ctx().request_repaint();
+        (true, None)
     }
 
     /// The headings for a query with a `#` (LINK-016): `Note#fil` or `#fil` (the text being typed,
