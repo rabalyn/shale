@@ -329,6 +329,10 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
                 None => w.warn(format!("The picture {target} is not a file of the vault")),
             }
         }
+        // the SVG files of the diagrams (MERM-012, MERM-015)
+        for (name, svg) in std::mem::take(&mut w.out.diagrams) {
+            files.insert(name, svg.into_bytes());
+        }
         // the pictures from the web that were fetched into the cache (EDIT-186)
         for (name, uri) in std::mem::take(&mut w.out.web) {
             match crate::media::file_uri_path(&uri).map(crate::fsutil::read) {

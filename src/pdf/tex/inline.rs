@@ -77,6 +77,13 @@ impl Files {
         name
     }
 
+    /// Remember the file of a diagram under its stable name (MERM-011): a diagram used twice is one file.
+    pub fn keep_diagram(&mut self, name: &str, bytes: Vec<u8>) {
+        if !self.list.iter().any(|(n, _)| n == name) {
+            self.list.push((name.to_string(), bytes));
+        }
+    }
+
     /// The red italic text that stands where a file could not be used, and its warning.
     pub fn missing(&mut self, what: &str) -> String {
         self.warnings.push(what.to_string());

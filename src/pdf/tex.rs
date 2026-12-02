@@ -54,6 +54,8 @@ mod confine_tests;
 #[cfg(test)]
 mod ctan_tests;
 #[cfg(test)]
+mod diagram_tests;
+#[cfg(test)]
 mod engine_tests;
 #[cfg(test)]
 mod env_tests;

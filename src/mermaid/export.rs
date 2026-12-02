@@ -12,6 +12,10 @@ use aws_lc_rs::digest;
 /// How far a label is made smaller before it is cut (the screen painter does the same).
 const SHRINK_TO: f32 = 0.6;
 
+/// How the warning of an export starts when a diagram is printed as its code (MERM-003): the note's name goes before it, the
+/// reason after it.
+pub const PRINTED_AS_CODE: &str = "a diagram is printed as its code";
+
 /// The diagram `text` as a paint list in the light colours, or the line that says why it cannot be drawn (the line that
 /// stays under the code block, MERM-003). Asks the confined helper (`run::run_own`).
 pub fn draw(text: &str) -> Result<PaintList, String> {
@@ -91,12 +95,17 @@ pub fn fit_text(measure: impl Fn(&str, f32) -> f32, text: &str, size: f32, clip:
 /// in and the version of the drawing, so the same diagram is the same file in every export and a change of any of them
 /// is another file.
 pub fn file_name(text: &str) -> String {
+    file_name_as(text, "svg")
+}
+
+/// The name of the picture file of a diagram in another format (`pdf` for LaTeX): the same hash, so it is the same diagram.
+pub fn file_name_as(text: &str, ext: &str) -> String {
     let mut input = Vec::new();
     input.extend_from_slice(b"mermaid-svg-1\0light\0");
     input.extend_from_slice(text.as_bytes());
     let d = digest::digest(&digest::SHA256, &input);
     let hash: String = d.as_ref()[..8].iter().map(|b| format!("{b:02x}")).collect();
-    format!("diagram-{hash}.svg")
+    format!("diagram-{hash}.{ext}")
 }
 
 #[cfg(test)]
