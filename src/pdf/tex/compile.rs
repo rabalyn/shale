@@ -311,6 +311,33 @@ pub fn built_font_cache(log: &str) -> bool {
 }
 
 /// The last lines of a text.
+/// What is known about a LuaLaTeX that stopped with no error line in its log (#848): the exit code, the class of the likely
+/// cause (a guess from the code and the text), and the last lines of the log and of the program's own output.
+pub(super) fn unexplained_note(code: Option<i32>, log: &str, output: &str) -> String {
+    let cause = match code {
+        None => "the program was ended by a signal, such as an out of memory kill",
+        Some(125..=127) => "the program or the container could not be started",
+        _ if log.trim().is_empty() && output.trim().is_empty() => "no log and no output: the program was cut off before it wrote anything",
+        _ if log.trim().is_empty() => "no log: the program stopped before it opened its log",
+        _ if log.contains("luaotfload") || output.contains("luaotfload") => "the font loader (luaotfload) was running",
+        _ => "an exit with no error line in the log",
+    };
+    let last = |text: &str| {
+        let mut lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).rev().take(4).collect();
+        lines.reverse();
+        lines.join(" | ")
+    };
+    let (from_log, from_output) = (last(log), last(output));
+    let mut note = format!("exit code {}, {cause}", code.map_or_else(|| "none".to_string(), |c| c.to_string()));
+    if !from_log.is_empty() {
+        note.push_str(&format!("; the log ends: {from_log}"));
+    }
+    if !from_output.is_empty() && from_output != from_log {
+        note.push_str(&format!("; its output ends: {from_output}"));
+    }
+    note
+}
+
 fn tail_of(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n")
@@ -458,6 +485,8 @@ fn compile_in(engine: &Engine, work: &WorkDir, main_tex: &str, opts: &Options) -
     // each override line there is (TEX-057)
     let mut font_lines = opts.fonts.clone();
     let mut font_retries = 0u32;
+    // a run that ended without an error line is run again once (#848)
+    let mut unexplained_seen = false;
     loop {
         // between two runs is a safe point for Cancel (JOB-006)
         if cancelled() {
@@ -486,7 +515,16 @@ fn compile_in(engine: &Engine, work: &WorkDir, main_tex: &str, opts: &Options) -
                     }
                 }
                 if p.is_empty() {
-                    p.push(Problem { message: format!("LuaLaTeX stopped without saying why (exit code {})", code.map_or_else(|| "none".to_string(), |c| c.to_string())), file: None, line: None, missing: None });
+                    // an exit with no error line in the log: under a heavy load a run is cut off now and then, so it is
+                    // run once more (#848); a second one says what is known about it
+                    let said = unexplained_note(code, &log, &run.tail_text());
+                    if !unexplained_seen {
+                        unexplained_seen = true;
+                        font_retries += 1;
+                        warnings.push(format!("LuaLaTeX stopped without saying why once and was run again ({said})"));
+                        continue;
+                    }
+                    p.push(Problem { message: format!("LuaLaTeX stopped without saying why, twice ({said})"), file: None, line: None, missing: None });
                 }
                 return Err(fail("LuaLaTeX stopped with an error".into(), p, tail));
             }
