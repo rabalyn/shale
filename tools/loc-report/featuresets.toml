@@ -41,7 +41,7 @@ features = ["mail", "secret", "secrets"]
 
 [[set]]
 name = "Calendar"
-features = ["calendar", "download", "netguard"]
+features = ["calendar", "download", "netguard", "http_curl"]
 
 [[set]]
 name = "Social"
@@ -53,7 +53,7 @@ features = ["matrix", "chat"]
 
 [[set]]
 name = "Import & export"
-features = ["import", "clip", "docx_export", "pdf", "site_export", "personal_data", "pandoc_limit", "thread", "xml_limits"]
+features = ["import", "dokuwiki_import", "xwiki_export", "clip", "docx_export", "pdf", "site_export", "personal_data", "pandoc_limit", "thread", "xml_limits"]
 
 [[set]]
 name = "Settings, themes & UI shell"

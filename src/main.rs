@@ -62,6 +62,7 @@ mod dataflow_tests;
 mod device_local;
 mod dialog;
 mod docx_export;
+mod dokuwiki_import;
 mod download;
 mod drawing;
 mod editor;
@@ -106,6 +107,7 @@ mod heading_levels;
 #[cfg(test)]
 mod heading_levels_ui_tests;
 mod history;
+mod http_curl;
 mod import;
 #[cfg(test)]
 mod inline_picture_ui_tests;
@@ -272,6 +274,9 @@ mod web_images;
 mod xml_limits;
 #[cfg(test)]
 mod xml_limits_tests;
+#[cfg(test)]
+mod xwiki_env_tests;
+mod xwiki_export;
 mod zammad;
 
 use eframe::egui;

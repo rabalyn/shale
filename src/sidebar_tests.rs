@@ -1553,7 +1553,7 @@ fn lay_036_the_pane_says_so_while_the_calendars_load() {
     // a server that answers when the test lets it
     let (open, gate) = std::sync::mpsc::channel::<()>();
     let gate = std::sync::Mutex::new(gate);
-    let (base, _h) = crate::calendar::dav::tests::mock_http(10, move |_, _, _, _| {
+    let (base, _h) = crate::http_curl::tests::mock_http(10, move |_, _, _, _| {
         let _ = gate.lock().unwrap().recv();
         (207, r#"<d:multistatus xmlns:d="DAV:"/>"#.to_string())
     });

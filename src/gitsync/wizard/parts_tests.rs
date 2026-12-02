@@ -5,8 +5,8 @@ use super::api::{self, ApiError};
 use super::provider::{self, Kind, Server};
 use super::ssh;
 use super::test_sync::{self, Problem, Remote};
-use crate::calendar::dav::tests::{closed_port, mock_http};
 use crate::gitsync::tests::{write, Env};
+use crate::http_curl::tests::{closed_port, mock_http};
 use crate::secret::Secret;
 use std::path::Path;
 

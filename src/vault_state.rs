@@ -263,7 +263,7 @@ pub struct PublishSettings {
 }
 
 impl PublishSettings {
-    fn is_default(&self) -> bool {
+    pub fn is_default(&self) -> bool {
         *self == PublishSettings::default()
     }
 }
@@ -367,8 +367,36 @@ pub struct VaultSettings {
     /// (VAULT-053, CFG-091); left out of the file while it is the default, `z_media`, dated.
     #[serde(skip_serializing_if = "crate::media::MediaFolder::is_default")]
     pub media: crate::media::MediaFolder,
+    /// What is pushed to an XWiki (XWIKI-040, ADR-0062); left out of the file while it is all default. The password is
+    /// never here: it is in the keyring (XWIKI-011).
+    #[serde(skip_serializing_if = "XwikiSettings::is_default")]
+    pub xwiki: XwikiSettings,
     #[serde(flatten)]
     pub other: Map<String, Value>,
+}
+
+/// The XWiki export of a vault (XWIKI-002, XWIKI-040): where it goes and which notes go.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct XwikiSettings {
+    /// The switch of the vault: off, nothing is pushed.
+    pub enabled: bool,
+    /// The address of the XWiki (`https://wiki.example.org`), without the `/rest` part.
+    pub url: String,
+    /// The wiki of the XWiki (empty: `xwiki`, the main wiki).
+    pub wiki: String,
+    /// The one space of this vault (empty: the vault's name).
+    pub space: String,
+    /// The user name of the login (the password is in the keyring).
+    pub user: String,
+    /// Which notes go: the rules of the Hugo site (SITE-053 to SITE-057), the `xwiki:` property of a note wins.
+    pub rules: PublishSettings,
+}
+
+impl XwikiSettings {
+    pub fn is_default(&self) -> bool {
+        *self == XwikiSettings::default()
+    }
 }
 
 impl VaultSettings {
@@ -434,6 +462,7 @@ impl Default for VaultSettings {
             clipper: Default::default(),
             zammad: ZammadVault::default(),
             media: crate::media::MediaFolder::default(),
+            xwiki: XwikiSettings::default(),
             other: Map::new(),
         }
     }

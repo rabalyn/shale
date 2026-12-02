@@ -120,7 +120,7 @@ The index of posts is a small SQLite file with an FTS5 table (`social/post_index
 
 | ID | Rule | Status | Code | Test |
 |---|---|---|---|---|
-| SOC-015 | Servers are reached only over `https://` (`http://` only on this computer) through `curl` with the secret on standard input; the token goes only to the account's own server, never to a picture server; downloads are limited to 64 MB, answers to 20 MB. | IS NOW | `social/mod.rs`, `calendar::dav::request_bytes` | `social/mod.rs::urls_and_names`, `images.rs::names_are_stable_and_an_address_that_is_not_allowed_fails_once` (refuses plain http), `mod.rs::downloads_and_answers_are_limited_and_a_download_is_refused_unless_it_is_https_or_local` |
+| SOC-015 | Servers are reached only over `https://` (`http://` only on this computer) through `curl` with the secret on standard input; the token goes only to the account's own server, never to a picture server; downloads are limited to 64 MB, answers to 20 MB. | IS NOW | `social/mod.rs`, `http_curl::request_bytes` | `social/mod.rs::urls_and_names`, `images.rs::names_are_stable_and_an_address_that_is_not_allowed_fails_once` (refuses plain http), `mod.rs::downloads_and_answers_are_limited_and_a_download_is_refused_unless_it_is_https_or_local` |
 | SOC-016 | Mastodon and Bluesky are tried by hand against real servers before a release. | SHOULD BE | — | manual |
 | SOC-017 | *Retired* (replaced by USE-010, USE-020, USE-022): the picture cache folder was to be pruned by size; it is now pruned by age and size with settings. | Retired | — | — |
 | SOC-018 | The author's contact note is linked in the saved note when there is one (as for e-mails). | SHOULD BE | `import::find_people` | — |

@@ -476,7 +476,7 @@ fn a_refused_token_stops_the_run_with_the_words_of_the_check_and_writes_nothing(
     assert!(r.stopped.as_deref().unwrap().contains("refused the token"), "{r:?}");
     assert!(rig.files().is_empty() && !r.clean);
     // a server that cannot be reached stops it too
-    rig.client = Client::new(&format!("http://127.0.0.1:{}", crate::calendar::dav::tests::closed_port().port), Secret::new(TOKEN)).unwrap().with_pause(|_| {});
+    rig.client = Client::new(&format!("http://127.0.0.1:{}", crate::http_curl::tests::closed_port().port), Secret::new(TOKEN)).unwrap().with_pause(|_| {});
     assert!(rig.run().stopped.as_deref().unwrap().contains("cannot be reached"));
 }
 

@@ -8,17 +8,18 @@
 //! ```
 //!
 //! Trust: the server's certificate is made by `setup-certs.sh`; here it is trusted as an extra
-//! authority by test code only (`dav::TEST_CA`, handed to curl as `--cacert`). The production
+//! authority by test code only (`http_curl::TEST_CA`, handed to curl as `--cacert`). The production
 //! client has no such switch (CALENV-002).
 //!
 //! The tests share one server, so they take turns (`TURN`). Every event they make has a unique
 //! UID starting with `caldav-env-`; each test removes what it made, and the next test first
 //! removes what a failed earlier run left. The seeded events are only read.
 
-use crate::calendar::dav::{self, Account, TEST_CA};
+use crate::calendar::dav;
 use crate::calendar::ics::Event;
 use crate::calendar::store::{CalendarSource, CalendarStore, SourceKind, DEFAULT_SYNC_MINUTES};
 use crate::calendar::time as t;
+use crate::http_curl::{self, Account, TEST_CA};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -62,7 +63,7 @@ fn remove_scratch() {
     for name in CALENDARS {
         for e in scratch_in(name) {
             if let Some(h) = &e.href {
-                let _ = dav::request_with("DELETE", h, &[], "", &acct(name));
+                let _ = http_curl::request_with("DELETE", h, &[], "", &acct(name));
             }
         }
     }
@@ -408,7 +409,7 @@ fn caldav_env_certificate_and_address_rules() {
     // with the test CA trusted (as the other tests do) the server answers
     assert!(dav::calendar_state(&cal("work"), &a).is_ok());
     // a redirect on the same server is followed (and the answer says where it ended)
-    let r = dav::request_with("GET", &format!("{SERVER}.well-known/caldav"), &[], "", &a).expect("redirect");
+    let r = http_curl::request_with("GET", &format!("{SERVER}.well-known/caldav"), &[], "", &a).expect("redirect");
     assert!(r.url.starts_with(SERVER) && !r.url.contains("well-known"), "the redirect of /.well-known/caldav was followed: {}", r.url);
 
     // production trust: without the test CA the certificate is refused and nothing is sent
@@ -420,13 +421,13 @@ fn caldav_env_certificate_and_address_rules() {
     *TEST_CA.lock().unwrap() = Some(ca_path());
 
     // plain http to this computer is allowed by the address rules, but this server speaks TLS only: an error, not an answer
-    let err = dav::request_with("GET", "http://localhost:15232/shale/work/", &[], "", &a).map(|r| r.status);
+    let err = http_curl::request_with("GET", "http://localhost:15232/shale/work/", &[], "", &a).map(|r| r.status);
     assert!(!matches!(err, Ok(200..=299)), "{err:?}");
     // http to another server is refused before anything is sent
-    let err = dav::request_with("GET", "http://dav.example.com/", &[], "", &a).unwrap_err();
+    let err = http_curl::request_with("GET", "http://dav.example.com/", &[], "", &a).unwrap_err();
     assert!(err.contains("https"), "{err}");
     // no user name or password inside an address
-    assert!(dav::request_with("GET", &format!("https://{USER}:{PASSWORD}@localhost:15232/"), &[], "", &Account { username: String::new(), ..a.clone() }).is_err());
+    assert!(http_curl::request_with("GET", &format!("https://{USER}:{PASSWORD}@localhost:15232/"), &[], "", &Account { username: String::new(), ..a.clone() }).is_err());
 }
 
 // spec: JOB-033, JOB-034

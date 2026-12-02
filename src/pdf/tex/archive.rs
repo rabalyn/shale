@@ -17,11 +17,13 @@ pub const MAX_FILE: u64 = 64 << 20;
 pub struct Limits {
     pub total: u64,
     pub file: u64,
+    /// the most entries (files and folders)
+    pub entries: usize,
 }
 
 impl Limits {
     /// The limits of a template archive.
-    pub const TEMPLATES: Limits = Limits { total: MAX_TOTAL, file: MAX_FILE };
+    pub const TEMPLATES: Limits = Limits { total: MAX_TOTAL, file: MAX_FILE, entries: MAX_ENTRIES };
 }
 
 /// The most entries (files and folders) of an archive or a folder.
@@ -112,8 +114,8 @@ fn read_zip(b: &[u8], lim: Limits) -> Result<Vec<Entry>, String> {
     if count == 0xFFFF || dir_at == 0xFFFF_FFFF {
         return Err("zip64 files are not supported".into());
     }
-    if count > MAX_ENTRIES {
-        return Err(format!("the archive has more than {MAX_ENTRIES} entries: refused"));
+    if count > lim.entries {
+        return Err(format!("the archive has more than {} entries: refused", lim.entries));
     }
     let (mut at, mut total, mut entries) = (dir_at, 0u64, Vec::new());
     for _ in 0..count {
@@ -280,8 +282,8 @@ fn read_tar(b: &[u8], lim: Limits) -> Result<Vec<Entry>, String> {
             }
             _ => return Err(format!("the archive has {name:?}, a link or a special file: refused")),
         }
-        if entries.len() > MAX_ENTRIES {
-            return Err(format!("the archive has more than {MAX_ENTRIES} entries: refused"));
+        if entries.len() > lim.entries {
+            return Err(format!("the archive has more than {} entries: refused", lim.entries));
         }
     }
     Ok(entries)
@@ -295,7 +297,7 @@ pub fn read_zip_files(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     Ok(read_zip(bytes, Limits::TEMPLATES)?.into_iter().filter_map(|e| Some((e.path.to_string_lossy().replace('\\', "/"), e.data?))).collect())
 }
 
-/// Unpack `bytes` (a zip or a gzipped tar, told apart by their first bytes) into `dest`, a folder
+/// Unpack `bytes` (a zip, a gzipped tar or a plain tar, told apart by their first bytes) into `dest`, a folder
 /// that exists and is empty. Nothing is written when any entry is refused.
 pub fn extract(bytes: &[u8], dest: &Path) -> Result<(), String> {
     extract_with(bytes, dest, Limits::TEMPLATES)
@@ -307,8 +309,11 @@ pub fn extract_with(bytes: &[u8], dest: &Path, lim: Limits) -> Result<(), String
         read_zip(bytes, lim)?
     } else if bytes.starts_with(&[0x1f, 0x8b]) {
         read_tar(&gunzip(bytes, lim)?, lim)?
+    } else if bytes.get(257..262) == Some(b"ustar".as_slice()) {
+        // a plain tar (a DokuWiki's data folder packed with `tar cf`, #866)
+        read_tar(bytes, lim)?
     } else {
-        return Err("that is neither a zip file nor a .tar.gz file".into());
+        return Err("that is neither a zip file nor a .tar.gz or .tar file".into());
     };
     let mut seen = std::collections::HashSet::new();
     for e in &entries {

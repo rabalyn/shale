@@ -100,6 +100,26 @@ pub const COMMANDS: &[Command] = &[
         tool: Tool::Confirm,
     },
     Command {
+        id: "export.xwiki",
+        words: &["export", "xwiki"],
+        help: "write the pages of the notes the vault's XWiki rules choose, as XWiki 2.1 files in a folder, without pushing them",
+        args: &[Arg { name: "out", required: true, many: false }],
+        options: &[],
+        dry_run: true,
+        placement: Placement::Cli,
+        tool: Tool::Confirm,
+    },
+    Command {
+        id: "publish.xwiki",
+        words: &["publish", "xwiki"],
+        help: "push the pages of the chosen notes to the vault's XWiki (a page changed in the XWiki since the last push is refused and reported)",
+        args: &[],
+        options: &[Opt { long: "password-stdin", short: None, value: None, help: "read the password from the standard input and put it into the keyring", required: false }],
+        dry_run: true,
+        placement: Placement::Cli,
+        tool: Tool::Confirm,
+    },
+    Command {
         id: "export.pdf",
         words: &["export", "pdf"],
         help: "write a note, or a folder as one book, as a PDF",
@@ -142,6 +162,16 @@ pub const COMMANDS: &[Command] = &[
             Opt { long: "folder", short: None, value: Some("folder"), help: "the vault folder for the new notes (/ is the vault itself)", required: true },
             Opt { long: "tag", short: None, value: Some("tag"), help: "a tag for the new notes (repeat it, or separate tags with commas)", required: false },
         ],
+        dry_run: true,
+        placement: Placement::Vault,
+        tool: Tool::Confirm,
+    },
+    Command {
+        id: "import.dokuwiki",
+        words: &["import", "dokuwiki"],
+        help: "import the data of a DokuWiki (a tar or a folder with pages, media, meta and conf) as a folder of notes",
+        args: &[Arg { name: "source", required: true, many: false }],
+        options: &[Opt { long: "folder", short: None, value: Some("folder"), help: "a new vault folder for the notes (it must not exist yet)", required: true }],
         dry_run: true,
         placement: Placement::Vault,
         tool: Tool::Confirm,
@@ -325,10 +355,10 @@ mod tests {
     #[test]
     fn cli_010_the_placement_of_every_command_is_the_one_of_the_spec() {
         let of = |id: &str| COMMANDS.iter().find(|c| c.id == id).unwrap().placement;
-        for id in ["export.site", "export.pdf", "export.docx", "vault.check", "update.check", "sync.status"] {
+        for id in ["export.site", "export.pdf", "export.docx", "export.xwiki", "publish.xwiki", "vault.check", "update.check", "sync.status"] {
             assert_eq!(of(id), Placement::Cli, "{id} runs in the CLI process");
         }
-        for id in ["sync.now", "import.files"] {
+        for id in ["sync.now", "import.files", "import.dokuwiki"] {
             assert_eq!(of(id), Placement::Vault, "{id} goes to the window that has the vault open");
         }
         for id in ["publish.site", "update.install", "mail.fetch", "typst-template.install"] {
@@ -337,7 +367,7 @@ mod tests {
         for id in ["status", "completions", "mcp"] {
             assert_eq!(of(id), Placement::Local, "{id} is never sent");
         }
-        assert_eq!(COMMANDS.len(), 15, "a new command names its placement here");
+        assert_eq!(COMMANDS.len(), 18, "a new command names its placement here");
         // the catalogue over the socket says it too
         assert_eq!(find(&["sync", "now"]).unwrap().catalogue()["placement"], "vault");
     }
@@ -362,6 +392,6 @@ mod tests {
             assert!(is_group(g), "{g}");
         }
         assert!(!is_group("notes") && !is_group("--vault"));
-        assert_eq!(of_group("export").len(), 3);
+        assert_eq!(of_group("export").len(), 4);
     }
 }

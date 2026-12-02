@@ -631,7 +631,7 @@ mod tests {
         }
         let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let l2 = log.clone();
-        let (base, _h) = crate::calendar::dav::tests::mock_http(40, move |m, path, _, _| {
+        let (base, _h) = crate::http_curl::tests::mock_http(40, move |m, path, _, _| {
             l2.lock().unwrap().push(format!("{m} {path}"));
             if path.starts_with("/m") {
                 (200, "PNGDATA".into())

@@ -126,6 +126,32 @@ ticked.
 
 ![[imported-note.png]]
 
+# A DokuWiki
+
+The data of a **DokuWiki** can be imported once, from the command line: the folder of the wiki, or a tar of it that the
+administrator makes with `tar czf wiki.tar.gz data conf`. Shale needs `data/pages`, and uses `data/media` (pictures and
+files), `data/meta` (who changed a page, and when) and `conf/` (how the file names are encoded, the start page, the
+interwiki shortcuts and the plugins) when they are there.
+
+```sh
+shale import dokuwiki wiki.tar.gz --folder "Old wiki" --dry-run   # read and convert everything, write nothing
+shale import dokuwiki wiki.tar.gz --folder "Old wiki"
+```
+
+- The **folder must not exist yet**; nothing in the vault is replaced, and nothing is written when the import fails.
+- A **namespace is a folder**, a page is a note, and the start page of a namespace is the folder note of its folder (`ns/ns.md`).
+  The first start page is the note named like the import folder.
+- Pictures and files go to the **media folder** of the vault ([[Vault settings]]). Links between pages are wikilinks with
+  the full path of the note.
+- The text is converted from DokuWiki syntax to Markdown: headings, lists, tables, code, quotes, footnotes, links, images,
+  and the plugins **note**, **wrap**, **tag**, **folded**, **mermaid** and **include** (callouts, `<details>`, tags). Every
+  note gets the property `dokuwiki` with its old id, and `created`, `modified` and `author` when `data/meta` has them.
+- What has no clean Markdown form is written as well as it goes, and **the note "DokuWiki import report"** in the folder
+  lists it: markup of unknown plugins (it stays as it was written), tables with merged cells (they become HTML tables),
+  underlined text, image captions and alignment, links to pages or files that are not in the data, and names that had to change.
+- The source may be a stranger's file: a tar with a path that climbs out of its folder, a link, a device file or a very big
+  file is refused as a whole before anything is written ([[Command line]], limits as in the size limits above).
+
 # Word files
 
 ![[settings-import.png]]

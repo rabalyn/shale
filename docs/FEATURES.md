@@ -1350,6 +1350,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   "Markdown note"), not an attachment (IMP-033). When it has headings but no `#`, a box "Lift headings
   (## → #, ### → ##, …)" is ticked: all headings move up so that the highest becomes `#`; code and front
   matter stay as they are (IMP-034).
+- **A DokuWiki** is imported once with `shale import dokuwiki <tar or folder> --folder <new folder>`: namespaces become folders, start pages folder notes, DokuWiki syntax Markdown, media go to the vault's media folder, the plugins note, wrap, tag, folded, mermaid and include are mapped, and a report note lists what stayed as text or has no clean Markdown form. The source is hostile input (bounded, no links or device files) and nothing is written when anything fails (IMP-077 to IMP-087, CLI-039).
 - **Word files** (`.docx`) become notes through **pandoc** when you turn that on in Settings →
   Import and pandoc is installed (`sudo pacman -S pandoc-cli` / `sudo apt install pandoc`, `brew
   install pandoc`, `winget install JohnMacFarlane.Pandoc`); Shale finds it in `PATH` and the usual
@@ -2080,6 +2081,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 
 ## A vault as a website (Hugo)
 
+- **Push to an XWiki** (`shale publish xwiki`, `shale export xwiki`): the chosen notes go to a stock XWiki through its REST API in XWiki 2.1 syntax, one space per vault, folders as nested pages, pictures and files as attachments, HTTP Basic over HTTPS with the password in the keyring. A page that was changed in the XWiki since the last push is refused and reported, never overwritten; pages of deleted notes are only reported (XWIKI-001 to XWIKI-043, ADR-0062).
 - **`shale export site <out>`** (#630, SITE-011 to SITE-016; before #662 `shale export-site <vault> <out>`, CLI-005) writes the notes a vault chooses to publish as a
   complete [Hugo](https://gohugo.io) site tree (content, data files, config and the Shale theme) and exits without a
   window; `--dry-run` lists every note and media file it would write and writes nothing. The tree is made next to

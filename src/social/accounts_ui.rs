@@ -763,7 +763,7 @@ mod tests {
         let (entered_tx, entered) = std::sync::mpsc::channel::<()>();
         let (release, gate) = std::sync::mpsc::channel::<()>();
         let first = std::sync::atomic::AtomicBool::new(true);
-        let (base, _h) = crate::calendar::dav::tests::mock_http(10, move |_, _, _, _| {
+        let (base, _h) = crate::http_curl::tests::mock_http(10, move |_, _, _, _| {
             if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 let _ = entered_tx.send(());
                 let _ = gate.recv_timeout(std::time::Duration::from_secs(20));

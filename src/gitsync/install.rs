@@ -24,7 +24,7 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// What an archive may unpack to (MinGit is 96 MB in 378 files).
-const LIMITS: Limits = Limits { total: 512 << 20, file: 128 << 20 };
+const LIMITS: Limits = Limits { total: 512 << 20, file: 128 << 20, entries: crate::pdf::tex::archive::MAX_ENTRIES };
 
 /// What a running job tells the window.
 #[derive(Clone, Debug, Default, PartialEq)]

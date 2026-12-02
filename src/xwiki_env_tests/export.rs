@@ -1,0 +1,144 @@
+//! The XWiki export against the real stock XWiki of `tests/xwiki-env/` (XWIKI-042, DEV-098): a vault is pushed, pushed again, a colleague
+//! edits a page, a note is deleted. Run with the filter `xwiki_env` (the parent module's).
+
+use super::{account, call, ADMIN, PORT, USER};
+use crate::busy::Cancel;
+use crate::vault::Vault;
+use crate::xwiki_export::client::Client;
+use crate::xwiki_export::names::PageRef;
+use crate::xwiki_export::publish::{self, Outcome};
+use crate::xwiki_export::{names, plan};
+use test_dir::TestDir;
+
+const SPACE: &str = "ShaleEnvExport";
+
+fn url() -> String {
+    format!("http://127.0.0.1:{PORT}")
+}
+
+/// A vault `v/` below `d` whose XWiki settings name the test server and the space `space`.
+fn vault(d: &TestDir, space: &str, files: &[(&str, &[u8])]) -> Vault {
+    let root = d.join("v");
+    let mut all: Vec<(&str, &[u8])> = vec![(".shale/settings.json", b"")];
+    all.extend_from_slice(files);
+    let settings = format!("{{\"version\": 1, \"xwiki\": {{\"enabled\": true, \"url\": \"{}\", \"user\": \"{}\", \"space\": \"{space}\", \"rules\": {{\"all_notes\": true}}}}}}", url(), USER.0);
+    for (rel, bytes) in all {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, if rel == ".shale/settings.json" { settings.as_bytes() } else { bytes }).unwrap();
+    }
+    Vault::open(&root).unwrap()
+}
+
+fn push(v: &Vault, dry_run: bool) -> Outcome {
+    let settings = crate::site_export::rules::read_settings(&v.root).unwrap();
+    let p = plan::build(v, &settings).unwrap();
+    let client = Client::new(&url(), "", USER.0, crate::secret::Secret::new(USER.1)).unwrap();
+    let run = publish::Run { client: &client, root: &v.root, server: &url(), wiki: "xwiki", dry_run, cancel: &Cancel::default(), say: &|_| {} };
+    publish::run(&p, &run).unwrap()
+}
+
+/// Delete the pages of the space as the administrator (they go to the recycle bin), the ones this test makes.
+fn clean(space: &str, notes: &[&str]) {
+    let admin = account(ADMIN);
+    let names: Vec<Vec<String>> = notes.iter().map(|n| std::iter::once(space.to_string()).chain(n.split('/').map(String::from)).collect()).collect();
+    for n in names.into_iter().chain(std::iter::once(vec![space.to_string()])) {
+        call(&admin, "DELETE", &format!("/wikis/xwiki{}", PageRef(n).rest_path()), "");
+    }
+}
+
+fn body_of(reference: &[&str]) -> (u16, String) {
+    let r = call(&account(USER), "GET", &format!("/wikis/xwiki{}", PageRef(reference.iter().map(|s| s.to_string()).collect()).rest_path()), "");
+    (r.status, r.body)
+}
+
+// spec: XWIKI-042, XWIKI-020, XWIKI-021, XWIKI-023, XWIKI-006
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_042_a_vault_is_pushed_as_nested_pages_with_its_attachment_and_a_second_push_sends_nothing() {
+    crate::env_lock::hold(); // the machine-wide lock of the podman stacks (DEV-034)
+    let space = format!("{SPACE}One");
+    let notes = ["Guide", "Sub/Page"];
+    clean(&space, &notes);
+    let d = TestDir::new("xwiki-env-push");
+    let v = vault(&d, &space, &[("Guide.md", b"# The guide\n\nSee [[Sub/Page]] and **bold**.\n\n![[pic.png]]\n"), ("Sub/Page.md", b"A nested page.\n\n- one\n- two\n"), ("pic.png", b"NOT-REALLY-A-PNG")]);
+    // a dry run asks and changes nothing
+    let dry = push(&v, true);
+    assert_eq!((dry.created.len(), dry.refused.len()), (2, 0), "{dry:?}");
+    assert_eq!(body_of(&[&space, "Guide"]).0, 404);
+    let o = push(&v, false);
+    assert!(o.server_version.starts_with("17."), "{o:?}");
+    assert_eq!((o.created.len(), o.changed.len(), o.attachments, o.refused.len(), o.failed.len()), (2, 0, 1, 0, 0), "{o:?}");
+    // the pages: XWiki 2.1 syntax, the title, the nesting, the link as a reference
+    let (status, guide) = body_of(&[&space, "Guide"]);
+    assert_eq!(status, 200);
+    assert!(guide.contains("<syntax>xwiki/2.1</syntax>") && guide.contains("<title>The guide</title>"), "{guide}");
+    assert!(guide.contains(&format!("[[Sub/Page&gt;&gt;doc:{space}.Sub.Page.WebHome]]")) && guide.contains("[[image:pic.png]]") && guide.contains("**bold**"), "{guide}");
+    let (status, nested) = body_of(&[&space, "Sub", "Page"]);
+    assert_eq!(status, 200, "{nested}");
+    assert!(nested.contains("* one\n* two"), "{nested}");
+    // the attachment is there, with its bytes
+    let file = crate::http_curl::request_with("GET", &format!("{}/rest/wikis/xwiki{}/attachments/pic.png", url(), PageRef(vec![space.clone(), "Guide".into()]).rest_path()), &[], "", &account(USER)).unwrap();
+    assert_eq!((file.status, file.body.as_str()), (200, "NOT-REALLY-A-PNG"));
+    // the second push: nothing is sent, and the version the server has now is the stored one (the attachment made a version too)
+    let again = push(&v, false);
+    assert_eq!((again.unchanged, again.created.len(), again.changed.len(), again.refused.len(), again.attachments), (2, 0, 0, 0, 0), "{again:?}");
+    // the names are the ones of the plan
+    let (refs, _) = names::pages(&[std::path::PathBuf::from("Guide.md")], &space);
+    assert_eq!(refs.values().next().unwrap().reference(), format!("{space}.Guide.WebHome"));
+    clean(&space, &notes);
+}
+
+// spec: XWIKI-042, XWIKI-003, XWIKI-004, XWIKI-005
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_042_a_page_a_colleague_changed_is_refused_not_overwritten_and_a_deleted_note_leaves_its_page() {
+    crate::env_lock::hold();
+    let space = format!("{SPACE}Two");
+    let notes = ["Guide", "Other"];
+    clean(&space, &notes);
+    let d = TestDir::new("xwiki-env-conflict");
+    let v = vault(&d, &space, &[("Guide.md", b"Version one.\n"), ("Other.md", b"Other one.\n")]);
+    let o = push(&v, false);
+    assert_eq!(o.created.len(), 2, "{o:?}");
+    // a colleague edits Guide in the XWiki (as the user, who may edit): a new version of the page
+    let guide = PageRef(vec![space.clone(), "Guide".into()]);
+    let theirs = "<page xmlns=\"http://www.xwiki.org\"><title>Guide</title><syntax>xwiki/2.1</syntax><content>The colleague wrote this.</content></page>";
+    let edit = call(&account(USER), "PUT", &format!("/wikis/xwiki{}", guide.rest_path()), theirs);
+    assert_eq!(edit.status, 202, "{}", edit.body);
+    // the notes change in Shale: Guide is refused and keeps the colleague's text, Other goes
+    std::fs::write(v.root.join("Guide.md"), "Version two from Shale.\n").unwrap();
+    std::fs::write(v.root.join("Other.md"), "Other two.\n").unwrap();
+    let v = Vault::open(&v.root).unwrap();
+    let o = push(&v, false);
+    assert_eq!((o.refused.len(), o.changed.len(), o.created.len()), (1, 1, 0), "{o:?}");
+    assert!(o.refused[0].0.ends_with("Guide.WebHome") && o.refused[0].1.contains("changed in the XWiki"), "{:?}", o.refused);
+    let (_, text) = body_of(&[&space, "Guide"]);
+    assert!(text.contains("The colleague wrote this.") && !text.contains("Version two"), "{text}");
+    assert!(body_of(&[&space, "Other"]).1.contains("Other two."));
+    // and so on at the next run: there is no way to overwrite
+    assert_eq!(push(&v, false).refused.len(), 1);
+    // a note that is deleted leaves its page where it is, and is reported
+    std::fs::remove_file(v.root.join("Other.md")).unwrap();
+    let v = Vault::open(&v.root).unwrap();
+    let o = push(&v, false);
+    assert!(o.orphans.iter().any(|(p, n)| p.ends_with("Other.WebHome") && n == "Other.md"), "{:?}", o.orphans);
+    assert_eq!(body_of(&[&space, "Other"]).0, 200, "Shale deleted nothing");
+    clean(&space, &notes);
+}
+
+// spec: XWIKI-042, XWIKI-012
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_042_a_wrong_password_and_a_server_that_is_not_there_are_said_in_words() {
+    crate::env_lock::hold();
+    let wrong = Client::new(&url(), "", USER.0, crate::secret::Secret::new("not-the-password")).unwrap();
+    // (a read with a wrong password is a read as a visitor, which the wiki allows: the write is what says no)
+    let e = wrong.put_page(&PageRef(vec!["ShaleEnvExportThree".into(), "A".into()]), "t", "c", "m", false).unwrap_err();
+    assert_eq!(e.kind, crate::xwiki_export::client::Kind::Login);
+    assert!(e.message.contains("user name or password"), "{e}");
+    let good = Client::new(&url(), "", USER.0, crate::secret::Secret::new(USER.1)).unwrap();
+    assert!(good.check().unwrap().starts_with("17."));
+    let none = Client::new("http://127.0.0.1:1", "", USER.0, crate::secret::Secret::new(USER.1)).unwrap();
+    assert!(none.check().is_err());
+}
