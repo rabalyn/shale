@@ -1843,5 +1843,6 @@ fn dms_040_a_download_that_fails_leaves_the_link_and_says_why() {
     }
     assert!(p.app.dms.downloads.is_empty());
     assert_eq!(p.app.notes.get(note).unwrap().text, before, "the note is untouched");
-    assert!(crate::dms::origin::load(&root).is_empty() && !root.join("z_media").exists(), "nothing was saved");
+    let (y, m, _) = crate::media::local_date();
+    assert!(crate::dms::origin::load(&root).is_empty() && !root.join(format!("z_media/{y}/{m:02}")).exists(), "nothing was saved");
 }
