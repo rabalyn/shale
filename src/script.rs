@@ -9,7 +9,7 @@
 //! | step | what it does |
 //! |---|---|
 //! | `text:abc` | types the text |
-//! | `key:ctrl+shift+F` | presses a key with any modifiers (`shift`, `alt`, `ctrl`) |
+//! | `key:ctrl+shift+F` | presses a key with any modifiers (`shift`, `alt`, `ctrl`, `cmd`; `ctrl` is the Ctrl key of the platform, BUILD-007) |
 //! | `move:T` `hover:T` | moves the pointer (and leaves it there) |
 //! | `down:T` `up:T` | presses / releases the left button at the target |
 //! | `click:T` `dblclick:T` `rclick:T` | clicks with the left / the right button |
@@ -139,14 +139,7 @@ fn step(raw: &str) -> Result<Step, String> {
     Ok(match name {
         "text" => Step::Text(arg.to_string()),
         "key" => {
-            // "ctrl+shift+F": any number of modifiers before the key
-            let mut k = arg;
-            while let Some((m, rest)) = k.split_once('+') {
-                if !matches!(m, "shift" | "alt" | "ctrl") {
-                    break;
-                }
-                k = rest;
-            }
+            let k = split_key(arg, cfg!(target_os = "macos")).1;
             if eframe::egui::Key::from_name(k).is_none() {
                 return Err(format!("`{k}` is not a key name"));
             }
@@ -192,6 +185,33 @@ fn step(raw: &str) -> Result<Step, String> {
 }
 
 /// The steps of a `--keys` argument; an empty script has no steps.
+/// The modifiers and the key of a `key:` step (`ctrl+shift+F`, any number of modifiers before the
+/// key; an unknown word ends them). `ctrl` is what a real Ctrl press gives on the platform (BUILD-007):
+/// on Linux and Windows `ctrl` together with `command`, on macOS `ctrl` alone; `cmd` is the Command key
+/// of macOS (`mac_cmd` with `command`), and the Ctrl key elsewhere.
+pub fn split_key(name: &str, mac: bool) -> (egui::Modifiers, &str) {
+    let mut mods = egui::Modifiers::NONE;
+    let mut k = name;
+    while let Some((m, rest)) = k.split_once('+') {
+        match m {
+            "shift" => mods.shift = true,
+            "alt" => mods.alt = true,
+            "ctrl" => {
+                mods.ctrl = true;
+                mods.command |= !mac;
+            }
+            "cmd" => {
+                mods.mac_cmd = mac;
+                mods.ctrl |= !mac;
+                mods.command = true;
+            }
+            _ => break,
+        }
+        k = rest;
+    }
+    (mods, k)
+}
+
 pub fn parse(script: &str) -> Result<Vec<Step>, String> {
     if script.is_empty() {
         return Ok(vec![]);
@@ -477,6 +497,38 @@ pub fn take_hints(ctx: &egui::Context) -> Vec<(String, egui::Rect)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // spec: DEV-099
+    #[test]
+    fn dev_099_ctrl_is_a_real_ctrl_press_of_the_platform_and_cmd_the_command_key() {
+        use eframe::egui::{Key, Modifiers};
+        let ctrl_command = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        // Linux and Windows: Ctrl is ctrl and command together, so both Ctrl+J and Ctrl+Z match
+        let (m, k) = split_key("ctrl+shift+J", false);
+        assert_eq!((m, k), (Modifiers { shift: true, ..ctrl_command }, "J"));
+        assert!(m.matches_logically(Modifiers::CTRL) && m.matches_logically(Modifiers::COMMAND));
+        // macOS: Ctrl is ctrl alone (it matches CTRL, not COMMAND), Cmd is the command key
+        let (m, _) = split_key("ctrl+J", true);
+        assert!(m.matches_logically(Modifiers::CTRL) && !m.matches_logically(Modifiers::COMMAND));
+        let (m, k) = split_key("cmd+alt+Z", true);
+        assert_eq!(k, "Z");
+        assert!(m.alt && m.matches_logically(Modifiers::COMMAND) && m.matches_logically(Modifiers::MAC_CMD) && !m.ctrl);
+        assert_eq!(split_key("cmd+Z", false).0, ctrl_command);
+        assert_eq!(split_key("Tab", false), (Modifiers::NONE, "Tab"));
+        // the events a step makes reach `consume_key(Modifiers::CTRL, J)` as a real press does
+        let ctx = egui::Context::default();
+        let (mods, _) = split_key("ctrl+J", cfg!(target_os = "macos"));
+        let key = Key::J;
+        let events = vec![egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: mods }];
+        let mut seen = false;
+        let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            seen = ui.input_mut(|i| i.consume_key(Modifiers::CTRL, key));
+        });
+        out.textures_delta.clear();
+        assert!(seen);
+        assert!(parse("key:cmd+Z|key:ctrl+J").is_ok());
+        assert!(parse("key:meta+Z").is_err());
+    }
 
     // spec: DEV-007
     #[test]

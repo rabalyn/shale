@@ -3660,18 +3660,7 @@ impl ShaleApp {
             None => {}
         }
         let key_event = |name: &str| {
-            // "ctrl+shift+F": any number of modifiers before the key
-            let mut mods = Modifiers::NONE;
-            let mut k = name;
-            while let Some((m, rest)) = k.split_once('+') {
-                match m {
-                    "shift" => mods.shift = true,
-                    "alt" => mods.alt = true,
-                    "ctrl" => mods |= Modifiers::COMMAND,
-                    _ => break,
-                }
-                k = rest;
-            }
+            let (mods, k) = crate::script::split_key(name, cfg!(target_os = "macos"));
             let key = Key::from_name(k).unwrap_or(Key::Escape);
             vec![egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: mods }, egui::Event::Key { key, physical_key: Some(key), pressed: false, repeat: false, modifiers: mods }]
         };
