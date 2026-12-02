@@ -20,7 +20,9 @@ address (`netguard::pin`, `--resolve`), SEC-051 follows a CalDAV redirect in the
 server, SEC-052 wants an https homeserver. These are checks of single features. There is no rule that says **which hosts a
 connector may reach at all**. The connectors (CalDAV, Zammad, Matrix, mail, git, social feeds, link previews) and, with
 ADR-0056, third-party extensions each have a short, known list of servers: the ones the person entered, or the ones a
-manifest names. ADR-0056 decision 12 already says "network grants per host" and decision 3 says the host opens the
+manifest names. A redirect is an answer to the client, so what reaches the other host is only what the core sends in the
+next request; a server-side reverse proxy of the configured server is that server's own business and outside this
+design. ADR-0056 decision 12 already says "network grants per host" and decision 3 says the host opens the
 connections; it does not say how a host is checked or how the sandbox is held to it. This ADR does.
 
 ## Decision
@@ -75,6 +77,13 @@ The design applies to the built-in connectors and to extensions alike, and to th
    too, where the check of 1 allows it). A redirect to any other host is followed **without** them, even when that host
    is on the list; only the answer "This is the new address of my server" (5) moves them. A DNS alias (CNAME) is not a
    redirect: the request still names the configured host. This generalises the rule of SEC-051.
+
+   **The method and the body.** A `301`, `302` or `303` follows the usual rule: the next request is a `GET` without the
+   body. A `307` or `308` asks the client to send the same method and body again. On the same host the request is sent
+   again as it is. To another host, a request **with a body** (`POST`, `PUT`, `PATCH`, …) is **not** sent again: it
+   stops with the question of 5, and only "This is the new address of my server" lets it go there (with the body and the
+   credentials, as to the new server). "Allow redirects to `<host>`" covers only requests without a body (`GET`, `HEAD`)
+   and never sends a body or credentials.
 5. **The first redirect to a host that is not on the list asks the person** (decided by the owner). The question names
    the connector, the old host and the new host, and offers:
    - **"Allow redirects to `<host>` for this connector"**: the host is added to the connector's list, stored per
