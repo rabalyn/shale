@@ -247,7 +247,7 @@ impl ShaleApp {
             ui.label(Self::watching_text(&state));
         });
         if let crate::app::WatchState::Polled { reason, hint } = &state {
-            crate::theme::hint(ui, &format!("Why: {reason}."));
+            crate::theme::hint(ui, format!("Why: {reason}."));
             if let Some(hint) = hint {
                 crate::theme::problem(ui, hint.clone());
             }
