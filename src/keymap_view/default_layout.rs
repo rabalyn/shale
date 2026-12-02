@@ -17,7 +17,8 @@ use super::input_source;
 use super::layouts::Layout;
 use super::model::System;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// What the lookup reads: a variable, a text file, a binary file and a registry value, by name (the tests give
@@ -196,31 +197,116 @@ pub fn default_layout() -> Layout {
 /// How often the live layout is asked.
 const FOLLOW_EVERY: Duration = Duration::from_secs(1);
 
+/// What a file looked like: its modification time and size (none: no file).
+type Stamp = Option<(u128, u64)>;
+
+/// The stamp of the file at `path`.
+fn stamp_of(path: &str) -> Stamp {
+    let meta = std::fs::metadata(path).ok()?;
+    let nanos = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    Some((nanos, meta.len()))
+}
+
+/// The live layout of a Linux session, read again only when a file it comes from has changed: the answer of
+/// the last read and the stamps of the files it was read from (KEY-071, KEY-072).
+#[derive(Default)]
+struct Cache {
+    stamps: Option<[Stamp; 2]>,
+    layout: Option<Layout>,
+}
+
+impl Cache {
+    /// `live_with`, but a stat of the two files that Linux reads (KDE's `kxkbrc` and GNOME's dconf database)
+    /// comes first and, when neither has changed since the last read, that read's answer is the answer.
+    fn live(&mut self, p: &Probe, stat: &dyn Fn(&str) -> Stamp) -> Option<Layout> {
+        let stamps = [&["kxkbrc"][..], &["dconf", "user"][..]].map(|rel| config_file(p, rel).and_then(|f| stat(&f)));
+        if self.stamps != Some(stamps) {
+            self.stamps = Some(stamps);
+            self.layout = live_with(p);
+        }
+        self.layout
+    }
+}
+
+/// What the layout is asked with: runs where the question is not cheap and has to stay off the thread of the window.
+type Job = Arc<dyn Fn() -> Option<Layout> + Send + Sync>;
+
+/// A question that is being asked on a thread of its own, and its answer when that is done.
+#[derive(Default)]
+struct Asking {
+    busy: AtomicBool,
+    answer: Mutex<Option<Option<Layout>>>,
+}
+
 /// The default layout while the program runs (KEY-071): the layout the user has switched to if the session can say
-/// it, else the one of `default_layout` (read once at the start). Asked once a second, not every frame.
+/// it, else the one of `default_layout` (read once at the start). Asked once a second, not every frame. On Windows
+/// and macOS the question is a call that takes no time (and on macOS has to be made on the thread of the window);
+/// on Linux it is about files, so it is asked on a thread of its own, which looks at the files' times first, and
+/// the answer is picked up by a later frame: the window never waits for the disk.
 pub struct Follower {
     base: Layout,
     asked: Option<Instant>,
     current: Layout,
+    asking: Arc<Asking>,
+    job: Job,
 }
 
 impl Follower {
     pub fn new(base: Layout) -> Self {
-        Follower { base, asked: None, current: base }
+        let cache = Mutex::new(Cache::default());
+        let job: Job = Arc::new(move || on_machine(|p| cache.lock().ok()?.live(p, &stamp_of)));
+        Self::with_job(base, job)
     }
 
-    /// The layout at `now`, asking `read` (the live layout) when the last question is a second old.
-    pub fn poll_with(&mut self, now: Instant, read: &dyn Fn() -> Option<Layout>) -> Layout {
-        if self.asked.is_none_or(|at| now.saturating_duration_since(at) >= FOLLOW_EVERY) {
+    fn with_job(base: Layout, job: Job) -> Self {
+        Follower { base, asked: None, current: base, asking: Arc::default(), job }
+    }
+
+    fn due(&mut self, now: Instant) -> bool {
+        let due = self.asked.is_none_or(|at| now.saturating_duration_since(at) >= FOLLOW_EVERY);
+        if due {
             self.asked = Some(now);
+        }
+        due
+    }
+
+    /// The layout at `now`, asking `read` (the live layout) on this thread when the last question is a second old.
+    pub fn poll_with(&mut self, now: Instant, read: &dyn Fn() -> Option<Layout>) -> Layout {
+        if self.due(now) {
             self.current = read().unwrap_or(self.base);
+        }
+        self.current
+    }
+
+    /// The layout at `now`: the answer of the question on its thread, which is started when the last one is a
+    /// second old and none is still running.
+    pub fn poll_async(&mut self, now: Instant) -> Layout {
+        if let Some(answer) = self.asking.answer.lock().ok().and_then(|mut a| a.take()) {
+            self.current = answer.unwrap_or(self.base);
+        }
+        if self.due(now) && !self.asking.busy.swap(true, Ordering::AcqRel) {
+            let (asking, job) = (self.asking.clone(), self.job.clone());
+            let started = std::thread::Builder::new().name("layout-follow".into()).spawn(move || {
+                let answer = job();
+                if let Ok(mut slot) = asking.answer.lock() {
+                    *slot = Some(answer);
+                }
+                asking.busy.store(false, Ordering::Release);
+            });
+            if started.is_err() {
+                self.asking.busy.store(false, Ordering::Release);
+            }
         }
         self.current
     }
 
     /// The layout at `now`, asking this machine.
     pub fn poll(&mut self, now: Instant) -> Layout {
-        self.poll_with(now, &|| on_machine(live_with))
+        if System::running() == System::Linux {
+            self.poll_async(now)
+        } else {
+            self.poll_with(now, &|| on_machine(live_with))
+        }
     }
 }
 
@@ -458,5 +544,95 @@ mod tests {
         assert_eq!(asked.get(), 3);
         // a clock that goes back keeps the last answer rather than panicking
         assert_eq!(f.poll_with(t0, &read), Layout::German);
+    }
+
+    // spec: KEY-071
+    #[test]
+    fn key_071_a_file_that_has_not_changed_is_not_read_again() {
+        use std::cell::{Cell, RefCell};
+        let dconf = config(&["dconf", "user"]);
+        let first = testdata::dconf(&[(MRU, &[("xkb", "us")])]);
+        let second = testdata::dconf(&[(MRU, &[("xkb", "fr")])]);
+        let content = RefCell::new(first);
+        let reads = Cell::new(0);
+        let stamp = Cell::new(Some((1u128, 100u64)));
+        let env = |k: &str| (k == "HOME").then(|| "/home/u".to_string());
+        let none = |_: &str| None;
+        let bin = |path: &str| {
+            reads.set(reads.get() + 1);
+            (path == dconf && stamp.get().is_some()).then(|| content.borrow().clone())
+        };
+        let nothing = || None;
+        let probe = Probe { system: System::Linux, env: &env, file: &none, bin: &bin, registry: &|_, _| None, live: &nothing };
+        // only the stamp of the dconf file is a stat; the other file (kxkbrc) has none
+        let stat = |path: &str| (path == dconf).then(|| stamp.get()).flatten();
+        let mut cache = Cache::default();
+        assert_eq!(cache.live(&probe, &stat), Some(Layout::Us));
+        assert_eq!(reads.get(), 1);
+        for _ in 0..5 {
+            assert_eq!(cache.live(&probe, &stat), Some(Layout::Us));
+        }
+        assert_eq!(reads.get(), 1, "the same time and size: the answer of the first read");
+        // the file changes (a new time, or a new size): it is read again
+        *content.borrow_mut() = second;
+        stamp.set(Some((2, 100)));
+        assert_eq!(cache.live(&probe, &stat), Some(Layout::French));
+        assert_eq!(reads.get(), 2);
+        stamp.set(Some((2, 101)));
+        assert_eq!(cache.live(&probe, &stat), Some(Layout::French));
+        assert_eq!(reads.get(), 3);
+        // the file is gone: no answer, and no read of its content
+        stamp.set(None);
+        assert_eq!(cache.live(&probe, &stat), None);
+        assert_eq!(cache.live(&probe, &stat), None);
+        assert_eq!(reads.get(), 4, "a missing file is read once to find nothing, then it is the same");
+    }
+
+    // spec: KEY-071
+    #[test]
+    fn key_071_the_stamp_of_a_file_changes_when_it_is_written() {
+        let dir = test_dir::TestDir::new("kb-stamp");
+        let file = dir.join("dconf-user");
+        let path = file.to_string_lossy().into_owned();
+        assert_eq!(stamp_of(&path), None);
+        std::fs::write(&file, b"one").unwrap();
+        let first = stamp_of(&path);
+        assert!(first.is_some());
+        std::fs::write(&file, b"three").unwrap();
+        assert_ne!(stamp_of(&path), first, "a new size is a new stamp");
+    }
+
+    // spec: KEY-071
+    #[test]
+    fn key_071_on_linux_the_question_is_asked_on_a_thread_and_the_answer_comes_with_a_later_poll() {
+        use std::sync::mpsc;
+        let (tx, rx) = mpsc::channel::<()>();
+        let (started_tx, started_rx) = mpsc::channel::<std::thread::ThreadId>();
+        let rx = Mutex::new(rx);
+        let started_tx = Mutex::new(started_tx);
+        let job: Job = Arc::new(move || {
+            started_tx.lock().unwrap().send(std::thread::current().id()).unwrap();
+            // the question takes as long as the test lets it
+            rx.lock().unwrap().recv().unwrap();
+            Some(Layout::Italian)
+        });
+        let t0 = Instant::now();
+        let mut f = Follower::with_job(Layout::German, job);
+        assert_eq!(f.poll_async(t0), Layout::German, "the poll does not wait for the answer");
+        let thread = started_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_ne!(thread, std::thread::current().id(), "asked on a thread of its own");
+        // while the question runs, no second one is started and the layout stays
+        assert_eq!(f.poll_async(t0 + Duration::from_secs(2)), Layout::German);
+        assert!(started_rx.try_recv().is_err());
+        tx.send(()).unwrap();
+        let mut got = Layout::German;
+        for i in 0..1000 {
+            got = f.poll_async(t0 + Duration::from_millis(10 * i));
+            if got == Layout::Italian {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(got, Layout::Italian, "picked up by a later poll");
     }
 }
