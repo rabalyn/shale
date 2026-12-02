@@ -10,6 +10,9 @@
 //! .forgejo/scripts/env-tests.sh run          # with SHALE_ENV_TESTS_SUITES=matrix_env: the way the CI runs it
 //! ```
 //!
+//! The script also exports `SHALE_MATRIX_TEST_ENV_FILE` and `SHALE_MATRIX_TEST_CONFIG_DIR`, the files it sourced, which the
+//! seeding tool reads as its defaults (#975); by hand, set them when the files are not in `~/.config/shale-test`.
+//!
 //! The variables are `SHALE_MATRIX_TEST_HOMESERVER`, `_SERVER_NAME`, `_ALICE_USER`, `_ALICE_PASSWORD` and the same
 //! for BOB. Without them (or without `curl`) a test says "SKIPPED" and ends: the suite is for the owner's network.
 //!
