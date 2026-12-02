@@ -1063,7 +1063,7 @@ mod tests {
         assert!(server.state().verbs().iter().all(|v| !v.starts_with("LOGIN") && !v.starts_with("AUTHENTICATE")), "no password was sent");
     }
 
-    // spec: MAIL-026
+    // spec: MAIL-025
     #[test]
     fn signing_in_works_with_and_without_an_initial_response_and_a_wrong_password_is_an_auth_error() {
         let server = seeded(MailSecurity::ImplicitTls);
