@@ -122,8 +122,11 @@ fn chat_008_every_check_and_every_release_build_covers_the_feature_and_one_check
     for file in [&build, &check, &ci] {
         assert!(!file.contains("--features matrix"), "the feature is on by default, so no step asks for it");
     }
-    // the Matrix suite runs on its own where the job finds no container engine (CHAT-242)
-    assert!(ci.contains("name: Matrix tests against the homelab stack\n        if: steps.engine.outputs.engine == 'none'"));
+    // the Matrix suite runs on its own where the job finds no container engine (spec: CHAT-242)
+    let step = ci.split("- name: Matrix tests against the homelab stack\n").nth(1).expect("the Matrix step exists").split("\n      - ").next().unwrap();
+    let condition = step.lines().find(|l| l.trim_start().starts_with("if:")).expect("the Matrix step has a condition");
+    assert!(condition.contains("steps.engine.outputs.engine == 'none'"), "only where the job found no container engine");
+    assert!(condition.contains("github.event_name != 'workflow_dispatch' || github.event.inputs.env_suites == ''"), "a manual run that names suites skips the fallback (#855)");
     assert!(ci.contains("SHALE_ENV_TESTS_SUITES: matrix_env"));
     // cargo-machete reads the optional dependencies against the sources, which hold the module whatever the feature
     assert!(ci.contains("run: cargo machete"));
