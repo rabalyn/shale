@@ -14,6 +14,8 @@ so it works offline and search is instant. Back to [[Start here]].
 - **Syncing only reads.** Fetching never changes the server; only your own actions are written
   back: read or unread, flag, move, delete (always to Trash) and, inside Trash, delete forever.
   A change shows at once and is sent in the background; without a network it waits.
+- **A wrong security choice is named.** An account set to STARTTLS on a port that speaks TLS from the
+  first byte (993, 465) fails after a few seconds with "choose SSL/TLS" instead of waiting for the timeout.
 - **What the last sync did** is told in a line of its own under the toolbar ("Synced · 3 new", or
   "Sync problem: …" in red with the full text on hover), also in a narrow window.
 - **A mail deleted on the server stays here**, dimmed, with a note. To clean up, choose **Delete
