@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (owner decisions of 2026-12-01 on #864); the login method is open (OPEN-023)
 - **Date**: 2026-12-01
-- **Specs**: [XWIKI-001 to XWIKI-043](../spec/xwiki-export.md), IMP-077 to IMP-087 (the DokuWiki import), DEV-097 (the test stack)
+- **Specs**: [XWIKI-001 to XWIKI-043](../spec/xwiki-export.md), IMP-077 to IMP-087 (the DokuWiki import), DEV-098 (the test stack)
 - **Issues**: rabalyn/shale#864 (research), #869 (export), #866 (DokuWiki import), #867 (test stack), #868 (HTTP client)
 - **Research**: [xwiki-evaluation.md](../xwiki-evaluation.md)
 
@@ -50,7 +50,7 @@ login and the conflicts with edits made in the XWiki.
    its people have no XWiki password, and Basic fails; the owner finds out whether a local password can be had (a local
    account, or a local password for the existing one: a one-time admin action, not a new dependency). If it cannot, the
    login method needs a new decision and this ADR is amended.
-10. **The tests run against a real stock XWiki**, the current LTS in a podman stack (`tests/xwiki-env/`, DEV-097; 17.10.15 on
+10. **The tests run against a real stock XWiki**, the current LTS in a podman stack (`tests/xwiki-env/`, DEV-098; 17.10.15 on
     2026-12-01), pinned to the office's version when it is known (OPEN-024).
 
 ## Consequences
