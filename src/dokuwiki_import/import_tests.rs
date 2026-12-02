@@ -169,11 +169,11 @@ fn imp_078_a_folder_with_a_link_in_it_is_refused() {
     let v = vault(&d);
     write_tree(&d.join("src"), &wiki_files(""));
     std::os::unix::fs::symlink("/etc", d.join("src/data/media/etc")).unwrap();
-    let e = plan(&d.join("src"), &v, Path::new("Wiki")).err().expect("a link is refused");
+    let e = plan(&d.join("src"), &v, Path::new("Wiki")).expect_err("a link is refused");
     assert!(e.contains("link or a special file"), "{e}");
     // and the source itself may not be a link
     std::os::unix::fs::symlink(d.join("src/data"), d.join("data-link")).unwrap();
-    assert!(plan(&d.join("data-link"), &v, Path::new("Wiki")).err().expect("refused").contains("is a link"));
+    assert!(plan(&d.join("data-link"), &v, Path::new("Wiki")).expect_err("refused").contains("is a link"));
 }
 
 // spec: IMP-078
