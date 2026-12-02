@@ -554,6 +554,16 @@ about 5 mm apart. Where the class puts it:
 In the export dialog a **Department logo** box appears when the set has a department logo: it is on by
 default and greyed out (off) for a kind that does not show it. The test page of the set shows it too.
 
+## Plain templates and their images
+
+A template does not need a class or package: a folder, a zip or a GitHub repository with only `.tex` files
+and their logos is imported as a template set too. Shale copies every picture a `\includegraphics{…}` in
+those files names (a PDF, PNG, JPG or EPS, with or without its extension, and in the folders of a
+`\graphicspath`) next to the files, so the logos on a title page are found. A name that leaves the
+template's folder (`..`, an absolute path) is not followed. Such a set has no document kinds yet: add one in
+the folder `kinds` of the set (see its `README.md`); **Test page** then compiles the first kind it has. **Update set** of
+a set that came from a file or folder imports it from there again, and says so when that file or folder is gone.
+
 ## Your choices: `settings.toml`
 
 Each set has its own `settings.toml`, which a re-import keeps:

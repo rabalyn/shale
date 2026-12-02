@@ -130,10 +130,12 @@ fn the_test_page_is_a_publication_with_the_author_and_a_thesis_when_a_department
     let (kind, doc) = test_page(&vault, &set).unwrap();
     assert_eq!(kind, "thesis");
     assert!(doc.tex.contains("\\department{Informatik}") && doc.tex.contains("\\author{Your Name}"), "{}", doc.tex);
-    // a set with no article kind has no test page
+    // a set with only a slides kind has its test page made of it, one with no kind has none (#704)
     let mut slides = tuda_set(SetSettings::default());
     slides.kinds.retain(|(id, _)| id == "beamer");
-    assert!(test_page(&vault, &slides).unwrap_err().contains("has no article kind"));
+    assert_eq!(test_page(&vault, &slides).unwrap().0, "beamer");
+    slides.kinds.clear();
+    assert!(test_page(&vault, &slides).unwrap_err().contains("has no document kind"));
 }
 
 // spec: TEX-059, TEX-017

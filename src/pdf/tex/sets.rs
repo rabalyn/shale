@@ -834,7 +834,7 @@ pub fn compile_with_set(engine: &Engine, set: &SetInfo, main_tex: &str, source: 
 }
 
 /// The kind the test page compiles: `pub`, else the first article-like one, else the first book
-/// (the thesis set has no article, TEX-051).
+/// (the thesis set has no article, TEX-051), else the first kind of any sort (#704).
 pub fn test_kind(set: &SetInfo) -> Option<&(String, KindManifest)> {
-    set.kinds.iter().find(|(id, _)| id == "pub").or_else(|| set.kinds.iter().find(|(_, k)| k.mapping == Mapping::Article)).or_else(|| set.kinds.iter().find(|(_, k)| k.mapping == Mapping::Book))
+    set.kinds.iter().find(|(id, _)| id == "pub").or_else(|| set.kinds.iter().find(|(_, k)| k.mapping == Mapping::Article)).or_else(|| set.kinds.iter().find(|(_, k)| k.mapping == Mapping::Book)).or_else(|| set.kinds.first())
 }

@@ -247,9 +247,11 @@ fn the_test_page_uses_the_pub_kind_else_the_first_article_like_one() {
     make_set(&v, "a", META, &[("zzz", "name=\"Z\"\nmapping=\"beamer\"\nclass=\"my\"\n"), ("aaa", MINIMAL_KIND), ("pub", MINIMAL_KIND)]);
     make_set(&v, "b", META, &[("aaa", MINIMAL_KIND)]);
     make_set(&v, "c", META, &[("slides", "name=\"Z\"\nmapping=\"beamer\"\nclass=\"my\"\n")]);
+    make_set(&v, "d", META, &[]);
     let found = scan(&v);
     let kind_of = |i: usize| test_kind(found[i].info.as_ref().unwrap()).map(|(id, _)| id.clone());
-    assert_eq!((kind_of(0), kind_of(1), kind_of(2)), (Some("pub".into()), Some("aaa".into()), None));
+    // TEX-111: a set with only a slides kind still gets a test page, one without any kind has none
+    assert_eq!((kind_of(0), kind_of(1), kind_of(2), kind_of(3)), (Some("pub".into()), Some("aaa".into()), Some("slides".into()), None));
 }
 
 // spec: TEX-007
