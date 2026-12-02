@@ -2263,6 +2263,11 @@ impl ShaleApp {
     /// Create the folder `name` (may be nested: `a/b`) inside `parent`. The result always stays
     /// inside the vault (VAULT-018).
     pub fn create_folder(&mut self, parent: &Path, name: &str) -> Result<PathBuf, String> {
+        // a typed name is relative to `parent`: a full path (`/tmp/x`, `\\server\x`) is refused
+        // with a message, like `C:\x`, never read as a path inside the vault (VAULT-018)
+        if name.trim_start().starts_with(['/', '\\']) {
+            return Err(crate::vault_path::PathError::Absolute.to_string());
+        }
         let rel = VaultPath::new(parent).and_then(|p| p.join(name)).map_err(|e| e.to_string())?;
         if rel.as_path().as_os_str().is_empty() {
             return Err("The name can't be empty".into());
@@ -4352,12 +4357,13 @@ pub(crate) mod tests {
         // check that it is not created or changed, not that it is absent
         let outside = d.parent().unwrap().join("x");
         let before = std::fs::metadata(&outside).ok().map(|m| (m.is_dir(), m.modified().ok()));
-        for bad in ["../x", "/../../x", "a/../../x", "~/x"] {
+        for bad in ["../x", "/../../x", "a/../../x", "~/x", "/tmp/escape", "/a/ b ", "\\\\server\\share", "\\x", "C:\\x"] {
             assert!(app.create_folder(Path::new("Thesis sample"), bad).is_err(), "{bad} must be refused");
         }
         assert!(!d.join("x").exists());
         assert_eq!(std::fs::metadata(&outside).ok().map(|m| (m.is_dir(), m.modified().ok())), before, "nothing outside the vault is touched");
-        assert_eq!(app.create_folder(Path::new("Thesis sample"), "/a/ b ").unwrap(), PathBuf::from("Thesis sample/a/b"));
+        assert!(!d.join("Thesis sample/tmp").exists() && !d.join("Thesis sample/a").exists(), "a full path makes nothing inside the vault");
+        assert_eq!(app.create_folder(Path::new("Thesis sample"), "a/ b ").unwrap(), PathBuf::from("Thesis sample/a/b"));
         assert!(d.join("Thesis sample/a/b").is_dir());
     }
 
