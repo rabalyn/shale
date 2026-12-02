@@ -24,7 +24,7 @@ command is one container that is removed when it ends, with no fixed name or por
 
 | What | Pinned by |
 |---|---|
-| the image `mcr.microsoft.com/playwright:v1.65.1-noble` (Ubuntu 24.04, Node 26, Chromium, Firefox and WebKit builds of Playwright 1.65.1, 2.6 GB) | its digest, `sha256:766137e2d9caad4744187e53cdc89320ba6f2eb57cff097374020944b44dd0a9` (the manifest list: amd64 and arm64), in `ext-env.sh` |
+| the image `mcr.microsoft.com/playwright:v1.65.1-noble` (Ubuntu 24.04, Node 26, Chromium, Firefox and WebKit builds of Playwright 1.65.1, 2.6 GB) | its digest, `sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579` (the manifest list: amd64 and arm64), in `ext-env.sh` |
 | the npm package `playwright-core@1.65.1` (no dependencies of its own), `npm ci --ignore-scripts` into `tests/ext-env/node_modules` | the exact version in `package.json` and the integrity hash in `package-lock.json` |
 
 ## The Firefox run (CLIP-076)

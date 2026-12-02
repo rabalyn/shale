@@ -28,6 +28,7 @@ cargo test -- --ignored zammad::env_tests --test-threads=1
 ```
 
 `SHALE_ZAMMAD_ENV_COMPOSE="docker compose"` and `SHALE_ZAMMAD_ENV_ENGINE=docker` select Docker.
+`SHALE_ZAMMAD_ENV_INIT_WAIT=<seconds>` is how long `up` waits for `zammad-init` (default 2400, for a slow ARM64 runner); a failed init stops it at once, and either way it prints the last 40 lines of the init log.
 The seeded tickets are dated relative to the first `up` (over the last 14 months), so after a long time
 `reset` and `up` again.
 
@@ -81,5 +82,5 @@ itself.
 ## In CI
 
 `.forgejo/scripts/env-tests.sh` names the suite `zammad::env_tests` for a change of `src/zammad/` or
-`tests/zammad-env/` (`land.sh`), and the tag CI runs it with the others (DEV-011). The stack needs memory and
+`tests/zammad-env/` (`land.sh`), and the tag CI and the weekly run run it with the others (DEV-011, #855: the stack came up in 188 s on the Forgejo arm64 runner and the 22 tests passed). The stack needs memory and
 a container engine inside the job container, like the other stacks (`tests/caldav-env/README.md`, "In CI").
