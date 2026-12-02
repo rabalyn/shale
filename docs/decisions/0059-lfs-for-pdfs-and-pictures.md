@@ -52,7 +52,7 @@ to vaults that were set up before this change, and the SVG of the formula builde
 - Other computers get pointers for the new pictures and PDFs, which are downloaded on demand or by
   the vault setting `sync.lfs_download = always`. Places that read a picture outside the viewers
   (the editor's PDF embed, exports, mail attachments) see the pointer until it is downloaded;
-  follow-up work in #930's report.
+  handled in #935 (SYNC-099): one pointer check, "Not downloaded" in the editor, a left-out file and a warning in the exports, a refusal for mail, chat and import.
 - A vault with many old plain pictures keeps them in the history; only new versions are small.
 - The setting's name and the button's label ("Store media with Git LFS") keep saying media: the
   user guide says what they cover.

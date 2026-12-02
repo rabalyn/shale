@@ -2388,6 +2388,12 @@ impl NoteEditor {
                     let size = crate::media::widget::card_size(&abs, max_w, asked);
                     images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Audio(abs.clone()), size));
                 } else if crate::pdf::view::is_pdf(&p) {
+                    // still a Git LFS pointer: the "Download" strip, as for a picture (SYNC-099)
+                    if self.media.notice(ui.ctx(), &abs).is_some() && !outside {
+                        let size = crate::embed_size::not_downloaded(max_w);
+                        images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Download(abs.clone()), size));
+                        continue;
+                    }
                     // the page of `#page=3` (the last one when the file has fewer), and the height of `#height=400` (PDF-045)
                     let ask = l.embed_ask();
                     match crate::pdf::view::pdf_pages(ui.ctx(), &abs, ask.page.unwrap_or(1)) {

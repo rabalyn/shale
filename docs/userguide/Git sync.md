@@ -168,6 +168,12 @@ history holds a small pointer and the file itself lives in the remote's LFS stor
   downloaded when you play or open them ("Not downloaded (12 MB) — Download" stands in place of a
   picture or PDF until then), or after every sync if you tick "Download media files after every sync"
   (`sync.lfs_download`, see [[Settings reference]]).
+- **A file that is not downloaded is never used as if it were the picture.** The editor, the reading
+  view and the preview say "Not downloaded" with a **Download** link, also for a PDF. The PDF,
+  LaTeX, Word and site exports leave such a picture or PDF out and name it in their warnings (the
+  Typst export stops and says which file to download first), and attaching it to a mail, sending
+  it in a chat or copying it in with Import is refused with the same words. Download it, then do
+  it again.
 - **Conflicts.** The conflict copy of a file stored in LFS is stored in LFS too.
 - **SSH and HTTPS** remotes both work with your normal git credentials.
 

@@ -28,6 +28,10 @@ pub fn export(text: &str, template: &Template, bib: Option<&str>, dir: &Path, fo
     files.insert("refs.bib".to_string(), bib.unwrap_or_default().as_bytes().to_vec());
     let mut warnings = out.warnings;
     for name in &out.files {
+        // an LFS pointer is no picture: Typst would fail on its text, so the export says what to do instead (SYNC-099)
+        if let Some(words) = crate::gitsync::lfs::not_downloaded_words(&dir.join(name)) {
+            return Err(vec![words]);
+        }
         match crate::fsutil::read(dir.join(name)) {
             Ok(bytes) => {
                 files.insert(name.clone(), bytes);

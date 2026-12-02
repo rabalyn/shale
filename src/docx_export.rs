@@ -233,8 +233,11 @@ impl Job {
         // the comments are gone, a carousel of images shows every image, with its caption (DOCX-020, DOCX-018)
         // the embedded notes are written out first (LINK-019, #766)
         let embedded = crate::markdown::export_embeds::expand(vault, rel, text);
+        // a picture or PDF that is still an LFS pointer is left out, with a warning: pandoc would read the pointer's text (SYNC-099)
+        let (embedded, pointers) = crate::markdown::export_embeds::leave_out_pointers(vault, rel, &embedded);
         let text = &*crate::markdown::export_prep::prepare_for_export(&embedded);
-        let thesis = thesis::prepare(vault, rel, text);
+        let mut thesis = thesis::prepare(vault, rel, text);
+        thesis.warnings.extend(pointers);
         let svg_tex = |target: &str| {
             let abs = crate::math::svg::is_svg_target(target).then(|| vault.resolve(target, Some(rel)).map(|p| vault.abs(&p))).flatten()?;
             crate::math::svg::cached(&abs).map(|f| f.tex.clone())

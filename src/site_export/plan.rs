@@ -224,8 +224,10 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     for rel in &st.vault_media {
         let path = format!("static/{}", body::vault_media_path(rel));
         let abs = vault.abs(rel);
-        if is_lfs_pointer(&abs) {
-            st.warnings.push(format!("{} is a Git LFS pointer that is not downloaded: it is written as it is", rel_to_string(rel)));
+        // a pointer file is no picture: it is not written to the site, with a warning (SYNC-099)
+        if let Some(words) = crate::gitsync::lfs::not_downloaded_words(&abs) {
+            st.warnings.push(format!("{}: {words}; it is left out of the site", rel_to_string(rel)));
+            continue;
         }
         files.push(OutFile { path: path.clone(), content: Content::Copy(abs) });
         media.push(path);
@@ -250,13 +252,6 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     files.extend(theme::files(&name, address.as_deref()).into_iter().map(|(path, text)| OutFile { path, content: Content::Text(text) }));
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(Export { files, notes, media, links: st.links, plain: st.plain, warnings: st.warnings, empty_because: None })
-}
-
-fn is_lfs_pointer(abs: &Path) -> bool {
-    use std::io::Read;
-    let mut head = [0u8; 40];
-    let n = crate::fsutil::open_read(abs).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
-    head[..n].starts_with(b"version https://git-lfs")
 }
 
 /// `data/backlinks.json` and `data/graph.json` (SITE-039, SITE-040): the published notes only.

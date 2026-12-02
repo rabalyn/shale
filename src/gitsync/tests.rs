@@ -928,6 +928,19 @@ fn pointer_files_are_recognised_and_other_files_are_not() {
     assert_eq!(lfs::parse_pointer(&vec![b'x'; 2000]), None);
 }
 
+// spec: SYNC-099
+#[test]
+fn sync_099_the_one_pointer_check_finds_pointers_by_content_not_by_name_and_words_never_the_pointer_text() {
+    let dir = test_dir::TestDir::new("sync099-pointer-of");
+    std::fs::write(dir.join("a.png"), lfs::test_pointer(4_000_000)).unwrap();
+    std::fs::write(dir.join("real.png"), media(1)).unwrap();
+    std::fs::write(dir.join("big.png"), vec![b'x'; 2000]).unwrap();
+    assert_eq!(lfs::pointer_of(&dir.join("a.png")).map(|p| p.size), Some(4_000_000));
+    assert_eq!((lfs::pointer_of(&dir.join("real.png")), lfs::pointer_of(&dir.join("big.png")), lfs::pointer_of(&dir.join("none.png")), lfs::pointer_of(dir.path())), (None, None, None, None));
+    assert_eq!(lfs::not_downloaded_words(&dir.join("a.png")).as_deref(), Some("“a.png” is not downloaded (4 MB): download it in Shale first"));
+    assert_eq!(lfs::not_downloaded_words(&dir.join("real.png")), None);
+}
+
 // spec: SYNC-016
 #[test]
 fn a_missing_git_lfs_is_reported_and_nothing_changes() {

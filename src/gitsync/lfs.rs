@@ -312,6 +312,28 @@ pub fn parse_pointer(bytes: &[u8]) -> Option<Pointer> {
     Some(Pointer { oid: oid?, size: size? })
 }
 
+/// The pointer a file at `path` holds, if it is one (SYNC-099). The one check of every reader of media files: the reading
+/// view's look-up (`media::look::Facts::of`), the exports, a mail attachment and the import all ask it. A file over 1 kB is
+/// never read. Blocking: for workers and jobs, not for a frame.
+pub fn pointer_of(path: &Path) -> Option<Pointer> {
+    std::fs::metadata(path).ok().filter(|m| m.is_file() && m.len() <= 1024)?;
+    parse_pointer(&crate::fsutil::read(path).ok()?)
+}
+
+/// The text of the pointer file of a real file of `size` bytes, as a clone without the download holds it (tests).
+#[cfg(test)]
+pub fn test_pointer(size: u64) -> String {
+    format!("{POINTER_VERSION}\noid sha256:{}\nsize {size}\n", "c".repeat(64))
+}
+
+/// What a job says of a file at `path` that is still a pointer, `None` for a real file (SYNC-099): "“x.png” is not
+/// downloaded (4 MB): download it in Shale first". Never the pointer's own text.
+pub fn not_downloaded_words(path: &Path) -> Option<String> {
+    let p = pointer_of(path)?;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Some(format!("“{name}” is not downloaded ({}): download it in Shale first", crate::media::download::size_text(p.size)))
+}
+
 /// The arguments of `git lfs pull` for one file of the vault (SYNC-020): `lfs pull
 /// --include=<path> --exclude=` (an empty exclude, so the repository's own `lfs.fetchexclude` does
 /// not keep the file back). The path is checked to stay in the vault (VAULT-018); the characters

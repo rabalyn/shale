@@ -191,6 +191,10 @@ impl<'a> Look<'a> {
         }
         let mut files = self.files.borrow_mut();
         let Some((rel, abs)) = file else { return Some(files.missing(&format!("missing: {}", l.target))) };
+        // an LFS pointer is no picture: the red text says it is not downloaded (SYNC-099)
+        if crate::gitsync::lfs::pointer_of(&abs).is_some() {
+            return Some(files.missing(&format!("not downloaded: {}", l.target)));
+        }
         let name = match files.named(&rel) {
             Some(n) => n,
             None => match picture_file(&abs) {

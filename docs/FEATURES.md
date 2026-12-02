@@ -2232,7 +2232,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 - **Media in Git LFS.** Audio, video, PDF and picture files are large, so they do not belong in the git history
   (#930: PDFs and pictures (pdf, png, jpg, jpeg, webp, gif, bmp) go to LFS too, small ones as well; SVG stays plain git;
   pictures and PDFs already committed as plain files stay so until they change, SYNC-096, SYNC-097; the block of a vault
-  set up by an older Shale is brought up to date by its next sync, SYNC-098).
+  set up by an older Shale is brought up to date by its next sync, SYNC-098); a picture or PDF that is not downloaded yet is left out of the exports with a warning and refused by mail, chat and import, SYNC-099).
   With `git-lfs` installed, a repository Shale creates (Connect on a folder that is no repository
   yet) stores media with Git LFS from the start, and for an existing repository Settings → Sync
   has the button **Store media with Git LFS**. The settings show whether git-lfs is installed
