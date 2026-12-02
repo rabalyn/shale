@@ -296,8 +296,9 @@ fn details_step(ui: &mut Ui, st: &mut TexState) {
     }
     theme::section(ui, "Language of your documents");
     ui.horizontal(|ui| {
-        crate::clickable::pointer(ui.radio_value(&mut st.setup.details.language, Language::De, "German (de)"));
-        crate::clickable::pointer(ui.radio_value(&mut st.setup.details.language, Language::En, "English (en)"));
+        for l in Language::ALL {
+            crate::clickable::pointer(ui.radio_value(&mut st.setup.details.language, l, l.label()));
+        }
     });
     theme::section(ui, "Department");
     ui.add(egui::TextEdit::singleline(&mut st.setup.details.department).hint_text("for example your department's name").desired_width(300.0));

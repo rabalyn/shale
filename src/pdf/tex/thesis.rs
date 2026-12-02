@@ -178,7 +178,8 @@ impl Thesis {
     pub fn new(i: Input) -> Thesis {
         let set_lang = match i.set.settings.language {
             Language::De => Lang::De,
-            Language::En => Lang::En,
+            // the captions and reference names exist in German and English only (TEX-045): the other languages of a set keep the English ones
+            Language::En | Language::Fr | Language::Es | Language::It | Language::Nl => Lang::En,
         };
         let lang = Lang::property(i.top).unwrap_or(set_lang);
         let style = i.opts.thesis.style.or_else(|| Style::property(i.top)).or_else(|| Style::named(&i.set.settings.citation_style)).unwrap_or_default();

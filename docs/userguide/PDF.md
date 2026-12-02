@@ -314,8 +314,8 @@ Settings → LaTeX.
 
    ![[setup-logo-drop.webm]]
 
-4. **Your details.** The **accent colour** (the colours of the templates as swatches with their codes,
-   `0a` to `11d`), the **language** of your documents (German or English), your **department** and,
+4. **Your details.** The **accent colour** (asked only for a set whose templates use one; the colours of the templates as swatches with their codes,
+   `0a` to `11d`), the **language** of your documents (German, English, French, Spanish, Italian or Dutch), your **department** and,
    if you like, your **name**. They are written to the set's `settings.toml` and are kept when the set is
    updated; the department and the name fill the fields of that name in the export dialog when a note
    gives none.
@@ -500,7 +500,7 @@ The set "Thesis (KOMA-Script)" is for a thesis at any university. It is a folder
   **institution** and **date** (empty: today), filled from the properties of the same names (see "How the
   note becomes the document"). The contents list the lists of figures and tables, the abbreviations and
   the glossary too.
-- A document gets the settings of the set: the language (`en` or `de`, for the words "Chapter" and
+- A document gets the settings of the set: the language (`en`, `de`, `fr`, `es`, `it` or `nl`, for the words "Chapter" and
   "Kapitel", the quotation marks and the hyphenation), the citation style, **the caption above a table
   and below a figure** (change `table_caption` and `figure_caption` to `above` or `below` when your
   institute asks for all captions on one side, see "Your choices"), and the fonts XCharter and Roboto
@@ -554,6 +554,16 @@ about 5 mm apart. Where the class puts it:
 In the export dialog a **Department logo** box appears when the set has a department logo: it is on by
 default and greyed out (off) for a kind that does not show it. The test page of the set shows it too.
 
+## Plain templates and their images
+
+A template does not need a class or package: a folder, a zip or a GitHub repository with only `.tex` files
+and their logos is imported as a template set too. Shale copies every picture a `\includegraphics{…}` in
+those files names (a PDF, PNG, JPG or EPS, with or without its extension, and in the folders of a
+`\graphicspath`) next to the files, so the logos on a title page are found. A name that leaves the
+template's folder (`..`, an absolute path) is not followed. Such a set has no document kinds yet: add one in
+the folder `kinds` of the set (see its `README.md`); **Test page** then compiles the first kind it has. **Update set** of
+a set that came from a file or folder imports it from there again, and says so when that file or folder is gone.
+
 ## Your choices: `settings.toml`
 
 Each set has its own `settings.toml`, which a re-import keeps:
@@ -561,7 +571,8 @@ Each set has its own `settings.toml`, which a re-import keeps:
 | Key | Meaning |
 |---|---|
 | `accent` | the accent colour of the templates; for tuda-ci `0a` to `0d` and `1a` to `11d` (default `9c`) |
-| `language` | `en` or `de`: the language of the documents (class option and babel) |
+| `language` | `en`, `de`, `fr`, `es`, `it` or `nl`: the language of the documents (class option and babel; the captions and cross-reference names of a thesis exist in German and English, the other languages use the English ones) |
+| `date` | text that fills the `date` field of a template when the note and the dialog give none (for example `Winter 2026`); empty: the class prints today's date |
 | `department` | used for the `department` field of a kind when a note and the dialog give none |
 | `author` | used for the `author` field of a kind when a note and the dialog give none |
 | `logo` | the logo file in `logo/`, set by **Choose logo…** |
