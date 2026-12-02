@@ -31,6 +31,8 @@ pub enum Cmd {
     Table,
     /// a carousel callout with an embed to fill: `> [!carousel]` and `> ![[]]` (EDIT-169)
     Carousel,
+    /// a callout of a built-in type as a block of its own; a selection becomes its body (EDIT-194)
+    Callout(crate::callout::Kind),
     /// a highlight colour; `None` takes the highlight off
     HighlightColour(Option<[u8; 3]>),
     /// a font colour; `None` takes it off
@@ -66,6 +68,7 @@ pub fn apply(cmd: Cmd, text: &str, sel: Range<usize>) -> Option<Out> {
         Cmd::Embed => Some(insert(text, sel.end, "[!", 2..2)),
         Cmd::Table => table(text, sel),
         Cmd::Carousel => Some(block_after(text, sel.end, CAROUSEL, Some(CAROUSEL.find("]]").unwrap_or(0)..CAROUSEL.find("]]").unwrap_or(0)))),
+        Cmd::Callout(kind) => Some(callout(text, sel, kind)),
         Cmd::Clear => clear(text, sel),
     }
 }
@@ -908,6 +911,60 @@ fn rule(text: &str, sel: Range<usize>) -> Option<Out> {
 /// The block of the carousel button: the callout line and a line with an empty embed, which the cursor goes into.
 const CAROUSEL: &str = "> [!carousel]\n> ![[]]\n";
 
+/// The word of the head line of a built-in callout type: its name (`[!tip]`, EDIT-158).
+pub(crate) fn callout_word(kind: crate::callout::Kind) -> &'static str {
+    crate::callout::WORDS.iter().find(|(k, _)| *k == kind).map_or("note", |(_, words)| words[0])
+}
+
+/// The callout button (EDIT-194): the head line `> [!type] ` as a block of its own, set off from the text
+/// around it by blank lines (a quote line right under a paragraph line would join it). With no selection the cursor goes
+/// after `] ` of the head, for the title. A selection becomes the body: the lines it touches (a selection that ends at the
+/// start of a line leaves that line out) are each prefixed with `> `, a blank one with `>`, and the cursor goes to the end of the body.
+fn callout(text: &str, sel: Range<usize>, kind: crate::callout::Kind) -> Out {
+    let head = format!("> [!{}] ", callout_word(kind));
+    let (start, _) = line_bounds(text, sel.start);
+    let last = if sel.end > sel.start && text[..sel.end].ends_with('\n') { sel.end - 1 } else { sel.end };
+    let (_, end) = line_bounds(text, last);
+    let body = &text[start..end];
+    let selected = sel.start < sel.end && !body.trim().is_empty();
+    // with no selection the block goes after the cursor's line (on a blank line it takes the place of the line)
+    let (from, to) = if selected {
+        (start, end)
+    } else if text[start..end].trim().is_empty() {
+        (start, end)
+    } else {
+        (end, end)
+    };
+    let mut out = String::from(&text[..from]);
+    if !out.is_empty() && !out.ends_with("\n\n") {
+        out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
+    }
+    out.push_str(&head);
+    let mut cursor = out.len();
+    if selected {
+        for line in body.split('\n') {
+            out.push('\n');
+            out.push_str(if line.trim().is_empty() { ">" } else { "> " });
+            out.push_str(line);
+        }
+        cursor = out.len();
+    }
+    let rest = &text[to..];
+    // the line break that ended the replaced line ends the block; a blank line separates it from what follows
+    let rest = rest.strip_prefix("\r\n").or_else(|| rest.strip_prefix('\n'));
+    match rest {
+        None => out.push('\n'),
+        Some(r) => {
+            out.push('\n');
+            if !r.is_empty() && !r.starts_with('\n') && !r.starts_with("\r\n") {
+                out.push('\n');
+            }
+            out.push_str(r);
+        }
+    }
+    (out, cursor..cursor)
+}
+
 /// The marker line of a page break, in the form Obsidian writes (PDF-020).
 const PAGE_BREAK: &str = "<div style=\"page-break-after: always;\"></div>\n";
 
@@ -1063,6 +1120,67 @@ mod tests {
         assert_eq!(text, "Intro\n\n> [!carousel]\n> ![[]]\n");
         assert_eq!(&text[sel.start - 3..sel.start], "![[");
         assert!(!works_in_a_cell(Cmd::Carousel));
+    }
+
+    /// The text and the selection of the callout button for `kind` on `text` with the selection `sel`.
+    fn callout_of(kind: crate::callout::Kind, text: &str, sel: Range<usize>) -> (String, Range<usize>) {
+        apply(Cmd::Callout(kind), text, sel).unwrap()
+    }
+
+    // spec: EDIT-194
+    #[test]
+    fn edit_194_the_callout_button_with_no_selection_writes_the_head_and_the_cursor_goes_after_the_bracket() {
+        use crate::callout::Kind;
+        let (text, sel) = callout_of(Kind::Tip, "", 0..0);
+        assert_eq!(text, "> [!tip] \n");
+        assert_eq!(sel, 9..9, "after `] ` on the head line");
+        // on a blank line it takes the line's place, after a paragraph it is a block of its own
+        let (text, sel) = callout_of(Kind::Warning, "Intro\n\n\nafter\n", 7..7);
+        assert_eq!(text, "Intro\n\n> [!warning] \n\nafter\n");
+        assert_eq!(&text[..sel.start], "Intro\n\n> [!warning] ");
+        let (text, sel) = callout_of(Kind::Note, "Intro", 5..5);
+        assert_eq!(text, "Intro\n\n> [!note] \n");
+        assert_eq!(sel, 17..17);
+        // every built-in type writes its own word, not an alias
+        for kind in Kind::BUILTIN {
+            assert_eq!(callout_of(kind, "", 0..0).0, format!("> [!{}] \n", callout_word(kind)));
+        }
+        assert_eq!(callout_word(Kind::Abstract), "abstract");
+        assert!(!works_in_a_cell(Cmd::Callout(Kind::Note)));
+    }
+
+    // spec: EDIT-194
+    #[test]
+    fn edit_194_a_callout_in_the_middle_of_a_paragraph_splits_it_into_blocks_with_blank_lines_between() {
+        use crate::callout::Kind;
+        let (text, sel) = callout_of(Kind::Info, "one\ntwo\nthree\n", 5..5);
+        assert_eq!(text, "one\ntwo\n\n> [!info] \n\nthree\n", "the quote does not join the line under it");
+        assert_eq!(&text[..sel.start], "one\ntwo\n\n> [!info] ");
+        let (text, _) = callout_of(Kind::Info, "one\n\ntwo\n", 1..1);
+        assert_eq!(text, "one\n\n> [!info] \n\ntwo\n", "blank lines are not doubled");
+        let (text, _) = callout_of(Kind::Info, "one\r\ntwo\r\n", 1..1);
+        assert!(text.starts_with("one\n\n> [!info] \n"), "{text:?}");
+    }
+
+    // spec: EDIT-194
+    #[test]
+    fn edit_194_a_selection_becomes_the_body_with_a_quote_mark_on_every_line_and_the_cursor_at_its_end() {
+        use crate::callout::Kind;
+        // one line, selected in part: the whole line is the body
+        let (text, sel) = callout_of(Kind::Quote, "Intro\n\nsome words here\n\nafter", 8..13);
+        assert_eq!(text, "Intro\n\n> [!quote] \n> some words here\n\nafter");
+        assert_eq!(&text[sel.start..], "\n\nafter", "at the end of the body");
+        // several lines, a blank one between; the selection starts and ends mid-line
+        let (text, sel) = callout_of(Kind::Danger, "a\nb1\n\nb2\nc\n", 3..8);
+        assert_eq!(text, "a\n\n> [!danger] \n> b1\n>\n> b2\n\nc\n");
+        assert_eq!(&text[..sel.start], "a\n\n> [!danger] \n> b1\n>\n> b2");
+        // a selection that ends at the start of a line leaves that line out
+        let (text, _) = callout_of(Kind::Note, "x\ny\nz\n", 0..4);
+        assert_eq!(text, "> [!note] \n> x\n> y\n\nz\n");
+        // the end of the text: the cursor is at the end of the body
+        let (text, sel) = callout_of(Kind::Note, "x\ny", 0..3);
+        assert_eq!(text, "> [!note] \n> x\n> y\n");
+        assert_eq!(sel, 18..18);
     }
 
     /// Apply with the selection marked in `src` by `[` and `]` (a cursor by `|`); the result in the same notation.
