@@ -68,14 +68,19 @@ fn dms_006_the_stack_answers_api_version_10_and_holds_the_seed() {
     assert_eq!(duplicates[0]["title"], "Rechnung Müller & Söhne März 2024");
 }
 
-/// A token of the admin (`POST /api/token/`, basic authentication as the seed does), and a client that uses it.
-fn client(dir: &test_dir::TestDir) -> Client {
+/// A token of the admin (`POST /api/token/`, basic authentication as the seed does).
+fn token() -> String {
     let acct = dav::Account { url: server(), username: "admin".into(), password: Secret::new("shale-test-pw") };
     let r = dav::request_bytes("POST", &format!("{}/api/token/", server()), &["Content-Type: application/json", "Accept: application/json; version=10"], r#"{"username":"admin","password":"shale-test-pw"}"#, &acct, 100_000)
         .unwrap_or_else(|e| panic!("Paperless does not answer: {e}. {HELP}"));
     assert_eq!(r.status, 200);
     let token: Value = serde_json::from_slice(&r.body).unwrap();
-    Client::new(&server(), Secret::new(token["token"].as_str().expect("a token"))).unwrap().with_temp(dir.path().join("spool"))
+    token["token"].as_str().expect("a token").to_string()
+}
+
+/// A client that uses the token of the admin.
+fn client(dir: &test_dir::TestDir) -> Client {
+    Client::new(&server(), Secret::new(&token())).unwrap().with_temp(dir.path().join("spool"))
 }
 
 /// A one-page PDF with a line of text that is different on every run (so it is never a duplicate of an earlier run).
@@ -194,4 +199,19 @@ fn dms_019_an_upload_is_consumed_found_as_a_duplicate_and_can_be_forced_on_the_r
     }
     assert!(matches!(forced, Ok(Uploaded::Done { .. })), "{forced:?}");
     assert!(std::fs::read_dir(dir.path().join("spool")).map(|d| d.count()).unwrap_or(0) == 0, "no copy is left in the spool");
+}
+
+// spec: DMS-034, DMS-036
+#[test]
+#[ignore = "needs tests/paperless-env/paperless-env.sh up"]
+fn dms_034_the_completion_backend_lists_a_seeded_document_with_its_names_and_names_a_refused_token() {
+    crate::env_lock::hold();
+    let token = token();
+    let backend = super::completion::server_backend(server(), move || Some(Secret::new(&token)));
+    let rows = backend("Caf").unwrap();
+    let cafe = rows.iter().find(|r| r.title == "Café Zürich – Quittung").unwrap_or_else(|| panic!("{rows:?}"));
+    assert!(cafe.detail.starts_with("2024-05-17"), "{}", cafe.detail);
+    assert!(rows.len() <= super::completion::MAX_LIST);
+    let refused = super::completion::server_backend(server(), || Some(Secret::new("not-a-token")));
+    assert_eq!(refused("Caf"), Err("token refused".to_string()));
 }
