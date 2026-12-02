@@ -6,7 +6,7 @@ description: Orchestrate a batch of Shale issues from one session in batch mode 
 # Lead session (FORGE-022)
 
 You plan, start the subagents, review, merge their work into the batch and hand the finished batch to
-the main orchestrator, who is the only session that runs `scripts/land.sh` (#974, FORGE-031; if you
+the main orchestrator, who is the only session that runs `scripts/land.sh` (#974, FORGE-033; if you
 ARE the main orchestrator, see "Main orchestrator" at the end). You do not write the code yourself. Follow `CLAUDE.md` throughout, above all "Sessions side by side"
 (FORGE-021) and FORGE-011.
 
@@ -142,7 +142,7 @@ merge the new `origin/main` into any work you continue.
 
 ## Main orchestrator (when this session IS the designated one)
 
-Today the "Matrix lead / main orchestrator" (FORGE-031, #974). Besides its own batch you integrate:
+Today the "Matrix lead / main orchestrator" (FORGE-033, #974). Besides its own batch you integrate:
 
 1. Keep a local branch `dev/integration` from `origin/main` (never pushed, no upstream; work in a
    worktree of your own, not the main checkout). Merge every `ready: <branch> at <sha>` into it
