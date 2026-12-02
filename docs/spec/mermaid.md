@@ -51,4 +51,4 @@ The work is in three parts: part 1 (MERM-001 to MERM-009 and MERM-017 to MERM-02
 
 | ID | Rule | Status | Code | Test |
 |---|---|---|---|---|
-| MERM-016 | The docs keep their fenced `mermaid` blocks (`docs/dataflow/`, the specs), drawn by GitHub and by Shale, with no generated SVG files; the user guide says which diagram types Shale draws, which stay code and why, and that a rendering is close to Mermaid's but not identical; EDIT-032 and FEATURES.md name the same list. (#738) | SHOULD BE | `docs/` | — |
+| MERM-016 | The docs keep their fenced `mermaid` blocks (`docs/dataflow/`, the specs), drawn by GitHub and by Shale, with no generated SVG files; the user guide says which diagram types Shale draws, which stay code and why, and that a rendering is close to Mermaid's but not identical; EDIT-032 and FEATURES.md name the same list. (#738) | IS NOW | `docs/` | process: checked by review of `docs/userguide/Diagrams.md`, EDIT-032 and FEATURES.md on 2026-12-02; `docs/dataflow/` holds no generated SVG files |

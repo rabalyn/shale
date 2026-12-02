@@ -19,7 +19,9 @@ A fenced block whose language is `mermaid` is a **diagram**, as in Obsidian: a f
 | Class diagram | `classDiagram` | classes with their members, inheritance, composition, dependency, cardinalities |
 | ER diagram | `erDiagram` | entities with attributes and keys, the relations with their crow's feet |
 
-Every other kind of Mermaid diagram (Gantt, mind map, timeline, Git graph and the rest) stays its code block for now; they are wanted later.
+Every other kind of Mermaid diagram (Gantt, mind map, timeline, Git graph and the rest) stays its code block for now: the renderer built into Shale does not draw them yet, and a diagram shown as code is better than one drawn wrong. They are wanted later.
+
+Shale draws a diagram with a renderer of its own, not with Mermaid itself, so the picture is close to what Mermaid (in Obsidian or on GitHub) draws but not identical: the layout, the spacing and the line routes can differ a little.
 
 ```mermaid
 flowchart LR
