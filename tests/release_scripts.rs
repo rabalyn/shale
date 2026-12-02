@@ -182,6 +182,13 @@ fn forge_002_a_manual_run_can_choose_its_env_suites() {
     assert!(job.contains("ENV_SUITES_INPUT: ${{ github.event.inputs.env_suites }}"), "the input goes through env:, not into the script");
     assert!(job.contains("if [ -n \"$ENV_SUITES_INPUT\" ]; then"), "an empty input must not be exported (it would run no suite)");
     assert!(job.contains("exit 2"), "an invalid input is refused with exit 2");
+    // #855: the Matrix fallback is not asked for by a manual run with suites; such a run without an engine fails
+    let fallback = job.split("- name: ").find(|s| s.starts_with("Matrix tests against the homelab stack")).expect("matrix fallback step");
+    let fallback_if = fallback.lines().find(|l| l.trim_start().starts_with("if:")).unwrap();
+    assert!(fallback_if.contains("github.event_name != 'workflow_dispatch' || github.event.inputs.env_suites == ''"), "the matrix fallback must skip a dispatch with env_suites: {fallback_if}");
+    let fail = job.split("- name: ").find(|s| s.starts_with("Fail a manual run whose suites found no container engine")).expect("no-engine failure step");
+    assert!(fail.contains("github.event.inputs.env_suites != ''") && fail.contains("none was found here") && fail.contains("exit 1"), "a no-engine dispatch with suites must fail: {fail}");
+    assert!(job.contains("netavark aardvark-dns iptables"), "netavark needs iptables to start a container's network");
 }
 
 // spec: FORGE-023 (#149): git's arguments show in the process list, so the tokens of the Forgejo jobs

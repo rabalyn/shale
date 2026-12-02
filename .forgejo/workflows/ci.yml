@@ -432,7 +432,9 @@ jobs:
           # netavark + aardvark-dns: bookworm's podman is not told to pull them in and falls back to CNI
           # without the dnsname plugin, so containers of a compose stack cannot resolve each other's
           # service names (zammad-init waited for zammad-postgresql forever, #855)
-          (apt-get update -qq && apt-get install -y -qq --no-install-recommends podman catatonit netavark aardvark-dns python3-pip openssl curl netcat-openbsd util-linux openssh-client git-lfs zstd >/dev/null) \
+          # iptables: netavark runs it to set up a container's network; without it every `podman run` ends in
+          # "Error: netavark: No such file or directory (os error 2)" (#855)
+          (apt-get update -qq && apt-get install -y -qq --no-install-recommends podman catatonit netavark aardvark-dns iptables python3-pip openssl curl netcat-openbsd util-linux openssh-client git-lfs zstd >/dev/null) \
             || echo "Could not install Podman here."
           # bookworm's podman-compose (1.0.3) does not know `network_mode: "service:…"`, which the mail
           # stack uses: a pinned newer one from PyPI
@@ -462,6 +464,12 @@ jobs:
           printf '[storage]\ndriver = "vfs"\nrunroot = "/run/containers/storage"\ngraphroot = "/var/lib/containers/storage"\n' > /etc/containers/storage.conf
           # netavark is the backend with container DNS (aardvark-dns); set it explicitly (#855)
           printf '[network]\nnetwork_backend = "netavark"\n' > /etc/containers/containers.conf
+          # say it when a helper is missing, instead of a bare netavark error later (#855)
+          if command -v podman >/dev/null 2>&1; then
+            for helper in /usr/lib/podman/netavark /usr/lib/podman/aardvark-dns /usr/sbin/iptables; do
+              [ -x "$helper" ] || echo "Missing $helper: containers with a network cannot start (#855)"
+            done
+          fi
           # a graphroot kept from an earlier run may have pinned podman to "cni" in its state database
           # (libpod/bolt_state.db; the job container's own containers are gone, images are not in it):
           # only on a mismatch drop that database, never the images
@@ -547,10 +555,18 @@ jobs:
       # engine, so where the step above did not run (no engine), it runs here on its own. With an engine it ran
       # in the step above with the others. Without the test accounts it says SKIPPED (the stack is on the LAN).
       - name: Matrix tests against the homelab stack
-        if: steps.engine.outputs.engine == 'none'
+        # not on a manual run that names suites: those were asked for, this one was not (#855)
+        if: steps.engine.outputs.engine == 'none' && (github.event_name != 'workflow_dispatch' || github.event.inputs.env_suites == '')
         env:
           SHALE_ENV_TESTS_SUITES: matrix_env
         run: sh .forgejo/scripts/env-tests.sh run
+
+      # a manual run that names suites needs a container engine: ending green without them would hide that (#855)
+      - name: Fail a manual run whose suites found no container engine
+        if: steps.engine.outputs.engine == 'none' && github.event_name == 'workflow_dispatch' && github.event.inputs.env_suites != ''
+        run: |
+          echo "::error::the requested suites need a container engine, none was found here"
+          exit 1
 
       # the storage is kept between runs (ADR-0022): drop the images nothing is tagged as any more (the
       # TeX image a --refresh replaced, older test images), so it does not grow run by run
