@@ -330,8 +330,8 @@ fn net_013_the_task_of_a_scan_ends_when_the_vault_is_dropped_and_the_new_vault_c
 
 // The file watching (NET-020, NET-021): a fake watcher whose events the test sends itself.
 
-use super::rescan_watch::{Source, QUIET, QUIET_MAX, RESCAN_SLOW};
-use crate::vault_watch::{Signal, Sink};
+use super::rescan_watch::{Source, WatchState, QUIET, QUIET_MAX, RESCAN_SLOW};
+use crate::vault_watch::{Signal, Sink, StartError};
 
 /// A watcher source for a test: the sink the app gave the watcher, and how often one was started.
 struct Fake {
@@ -349,7 +349,7 @@ impl Fake {
             move |_, got| {
                 n.fetch_add(1, Ordering::SeqCst);
                 if fails {
-                    return Err("no more watches".to_string());
+                    return Err(StartError { reason: "no more watches".into(), hint: Some("raise fs.inotify.max_user_watches".into()) });
                 }
                 *s.lock().unwrap() = Some(got);
                 Ok(Box::new(()))
@@ -471,6 +471,44 @@ fn net_021_a_watcher_error_falls_back_to_the_3_second_poll() {
     frames_until(&mut app, "the scan after the error did not find the note", |a| a.vault.as_ref().unwrap().notes.contains_key(Path::new("Before.md")));
     assert_eq!(app.rescan.watch.mode_name(), "polling");
     assert_eq!(app.rescan.interval(), Duration::from_secs(3));
+}
+
+// spec: NET-022
+#[test]
+fn net_022_a_running_watcher_is_reported_as_watched() {
+    let (app, _d, _fake, _ctx) = watched("state-watched", None, false, "watching");
+    assert_eq!(app.vault_watch_state(), WatchState::Watched);
+    assert!(ShaleApp::watching_text(&app.vault_watch_state()).contains("30 seconds"));
+}
+
+// spec: NET-022
+#[test]
+fn net_022_a_share_is_reported_as_polled_with_its_reason_and_no_hint() {
+    let (app, _d, _fake, _ctx) = watched("state-share", Some("the vault is on a network folder (nfs4)"), false, "polling");
+    assert_eq!(app.vault_watch_state(), WatchState::Polled { reason: "the vault is on a network folder (nfs4)".into(), hint: None });
+    assert!(ShaleApp::watching_text(&app.vault_watch_state()).contains("3 seconds"));
+}
+
+// spec: NET-022
+#[test]
+fn net_022_a_watcher_that_cannot_start_is_reported_with_the_system_s_reason_and_hint() {
+    let (app, _d, _fake, _ctx) = watched("state-cannot", None, true, "polling");
+    assert_eq!(app.vault_watch_state(), WatchState::Polled { reason: "no more watches".into(), hint: Some("raise fs.inotify.max_user_watches".into()) });
+}
+
+// spec: NET-022
+#[test]
+fn net_022_a_watcher_error_is_reported_as_the_reason_of_the_poll() {
+    let (mut app, _d, fake, _ctx) = watched("state-error", None, false, "watching");
+    fake.send(Signal::Failed("the watch was removed".into()));
+    frames_until(&mut app, "the error did not switch to the poll", |a| a.rescan.watch.mode_name() == "polling");
+    match app.vault_watch_state() {
+        WatchState::Polled { reason, hint } => {
+            assert!(reason.contains("the watch was removed"), "{reason}");
+            assert_eq!(hint, None);
+        }
+        other => panic!("expected the poll, got {other:?}"),
+    }
 }
 
 // spec: NET-020, DATA-003

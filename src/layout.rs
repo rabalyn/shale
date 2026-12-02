@@ -51,6 +51,7 @@ pub enum Icon {
     FocusTimer,
     Keymap,
     Unlinked,
+    Trash,
     /// the vault switcher (VAULT-030)
     Vault,
     /// a symbolic link in the file list: two links of a chain (VAULT-008)
@@ -116,6 +117,18 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
             }
             p.line_segment([cx + Vec2::new(-w * 0.1, 0.0), cx + Vec2::new(-w * 0.03, 0.0)], s);
             p.line_segment([cx + Vec2::new(w * 0.03, 0.0), cx + Vec2::new(w * 0.1, 0.0)], s);
+        }
+        Icon::Trash => {
+            // a bin: the lid with its handle and the tapering body
+            p.line_segment([cx + Vec2::new(-w * 0.3, -w * 0.22), cx + Vec2::new(w * 0.3, -w * 0.22)], s);
+            p.line_segment([cx + Vec2::new(-w * 0.1, -w * 0.22), cx + Vec2::new(-w * 0.1, -w * 0.32)], s);
+            p.line_segment([cx + Vec2::new(w * 0.1, -w * 0.22), cx + Vec2::new(w * 0.1, -w * 0.32)], s);
+            p.line_segment([cx + Vec2::new(-w * 0.1, -w * 0.32), cx + Vec2::new(w * 0.1, -w * 0.32)], s);
+            let body = [cx + Vec2::new(-w * 0.24, -w * 0.22), cx + Vec2::new(-w * 0.18, w * 0.32), cx + Vec2::new(w * 0.18, w * 0.32), cx + Vec2::new(w * 0.24, -w * 0.22)];
+            for pair in body.windows(2) {
+                p.line_segment([pair[0], pair[1]], s);
+            }
+            p.line_segment([cx + Vec2::new(0.0, -w * 0.1), cx + Vec2::new(0.0, w * 0.2)], s);
         }
         Icon::LocalGraph => {
             // the graph around one note: a ring of neighbours round the note in the middle
@@ -671,6 +684,7 @@ impl ShaleApp {
             Item::Boards => self.actions.push(Action::ShowView(View::Boards)),
             Item::Keymap => self.actions.push(Action::ShowView(View::Keymap)),
             Item::Unlinked => self.actions.push(Action::ShowView(View::Unlinked)),
+            Item::Trash => self.actions.push(Action::ShowView(View::Trash)),
             Item::Social => self.actions.push(Action::ShowView(View::Social(None))),
             Item::Chat => self.actions.push(Action::ShowView(View::Chat(None))),
             Item::Import => self.open_import(vec![], vec![], None),
@@ -706,6 +720,7 @@ impl ShaleApp {
             View::Boards => "Boards".into(),
             View::Keymap => "Keymap".into(),
             View::Unlinked => "Unlinked notes".into(),
+            View::Trash => "Trash".into(),
             View::Calendar => "Calendar".into(),
             View::Mail => "Mail".into(),
             View::SettingsFile => "Settings file".into(),
@@ -1014,6 +1029,7 @@ impl ShaleApp {
             View::Boards => self.boards_view(ui),
             View::Keymap => self.keymap_view_tab(ui),
             View::Unlinked => self.unlinked_view(ui),
+            View::Trash => self.trash_tab(ui),
             View::SettingsFile => self.settings_file_view(ui),
             View::Social(f) => self.social_view(ui, f.clone()),
             View::Chat(c) => self.chat_view(ui, c.clone()),

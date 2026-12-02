@@ -217,6 +217,7 @@ impl ShaleApp {
                 Item::Boards => cur == Some(View::Boards),
                 Item::Keymap => cur == Some(View::Keymap),
                 Item::Unlinked => cur == Some(View::Unlinked),
+                Item::Trash => cur == Some(View::Trash),
                 Item::Social => matches!(cur, Some(View::Social(_))),
                 Item::Chat => matches!(cur, Some(View::Chat(_))),
                 Item::Import => matches!(self.modal, Some(Modal::Import(_))),

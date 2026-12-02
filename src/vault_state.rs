@@ -641,6 +641,7 @@ impl SavedTab {
     pub const BOARDS: &'static str = "boards";
     pub const KEYMAP: &'static str = "keymap";
     pub const UNLINKED: &'static str = "unlinked";
+    pub const TRASH: &'static str = "trash";
     pub const SETTINGS_FILE: &'static str = "settings_file";
 }
 

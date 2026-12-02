@@ -47,6 +47,8 @@ pub enum View {
     Keymap,
     /// the notes and drawings no link connects (NAV-072); its state is `ShaleApp::unlinked`
     Unlinked,
+    /// the trash of the vault, with Restore and Empty trash now (VAULT-056); its state is `ShaleApp::trash_view`
+    Trash,
     Calendar,
     Mail,
     /// Mastodon / Bluesky feeds: the feed of this tab (None: not chosen yet, the last one is shown)
@@ -278,6 +280,7 @@ impl egui::DroppedFile for ScriptDrop {
 }
 
 pub use crate::settings::SettingsTab;
+pub use rescan_watch::WatchState;
 
 pub enum Modal {
     /// The picker window (`Space f f`, NAV-020)
@@ -310,8 +313,6 @@ pub enum Modal {
     DataUsage,
     /// the deleted notes (SYNC-040); its state is `ShaleApp::history.deleted`
     History,
-    /// the Trash view of the vault (VAULT-056); its state is `ShaleApp::trash_view`
-    Trash,
     /// the comparison of two versions of a note (HIST-008); its state is `ShaleApp::history.changes`
     Changes,
     /// a conflict copy next to its original (NET-015)
@@ -520,7 +521,7 @@ pub enum Action {
     Trash(PathBuf),
     /// put the item moved to the trash last (in this session) back where it was (VAULT-020)
     RestoreTrashed,
-    /// open the Trash view (VAULT-056)
+    /// open the Trash tab (VAULT-056)
     OpenTrash,
     NewFolder(PathBuf),
     OpenVault(PathBuf),
@@ -699,7 +700,7 @@ pub struct ShaleApp {
     pub toasts: Vec<(String, Instant)>,
     /// What this session moved to the trash, newest last: where it is in `.trash/` (VAULT-020).
     pub trashed: Vec<PathBuf>,
-    /// The Trash view and the automatic emptying of the trash (VAULT-056, VAULT-058).
+    /// The Trash tab and the automatic emptying of the trash (VAULT-056, VAULT-058).
     pub trash_view: crate::trash::View,
     trash_auto: trash_ui::Auto,
     rescan: rescan::RescanState,
@@ -1207,6 +1208,7 @@ impl ShaleApp {
             }
             Some("graph") => self.show_view(View::Graph, false),
             Some("unlinked") => self.show_view(View::Unlinked, false),
+            Some("trash") => self.show_view(View::Trash, false),
             Some("boards") => self.show_view(View::Boards, false),
             // the keyboard of the Keymap tab: `keymap`, or `keymap:<system>:<layer>` (KEY-059)
             Some(v) if v == "keymap" || v.starts_with("keymap:") => {
@@ -1526,6 +1528,7 @@ impl ShaleApp {
                 }
                 View::Unlinked
             }
+            SavedTab::TRASH => View::Trash,
             SavedTab::KEYMAP => View::Keymap,
             SavedTab::SETTINGS_FILE => View::SettingsFile,
             _ => return,
@@ -1538,6 +1541,10 @@ impl ShaleApp {
     /// a search result, the quick switcher, the file tree or the history never take its place. The
     /// one exception is a pinned Chat tab, which shows another room itself.
     pub fn show_view(&mut self, view: View, new_tab: bool) {
+        // the trash is read again whenever it is shown (VAULT-056)
+        if view == View::Trash {
+            self.trash_view.loaded = false;
+        }
         if self.tabbar.tabs.is_empty() || new_tab {
             self.tabbar.new_tab(view);
             return;

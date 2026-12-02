@@ -146,6 +146,11 @@ pub(super) fn scan(input: ScanInput, probes: Vec<DrawingProbe>) -> Outcome {
 }
 
 impl ShaleApp {
+    /// Whether the open vault is watched by the system or polled, and why (NET-022).
+    pub fn vault_watch_state(&self) -> super::rescan_watch::WatchState {
+        self.rescan.watch.state()
+    }
+
     /// Each frame: take in the result of a running scan, and start the next one when its time has
     /// come. Only one runs at a time, and the wait grows with the time a scan took (NET-013).
     pub(super) fn rescan_tick(&mut self, ctx: &egui::Context) {

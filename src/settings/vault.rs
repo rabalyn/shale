@@ -89,6 +89,7 @@ impl ShaleApp {
         changed |= self.media_folder_ui(ui);
         changed |= self.callout_types_ui(ui);
         changed |= self.export_fonts_ui(ui);
+        self.watching_ui(ui);
         changed |= self.trash_setting_ui(ui);
         self.names_check_ui(ui);
         self.outside_check_ui(ui);
@@ -237,6 +238,32 @@ impl ShaleApp {
         changed
     }
 
+    /// Whether the vault is watched by the system or polled, with the reason, and the hint when a
+    /// limit of the system stopped the watcher (NET-022).
+    fn watching_ui(&self, ui: &mut Ui) {
+        crate::theme::section(ui, "Changes made outside Shale");
+        let state = self.vault_watch_state();
+        anchor(ui, "vault.watching", |ui| {
+            ui.label(Self::watching_text(&state));
+        });
+        if let crate::app::WatchState::Polled { reason, hint } = &state {
+            crate::theme::hint(ui, &format!("Why: {reason}."));
+            if let Some(hint) = hint {
+                crate::theme::problem(ui, hint.clone());
+            }
+        }
+    }
+
+    /// The one line of the state of the watching (NET-022).
+    pub(crate) fn watching_text(state: &crate::app::WatchState) -> &'static str {
+        use crate::app::WatchState::*;
+        match state {
+            Checking => "Checking whether the vault can be watched…",
+            Watched => "The system tells Shale at once when a file of the vault changes; the folder is also checked every 30 seconds.",
+            Polled { .. } => "The vault is checked for changes every 3 seconds (it is not watched by the system).",
+        }
+    }
+
     /// The trash of the vault: whether and when it is emptied (CFG-092, VAULT-058). True when the setting changed.
     fn trash_setting_ui(&mut self, ui: &mut Ui) -> bool {
         crate::theme::section(ui, "Trash");
@@ -260,7 +287,7 @@ impl ShaleApp {
         });
         crate::theme::hint(
             ui,
-            "What you delete goes to .trash/<date>/ in the vault. Right-click the empty space of the file list and choose Trash… to see it and put things back. Days older than this setting are emptied for good (30 days by default).",
+            "What you delete goes to .trash/<date>/ in the vault. Click the Trash icon of the sidebar, or right-click the empty space of the file list and choose Trash…, to see it, put things back and empty it. Days older than this setting are emptied for good (30 days by default).",
         );
         changed
     }

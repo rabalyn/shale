@@ -27,6 +27,8 @@ pub enum Item {
     Keymap,
     /// the notes and drawings no link connects (NAV-072)
     Unlinked,
+    /// the trash of the vault (VAULT-056)
+    Trash,
     Import,
     Drawing,
     NewNote,
@@ -36,7 +38,7 @@ pub enum Item {
 
 impl Item {
     /// All items in their default order: the ribbon's, then the panels'.
-    pub const ALL: [Item; 24] = [
+    pub const ALL: [Item; 25] = [
         Item::Files,
         Item::Search,
         Item::Tags,
@@ -50,6 +52,7 @@ impl Item {
         Item::Chat,
         Item::Keymap,
         Item::Unlinked,
+        Item::Trash,
         Item::Import,
         Item::Drawing,
         Item::NewNote,
@@ -99,6 +102,7 @@ impl Item {
             Item::NewNote => "new-note",
             Item::Keymap => "keymap",
             Item::Unlinked => "unlinked",
+            Item::Trash => "trash",
             Item::Panel(RightPanel::Backlinks) => "panel:backlinks",
             Item::Panel(RightPanel::Outgoing) => "panel:outgoing",
             Item::Panel(RightPanel::Outline) => "panel:outline",
@@ -132,6 +136,7 @@ impl Item {
             Item::NewNote => Icon::NewNote,
             Item::Keymap => Icon::Keymap,
             Item::Unlinked => Icon::Unlinked,
+            Item::Trash => Icon::Trash,
             Item::Panel(RightPanel::Backlinks) => Icon::Backlinks,
             Item::Panel(RightPanel::Outgoing) => Icon::Outgoing,
             Item::Panel(RightPanel::Outline) => Icon::Outline,
@@ -162,6 +167,7 @@ impl Item {
             Item::NewNote => "New note",
             Item::Keymap => "Keymap",
             Item::Unlinked => "Unlinked notes",
+            Item::Trash => "Trash",
             Item::Panel(RightPanel::Backlinks) => "Backlinks panel",
             Item::Panel(RightPanel::Outgoing) => "Outgoing links panel",
             Item::Panel(RightPanel::Outline) => "Outline panel",
@@ -191,6 +197,7 @@ impl Item {
             Item::NewNote => "New note (Ctrl+N)",
             Item::Keymap => "Keymap: the keyboard with every shortcut (Ctrl+Shift+Y)",
             Item::Unlinked => "Unlinked notes: notes and drawings without links",
+            Item::Trash => "Trash: what you deleted, to put back or remove for good",
             Item::Panel(RightPanel::Backlinks) => "Backlinks and unlinked mentions",
             Item::Panel(RightPanel::Outgoing) => "Outgoing links",
             Item::Panel(RightPanel::Outline) => "Outline of the note",
@@ -529,7 +536,7 @@ mod tests {
     fn lay_002_a_stored_order_with_unknown_missing_and_double_ids_is_repaired() {
         assert_eq!(Layout::from_config(&Config::default()), Layout::default(), "nothing stored: the default");
         let d = Layout::default();
-        assert_eq!((d.ribbon.len(), d.views.len(), d.views[0].icons.len(), d.views[0].active), (15, 1, 8, p(Backlinks)), "default: all eight panels in one view");
+        assert_eq!((d.ribbon.len(), d.views.len(), d.views[0].icons.len(), d.views[0].active), (16, 1, 8, p(Backlinks)), "default: all eight panels in one view");
         let l = Layout::from_config(&cfg_with(&["mail", "bogus", "files", "mail", "", "new-note", "panel:outline"], &[]));
         assert_eq!(&l.ribbon[..4], [Item::Mail, Item::Files, Item::NewNote, p(Outline)], "the stored order is kept");
         let rest: Vec<Item> = Item::ALL.into_iter().filter(|i| !i.is_panel() && *i != Item::Chat && ![Item::Mail, Item::Files, Item::NewNote].contains(i)).collect();
@@ -567,7 +574,7 @@ mod tests {
         let before = l.clone();
         mv(&mut l, Item::NewNote, Dest::Ribbon(1)).unwrap();
         assert_eq!(l, before, "dropping an icon right after itself changes nothing");
-        assert_eq!(l.ribbon.len(), 15);
+        assert_eq!(l.ribbon.len(), 16);
     }
 
     // spec: LAY-005

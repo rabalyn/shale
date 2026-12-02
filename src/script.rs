@@ -760,6 +760,7 @@ mod tests {
                     "notification-dnd",
                     "graph",
                     "unlinked",
+                    "trash",
                     "boards",
                     "drawing",
                     "reading",

@@ -1050,7 +1050,6 @@ impl ShaleApp {
             | Modal::Social(_)
             | Modal::DataUsage
             | Modal::History
-            | Modal::Trash
             | Modal::Changes
             | Modal::Conflict(_)
             | Modal::SyncWizard => {}
@@ -1175,9 +1174,6 @@ impl ShaleApp {
         }
         if let Modal::History = &modal {
             keep = self.history_dialog(&ctx);
-        }
-        if let Modal::Trash = &modal {
-            keep = self.trash_dialog(&ctx);
         }
         if let Modal::Changes = &modal {
             keep = self.history_changes_dialog(&ctx);
