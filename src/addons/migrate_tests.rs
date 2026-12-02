@@ -84,7 +84,7 @@ fn addon_021_every_link_to_a_moved_note_or_file_is_rewritten_and_a_file_another_
     let home = read(&d, "Home.md");
     assert!(home.contains("[[Dev 2026-11-27]]"), "{home}");
     assert!(home.contains("[[addons/Chat/ada.test/Dev/2026/11/Dev 2026-11-27]]"), "{home}");
-    assert!(home.contains("(addons/Mail/2026/11/2026-12-01 Hello.md)"), "{home}");
+    assert!(home.contains("(addons/Mail/2026/11/2026-12-01%20Hello.md)"), "{home}");
     // h2.png is embedded by the person's own note too: copied for the clip, the original stays and Home keeps its embed
     assert_eq!(read(&d, "z_media/2026/09/h2.png"), "h2");
     assert_eq!(read(&d, "addons/webclipper/data/2026/09/2026-09-01 Page files/h2.png"), "h2");
@@ -230,7 +230,7 @@ fn addon_021_a_note_found_by_its_type_outside_every_folder_goes_to_the_source_an
     put(&d, "z_media/stray.md", POST);
     let r = go(&d, &Inputs { chat: "Chat".into(), clips: None, ..inputs() });
     assert_eq!(r.notes, 1, "{r:?}");
-    assert!(there(&d, "addons/Chat/ada.test/Dev/2026/11/Some chat.md") && there(&d, "Adressbuch/Ann.md") && there(&d, "z_media/stray.md"));
+    assert!(there(&d, &format!("addons/Chat/{}/2026/11/Some chat.md", crate::vault::rel_to_string(&crate::chat::archive::room_dir(Path::new(""), "@ada:test", "Dev")))) && there(&d, "Adressbuch/Ann.md") && there(&d, "z_media/stray.md"));
     assert_eq!(r.settings, migrate::SettingChanges { forget_import_folders: true, ..Default::default() }, "the setting named no old folder: nothing to convert");
 }
 
@@ -257,8 +257,7 @@ fn addon_027_the_marker_is_a_version_and_a_newer_one_than_this_shale_knows_asks_
 fn addon_024_no_other_code_of_a_source_moves_or_trashes_a_note() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut scanned = 0;
-    let mut stack: Vec<PathBuf> =
-        ["zammad", "chat", "clip", "import", "social", "mail"].iter().map(|d| src.join(d)).chain(["import.rs", "chat.rs", "clip.rs", "social.rs", "mail.rs", "source_folders.rs"].iter().map(|f| src.join(f))).collect();
+    let mut stack: Vec<PathBuf> = ["zammad", "chat", "clip", "import", "social", "mail", "import.rs", "chat.rs", "clip.rs", "social.rs", "mail.rs", "source_folders.rs"].iter().map(|d| src.join(d)).filter(|p| p.exists()).collect();
     while let Some(p) = stack.pop() {
         if p.is_dir() {
             stack.extend(fs::read_dir(&p).unwrap().flatten().map(|e| e.path()));

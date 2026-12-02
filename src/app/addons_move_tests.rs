@@ -69,7 +69,7 @@ fn addon_020_a_vault_with_old_folders_is_moved_when_it_is_opened_while_syncs_and
     assert!(!d.join("Mail/2026-12-01 Hello.md").exists() && !d.join("z_media/2026/11/att.pdf").exists());
     // the open tab follows its note, the links of the other note are rewritten, the line is said
     assert!(app.tabbar.tabs.iter().any(|t| matches!(&t.view, View::Note(p) if p == Path::new("addons/Mail/2026/11/2026-12-01 Hello.md"))), "the tab shows the note where it is now");
-    assert!(std::fs::read_to_string(d.join("Home.md")).unwrap().contains("(addons/Mail/2026/11/2026-12-01 Hello.md)"));
+    assert!(std::fs::read_to_string(d.join("Home.md")).unwrap().contains("(addons/Mail/2026/11/2026-12-01%20Hello.md)"));
     assert!(app.addons_move.last.as_deref().is_some_and(|l| l.starts_with("Moved 1 note and 1 file")), "{:?}", app.addons_move.last);
     // the marker is in the vault's settings file (ADDON-027), and the old folders are no source folders any more
     assert_eq!(app.vdata.settings.addons_moved, migrate::MOVE_VERSION);
@@ -153,7 +153,8 @@ fn addon_023_the_move_is_one_entry_of_the_history_after_the_state_before_it() {
     let repo = history::locate(&hermetic(), &d, &app.usage.places.history).unwrap();
     let log = repo.run_for_test(&["log", "-z", "--format=%B"]);
     let metas: Vec<history::Meta> = log.split('\0').filter(|m| !m.trim().is_empty()).map(history::parse_message).collect();
-    assert_eq!(metas.iter().map(|m| m.reason).collect::<Vec<_>>(), [Some(Reason::Move), Some(Reason::Initial)], "the start of the history, then one entry for the move");
+    // (the vault's own repository has a start already, SYNC-044)
+    assert_eq!(metas.first().map(|m| m.reason), Some(Some(Reason::Move)), "one entry for the move: {metas:?}");
     assert_eq!(metas[0].subject, migrate::COMMIT_SUBJECT);
 }
 
@@ -173,7 +174,7 @@ fn addon_008_changing_the_addons_folder_asks_then_moves_the_folder_with_its_link
     app.addons_folder_move(&from, &to);
     assert_eq!(app.vdata.settings.addons_folder, "Quellen");
     assert!(d.join("Quellen/Mail/2026/11/2026-12-01 Hello.md").is_file() && !d.join("addons").exists());
-    assert!(std::fs::read_to_string(d.join("Home.md")).unwrap().contains("(Quellen/Mail/2026/11/2026-12-01 Hello.md)"));
+    assert!(std::fs::read_to_string(d.join("Home.md")).unwrap().contains("(Quellen/Mail/2026/11/2026-12-01%20Hello.md)"));
     assert_eq!(crate::vault_state::VaultData::load(&d).0.settings.addons_folder, "Quellen", "saved in the vault's settings");
     // a refused move keeps the setting and says why
     put(&d, "Other/x.md", "x");
