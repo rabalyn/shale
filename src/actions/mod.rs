@@ -13,6 +13,7 @@ mod status;
 pub mod sync;
 pub mod typst_template;
 pub mod update;
+mod xwiki;
 mod vault;
 
 use crate::busy::Cancel;
@@ -259,6 +260,8 @@ pub fn run(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         "publish.site" => export::publish(inv, ctx),
         "vault.check" => vault::check(inv, ctx),
         "import.files" => import::files(inv, ctx),
+        "export.xwiki" => xwiki::export(inv, ctx),
+        "publish.xwiki" => xwiki::publish(inv, ctx),
         "import.dokuwiki" => import::dokuwiki(inv, ctx),
         "mail.fetch" => mail::fetch(inv, ctx),
         "completions" => completions(inv),

@@ -315,6 +315,8 @@ mod tests {
             ("export.pdf", vec!["export", "pdf", "Missing.md", "-o", &out]),
             ("export.docx", vec!["export", "docx", "Missing.md", "-o", &out]),
             ("publish.site", vec!["publish", "site"]),
+            ("export.xwiki", vec!["export", "xwiki", &out, "--dry-run"]),
+            ("publish.xwiki", vec!["publish", "xwiki", "--dry-run"]),
             ("import.files", vec!["import", "files", &input, "--folder", "Inbox", "--dry-run"]),
             ("import.dokuwiki", vec!["import", "dokuwiki", &wiki, "--folder", "Old wiki", "--dry-run"]),
             ("vault.check", vec!["vault", "check"]),

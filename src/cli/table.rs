@@ -100,6 +100,26 @@ pub const COMMANDS: &[Command] = &[
         tool: Tool::Confirm,
     },
     Command {
+        id: "export.xwiki",
+        words: &["export", "xwiki"],
+        help: "write the pages of the notes the vault's XWiki rules choose, as XWiki 2.1 files in a folder, without pushing them",
+        args: &[Arg { name: "out", required: true, many: false }],
+        options: &[],
+        dry_run: true,
+        placement: Placement::Cli,
+        tool: Tool::Confirm,
+    },
+    Command {
+        id: "publish.xwiki",
+        words: &["publish", "xwiki"],
+        help: "push the pages of the chosen notes to the vault's XWiki (a page changed in the XWiki since the last push is refused and reported)",
+        args: &[],
+        options: &[Opt { long: "password-stdin", short: None, value: None, help: "read the password from the standard input and put it into the keyring", required: false }],
+        dry_run: true,
+        placement: Placement::Cli,
+        tool: Tool::Confirm,
+    },
+    Command {
         id: "export.pdf",
         words: &["export", "pdf"],
         help: "write a note, or a folder as one book, as a PDF",
@@ -335,7 +355,7 @@ mod tests {
     #[test]
     fn cli_010_the_placement_of_every_command_is_the_one_of_the_spec() {
         let of = |id: &str| COMMANDS.iter().find(|c| c.id == id).unwrap().placement;
-        for id in ["export.site", "export.pdf", "export.docx", "vault.check", "update.check", "sync.status"] {
+        for id in ["export.site", "export.pdf", "export.docx", "export.xwiki", "publish.xwiki", "vault.check", "update.check", "sync.status"] {
             assert_eq!(of(id), Placement::Cli, "{id} runs in the CLI process");
         }
         for id in ["sync.now", "import.files", "import.dokuwiki"] {
@@ -347,7 +367,7 @@ mod tests {
         for id in ["status", "completions", "mcp"] {
             assert_eq!(of(id), Placement::Local, "{id} is never sent");
         }
-        assert_eq!(COMMANDS.len(), 16, "a new command names its placement here");
+        assert_eq!(COMMANDS.len(), 18, "a new command names its placement here");
         // the catalogue over the socket says it too
         assert_eq!(find(&["sync", "now"]).unwrap().catalogue()["placement"], "vault");
     }

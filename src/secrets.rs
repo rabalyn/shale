@@ -47,6 +47,8 @@ const SOCIAL: &str = "shale-social";
 const GIT: &str = "shale-git";
 /// Keyring application name of Zammad tokens (`zammad/`, ZAM-003): their own entries too.
 const ZAMMAD: &str = "shale-zammad";
+/// Keyring application name of XWiki passwords (`xwiki_export/`, XWIKI-011): their own entries too.
+const XWIKI: &str = "shale-xwiki";
 /// Keyring application name of Matrix accounts (`matrix/`, CHAT-005, CHAT-230): their own entries too.
 #[cfg(feature = "matrix")]
 const MATRIX: &str = "shale-matrix";
@@ -305,6 +307,18 @@ pub fn social_move_to_keyring(server: &str, handle: &str, in_file: &mut Secret) 
 /// in the settings file.
 pub fn social_secret(server: &str, handle: &str, from_file: &Secret) -> Secret {
     social_lookup(server, handle).or_else(|| SOCIAL_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(server.to_string(), handle.to_string())).cloned())).unwrap_or_else(|| from_file.clone())
+}
+
+// ---------------------------------------------------------------- XWiki (XWIKI-011)
+
+/// The password of the user on an XWiki, from the keyring. `server` is the address of the XWiki.
+pub fn xwiki_lookup(server: &str, user: &str) -> Option<Secret> {
+    backend::lookup(XWIKI, server, user)
+}
+
+/// Put the password into the keyring. False when no keyring works.
+pub fn xwiki_store(server: &str, user: &str, secret: &str) -> bool {
+    backend::store(XWIKI, server, user, secret)
 }
 
 // ---------------------------------------------------------------- Zammad accounts (ZAM-003)
@@ -575,6 +589,8 @@ mod backend {
                 "Shale git"
             } else if app == "shale-zammad" {
                 "Shale Zammad"
+            } else if app == "shale-xwiki" {
+                "Shale XWiki"
             } else if app == "shale-matrix" {
                 // (the name of `MATRIX`, which only a build with the Matrix feature has)
                 "Shale Matrix"

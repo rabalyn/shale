@@ -45,7 +45,12 @@ pub struct Candidate<'a> {
 
 /// The `publish:` property of a note: `Some(true)` or `Some(false)` when it says so (SITE-057).
 pub fn publish_property(text: &str) -> Option<bool> {
-    let (_, values) = markdown::front_matter_values(text).into_iter().find(|(k, _)| k == "publish")?;
+    bool_property(text, "publish")
+}
+
+/// A property of a note that says `true`/`yes` or `false`/`no`: `publish` for the site (SITE-057), `xwiki` for the XWiki (XWIKI-001).
+pub fn bool_property(text: &str, key: &str) -> Option<bool> {
+    let (_, values) = markdown::front_matter_values(text).into_iter().find(|(k, _)| k == key)?;
     match values.first()?.trim().to_lowercase().as_str() {
         "true" | "yes" => Some(true),
         "false" | "no" => Some(false),
@@ -109,10 +114,15 @@ fn rules_choose(s: &PublishSettings, c: &Candidate) -> bool {
 /// include rule (SITE-055); a private note whose kind is not ticked is chosen by no rule, neither
 /// "all notes" nor a folder nor a tag (SITE-056).
 pub fn chosen(s: &PublishSettings, books: &[String], c: &Candidate) -> bool {
+    chosen_by(s, books, c, "publish")
+}
+
+/// [`chosen`] for the note property `key` that wins over the rules (`publish` for the site, `xwiki` for the XWiki, XWIKI-001).
+pub fn chosen_by(s: &PublishSettings, books: &[String], c: &Candidate, key: &str) -> bool {
     if s.exclude_notes.iter().any(|n| name_key(n) == name_key(&crate::vault::rel_to_string(c.rel))) {
         return false;
     }
-    if let Some(own) = publish_property(c.text) {
+    if let Some(own) = bool_property(c.text, key) {
         return own;
     }
     rules_choose(s, c) && !private_and_not_ticked(s, books, c)
