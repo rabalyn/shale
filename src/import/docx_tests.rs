@@ -150,18 +150,18 @@ fn a_list_of_letters_or_roman_numerals_keeps_its_style_in_a_comment_line_and_a_r
     let text = std::fs::read_to_string(v.abs(&done.notes[0])).unwrap();
     let body = split_props(&text).1;
     for want in [
-        "<!-- shale-list lower-alpha -->\n\n1.  Lettered first\n",
-        "<!-- shale-list lower-roman -->\n\n1.  Roman one\n",
-        "<!-- shale-list upper-alpha -->\n\n1.  Capital one\n",
+        "<!-- list: lower-alpha -->\n\n1.  Lettered first\n",
+        "<!-- list: lower-roman -->\n\n1.  Roman one\n",
+        "<!-- list: upper-alpha -->\n\n1.  Capital one\n",
         // the nested list of letters: the line stands inside the item
-        "    <!-- shale-list lower-alpha -->\n\n    1.  Child a\n",
+        "    <!-- list: lower-alpha -->\n\n    1.  Child a\n",
         // a list of plain numbers has no line, and one that restarts is a list of its own that starts where Word says
         "<!-- -->\n\n5.  Starts at five\n6.  Six\n",
     ] {
         assert!(body.contains(want), "{want:?} in {body}");
     }
-    assert_eq!(body.matches("shale-list").count(), 4, "{body}");
-    assert!(!body.contains("shale-list decimal"), "{body}");
+    assert_eq!(body.matches("list: ").count(), 4, "{body}");
+    assert!(!body.contains("list: decimal"), "{body}");
 }
 
 // spec: IMP-037, IMP-039

@@ -1013,6 +1013,22 @@ fn the_picture_comes_back_as_a_picture_with_its_caption_and_alternative_text_and
     assert_eq!(media.len(), 1, "the picture of the note, not the one of the template too: {media:?}");
 }
 
+// spec: DOCX-024
+#[test]
+fn the_comment_lines_of_lists_survive_the_removal_of_comments() {
+    let text =
+        "a\n\n<!-- list: lower-alpha -->\n\n1. x\n\n  <!-- list:upper-roman -->\n\n<!-- -->\n\n    <!-- list: lower-roman -->\n\n<!-- a note -->\ntext <!-- -->\n<!-- list: weird -->\n\n```\n<!-- -->\n<!-- list: lower-alpha -->\n```\n";
+    let kept = list_markers_kept(text);
+    assert_eq!(
+        kept,
+        "a\n\n<!-- shale-list lower-alpha -->\n\n1. x\n\n  <!-- shale-list upper-roman -->\n\n<!-- shale-list -->\n\n    <!-- shale-list lower-roman -->\n\n<!-- a note -->\ntext <!-- -->\n<!-- list: weird -->\n\n```\n<!-- -->\n<!-- list: lower-alpha -->\n```\n"
+    );
+    // after the comments are taken out, these stay: they are Shale's own
+    let stripped = crate::markdown::export_prep::prepare_for_export(&kept);
+    assert!(stripped.contains("<!-- shale-list lower-alpha -->") && stripped.contains("<!-- shale-list -->") && !stripped.contains("a note"), "{stripped}");
+    assert_eq!(list_markers_kept("no comments\n"), "no comments\n");
+}
+
 // spec: DOCX-024, IMP-077
 #[test]
 fn lettered_and_roman_lists_and_the_restarts_come_back_as_in_the_original() {
@@ -1052,13 +1068,7 @@ fn lettered_and_roman_lists_and_the_restarts_come_back_as_in_the_original() {
         let from_abstract = abs.children().find(|l| l.tag_name().name() == "lvl" && l.attributes().any(|x| x.name() == "ilvl" && x.value() == "0")).and_then(|l| l.children().find(|c| c.tag_name().name() == "start")).and_then(|c| w_val(c));
         over.or(from_abstract)
     };
-    let nums: Vec<String> = doc.descendants().filter(|n| n.tag_name().name() == "num").map(|n| format!("{}", &numbering[n.range()])).collect();
-    let paragraphs: Vec<String> = docx
-        .descendants()
-        .filter(|p| p.tag_name().name() == "p")
-        .map(|p| format!("{}|{:?}", p.descendants().filter(|t| t.tag_name().name() == "t").map(|t| t.text().unwrap_or("")).collect::<String>(), p.descendants().find(|n| n.tag_name().name() == "numId").and_then(w_val)))
-        .collect();
-    assert_eq!(started("Starts at five").as_deref(), Some("5"), "the list that starts at five restarts there: {paragraphs:?} {nums:?}");
+    assert_eq!(started("Starts at five").as_deref(), Some("5"), "the list that starts at five restarts there");
     assert_eq!(started("Lettered first").as_deref(), Some("1"), "a list after another starts again at one");
 }
 

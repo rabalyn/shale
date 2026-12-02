@@ -147,8 +147,8 @@ becomes an embed with its caption in italics below it, its alternative text and 
 (`![[…|alt text|360]]`: 360 is half the text, as in [[Editor]]), so it comes out in the same size when the note is
 exported to Word again.
 A list that Word numbers with letters (`a.`, `A.`) or roman numerals (`i.`, `I.`) is a numbered list in the note, with a
-line `<!-- shale-list lower-alpha -->` above it (`upper-alpha`, `lower-roman`, `upper-roman`) that says how Word numbered it;
-the editor and the reading view show the line as a comment or not at all, and the export to Word turns it back into
+line `<!-- list: lower-alpha -->` above it (`upper-alpha`, `lower-roman`, `upper-roman`) that says how Word numbered it;
+the line is a comment, so the reading view hides it and the editor dims it, and the export to Word turns it back into
 letters or roman numerals. A list that starts at another number, or that Word restarts after another list, keeps its start.
 A box "Lift headings" does what it does for a Markdown
 file, for a document without a `#` heading.

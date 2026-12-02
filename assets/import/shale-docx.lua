@@ -37,7 +37,7 @@ local LIST_STYLES = {LowerAlpha = 'lower-alpha', UpperAlpha = 'upper-alpha', Low
 local function orderedlist(l)
   local style = LIST_STYLES[l.listAttributes.style]
   if not style then return nil end
-  return {pandoc.RawBlock('html', '<!-- shale-list ' .. style .. ' -->'), l}
+  return {pandoc.RawBlock('html', '<!-- list: ' .. style .. ' -->'), l}
 end
 -- a picture with a caption: the picture, then the caption in italics
 local function figure(f)
