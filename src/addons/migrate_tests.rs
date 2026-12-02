@@ -54,7 +54,7 @@ fn old_vault(tag: &str) -> test_dir::TestDir {
     d
 }
 
-// spec: ADDON-020, ADDON-021
+// spec: ADDON-020, ADDON-021, ADDON-029
 #[test]
 fn addon_021_each_released_source_in_its_old_layout_goes_to_its_dated_folder_and_its_files_to_data() {
     let d = old_vault("addons-move-all");
@@ -119,7 +119,7 @@ fn addon_022_a_file_that_cannot_be_moved_stays_is_named_and_is_moved_by_the_next
     assert!(migrate::retry::read(&d).is_empty() && go(&d, &Inputs { chat: "Chat".into(), clips: Some("webclipper".into()), ..inputs() }).is_idle(), "nothing is left to try");
 }
 
-// spec: ADDON-023
+// spec: ADDON-022, ADDON-023
 #[test]
 fn addon_023_an_interrupted_run_is_found_its_partial_copy_removed_and_the_move_goes_on() {
     let d = old_vault("addons-move-resume");
@@ -199,7 +199,7 @@ fn addon_022_a_note_with_unsaved_edits_stays_and_is_named() {
     assert!(r.unmoved[0].why.contains("unsaved") && there(&d, "Mail/2026-12-01 Hello.md"));
 }
 
-// spec: ADDON-006
+// spec: ADDON-006, ADDON-021
 #[test]
 fn addon_006_an_addons_folder_that_leaves_the_vault_stops_the_move_and_names_the_setting() {
     let d = old_vault("addons-move-escape");
