@@ -1063,7 +1063,7 @@ mod tests {
         assert!(server.state().verbs().iter().all(|v| !v.starts_with("LOGIN") && !v.starts_with("AUTHENTICATE")), "no password was sent");
     }
 
-    // spec: MAIL-025
+    // spec: MAIL-026
     #[test]
     fn signing_in_works_with_and_without_an_initial_response_and_a_wrong_password_is_an_auth_error() {
         let server = seeded(MailSecurity::ImplicitTls);
@@ -1182,6 +1182,39 @@ mod tests {
         let err = Client::connect_test(&settings, server_cert(), &mut auth).err().expect("must fail");
         assert!(started.elapsed() < Duration::from_secs(2), "took {:?}", started.elapsed());
         assert!(matches!(err, ImapError::Connection(_) | ImapError::Tls(_)), "{err}");
+    }
+
+    // spec: MAIL-026
+    #[test]
+    fn a_starttls_account_on_a_port_that_speaks_tls_at_once_is_told_so_quickly() {
+        let server = seeded(MailSecurity::ImplicitTls);
+        let mut settings = server.settings();
+        settings.security = MailSecurity::StartTls;
+        settings.limits.io_timeout = Duration::from_secs(1);
+        let started = std::time::Instant::now();
+        let err = Client::connect_test(&settings, server_cert(), &mut account(&server)).err().expect("must fail");
+        assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
+        assert!(matches!(&err, ImapError::Tls(m) if m == "the server speaks TLS at once on this port: choose SSL/TLS"), "{err}");
+        assert!(server.state().verbs().is_empty(), "nothing was sent to it that is a command");
+    }
+
+    // spec: MAIL-026
+    #[test]
+    fn a_slow_plain_server_is_still_waited_for_and_a_silent_one_is_given_up_on() {
+        // greets after the first wait: no TLS alert comes, the greeting is read as usual
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let t = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            std::thread::sleep(Duration::from_millis(1500));
+            s.write_all(b"* OK late\r\n").unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+        });
+        let mut settings = ConnectSettings { host: "127.0.0.1".into(), port, security: MailSecurity::StartTls, limits: Limits::default() };
+        settings.limits.io_timeout = Duration::from_secs(1);
+        let err = Client::connect_test(&settings, server_cert(), &mut PlainAuth::new("a", "b")).err().expect("must fail");
+        assert!(!matches!(&err, ImapError::Tls(m) if m.contains("speaks TLS")), "a plain server is not called a TLS one: {err}");
+        t.join().unwrap();
     }
 
     fn oauth_server(mechs: &[&'static str]) -> (FakeServer, Arc<Mutex<std::collections::HashSet<String>>>) {

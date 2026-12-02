@@ -1141,6 +1141,8 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   `audio/*` type.
 - **The local copy is not encrypted** (like Thunderbird's). Use full-disk encryption.
 
+![A mail with a sound attached: the player in the reading pane](userguide/z_media/screenshots/mail-audio.png)
+
 ![Mail accounts](userguide/z_media/screenshots/mail-accounts.png)
 
 - **Accounts…** adds an account: server, port (993 with TLS, 143 with STARTTLS), user name and

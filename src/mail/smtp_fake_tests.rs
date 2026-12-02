@@ -430,6 +430,20 @@ fn on_port_587_nothing_not_even_auth_goes_before_starttls_and_a_server_without_i
     assert!(bad.state().commands.iter().all(|c| !c.starts_with("AUTH") && !c.starts_with("MAIL")), "{:?}", bad.state().commands);
 }
 
+// spec: MAIL-026
+#[test]
+fn a_starttls_submission_on_a_port_that_speaks_tls_at_once_is_told_so_quickly() {
+    let srv = FakeSmtp::start(MailSecurity::ImplicitTls);
+    let mut settings = srv.settings();
+    settings.security = MailSecurity::StartTls;
+    settings.limits.io_timeout = Duration::from_secs(1);
+    let started = std::time::Instant::now();
+    let e = Smtp::connect_test(&settings, server_cert(), &mut plain_auth(&srv)).err().expect("must fail");
+    assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
+    assert!(matches!(&e, SmtpError::Tls(m) if m == "the server speaks TLS at once on this port: choose SSL/TLS"), "{e:?}");
+    assert!(srv.state().commands.is_empty());
+}
+
 // spec: MAIL-122
 #[test]
 fn a_certificate_the_system_does_not_trust_is_refused_and_nothing_is_sent() {

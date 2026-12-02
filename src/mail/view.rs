@@ -72,6 +72,14 @@ impl MailView {
             self.top_bar(ui, cfg, &mut actions, &mut rects);
         });
         let mut body = Rect::from_min_max(Pos2::new(full.min.x, bar.max.y), full.max);
+        if self.has_sync_line(cfg) {
+            let strip = Rect::from_min_size(body.min, Vec2::new(body.width(), 24.0));
+            ui.scope_builder(UiBuilder::new().max_rect(strip).layout(Layout::left_to_right(Align::Center)), |ui| {
+                ui.set_clip_rect(strip.intersect(ui.clip_rect()));
+                self.sync_line(ui, cfg);
+            });
+            body.min.y = strip.max.y;
+        }
         if self.prompt.is_some() {
             let strip = Rect::from_min_size(body.min, Vec2::new(body.width(), 34.0));
             ui.scope_builder(UiBuilder::new().max_rect(strip).layout(Layout::left_to_right(Align::Center)), |ui| self.password_strip(ui, cfg, &mut rects));
@@ -415,7 +423,17 @@ impl MailView {
         } else if let Some(e) = &self.search_error {
             ui.label(RichText::new(format!("Search failed: {e}")).size(crate::fonts::px(12.0)).color(theme::palette().link_missing));
         }
-        // the state of the syncs
+    }
+
+    /// Whether the line of the sync state has something to say (MAIL-058).
+    fn has_sync_line(&self, cfg: &Config) -> bool {
+        self.orphaned_text(cfg).is_some() || self.pending_text(cfg).is_some() || self.status(cfg).is_some() || self.syncs.values().any(|r| !r.running() && (r.finished.is_some() || !r.errors.is_empty()))
+    }
+
+    /// The state of the syncs: a line of its own under the toolbar, so that it is not pushed out
+    /// of the bar by the search field at the default width with the right sidebar open (#957).
+    fn sync_line(&mut self, ui: &mut Ui, cfg: &Config) {
+        ui.add_space(10.0);
         let mut errs: Vec<String> = vec![];
         let mut added = 0;
         for r in self.syncs.values().filter(|r| !r.running()) {

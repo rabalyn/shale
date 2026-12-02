@@ -1,4 +1,4 @@
-//! A small blocking IMAP client (ADR-0007, ADR-0009, MAIL-020 to MAIL-025, MAIL-100 to MAIL-103).
+//! A small blocking IMAP client (ADR-0007, ADR-0009, MAIL-020 to MAIL-026, MAIL-100 to MAIL-103).
 //!
 //! It speaks the part of IMAP4rev1 that phase 1 needs: `CAPABILITY`, `STARTTLS`, sign-in,
 //! `LIST`, `EXAMINE`, `UID SEARCH` and `UID FETCH`, with `CONDSTORE` where the server has it.
@@ -553,7 +553,7 @@ impl Wire {
 
     /// Wait up to `wait` for data to arrive (or be there already). False: nothing came. A closed
     /// connection is an error. The read timeout is set back to `normal` before returning.
-    fn wait_for_data(&mut self, wait: Duration, normal: Duration) -> Result<bool> {
+    pub(crate) fn wait_for_data(&mut self, wait: Duration, normal: Duration) -> Result<bool> {
         if self.has_buffered() {
             return Ok(true);
         }
@@ -616,6 +616,24 @@ impl Wire {
     }
 
     /// Bytes that arrived but were not read yet (data that came before an encryption started is an attack).
+    /// A STARTTLS connection: a plain server greets at once. Silence for a few seconds may be a
+    /// server that speaks TLS from the first byte (port 993 or 465), which waits for the client's
+    /// hello; a stray line makes it answer with a TLS alert, and that is told plainly (MAIL-026)
+    /// instead of waiting for the whole timeout. A server that is only slow is waited for as before.
+    pub(crate) fn find_tls_at_once(&mut self, io_timeout: Duration) -> Result<()> {
+        let wait = GREETING_WAIT.min(io_timeout);
+        if self.wait_for_data(wait, io_timeout)? {
+            return Ok(());
+        }
+        self.io.write_all(b"\r\n").and_then(|()| self.io.flush()).map_err(io_error)?;
+        let got = self.wait_for_data(wait, io_timeout).unwrap_or(false);
+        // a TLS record: alert (21) or handshake (22), version 3.x
+        if got && matches!(self.buf[self.pos..self.len], [21 | 22, 3, ..]) {
+            return Err(ImapError::Tls(TLS_AT_ONCE.into()));
+        }
+        Ok(())
+    }
+
     pub(crate) fn has_buffered(&self) -> bool {
         self.pos != self.len
     }
@@ -1227,6 +1245,13 @@ fn quote(s: &str) -> Result<String> {
     Ok(format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")))
 }
 
+/// How long a STARTTLS connection waits for the server's greeting before it checks whether the
+/// server speaks TLS from the first byte (MAIL-026).
+const GREETING_WAIT: Duration = Duration::from_secs(3);
+
+/// What the user is told then.
+pub(crate) const TLS_AT_ONCE: &str = "the server speaks TLS at once on this port: choose SSL/TLS";
+
 impl Client {
     /// Connect, secure the connection and sign in. The server certificate is checked by the
     /// operating system's verifier.
@@ -1250,6 +1275,7 @@ impl Client {
             }
             MailSecurity::StartTls => {
                 let mut c = Client::new(Io::Plain(tcp), false, &settings.limits);
+                c.wire.find_tls_at_once(settings.limits.io_timeout)?;
                 c.read_greeting()?;
                 c.start_tls(tls, &settings.host)?;
                 c
