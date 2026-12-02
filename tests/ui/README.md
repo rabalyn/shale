@@ -65,7 +65,8 @@ spec  = DEV-080 DEV-081
 The checks of a script (DEV-080, DEV-081) are what make a scenario a test:
 
 - `expect:@label`, `absent:@label`, `waitfor:@label` (the label is drawn / is not; tried again until `timeout:N`, default 20 s)
-- `expect-file:path`, `expect-file:path~text`, `absent-file:path` (a vault-relative path with `/`)
+- `expect-file:path`, `expect-file:path~text`, `absent-file:path` (a vault-relative path with `/`), `absent-file:path~text` (the file exists and does not hold the text; a missing file fails it, so use `absent-file:path` for no file)
+- a `|` inside a step is written `\|` (`text:[[a\|b]]`, `expect-file:T.md~\| a \| b \|`) and a backslash `\\`; a backslash before another character stays as it is (DEV-081)
 - `timeout:N` sets the timeout of the waits and checks after it; `dump` lists every drawn text to the log, to find a label
 - `wait:N` only waits: it does not repaint the window, so a result that arrives meanwhile may be missing from the picture; wait for a label with `waitfor:@…` instead
 
