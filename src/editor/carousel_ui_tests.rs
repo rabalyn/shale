@@ -261,7 +261,7 @@ fn edit_207_o_in_vim_normal_mode_on_a_slide_line_is_enter_at_its_end() {
     let mut text = note.to_string();
     let mut frame = |ed: &mut NoteEditor, text: &mut String, events: Vec<Event>| {
         t += 0.05;
-        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(t), events, ..Default::default() };
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(t), events, ..Default::default() };
         let _ = ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 ed.show(ui, text, &v, Note { rel: Path::new("Welcome.md"), undo: &mut undo }, &EditorFonts::uniform(15.0), false);
@@ -293,7 +293,7 @@ fn edit_207_o_on_an_empty_slide_ends_the_carousel_and_a_plain_line_gets_a_plain_
         let mut text = note.to_string();
         for events in [vec![], vec![], vec![Event::Text("o".into())]] {
             t += 0.05;
-            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(t), events, ..Default::default() };
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(t), events, ..Default::default() };
             let _ = ctx.run_ui(raw, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     ed.show(ui, &mut text, &v, Note { rel: Path::new("Welcome.md"), undo: &mut undo }, &EditorFonts::uniform(15.0), false);

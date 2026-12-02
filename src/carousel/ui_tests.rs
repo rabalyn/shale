@@ -235,7 +235,7 @@ fn edit_208_a_pdf_slide_shows_its_page_alone_like_the_embed_on_a_line_of_its_own
     let mut rig = Rig::new("> [!carousel]\n> ![[doc.pdf#page=3]]\n> ![[doc.pdf]]\n");
     let s = rig.until(|s| s.shows("1 / 2") && !s.pictures.is_empty());
     assert_eq!(s.pictures.len(), 1, "page 3 alone: {:?}", s.pictures);
-    let s = rig.click(s.button(NEXT).center());
+    rig.click(s.button(NEXT).center());
     let s = rig.until(|s| s.shows("2 / 2") && !s.pictures.is_empty());
     assert_eq!(s.pictures.len(), 3, "without a page every page is shown, as alone: {:?}", s.pictures);
 }
