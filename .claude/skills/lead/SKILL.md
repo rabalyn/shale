@@ -1,18 +1,21 @@
 ---
 name: lead
-description: Orchestrate a batch of Shale issues from one session in batch mode (one local dev/<name> branch, one implementing subagent per issue in its own worktree, review, merge into the batch, check the batch as a whole with scripts/land.sh --check-only, one landing after the owner's go, clean up). Use when the owner hands over several issues at once, a label or milestone to work through, or says "lead", "orchestrate" or "work these issues".
+description: Orchestrate a batch of Shale issues from one session in batch mode (one local dev/<name> branch, one implementing subagent per issue in its own worktree, review, merge into the batch, check it with targeted tests, send the main orchestrator a ready message; the main orchestrator alone integrates in dev/integration and lands, clean up). Use when the owner hands over several issues at once, a label or milestone to work through, or says "lead", "orchestrate" or "work these issues".
 ---
 
 # Lead session (FORGE-022)
 
-You plan, start the subagents, review, merge their work into the batch and land the batch once. You
-do not write the code yourself. Follow `CLAUDE.md` throughout, above all "Sessions side by side"
+You plan, start the subagents, review, merge their work into the batch and hand the finished batch to
+the main orchestrator, who is the only session that runs `scripts/land.sh` (#974, FORGE-031; if you
+ARE the main orchestrator, see "Main orchestrator" at the end). You do not write the code yourself. Follow `CLAUDE.md` throughout, above all "Sessions side by side"
 (FORGE-021) and FORGE-011.
 
 **Batch mode is the rule, for every orchestrator** (#859). Landing is slow (every podman suite runs),
-so nothing lands per lane, per issue or per part. All the work of a session goes to **one** local
-branch `dev/<name>`, the batch is checked as a whole, and `scripts/land.sh dev/<name>` runs **once**,
-after the owner's go.
+so nothing lands per lane, per issue or per part, and **you never run `scripts/land.sh`** (landing or
+`--check-only`) unless you are the main orchestrator (#974). All the work of a session goes to **one**
+local branch `dev/<name>`; you check it with fmt, clippy and the tests of what it touched, send
+`ready: dev/<name> at <sha>, issues #…` to the main orchestrator and idle. The main orchestrator
+merges every ready branch into `dev/integration` and lands that once.
 
 ## 1. Plan (in the main checkout, which stays on `main`)
 
@@ -65,7 +68,8 @@ starts with no context, so its prompt says:
   slots across all agents and sessions, with `CARGO_BUILD_JOBS` of 6 or less; waiting is normal),
   its own `CARGO_TARGET_DIR` inside its worktree, a private `TMPDIR` for the full test run, and
   while developing only the targeted tests; before its commit once each `cargo fmt --check`,
-  clippy and the full `cargo nextest run` (the whole batch gets the full check in step 5);
+  clippy and the tests of what it touched (targeted nextest filters, script tests; the main
+  orchestrator runs the full check on `dev/integration`);
 - commit with `Closes #N` (or `Refs #N` when the issue stays open), **do not run `land.sh`, do not
   push, do not comment on or close issues** (you do that), and report: the worktree path and
   branch, the commits, the spec IDs, what was checked, what is left open.
@@ -100,57 +104,29 @@ the conflicts there (keep both sides; renumber a clashing spec ID on the batch s
 Lanes still running merge `dev/<name>` into their branches when they report. Do this before every
 check and before the landing, so the check is of what will land.
 
-## 5. Check the batch as a whole
+## 5. Check the batch with targeted tests
 
-Run the full check of the batch, not one per lane:
+You do not run `scripts/land.sh`, not even `--check-only` (#974). On the tip of `dev/<name>` (in
+your own checkout of it) run `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`
+and the tests of what the lanes touched (targeted `cargo nextest run` filters, the script tests
+of changed scripts), through the build-slot wrapper (`~/.cache/build-slot/build-slot.sh cargo …`; two
+slots for all sessions, so waiting is normal). Fix every failure together: send each to the lane that
+owns the code (or fix a small one yourself), merge the fixes into `dev/<name>`, and merge `origin/main`
+again if it moved. Never run two checks of your own at once. The full suite, the podman stacks and
+the cross-checks run once, on `dev/integration`, by the main orchestrator.
 
-```sh
-scripts/land.sh --check-only dev/<name>
-```
+## 6. Report ready, then idle
 
-It merges the batch into the current `origin/main` in a worktree of its own, runs every check even
-after one failed, and never pushes or moves `main` (FORGE-024). A failed run ends with every failed
-step, test and podman suite and the log file of each, and writes the failed tests to
-`<git dir>/land/failed-tests.txt`. Fix **all** failures together: send each to the lane that owns
-the code (or fix a small one yourself), merge the fixes into `dev/<name>`, merge `origin/main` again
-if it moved. Confirm the fixes with
+When the batch is checked, merge the current `origin/main` into `dev/<name>` (step 4), resolve every conflict yourself (keep both sides, renumber your own clashing spec IDs) and re-run the targeted tests; the main orchestrator will not do that for you. Then send the main orchestrator (session messaging) **one** message:
+`ready: dev/<name> at <sha>, issues #…`, then idle. A ready branch is frozen: do not push more
+commits to it; a follow-up goes on a new branch from the current `origin/main`. When the main
+orchestrator routes a failure back, fix it on the branch (the exception to "frozen"), check it with
+targeted tests and send `ready: …` again with the new sha. After the main orchestrator landed,
+merge the new `origin/main` into any work you continue.
 
-```sh
-scripts/land.sh --rerun-failed dev/<name>
-```
+## 7. Clean up and report (after the landing)
 
-which runs only the failed tests and the failed podman suites. Steps it does not run again (fmt,
-clippy, a build error) it lists: repeat `--check-only` for them, and once more at the end, so that
-the last full check is of the tip that will land. Builds go through the build-slot wrapper
-(`~/.cache/build-slot/build-slot.sh scripts/land.sh …`); there are two slots for all sessions, so
-your checks and your lanes' builds queue behind each other. Never run two checks of your own at
-once.
-
-## 6. Land once, after the owner's go
-
-Report to the owner that the batch is green (the tip, the issues in it, what is left) and wait for
-the go. Then:
-
-```sh
-scripts/land.sh dev/<name>
-```
-
-Only one landing at a time, across all sessions (another may be landing: wait for it). A conflict
-means `origin/main` moved: merge it into `dev/<name>` (step 4), check the result and land again. A
-red `main` is fixed first.
-
-**Several orchestrators.** Each has its own batch and its own `dev/<name>`; nobody lands per part.
-When the owner names one of them the **main orchestrator**, the others do not land: each finishes
-and checks its batch (steps 1 to 5), hands its green tip (branch name and commit) to the main
-orchestrator, and stays available for fixes. The main orchestrator merges the tips into its own
-`dev/<name>` (resolving conflicts as in step 3), checks the combined batch as a whole, and does the
-one landing after the owner's go. When the owner names none, the batches land one after the other,
-each orchestrator merging the new `origin/main` into its batch (step 4) before its own check and
-landing.
-
-## 7. Clean up and report
-
-- After the landing, close the issues the batch finished (`Closes #N` in its commits closes them
+- After the main orchestrator landed, close the issues the batch finished (`Closes #N` in its commits closes them
   when `main` reaches GitHub; otherwise `gh issue close N -R rabalyn/shale -c …` naming the
   commit) and comment on issues that stay open (what was done, what is left).
 - Remove the worktrees you made for subagents, once each is no process's working directory, has no
@@ -163,3 +139,26 @@ landing.
   than that. Delete `dev/<name>` when it is in `origin/main`.
 - Final report: per issue, landed / open / dropped and why, and the issues you opened, commented on
   or closed.
+
+## Main orchestrator (when this session IS the designated one)
+
+Today the "Matrix lead / main orchestrator" (FORGE-031, #974). Besides its own batch you integrate:
+
+1. Keep a local branch `dev/integration` from `origin/main` (never pushed, no upstream; work in a
+   worktree of your own, not the main checkout). Merge every `ready: <branch> at <sha>` into it
+   (`git merge --no-ff <sha>`; diffstat first: the file list must hold only that branch's issues; a
+   conflict is not yours to resolve: abort the merge and send the branch back, see step 3).
+2. Merge `origin/main` into `dev/integration` whenever it moves, and before every check.
+3. Check it as a whole, with every failure reported at once: `scripts/land.sh --check-only
+   dev/integration` (through the build-slot wrapper; only you run it, one at a time), then
+   `scripts/land.sh --rerun-failed dev/integration` for the fixes. You resolve no conflict and fix no failure of another session: a branch that conflicts
+   with `dev/integration` or fails the integrated check goes back to its owner with the details; the
+   owner fixes it, merges `origin/main` again and sends a new `ready:` with the new sha, then you
+   try again.
+4. When every session is done and idle (no session still running, every one has sent `ready:`), land
+   once: `scripts/land.sh dev/integration`. The owner gave a standing go, so there is no per-landing
+   ask. One landing at a time; a conflict means `origin/main` moved: merge it in, check, land again.
+   A red `main` is fixed first.
+5. After the landing remove idle per-branch build folders (the owner's local helper), tell every
+   session to merge the new `origin/main` before continuing, close or comment the issues
+   (step 7), delete `dev/integration` when it is in `origin/main`, and report.
