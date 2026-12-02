@@ -62,7 +62,7 @@ the Office containers too.
 
 ## Tests
 
-`cargo test -- --ignored paperless::env_tests --test-threads=1` (the ignored tests of `src/paperless/env_tests.rs`) needs the stack
-up. `.forgejo/scripts/env-tests.sh` knows the suite `paperless::env_tests`; `scripts/land.sh` runs it when `src/paperless/` or
+`cargo test -- --ignored dms::env_tests --test-threads=1` (the ignored tests of `src/dms/env_tests.rs`) needs the stack
+up. `.forgejo/scripts/env-tests.sh` knows the suite `dms::env_tests`; `scripts/land.sh` runs it when `src/dms/` or
 `tests/paperless-env/` change (DMS-009). The first test, `dms_006_the_stack_answers_api_version_10_and_holds_the_seed`, checks that
 the API answers version 10 and that the counts above are there.

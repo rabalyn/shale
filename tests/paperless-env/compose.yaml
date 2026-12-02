@@ -40,8 +40,8 @@ services:
       PAPERLESS_TIKA_ENDPOINT: http://tika:9998
       PAPERLESS_TIKA_GOTENBERG_ENDPOINT: http://gotenberg:3000
     volumes:
-      - data:/usr/src/paperless/data
-      - media:/usr/src/paperless/media
+      - data:/usr/src/dms/data
+      - media:/usr/src/dms/media
 
   # the opt-in profile `office` (DMS-008): not started by a plain `up`
   gotenberg:

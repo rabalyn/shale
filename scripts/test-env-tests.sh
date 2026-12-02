@@ -125,7 +125,7 @@ suites_case() {
     FAILED=1
   fi
 }
-ALL="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests paperless::env_tests ui_env"
+ALL="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests ui_env"
 suites_case "CalDAV code" "calendar::env_tests" src/calendar/ui.rs
 suites_case "CalDAV environment" "calendar::env_tests" tests/caldav-env/caldav-env.sh
 suites_case "mail code (src/mail.rs)" "mail_env" src/mail.rs
@@ -142,13 +142,13 @@ suites_case "the publish of a vault" "forgejo_env" src/site_export/publish/env_t
 suites_case "the LFS code of git sync" "forgejo_env" src/gitsync/lfs.rs
 suites_case "other git sync code needs none" "" src/gitsync/detect.rs
 suites_case "CalDAV and TeX together, in a fixed order" "calendar::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
-suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i src/matrix/g.rs src/zammad/h.rs src/paperless/j.rs
+suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i src/matrix/g.rs src/zammad/h.rs src/dms/j.rs
 suites_case "the Zammad client code" "zammad::env_tests" src/zammad/client.rs
 suites_case "the Zammad env suite" "zammad::env_tests" src/zammad/env_tests.rs
 suites_case "the Zammad environment" "zammad::env_tests" tests/zammad-env/zammad-env.sh
-suites_case "the Paperless client code" "paperless::env_tests" src/paperless/client.rs
-suites_case "the Paperless env suite" "paperless::env_tests" src/paperless/env_tests.rs
-suites_case "the Paperless environment" "paperless::env_tests" tests/paperless-env/paperless-env.sh
+suites_case "the Paperless client code" "dms::env_tests" src/dms/client.rs
+suites_case "the Paperless env suite" "dms::env_tests" src/dms/env_tests.rs
+suites_case "the Paperless environment" "dms::env_tests" tests/paperless-env/paperless-env.sh
 suites_case "mail, the Matrix client and Zammad together, in a fixed order" "mail_env matrix_env zammad::env_tests" src/zammad/a.rs src/matrix/b.rs src/mail/c.rs
 suites_case "the SMB storage checks" "smb_fuse_env" src/netshare_env_tests.rs
 suites_case "the atomic save code" "smb_fuse_env" src/fsutil.rs
@@ -237,10 +237,10 @@ ZAM_UP="zammad up"
 ZAM_RUN="cargo test --locked -- --ignored zammad::env_tests --test-threads=1"
 ZAM_DOWN="zammad reset"
 PAP_UP="paperless up"
-PAP_RUN="cargo test --locked -- --ignored paperless::env_tests --test-threads=1"
+PAP_RUN="cargo test --locked -- --ignored dms::env_tests --test-threads=1"
 PAP_DOWN="paperless reset"
 run_case "a Paperless list starts only the Paperless stack, a plain up without the Office profile (DMS-009, DMS-008)" \
-  "$WARM,$PAP_DOWN,$PAP_UP,$PAP_RUN,$PAP_DOWN" "SHALE_ENV_TESTS_SUITES=paperless::env_tests"
+  "$WARM,$PAP_DOWN,$PAP_UP,$PAP_RUN,$PAP_DOWN" "SHALE_ENV_TESTS_SUITES=dms::env_tests"
 run_case "a Zammad list starts only the Zammad stack, no image (ZAM-088)" \
   "$WARM,$ZAM_DOWN,$ZAM_UP,$ZAM_RUN,$ZAM_DOWN" "SHALE_ENV_TESTS_SUITES=zammad::env_tests"
 run_case "a Matrix list starts no stack and no image, builds the seeding tool, and builds and runs it like the others (CHAT-240)" \

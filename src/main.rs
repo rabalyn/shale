@@ -61,6 +61,7 @@ mod dataflow;
 mod dataflow_tests;
 mod device_local;
 mod dialog;
+mod dms;
 mod docx_export;
 mod download;
 mod drawing;
@@ -157,7 +158,6 @@ mod pandoc_limit_tests;
 mod panels;
 #[cfg(test)]
 mod panes_ui_tests;
-mod paperless;
 mod pdf;
 mod personal_data;
 mod picker;

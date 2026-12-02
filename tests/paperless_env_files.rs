@@ -1,5 +1,5 @@
 //! The files of the Paperless-ngx test stack (`tests/paperless-env/`, DMS-006 to DMS-009): what can be checked without starting it.
-//! The stack itself and the smoke test against it are `src/paperless/env_tests.rs`.
+//! The stack itself and the smoke test against it are `src/dms/env_tests.rs`.
 
 use std::fs;
 use std::path::PathBuf;
@@ -30,7 +30,7 @@ fn dms_006_the_stack_is_pinned_listens_on_loopback_only_and_takes_the_lock_and_t
     assert!(script.contains("up|seed|down|reset) . ../env-lock.sh; . ../env-up.sh; shale_env_lock"), "up, seed, down and reset take the lock");
     assert!(script.contains("shale_env_limited \"${COMPOSE%% *}\" shale-paperless-env"), "up starts the containers under the time limit");
     // the ignored tests of the suite name the helper, so the lock test of DEV-034 sees them
-    let tests = read("src/paperless/env_tests.rs");
+    let tests = read("src/dms/env_tests.rs");
     // pattern-ok: the string names the attribute this test looks for in another file, it is no attribute here
     assert!(tests.contains("#[ignore = \"needs tests/paperless-env/paperless-env.sh up\"]"));
 }
@@ -69,6 +69,6 @@ fn dms_008_tika_and_gotenberg_are_an_opt_in_profile_the_default_run_never_starts
 #[test]
 fn dms_009_the_suite_is_in_the_list_of_env_tests_and_named_for_its_files() {
     let runner = read(".forgejo/scripts/env-tests.sh");
-    assert!(runner.contains("zammad::env_tests paperless::env_tests ui_env\""), "the suite is in the one list of suites");
-    assert!(runner.contains("'^(src/paperless/|tests/paperless-env/)'"), "a change of the client or the stack names the suite");
+    assert!(runner.contains("zammad::env_tests dms::env_tests ui_env\""), "the suite is in the one list of suites");
+    assert!(runner.contains("'^(src/dms/|tests/paperless-env/)'"), "a change of the client or the stack names the suite");
 }

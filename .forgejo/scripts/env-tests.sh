@@ -21,7 +21,7 @@
 #       `setup-certs.sh` of the mail and CalDAV stacks (the fence and the fresh profile of the UI tests, DEV-084 to DEV-087: it builds the
 #       image of `tests/ui-env/` and needs no stack), `matrix_env` for `src/matrix/`,
 #       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file), `zammad::env_tests` for `src/zammad/` and
-#       `tests/zammad-env/` (the Zammad client against a real Zammad 7.2 in a podman stack, ZAM-088, about 4 GB of memory; the Forgejo runner has not been tried with its stack, #855, so the tag CI does not run it; land.sh runs it whenever those files change), `paperless::env_tests` for `src/paperless/` and
+#       `tests/zammad-env/` (the Zammad client against a real Zammad 7.2 in a podman stack, ZAM-088, about 4 GB of memory; the Forgejo runner has not been tried with its stack, #855, so the tag CI does not run it; land.sh runs it whenever those files change), `dms::env_tests` for `src/dms/` and
 #       `tests/paperless-env/` (the Paperless client against a real Paperless-ngx 3.x in a podman stack, DMS-006 to DMS-009, about 1 GB of memory and a 2.5 GB image; the opt-in Tika and Gotenberg profile is never started here; not in the tag CI either, the runner has not been tried with it); all ten when
 #       `.forgejo/workflows/ci.yml` or this script changes; scripts/land.sh runs those suites locally
 #       (FORGE-011, #447)
@@ -44,7 +44,7 @@
 #       uses the given engine (the one the detect step found; detected again when left out),
 #       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all ten (the tag CI sets its own list, ci.yml);
 #       empty or an unknown name: `run` fails at once) and starts only the stacks they need
-#       (CalDAV for `calendar::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, Paperless for `paperless::env_tests`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which runs
+#       (CalDAV for `calendar::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, Paperless for `dms::env_tests`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which runs
 #       `cargo test --locked -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
 #       or `~/.config/shale-test/`, CHAT-240: a run of that suite alone needs no container engine and does not take the lock of the stacks, but its own Matrix lock, #897) and builds the TeX image only when a TeX suite
 #       (`tex_env`, `tex_install`, `tex_import`) runs: `cargo test -- --ignored calendar::env_tests`,
@@ -81,7 +81,7 @@ cd "$(dirname "$0")/../.."
 # the one list of every suite `run` knows: what `suites` names when the CI files change, and what `run` runs when
 # SHALE_ENV_TESTS_SUITES is unset (DEV-011, #880). A new suite goes here and into the `case` of `run`;
 # scripts/test-env-tests.sh checks that every suite of that `case` is in this list.
-all_suites="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests paperless::env_tests ui_env"
+all_suites="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests ui_env"
 
 # the cargo output of a suite shows that tests ran and passed (a filter that matches nothing "passes")
 passed() { grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$1"; }
@@ -108,7 +108,7 @@ case "${1:-}" in
     if printf '%s\n' "$files" | grep -Eq '^(extension/|tests/ext-env/|scripts/extension-crx\.mjs)'; then out="$out extension_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/matrix/|tools/matrix-seed/|Cargo\.lock$)'; then out="$out matrix_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/zammad/|tests/zammad-env/)'; then out="$out zammad::env_tests"; fi
-    if printf '%s\n' "$files" | grep -Eq '^(src/paperless/|tests/paperless-env/)'; then out="$out paperless::env_tests"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(src/dms/|tests/paperless-env/)'; then out="$out dms::env_tests"; fi
     if printf '%s\n' "$files" | grep -Eq '^(tests/ui-env/|tests/ui/|tests/ui_env_script\.rs|tests/ui_tests_script\.rs|scripts/ui-tests\.sh|docs/screenshots/regen\.sh|tests/(mail|caldav)-env/setup-certs\.sh)'; then out="$out ui_env"; fi
     echo "${out# }"
     ;;
@@ -204,7 +204,7 @@ case "${1:-}" in
         tex_env) need_tex=yes ;;
         matrix_env) need_matrix=yes ;;
         zammad::env_tests) need_zammad=yes ;;
-        paperless::env_tests) need_paperless=yes ;;
+        dms::env_tests) need_paperless=yes ;;
         ui_env) need_ui=yes ;;
         *) echo "SHALE_ENV_TESTS_SUITES names an unknown suite: '$suite'" >&2; exit 1 ;;
       esac

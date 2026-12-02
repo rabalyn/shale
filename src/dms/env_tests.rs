@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! tests/paperless-env/paperless-env.sh up
-//! cargo test -- --ignored paperless::env_tests --test-threads=1
+//! cargo test -- --ignored dms::env_tests --test-threads=1
 //! ```
 //!
 //! This file holds the smoke test of the stack (phase 1, #966): the API answers version 10 and the seed is there. The tests of the
