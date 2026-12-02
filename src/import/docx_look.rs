@@ -56,12 +56,20 @@ pub struct Look {
     headings_numbered: Option<bool>,
     /// the deepest level of the run of Heading styles from 1 that all start a page (IMP-044)
     break_before: Option<u8>,
+    /// the width of the text of the last section in twips: the page less the left and right margins (IMP-037)
+    text_width: Option<f64>,
     /// the document part was read: a Word import never prints a title of its own, and has a table of contents or not
     title_off: bool,
     toc: bool,
 }
 
 impl Look {
+    /// The width of the text of the Word page in inches, for the share a picture has of it (IMP-037); Word's default
+    /// of 6.5 inches (Letter with margins of one inch) when the file does not say.
+    pub fn text_width_in(&self) -> f64 {
+        self.text_width.filter(|w| *w > 0.0).map_or(6.5, |w| w / 1440.0)
+    }
+
     /// The properties in the order of IMP-040, values without units. Empty for a file that could not be read.
     pub fn props(&self) -> Vec<(&'static str, String)> {
         let mut out = Vec::new();
@@ -320,6 +328,9 @@ pub fn read(document: &str, styles: Option<&str>, theme: Option<&str>) -> Look {
                 }
                 look.paper = Some(paper(w, h));
             }
+        }
+        if let (Some(w), Some(left), Some(right)) = (child(sect, "pgSz").and_then(|pg| num(pg, "w")), child(sect, "pgMar").and_then(|m| num(m, "left")), child(sect, "pgMar").and_then(|m| num(m, "right"))) {
+            look.text_width = Some(w - left - right);
         }
         if let Some(m) = child(sect, "pgMar") {
             let sides: Option<Vec<String>> = ["top", "right", "bottom", "left"].iter().map(|a| num(m, a).map(mm)).collect();

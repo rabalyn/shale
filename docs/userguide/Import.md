@@ -143,7 +143,9 @@ ticked.
 The note is made in the folder of the dialog. It keeps headings, bold, italic, underline, strike-through,
 sub- and superscript, links, lists, tables (tables with merged cells become plain tables, a cell with
 several lines is shown with line breaks), quotes, footnotes, math (written as `$…$` and `$$…$$`, typeset as [[Editor]] says) and highlights. A picture
-becomes an embed with its caption in italics below it. A box "Lift headings" does what it does for a Markdown
+becomes an embed with its caption in italics below it, its alternative text and the width it had on the Word page
+(`![[…|alt text|360]]`: 360 is half the text, as in [[Editor]]), so it comes out in the same size when the note is
+exported to Word again. A box "Lift headings" does what it does for a Markdown
 file, for a document without a `#` heading.
 
 The look of the document comes along as far as Shale can show it: the colour of text (`<span style="color: …">`; also when it comes from a character, paragraph or table

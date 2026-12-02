@@ -91,6 +91,16 @@ fn the_last_section_holds_the_page_setup() {
     assert_eq!(props(&l)[0], "print-paper: A4");
 }
 
+// spec: IMP-037
+#[test]
+fn the_text_width_is_the_page_less_its_side_margins_in_inches_and_word_default_without_a_page() {
+    // 11906 - 1701 - 1417 = 8788 twips
+    let l = read(&doc(&sect(11906, 16838, "")), None, None);
+    assert!((l.text_width_in() - 8788.0 / 1440.0).abs() < 1e-9);
+    assert_eq!(read(&doc(""), None, None).text_width_in(), 6.5);
+    assert_eq!(Look::default().text_width_in(), 6.5);
+}
+
 // spec: IMP-040
 #[test]
 fn fonts_are_sorted_into_serif_sans_and_mono_and_unknown_names_are_left_out() {

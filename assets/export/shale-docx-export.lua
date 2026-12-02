@@ -29,7 +29,10 @@ local function embed(link)
     return pandoc.Emph({pandoc.Str(name:gsub('%.md$', ''))})
   end
   local attr = pandoc.Attr()
-  local width = label:match('^(%d+)$') or label:match('^(%d+)x%d+$')
+  -- `alt|360`: the words, then the size (what the Word import writes, IMP-037)
+  local words, size = label:match('^(.*)|(%d+)$')
+  if not words then words, size = label:match('^(.*)|(%d+)x%d+$') end
+  local width = size or label:match('^(%d+)$') or label:match('^(%d+)x%d+$')
   local alt = {}
   if width then
     local share = math.min(1, tonumber(width) / COLUMN)
@@ -38,7 +41,10 @@ local function embed(link)
     else
       attr.attributes.width = string.format('%d%%', math.floor(share * 100 + 0.5))
     end
-  elseif label ~= target then
+  end
+  if size and words ~= '' then
+    alt = {pandoc.Str(words)}
+  elseif not width and label ~= target then
     alt = {pandoc.Str(label)}
   end
   return pandoc.Image(alt, path, '', attr)

@@ -1005,6 +1005,9 @@ fn the_picture_comes_back_as_a_picture_with_its_caption_and_alternative_text_and
     let document = part(&trip.bytes, "word/document.xml");
     assert_eq!(document.matches("<w:drawing>").count(), 1, "{document}");
     assert!(document.contains("descr=\"A red square\""), "the caption is the alternative text too");
+    // the width the import wrote comes back as about the picture's own width (0.2222 in = 203 200 EMU), #506
+    let cx: f64 = document.split("<wp:extent cx=\"").nth(1).and_then(|r| r.split('"').next()).and_then(|v| v.parse().ok()).expect("an extent");
+    assert!((cx - 203_200.0).abs() < 30_000.0, "{cx}");
     assert!(document.contains("<w:pStyle w:val=\"ImageCaption\"") && document.contains("<w:pStyle w:val=\"CaptionedFigure\""), "a figure with its caption");
     let media: Vec<String> = names(&trip.bytes).into_iter().map(|(n, _)| n).filter(|n| n.starts_with("word/media/")).collect();
     assert_eq!(media.len(), 1, "the picture of the note, not the one of the template too: {media:?}");
@@ -1294,21 +1297,22 @@ fn pandocs_table_of_contents_is_followed_by_a_page_break_by_default_and_not_when
 #[test]
 fn a_picture_is_as_wide_as_in_the_editor_and_other_embeds_are_their_names_in_italics() {
     let Some(m) =
-        word("![[a.png]]\n\n![[a.png|360]]\n\n![[a.png|1000]]\n\n![[a.png|A red square]]\n\n![[B.PNG|90x30]]\n\ntext\n\n![[Notes/Other note.md]] ![[Other.md#Part]] ![[doc.pdf]] ![[sound.mp3|3]]\n", false)
+        word("![[a.png]]\n\n![[a.png|360]]\n\n![[a.png|1000]]\n\n![[a.png|A red square]]\n\n![[B.PNG|90x30]]\n\n![[a.png|Sea view|360]]\n\ntext\n\n![[Notes/Other note.md]] ![[Other.md#Part]] ![[doc.pdf]] ![[sound.mp3|3]]\n", false)
     else {
         return;
     };
     let doc = roxmltree::Document::parse(&m.document).unwrap();
     let extents: Vec<u64> = doc.descendants().filter(|n| n.tag_name().name() == "extent").map(|e| e.attribute("cx").unwrap().parse().unwrap()).collect();
     let column = 5_943_600u64; // 6.5 in
-    assert_eq!(extents.len(), 5, "five pictures: {extents:?}");
+    assert_eq!(extents.len(), 6, "six pictures: {extents:?}");
     assert_ne!(extents[0], column / 2, "without a width the picture keeps its own size");
     assert!(extents[0] < column / 2);
     assert_eq!(extents[1], column / 2, "360 of the 720 points of the editor's column is half of the text");
     assert!(extents[2] > extents[1] && extents[2] <= column, "wider, never wider than the text: {extents:?}");
     assert_eq!(extents[3], extents[0], "words are the alternative text, not a size");
     assert_eq!(extents[4], column / 8, "90 of 720: an eighth; the height of 90x30 is not asked");
-    assert!(m.document.contains("descr=\"A red square\""));
+    assert_eq!(extents[5], column / 2, "alt words and a width, as the Word import writes them (IMP-037): the width is the last part");
+    assert!(m.document.contains("descr=\"A red square\"") && m.document.contains("descr=\"Sea view\""));
     let t = text_of(&m.document);
     assert!(t.ends_with("text|Other note Other doc.pdf sound.mp3"), "{t}");
     let italics = doc.descendants().filter(|r| r.tag_name().name() == "r" && r.children().any(|p| p.tag_name().name() == "rPr" && p.children().any(|i| i.tag_name().name() == "i"))).count();
