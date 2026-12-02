@@ -1,0 +1,20 @@
+//! The Shale Source Protocol (SSP, ADR-0056): JSON-RPC 2.0, one JSON object per line, between Shale (the host)
+//! and an extension (a helper executable `shale-source-<id>`).
+//!
+//! * [`framing`] reads and writes the lines (EXT-003).
+//! * [`v1`] is the frozen snapshot of the messages and the data model of protocol major 1 (EXT-006); the crate root
+//!   re-exports the current major, so `shale_source_protocol::Item` is `v1::Item` until a `v2` exists.
+//! * [`transport`] carries the lines over any `Read + Write`, and over an in-process pipe (EXT-008).
+//! * [`validate`] checks what the host receives, because every incoming message is untrusted input (EXT-005).
+//! * [`testing`] holds a fake host and a fake source (EXT-008).
+//!
+//! Depends on `serde` and `serde_json` only; it must stay free of Shale's own code.
+
+pub mod framing;
+pub mod testing;
+pub mod transport;
+pub mod v1;
+pub mod validate;
+
+/// The current major of the protocol (EXT-006).
+pub use v1::*;
