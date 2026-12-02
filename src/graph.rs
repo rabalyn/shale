@@ -315,7 +315,7 @@ impl GraphView {
                 painter.text(p + Vec2::new(0.0, r + 3.0), Align2::CENTER_TOP, &n.label, FontId::proportional(if compact { 11.0 } else { 12.5 }), tc);
             }
         }
-        if self.nodes.is_empty() {
+        if self.edges.is_empty() {
             painter.text(rect.center(), Align2::CENTER_CENTER, "No linked notes yet", FontId::proportional(13.0), theme::palette().muted);
         }
 
@@ -668,6 +668,11 @@ mod tests {
     fn graph_a_vault_without_links_says_so_and_a_vault_with_notes_does_not() {
         let mut f = Frames::new("empty", &[]);
         f.frame(vec![]);
+        assert!(f.text.iter().any(|t| t == "No linked notes yet"), "{:?}", f.text);
+        // two notes without a link: both are drawn ("Show unlinked notes" is on) and it still says so (#951)
+        let mut f = Frames::new("unlinked", &[("A.md", "x"), ("B.md", "y")]);
+        f.frame(vec![]);
+        assert!(f.text.iter().any(|t| t == "A") && f.text.iter().any(|t| t == "B"), "the unlinked notes are drawn: {:?}", f.text);
         assert!(f.text.iter().any(|t| t == "No linked notes yet"), "{:?}", f.text);
         let mut f = Frames::new("not-empty", LINKED);
         f.frame(vec![]);
