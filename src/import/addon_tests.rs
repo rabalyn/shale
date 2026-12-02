@@ -113,6 +113,42 @@ fn addon_013_a_free_subfolder_comes_before_the_date_levels_and_a_taken_name_gets
     assert!(notes.is_empty() && errors.len() == 1 && errors[0].contains("Mail import folder"), "{notes:?} {errors:?}");
 }
 
+// spec: ADDON-012, IMP-005
+#[test]
+fn addon_012_a_mail_imported_before_and_ticked_again_replaces_its_note_and_its_files() {
+    let (mut v, _d) = vault("again");
+    let items = vec![mail_item()];
+    let Imported { notes: first, errors, .. } = import(&mut v, &items, &options("Alt"));
+    assert!(errors.is_empty(), "{errors:?}");
+    // the person moved the note within the source folder (same name) and wrote into it
+    let name = first[0].file_name().unwrap().to_owned();
+    let moved = PathBuf::from("addons/Mail/Neu/2026/11").join(&name);
+    std::fs::create_dir_all(v.abs(&moved).parent().unwrap()).unwrap();
+    v.rename(&first[0], &moved, true).unwrap();
+    let edited = std::fs::read_to_string(v.abs(&moved)).unwrap()
+        + "
+my edit
+";
+    std::fs::write(v.abs(&moved), edited).unwrap();
+    v.rescan();
+    let mut again = items.clone();
+    mark_duplicates(&v, &mut again);
+    assert_eq!(again[0].already.as_deref(), Some(moved.as_path()), "found by its identity anywhere below the source folder");
+    again[0].include = true;
+    let Imported { notes, errors, touched, .. } = import(&mut v, &again, &options("Alt"));
+    assert!(errors.is_empty(), "{errors:?}");
+    // the same note, not a numbered one and not a new place; its text is the import's again
+    assert_eq!(notes, vec![moved.clone()]);
+    assert_eq!(touched, vec![moved.clone()], "the caller reloads an open buffer of it");
+    let text = std::fs::read_to_string(v.abs(&moved)).unwrap();
+    assert!(text.starts_with("---\ntype: email\n") && !text.contains("my edit"), "{text}");
+    let all = files_below(&v.root.join("addons/Mail"));
+    assert_eq!(all.iter().filter(|f| f.ends_with(".md")).count(), 1, "no second note: {all:?}");
+    // the files of the first import were replaced, not numbered
+    assert!(all.iter().filter(|f| f.ends_with("Grundriß EG.pdf")).count() == 1, "{all:?}");
+    assert!(all.iter().all(|f| !f.contains(" 1 files") && !f.contains("Grundriß EG 1")), "{all:?}");
+}
+
 // spec: ADDON-006, IMP-006
 #[test]
 fn addon_006_a_path_that_fails_on_use_stops_that_item_names_the_setting_and_writes_nothing() {
@@ -210,8 +246,8 @@ fn imp_006_the_dialog_folder_is_the_part_below_the_source_folder_without_the_dat
 fn addon_011_a_saved_file_is_never_a_note_or_a_name_clash_and_stays_below_its_folder() {
     let d = test_dir::TestDir::new("import-addon-save");
     let dir = Path::new("addons/Mail/data/2026/11/x files");
-    let a = addon::save(&d, dir, "../evil.md", b"1").unwrap();
-    let b = addon::save(&d, dir, "../evil.md", b"2").unwrap();
+    let a = addon::save(&d, dir, "../evil.md", b"1", false).unwrap();
+    let b = addon::save(&d, dir, "../evil.md", b"2", false).unwrap();
     assert_eq!(rel_to_string(&a), "addons/Mail/data/2026/11/x files/_evil.md.txt");
     assert_eq!(rel_to_string(&b), "addons/Mail/data/2026/11/x files/_evil.md 2.txt");
     assert_eq!(std::fs::read(d.join(&a)).unwrap(), b"1");

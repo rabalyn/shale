@@ -111,6 +111,16 @@ pub fn target_within(limit: Option<usize>, vault: &Vault, o: &Options, addon: Ad
     Ok(Target { note, files })
 }
 
+/// Where an item goes that was imported before (ADDON-012): its **existing** note, which the import
+/// replaces, and the files folder of that note, `<source>/data/<YYYY>/<MM>/<note name> files`, whose
+/// files of the same name are replaced too. The note stays where it is, also when the person moved
+/// it within the source folder. The source folder is checked like for a new note (ADDON-006).
+pub fn target_over(vault: &Vault, o: &Options, addon: Addon, month: Month, existing: &Path) -> Result<Target, String> {
+    let source = source_dir(&vault.root, o, addon)?;
+    let name = existing.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok(Target { note: existing.to_path_buf(), files: layout::item_files_dir(&source, month, &name) })
+}
+
 /// `2026-12-01 Subject` → (`2026-12-01 `, `Subject`); a title without a date has no prefix.
 fn split_date(title: &str) -> (&str, &str) {
     let b = title.as_bytes();
@@ -124,8 +134,9 @@ fn split_date(title: &str) -> (&str, &str) {
 
 /// Save `data` as a file called `name` in the vault-relative folder `dir` (made when needed): a
 /// portable name, a taken name gets a number and nothing is overwritten (ADDON-013, DATA-013),
-/// never through a link (SEC-047), never a note (SEC-041). Returns the vault-relative path.
-pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8]) -> io::Result<PathBuf> {
+/// never through a link (SEC-047), never a note (SEC-041). With `replace` (a re-import, ADDON-012) a
+/// file of that name is replaced instead of numbered. Returns the vault-relative path.
+pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> io::Result<PathBuf> {
     let abs = root.join(dir);
     crate::vault::write_path(root, &abs)?;
     std::fs::create_dir_all(&abs)?;
@@ -134,6 +145,10 @@ pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8]) -> io::Result<Path
     // room for a number: the whole name stays within the portable limit
     let portable = crate::fsutil::portable_name(&safe, crate::fsutil::MADE_NAME_MAX - 8);
     let portable = if portable.trim().is_empty() { "file".to_string() } else { portable };
+    if replace {
+        crate::fsutil::write_atomic_in(root, &abs.join(&portable), data)?;
+        return Ok(dir.join(&portable));
+    }
     for _ in 0..10_000 {
         let free = layout::free_name(&abs, &portable, false);
         match crate::fsutil::create_new(&abs.join(&free), data) {

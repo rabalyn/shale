@@ -338,7 +338,9 @@ impl ShaleApp {
                 };
                 // a mail in a thread rewrites the line of its neighbours: unsaved edits are saved first,
                 // as for a rename (IMP-071, VAULT-042)
-                let chains = d.items.iter().any(|i| i.include && i.continues.as_ref().is_some_and(|c| c.on));
+                // an item imported before and ticked again replaces its note: an open buffer of it is saved first, then reloaded (ADDON-012)
+                let replaces = d.items.iter().any(|i| i.include && i.already.is_some() && import::addon::of_source(&i.source).is_some());
+                let chains = replaces || d.items.iter().any(|i| i.include && i.continues.as_ref().is_some_and(|c| c.on));
                 let _tree = if chains {
                     let Some(g) = self.hold_sync_tree() else {
                         d.error = Some("The sync is still changing files in the vault; try again in a moment.".into());

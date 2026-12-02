@@ -339,7 +339,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
             }
             if let Some(p) = &it.already {
                 ui.label(
-                    egui::RichText::new(format!("Imported before as “{}”. Tick it to import it again.", crate::markdown::strip_md_ext(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())))
+                    egui::RichText::new(format!("Imported before as “{}”. Tick it to import it again: that note is replaced.", crate::markdown::strip_md_ext(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())))
                         .size(12.0)
                         .color(theme::palette().link_missing),
                 );
