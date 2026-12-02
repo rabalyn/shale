@@ -6,6 +6,15 @@ license = "GPL-3.0-or-later"
 description = "A native Rust notes vault with wiki links, drawings, tasks and a graph"
 default-run = "shale"
 
+# The protocol crate (EXT-003, ADR-0056) is a member, and a default member, so a plain `cargo test`, `cargo nextest run`
+# and `cargo clippy` (scripts/land.sh, CI) build and test it too. `crates/test-dir` is a path dependency of the
+# tests; it stays out of the workspace (`exclude`), so `cargo fmt --check` keeps skipping it as before.
+# `tools/matrix-seed` has a workspace of its own.
+[workspace]
+members = ["crates/shale-source-protocol"]
+exclude = ["crates/test-dir"]
+default-members = [".", "crates/shale-source-protocol"]
+
 # the console launcher of Windows, shipped as `shale.com` (CLI-009); outside `src/` on purpose
 [[bin]]
 name = "shale-com"
