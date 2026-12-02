@@ -3,7 +3,8 @@
 //! month (‹ › to change it, today marked, a dot under the days with events) and under it the
 //! agenda of the next [`AGENDA_DAYS`] days from the chosen day, each day with its events (all-day
 //! events first, then by time). A click on a day of the month moves the agenda to that day; a
-//! click on an event asks the window to show it in the Calendar tab.
+//! click on an event asks the window to show it in the Calendar tab. An event is dragged onto
+//! a day of the month to move it there, with the code of the calendar views (CAL-041).
 //!
 //! The view state (the shown month, the chosen day, the scroll) is the pane's own, so the
 //! sidebar can show this month while the tab shows another one (LAY-031). The data is the tab's:
@@ -11,9 +12,10 @@
 //! is read or fetched twice.
 
 use crate::app::muted;
+use crate::calendar::drag::{self, Grid, Kind};
 use crate::calendar::store::{CalendarStore, Occ};
 use crate::calendar::time::{self as t, civil_from_days, days_from_civil, MONTHS, WEEKDAYS};
-use crate::calendar::ui::{parse_hex, week_start_of};
+use crate::calendar::ui::{parse_hex, week_start_of, CalAction, CalDrag};
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
@@ -38,6 +40,17 @@ pub(crate) struct CalendarPane {
     pub scroll: f32,
     /// controls drawn in the last frame, by name (for the UI tests)
     pub rects: Vec<(String, Rect)>,
+    /// moving events by dragging them onto a day, the state of the calendar views (CAL-041)
+    pub drag: drag::State,
+}
+
+/// What the pane asks for after a frame.
+#[derive(Default)]
+pub(crate) struct PaneOut {
+    /// the event that was clicked: the window shows it in the Calendar tab
+    pub clicked: Option<Occ>,
+    /// a move or an undo (CAL-041, CAL-040), done as the calendar views' are
+    pub action: Option<CalAction>,
 }
 
 impl CalendarPane {
@@ -60,13 +73,13 @@ impl CalendarPane {
         self.month = Some(days_from_civil(y, m, 1));
     }
 
-    /// Draw the pane into the free space of `ui`. Returns the event that was clicked: the window
-    /// shows it in the Calendar tab.
-    pub fn show(&mut self, ui: &mut Ui, store: &CalendarStore, monday: bool) -> Option<Occ> {
+    /// Draw the pane into the free space of `ui`.
+    pub fn show(&mut self, ui: &mut Ui, store: &CalendarStore, monday: bool) -> PaneOut {
         self.rects.clear();
+        self.drag.begin_frame();
         if store.sources.is_empty() {
             ui.label(muted("No calendar yet. Choose Calendar in the ribbon and add one in its settings."));
-            return None;
+            return PaneOut::default();
         }
         let mut rects = std::mem::take(&mut self.rects);
         let mut clicked = None;
@@ -77,8 +90,9 @@ impl CalendarPane {
             clicked = self.agenda(ui, store, &mut rects);
         });
         self.scroll = out.state.clamped_offset().y;
+        let action = self.drag.frame(ui, store, &mut rects);
         self.rects = rects;
-        clicked
+        PaneOut { clicked, action }
     }
 
     /// The title line with ‹ › and Today, the weekdays and the days of the shown month.
@@ -118,6 +132,7 @@ impl CalendarPane {
         let today = t::today();
         let chosen = self.chosen_day();
         let (grid, _) = ui.allocate_exact_size(Vec2::new(w, DAY_H * rows as f32), Sense::hover());
+        self.drag.month = Some(drag::MonthGeom { grid, cw, ch: DAY_H, first: start, rows });
         let mut pick = None;
         for i in 0..rows * 7 {
             let d = start + i;
@@ -194,8 +209,15 @@ impl CalendarPane {
             for o in day {
                 let Some(e) = store.event(o) else { continue };
                 let summary = if e.summary.is_empty() { "(no title)".to_string() } else { e.summary.clone() };
-                let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), EVENT_H), Sense::click());
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), EVENT_H), Sense::click_and_drag());
                 let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if resp.drag_started() {
+                    // dragged out of the window it is imported, dropped on a day of the month it is moved (CAL-041, CAL-034)
+                    if let Some(d) = CalDrag::new(store, o) {
+                        egui::DragAndDrop::set_payload(ui.ctx(), d);
+                    }
+                    self.drag.start(o, Kind::Move, Grid::Month, d, ui.input(|i| i.pointer.press_origin()).unwrap_or(r.center()), store.why_not_movable(o));
+                }
                 let colour = parse_hex(&store.sources[o.source].color);
                 let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
                 if resp.hovered() {

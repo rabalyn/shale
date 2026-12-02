@@ -20,6 +20,9 @@ pub mod export_embeds;
 mod export_embeds_tests;
 pub mod export_prep;
 pub mod labels;
+pub mod line_edit;
+#[cfg(test)]
+mod line_edit_tests;
 pub mod transclusion;
 #[cfg(test)]
 mod transclusion_tests;

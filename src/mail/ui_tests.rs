@@ -1172,6 +1172,21 @@ fn a_sync_always_ends_with_a_report_even_after_an_error_and_can_be_cancelled() {
 
 // spec: MAIL-058
 #[test]
+fn the_sync_problem_line_is_drawn_whole_at_the_default_width_with_the_right_sidebar_open() {
+    let mut w = W::new("badpw-wide", true);
+    secrets::set_mail_secret(&w.account.id, MailSecret::Password, "not the password");
+    w.sync_and_wait();
+    w.size = Vec2::new(1360.0, 800.0);
+    assert!(w.app.cfg.show_right, "the default layout has the right sidebar open");
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let (_, r) = w.text_rects.iter().find(|(t, _)| t.starts_with("Sync problem")).unwrap_or_else(|| panic!("the line is drawn: {:?}", w.texts));
+    assert!(r.width() > 100.0 && r.max.x <= w.size.x, "the line fits the window: {r:?}");
+    assert!(r.min.x >= 0.0 && r.height() > 5.0, "{r:?}");
+}
+
+// spec: MAIL-058
+#[test]
 fn mail_is_fetched_by_itself_on_the_timer_and_never_twice_at_once() {
     let mut w = W::new("timer", true);
     w.app.cfg.mail_sync_minutes = 10;

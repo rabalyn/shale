@@ -14,6 +14,10 @@ so it works offline and search is instant. Back to [[Start here]].
 - **Syncing only reads.** Fetching never changes the server; only your own actions are written
   back: read or unread, flag, move, delete (always to Trash) and, inside Trash, delete forever.
   A change shows at once and is sent in the background; without a network it waits.
+- **A wrong security choice is named.** An account set to STARTTLS on a port that speaks TLS from the
+  first byte (993, 465) fails after a few seconds with "choose SSL/TLS" instead of waiting for the timeout.
+- **What the last sync did** is told in a line of its own under the toolbar ("Synced · 3 new", or
+  "Sync problem: …" in red with the full text on hover), also in a narrow window.
 - **A mail deleted on the server stays here**, dimmed, with a note. To clean up, choose **Delete
   local copy…** (button, right-click menu, or Shift+D; on several marked mails at once) and confirm.
   Only mail that is gone from the server has it, because Shale would fetch any other again. The
@@ -67,6 +71,8 @@ a disk image, an Office file with macros, …) is never opened, and neither is a
 inside whatever its name says, or whose name hides its type behind invisible or right-to-left
 characters. On Windows and macOS the copy (and a file you **Save to vault**) is marked as coming from
 the internet (Mark of the Web, quarantine), so the system asks again before it runs anything.
+
+![[mail-audio.png]]
 
 **Sounds in a mail.** An attached sound (mp3, ogg, oga, opus, m4a, aac, wav or flac, also a `.wav` that the
 sender's program called a plain file) gets the same player as in your notes ([[Sounds and videos]]) under its

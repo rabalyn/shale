@@ -125,7 +125,7 @@ suites_case() {
     FAILED=1
   fi
 }
-ALL="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests ui_env"
+ALL="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests ui_env"
 suites_case "CalDAV code" "calendar::env_tests" src/calendar/ui.rs
 suites_case "CalDAV environment" "calendar::env_tests" tests/caldav-env/caldav-env.sh
 suites_case "mail code (src/mail.rs)" "mail_env" src/mail.rs
@@ -142,10 +142,13 @@ suites_case "the publish of a vault" "forgejo_env" src/site_export/publish/env_t
 suites_case "the LFS code of git sync" "forgejo_env" src/gitsync/lfs.rs
 suites_case "other git sync code needs none" "" src/gitsync/detect.rs
 suites_case "CalDAV and TeX together, in a fixed order" "calendar::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
-suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i src/matrix/g.rs src/zammad/h.rs
+suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i src/matrix/g.rs src/zammad/h.rs src/dms/j.rs
 suites_case "the Zammad client code" "zammad::env_tests" src/zammad/client.rs
 suites_case "the Zammad env suite" "zammad::env_tests" src/zammad/env_tests.rs
 suites_case "the Zammad environment" "zammad::env_tests" tests/zammad-env/zammad-env.sh
+suites_case "the Paperless client code" "dms::env_tests" src/dms/client.rs
+suites_case "the Paperless env suite" "dms::env_tests" src/dms/env_tests.rs
+suites_case "the Paperless environment" "dms::env_tests" tests/paperless-env/paperless-env.sh
 suites_case "mail, the Matrix client and Zammad together, in a fixed order" "mail_env matrix_env zammad::env_tests" src/zammad/a.rs src/matrix/b.rs src/mail/c.rs
 suites_case "the SMB storage checks" "smb_fuse_env" src/netshare_env_tests.rs
 suites_case "the atomic save code" "smb_fuse_env" src/fsutil.rs
@@ -178,7 +181,7 @@ cat > "$TMP/runbin/cargo" <<'CARGO'
 echo "cargo $*" >> "$SCENARIO/calls"
 echo 'test result: ok. 3 passed; 0 failed; 0 ignored'
 CARGO
-for name in caldav mail tex forgejo smb ui zammad; do
+for name in caldav mail tex forgejo smb ui zammad paperless; do
   cat > "$TMP/runbin/$name-env.sh" <<'ENVSH'
 #!/bin/sh
 echo "$(basename "$0" -env.sh) $*" >> "$SCENARIO/calls"
@@ -202,7 +205,7 @@ run_case() {
   : > "$SCENARIO/calls"
   OUT=$(env -u SHALE_ENV_TESTS_SUITES "$@" PATH="$TMP/runbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/runbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/runbin/mail-env.sh" \
-    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
   code=$?
   # the helpers and the suites run at the same time (#448): the calls are compared as a set, the order is tested below
@@ -233,6 +236,11 @@ MATRIX_RUN="cargo test --locked -- --ignored matrix_env --test-threads=1"
 ZAM_UP="zammad up"
 ZAM_RUN="cargo test --locked -- --ignored zammad::env_tests --test-threads=1"
 ZAM_DOWN="zammad reset"
+PAP_UP="paperless up"
+PAP_RUN="cargo test --locked -- --ignored dms::env_tests --test-threads=1"
+PAP_DOWN="paperless reset"
+run_case "a Paperless list starts only the Paperless stack, a plain up without the Office profile (DMS-009, DMS-008)" \
+  "$WARM,$PAP_DOWN,$PAP_UP,$PAP_RUN,$PAP_DOWN" "SHALE_ENV_TESTS_SUITES=dms::env_tests"
 run_case "a Zammad list starts only the Zammad stack, no image (ZAM-088)" \
   "$WARM,$ZAM_DOWN,$ZAM_UP,$ZAM_RUN,$ZAM_DOWN" "SHALE_ENV_TESTS_SUITES=zammad::env_tests"
 run_case "a Matrix list starts no stack and no image, builds the seeding tool, and builds and runs it like the others (CHAT-240)" \
@@ -276,8 +284,8 @@ run_case "an extension list runs the environment's setup and its tests, and neit
   "ext setup,ext test" "SHALE_ENV_TESTS_SUITES=extension_env"
 run_case "the extension suite runs beside another one and the warm-up is for the other" \
   "$WARM,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MAIL_DOWN,ext setup,ext test" "SHALE_ENV_TESTS_SUITES=mail_env extension_env"
-run_case "unset runs every suite of the one list: the four stacks, Zammad, the image, the extension and Matrix (#880)" \
-  "$WARM,$SEED_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test,ui down,ui down,ui image,cargo test --locked -- --ignored ui_env --test-threads=1,$ZAM_RUN,$ZAM_DOWN,$ZAM_DOWN,$ZAM_UP"
+run_case "unset runs every suite of the one list: the four stacks, Zammad, Paperless, the image, the extension and Matrix (#880)" \
+  "$WARM,$SEED_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test,ui down,ui down,ui image,cargo test --locked -- --ignored ui_env --test-threads=1,$ZAM_RUN,$ZAM_DOWN,$ZAM_DOWN,$ZAM_UP,$PAP_RUN,$PAP_DOWN,$PAP_DOWN,$PAP_UP"
 # spec: DEV-011 (#880): `suites` for a change of the CI files and the default of `run` come from ONE list, and every suite the
 # `case` of `run` knows is in it (a suite added to `run` and forgotten in the list would not run when the CI files change)
 known=$(awk '/^  run\)/ {r=1} r && /for suite in \$suites; do/ {f=1} f && /^ +[a-z_:]+\) need_[a-z]+=yes/ {n=$1; sub(/\)$/, "", n); print n} f && /^    done/ {exit}' "$SCRIPT")
@@ -322,7 +330,7 @@ run_fails() {
   : > "$SCENARIO/calls"
   OUT=$(env -u SHALE_ENV_TESTS_SUITES "$@" PATH="$TMP/runbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/runbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/runbin/mail-env.sh" \
-    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
   code=$?
   if [ "$code" = 1 ] && [ ! -s "$SCENARIO/calls" ] && printf '%s' "$OUT" | grep -Fq -- "$needle"; then
@@ -347,7 +355,7 @@ mkdir -p "$SCENARIO"
 : > "$SCENARIO/calls"
 OUT=$(env -u SHALE_ENV_TESTS_SUITES SHALE_ENV_TESTS_SUITES=mail_env PATH="$TMP/runbin:$PATH" SCENARIO="$SCENARIO" \
   SHALE_CALDAV_ENV_SH="$TMP/runbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/runbin/mail-env.sh" \
-  SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+  SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
   sh "$SCRIPT" run podman 2>&1)
 code=$?
 if [ "$code" = 1 ] && [ "$(paste -sd, "$SCENARIO/calls")" = "mail reset,mail up,mail status,mail reset" ]; then
@@ -386,7 +394,7 @@ if [ "$suite" = "${FAKE_FAIL:-}" ]; then echo 'test result: FAILED. 0 passed; 1 
 if [ "$suite" = "${FAKE_NONE:-}" ]; then echo 'test result: ok. 0 passed; 0 failed; 0 ignored'; exit 0; fi
 echo 'test result: ok. 3 passed; 0 failed; 0 ignored'
 CARGO
-for name in caldav mail tex forgejo smb ui zammad; do
+for name in caldav mail tex forgejo smb ui zammad paperless; do
   cat > "$TMP/pbin/$name-env.sh" <<'ENVSH'
 #!/bin/sh
 n=$(basename "$0" -env.sh)
@@ -411,7 +419,7 @@ par_run() {
   t0=$(date +%s%N)
   OUT=$(env -u SHALE_ENV_TESTS_SUITES SHALE_ENV_TESTS_SUITES="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env" "$@" PATH="$TMP/pbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/pbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/pbin/mail-env.sh" \
-    SHALE_TEX_ENV_SH="$TMP/pbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/pbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/pbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/pbin/zammad-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+    SHALE_TEX_ENV_SH="$TMP/pbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/pbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/pbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/pbin/zammad-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/pbin/paperless-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
   CODE=$?
   t1=$(date +%s%N)
@@ -513,10 +521,10 @@ check "run: a failed tex_install still lets tex_import run, and names the pair" 
 # spec: DEV-034: one checkout at a time uses the podman stacks (#420). `run` is started with fake helpers
 # (the real ones are in a copy of the tree), a fake cargo and a fake container engine.
 LT="$TMP/lt"
-mkdir -p "$LT/.forgejo/scripts" "$LT/tests/mail-env" "$LT/tests/caldav-env" "$LT/tests/tex-env" "$LT/tests/forgejo-env" "$LT/tests/smb-env" "$LT/tests/zammad-env" "$LT/lbin"
+mkdir -p "$LT/.forgejo/scripts" "$LT/tests/mail-env" "$LT/tests/caldav-env" "$LT/tests/tex-env" "$LT/tests/forgejo-env" "$LT/tests/smb-env" "$LT/tests/zammad-env" "$LT/tests/paperless-env" "$LT/lbin"
 cp "$SCRIPT" "$LT/.forgejo/scripts/env-tests.sh"
 cp "$(dirname "$SCRIPT")/../../tests/env-lock.sh" "$LT/tests/env-lock.sh"
-for h in mail-env caldav-env tex-env forgejo-env smb-env zammad-env; do
+for h in mail-env caldav-env tex-env forgejo-env smb-env zammad-env paperless-env; do
   # each helper records that it ran and whether it saw the held marker
   cat > "$LT/tests/$h/$h.sh" <<'HELPER'
 #!/bin/sh

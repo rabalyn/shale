@@ -1074,7 +1074,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   categories, reminders and notes. **Edit** and **Delete** work for local and CalDAV calendars. Delete asks first ("Delete
   “Title”?"), and a copy of the event is kept in `calendar-trash` in the data folder. A CalDAV
   save or delete that cannot be sure the server still has what Shale read is refused.
-- **Move and resize by dragging** (CAL-036 to CAL-040, #928): drag an event to another time or day (week and day views;
+- **Move and resize by dragging** (CAL-036 to CAL-042, #928, #941): drag an event to another time or day (week and day views;
   times snap to 15 minutes and the length stays) or to another day (month views), and drag the strip at the bottom edge of a
   block to change its length (at least 15 minutes; all-day events go by whole days and have no edge). A plain drag that ends
   in the calendar moves; a drag that ends on a note, a folder or the editor imports (see below), so no modifier key is
@@ -1082,6 +1082,10 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   moves with its skipped and changed dates). It is written like an edit (a CalDAV event with its version tag and the check
   against the server, nothing read is lost); an event of a read-only calendar stays and says why. **Ctrl+Z** over the
   calendar and the **↶** button of the header undo the last moves (20).
+  A timed event over several days has an edge at the top of its first block as well as at the bottom of its last one, and
+  each edge goes to the day and time under the pointer (CAL-042, #941). In the Calendar pane of the sidebar an event of the
+  agenda is dragged onto a day of its month to move it, with the same question, messages and **Ctrl+Z** (CAL-041); the
+  calendar keeps an undo of its own, apart from the editor's.
 - A repeating event asks what you mean: **Edit this date** or **Edit all repeats**, **Delete this
   date** or **Delete all repeats**. A date you change becomes its own entry next to the series; a
   date you delete is left out of the series.
@@ -1140,6 +1144,8 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   playing from a private temporary copy and never by itself; sounds you attach go out with their
   `audio/*` type.
 - **The local copy is not encrypted** (like Thunderbird's). Use full-disk encryption.
+
+![A mail with a sound attached: the player in the reading pane](userguide/z_media/screenshots/mail-audio.png)
 
 ![Mail accounts](userguide/z_media/screenshots/mail-accounts.png)
 

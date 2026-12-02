@@ -144,6 +144,9 @@ impl Smtp {
             MailSecurity::ImplicitTls => Smtp::new(tls_stream(tls.clone(), &settings.host, tcp).map_err(from_imap)?, true, settings),
             MailSecurity::StartTls => Smtp::new(Io::Plain(tcp), false, settings),
         };
+        if !s.secure {
+            s.wire.find_tls_at_once(settings.limits.io_timeout).map_err(from_imap)?;
+        }
         s.greeting()?;
         s.ehlo()?;
         if !s.secure {

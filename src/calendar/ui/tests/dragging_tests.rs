@@ -320,3 +320,67 @@ fn cal_040_the_header_undo_button_and_ctrl_z_over_the_calendar_ask_for_an_undo()
     h.frame(&mut v, &store, true, vec![key(egui::Key::Z, Modifiers::COMMAND)]);
     assert_eq!(h.actions, vec!["undo".to_string()]);
 }
+
+/// A week view with one timed event over three days: "Trip" from today 15:00 to the day after tomorrow 11:00 (the clock of this computer), beside the sample events.
+fn week_with_trip() -> (CalendarStore, CalendarView, H, (test_dir::TestDir, t::PinGuard)) {
+    let pin = wednesday();
+    let (mut store, _, dir) = store_with_samples("drag-trip");
+    let file = crate::calendar::store::file_of(&store.sources[0]).unwrap().to_path_buf();
+    let trip = "BEGIN:VEVENT\r\nUID:trip\r\nDTSTART:20261125T150000\r\nDTEND:20261127T110000\r\nSUMMARY:Trip\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let ics = crate::fsutil::read_to_string(&file).unwrap().replace("END:VCALENDAR\r\n", trip).replace("END:VCALENDAR\n", trip);
+    std::fs::write(&file, ics).unwrap();
+    let src = store.sources[0].clone();
+    store.set_sources(vec![src]);
+    let mut v = CalendarView::new(Size::Medium);
+    v.mode = Mode::Week;
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    h.frame(&mut v, &store, true, vec![]);
+    h.frame(&mut v, &store, true, vec![]);
+    (store, v, h, (dir, pin))
+}
+
+/// The pointer position in the column of `day` at `hour` o'clock.
+fn at_hour(v: &CalendarView, day: i64, hour: i64) -> Pos2 {
+    let hours = H::rect(v, "hours");
+    Pos2::new(H::rect(v, &format!("day:{day}")).center().x, hours.min.y + hours.height() / 24.0 * hour as f32)
+}
+
+// spec: CAL-042
+#[test]
+fn cal_042_the_end_of_an_event_over_several_days_goes_to_the_day_under_the_pointer() {
+    let (store, mut v, mut h, _dir) = week_with_trip();
+    let today = t::today();
+    let (start, _) = times(&store, "Trip");
+    let edge = H::rect(&v, &format!("resize:Trip:{}", today + 2));
+    // the day before the end, at 18:00: the days follow the pointer, not only the time
+    let to = at_hour(&v, today + 1, 18);
+    h.drag(&mut v, &store, true, edge.center(), to);
+    assert_eq!(h.actions, vec![format!("reschedule:Trip:{start}:{start}:{}:All", t::local_to_utc(today + 1, 18 * H))]);
+    // and a day later than it was, at 10:00
+    h.actions.clear();
+    let to = at_hour(&v, today + 3, 10);
+    h.drag(&mut v, &store, true, edge.center(), to);
+    assert_eq!(h.actions, vec![format!("reschedule:Trip:{start}:{start}:{}:All", t::local_to_utc(today + 3, 10 * H))]);
+}
+
+// spec: CAL-042
+#[test]
+fn cal_042_the_start_of_an_event_over_several_days_has_an_edge_at_the_top_and_never_passes_the_end() {
+    let (store, mut v, mut h, _dir) = week_with_trip();
+    let today = t::today();
+    let (start, end) = times(&store, "Trip");
+    let first = H::rect(&v, &format!("event:Trip:{today}"));
+    let edge = H::rect(&v, &format!("resize-start:Trip:{today}"));
+    assert!(edge.height() <= 6.0 && (edge.min.y - first.min.y).abs() < 1.0, "a strip at the top edge of the first block");
+    // the days in between and the last one have no top edge, a single-day event has none either
+    assert!(!v.rects.iter().any(|r| r.0 == format!("resize-start:Trip:{}", today + 1) || r.0 == format!("resize-start:Trip:{}", today + 2) || r.0.starts_with("resize-start:Gym")));
+    // tomorrow at 10:00: the end stays
+    let to = at_hour(&v, today + 1, 10);
+    h.drag(&mut v, &store, true, edge.center(), to);
+    assert_eq!(h.actions, vec![format!("reschedule:Trip:{start}:{}:{end}:All", t::local_to_utc(today + 1, 10 * H))]);
+    // far behind the end: 15 minutes before it
+    h.actions.clear();
+    let to = at_hour(&v, today + 3, 20);
+    h.drag(&mut v, &store, true, edge.center(), to);
+    assert_eq!(h.actions, vec![format!("reschedule:Trip:{start}:{}:{end}:All", end - 15 * 60)]);
+}
