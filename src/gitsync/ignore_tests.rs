@@ -132,7 +132,7 @@ fn every_address_book_gets_a_rule_and_a_file_in_the_second_book_is_held_by_the_p
     };
     let s = ignore::Sources::of(&settings, &crate::config::Config { chat_archive_folder: "Chat".into(), ..Default::default() });
     let patterns: Vec<String> = s.rules().into_iter().map(|r| r.pattern).collect();
-    assert_eq!(patterns, vec!["/Kontakte/", "/Firma/Leute/", "/Zammad-Kontakte/", "/Zammad-Tickets/", "/Chat/"]);
+    assert_eq!(patterns, vec!["/Kontakte/", "/Firma/Leute/", "/Zammad-Kontakte/", "/Zammad-Tickets/", "/Chat/", "/.shale/paperless.json"]);
     assert!(s.folders().contains(&"Firma/Leute".to_string()));
     // the push check holds a file of the second book
     let env = Env::new("ignore-books");
@@ -153,7 +153,7 @@ fn a_new_default_rule_is_added_to_a_block_and_a_rule_turned_off_stays_off() {
     d.ensure_block(&sources().rules()[..2]);
     d.set_on("/Adressbuch/", false);
     let missing = ignore::missing(&d, &sources().rules());
-    assert_eq!(missing.iter().map(|r| r.pattern.as_str()).collect::<Vec<_>>(), vec!["/Zammad-Tickets/", "/Chat/"]);
+    assert_eq!(missing.iter().map(|r| r.pattern.as_str()).collect::<Vec<_>>(), vec!["/Zammad-Tickets/", "/Chat/", "/.shale/paperless.json"]);
     assert!(d.ensure_block(&sources().rules()));
     assert!(!d.ensure_block(&sources().rules()), "nothing is left to add");
     assert!(d.block().unwrap().iter().any(|e| e.pattern == "/Adressbuch/" && !e.on), "the rule turned off is still off");
