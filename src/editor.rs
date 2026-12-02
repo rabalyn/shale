@@ -816,8 +816,39 @@ pub enum EditorAction {
 
 #[derive(Default)]
 struct Cache {
+    /// the note and the state of the vault's names `links` were made for
     key: u64,
-    links: Vec<(LinkSpan, bool)>,
+    /// the text `links` were found in: a typed key finds the links again only in the lines it changed (EDIT-194)
+    text: Arc<String>,
+    links: Arc<Vec<(LinkSpan, bool)>>,
+}
+
+/// The links of `text` with whether what they name exists.
+fn links_with_names(text: &str, vault: &Vault, rel: &Path) -> Vec<(LinkSpan, bool)> {
+    markdown::find_links(text)
+        .into_iter()
+        .map(|l| {
+            let ok = vault.exists(&l.target, Some(rel));
+            (l, ok)
+        })
+        .collect()
+}
+
+/// The links of `new` from those of `old` (`links`), when the change is a key typed into plain prose: the
+/// links after the changed lines move and none is found again (EDIT-194, `Span::plain_for_index`).
+fn shifted_links(old: &str, links: &[(LinkSpan, bool)], new: &str) -> Option<Vec<(LinkSpan, bool)>> {
+    let span = markdown::line_edit::Span::between(old, new).filter(|s| s.plain_for_index(old, new))?;
+    Some(
+        links
+            .iter()
+            .map(|(l, ok)| {
+                let mut l = l.clone();
+                l.range = span.shift_range(&l.range).expect("a link outside the changed lines");
+                l.target_range = span.shift_range(&l.target_range).expect("a link outside the changed lines");
+                (l, *ok)
+            })
+            .collect(),
+    )
 }
 
 /// The note an editor shows: its vault path and the undo histories (the note's is found by the path).
@@ -1655,20 +1686,23 @@ impl NoteEditor {
 
     fn refresh_links(&mut self, text: &str, vault: &Vault, rel: &Path) {
         let mut h = DefaultHasher::new();
-        text.hash(&mut h);
-        vault.generation.hash(&mut h);
+        vault.index_epoch().hash(&mut h);
         rel.hash(&mut h);
         let key = h.finish();
-        if key != self.cache.key {
-            self.cache.key = key;
-            self.cache.links = markdown::find_links(text)
-                .into_iter()
-                .map(|l| {
-                    let ok = vault.exists(&l.target, Some(rel));
-                    (l, ok)
-                })
-                .collect();
+        let cache = &mut self.cache;
+        if key == cache.key && cache.text.as_str() == text {
+            return;
         }
+        if key == cache.key {
+            if let Some(links) = shifted_links(&cache.text, &cache.links, text) {
+                cache.links = Arc::new(links);
+                cache.text = Arc::new(text.to_string());
+                return;
+            }
+        }
+        cache.key = key;
+        cache.links = Arc::new(links_with_names(text, vault, rel));
+        cache.text = Arc::new(text.to_string());
     }
 
     /// The wiki link (with whether its note exists) or else the web link at a byte of the text;
@@ -2290,7 +2324,7 @@ impl NoteEditor {
                     (!raw).then(|| self.embeds.carousel.get(&k).copied().unwrap_or(0).min(c.slides.len() - 1))
                 })
                 .collect();
-            for (l, ok) in &self.cache.links {
+            for (l, ok) in self.cache.links.iter() {
                 if !l.embed {
                     continue;
                 }
@@ -2448,8 +2482,9 @@ impl NoteEditor {
         // text in the middle of a frame, the pictures are found again in the new text, so they
         // stay pictures instead of flashing back to link text for a frame.
         let image_keys: Vec<(String, f32)> = images.iter().map(|(r, h, _, _)| (text[r.clone()].to_string(), *h)).collect();
+        self.refresh_links(text, vault, rel);
         let links = self.cache.links.clone();
-        let links_text = text.clone();
+        let links_text = self.cache.text.clone();
         let numbered_default = self.numbered_headings;
         self.assist.thesis = self.thesis.clone();
         let thesis = self.thesis.clone();
@@ -2461,7 +2496,7 @@ impl NoteEditor {
         self.assist.arm(text, media_handled);
         let links_key = {
             let mut h = DefaultHasher::new();
-            vault.generation.hash(&mut h);
+            vault.index_epoch().hash(&mut h);
             rel.hash(&mut h);
             h.finish()
         };
@@ -2511,16 +2546,10 @@ impl NoteEditor {
                 // The cached links belong to the text from the start of the frame; if the text box
                 // changed it this frame, find them again (cheap for normal notes).
                 let fresh;
-                let use_links: &[(LinkSpan, bool)] = if s == links_text {
+                let use_links: &[(LinkSpan, bool)] = if s == links_text.as_str() {
                     &links
                 } else {
-                    fresh = markdown::find_links(s)
-                        .into_iter()
-                        .map(|l| {
-                            let ok = vault.exists(&l.target, Some(rel));
-                            (l, ok)
-                        })
-                        .collect::<Vec<_>>();
+                    fresh = shifted_links(&links_text, &links, s).unwrap_or_else(|| links_with_names(s, vault, rel));
                     &fresh
                 };
                 let (mut job, formulas) = formats.highlight_marked(s, use_links, Marked { cites: &cite_ranges, embeds: &key.embeds }, fonts, &key.ranges, preview.clone());
@@ -5140,6 +5169,23 @@ mod tests {
             pos = s.byte_range.end.0;
         }
         assert_eq!(pos, text.len());
+    }
+
+    // spec: EDIT-194
+    #[test]
+    fn edit_194_the_links_after_a_key_in_prose_are_the_old_ones_moved_and_a_link_typed_is_found() {
+        let old = "intro\nSee [[A]] here\nsome prose\nand [b](B.md) and ![[pic.png|20]]\nend";
+        let links: Vec<(LinkSpan, bool)> = markdown::find_links(old).into_iter().enumerate().map(|(i, l)| (l, i % 2 == 0)).collect();
+        for new in [old.replace("some prose", "some prosex"), old.replace("some prose", "some\nprose"), old.replace("end", "end\nmore")] {
+            let moved = shifted_links(old, &links, &new);
+            let moved = moved.unwrap_or_else(|| panic!("a plain key: {new:?}"));
+            let fresh = markdown::find_links(&new);
+            assert_eq!(moved.iter().map(|(l, _)| l.clone()).collect::<Vec<_>>(), fresh, "{new:?}");
+            assert_eq!(moved.iter().map(|(_, ok)| *ok).collect::<Vec<_>>(), [true, false, true], "what exists stays with its link");
+        }
+        for new in [old.replace("some prose", "some [[C]]"), old.replace("See [[A]]", "See [[A]]x"), old.replace("intro", "introx")] {
+            assert!(shifted_links(old, &links, &new).is_none(), "the links are found again: {new:?}");
+        }
     }
 
     // spec: LINK-004

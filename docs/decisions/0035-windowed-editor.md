@@ -285,6 +285,20 @@ the key press as well.
 for step 2, not re-set from this split. Step 1 stays as built, and EDIT-193 stays SHOULD BE until a
 later step meets its gate. Step 2 is its own round (#953).
 
+**Step 2, part a (2026-12-02, #953, EDIT-194):** `Vault::reparse` per key, `find_links` (three times per
+key) and `fold_ui::Frame::at` (twice per key, and a third time at the next frame's `begin`) are taken out
+of the key press when it lands in a line of plain prose: the lines the key changed are found by a
+comparison of the old and the new text (`markdown::line_edit::Span`), and when nothing in them is read by
+the parsers the index, the editor's links and the fold blocks are the old ones with the places after the
+lines moved. Every other key parses as before, so the result is always that of a new parse (random
+tests compare the two). Release build (`bench-release`, `quick` profile), three runs of the two binaries
+in turns, the same machine, the lane's other builds idle: `ui.type.editor.long` 14.3 to 15.0 ms before,
+12.8 to 13.1 ms after (allocations 58 966 to 54 112; peak bytes the same); `ui.frame.editor.long` and
+`ui.scroll.editor.long` 3.1 to 3.5 and 3.1 to 3.3 ms before, 2.9 to 3.1 and 2.9 to 3.1 ms after. About
+1.7 ms of the 14.5 are gone; the gate of step 1 (12 ms) is still missed, by about 1 ms. Left for part b:
+`make_room_for_numbers`, `heading_numbers`, `highlight_marked`, `web_images::images` and the full-text
+copies; for part c: typing undo and the new measurement.
+
 ## Open questions for the owner (not decided)
 
 1. **The targets.** Are 6 ms (step 2) and 4 ms (step 3) for a key in a 20 000-line note right, and
