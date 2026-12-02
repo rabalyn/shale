@@ -62,17 +62,29 @@ The design applies to the built-in connectors and to extensions alike, and to th
    The class of the pinned address also sets the `Target` of the policy.
 3. **Known redirect cases**, which each connector lists in its code and in its spec row, or says it refuses:
    - CalDAV discovery (`.well-known/caldav`, a principal or calendar home on another host): refused today (SEC-051); a
-     connector may list the other host, or ask (see 5).
+     connector may list the other host, or the person is asked (see 5).
    - Matrix `.well-known` delegation: the homeserver that the delegation names becomes an entry of the list once the
      person confirmed it at sign-in (SEC-052).
    - Sign-in through an identity provider (OAuth): the host does it, in the browser, with its loopback listener
      (ADR-0056 decision 3); the provider's hosts are not on a connector's list, because the connector never calls them.
    - Attachments, avatars and pictures on a CDN domain: listed by the connector (a pattern where the CDN has many names)
      or fetched by the core's own public fetch (SEC-050), not through the connector's list.
-4. **The credential rule of SEC-051 stays**: a redirect to another host carries no user name, password or token.
-5. **Option, to be decided with the issue**: the first redirect to an unlisted host asks the person ("Zammad wants to
-   follow a redirect to `cdn.example.org`. Allow for this connector?"), and the answer is stored per connector, shown in
-   its settings and removable. Refusing is always safe, and is the default for an extension until this is decided.
+4. **Credentials go only to the connector's configured server.** A password, access token, `Authorization` header or
+   cookie is sent only to the server the connector is configured for. "Same host" means the same scheme-normalised host
+   name and the same port. A redirect on the same host keeps the credentials (an http to https upgrade on the same name
+   too, where the check of 1 allows it). A redirect to any other host is followed **without** them, even when that host
+   is on the list; only the answer "This is the new address of my server" (5) moves them. A DNS alias (CNAME) is not a
+   redirect: the request still names the configured host. This generalises the rule of SEC-051.
+5. **The first redirect to a host that is not on the list asks the person** (decided by the owner). The question names
+   the connector, the old host and the new host, and offers:
+   - **"Allow redirects to `<host>` for this connector"**: the host is added to the connector's list, stored per
+     connector, shown in its settings and removable; the redirect is followed, without credentials (4).
+   - **"This is the new address of my server"**: the connector's server setting changes to the new host; from then on the
+     credentials go there.
+   - **"Refuse"**: the default when nobody answers, for example in a background sync. The sync then fails with a message
+     that says what to approve and where.
+
+   For an extension the same question is asked, and the answer extends that extension's approved host list (ADR-0056).
 
 ### 3. A socket relay: confined programs run with no network at all (SEC-067)
 
@@ -175,7 +187,6 @@ Together, the core decides the one host and the sandbox cannot reach anything el
 
 ## Open points
 
-- Whether a redirect to an unlisted host asks the person (2.5), and for which connectors.
 - The adapter for git over ssh (a `ProxyCommand` through a small helper, or a relay of the ssh transport).
 - The Matrix SDK's own HTTP client runs in process, not as a confined program: it gets the checks of 1 and 2 through a
   hook of the connector, not the relay of 3. Whether the SDK allows such a hook is for the issue to find out.
