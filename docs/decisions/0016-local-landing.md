@@ -50,3 +50,10 @@
   merge, at the cost of the queue.
 - **A second runner**: halves the queue, needs another machine or VM.
 - **Merge without any check and rely on CI on `main`**: fastest, but `main` would be red often.
+
+## Amended 2026-12-02 (#974)
+
+Landing is no longer done by every session or batch orchestrator. Only the main orchestrator runs
+`scripts/land.sh`: it merges every ready branch into a local `dev/integration`, checks it as a whole
+and lands it once when all sessions are done and idle (FORGE-031). The mechanics of the script
+(§1 to §4) are unchanged.

@@ -452,6 +452,8 @@ Its checks all run even after one failed, so a failed run reports every failed s
 at once (FORGE-024). `scripts/land.sh --check-only <branch>` is that check without landing (it merges
 like a landing but never pushes), it writes the failed tests to `<git dir>/land/failed-tests.txt`, and
 `scripts/land.sh --rerun-failed <branch>` runs only those tests and the podman suites that failed.
+Only the main orchestrator session runs `scripts/land.sh`; other sessions check their own work with fmt, clippy and targeted tests
+and report `ready: <branch> at <sha>` to it (FORGE-031).
 
 The tests also run against a real vault if there is one: put notes, drawings and files into
 `notes/` next to `Cargo.toml` (it is not committed), or point `SHALE_TEST_VAULT` at a folder.
