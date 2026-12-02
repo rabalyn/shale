@@ -351,6 +351,11 @@ impl ShaleApp {
                 } else {
                     None
                 };
+                // the text a re-import replaces is kept in the history first (ADDON-012)
+                let replaced: Vec<PathBuf> = d.items.iter().filter(|i| i.include && i.already.is_some() && import::addon::of_source(&i.source).is_some()).filter_map(|i| i.already.clone()).collect();
+                for p in &replaced {
+                    self.history_before_overwrite(p);
+                }
                 let Some(v) = &mut self.vault else { return true };
                 // pandoc takes its time: the Word files are converted in a job first (IMP-035), and
                 // the dialog calls this again when it is done
