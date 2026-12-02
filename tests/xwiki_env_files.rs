@@ -10,12 +10,12 @@ fn read(path: &str) -> String {
 
 // spec: DEV-098, XWIKI-043
 #[test]
-fn dev_098_the_stack_is_the_pinned_lts_listens_on_loopback_only_and_takes_the_lock() {
+fn dev_098_the_stack_is_the_pinned_office_version_listens_on_loopback_only_and_takes_the_lock() {
     let compose = read("tests/xwiki-env/compose.yaml");
     let script = read("tests/xwiki-env/xwiki-env.sh");
-    // the stock image of the current LTS and PostgreSQL, both with a full version and no `latest`
-    assert!(compose.contains("image: docker.io/library/xwiki:17.10.15-postgres-tomcat"), "the XWiki LTS is pinned");
-    assert!(script.contains("IMAGE=docker.io/library/xwiki:17.10.15-postgres-tomcat"), "the helper reads the stock xwiki.cfg of the same image");
+    // the stock image of the office's XWiki version and PostgreSQL, both with a full version and no `latest`
+    assert!(compose.contains("image: docker.io/library/xwiki:18.4.8-postgres-tomcat"), "the office's XWiki version is pinned");
+    assert!(script.contains("IMAGE=docker.io/library/xwiki:18.4.8-postgres-tomcat"), "the helper reads the stock xwiki.cfg of the same image");
     assert!(compose.contains("image: docker.io/library/postgres:17.12-alpine"), "PostgreSQL is pinned");
     assert!(!compose.contains(":latest") && !compose.contains("lts-"), "no moving tag");
     // the web port is published on 127.0.0.1 only and the database publishes nothing
@@ -31,7 +31,7 @@ fn dev_098_the_stack_is_the_pinned_lts_listens_on_loopback_only_and_takes_the_lo
     // the one extension-free switch that makes the login possible
     assert!(script.contains("xwiki.superadminpassword"), "superadmin is switched on in xwiki.cfg");
     let readme = read("tests/xwiki-env/README.md");
-    assert!(readme.contains("17.10.15") && readme.contains("127.0.0.1") && readme.contains("2 GB"), "the README names the version, the address and the memory");
+    assert!(readme.contains("18.4.8") && readme.contains("127.0.0.1") && readme.contains("2 GB"), "the README names the version, the address and the memory");
 }
 
 // spec: DEV-098

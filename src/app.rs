@@ -669,6 +669,8 @@ pub struct ShaleApp {
     pub vault_check: crate::vault_check::VaultCheck,
     /// Settings → Publishing: the publish of the vault as a site and its page (SITE-065).
     pub publishing: crate::site_export::job::PublishState,
+    /// Settings → Publishing, the XWiki part: the check of the connection and the push (XWIKI-044).
+    pub xwiki: crate::xwiki_export::job::XwikiState,
     /// the LaTeX page of the settings: the TeX found, the managed TeX Live and its jobs (TEX-001)
     pub tex: crate::pdf::tex::settings_ui::TexState,
     /// the check for new releases, their download and install (UPD)
@@ -1064,6 +1066,7 @@ impl ShaleApp {
             busy: Default::default(),
             vault_check: Default::default(),
             publishing: Default::default(),
+            xwiki: Default::default(),
             tex: crate::pdf::tex::settings_ui::TexState::new(persist, &tag),
             notify: crate::notify::Notifier::new(if persist { crate::notify::default_path() } else { None }).0,
             update: if persist { crate::update::UpdateState::for_running_program() } else { Default::default() },
@@ -3952,6 +3955,7 @@ impl ShaleApp {
         self.remote_tick(&ctx);
         self.sync_tick(&ctx);
         self.publish_tick(&ctx);
+        self.xwiki_tick(&ctx);
         self.vault_leave_tick();
         self.history_tick(&ctx);
         self.trash_tick(&ctx);

@@ -1,13 +1,13 @@
 # XWiki test environment
 
-A throwaway, stock **XWiki Standard 17.10.15** (the current LTS, DEV-098) with PostgreSQL 17, run with
+A throwaway, stock **XWiki Standard 18.4.8** (the version of the office's XWiki, DEV-098, OPEN-024) with PostgreSQL 17, run with
 podman-compose, to test Shale's XWiki export (#869, `docs/xwiki-evaluation.md`) against a real server and
 to try it by hand. It has **no extension** beyond what the official image ships, because the office's XWiki
 may not get any. It listens on `127.0.0.1:18080` only, nothing leaves this computer, and all its pages are made up.
 
-The image `xwiki:17.10.15-postgres-tomcat` is the one the Docker tag `lts-postgres-tomcat` pointed to on
-2026-12-01 (checked at Docker Hub: both tags had the digest `sha256:6083d482…`). Move the pin in
-`compose.yaml` and in `xwiki-env.sh` (`IMAGE`) when the office's version is known (#864).
+The image `xwiki:18.4.8-postgres-tomcat` is the version the office's XWiki runs (the owner's answer of 2026-12-02;
+the tag exists at Docker Hub, checked the same day). Move the pin in `compose.yaml` and in `xwiki-env.sh` (`IMAGE`)
+when the office upgrades (#864).
 
 Needs `podman-compose` (or `docker compose`), `curl` and `sed`. The first `up` pulls the images
 (about 1.5 GB) and XWiki builds its database, which takes 2 to 5 minutes; later ones take about 1 minute.

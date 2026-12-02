@@ -2081,7 +2081,8 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 
 ## A vault as a website (Hugo)
 
-- **Push to an XWiki** (`shale publish xwiki`, `shale export xwiki`): the chosen notes go to a stock XWiki through its REST API in XWiki 2.1 syntax, one space per vault, folders as nested pages, pictures and files as attachments, HTTP Basic over HTTPS with the password in the keyring. A page that was changed in the XWiki since the last push is refused and reported, never overwritten; pages of deleted notes are only reported (XWIKI-001 to XWIKI-043, ADR-0062).
+- **Push to an XWiki** (`shale publish xwiki`, `shale export xwiki`): the chosen notes go to a stock XWiki through its REST API in XWiki 2.1 syntax, one space per vault, folders as nested pages, pictures and files as attachments, HTTP Basic over HTTPS with the password in the keyring. A page that was changed in the XWiki since the last push is refused and reported, never overwritten; pages of deleted notes are only reported (XWIKI-001 to XWIKI-046, ADR-0062). **Settings → Publishing → Push to an XWiki** has the switch, the address, wiki, space and user, a password field that writes only to the keyring, the rules with the count of the chosen notes, "Check the connection" and "Push to the XWiki" as background tasks with Cancel, and the list of the refused pages.
+  ![Settings → Publishing, Push to an XWiki](userguide/z_media/screenshots/settings-xwiki.png)
 - **`shale export site <out>`** (#630, SITE-011 to SITE-016; before #662 `shale export-site <vault> <out>`, CLI-005) writes the notes a vault chooses to publish as a
   complete [Hugo](https://gohugo.io) site tree (content, data files, config and the Shale theme) and exits without a
   window; `--dry-run` lists every note and media file it would write and writes nothing. The tree is made next to

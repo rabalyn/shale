@@ -1,4 +1,4 @@
-//! Tests against the stock XWiki of `tests/xwiki-env/` (DEV-098, #867): the pinned LTS with no
+//! Tests against the stock XWiki of `tests/xwiki-env/` (DEV-098, #867): the XWiki version of the office, pinned, with no
 //! extension, its made-up seed pages and the logins. They are ignored unless asked for, because they
 //! need the containers:
 //!
@@ -54,7 +54,7 @@ fn dev_098_the_stack_is_the_pinned_stock_xwiki_and_has_its_seeded_pages() {
     crate::env_lock::hold(); // the machine-wide lock of the podman stacks (DEV-034)
     let root = call(&account(USER), "GET", "/", "");
     assert_eq!(root.status, 200, "{}", root.body);
-    assert_eq!(between(&root.body, "version"), "17.10.15", "the pinned LTS");
+    assert_eq!(between(&root.body, "version"), "18.4.8", "the pinned version of the office");
     // the seed: a home page, a nested page two levels down, and an attachment
     let home = call(&account(USER), "GET", "/wikis/xwiki/spaces/ShaleEnvSeed/pages/WebHome", "");
     assert_eq!((home.status, between(&home.body, "title"), between(&home.body, "syntax")), (200, "Seed home", "xwiki/2.1"));

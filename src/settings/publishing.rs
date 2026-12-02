@@ -15,15 +15,15 @@ use crate::vault_state::PublishSettings;
 use eframe::egui::{self, Ui};
 
 /// The private note types that "all notes" can take in (SITE-056), as the page names them.
-const PRIVATE: [(&str, &str); 5] = [("email", "e-mails"), ("event", "events"), ("post", "posts"), ("chat", "chats"), ("person", "contacts")];
+pub(super) const PRIVATE: [(&str, &str); 5] = [("email", "e-mails"), ("event", "events"), ("post", "posts"), ("chat", "chats"), ("person", "contacts")];
 
 /// A label and a few lines of text, one rule per line.
-fn list_edit(ui: &mut Ui, label: &str, text: &mut String, hint: &str) -> bool {
+pub(super) fn list_edit(ui: &mut Ui, label: &str, text: &mut String, hint: &str) -> bool {
     ui.label(label);
     ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(320.0).hint_text(hint)).changed()
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
+pub(super) fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
@@ -39,6 +39,14 @@ impl ShaleApp {
             self.publishing.site_address_text = None;
             self.publishing.looked_once = false;
         }
+        let mut changed = self.publishing_site_ui(ui);
+        theme::section(ui, "Push to an XWiki");
+        changed |= self.xwiki_ui(ui);
+        changed
+    }
+
+    /// The Hugo site: the switch and everything below it (SITE-051).
+    fn publishing_site_ui(&mut self, ui: &mut Ui) -> bool {
         let mut changed = anchor(ui, "publishing.enabled", |ui| crate::clickable::pointer(ui.checkbox(&mut self.vdata.settings.publish.enabled, "Publish this vault as a website")).changed());
         theme::hint(ui, "Off by default. Only the notes chosen below, with the media they show, are written as a Hugo site and pushed to the address below as one snapshot; the rest of the vault never leaves this computer.");
         if !self.vdata.settings.publish.enabled {

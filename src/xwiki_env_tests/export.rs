@@ -3,8 +3,10 @@
 
 use super::{account, call, ADMIN, PORT, USER};
 use crate::busy::Cancel;
+use crate::secret::Secret;
 use crate::vault::Vault;
 use crate::xwiki_export::client::Client;
+use crate::xwiki_export::job;
 use crate::xwiki_export::names::PageRef;
 use crate::xwiki_export::publish::{self, Outcome};
 use crate::xwiki_export::{names, plan};
@@ -67,7 +69,7 @@ fn xwiki_042_a_vault_is_pushed_as_nested_pages_with_its_attachment_and_a_second_
     assert_eq!((dry.created.len(), dry.refused.len()), (2, 0), "{dry:?}");
     assert_eq!(body_of(&[&space, "Guide"]).0, 404);
     let o = push(&v, false);
-    assert!(o.server_version.starts_with("17."), "{o:?}");
+    assert!(o.server_version.starts_with("18.4.8"), "{o:?}");
     assert_eq!((o.created.len(), o.changed.len(), o.attachments, o.refused.len(), o.failed.len()), (2, 0, 1, 0, 0), "{o:?}");
     // the pages: XWiki 2.1 syntax, the title, the nesting, the link as a reference
     let (status, guide) = body_of(&[&space, "Guide"]);
@@ -138,7 +140,35 @@ fn xwiki_042_a_wrong_password_and_a_server_that_is_not_there_are_said_in_words()
     assert_eq!(e.kind, crate::xwiki_export::client::Kind::Login);
     assert!(e.message.contains("user name or password"), "{e}");
     let good = Client::new(&url(), "", USER.0, crate::secret::Secret::new(USER.1)).unwrap();
-    assert!(good.check().unwrap().starts_with("17."));
+    assert!(good.check().unwrap().starts_with("18.4.8"));
     let none = Client::new("http://127.0.0.1:1", "", USER.0, crate::secret::Secret::new(USER.1)).unwrap();
     assert!(none.check().is_err());
+}
+
+// spec: XWIKI-044, XWIKI-045, XWIKI-046
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_044_the_check_and_the_push_of_the_settings_page_work_on_the_real_xwiki() {
+    crate::env_lock::hold();
+    let space = format!("{SPACE}Four");
+    let notes = ["Guide", "Sub/Page"];
+    clean(&space, &notes);
+    let d = TestDir::new("xwiki-env-window");
+    let v = vault(&d, &space, &[("Guide.md", b"# The guide\n\nSome **text**.\n"), ("Sub/Page.md", b"A nested page.\n")]);
+    let settings = crate::site_export::rules::read_settings(&v.root).unwrap();
+    // the check says the version the server answers (XWIKI-045)
+    let said = job::check(&settings.xwiki, Some(Secret::new(USER.1))).unwrap();
+    assert_eq!(said, format!("XWiki 18.4.8 answers at {}", url()));
+    // the push of the page is the push of the command: pages made, then nothing to send (XWIKI-046)
+    let first = job::push(&v.root, Some(Secret::new(USER.1)), &Cancel::default(), &|_| {}).unwrap();
+    assert!(first.line.contains("XWiki 18.4.8") && first.line.contains("2 created, 0 changed, 0 unchanged"), "{first:?}");
+    assert!(first.problems.is_empty() && first.orphans.is_empty() && !first.cancelled, "{first:?}");
+    assert!(body_of(&[&space, "Sub", "Page"]).1.contains("A nested page."));
+    let second = job::push(&v.root, Some(Secret::new(USER.1)), &Cancel::default(), &|_| {}).unwrap();
+    assert!(second.line.contains("0 created, 0 changed, 2 unchanged"), "{second:?}");
+    // a note that changes, with a wrong password: the first write is refused in words (a wrong password is a visitor to the XWiki)
+    std::fs::write(v.root.join("Guide.md"), "Changed.\n").unwrap();
+    let e = job::push(&v.root, Some(Secret::new("not-the-password")), &Cancel::default(), &|_| {}).unwrap_err();
+    assert!(e.contains("user name or password"), "{e}");
+    clean(&space, &notes);
 }

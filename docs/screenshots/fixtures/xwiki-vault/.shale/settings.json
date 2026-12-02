@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "xwiki": {
+    "enabled": true,
+    "url": "https://wiki.example.org",
+    "wiki": "xwiki",
+    "space": "Handbook",
+    "user": "ada",
+    "rules": {
+      "all_notes": true,
+      "exclude_folders": [
+        "Private"
+      ],
+      "exclude_tags": [
+        "draft"
+      ]
+    }
+  }
+}

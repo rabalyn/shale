@@ -28,6 +28,7 @@ mod search;
 mod sync_calendar;
 mod vault;
 mod vim;
+mod xwiki;
 mod zammad;
 
 #[cfg(test)]
