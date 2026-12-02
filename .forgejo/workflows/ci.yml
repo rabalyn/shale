@@ -23,7 +23,15 @@ on:
   # ADR-0018); only tags run CI
   push:
     tags: ['v*']
+  # a run by hand builds and tests like a tag; with `env_suites` it runs only those real-server suites
+  # (env-tests) and skips the build and unused-deps jobs, to trial a suite on this runner (#855)
   workflow_dispatch:
+    inputs:
+      env_suites:
+        description: 'The env suites to run on a manual run, space-separated (e.g. zammad::env_tests extension_env); empty keeps the normal run'
+        type: string
+        required: false
+        default: ''
   # weekly, so the real-server suites notice changed test images (only env-tests runs then)
   schedule:
     - cron: '17 5 * * 1'
@@ -33,8 +41,8 @@ env:
 
 jobs:
   build:
-    # the scheduled run is only for env-tests
-    if: github.event_name != 'schedule'
+    # the scheduled run is only for env-tests, and so is a run by hand that names env suites
+    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.env_suites == '')
     runs-on: ubuntu-latest
     # same compiler as rust-toolchain.toml (rustup in the image reads it and agrees)
     container:
@@ -234,7 +242,8 @@ jobs:
   # but never blocks the build
   # DEV-002: a dependency that no code uses fails the build (vendor/ is skipped via .ignore)
   unused-deps:
-    if: github.event_name != 'schedule'
+    # like build: not for the weekly run, not for a run by hand that names env suites
+    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.env_suites == '')
     runs-on: ubuntu-latest
     container:
       image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
@@ -367,8 +376,10 @@ jobs:
   # Mailpit in containers) of tests/caldav-env and tests/mail-env, the sync wizard against a real Forgejo (tests/forgejo-env, SYNC-066) and the LuaLaTeX suite of tests/tex-env. Needs a container engine inside the
   # job container; where the runner offers none, the job says so and ends green without running the
   # suites (see tests/caldav-env/README.md, "In CI"). Separate from the build, so it never blocks it.
+  # A run by hand runs it only when it names `env_suites`: then only those suites run (to trial one on this
+  # runner before it joins the default list of env-tests.sh, #855); the Matrix step below stays as it is.
   env-tests:
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.env_suites != ''
     runs-on: ubuntu-latest
     container:
       image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
@@ -479,7 +490,21 @@ jobs:
           SHALE_ENV_TESTS_TEX_IMPORT: ${{ (github.event_name == 'schedule' || (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-'))) && 'yes' || 'no' }}
           # and the TeX image built again from the current TeX Live, so upstream breakage shows up within a week (ADR-0020, ADR-0026); only the weekly run:
           SHALE_ENV_TESTS_TEX_REFRESH: ${{ github.event_name == 'schedule' && 'yes' || 'no' }}
+          # the suites a manual run names (empty on every other run); checked below, never put into the script text
+          ENV_SUITES_INPUT: ${{ github.event.inputs.env_suites }}
         run: |
+          # An empty SHALE_ENV_TESTS_SUITES would run no suite at all, so it is exported only when the input is set.
+          # The words are suite names: letters, digits, `_` and `:`.
+          if [ -n "$ENV_SUITES_INPUT" ]; then
+            case "$ENV_SUITES_INPUT" in
+              *[!A-Za-z0-9_:\ ]*)
+                echo "env_suites may only hold suite names (letters, digits, _ and :) separated by spaces" >&2
+                exit 2 ;;
+            esac
+            SHALE_ENV_TESTS_SUITES=$ENV_SUITES_INPUT
+            export SHALE_ENV_TESTS_SUITES
+            echo "Suites of this manual run: $SHALE_ENV_TESTS_SUITES"
+          fi
           # Tags (release and check) take TeX Live from the homelab mirror next to the runner, as the public
           # CTAN mirror answers the runner with 403 (#424); the address is the repository variable
           # SHALE_TEX_MIRROR, never committed. The weekly run keeps the public default (DEV-011, DEV-025).
