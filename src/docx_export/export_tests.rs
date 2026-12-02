@@ -423,6 +423,36 @@ fn the_template_is_a_copy_of_the_original_with_its_parts_and_the_merged_styles()
     assert!(e(&original, b"not a zip").contains("zip"));
 }
 
+// spec: DOCX-007
+#[test]
+fn a_strict_original_is_converted_to_transitional_so_its_styles_are_found_and_the_package_is_one_dialect() {
+    let strict_w = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+    let styles = |ns: &str| {
+        format!("<w:styles xmlns:w=\"{ns}\"><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"DefaultParagraphFont\"><w:name w:val=\"Default Paragraph Font\"/></w:style></w:styles>")
+    };
+    let rels = "<Relationships><Relationship Id=\"rId1\" Type=\"http://purl.oclc.org/ooxml/officeDocument/relationships/styles\" Target=\"styles.xml\"/></Relationships>";
+    let original = zip_of(&[
+        ("[Content_Types].xml", "<t/>"),
+        ("word/document.xml", &format!("<w:document xmlns:w=\"{strict_w}\" xmlns:a=\"http://purl.oclc.org/ooxml/drawingml/main\"><w:body/></w:document>")),
+        ("word/styles.xml", &styles(strict_w)),
+        ("word/_rels/document.xml.rels", rels),
+        ("word/media/logo.png", "http://purl.oclc.org/ooxml/wordprocessingml/main"),
+    ]);
+    let default = zip_of(&[("[Content_Types].xml", "<t/>"), ("word/styles.xml", &pandoc_styles())]);
+    let p = Package::read(&reference::from_original(&original, &default).unwrap()).unwrap();
+    for name in ["word/document.xml", "word/styles.xml", "word/_rels/document.xml.rels"] {
+        assert!(!p.text(name).unwrap().contains("purl.oclc.org"), "{name}: {}", p.text(name).unwrap());
+    }
+    assert!(p.text("word/document.xml").unwrap().contains("http://schemas.openxmlformats.org/drawingml/2006/main"));
+    assert!(p.text("word/_rels/document.xml.rels").unwrap().contains("http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"));
+    assert_eq!(p.text("word/media/logo.png").unwrap(), strict_w, "only XML parts change");
+    // the styles of the original are found: pandoc's Normal and Default Paragraph Font are not added again
+    let ids = style_ids(p.text("word/styles.xml").unwrap());
+    assert_eq!(ids.iter().filter(|i| *i == "Normal").count(), 1, "{ids:?}");
+    assert_eq!(ids.iter().filter(|i| *i == "DefaultParagraphFont").count(), 1, "{ids:?}");
+    assert!(ids.contains(&"Heading2".to_string()), "pandoc's other styles are merged");
+}
+
 // spec: DOCX-005
 #[test]
 fn the_text_width_is_that_of_the_notes_page_else_of_the_first_section_of_the_reference_else_words_default() {
@@ -1263,7 +1293,11 @@ fn pandocs_table_of_contents_is_followed_by_a_page_break_by_default_and_not_when
 // spec: DOCX-005
 #[test]
 fn a_picture_is_as_wide_as_in_the_editor_and_other_embeds_are_their_names_in_italics() {
-    let Some(m) = word("![[a.png]]\n\n![[a.png|360]]\n\n![[a.png|1000]]\n\n![[a.png|A red square]]\n\n![[B.PNG|90x30]]\n\ntext\n\n![[Notes/Other note.md]] ![[Other.md#Part]] ![[doc.pdf]] ![[sound.mp3|3]]\n", false) else { return };
+    let Some(m) =
+        word("![[a.png]]\n\n![[a.png|360]]\n\n![[a.png|1000]]\n\n![[a.png|A red square]]\n\n![[B.PNG|90x30]]\n\ntext\n\n![[Notes/Other note.md]] ![[Other.md#Part]] ![[doc.pdf]] ![[sound.mp3|3]]\n", false)
+    else {
+        return;
+    };
     let doc = roxmltree::Document::parse(&m.document).unwrap();
     let extents: Vec<u64> = doc.descendants().filter(|n| n.tag_name().name() == "extent").map(|e| e.attribute("cx").unwrap().parse().unwrap()).collect();
     let column = 5_943_600u64; // 6.5 in

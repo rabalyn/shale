@@ -184,7 +184,7 @@ A formula SVG in the note (`![[… formula 1.svg]]`, see [[Editor#A formula as a
 
 A note that was imported from a Word file, with its original kept, has the box **Use the original Word file as the template**
 (ticked): the new file takes the styles, fonts, numbering, headers and footers of the original, so a Word file that goes into
-Shale and comes out again looks like itself. Without it, or for a note you wrote, the look comes from the note's `print-*`
+Shale and comes out again looks like itself (an original in the Strict format of Word, ISO 29500, is converted to the usual one first). Without it, or for a note you wrote, the look comes from the note's `print-*`
 properties ([[PDF#Print properties of a note]]): the paper and margins of the page, the font, size, line and paragraph
 spacing, justified text, the colour, weight and sizes of the headings and the headings that start a page. A note that says
 nothing gets pandoc's own look.
