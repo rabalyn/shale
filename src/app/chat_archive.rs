@@ -100,8 +100,11 @@ pub(super) fn forget_clipboard(texts: &[String]) {
 impl ShaleApp {
     /// The archive folder of the settings, as a folder of the vault: below the addons folder (ADDON-002, CHAT-412),
     /// checked again each time it is used (ADDON-006). A refusal names the setting; the action stops and nothing is written.
-    fn archive_folder(&self) -> Result<PathBuf, String> {
+    pub(super) fn archive_folder(&self) -> Result<PathBuf, String> {
         let Some(vault) = self.vault.as_ref() else { return Err("Open a vault first: chats are saved into it".into()) };
+        if let Some(why) = self.sources_blocked() {
+            return Err(why);
+        }
         crate::addons::source_path(&vault.root, &self.vdata.settings, crate::source_folders::Source::Chat, &self.cfg.chat_archive_folder)
             .map(|p| p.as_path().to_path_buf())
             .map_err(|e| format!("The folder for saved chats is not usable ({e}). Change it in Settings → Matrix."))
@@ -335,6 +338,11 @@ impl ShaleApp {
     /// missing are queued (CHAT-420).
     fn archive_sync(&mut self, ctx: &eframe::egui::Context) {
         if self.chat.archive.dirty.is_empty() || self.vault.is_none() {
+            return;
+        }
+        // the rooms wait while the source folders are moved, or while a newer Shale's layout is not known (ADDON-028)
+        if self.sources_blocked().is_some() {
+            ctx.request_repaint_after(AUTO_EVERY);
             return;
         }
         if self.chat.archive.last_auto.is_some_and(|t| t.elapsed() < AUTO_EVERY) {

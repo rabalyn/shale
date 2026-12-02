@@ -56,6 +56,7 @@ pub const ENTRIES: &[Entry] = &[
     e("vault.close", Vault, "Close this vault", &[], "start screen"),
     e("vault.address_books", Vault, "Address books", &[], "contacts people notes link [[p people folder"),
     e("vault.addons_folder", Vault, "Addons folder", &[], "addons sources mail social chat clips zammad folder layout year month data imported"),
+    e("vault.addons_move", Vault, "Move now (source folders into the addons folder)", &[], "addons move migrate sources mail social chat clips folder old outside retry unmoved"),
     e("vault.bibliography", Vault, "Bibliography file", &[], "references citations bib bibtex biblatex thesis zotero jabref citavi"),
     e("vault.callout_types", Vault, "Callout types", &[], "callouts admonitions custom own types colour icon alias note tip warning"),
     e("vault.fonts", Vault, "Fonts of the exports", &[], "pdf latex export print-font text headings code family typeface look up fonts again scan"),

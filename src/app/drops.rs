@@ -320,6 +320,11 @@ impl ShaleApp {
                         return false;
                     }
                 };
+                // a mail, event or post goes into a source folder: not while those are moved, or laid out by a newer Shale (ADDON-028)
+                if let Some(why) = self.sources_blocked().filter(|_| mode.is_some()) {
+                    d.error = Some(why);
+                    return false;
+                }
                 let free = rel_to_string(&folder);
                 let tags = import::parse_tags(&d.tags);
                 let source_dir = d.source_dir().to_string();

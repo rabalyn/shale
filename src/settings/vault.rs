@@ -123,6 +123,41 @@ impl ShaleApp {
         if let Some(problem) = &self.addons_field.problem {
             crate::theme::problem(ui, problem.clone());
         }
+        // a new name while the sources have folders: the person decides whether they move (ADDON-008)
+        if let Some((from, to)) = self.addons_field.ask.clone() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("Move the addons folder “{from}” to “{to}”? Everything in it moves, and the links to it are updated."));
+                if ui.button("Move").clicked() {
+                    self.addons_folder_move(&from, &to);
+                    changed = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    self.addons_field.declined(None);
+                }
+            });
+        }
+        // the one-time move of the source folders (ADDON-030): tried again at every start, and here at once
+        if let Some(why) = self.sources_blocked().filter(|_| !self.addons_move.running()) {
+            crate::theme::problem(ui, why);
+        }
+        anchor(ui, "vault.addons_move", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let running = self.addons_move.running();
+                if crate::clickable::pointer(ui.add_enabled(!running, egui::Button::new("Move now")))
+                    .on_hover_text(
+                        "Moves the notes and files that the sources (chat, mail and social import, web clips) left outside the addons folder into it, and tries again what the last run could not move. It runs by itself at every start.",
+                    )
+                    .clicked()
+                {
+                    self.addons_move.now = true;
+                }
+                if running {
+                    ui.label("Moving…");
+                } else if let Some(last) = &self.addons_move.last {
+                    ui.label(last.clone());
+                }
+            });
+        });
         let source = std::path::Path::new(&self.vdata.settings.addons_folder).join(crate::source_folders::Source::MailImport.default_folder());
         let month = crate::addons::layout::current_month();
         if let Ok(notes) = crate::addons::layout::notes_dir(&source, None, month) {

@@ -51,7 +51,7 @@ pub struct SourceFolder {
 /// The source folders of the vault `vdata` is the data of, from its settings and the global ones,
 /// in a fixed order, each folder once (the first source that names it wins). For every source
 /// the folder below the addons folder comes first, then the folder the setting names today
-/// outside it (until the move has run, ADDON-019). A folder that is not a usable vault folder
+/// outside it (until the move has run, ADDON-019, ADDON-027). A folder that is not a usable vault folder
 /// (empty, `..`, absolute, a name a platform cannot hold) is left out, and so is one that is the
 /// person's own (the people folder, `z_media/`, ADDON-015). Reads settings only; the disk is
 /// touched only to tell whether the clip vault is this one.
@@ -63,12 +63,13 @@ pub fn source_folders(vdata: &VaultData, config: &Config) -> Vec<SourceFolder> {
             out.push(SourceFolder { folder, source });
         }
     };
-    // `value` is the setting: below the addons folder, and (`old`) as before until the move
+    // `value` is the setting: below the addons folder, and (`old`) as before until the move has run (ADDON-027)
+    let moved = crate::addons::migrate::is_moved(&vdata.settings);
     let mut add = |value: &str, source: Source, old: bool| {
         if let (Some(addons), Ok(sub)) = (&addons, check_relative(value)) {
             push(format!("{addons}/{}", crate::vault::rel_to_string(sub.as_path())), source);
         }
-        if let Some(folder) = clean_folder(value).filter(|_| old) {
+        if let Some(folder) = clean_folder(value).filter(|_| old && !moved) {
             push(folder, source);
         }
     };

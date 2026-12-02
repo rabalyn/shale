@@ -1,7 +1,8 @@
 //! Changing the addons folder in Settings → Vault (ADDON-008): the value is checked as text and on
 //! the resolved path ([`super::path::addons_dir`]), an invalid one keeps the old and says why, and
-//! while the sources already have folders below the old addons folder the change is refused,
-//! because moving them (ADDON-020) is not built yet; the move will ask before it runs.
+//! while the sources already have folders below the old addons folder the change **asks** whether to
+//! move the folder to the new name (ADDON-008); the setting changes when the person says yes and the
+//! folder is moved, with every link to what is in it (VAULT-016).
 
 use super::path::addons_dir;
 use crate::source_folders::SourceFolder;
@@ -15,6 +16,9 @@ pub enum Outcome {
     Same,
     /// The setting is now the folder (stored as the checked name).
     Changed,
+    /// The sources have folders below the old addons folder: the setting stays until the person agrees to move `from` to `to`
+    /// (vault-relative, checked names), which the window then does.
+    Move { from: String, to: String },
     /// The old value stays; the text says why, for the person.
     Refused(String),
 }
@@ -26,6 +30,8 @@ pub struct FolderField {
     /// The text while it differs from the setting; `None` shows the setting.
     pub draft: Option<String>,
     pub problem: Option<String>,
+    /// The question that waits for an answer: move the old addons folder to the new name (ADDON-008).
+    pub ask: Option<(String, String)>,
 }
 
 impl FolderField {
@@ -50,11 +56,32 @@ impl FolderField {
                 self.problem = None;
                 true
             }
+            Outcome::Move { from, to } => {
+                self.problem = None;
+                self.ask = Some((from, to));
+                false
+            }
             Outcome::Refused(why) => {
                 self.problem = Some(why);
                 false
             }
         }
+    }
+
+    /// The person said yes to the question and the folder was moved: the setting is the new name.
+    pub fn moved(&mut self, settings: &mut VaultSettings) {
+        if let Some((_, to)) = self.ask.take() {
+            settings.addons_folder = to;
+        }
+        self.draft = None;
+        self.problem = None;
+    }
+
+    /// The person said no (or the move failed with `problem`): the setting stays.
+    pub fn declined(&mut self, problem: Option<String>) {
+        self.ask = None;
+        self.draft = None;
+        self.problem = problem;
     }
 }
 
@@ -65,8 +92,8 @@ fn has_source_folders(root: &Path, addons: &str, sources: &[SourceFolder]) -> bo
 }
 
 /// Set the addons folder of the vault at `root` to `typed` (ADDON-008). `sources` is the list of
-/// [`crate::source_folders::source_folders`]. An invalid value, or one that would leave existing
-/// source folders behind, changes nothing.
+/// [`crate::source_folders::source_folders`]. An invalid value changes nothing; one that would leave existing source folders
+/// behind asks first ([`Outcome::Move`]), and is refused when the new folder is there already (nothing is merged).
 pub fn change(root: &Path, settings: &mut VaultSettings, typed: &str, sources: &[SourceFolder]) -> Outcome {
     let new = match addons_dir(root, typed) {
         Ok(p) => crate::vault::rel_to_string(p.as_path()),
@@ -76,7 +103,11 @@ pub fn change(root: &Path, settings: &mut VaultSettings, typed: &str, sources: &
         return Outcome::Same;
     }
     if has_source_folders(root, &settings.addons_folder, sources) {
-        return Outcome::Refused(format!("The sources already have folders in “{old}”, and moving them to another folder is not built yet, so “{old}” stays.", old = settings.addons_folder));
+        let old = &settings.addons_folder;
+        if root.join(&new).exists() {
+            return Outcome::Refused(format!("The sources have folders in “{old}”, and “{new}” exists already, so nothing can be moved there; “{old}” stays."));
+        }
+        return Outcome::Move { from: old.clone(), to: new };
     }
     settings.addons_folder = new;
     Outcome::Changed

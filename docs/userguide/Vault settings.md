@@ -105,6 +105,16 @@ found, a library that is missing or a path that leaves the library folder, and f
 (`file://…`), which only work on this computer. Library links whose file is there are not listed.
 The files are looked up in the background, so a slow or unplugged disk does not stop the window.
 
+# Moving the sources into the addons folder
+
+The notes that Shale makes from outside sources (saved chats, imported mails, events and posts, web clips; Zammad ships in its final layout and is not part of this) live below the **addons folder** (`addons` by default, Settings → Vault) in `<source>/<year>/<month>/`, their files in `<source>/data/<year>/<month>/<note name> files/`. Vaults made before that had them elsewhere: chats in a folder of their own with one folder per month, mails and posts in the folder you chose in the Import dialog, clips flat in the clip folder, and their pictures and attachments in `z_media/`.
+
+When you open such a vault, Shale **moves them once, by itself, in the background** (the corner indicator shows "Moving the source folders into the addons folder…" with Cancel). Each note goes to the folder of its own date, its files go to `data/`, and **every link** to a moved note or file anywhere in the vault is rewritten, as when you rename a note. A picture that another note of yours embeds as well is **copied**, not moved, so that note keeps working. Nothing is overwritten (a taken name gets a number), and a note that is found only by its type (a `chat-…`, `social-post`, or an `email` or `event` with the property `imported`) is moved wherever it lies, except in your own address book and in `z_media/`. A mail note without the property `imported` is yours and stays. A folder you chose for chats or clips outside the addons folder (`Archiv/Chat`) becomes `addons/<its last name>` (`addons/Chat`), and its setting is changed to match.
+
+While it runs the sync waits, and so does the saving of notes (a note with changes that could not be saved stays where it is for now). The move is one entry of the history (a vault with git: one snapshot "Move source folders into addons/"), made before the next sync. A file that cannot be moved (it is locked, you may not write there, its name does not fit) **stays where it is**, is named in the message at the end, and is tried again at the next start, or at once with **Move now** in Settings → Vault. If Shale stops in the middle, the next start takes the move up again before any sync.
+
+The vault remembers that the move happened (`addons_moved` in `.shale/settings.json`, which travels with the vault), so a second computer finds the files moved already. An **older Shale** does not know it and may write new items into the old folders; the new Shale moves them at its next start. A Shale that is **older than the vault's layout** says "update Shale" and writes nothing into the sources until it is updated.
+
 # Start at login
 
 **Start Shale when I log in** (Settings → Vault, off by default) makes the system start Shale when you log in, so
