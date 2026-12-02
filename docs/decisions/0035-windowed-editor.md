@@ -299,6 +299,22 @@ in turns, the same machine, the lane's other builds idle: `ui.type.editor.long` 
 `make_room_for_numbers`, `heading_numbers`, `highlight_marked`, `web_images::images` and the full-text
 copies; for part c: typing undo and the new measurement.
 
+**Step 2, part b (2026-12-02, #953, EDIT-195):** the headings of the note and the widths of their numbers
+(`make_room_for_numbers`, `heading_numbers`), the web links behind the images from the web
+(`web_images::images`, with the per-image line counts made once over the text) and the blocks of
+`FormatCache::highlight_marked` (looked up by their text where it lies, no copy of every block) are kept
+from key to key; a key typed into plain prose moves what lies after it. Measured as part a, the part-a and
+the part-b binary in turns, three runs each: `ui.type.editor.long` 12.9 to 13.7 ms before, 12.6 to 13.9 ms
+after, so **no change that the noise of the runs (about 1 ms) shows**; allocations 54 112 to 51 468;
+`ui.frame.editor.long` 3.0 to 3.1 ms before, 2.1 to 2.5 ms after, `ui.scroll.editor.long` 3.1 to 3.5 before,
+2.1 to 2.5 after (the frames in which no key is typed gained about 0.7 ms: the text compares replaced hashes
+of the whole text). What is left of the 13 ms is spread over the other O(note) walks of the layouter
+(`cuts`, the hidden rows of the tables, queries, diagrams and folds, the citations, `join` and the
+stitcher's section cuts, each of the order of 0.1 to 0.5 ms and each a pass over the whole note) and the
+panels around the editor; the two full-text copies named in #953 (`LayoutKey.text` and the job of `join`)
+are one memcpy each (well under 0.1 ms for this note) and were left. A flamegraph of part b was not made
+(the sandbox refused `perf record` from the lane); part c measures again.
+
 ## Open questions for the owner (not decided)
 
 1. **The targets.** Are 6 ms (step 2) and 4 ms (step 3) for a key in a 20 000-line note right, and

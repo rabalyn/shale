@@ -22,7 +22,7 @@ pub mod export_prep;
 pub mod labels;
 pub mod line_edit;
 #[cfg(test)]
-mod line_edit_tests;
+pub(crate) mod line_edit_tests;
 pub mod transclusion;
 #[cfg(test)]
 mod transclusion_tests;

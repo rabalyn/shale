@@ -54,12 +54,12 @@ const PIECES: &[&str] = &[
     "\r\n",
 ];
 
-fn random_text(rng: &mut Rng, pieces: usize) -> String {
+pub(crate) fn random_text(rng: &mut Rng, pieces: usize) -> String {
     (0..pieces).map(|_| PIECES[rng.next(PIECES.len())]).collect()
 }
 
 /// A random edit of `text`: a few characters typed, pasted or deleted at a random place on a character boundary.
-fn random_edit(rng: &mut Rng, text: &str) -> String {
+pub(crate) fn random_edit(rng: &mut Rng, text: &str) -> String {
     let mut at = rng.next(text.len() + 1);
     while !text.is_char_boundary(at) {
         at += 1;

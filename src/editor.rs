@@ -382,31 +382,42 @@ pub(crate) struct NumberMark {
 /// gets leading space as wide as the number and a space, so the text is the buffer's text only and
 /// every cursor position stays what it is. `raw_lines` are the lines drawn raw (as in
 /// [`highlight_preview`]). The marks say where to draw the numbers.
-pub(crate) fn make_room_for_numbers(ui: &Ui, job: &mut LayoutJob, fonts: &EditorFonts, vault_default: bool, raw_lines: Option<&Range<usize>>, book: Option<&HashMap<usize, String>>) -> Vec<NumberMark> {
+pub(crate) fn make_room_for_numbers(
+    ui: &Ui,
+    job: &mut LayoutJob,
+    fonts: &EditorFonts,
+    vault_default: bool,
+    raw_lines: Option<&Range<usize>>,
+    book: Option<&HashMap<usize, String>>,
+    (memo, font_set): (&mut crate::editor_cache::NumberMemo, u64),
+) -> Vec<NumberMark> {
     let mut marks = Vec::new();
     if !markdown::headings_numbered(&job.text, vault_default) {
         return marks;
     }
-    let offsets = markdown::lines_with_offsets(&job.text);
+    // the headings and the widths of their numbers are kept while the text and the fonts are as they were (EDIT-195)
+    let (headings, widths) = memo.of(&job.text);
+    let look = (fonts, font_set, ui.ctx().pixels_per_point().to_bits());
     // where each title starts and the room its number takes, in the order of the text
     let mut rooms: Vec<(usize, f32)> = Vec::new();
-    for (line, level, _, number) in markdown::heading_numbers(&job.text) {
+    for h in headings {
         // in a book the numbers are the export's (BOOK-025)
         let Some(number) = (match book {
-            Some(book) => book.get(&line).cloned(),
-            None => number,
+            Some(book) => book.get(&h.line).cloned(),
+            None => h.number.clone(),
         }) else {
             continue;
         };
-        let at = offsets[line].0 + level + 1;
-        let line_end = offsets.get(line + 1).map_or(job.text.len(), |(o, _)| o - 1);
-        if at >= line_end {
+        if h.title_at >= h.line_end {
             continue;
         }
-        let raw = raw_lines.is_none_or(|r| r.contains(&line));
-        let font = to_format(Fmt { heading: level as u8, rendered: !raw, ..Fmt::default() }, fonts).font_id;
-        rooms.push((at, ui.painter().layout_no_wrap(format!("{number} "), font.clone(), Color32::WHITE).size().x));
-        marks.push(NumberMark { title: at, number, font });
+        let raw = raw_lines.is_none_or(|r| r.contains(&h.line));
+        let (room, font) = widths.of(look, &number, h.level, raw, || {
+            let font = to_format(Fmt { heading: h.level as u8, rendered: !raw, ..Fmt::default() }, fonts).font_id;
+            (ui.painter().layout_no_wrap(format!("{number} "), font.clone(), Color32::WHITE).size().x, font)
+        });
+        rooms.push((h.title_at, room));
+        marks.push(NumberMark { title: h.title_at, number, font });
     }
     // the sections are cut at the titles in one pass (EDIT-105): a note of thousands of headings is not searched for each
     let mut sections = Vec::with_capacity(job.sections.len() + rooms.len());
@@ -2436,10 +2447,16 @@ impl NoteEditor {
                 }
             }
             // images from the web alone in their line (#741, EDIT-176): a box to click, or the picture
-            for w in crate::web_images::images(text) {
-                let line = crate::editor_preview::line_of(text, w.range.start);
+            // (their web links are found once for a text, and moved by a key typed into plain prose, EDIT-195)
+            let web_images = if text.contains("](http") { crate::web_images::images_in(text, &self.parse.web_links(text)) } else { Vec::new() };
+            let (mut line, mut counted) = (0, 0);
+            for w in web_images {
+                // the images come in the order of the text: the lines are counted from the one before
+                line += text.as_bytes()[counted..w.range.start].iter().filter(|b| **b == b'\n').count();
+                counted = w.range.start;
                 let inside = focused && sel.as_ref().is_some_and(|s| s.start <= w.range.end && s.end >= w.range.start);
-                if inside || preview.as_ref().is_some_and(|r| r.contains(&line)) || fold.view.is_hidden(line) || text.lines().nth(line).is_none_or(|l| l.trim() != &text[w.range.clone()]) {
+                let (from, to) = (text[..w.range.start].rfind('\n').map_or(0, |p| p + 1), text[w.range.start..].find('\n').map_or(text.len(), |p| w.range.start + p));
+                if inside || preview.as_ref().is_some_and(|r| r.contains(&line)) || fold.view.is_hidden(line) || text[from..to].trim() != &text[w.range.clone()] {
                     continue;
                 }
                 let strip = crate::embed_size::not_downloaded(max_w);
@@ -2542,7 +2559,7 @@ impl NoteEditor {
                 syntax_gen: if s.contains("```") || s.contains("~~~") { crate::syntax::generation() } else { 0 },
                 palette_gen: crate::theme::generation(),
             };
-            let laid = layout_cache.get(key, settled.is_some(), |key, formats, stitcher| {
+            let laid = layout_cache.get(key, settled.is_some(), |key, formats, stitcher, numbers_memo| {
                 // The cached links belong to the text from the start of the frame; if the text box
                 // changed it this frame, find them again (cheap for normal notes).
                 let fresh;
@@ -2553,7 +2570,7 @@ impl NoteEditor {
                     &fresh
                 };
                 let (mut job, formulas) = formats.highlight_marked(s, use_links, Marked { cites: &cite_ranges, embeds: &key.embeds }, fonts, &key.ranges, preview.clone());
-                let numbers = make_room_for_numbers(ui, &mut job, fonts, numbered_default, preview.as_ref(), book_numbers.as_ref());
+                let numbers = make_room_for_numbers(ui, &mut job, fonts, numbered_default, preview.as_ref(), book_numbers.as_ref(), (numbers_memo, key.font_set));
                 callout_ui::make_room(ui, &mut job, fonts, preview.as_ref());
                 job.wrap.max_width = wrap_width;
                 // laid out block by block and stitched: a typed key lays out the one block it is in (EDIT-193)
@@ -6501,10 +6518,10 @@ mod tests {
         let text = "# T\n## **Bold** one\n\n##\n### Sub\n";
         let mut job = highlight_preview(text, &[], &fonts, &[], Some(0..0));
         let mut out = ctx.run_ui(RawInput::default(), |ui| {
-            let marks = make_room_for_numbers(ui, &mut job, &fonts, true, Some(&(0..0)), None);
+            let marks = make_room_for_numbers(ui, &mut job, &fonts, true, Some(&(0..0)), None, (&mut Default::default(), 0));
             let numbers: Vec<&str> = marks.iter().map(|m| m.number.as_str()).collect();
             assert_eq!(numbers, vec!["1", "1.1", "1.1.1"], "an empty heading gets no number");
-            assert!(make_room_for_numbers(ui, &mut job.clone(), &fonts, false, None, None).is_empty());
+            assert!(make_room_for_numbers(ui, &mut job.clone(), &fonts, false, None, None, (&mut Default::default(), 0)).is_empty());
         });
         out.textures_delta.clear();
         assert_eq!(job.text, text);
@@ -6523,9 +6540,9 @@ mod tests {
         let mut job = highlight_preview(text, &[], &fonts, &[], Some(0..0));
         let mut out = ctx.run_ui(RawInput::default(), |ui| {
             let numbers = |marks: Vec<NumberMark>| marks.into_iter().map(|m| m.number).collect::<Vec<_>>();
-            assert_eq!(numbers(make_room_for_numbers(ui, &mut job.clone(), &fonts, true, Some(&(0..0)), Some(&book))), ["2.1", "2.1.1"]);
-            assert_eq!(numbers(make_room_for_numbers(ui, &mut job.clone(), &fonts, true, Some(&(0..0)), None)), ["1", "1.1"], "a note outside a book counts from 1");
-            assert!(make_room_for_numbers(ui, &mut job, &fonts, false, None, Some(&book)).is_empty(), "off: none");
+            assert_eq!(numbers(make_room_for_numbers(ui, &mut job.clone(), &fonts, true, Some(&(0..0)), Some(&book), (&mut Default::default(), 0))), ["2.1", "2.1.1"]);
+            assert_eq!(numbers(make_room_for_numbers(ui, &mut job.clone(), &fonts, true, Some(&(0..0)), None, (&mut Default::default(), 0))), ["1", "1.1"], "a note outside a book counts from 1");
+            assert!(make_room_for_numbers(ui, &mut job, &fonts, false, None, Some(&book), (&mut Default::default(), 0)).is_empty(), "off: none");
         });
         out.textures_delta.clear();
     }

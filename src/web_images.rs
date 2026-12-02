@@ -8,7 +8,7 @@
 //! the setting on every such image loads when it is shown. The exports keep the link unless their own box "Include images from the web"
 //! is ticked: then they fetch it here ([`for_export`], EDIT-186, #793).
 
-use crate::lists::find_web_links;
+use crate::lists::{find_web_links, WebLink};
 use crate::social::images::ImageCache;
 use eframe::egui;
 use std::collections::HashSet;
@@ -43,7 +43,13 @@ pub fn images(text: &str) -> Vec<Found> {
     if !text.contains("](http") {
         return Vec::new();
     }
-    find_web_links(text).into_iter().filter(|w| text.as_bytes()[w.range.start] == b'!' && is_http(&w.url)).map(|w| Found { alt: if w.label == w.url { String::new() } else { w.label.clone() }, url: w.url, range: w.range }).collect()
+    images_in(text, &find_web_links(text))
+}
+
+/// The images among the web links of `text` (as [`find_web_links`] found them, possibly moved by a key typed into plain
+/// prose, EDIT-195).
+pub fn images_in(text: &str, links: &[WebLink]) -> Vec<Found> {
+    links.iter().filter(|w| text.as_bytes()[w.range.start] == b'!' && is_http(&w.url)).map(|w| Found { alt: if w.label == w.url { String::new() } else { w.label.clone() }, url: w.url.clone(), range: w.range.clone() }).collect()
 }
 
 /// The image that is all of a line, as the reading view shows it in a block; ranges are in the line.
