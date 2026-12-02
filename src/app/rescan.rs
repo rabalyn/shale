@@ -1,10 +1,11 @@
 //! The rescan of the vault folder (DATA-002) on a worker thread (NET-013): the walk, the stats and
 //! the reads of changed files happen there, the result is applied on the UI thread.
 
+use super::rescan_watch::{Watch, RESCAN_SLOW};
 use super::{DrawingDoc, ShaleApp, View};
 use crate::busy::{Key, Task};
 use crate::jobs;
-use crate::vault::{rescan_interval, Scan, ScanInput, Stamp, RESCAN_EVERY};
+use crate::vault::{rescan_interval, Scan, ScanInput, Stamp};
 use eframe::egui;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -58,23 +59,41 @@ struct Flight {
 pub struct RescanState {
     /// When the last scan started
     last: Instant,
-    /// How long to wait after `last` for the next one (NET-013)
-    interval: Duration,
+    /// How long the last scan took (NET-013)
+    took: Duration,
+    /// The last scan failed: the next one waits a minute
+    failed: bool,
+    /// The system's file watching and what it has said (NET-020, NET-021)
+    pub(super) watch: Watch,
     flight: Option<Flight>,
     runner: Runner,
 }
 
 impl RescanState {
     pub fn new() -> Self {
-        Self { last: Instant::now(), interval: RESCAN_EVERY, flight: None, runner: Arc::new(scan) }
+        Self { last: Instant::now(), took: Duration::ZERO, failed: false, watch: Watch::new(), flight: None, runner: Arc::new(scan) }
     }
 
     /// The vault changed (VAULT-037): the scan of the old one is dropped (its result is never
     /// applied) and the timer starts again. The way a scan is made stays.
     pub(super) fn reset(&mut self) {
         self.last = Instant::now();
-        self.interval = RESCAN_EVERY;
+        self.took = Duration::ZERO;
+        self.failed = false;
+        self.watch.reset();
         self.flight = None;
+    }
+
+    /// How long to wait after `last` for the next scan when the watcher says nothing: the 3 s of
+    /// DATA-002 or 30 s while a watcher runs (NET-021), and ten times the last scan if that is
+    /// longer (NET-013); a minute after a scan that failed.
+    pub(super) fn interval(&self) -> Duration {
+        let base = rescan_interval(self.took);
+        match (self.failed, self.watch.watching()) {
+            (true, _) => Duration::from_secs(60),
+            (false, true) => base.max(RESCAN_SLOW),
+            (false, false) => base,
+        }
     }
 
     /// A scan is running.
@@ -86,7 +105,13 @@ impl RescanState {
     /// Make the next frame start a scan.
     #[cfg(test)]
     pub(super) fn due_now(&mut self) {
-        self.last = Instant::now() - self.interval - Duration::from_millis(1);
+        self.last = Instant::now() - self.interval() - Duration::from_millis(1);
+    }
+
+    /// The last scan began `ago` ago.
+    #[cfg(test)]
+    pub(super) fn age(&mut self, ago: Duration) {
+        self.last = Instant::now() - ago;
     }
 
     /// Make the next scan wait for its time again.
@@ -124,6 +149,9 @@ impl ShaleApp {
     /// Each frame: take in the result of a running scan, and start the next one when its time has
     /// come. Only one runs at a time, and the wait grows with the time a scan took (NET-013).
     pub(super) fn rescan_tick(&mut self, ctx: &egui::Context) {
+        if let Some(v) = self.vault.as_ref() {
+            self.rescan.watch.tick(v.uid, &v.root, ctx);
+        }
         if let Some(f) = &self.rescan.flight {
             match f.rx.try_recv() {
                 Ok(result) => {
@@ -136,7 +164,7 @@ impl ShaleApp {
                 Err(_) => self.rescan.flight = None,
             }
         }
-        if self.rescan.flight.is_some() || self.rescan.last.elapsed() <= self.rescan.interval {
+        if self.rescan.flight.is_some() || (self.rescan.last.elapsed() <= self.rescan.interval() && !self.rescan.watch.is_due()) {
             return;
         }
         let Some(v) = self.vault.as_ref() else { return };
@@ -145,19 +173,21 @@ impl ShaleApp {
         let runner = self.rescan.runner.clone();
         let ctx = ctx.clone();
         self.rescan.last = Instant::now();
+        self.rescan.watch.scan_started();
         self.rescan.flight = Some(Flight { uid, _task: task, rx: jobs::spawn(move || runner(input, probes), move || ctx.request_repaint()) });
     }
 
     fn scan_arrived(&mut self, uid: u64, result: Result<Outcome, String>) {
         match result {
             Ok(outcome) => {
-                self.rescan.interval = rescan_interval(outcome.scan.took);
+                self.rescan.took = outcome.scan.took;
+                self.rescan.failed = false;
                 if self.vault.as_ref().is_some_and(|v| v.uid == uid) {
                     self.apply_outcome(outcome);
                 }
             }
             Err(e) => {
-                self.rescan.interval = Duration::from_secs(60);
+                self.rescan.failed = true;
                 self.toast(format!("Could not look for changes in the vault folder: {e}"));
             }
         }

@@ -674,3 +674,112 @@ fn dev_033_a_cell_without_a_test_starts_with_an_allowed_word() {
         ]
     );
 }
+
+// ---- DEV-096: spec IDs in test names exist, `untested` says why ----
+
+/// The area prefixes of the rows (`KEY` for `KEY-001`), lower case.
+fn area_prefixes(rows: &BTreeSet<&str>) -> BTreeSet<String> {
+    rows.iter().filter_map(|id| id.split_once('-')).map(|(area, _)| area.to_ascii_lowercase()).collect()
+}
+
+/// The row ID a function name starts with: an area of `areas`, `_`, three digits, then `_` or the
+/// end (`dev_039_every_test` is `DEV-039`). `None` for any other name.
+fn id_of_test_name(name: &str, areas: &BTreeSet<String>) -> Option<String> {
+    let (area, rest) = name.split_once('_')?;
+    let digits = rest.get(..3).filter(|d| d.chars().all(|c| c.is_ascii_digit()))?;
+    (areas.contains(area) && (rest.len() == 3 || rest[3..].starts_with('_'))).then(|| format!("{}-{digits}", area.to_ascii_uppercase()))
+}
+
+/// The functions of `text` whose name carries a row ID that is no row, as `file:line: fn name …`.
+fn test_names_with_unknown_ids(file: &str, text: &str, rows: &BTreeSet<&str>, areas: &BTreeSet<String>) -> Vec<String> {
+    let mut bad = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let Some(at) = line.find("fn ") else { continue };
+        if line[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let name: String = line[at + 3..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        if let Some(id) = id_of_test_name(&name, areas).filter(|id| !rows.contains(id.as_str())) {
+            bad.push(format!("{file}:{}: fn {name} names {id}, which is no row of docs/spec/", n + 1));
+        }
+    }
+    bad
+}
+
+/// The IS NOW rows whose Test cell starts with `untested` and gives no reason (fewer than three
+/// more words), one line each.
+fn untested_without_reason(specs: &[(&str, &str)]) -> Vec<String> {
+    let mut bad = Vec::new();
+    for (_, text) in specs {
+        for (id, cell) in is_now_rows(text) {
+            let cell = cell.trim();
+            if let Some(rest) = cell.strip_prefix("untested").filter(|r| !r.starts_with(|c: char| c.is_alphanumeric())) {
+                if rest.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count() < 3 {
+                    bad.push(format!("{id}: `untested` without a reason: {cell}"));
+                }
+            }
+        }
+    }
+    bad
+}
+
+/// The `(path, text)` of every spec file of `docs/spec/`.
+fn read_specs(root: &Path) -> Vec<(String, String)> {
+    let mut paths = Vec::new();
+    files(&root.join("docs/spec"), "md", &mut paths);
+    paths.sort();
+    paths.iter().map(|p| (p.display().to_string(), fs::read_to_string(p).unwrap())).collect()
+}
+
+// spec: DEV-096
+#[test]
+fn dev_096_every_test_name_with_a_spec_id_names_an_existing_row() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let texts = read_specs(root);
+    let rows: BTreeSet<&str> = texts.iter().flat_map(|(_, t)| rows_in(t)).collect();
+    let areas = area_prefixes(&rows);
+    let mut bad = Vec::new();
+    let mut seen = 0;
+    // this file's own fixtures name rows that do not exist on purpose (`dev_999_…`)
+    for (file, text) in source_tree(root).iter().filter(|(f, _)| f.ends_with(".rs") && f != "tests/spec_refs.rs") {
+        seen += text.lines().filter(|l| l.contains("fn ") && l.contains('_')).count();
+        bad.extend(test_names_with_unknown_ids(file, text, &rows, &areas));
+    }
+    assert!(seen > 1000, "the sources are read ({seen})");
+    assert!(bad.is_empty(), "test functions named for a spec row that does not exist ({}): rename the test to the row it checks, or fix the spec\n{}", bad.len(), bad.join("\n"));
+}
+
+// spec: DEV-096
+#[test]
+fn dev_096_a_test_name_is_read_for_its_spec_id() {
+    let rows: BTreeSet<&str> = ["DEV-039", "KEY-001"].into();
+    let areas = area_prefixes(&rows);
+    assert_eq!(areas, BTreeSet::from(["dev".to_string(), "key".to_string()]));
+    assert_eq!(id_of_test_name("dev_039_every_test", &areas), Some("DEV-039".into()));
+    assert_eq!(id_of_test_name("key_001", &areas), Some("KEY-001".into()));
+    assert_eq!(id_of_test_name("click_123_x", &areas), None, "no area of the spec");
+    assert_eq!(id_of_test_name("dev_0391_x", &areas), None, "four digits");
+    assert_eq!(id_of_test_name("dev_39_x", &areas), None);
+    assert_eq!(id_of_test_name("device_039_x", &areas), None);
+
+    let text = "fn dev_039_ok() {}\n    pub fn key_002_gone() {}\nfn dev_999() {}\nlet refn dev_998_x = 1;\nfn helper() {}\n";
+    assert_eq!(test_names_with_unknown_ids("tests/a.rs", text, &rows, &areas), ["tests/a.rs:2: fn key_002_gone names KEY-002, which is no row of docs/spec/", "tests/a.rs:3: fn dev_999 names DEV-999, which is no row of docs/spec/"]);
+}
+
+// spec: DEV-096
+#[test]
+fn dev_096_every_untested_row_says_why() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let texts = read_specs(root);
+    let specs: Vec<(&str, &str)> = texts.iter().map(|(f, t)| (f.as_str(), t.as_str())).collect();
+    let bad = untested_without_reason(&specs);
+    assert!(bad.is_empty(), "rows marked `untested` with no reason ({}): write why after the word, in at least three words\n{}", bad.len(), bad.join("\n"));
+
+    let spec = "| A-001 | R | IS NOW | `x.rs` | untested |\n\
+                | A-002 | R | IS NOW | `x.rs` | untested: too short |\n\
+                | A-003 | R | IS NOW | `x.rs` | untested: a single Err on other targets |\n\
+                | A-004 | R | IS NOW | `x.rs` | process |\n\
+                | A-005 | R | SHOULD BE | `x.rs` | untested |\n\
+                | A-006 | R | IS NOW | `x.rs` | untestedness is not the word |\n";
+    assert_eq!(untested_without_reason(&[("a.md", spec)]), ["A-001: `untested` without a reason: untested", "A-002: `untested` without a reason: untested: too short"]);
+}

@@ -49,15 +49,44 @@ pub fn configured(git: &Git, vault: &Path) -> bool {
     git.run(vault, args!["config", "--get", "filter.lfs.clean"]).is_ok_and(|o| o.ok && !o.text().is_empty())
 }
 
-/// The patterns Shale routes to LFS, one per extension of the media list (`media::media_extensions`, #206): `*.mp3`, `*.MP3`, ….
-pub fn patterns() -> Vec<String> {
-    crate::media::media_extensions().flat_map(|e| [format!("*.{e}"), format!("*.{}", e.to_ascii_uppercase())]).collect()
+/// What a repository sends to LFS (ADR-0015, ADR-0059).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Routes {
+    /// A vault: sounds and videos, PDFs and pictures (SYNC-017, SYNC-096).
+    Vault,
+    /// The repository of a published site: sounds and videos only (SITE-069). A server that builds the site from
+    /// the branch has no LFS smudge, so a picture or PDF there would be a pointer file on the web page.
+    Site,
+}
+
+/// The extensions of the files, besides sounds and videos, that a vault sends to LFS (SYNC-096): PDFs and the
+/// pictures Shale shows (`media::IMAGE_EXTS`). SVG is text and stays plain git (VAULT-049).
+pub fn document_extensions() -> impl Iterator<Item = &'static str> {
+    std::iter::once("pdf").chain(crate::media::IMAGE_EXTS)
+}
+
+fn both_cases(extensions: impl Iterator<Item = &'static str>) -> Vec<String> {
+    extensions.flat_map(|e| [format!("*.{e}"), format!("*.{}", e.to_ascii_uppercase())]).collect()
+}
+
+/// The patterns of the sounds and videos, one per extension of the media list (`media::media_extensions`, #206): `*.mp3`, `*.MP3`, ….
+pub fn media_patterns() -> Vec<String> {
+    both_cases(crate::media::media_extensions())
+}
+
+/// The patterns Shale routes to LFS in a repository of this kind: [`media_patterns`], for a vault the
+/// extensions of [`document_extensions`] too.
+pub fn patterns(routes: Routes) -> Vec<String> {
+    match routes {
+        Routes::Site => media_patterns(),
+        Routes::Vault => both_cases(crate::media::media_extensions().chain(document_extensions())),
+    }
 }
 
 /// Shale's block, ready to write.
-fn block() -> String {
+fn block(routes: Routes) -> String {
     let mut b = format!("{BEGIN}\n");
-    for p in patterns() {
+    for p in patterns(routes) {
         b.push_str(&format!("{p} filter=lfs diff=lfs merge=lfs -text\n"));
     }
     b.push_str(END);
@@ -81,13 +110,14 @@ pub(super) fn has_block(attributes: &str) -> bool {
 
 /// The text of `.gitattributes` with Shale's block in it: replaced where it is, appended when it
 /// is not there; every line outside it stays as it is.
-pub(super) fn with_block(existing: &str) -> Result<String, String> {
+pub(super) fn with_block(existing: &str, routes: Routes) -> Result<String, String> {
     let lines: Vec<&str> = existing.split_inclusive('\n').collect();
+    let block = block(routes);
     Ok(match block_lines(&lines)? {
-        Some((b, e)) => format!("{}{}{}", lines[..b].concat(), block(), lines[e + 1..].concat()),
-        None if existing.is_empty() => block(),
-        None if existing.ends_with('\n') => format!("{existing}\n{}", block()),
-        None => format!("{existing}\n\n{}", block()),
+        Some((b, e)) => format!("{}{block}{}", lines[..b].concat(), lines[e + 1..].concat()),
+        None if existing.is_empty() => block,
+        None if existing.ends_with('\n') => format!("{existing}\n{block}"),
+        None => format!("{existing}\n\n{block}"),
     })
 }
 
@@ -120,18 +150,18 @@ fn install_local(git: &Git, vault: &Path) -> Result<(), String> {
 
 /// A new repository: filter and `.gitattributes`, nothing to convert and nothing to commit (the
 /// first sync commits the file). Nothing happens without git-lfs (SYNC-017).
-pub(crate) fn prepare_new(git: &Git, vault: &Path) -> Result<(), String> {
+pub(crate) fn prepare_new(git: &Git, vault: &Path, routes: Routes) -> Result<(), String> {
     if git.lfs_version().is_none() {
         return Ok(());
     }
     install_local(git, vault)?;
-    write_block(vault)
+    write_block(vault, routes)
 }
 
-fn write_block(vault: &Path) -> Result<(), String> {
+fn write_block(vault: &Path, routes: Routes) -> Result<(), String> {
     // `.gitattributes` as a link would send the write (and the read above) out of the vault (SEC-047)
     let path = crate::vault::write_path(vault, &vault.join(ATTRIBUTES)).map_err(|e| format!("{ATTRIBUTES} could not be written: {e}"))?;
-    let text = with_block(&read_attributes(vault)?)?;
+    let text = with_block(&read_attributes(vault)?, routes)?;
     crate::fsutil::write_atomic_in(vault, &path, text.as_bytes()).map_err(|e| format!("{ATTRIBUTES} could not be written: {e}"))
 }
 
@@ -148,11 +178,12 @@ pub fn setup(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result
     }
     let ident = identity(git, vault)?;
     install_local(git, vault)?;
-    write_block(vault)?;
+    write_block(vault, Routes::Vault)?;
     git.ok(vault, args!["add", "--", ATTRIBUTES])?;
     // only tracked files can be converted (a pattern without a match would make `git add` fail);
-    // files not tracked yet are cleaned by the next sync's `git add`
-    let pats = patterns();
+    // files not tracked yet are cleaned by the next sync's `git add`. Pictures and PDFs that are
+    // already in the history as plain files are left as they are (SYNC-097): only sounds and videos are converted.
+    let pats = media_patterns();
     let mut ls: Vec<&OsStr> = vec![OsStr::new("ls-files"), OsStr::new("-z"), OsStr::new("--")];
     ls.extend(pats.iter().map(OsStr::new));
     let listing = git.ok(vault, &ls)?;
@@ -187,6 +218,18 @@ pub(super) fn guard(git: &Git, vault: &Path) -> Result<(), String> {
         install_local(git, vault)?;
     }
     Ok(())
+}
+
+/// Brings Shale's block of a vault up to date before a sync commits (SYNC-098): a vault set up by an
+/// older Shale has only the sounds and videos in it, so its new pictures and PDFs would go into the history
+/// as plain files. Only the lines between Shale's markers change; a vault without the block, or with a
+/// block that is already current, is left alone. Needs the filter (the guard sets it up first).
+pub(super) fn refresh_block(vault: &Path) -> Result<(), String> {
+    let current = read_attributes(vault)?;
+    if !has_block(&current) || with_block(&current, Routes::Vault)? == current {
+        return Ok(());
+    }
+    write_block(vault, Routes::Vault)
 }
 
 /// This repository sends files to LFS, so the sync uploads them before it pushes (SYNC-021).
@@ -347,7 +390,7 @@ mod link_tests {
         let outside = test_dir::TestDir::new("lfs-attributes-link-outside");
         std::fs::write(outside.join("target"), "keep\n").unwrap();
         std::os::unix::fs::symlink(outside.join("target"), vault.join(super::ATTRIBUTES)).unwrap();
-        assert!(super::write_block(&vault).is_err());
+        assert!(super::write_block(&vault, super::Routes::Vault).is_err());
         assert_eq!(std::fs::read_to_string(outside.join("target")).unwrap(), "keep\n", "the file behind the link is as it was");
     }
 }

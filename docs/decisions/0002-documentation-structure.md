@@ -1,6 +1,6 @@
 # ADR-0002: One job per document
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01, owner decision on #923)
 - **Date**: 2026-11-14
 
 ## Context

@@ -10,9 +10,9 @@ use super::diagnose_tests::{make_key, public_of, TestAgent};
 use super::provider::{Kind, Server};
 use super::ssh;
 use super::test_sync::{self, Problem, Remote};
-use crate::calendar::dav::tests::closed_port;
-use crate::calendar::dav::{self, Account};
 use crate::gitsync::{self, credentials, Git, Options, TreeLock};
+use crate::http_curl::tests::closed_port;
+use crate::http_curl::{self, Account};
 use crate::secret::Secret;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -46,7 +46,7 @@ pub(crate) fn unique(prefix: &str) -> String {
 pub(crate) fn make_token() -> Secret {
     let account = Account { url: String::new(), username: "shale".into(), password: Secret::new(PASSWORD) };
     let body = serde_json::json!({ "name": unique("t"), "scopes": ["all"] }).to_string();
-    let r = dav::request_with("POST", &format!("http://127.0.0.1:{PORT}/api/v1/users/shale/tokens"), &["Content-Type: application/json", "Accept: application/json"], &body, &account)
+    let r = http_curl::request_with("POST", &format!("http://127.0.0.1:{PORT}/api/v1/users/shale/tokens"), &["Content-Type: application/json", "Accept: application/json"], &body, &account)
         .unwrap_or_else(|e| panic!("Forgejo is not up on 127.0.0.1:{PORT} (tests/forgejo-env/forgejo-env.sh up): {e}"));
     assert_eq!(r.status, 201, "{}", r.body);
     let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
@@ -186,7 +186,7 @@ pub(crate) const SSH_PORT: u16 = 13022;
 pub(crate) fn register_key(public: &str) {
     let account = Account { url: String::new(), username: "shale".into(), password: Secret::new(PASSWORD) };
     let body = serde_json::json!({ "title": unique("k"), "key": public }).to_string();
-    let r = dav::request_with("POST", &format!("http://127.0.0.1:{PORT}/api/v1/user/keys"), &["Content-Type: application/json", "Accept: application/json"], &body, &account)
+    let r = http_curl::request_with("POST", &format!("http://127.0.0.1:{PORT}/api/v1/user/keys"), &["Content-Type: application/json", "Accept: application/json"], &body, &account)
         .unwrap_or_else(|e| panic!("Forgejo is not up on 127.0.0.1:{PORT} (tests/forgejo-env/forgejo-env.sh up): {e}"));
     assert_eq!(r.status, 201, "{}", r.body);
 }

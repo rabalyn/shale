@@ -210,7 +210,7 @@ pub(crate) fn size_text(n: usize) -> String {
 
 /// The Copy / Link choice of a file from outside the vault: key, label, value, tooltip.
 const OUTSIDE_CHOICES: [(&str, &str, Choice, &str); 2] =
-    [("copy", "Copy into the vault", Choice::Copy, "A copy goes to the media folder (z_media/)"), ("link", "Link where it is", Choice::Link, "The note links the file where it is; nothing is copied")];
+    [("copy", "Copy into the vault", Choice::Copy, "A copy goes to the media folder of the vault (Settings → Vault)"), ("link", "Link where it is", Choice::Link, "The note links the file where it is; nothing is copied")];
 
 /// "Continues [[note]]" of a mail or post that answers a note of the vault (IMP-068, SOC-071): the tick box, the
 /// choice when several notes qualify and, when the mail is older than a note of its thread, the

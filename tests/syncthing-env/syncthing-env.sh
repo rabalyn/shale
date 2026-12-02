@@ -28,7 +28,7 @@ KEY=shale-env
 FOLDER=shale-vault
 data=$root/data
 
-case "${1:-}" in up|down|pause|resume|reset) . ../env-lock.sh; shale_env_lock ;; esac
+case "${1:-}" in up|down|pause|resume|reset) . ../env-lock.sh; . ../env-up.sh; shale_env_lock ;; esac
 
 port_of() { if [ "$1" = a ]; then echo 18384; else echo 18385; fi; }
 api() { # api <a|b> <METHOD> <path> [json]
@@ -51,7 +51,7 @@ wait_api() {
 
 start_one() { # start_one <a|b>
   mkdir -p "$data/$1/vault" "$data/$1/config"
-  "$ENGINE" run -d --name "shale-st-$1" --network "$NET" --network-alias "shale-st-$1" \
+  shale_env_limited "$ENGINE" "shale-st-$1" "$ENGINE" run -d --name "shale-st-$1" --network "$NET" --network-alias "shale-st-$1" \
     --userns=keep-id --user "$(id -u):$(id -g)" \
     -e STGUIAPIKEY="$KEY" -e STNODEFAULTFOLDER=1 \
     -p "127.0.0.1:$(port_of "$1"):8384" \

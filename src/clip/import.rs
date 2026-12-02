@@ -8,7 +8,6 @@ use super::image::{reencode, Skip};
 use super::{check_spool_file, Action, Clip, Message, SetTarget};
 use crate::calendar::time as t;
 use crate::import::{front, safe_title, yaml};
-use crate::media::MEDIA_DIR;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -147,7 +146,7 @@ fn starts_with_heading(body: &str, title: &str) -> bool {
 /// page (CLIP-056) have in common.
 pub fn render_body(root: &Path, clip: &Clip, now: i64) -> Result<(String, Vec<PathBuf>), Cannot> {
     let date = t::civil_from_days(t::utc_to_local(now).0);
-    let media_dir = PathBuf::from(MEDIA_DIR).join(format!("{:04}", date.0)).join(format!("{:02}", date.1));
+    let media_dir = crate::media::MediaFolder::load(root).rel_dir(date);
 
     // the images: each of the page's addresses is its picture, or a link (CLIP-048)
     let mut used = 0;

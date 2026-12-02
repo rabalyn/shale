@@ -6,7 +6,7 @@
 use super::actions::{ActionError, TempFile};
 use super::bluesky::Api;
 use super::*;
-use crate::calendar::dav;
+use crate::http_curl;
 use crate::media::ffmpeg;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -151,7 +151,7 @@ pub fn bluesky_embed(api: &mut Api, video: &DraftVideo) -> Result<Value, ActionE
     let did = api.did()?;
     let pds = api.session.as_ref().map(|s| s.pds.clone()).ok_or("not signed in")?;
     let (service, poll, tries) = (api.video_service.clone(), api.video_poll, JOB_TRIES);
-    let service_aud = aud_of(&dav::host_of(&service));
+    let service_aud = aud_of(&http_curl::host_of(&service));
     // may this account upload now?
     let limits = {
         let token = service_token(api, &service_aud, "app.bsky.video.getUploadLimits")?;
@@ -162,9 +162,9 @@ pub fn bluesky_embed(api: &mut Api, video: &DraftVideo) -> Result<Value, ActionE
         return Err(format!("Bluesky does not take a video from this account now{}", if why.is_empty() { String::new() } else { format!(": {why}") }).into());
     }
     // the upload: the token is for the account's own server (the video service hands the file to it)
-    let upload_token = service_token(api, &aud_of(&dav::host_of(&pds)), "com.atproto.repo.uploadBlob")?;
+    let upload_token = service_token(api, &aud_of(&http_curl::host_of(&pds)), "com.atproto.repo.uploadBlob")?;
     let url = format!("{service}/xrpc/app.bsky.video.uploadVideo{}", query(&[("did", &did), ("name", &prepared.name)]));
-    let answer = match super::api_upload("POST", &url, upload_token.expose(), Some(prepared.mime), dav::Upload::Raw { path: &prepared.file.0 }) {
+    let answer = match super::api_upload("POST", &url, upload_token.expose(), Some(prepared.mime), http_curl::Upload::Raw { path: &prepared.file.0 }) {
         Ok(v) => v,
         // the same video was processed before: the job is named in the answer, and has the blob
         Err(e) if e.status == 409 && !text(&job_of(&e.body)["jobId"]).is_empty() => e.body,

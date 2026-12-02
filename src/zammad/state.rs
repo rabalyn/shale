@@ -43,7 +43,13 @@ impl Versioned for AccountState {
 
 /// The folder of the state files of this device.
 pub(crate) fn dir() -> PathBuf {
-    crate::userdirs::data_dir().unwrap_or_else(std::env::temp_dir).join("shale").join("zammad")
+    dir_in(crate::userdirs::data_dir())
+}
+
+/// [`dir`] for a given data folder. Without one (no home) it is `userdirs::no_home_dir`, a path that cannot be made, so
+/// the sync reports an error and nothing lands in the shared temp folder (SEC-048).
+fn dir_in(data_dir: Option<PathBuf>) -> PathBuf {
+    data_dir.unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("zammad")
 }
 
 fn vault_hash(vault_root: &Path) -> String {

@@ -8,8 +8,8 @@
 
 use super::env_tests::{go, run_ok, tip, vault, with_lfs};
 use super::*;
-use crate::calendar::dav::{self, Account};
 use crate::gitsync::wizard::forgejo_env_tests::{make_token, server, unique, Stack, PORT};
+use crate::http_curl::{self, Account};
 use crate::secret::Secret;
 
 /// The Forgejo test stack's script (`up`, the Actions runner, the logs of its jobs).
@@ -35,10 +35,10 @@ impl Drop for Runner {
 }
 
 /// One call of Forgejo's API as the administrator, with the token.
-fn api(token: &Secret, method: &str, path: &str, body: &serde_json::Value) -> dav::Response {
+fn api(token: &Secret, method: &str, path: &str, body: &serde_json::Value) -> http_curl::Response {
     let account = Account { url: String::new(), username: "shale".into(), password: token.clone() };
     let body = if body.is_null() { String::new() } else { body.to_string() };
-    dav::request_with(method, &format!("http://127.0.0.1:{PORT}/api/v1{path}"), &["Content-Type: application/json", "Accept: application/json"], &body, &account).unwrap()
+    http_curl::request_with(method, &format!("http://127.0.0.1:{PORT}/api/v1{path}"), &["Content-Type: application/json", "Accept: application/json"], &body, &account).unwrap()
 }
 
 /// The runs of the workflows of a repository: (event, status).

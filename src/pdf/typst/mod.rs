@@ -25,6 +25,8 @@ mod book_tests;
 #[cfg(all(test, feature = "typst"))]
 mod compile_tests;
 #[cfg(all(test, feature = "typst"))]
+mod diagram_tests;
+#[cfg(all(test, feature = "typst"))]
 pub(crate) mod packages_tests;
 #[cfg(test)]
 mod writer_tests;

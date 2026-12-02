@@ -1,6 +1,6 @@
 # ADR-0010: Mail phase 3: writing and sending mail (SMTP)
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01, owner decision on #923)
 - **Date**: 2026-11-14
 - **Specs**: MAIL-120… (docs/spec/mail.md)
 - **Extends**: [ADR-0007](0007-mail-client.md) (phase 3 row, sections 4 and 6), [ADR-0009](0009-mail-server-writes.md) (the write chokepoint gets `APPEND`), [ADR-0003](0003-data-safety.md)

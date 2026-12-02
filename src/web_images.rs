@@ -134,7 +134,7 @@ pub fn is_cache_file(path: &std::path::Path) -> bool {
 }
 
 /// The `file://` address of a file, for a link destination in `<…>`.
-fn file_address(path: &std::path::Path) -> String {
+pub fn file_address(path: &std::path::Path) -> String {
     let p: String = path.to_string_lossy().replace('\\', "/").chars().flat_map(|c| if matches!(c, ' ' | '%' | '<' | '>' | '#' | '(' | ')') { format!("%{:02X}", c as u32).chars().collect::<Vec<_>>() } else { vec![c] }).collect();
     if p.starts_with('/') {
         format!("file://{p}")

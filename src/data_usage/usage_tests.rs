@@ -226,7 +226,7 @@ fn clear_asks_first_only_for_the_mail_index_the_damaged_copies_the_undo_historie
     for id in CacheId::ALL {
         u.confirm = None;
         let asked = dialog::clear_clicked(&mut u, id);
-        let slow = matches!(id, CacheId::MailIndex | CacheId::MailBroken | CacheId::UndoHistories | CacheId::TypstPackages | CacheId::ZammadTickets | CacheId::ZammadState);
+        let slow = matches!(id, CacheId::MailIndex | CacheId::MailBroken | CacheId::UndoHistories | CacheId::TypstPackages | CacheId::ZammadTickets | CacheId::ZammadState | CacheId::MermaidFonts);
         assert_eq!(asked.is_none(), slow, "{id:?}");
         assert_eq!(u.confirm == Some(id), slow);
         assert_eq!(id.confirm_text().is_some(), slow);
@@ -558,6 +558,27 @@ fn usage_028_the_typst_templates_are_a_cache_of_folders_that_asks_before_it_is_c
     assert!(!p.typst_packages.exists());
 }
 
+// spec: USE-035
+#[test]
+fn usage_035_the_mermaid_fonts_are_a_cache_of_the_font_copies_that_is_made_again_and_has_no_retention() {
+    let d = temp("mermaid-fonts");
+    let p = Places::in_folder(&d);
+    assert!(CacheId::ALL.contains(&CacheId::MermaidFonts) && CacheId::MermaidFonts.name() == "Mermaid fonts");
+    assert_eq!(stats(CacheId::MermaidFonts, &p).map(|s| (s.bytes, s.entries)), Ok((0, 0)), "nothing measured yet");
+    for (name, n) in [("a.font", 100), ("a.meta", 1), ("b.font", 200), ("b.meta", 1)] {
+        let file = crate::mermaid::fonts::font_cache(&p.mermaid).join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, vec![b'x'; n]).unwrap();
+    }
+    assert_eq!(stats(CacheId::MermaidFonts, &p).map(|s| (s.bytes, s.entries)), Ok((302, 4)));
+    assert_eq!(p.location(CacheId::MermaidFonts), crate::mermaid::fonts::font_cache(&p.mermaid).display().to_string());
+    assert!(CacheId::MermaidFonts.kept_current() && dialog::fields(CacheId::MermaidFonts).is_empty(), "no retention setting");
+    assert_eq!(prune(CacheId::MermaidFonts, &p, &CacheRetention::default(), 0), Ok(Freed::default()), "the scheduled cleanup keeps it");
+    assert!(CacheId::MermaidFonts.confirm_text().is_some_and(|t| t.contains("made again")));
+    assert_eq!(clear(CacheId::MermaidFonts, &p, None), Ok(Freed { bytes: 302, entries: 4 }));
+    assert_eq!(stats(CacheId::MermaidFonts, &p).map(|s| s.entries), Ok(0));
+}
+
 // spec: CHAT-427, CHAT-424
 #[test]
 fn chat_427_the_chat_archive_is_its_notes_and_the_media_files_they_link_each_counted_once() {
@@ -593,6 +614,23 @@ fn chat_427_the_chat_archive_is_its_notes_and_the_media_files_they_link_each_cou
     assert_eq!(scan::saved(&other).chat_archive, None);
 }
 
+// spec: VAULT-053, CHAT-424
+#[test]
+fn vault_053_the_media_files_are_those_of_the_chosen_folder_and_of_the_old_default() {
+    let d = temp("media-folder-usage");
+    let vault = d.join("vault");
+    write(&vault.join(".shale/settings.json"), br#"{"media": {"folder": "Pics", "dated": false}}"#);
+    let note = "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:x.org\"\n---\n\n![[Pics/a.png]]\n![[z_media/2027/01/old.png]]\n![[Elsewhere/b.png]]\n";
+    write(&vault.join("Chat/Room.md"), note.as_bytes());
+    write(&vault.join("Pics/a.png"), &[1; 100]);
+    write(&vault.join("z_media/2027/01/old.png"), &[2; 10]);
+    write(&vault.join("Elsewhere/b.png"), &[3; 1000]);
+    let mut p = Places::in_folder(&d);
+    p.vault = Some(vault);
+    let line = scan::saved(&p).chat_archive.expect("an archive note");
+    assert_eq!((line.files, line.bytes), (3, note.len() as u64 + 110), "the note and the two files of media folders, not the one elsewhere: {line:?}");
+}
+
 // spec: ZAM-085
 #[test]
 fn zam_085_the_zammad_tickets_are_their_notes_and_the_files_of_their_attachment_folders_counted_once() {
@@ -624,6 +662,70 @@ fn zam_085_the_zammad_tickets_are_their_notes_and_the_files_of_their_attachment_
     write(&empty.join("A.md"), b"# a");
     other.vault = Some(empty);
     assert_eq!(scan::saved(&other).zammad, None);
+}
+
+// spec: USE-033, SOC-081
+#[test]
+fn use_033_the_saved_social_posts_are_their_notes_and_the_files_they_link_counted_once() {
+    let d = temp("social-line");
+    let vault = d.join("vault");
+    let one = "---\ntype: social-post\nsource: social\nnetwork: mastodon\n---\n\n![[z_media/2026/11/a.png]]\n";
+    let two = "---\ntype: social-post\nsource: social\n---\n\n![[z_media/2026/11/a.png]] and ![[z_media/2026/11/b.png]]\n";
+    write(&vault.join("Social/2026/11/One.md"), one.as_bytes());
+    // a note that the person moved
+    write(&vault.join("Mine/Two.md"), two.as_bytes());
+    write(&vault.join("z_media/2026/11/a.png"), &[1; 300]);
+    write(&vault.join("z_media/2026/11/b.png"), &[2; 50]);
+    // not theirs: a note of another type that links a picture, and a picture nobody links
+    write(&vault.join("Plain.md"), b"---\ntype: note\n---\n![[z_media/2026/11/c.png]]\n");
+    write(&vault.join("z_media/2026/11/c.png"), &[3; 5000]);
+    let mut p = Places::in_folder(&d);
+    p.vault = Some(vault);
+    let saved = scan::saved(&p);
+    let line = saved.social.expect("the vault has saved posts");
+    assert_eq!(line.label, scan::SOCIAL_LABEL);
+    assert_eq!((line.files, line.bytes), (4, (one.len() + two.len()) as u64 + 300 + 50), "two notes and the two files they link, the shared one once: {line:?}");
+    assert_eq!(saved.vault.iter().find(|l| l.label == "Notes").unwrap().files, 3, "part of the vault's own lines, not another count");
+    // a vault without such a note has no line
+    let mut other = Places::in_folder(&d.join("elsewhere"));
+    let empty = d.join("empty-vault");
+    write(&empty.join("A.md"), b"# a");
+    other.vault = Some(empty);
+    assert_eq!(scan::saved(&other).social, None);
+}
+
+// spec: USE-034, CLIP-089
+#[test]
+fn use_034_the_web_clips_are_their_notes_and_the_files_they_link_counted_once() {
+    let d = temp("clips-line");
+    let vault = d.join("vault");
+    let one = "---\ntype: web-clip\nurl: \"https://example.test/a\"\n---\n\n![[z_media/2026/11/a.png]]\n";
+    let two = "---\ntype: web-clip\n---\n\n![[z_media/2026/11/a.png|40x20]] ![[z_media/2026/11/b.png]]\n";
+    write(&vault.join("webclipper/2026/11/One.md"), one.as_bytes());
+    // a clip that the person moved
+    write(&vault.join("Mine/Two.md"), two.as_bytes());
+    write(&vault.join("z_media/2026/11/a.png"), &[1; 300]);
+    write(&vault.join("z_media/2026/11/b.png"), &[2; 50]);
+    // not theirs: a social post that links a picture, a note of no type, and a picture nobody links
+    write(&vault.join("Post.md"), b"---\ntype: social-post\n---\n![[z_media/2026/11/c.png]]\n");
+    write(&vault.join("Plain.md"), b"# plain\n");
+    write(&vault.join("z_media/2026/11/c.png"), &[3; 5000]);
+    let mut p = Places::in_folder(&d);
+    p.vault = Some(vault);
+    let saved = scan::saved(&p);
+    let line = saved.clips.expect("the vault has web clips");
+    assert_eq!(line.label, scan::CLIPS_LABEL);
+    assert_eq!((line.files, line.bytes), (4, (one.len() + two.len()) as u64 + 300 + 50), "two notes and the two files they link, the shared one once: {line:?}");
+    assert_eq!(saved.social.map(|l| l.files), Some(2), "a post and its picture are not a clip");
+    // a vault without such a note has no line
+    let mut other = Places::in_folder(&d.join("elsewhere"));
+    let empty = d.join("empty-vault");
+    write(&empty.join("A.md"), b"# a");
+    other.vault = Some(empty);
+    assert_eq!(scan::saved(&other).clips, None);
+    // the clipper has no cache row (CLIP-089)
+    let source = crate::data_usage::sources::SOURCES.iter().find(|s| s.name == "Web clipper").unwrap();
+    assert!(matches!(source.caches, crate::data_usage::sources::Point::NotApplicable(_)) && source.gaps().is_empty());
 }
 
 // spec: CHAT-427, CHAT-426
@@ -729,4 +831,27 @@ fn usage_030_the_zammad_sync_state_is_a_cache_that_clear_empties_and_the_retired
     assert_eq!(clear(CacheId::ZammadState, &p, None), Ok(Freed { bytes: 30, entries: 1 }));
     assert!(p.zammad_state.join("Work-aaaaaaaa-0123456789.retired.json").exists());
     assert_eq!(prune(CacheId::ZammadState, &p, &CacheRetention::default(), 0), Ok(Freed::default()));
+}
+
+// spec: DEV-007, USE-029, USE-030
+#[test]
+fn dev_007_the_demo_of_the_data_usage_has_made_up_zammad_tickets_and_a_sync_state_for_its_rows() {
+    let d = temp("zammad-demo");
+    let mut p = Places::in_folder(&d);
+    let vault = d.join("vault");
+    fs::create_dir_all(&vault).unwrap();
+    p.vault = Some(vault.clone());
+    // without an account there is nothing to seed
+    seed_demo(&p).unwrap();
+    assert!(!vault.join("Zammad-Tickets").exists());
+    p.zammad.accounts = vec![crate::zammad::retention::Place { account: "Support".into(), folder: "Zammad-Tickets".into() }];
+    seed_demo(&p).unwrap();
+    let now = 1_795_000_000; // 2026-11-18
+    let s = crate::zammad::retention::survey(&vault, &p.zammad.accounts, Some((12, crate::config::ZammadAction::Delete)), now);
+    assert_eq!((s.entries, s.due), (5, 2), "five ticket notes, two of them older than a year: {s:?}");
+    assert!(s.bytes > 450_000, "the files of two tickets count too: {s:?}");
+    let sync_state = stats(CacheId::ZammadState, &p).unwrap();
+    assert_eq!(sync_state.entries, 1, "the state of the account's sync");
+    let saved = scan::saved(&p);
+    assert_eq!(saved.zammad.map(|l| l.files), Some(7), "five notes and the two files of their folders");
 }

@@ -1,0 +1,228 @@
+//! `CalendarStore::reschedule` and `undo_last` on local calendars: what a move or resize of an
+//! event, of one date of a series or of the whole series writes, and how it is undone (CAL-036
+//! to CAL-040). The same on a CalDAV server is in `calendar/env_tests.rs`.
+
+use super::Scope;
+use crate::calendar::ics::{parse_ics, Event};
+use crate::calendar::store::tests::wait;
+use crate::calendar::store::{file_of, CalendarSource, CalendarStore, Occ};
+use std::path::PathBuf;
+
+const H: i64 = 3600;
+const DAY: i64 = 86_400;
+
+/// A daily series of six dates at 09:00 UTC (from 10 Nov 2026), the 12th left out, the 13th changed to 10:00, and a note a program of its own keeps.
+const SERIES: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:daily\r\nDTSTART:20261110T090000Z\r\nDTEND:20261110T100000Z\r\nRRULE:FREQ=DAILY;COUNT=6\r\nEXDATE:20261112T090000Z\r\nSUMMARY:Daily\r\nLOCATION:Room 4\r\nX-KEEP-ME:yes\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:daily\r\nRECURRENCE-ID:20261113T090000Z\r\nDTSTART:20261113T100000Z\r\nDTEND:20261113T110000Z\r\nSUMMARY:Daily (late)\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:once\r\nDTSTART:20261111T120000Z\r\nDTEND:20261111T130000Z\r\nSUMMARY:Once\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+fn start() -> i64 {
+    crate::calendar::time::days_from_civil(2026, 11, 10) * DAY + 9 * H
+}
+
+fn local(tag: &str) -> (CalendarStore, CalendarSource, PathBuf, test_dir::TestDir) {
+    let dir = test_dir::TestDir::new(&format!("calresched-{tag}"));
+    let mut store = CalendarStore::new(vec![], dir.to_path_buf());
+    let src = store.new_local_source("Home", &[]);
+    let file = file_of(&src).unwrap().to_path_buf();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, SERIES).unwrap();
+    store.set_sources(vec![src.clone()]);
+    (store, src, file, dir)
+}
+
+fn stored(file: &std::path::Path) -> Vec<Event> {
+    parse_ics(&crate::fsutil::read_to_string(file).unwrap())
+}
+
+/// An event's uid, start, end, RRULE, EXDATEs, RECURRENCE-ID and summary.
+type Shape = (String, i64, i64, Option<String>, Vec<i64>, Option<i64>, String);
+
+/// What matters of the events for these tests: a write adds a DTSTAMP line, which is not a change of the event.
+fn shape(evs: &[Event]) -> Vec<Shape> {
+    let mut v: Vec<_> = evs.iter().map(|e| (e.uid.clone(), e.start, e.end, e.rrule.clone(), e.exdates.clone(), e.recurrence_id, e.summary.clone())).collect();
+    v.sort();
+    v
+}
+
+/// The occurrence of `summary` that starts at `at`.
+fn occ(store: &CalendarStore, summary: &str, at: i64) -> Occ {
+    let day = at.div_euclid(DAY);
+    store.occurrences(day - 1, day + 1).into_iter().find(|o| o.start == at && store.event(o).is_some_and(|e| e.summary == summary)).unwrap_or_else(|| panic!("no {summary} at {at}"))
+}
+
+/// Run a move to the end, as the window does: the job, then `job_done` and the reload.
+fn run(store: &mut CalendarStore, src: &CalendarSource, o: &Occ, start: i64, end: i64, scope: Scope) -> Result<String, String> {
+    let job = store.reschedule(&src.id, o, start, end, scope, None)?;
+    let r = wait(&job);
+    store.job_done(&job, r.is_ok());
+    store.after_write(std::slice::from_ref(&src.id));
+    r
+}
+
+fn undo(store: &mut CalendarStore, src: &CalendarSource) -> Result<String, String> {
+    let (job, _) = store.undo_last(None)?;
+    let r = wait(&job);
+    store.job_done(&job, r.is_ok());
+    store.after_write(std::slice::from_ref(&src.id));
+    r
+}
+
+// spec: CAL-039, CAL-012
+#[test]
+fn cal_039_a_move_of_a_single_event_changes_its_times_and_nothing_else() {
+    let (mut store, src, file, _dir) = local("single");
+    let o = occ(&store, "Once", start() + DAY + 3 * H);
+    run(&mut store, &src, &o, o.start + DAY + 30 * 60, o.end + DAY + 30 * 60, Scope::All).unwrap();
+    let evs = stored(&file);
+    let once = evs.iter().find(|e| e.uid == "once").unwrap();
+    assert_eq!((once.start, once.end), (o.start + DAY + 30 * 60, o.end + DAY + 30 * 60));
+    assert_eq!(evs.len(), 3, "the series is still there: {evs:?}");
+    // the series is written as it was, with its own lines
+    let text = crate::fsutil::read_to_string(&file).unwrap();
+    assert!(text.contains("X-KEEP-ME:yes") && text.contains("EXDATE:20261112T090000Z") && text.contains("RECURRENCE-ID:20261113T090000Z"), "{text}");
+}
+
+// spec: CAL-038
+#[test]
+fn cal_038_this_date_becomes_an_event_of_its_own_and_the_series_stays() {
+    let (mut store, src, file, _dir) = local("this");
+    let o = occ(&store, "Daily", start() + DAY);
+    assert!(store.asks_scope(&o), "a plain date of a series asks");
+    run(&mut store, &src, &o, o.start + 2 * H, o.end + 3 * H, Scope::This).unwrap();
+    let evs = stored(&file);
+    let series = evs.iter().find(|e| e.uid == "daily" && e.rrule.is_some()).unwrap();
+    assert_eq!((series.start, series.end, series.exdates.clone()), (start(), start() + H, vec![start() + 2 * DAY]), "the series is as it was");
+    let own = evs.iter().find(|e| e.recurrence_id == Some(o.start)).expect("the date has its own copy");
+    assert_eq!((own.start, own.end, own.summary.as_str(), own.location.as_str(), own.rrule.clone()), (o.start + 2 * H, o.end + 3 * H, "Daily", "Room 4", None));
+    assert!(evs.iter().any(|e| e.recurrence_id == Some(start() + 3 * DAY)), "the date that was changed before is still there");
+    assert!(crate::fsutil::read_to_string(&file).unwrap().contains("RECURRENCE-ID:20261111T090000Z"));
+    // the dates as they are shown
+    let day = start().div_euclid(DAY);
+    let shown: Vec<i64> = store.occurrences(day, day + 6).into_iter().filter(|x| store.event(x).is_some_and(|e| e.uid == "daily")).map(|x| x.start).collect();
+    assert_eq!(shown, vec![start(), o.start + 2 * H, start() + 3 * DAY + H, start() + 4 * DAY, start() + 5 * DAY]);
+}
+
+// spec: CAL-038
+#[test]
+fn cal_038_all_repeats_move_the_series_with_its_skipped_and_changed_dates() {
+    let (mut store, src, file, _dir) = local("all");
+    let o = occ(&store, "Daily", start() + 4 * DAY);
+    // dragged 30 minutes later and two hours longer
+    run(&mut store, &src, &o, o.start + 30 * 60, o.end + 2 * H + 30 * 60, Scope::All).unwrap();
+    let evs = stored(&file);
+    let series = evs.iter().find(|e| e.rrule.is_some()).unwrap();
+    assert_eq!((series.start, series.end), (start() + 30 * 60, start() + 3 * H + 30 * 60));
+    assert_eq!(series.exdates, vec![start() + 2 * DAY + 30 * 60], "the skipped date moves along");
+    let changed = evs.iter().find(|e| e.recurrence_id.is_some()).unwrap();
+    assert_eq!(changed.recurrence_id, Some(start() + 3 * DAY + 30 * 60), "the changed date stays with the date it replaces");
+    assert_eq!((changed.start, changed.end), (start() + 3 * DAY + H, start() + 3 * DAY + 2 * H), "and keeps its own time");
+    assert!(crate::fsutil::read_to_string(&file).unwrap().contains("X-KEEP-ME:yes"));
+    // the length alone: the start of the series stays
+    let o = occ(&store, "Daily", start() + 4 * DAY + 30 * 60);
+    run(&mut store, &src, &o, o.start, o.end - H, Scope::All).unwrap();
+    let series = stored(&file).into_iter().find(|e| e.rrule.is_some()).unwrap();
+    assert_eq!((series.start, series.end), (start() + 30 * 60, start() + 2 * H + 30 * 60));
+}
+
+// spec: CAL-038
+#[test]
+fn cal_038_a_date_that_was_changed_before_moves_alone_without_a_question() {
+    let (mut store, src, file, _dir) = local("changed");
+    let o = occ(&store, "Daily (late)", start() + 3 * DAY + H);
+    assert!(!store.asks_scope(&o));
+    // the scope given does not matter
+    run(&mut store, &src, &o, o.start + DAY, o.end + DAY, Scope::All).unwrap();
+    let evs = stored(&file);
+    let changed = evs.iter().find(|e| e.recurrence_id.is_some()).unwrap();
+    assert_eq!((changed.recurrence_id, changed.start), (Some(start() + 3 * DAY), start() + 4 * DAY + H), "still the copy of the 13th, on the 14th now");
+    let series = evs.iter().find(|e| e.rrule.is_some()).unwrap();
+    assert_eq!((series.start, series.exdates.clone()), (start(), vec![start() + 2 * DAY]));
+}
+
+// spec: CAL-039
+#[test]
+fn cal_039_a_read_only_calendar_refuses_and_says_why() {
+    let (mut store, src, file, _dir) = local("ro");
+    store.read_only.insert(src.id.clone());
+    let o = occ(&store, "Once", start() + DAY + 3 * H);
+    let before = std::fs::read(&file).unwrap();
+    assert_eq!(store.why_not_movable(&o).as_deref(), Some("“Home” is read-only, so its events cannot be moved"));
+    let e = store.reschedule(&src.id, &o, o.start + H, o.end + H, Scope::All, None).err().unwrap();
+    assert!(e.contains("“Home” is read-only"), "{e}");
+    assert_eq!(std::fs::read(&file).unwrap(), before, "nothing was written");
+    assert!(store.undo_title().is_none(), "and nothing can be undone");
+}
+
+// spec: CAL-040
+#[test]
+fn cal_040_a_move_is_undone_by_writing_the_event_back_as_it_was() {
+    let (mut store, src, file, _dir) = local("undo");
+    assert_eq!(undo(&mut store, &src).unwrap_err(), "There is nothing to undo");
+    let original = stored(&file);
+    // a single event
+    let o = occ(&store, "Once", start() + DAY + 3 * H);
+    run(&mut store, &src, &o, o.start + H, o.end + H, Scope::All).unwrap();
+    assert_eq!(store.undo_title(), Some("Once"));
+    assert_ne!(shape(&stored(&file)), shape(&original));
+    assert_eq!(undo(&mut store, &src).unwrap(), "Undone: “Once” is back as it was");
+    assert_eq!(shape(&stored(&file)), shape(&original));
+    assert!(store.undo_title().is_none(), "the step is used up");
+    // one date of the series: its own copy is gone again
+    let o = occ(&store, "Daily", start() + DAY);
+    run(&mut store, &src, &o, o.start + H, o.end + H, Scope::This).unwrap();
+    assert!(stored(&file).iter().any(|e| e.recurrence_id == Some(o.start)));
+    undo(&mut store, &src).unwrap();
+    assert_eq!(shape(&stored(&file)), shape(&original));
+    // the whole series, moved twice: back in two steps, newest first
+    let o = occ(&store, "Daily", start() + 4 * DAY);
+    run(&mut store, &src, &o, o.start + H, o.end + H, Scope::All).unwrap();
+    let o2 = occ(&store, "Daily", start() + 4 * DAY + H);
+    run(&mut store, &src, &o2, o2.start + H, o2.end + 2 * H, Scope::All).unwrap();
+    let now = stored(&file);
+    assert_eq!(now.iter().find(|e| e.rrule.is_some()).unwrap().start, start() + 2 * H);
+    undo(&mut store, &src).unwrap();
+    assert_eq!(stored(&file).iter().find(|e| e.rrule.is_some()).unwrap().start, start() + H);
+    undo(&mut store, &src).unwrap();
+    assert_eq!(shape(&stored(&file)), shape(&original));
+}
+
+// spec: CAL-040
+#[test]
+fn cal_040_a_failed_move_leaves_no_step_and_a_failed_undo_keeps_its_step() {
+    let (mut store, src, file, dir) = local("undo-fail");
+    // a move whose write fails: the file is a folder now
+    let o = occ(&store, "Once", start() + DAY + 3 * H);
+    let kept = std::fs::read(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(run(&mut store, &src, &o, o.start + H, o.end + H, Scope::All).is_err());
+    assert!(store.undo_title().is_none(), "nothing was moved, so there is nothing to undo");
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, &kept).unwrap();
+    store.reload_local();
+    // a good move, then the file becomes a folder: the undo fails and can be tried again
+    let o = occ(&store, "Once", start() + DAY + 3 * H);
+    run(&mut store, &src, &o, o.start + H, o.end + H, Scope::All).unwrap();
+    let moved = std::fs::read(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let e = undo(&mut store, &src).unwrap_err();
+    assert!(e.contains("Could not undo the move of “Once” in “Home”"), "{e}");
+    assert_eq!(store.undo_title(), Some("Once"), "the step is still there");
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, &moved).unwrap();
+    store.reload_local();
+    undo(&mut store, &src).unwrap();
+    assert_eq!(stored(&file).iter().find(|e| e.uid == "once").unwrap().start, o.start);
+    drop(dir);
+}
+
+// spec: CAL-040
+#[test]
+fn cal_040_only_the_last_20_steps_are_kept() {
+    let (mut store, src, _file, _dir) = local("undo-cap");
+    for n in 0..(super::reschedule::UNDO_STEPS as i64 + 3) {
+        let o = occ(&store, "Once", start() + DAY + 3 * H + n * 15 * 60);
+        run(&mut store, &src, &o, o.start + 15 * 60, o.end + 15 * 60, Scope::All).unwrap();
+    }
+    assert_eq!(store.undo.len(), super::reschedule::UNDO_STEPS);
+}

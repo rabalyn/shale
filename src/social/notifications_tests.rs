@@ -9,7 +9,7 @@ use super::tests::post;
 use super::ui_tests::{home, W};
 use super::{demo, Account, Author, Client, Feed, FeedRef, Network, Page, Post, Since};
 use crate::app::View;
-use crate::calendar::dav::tests::mock_http;
+use crate::http_curl::tests::mock_http;
 use serde_json::{json, Value};
 
 fn person(id: &str) -> Author {

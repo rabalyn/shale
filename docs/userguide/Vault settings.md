@@ -8,7 +8,7 @@ Shale keeps settings in two places:
 
 | Where | What | Travels with the vault? |
 |---|---|---|
-| `<vault>/.shale/settings.json` | address books, bibliography file, your own callout types ([[Callouts#Your own types]]), git sync, which computer syncs the Zammad tickets ([[Zammad]]), what is published as a website ([[Publishing a vault]]) | yes (git sync commits it, [[Git sync]]) |
+| `<vault>/.shale/settings.json` | address books, bibliography file, your own callout types ([[Callouts#Your own types]]), git sync, which computer syncs the Zammad tickets ([[Zammad]]), what is published as a website and to an XWiki (`xwiki`: address, user, space and rules, never the password; [[Publishing a vault]]) | yes (git sync commits it, [[Git sync]]) |
 | `<vault>/.shale/state.json` | open tabs with their cursor, scroll and view and which are pinned, the folded blocks of your notes, the toolbar's colours, last import folder, recent tags, the last LaTeX export choices | yes, but it is only session state |
 | `~/.config/shale/config.toml` | the program itself: appearance, calendars, mail and Feeds accounts, keybindings, the list of known vaults with their names | no, this computer only |
 
@@ -66,7 +66,7 @@ Shale keeps settings in two places:
   list and choose **Close**, or choose **Close current vault** at the end of the list (the quick
   switcher also has a command "Switch vault", which shows the same list). A question follows: you
   can tick **Also remove .shale/** (the vault's settings and state) and **Also remove .trash/**
-  (the notes you deleted; they are gone for good). Both boxes are off, so by default nothing is
+  (the notes you deleted; they are gone for good; Shale itself empties days older than 30 days, [[Notes and links#The trash]]). Both boxes are off, so by default nothing is
   removed; notes, attachments and a `.git` folder are never touched. Closing the open vault saves
   your edits and, when a sync is running, waits for it (the window stays usable; the indicator shows
   "Waiting for the sync to finish…" with Cancel), then shows the start screen with the list.

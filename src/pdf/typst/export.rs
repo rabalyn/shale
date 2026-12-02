@@ -27,6 +27,9 @@ pub fn export(text: &str, template: &Template, bib: Option<&str>, dir: &Path, fo
     // a bibliography marker needs the file even when no key is cited
     files.insert("refs.bib".to_string(), bib.unwrap_or_default().as_bytes().to_vec());
     let mut warnings = out.warnings;
+    for (name, svg) in out.diagrams {
+        files.insert(name, svg.into_bytes());
+    }
     for name in &out.files {
         match crate::fsutil::read(dir.join(name)) {
             Ok(bytes) => {
@@ -77,6 +80,7 @@ pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions) 
     }
     let done = export(&flat, template, bib_text.as_deref(), &dir, &chosen, Some(&store)).map_err(|errors| format!("Typst could not make the PDF: {}", errors.join("; ")))?;
     tracing::info!(pages = done.pages, "typst export");
-    warnings.extend(done.warnings);
+    // a diagram printed as its code names the note (MERM-012)
+    warnings.extend(done.warnings.into_iter().map(|w| if w.starts_with(crate::mermaid::export::PRINTED_AS_CODE) { format!("{}: {w}", crate::vault::rel_to_string(rel)) } else { w }));
     Ok(Made { bytes: done.pdf, warnings })
 }

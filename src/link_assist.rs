@@ -700,7 +700,7 @@ impl LinkAssist {
     /// a pick does with them now, and the key that changes it for this pick.
     fn outside_hint(&self) -> String {
         match self.media.how.or(self.outside.choice()) {
-            Some(Choice::Copy) => "Files from outside the vault are copied to z_media/ · Alt+Shift+L: link them instead".into(),
+            Some(Choice::Copy) => "Files from outside the vault are copied to the media folder · Alt+Shift+L: link them instead".into(),
             Some(Choice::Link) => "Pictures, PDFs, sound and video from outside the vault are linked where they are, other files are copied · Alt+Shift+L: copy them instead".into(),
             None => "Files from outside the vault: you are asked to copy or link them · Alt+Shift+L: link them".into(),
         }

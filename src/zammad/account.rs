@@ -4,7 +4,7 @@
 
 use super::client::{Client, Error};
 use super::query::Query;
-use crate::calendar::dav;
+use crate::http_curl;
 use crate::secret::Secret;
 use serde::{Deserialize, Serialize};
 
@@ -70,7 +70,7 @@ impl ZammadAccount {
         if others.iter().any(|o| o.eq_ignore_ascii_case(self.name.trim())) {
             return Some("Another Zammad account has this name.".into());
         }
-        if let Err(e) = dav::check_url(self.base().as_str()) {
+        if let Err(e) = http_curl::check_url(self.base().as_str()) {
             return Some(format!("The address: {e}."));
         }
         if let Err(e) = crate::vault_path::VaultPath::parse(&self.folder_or_default()) {
@@ -103,7 +103,7 @@ pub struct ZammadAccountEntry {
 
 impl std::fmt::Debug for ZammadAccountEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ZammadAccountEntry").field("account", &self.account).field("secret", &dav::redacted(self.secret.expose())).finish()
+        f.debug_struct("ZammadAccountEntry").field("account", &self.account).field("secret", &http_curl::redacted(self.secret.expose())).finish()
     }
 }
 

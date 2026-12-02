@@ -8,7 +8,7 @@
 //! - `note`: `fetch_saved` (thread + media downloads) and `post_note` (the Markdown of the note).
 //!
 //! All functions that use the network are BLOCKING (they run the system `curl` program, see
-//! `dav::request_bytes`): call them from a background thread. Secrets (Mastodon access token,
+//! `http_curl::request_bytes`): call them from a background thread. Secrets (Mastodon access token,
 //! Bluesky app password) are never part of `Account`, never printed in `Debug` output, never put
 //! on a command line or in an address; the keyring functions are in `secrets.rs`
 //! (`social_lookup` / `social_store` / `social_clear`). The login of a Bluesky account lives in
@@ -63,8 +63,8 @@ mod viewer_tests;
 #[cfg(test)]
 mod write_tests;
 
-use crate::calendar::dav::{self, check_url, Origin};
 use crate::calendar::time as t;
+use crate::http_curl::{self, check_url, Origin};
 use crate::secret::Secret;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -132,7 +132,7 @@ pub struct SocialAccountEntry {
 
 impl std::fmt::Debug for SocialAccountEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SocialAccountEntry").field("account", &self.account).field("secret", &dav::redacted(self.secret.expose())).finish()
+        f.debug_struct("SocialAccountEntry").field("account", &self.account).field("secret", &http_curl::redacted(self.secret.expose())).finish()
     }
 }
 
@@ -392,8 +392,8 @@ impl ApiError {
 const MAX_JSON: u64 = 20_000_000;
 pub const MAX_MEDIA_BYTES: u64 = 64_000_000;
 
-fn no_login() -> dav::Account {
-    dav::Account { url: String::new(), username: String::new(), password: Secret::default() }
+fn no_login() -> http_curl::Account {
+    http_curl::Account { url: String::new(), username: String::new(), password: Secret::default() }
 }
 
 /// Overwrite every string in a JSON answer or request that held a secret (the tree would
@@ -441,7 +441,7 @@ pub(crate) fn api(method: &str, url: &str, token: Option<&str>, body: Option<&Va
 
 /// A GET of JSON from an address another person supplied (the host of a `did:web` account): only servers on the public internet (SEC-050).
 pub(crate) fn api_public(url: &str) -> Result<Value, ApiError> {
-    answer_of(dav::request_bytes_public("GET", url, &["Accept: application/json"], MAX_JSON).map_err(ApiError::plain)?)
+    answer_of(http_curl::request_bytes_public("GET", url, &["Accept: application/json"], MAX_JSON).map_err(ApiError::plain)?)
 }
 
 /// Like `api` with more headers (`Idempotency-Key: …`, SOC-057): nothing secret may be in them.
@@ -461,14 +461,14 @@ pub(crate) fn api_with(method: &str, url: &str, token: Option<&str>, body: Optio
         auth = crate::secret::concat(&["Authorization: Bearer ", tok]);
         hs.push(&auth);
     }
-    let r = dav::request_bytes(method, url, &hs, &text, &no_login(), MAX_JSON).map_err(ApiError::plain)?;
+    let r = http_curl::request_bytes(method, url, &hs, &text, &no_login(), MAX_JSON).map_err(ApiError::plain)?;
     answer_of(r)
 }
 
 /// One request whose body is a file (a picture, SOC-053): `Upload::Raw` (Bluesky: the bytes;
 /// `content_type` says what they are) or `Upload::Form` (Mastodon: a multipart form). The token
 /// goes as in `api`, only to this address.
-pub(crate) fn api_upload(method: &str, url: &str, token: &str, content_type: Option<&str>, upload: dav::Upload) -> Result<Value, ApiError> {
+pub(crate) fn api_upload(method: &str, url: &str, token: &str, content_type: Option<&str>, upload: http_curl::Upload) -> Result<Value, ApiError> {
     if token.chars().any(char::is_control) {
         return Err(ApiError::plain("the access token contains line breaks or control characters"));
     }
@@ -478,12 +478,12 @@ pub(crate) fn api_upload(method: &str, url: &str, token: &str, content_type: Opt
     if let Some(c) = &ct {
         hs.push(c);
     }
-    let r = dav::request_upload(method, url, &hs, upload, &no_login(), MAX_JSON).map_err(ApiError::plain)?;
+    let r = http_curl::request_upload(method, url, &hs, upload, &no_login(), MAX_JSON).map_err(ApiError::plain)?;
     answer_of(r)
 }
 
 /// The JSON answer of a server, or its error in words.
-fn answer_of(r: dav::BytesResponse) -> Result<Value, ApiError> {
+fn answer_of(r: http_curl::BytesResponse) -> Result<Value, ApiError> {
     let (status, answer) = (r.status, Zeroizing::new(r.body));
     let json: Value = serde_json::from_slice(&answer).unwrap_or(Value::Null);
     if (200..300).contains(&status) {
@@ -511,7 +511,7 @@ pub fn download(url: &str) -> Result<(Vec<u8>, Option<String>), String> {
 pub(crate) fn download_up_to(url: &str, limit: u64) -> Result<(Vec<u8>, Option<String>), String> {
     check_url(url)?;
     // the address comes from a post or a note: only servers on the public internet (SEC-050)
-    let r = dav::request_bytes_public("GET", url, &[], limit)?;
+    let r = http_curl::request_bytes_public("GET", url, &[], limit)?;
     if !(200..300).contains(&r.status) {
         return Err(format!("the server answered with status {}", r.status));
     }
@@ -762,7 +762,7 @@ enum Backend {
 
 impl std::fmt::Debug for Client {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Client").field("account", &self.account).field("secret", &dav::redacted("x")).finish()
+        f.debug_struct("Client").field("account", &self.account).field("secret", &http_curl::redacted("x")).finish()
     }
 }
 
@@ -960,7 +960,7 @@ pub(crate) mod tests {
         if std::process::Command::new("curl").arg("--version").output().is_err() {
             return;
         }
-        let (base, handle) = crate::calendar::dav::tests::mock_http(2, |_, path, headers, _| {
+        let (base, handle) = crate::http_curl::tests::mock_http(2, |_, path, headers, _| {
             assert!(!headers.to_ascii_lowercase().contains("authorization"), "no login goes to a file server: {headers}");
             (200, if path == "/big" { "x".repeat(3000) } else { "small".into() })
         });

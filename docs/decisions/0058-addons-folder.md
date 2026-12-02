@@ -72,7 +72,9 @@ addons/<source folder>/
   `created_at` (a new article does not move it); a clip, its capture time; a chat archive day, that
   day; a post, its date. An item with no date of its own goes into the month Shale first wrote it, kept from then on.
 - A source's files go to its own `data/`, **not** to `z_media/`. `z_media/<YYYY>/<MM>/` stays for the
-  person's own files (EDIT-003) and for what the person drops into a note.
+  person's own files (EDIT-003) and for what the person drops into a note. (`z_media` is the default
+  of the media folder, a vault setting since #924, VAULT-053: wherever this text says `z_media/`, the
+  vault's media folder is meant. The layout of the addons does not change.)
 - The name of the note and of its files keeps the source's rule (IMP-003 `YYYY-MM-DD Subject`,
   ZAM-050 `<number> <title>`); only the folder around it is new. **On Windows, when the whole path
   would pass 260 characters, only the title part of the file name is shortened** (to fit, link-safe);

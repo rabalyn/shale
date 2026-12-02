@@ -2,6 +2,7 @@ pub(crate) mod board;
 pub(crate) mod book;
 pub(crate) mod book_dialog;
 pub(crate) mod book_export;
+pub(crate) mod diagram;
 pub(crate) mod export;
 pub(crate) mod export_dialog;
 pub(crate) mod export_fonts;

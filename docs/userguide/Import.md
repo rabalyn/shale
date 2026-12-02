@@ -10,6 +10,8 @@ Turn mails, events and files into notes. Back to [[Start here]].
   files (plans, PDFs, …) onto the window. The ribbon's Import button opens the same dialog; so
   do **Import to vault** in [[Mail]] and **Save to vault** in [[Feeds]]. A web page saved with the browser
   extension ([[Web clipper]]) comes to the same dialog when you ask for it (or when the vault is set to show it).
+  An event of Shale's own calendar is imported when you let go of it outside the calendar (on a note, a folder or the editor);
+  let go of it inside the calendar and it is moved instead ([[Calendar]]).
 - **Add files…** (below the list) opens the file picker: choose one file or several at once; the
   kinds of the import are the filters (mail, events, notes, pictures, PDFs, sounds and videos, Word
   files). Your system's own dialog opens first; see [[Vault settings]] for the picker. You can still
@@ -78,7 +80,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
 - Drop onto a folder in the file list to import into it, or onto a note to also add links to the
   new notes there.
 - A picture, PDF, sound or video from outside the vault has a choice in the dialog: **Copy into the
-  vault** (a copy in `z_media/`) or **Link where it is** (nothing is copied, the note links the file
+  vault** (a copy in the media folder, `z_media/` unless you chose another in Settings → Vault) or **Link where it is** (nothing is copied, the note links the file
   where it is). With two or more such files a line above the folder chooses for all of them. The
   choice starts as **Settings → Import → Files from outside the vault** says (Ask starts at Copy: the
   dialog is the question). A linked file keeps its name, so its title cannot be edited; the toast says
@@ -124,6 +126,32 @@ ticked.
 
 ![[imported-note.png]]
 
+# A DokuWiki
+
+The data of a **DokuWiki** can be imported once, from the command line: the folder of the wiki, or a tar of it that the
+administrator makes with `tar czf wiki.tar.gz data conf`. Shale needs `data/pages`, and uses `data/media` (pictures and
+files), `data/meta` (who changed a page, and when) and `conf/` (how the file names are encoded, the start page, the
+interwiki shortcuts and the plugins) when they are there.
+
+```sh
+shale import dokuwiki wiki.tar.gz --folder "Old wiki" --dry-run   # read and convert everything, write nothing
+shale import dokuwiki wiki.tar.gz --folder "Old wiki"
+```
+
+- The **folder must not exist yet**; nothing in the vault is replaced, and nothing is written when the import fails.
+- A **namespace is a folder**, a page is a note, and the start page of a namespace is the folder note of its folder (`ns/ns.md`).
+  The first start page is the note named like the import folder.
+- Pictures and files go to the **media folder** of the vault ([[Vault settings]]). Links between pages are wikilinks with
+  the full path of the note.
+- The text is converted from DokuWiki syntax to Markdown: headings, lists, tables, code, quotes, footnotes, links, images,
+  and the plugins **note**, **wrap**, **tag**, **folded**, **mermaid** and **include** (callouts, `<details>`, tags). Every
+  note gets the property `dokuwiki` with its old id, and `created`, `modified` and `author` when `data/meta` has them.
+- What has no clean Markdown form is written as well as it goes, and **the note "DokuWiki import report"** in the folder
+  lists it: markup of unknown plugins (it stays as it was written), tables with merged cells (they become HTML tables),
+  underlined text, image captions and alignment, links to pages or files that are not in the data, and names that had to change.
+- The source may be a stranger's file: a tar with a path that climbs out of its folder, a link, a device file or a very big
+  file is refused as a whole before anything is written ([[Command line]], limits as in the size limits above).
+
 # Word files
 
 ![[settings-import.png]]
@@ -158,7 +186,7 @@ PDF export makes its own contents page. A paragraph or heading that is centred, 
 becomes a `<div align="center">` … `</div>` wrapper, as does a left-aligned paragraph in a justified document ([[PDF#Aligned paragraphs]]);
 neighbours with the same alignment share one wrapper. Paragraphs in tables and text boxes are left as they are.
 
-Everything one Word file brings goes into one folder, `z_media/<year>/<month>/import_docx_<name>/`, named
+Everything one Word file brings goes into one folder, `z_media/<year>/<month>/import_docx_<name>/` (in the media folder of the vault), named
 after the file (spaces become `-`; a number is added when the name is taken): the pictures in `media/` and, with
 "Keep the original .docx" ticked, the original, which the note names in its properties as `source`. If pandoc
 cannot read the file, nothing is written and a message names the file and pandoc's first error line. A file whose XML is nested

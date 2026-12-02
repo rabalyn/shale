@@ -702,6 +702,7 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
     if let Some(p) = progress {
         p.done.store(secs.len(), Ordering::SeqCst);
     }
+    warnings.extend(std::mem::take(&mut w.warnings));
     tracing::info_span!("flow.book_export.write_pdf", peer = "pdf").in_scope(|| finish_from(w.doc, opts, usize::from(opts.title), warnings))
 }
 
@@ -714,9 +715,17 @@ pub fn export_folder(root: &Path, dir: &Path, file: &Path, web_images: bool, typ
         return Err(format!("{} is not a folder", root.join(dir).display()));
     }
     let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
-    let made = export_book_made(&vault, dir, &ExportOptions { web_images, typst, ..ExportOptions::for_note() }, None)?;
+    let opts = ExportOptions { web_images, typst, ..ExportOptions::for_note() }.with_include_books_property(&top_note_text(&vault, dir));
+    let made = export_book_made(&vault, dir, &opts, None)?;
     write_file(file, &made.bytes)?;
     Ok(made.warnings)
+}
+
+/// The text of the top folder note of the folder `dir` (BOOK-002): empty when there is none or the folder is no book. The command line
+/// reads the properties of the book from it as the dialog does (`print-include-books`, BOOK-029).
+pub fn top_note_text(vault: &Vault, dir: &Path) -> String {
+    let Ok(plan) = book::plan(vault, dir) else { return String::new() };
+    plan.note.as_deref().and_then(|n| vault.notes.get(n)).map(|n| n.text.clone()).unwrap_or_default()
 }
 
 /// Write `bytes` to `file`, with its folders, all or nothing.

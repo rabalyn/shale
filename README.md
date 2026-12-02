@@ -33,6 +33,8 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   LaTeX (`$…$`) or Insert as SVG; opened on a formula SVG it rewrites that file in place and says where that file is used ("3 uses in 2 notes"), with
   Previous and Next through the uses in the peek. A right click on a
   formula copies it as text or as an image (PNG), or opens it in the builder.
+- **Diagrams**: a fenced `mermaid` block is drawn as a flowchart, state, pie, sequence, class or ER diagram in the reading view, by
+  Shale itself (a Rust crate, always built in; no Node.js, no browser) in the theme's colours; what it cannot draw stays code, with a line that says why.
 - **Comments**: `%%a remark%%` and `%%` blocks are hidden in the reading view, dimmed in the editor and left out of every export
   (PDF, LaTeX, Word, the Hugo site, a book), as in Obsidian.
 - **Callouts**: `> [!note] Title` and the other types are drawn as boxes in the reading view, with an icon, a colour per type and
@@ -165,7 +167,7 @@ What differs from Linux:
   For git, Settings → Sync can install one with a button (Windows: MinGit and git-lfs from the official releases into
   Shale's data folder; macOS: Apple's command line tools; Linux: it shows your distribution's install command), after
   you agree and with the SHA-256 checked; the system's git is used when there is one.
-- **Media files in git sync** (audio and video, stored with Git LFS) need `git-lfs` as well
+- **Media files in git sync** (audio, video, PDFs and pictures, stored with Git LFS) need `git-lfs` as well
   (<https://git-lfs.com>; `apt install git-lfs`, `brew install git-lfs`; Git for Windows brings it; Settings → Sync can
   also download it into Shale's data folder). Without it Shale
   says so in the settings and everything else works; a vault that already stores media with LFS is not synced on a
@@ -467,7 +469,7 @@ demos of `tex_env`) copy its full `.log` into that folder before its work folder
 
 CI also measures line coverage (`cargo llvm-cov`; gaps and the ratchet in
 [docs/coverage.md](docs/coverage.md)) and runs the real-server CalDAV and mail suites in podman
-(`cargo test -- --ignored calendar::env_tests` / `mail_env` / `zammad::env_tests`, see [tests/caldav-env](tests/caldav-env/README.md) and [tests/zammad-env](tests/zammad-env/README.md)).
+(`cargo test -- --ignored calendar::env_tests` / `mail_env` / `zammad::env_tests` / `xwiki_env`, see [tests/caldav-env](tests/caldav-env/README.md), [tests/zammad-env](tests/zammad-env/README.md) and [tests/xwiki-env](tests/xwiki-env/README.md)).
 
 The macOS and Windows code can be checked on Linux before pushing (DEV-015):
 

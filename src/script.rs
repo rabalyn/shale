@@ -770,6 +770,7 @@ mod tests {
                     "keymap",
                     "settings-file",
                     "data-usage",
+                    "settings-data",
                     "social",
                     "social-import",
                     "social-thread",

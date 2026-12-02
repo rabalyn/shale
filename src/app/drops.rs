@@ -95,7 +95,8 @@ impl ShaleApp {
     /// The vault's folders for the folder picker (without the media folder and hidden ones).
     pub fn import_folders(&self) -> Vec<String> {
         let Some(v) = &self.vault else { return vec![] };
-        let mut f: Vec<String> = v.folders.iter().map(|p| rel_to_string(p)).filter(|s| !s.is_empty() && !s.starts_with(crate::media::MEDIA_DIR) && !s.split('/').any(|p| p.starts_with('.'))).collect();
+        let media = crate::media::MediaFolder::load(&v.root);
+        let mut f: Vec<String> = v.folders.iter().map(|p| rel_to_string(p)).filter(|s| !s.is_empty() && !media.holds(std::path::Path::new(s)) && !s.split('/').any(|p| p.starts_with('.'))).collect();
         f.sort_by_key(|s| s.to_lowercase());
         f
     }
@@ -615,7 +616,7 @@ impl ShaleApp {
                     self.import_calendar_event(drag, zone.map(|z| (z.folder, z.note)));
                 }
             } else if over_calendar {
-                self.paint_hint_text(&ctx, p, &format!("Event: {}\ndrag it onto a note, a folder or the editor to import it", drag.event.summary));
+                self.paint_hint_text(&ctx, p, &format!("Event: {}\ndrag it onto a note, a folder or the editor to import it\n(drop it on the calendar to move it)", drag.event.summary));
             } else {
                 let label = format!("Event: {}", if drag.event.summary.is_empty() { "(no title)" } else { &drag.event.summary });
                 self.paint_drop_hint(&ctx, p, zone.as_ref(), &label);

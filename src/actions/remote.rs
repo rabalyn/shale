@@ -166,7 +166,7 @@ pub struct Runs {
 }
 
 /// The actions that take the window's vault lock exclusive while they run.
-pub const CHANGES_VAULT: [&str; 2] = ["import.files", "vault.check"];
+pub const CHANGES_VAULT: [&str; 3] = ["import.files", "import.dokuwiki", "vault.check"];
 
 /// What a command in the window returns.
 type Done = Result<Outcome, Failure>;
@@ -295,7 +295,7 @@ mod tests {
         assert_eq!(failure_of(&doc["error"]), Failure::new(Exit::Busy, "busy"));
     }
 
-    // spec: CLI-012, CLI-035
+    // spec: CLI-012, CLI-035, CLI-038
     #[test]
     fn cli_012_every_action_gives_the_same_stdout_stderr_and_exit_code_headless_and_through_a_window() {
         use crate::actions::test_support::{cli, env, FakeWindow};
@@ -304,17 +304,24 @@ mod tests {
         std::fs::create_dir_all(v.join(".shale")).unwrap();
         std::fs::write(v.join("Note.md"), "# Note\n").unwrap();
         std::fs::write(d.join("In.md"), "# In\n").unwrap();
+        std::fs::create_dir_all(d.join("wiki/data/pages")).unwrap();
+        std::fs::write(d.join("wiki/data/pages/start.txt"), "====== Old ======\n").unwrap();
         let _window = FakeWindow::start(&d.join("data"));
         let (at, out, input) = (v.to_str().unwrap().to_string(), d.join("out").to_string_lossy().into_owned(), d.join("In.md").to_string_lossy().into_owned());
+        let wiki = d.join("wiki").to_string_lossy().into_owned();
         // one run of each action that needs nothing of this computer (no network, no TeX, no account)
         let scenarios: Vec<(&str, Vec<&str>)> = vec![
             ("export.site", vec!["export", "site", &out, "--dry-run"]),
             ("export.pdf", vec!["export", "pdf", "Missing.md", "-o", &out]),
             ("export.docx", vec!["export", "docx", "Missing.md", "-o", &out]),
             ("publish.site", vec!["publish", "site"]),
+            ("export.xwiki", vec!["export", "xwiki", &out, "--dry-run"]),
+            ("publish.xwiki", vec!["publish", "xwiki", "--dry-run"]),
             ("import.files", vec!["import", "files", &input, "--folder", "Inbox", "--dry-run"]),
+            ("import.dokuwiki", vec!["import", "dokuwiki", &wiki, "--folder", "Old wiki", "--dry-run"]),
             ("vault.check", vec!["vault", "check"]),
             ("mail.fetch", vec!["mail", "fetch"]),
+            ("typst-template.install", vec!["typst-template", "install", "no-such-template"]),
             ("update.check", vec!["update", "check"]),
             ("update.install", vec!["update", "install"]),
             ("sync.now", vec!["sync", "now"]),
