@@ -149,7 +149,7 @@ fn dms_019_an_upload_posts_a_multipart_form_from_a_private_copy_with_the_metadat
     // a bad date and a file that cannot be read
     let meta = UploadMeta { created: Some("yesterday".into()), ..UploadMeta::default() };
     c.upload_file(&scan(&dir, "b.pdf"), &meta, &no_cancel()).unwrap();
-    let last = fake.requests().into_iter().filter(|r| r.method == "POST").last().unwrap();
+    let last = fake.requests().into_iter().rfind(|r| r.method == "POST").unwrap();
     assert!(!String::from_utf8_lossy(&last.body).contains("name=\"created\""), "a date that is no date is not sent");
     assert!(matches!(c.upload_file(&BlobHandle { path: dir.path().join("missing.pdf") }, &UploadMeta::default(), &no_cancel()), Err(Error::Refused(_))));
 }
