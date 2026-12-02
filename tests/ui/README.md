@@ -60,13 +60,14 @@ spec  = DEV-080 DEV-081
 | `vault` | a folder below `tests/ui/fixtures/` that is copied for the run (`dot-git` becomes `.git`, `dot-gitignore` `.gitignore`); default: the demo vault |
 | `env` | `NAME=value` words; `_` is a space. `TZ=UTC` and `SHALE_FAKE_NOW=2026-11-15T10:00:00` are always set, a scenario may override them |
 | `stacks` | the test stacks it talks to: `mail`, `caldav`, `forgejo` (reached by name inside the fence, DEV-085) |
-| `reset` | `yes` when it changes the data of its stacks: they are reset to their seeded data before the next scenario that needs them |
+| `reset` | `yes` when it changes the data of its stacks: they are reset to their seeded data before the next scenario that needs them, or at the end of the run when none does (also after Ctrl+C), so no later run or other suite starts from the changed data |
 
 The checks of a script (DEV-080, DEV-081) are what make a scenario a test:
 
 - `expect:@label`, `absent:@label`, `waitfor:@label` (the label is drawn / is not; tried again until `timeout:N`, default 20 s)
 - `expect-file:path`, `expect-file:path~text`, `absent-file:path` (a vault-relative path with `/`)
 - `timeout:N` sets the timeout of the waits and checks after it; `dump` lists every drawn text to the log, to find a label
+- `wait:N` only waits: it does not repaint the window, so a result that arrives meanwhile may be missing from the picture; wait for a label with `waitfor:@…` instead
 
 A run passes when shale exits with 0 and the result file says `"ok":true`; otherwise the report shows the failed step, what was
 expected and what was seen, the picture of the window when it failed and the log. A scenario that passes only sometimes is a bug
