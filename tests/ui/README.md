@@ -60,7 +60,7 @@ spec  = DEV-080 DEV-081
 | `vault` | a folder below `tests/ui/fixtures/` that is copied for the run (`dot-git` becomes `.git`, `dot-gitignore` `.gitignore`); default: the demo vault |
 | `env` | `NAME=value` words; `_` is a space. `TZ=UTC` and `SHALE_FAKE_NOW=2026-11-15T10:00:00` are always set, a scenario may override them |
 | `stacks` | the test stacks it talks to: `mail`, `caldav`, `forgejo` (reached by name inside the fence, DEV-085) |
-| `reset` | `yes` when it changes the data of its stacks: they are reset to their seeded data before the next scenario that needs them |
+| `reset` | `yes` when it changes the data of its stacks: they are reset to their seeded data before the next scenario that needs them, or at the end of the run when none does (also after Ctrl+C), so no later run or other suite starts from the changed data |
 
 The checks of a script (DEV-080, DEV-081) are what make a scenario a test:
 
