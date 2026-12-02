@@ -521,9 +521,10 @@ mod tests {
         let key = Key::J;
         let events = vec![egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: mods }];
         let mut seen = false;
-        let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+        let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
             seen = ui.input_mut(|i| i.consume_key(Modifiers::CTRL, key));
         });
+        out.textures_delta.clear();
         assert!(seen);
         assert!(parse("key:cmd+Z|key:ctrl+J").is_ok());
         assert!(parse("key:meta+Z").is_err());
