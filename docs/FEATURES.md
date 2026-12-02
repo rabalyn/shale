@@ -230,6 +230,7 @@ section of Settings → Keybindings that holds them.
   file, and the empty space for the vault) shows the item in the system's file manager: a folder is opened, a file
   is selected in its folder (Finder, Explorer, and on Linux any file manager with the `FileManager1` D-Bus service,
   otherwise its folder is opened). Only items inside the vault; a failure is a message.
+- **Symbolic links** (VAULT-007, VAULT-008, #925): a link in the vault (on Windows also a junction) is shown in the file list with a link icon, the badge "link" and a note "not followed" with its target (hover or right-click); Shale never follows it, opens it or writes through it.
 - Drag notes, drawings, files and folders in the file list to move them into another folder.
   Links that point to them by path are updated.
 
@@ -251,9 +252,16 @@ section of Settings → Keybindings that holds them.
   (EDIT-169). A `!` at the start of a line (after blanks only) opens a menu of insert actions: image
   carousel, callout, embed a file; never for the `!` at the end of a sentence (EDIT-170). The toolbar
   has an image carousel button (`note.carousel`, no default key).
+- **The media folder is a vault setting** (VAULT-053, VAULT-054, CFG-091, #924): where Shale saves the files it makes for a note
+  (a pasted picture, a picked, dropped or imported file, mail attachments, formula pictures, the files of saved chats, the
+  pictures of clips) and whether it has year and month folders. Settings → Vault → Media folder has the folder (a path inside
+  the vault: no `..`, nothing hidden such as `.shale`, no name Windows forbids; the default is `z_media`) and a check box for
+  `<folder>/<year>/<month>/`; it is stored as `media` in `.shale/settings.json`. A change moves nothing and every link to the old
+  files keeps working. A vault from Obsidian is offered the `attachmentFolderPath` of its `.obsidian/app.json` (a plain vault
+  folder only, taken without year and month folders; Obsidian's `/`, `./` and `./sub` have no counterpart and are not offered).
 - Type `[!` (outside a quote) to pick a file: `/` starts at the vault, `~/` at your home folder, and Tab completes
   like a shell; ↑/↓ or Ctrl+J/Ctrl+K choose, Enter or a click picks. A file from outside the vault is
-  copied to `z_media/<year>/<month>/`, or (a picture, PDF, sound or video) linked where it is, or
+  copied to the media folder (`z_media/<year>/<month>/` unless the vault chose another one, below), or (a picture, PDF, sound or video) linked where it is, or
   asked about, as Settings → Import → Files from outside the vault says; the last line of the picker
   shows what a pick does and **Alt+Shift+L** changes it for this pick (MEDIA-019).
 - Paste a picture (Ctrl+V, or `p` in vim mode) and it is saved in the media folder as
@@ -336,9 +344,14 @@ section of Settings → Keybindings that holds them.
   heading is a `#` that says the same as the title, the separate title is left out, PDF-008; a note's
   properties set how it is printed, see below), insert a
   new drawing, rename the note (links in other notes are updated: wikilinks, embeds of notes and files, Markdown links and links in properties, also when a file or folder is moved or renamed from the title line; one history step), or move it to the trash. The
-  trash keeps the original folder (`.trash/<date>/<path>`) and nothing in it is replaced or
-  emptied; right-click the empty space of the file list and choose "Restore last deleted" to put
-  the last item you trashed back.
+  trash keeps the original folder (`.trash/<date>/<path>`) and nothing in it is replaced;
+  right-click the empty space of the file list and choose "Restore last deleted" to put
+  the last item you trashed back, or **Trash…** (VAULT-056, VAULT-057, VAULT-058, CFG-092, #927) for the Trash view:
+  everything in the trash of the vault, newest first, with **Restore**, which puts an item back at its original path
+  (never over a file that is there, and the links that named it find it again). Days of the trash older than 30 days are
+  emptied for good, once a day and when the vault opens; Settings → Vault → Trash changes the number of days or turns it off.
+
+  ![The Trash view](userguide/z_media/screenshots/trash-view.png)
 
   ![The PDF export dialog](userguide/z_media/screenshots/pdf-export-dialog.png)
   ![The font fields of the export dialog, with a font of the vault and one that is missing](userguide/z_media/screenshots/pdf-export-fonts.png)
@@ -523,6 +536,45 @@ section of Settings → Keybindings that holds them.
   thesis of an English set has an English cover (TEX-096).
 - Every dialog is a window you can move by its title bar and resize from any edge or corner.
 
+## Diagrams (Mermaid)
+
+![A flowchart in the reading view](userguide/z_media/screenshots/diagram-flowchart.png)
+
+- A fenced block whose language is `mermaid` is a **diagram** in the reading view and, away from the cursor, in the editor's Markdown preview (MERM-001, MERM-007, ADR-0057, #738): a flowchart
+  (`flowchart` and `graph`, all five directions, node shapes, edge kinds and labels, subgraphs, `classDef`, `style` and
+  `linkStyle`), a state, pie, sequence, class or ER diagram. The renderer is a Rust crate (`mermaid-rs-renderer`, MIT) that is
+  always built in: no Node.js, no browser, no network. The text stays the note's text; nothing is written when a diagram is
+  drawn, and **Show code** under a diagram opens it. In the editor the cursor in the block shows its code (a click on the diagram
+  puts it there); a diagram in a list item, a callout or a quote is drawn too (MERM-008).
+
+![A diagram in the editor's Markdown preview](userguide/z_media/screenshots/diagram-editor.png)
+
+- It is painted by Shale with the editor's own drawing code (sharp at any zoom, in the theme's colours, light or dark, drawn
+  again when the theme changes), from a renderer-neutral list of shapes and text that the exports will read too. A block's
+  `%%{init: {theme: ..., themeVariables: ...}}%%` is applied by Shale (the library ignores it); the slices of a pie chart have a
+  palette of Shale's own.
+- The layout runs in a **confined helper process** of Shale's own executable that is **killed after 2 seconds**: a diagram
+  of more than 200 nodes or 120 edges (flowchart, state, class, ER), 60 participants or 1000 messages (sequence) or 200 slices (pie)
+  is not tried. A syntax error, an empty diagram, a timeout and what the renderer cannot do yet (the sequence messages `-x`,
+  `--x`, `-)` and `--)`, the invisible link `~~~`, the class annotation `<<...>>`) leave the **code block**, with one line under
+  it that says why. `->` is drawn like `->>` and an `actor` like a participant, which is not detected.
+- Text is measured with the system fonts; the crate's font cache is a folder of Shale's own (`<cache folder>/shale/mermaid`, on Windows `<temp folder>/shale/mermaid` so that the helper is confined there too), a row
+  in Data usage ("Mermaid fonts"), not a hidden `~/.cache/mmdr`. Every other diagram type is code for now.
+- **Exports** (MERM-010, MERM-014): the built-in PDF draws a diagram as vector paths and text in the light colours, scaled to
+  the text width and the page; the site export writes it as an SVG file below `media/diagrams/` (a name from a hash of the
+  diagram) shown as an image with the code as its alt text. A diagram that cannot be drawn stays the code block and the
+  export's warnings say why. LaTeX, Typst and Word follow in the next part of #738.
+
+![A state diagram](userguide/z_media/screenshots/diagram-state.png)
+
+![A pie chart](userguide/z_media/screenshots/diagram-pie.png)
+
+![A sequence diagram](userguide/z_media/screenshots/diagram-sequence.png)
+
+![A class diagram](userguide/z_media/screenshots/diagram-class.png)
+
+![An ER diagram](userguide/z_media/screenshots/diagram-er.png)
+
 ## Tabs
 
 - Drag a tab left or right to reorder it; a marker shows where it will land. A click without
@@ -619,8 +671,8 @@ Settings → Keybindings behind the **Keyboard** switch (the **List** switch is 
 
 The labels of the keys follow the **keyboard layout**: a row **Layout** chooses US QWERTY, UK, German QWERTZ, French
 AZERTY, Spanish, Italian, Nordic or US International (a global setting, `keyboard_layout`, written only when it differs
-from the layout of your system, which Shale reads on Linux and otherwise takes from your language). Every shortcut sits on the key
-that types its letter or sign: on a German keyboard Ctrl+Z is on the key labelled Z, which is the key of Y on a US one.
+from the layout of your system, which Shale reads on Linux (also KDE and GNOME), Windows and macOS and otherwise takes from your language). Every shortcut sits on the key
+that types its letter or sign: on a German keyboard Ctrl+Z is on the key labelled Z, which is the key of Y on a US one. A default on a key the layout types only with AltGr (a bracket, the backslash) has another default key on that layout, as Windows cannot press Ctrl with AltGr; a key you set is never changed. With the system set to macOS the German, French and UK keyboards show the signs where a Mac types them (Option, Option+Shift).
 A key the layout types with Shift, AltGr or a dead key has a mark in its corner and a line in its panel that says how to
 reach it, or that Windows cannot type it (AltGr is Ctrl+Alt there, so `Ctrl+[` on a German keyboard is not typeable).
 
@@ -767,7 +819,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - Links in drawings and canvases count like links in notes: the linked note lists the drawing
   under Backlinks, and the graph shows the connection. Renaming or moving a note updates the
   links in drawings and in canvases too (a canvas file node's path and the `[[links]]` in its text
-  cards; nothing else in the canvas file changes, EDIT-190).
+  cards and in the labels of its groups and arrows; nothing else in the canvas file changes, EDIT-190).
 - Pictures in drawings show up: pictures of Obsidian Excalidraw drawings (from the vault) and of
   excalidraw.com files (stored in the file), also in drawings embedded in notes and in PDF
   export.
@@ -1022,6 +1074,14 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   categories, reminders and notes. **Edit** and **Delete** work for local and CalDAV calendars. Delete asks first ("Delete
   “Title”?"), and a copy of the event is kept in `calendar-trash` in the data folder. A CalDAV
   save or delete that cannot be sure the server still has what Shale read is refused.
+- **Move and resize by dragging** (CAL-036 to CAL-040, #928): drag an event to another time or day (week and day views;
+  times snap to 15 minutes and the length stays) or to another day (month views), and drag the strip at the bottom edge of a
+  block to change its length (at least 15 minutes; all-day events go by whole days and have no edge). A plain drag that ends
+  in the calendar moves; a drag that ends on a note, a folder or the editor imports (see below), so no modifier key is
+  needed. Esc cancels. A repeating event asks **Only this date** (its own copy, RECURRENCE-ID) or **All repeats** (the series
+  moves with its skipped and changed dates). It is written like an edit (a CalDAV event with its version tag and the check
+  against the server, nothing read is lost); an event of a read-only calendar stays and says why. **Ctrl+Z** over the
+  calendar and the **↶** button of the header undo the last moves (20).
 - A repeating event asks what you mean: **Edit this date** or **Edit all repeats**, **Delete this
   date** or **Delete all repeats**. A date you change becomes its own entry next to the series; a
   date you delete is left out of the series.
@@ -1731,7 +1791,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 - **Only configured queries are synced** (ZAM-013 to ZAM-017): named queries in the syntax of Zammad's search box, with examples to start from (tag, group, state, title, own tickets, a time range, a text in articles), a preview (the count and the first five titles) and a pause switch. A ticket that several queries find is one note that names them all.
 - **The sync** (ZAM-030 to ZAM-040): the first run of a query fetches everything in order of the ticket ids with progress and Cancel, resumes after a stop and asks first above 2000 tickets; later runs ask `(<query>) AND updated_at:[<last good start minus a day> TO *]` (the range form is the one that works), fetch only the tickets whose `updated_at` differs from the note's `zammad-updated-at`, and never record a run that had a failed page or ticket. One task per account in the busy registry, by hand, at start and every hour by default (off, at start, 1, 3, 6, 24 hours). It **never deletes**: nothing of a vanished ticket, a removed query or a removed account leaves the vault, except through the optional retention of the next point.
 - **Retention and the fetch window** (ZAM-046 to ZAM-049, USE-029, USE-030, #878): a cache row "Zammad tickets" in Settings → Data → How long caches are kept and in Data usage, like the other caches. *Keep tickets for N months* (off by default; asks first, with the number of notes it would touch) moves an older ticket's note and files to the vault's trash (its id is retired on this computer) or anonymizes it (names, addresses and phone numbers become `Person-xxxxxx`, the files go to the trash, the sync leaves the note alone); *fetch tickets updated within* limits what the sync fetches. The scheduled cleanup runs it, "Clean up now" runs it at once. Data usage also lists the sync state (a cache) and the retired ids. The account page links to these settings.
-- **Every external source shows the same five things** (USE-031, DEV-094): Saved, Caches, retention settings, the scheduled cleanup and its data-collection window; a table in code and its audit in the spec keep mail, calendar, social, Matrix, Zammad, web pictures, Typst templates and the clipper honest.
+- **Every external source shows the same five things** (USE-031, DEV-094): Saved, Caches, retention settings, the scheduled cleanup and its data-collection window; a table in code and its audit in the spec keep mail, calendar, social, Matrix, Zammad, web pictures, Typst templates and the clipper honest. A vault with saved social posts shows **Saved social posts** (USE-033) and **Web clips** (USE-034, the clipper keeps no cache, CLIP-089) among its lines. The fixed windows are shown with the retention settings (USE-032): mail's first sync (3 years, MAIL-032) and the range of a CalDAV calendar (4 months back to 13 months ahead, CAL-002; it keeps no cache on disk, CAL-035).
 - **One computer syncs** (ZAM-044): the vault names it (`zammad.sync-device` in its settings, "Sync on this computer"); the others show "Synced on …, last at …" and never contact the server.
 - **A note per ticket** (ZAM-050 to ZAM-057): `<YYYY>/<MM>/<number> <title>.md` (the month the ticket was created; the title part is frozen at creation), the properties of the ticket (state, priority, group, owner, customer, people, organisation, tags as `zammad/<tag>`, dates, the queries, `zammad-id`, `zammad-url`, `zammad-updated-at`, a fingerprint), the title, and each article as a heading with a `zammad-article` block and its text as Markdown (nested quotes kept, the signature as the line `-- `). Attachments go to `data/<YYYY>/<MM>/<number> files/` (25 MB cap, a larger one is linked back to Zammad; a tiny signature logo that repeats is left out); a picture pasted into a mail stands in the text where its `<img>` was (ZAM-058); custom ticket attributes named in the account are written as `zammad-<name>`. The same ticket gives the same bytes, a new article is appended and the others are not touched.
 - **Your text survives** (ZAM-038, ZAM-039): other properties, your own tags and everything from `## My notes` on are kept byte for byte; an edit of what the sync owns is kept as a conflict copy `<name> (my edit <date time>).md` when the ticket changes.
@@ -1807,7 +1867,10 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   **In the editor**, after `[@`, `; @` or `@` a list offers the keys with authors, year and title (the tag list of
   EDIT-120, with the same keys), and after `@fig:`, `@tbl:`, `@eq:` and `@sec:` the labels with number and caption;
   the pointer on a key shows its entry and on a reference its number and caption (Ctrl+click keeps it open); an unknown
-  key, a reference to a label that does not exist and a label used twice are red like a broken link. **In the reading
+  key, a reference to a label that does not exist and a label used twice are red like a broken link, and so is text
+  that looks like a label and is none (`{#fig: a caption}`: a space in the id, or a place where no label is read),
+  its peek giving the reason and, after an embed, the line to write instead (EDIT-192); every export warns of it.
+  **In the reading
   view** a citation is drawn as the chosen style writes it (`citation-style:` `numeric`, `authoryear`, `alphabetic`,
   `ieee` or `apa`, formatted with the CSL engine `hayagriva`), a reference as its word and number in the language of the
   note (`language:` `de` or `en`: "Abbildung 3", "Figure 3"), figures, tables and equations with their number and caption
@@ -1874,6 +1937,10 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 
 ![The Data usage dialog](userguide/z_media/screenshots/data-usage.png)
 
+![The Data usage dialog scrolled to the cache rows: the Zammad tickets with their retention, the sync state](userguide/z_media/screenshots/data-usage-caches.png)
+
+![Settings, Data: how long caches are kept, with the retention and the fetch window of the Zammad tickets and the fixed windows of mail and CalDAV](userguide/z_media/screenshots/settings-data.png)
+
 - Settings → Data and caches → **Data usage…** (or Ctrl+Shift+D) shows what Shale keeps on disk.
   **Saved**: the vault by kind (notes, drawings, pictures, PDFs, other attachments, `.shale/`,
   `.trash/`, `.git/`), its 10 largest files and folders (a click opens the file or shows the
@@ -1915,7 +1982,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   The old `shale --export-pdf` and `shale export-site` still work for two releases and say what replaced them on stderr.
 - **More commands** (CLI-025, CLI-027, CLI-031 to CLI-033, CLI-036): `import files <files…> --folder <f> [--tag <t>]`,
   `vault check --fix`, `update install`, `mail fetch [<account>]`, `export docx <note> -o <file>` and
-  `completions <bash|zsh|fish|powershell>`; `--web-images` on the three exports includes images from the web (off by default); `export pdf --engine builtin|latex|typst [--template …]` (CLI-037).
+  `completions <bash|zsh|fish|powershell>`; `--web-images` on the three exports includes images from the web (off by default); `export pdf --engine builtin|latex|typst [--template …]` (CLI-037); `typst-template install <entry>` installs a Typst Universe template as the PDF dialog's Install button does (CLI-038).
   `shale status` says what the running Shale is doing.
 - **Streams and codes**: the result is on stdout; progress, warnings and errors on stderr (`-q` silences progress and warnings);
   `--json` prints one document (`{"result": {…}}` or `{"error": {…}}`). Exit codes: 0 done, 1 failed, 2 usage, 3 partly done
@@ -2162,7 +2229,10 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   time. A `.git` Shale made itself, the user guide and the demo vault do not ask. The answer is remembered in Shale's
   data folder for that very `.git`, never inside the vault. Shale runs no hook, file system monitor or signing program
   of any repository. Publishing asks once before it sends to an address of the vault's settings (SEC-030).
-- **Media in Git LFS.** Audio and video files are large, so they do not belong in the git history.
+- **Media in Git LFS.** Audio, video, PDF and picture files are large, so they do not belong in the git history
+  (#930: PDFs and pictures (pdf, png, jpg, jpeg, webp, gif, bmp) go to LFS too, small ones as well; SVG stays plain git;
+  pictures and PDFs already committed as plain files stay so until they change, SYNC-096, SYNC-097; the block of a vault
+  set up by an older Shale is brought up to date by its next sync, SYNC-098).
   With `git-lfs` installed, a repository Shale creates (Connect on a folder that is no repository
   yet) stores media with Git LFS from the start, and for an existing repository Settings → Sync
   has the button **Store media with Git LFS**. The settings show whether git-lfs is installed

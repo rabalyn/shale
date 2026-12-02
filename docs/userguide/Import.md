@@ -10,6 +10,8 @@ Turn mails, events and files into notes. Back to [[Start here]].
   files (plans, PDFs, …) onto the window. The ribbon's Import button opens the same dialog; so
   do **Import to vault** in [[Mail]] and **Save to vault** in [[Feeds]]. A web page saved with the browser
   extension ([[Web clipper]]) comes to the same dialog when you ask for it (or when the vault is set to show it).
+  An event of Shale's own calendar is imported when you let go of it outside the calendar (on a note, a folder or the editor);
+  let go of it inside the calendar and it is moved instead ([[Calendar]]).
 - **Add files…** (below the list) opens the file picker: choose one file or several at once; the
   kinds of the import are the filters (mail, events, notes, pictures, PDFs, sounds and videos, Word
   files). Your system's own dialog opens first; see [[Vault settings]] for the picker. You can still
@@ -78,7 +80,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
 - Drop onto a folder in the file list to import into it, or onto a note to also add links to the
   new notes there.
 - A picture, PDF, sound or video from outside the vault has a choice in the dialog: **Copy into the
-  vault** (a copy in `z_media/`) or **Link where it is** (nothing is copied, the note links the file
+  vault** (a copy in the media folder, `z_media/` unless you chose another in Settings → Vault) or **Link where it is** (nothing is copied, the note links the file
   where it is). With two or more such files a line above the folder chooses for all of them. The
   choice starts as **Settings → Import → Files from outside the vault** says (Ask starts at Copy: the
   dialog is the question). A linked file keeps its name, so its title cannot be edited; the toast says
@@ -158,7 +160,7 @@ PDF export makes its own contents page. A paragraph or heading that is centred, 
 becomes a `<div align="center">` … `</div>` wrapper, as does a left-aligned paragraph in a justified document ([[PDF#Aligned paragraphs]]);
 neighbours with the same alignment share one wrapper. Paragraphs in tables and text boxes are left as they are.
 
-Everything one Word file brings goes into one folder, `z_media/<year>/<month>/import_docx_<name>/`, named
+Everything one Word file brings goes into one folder, `z_media/<year>/<month>/import_docx_<name>/` (in the media folder of the vault), named
 after the file (spaces become `-`; a number is added when the name is taken): the pictures in `media/` and, with
 "Keep the original .docx" ticked, the original, which the note names in its properties as `source`. If pandoc
 cannot read the file, nothing is written and a message names the file and pandoc's first error line. A file whose XML is nested

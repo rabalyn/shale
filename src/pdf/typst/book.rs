@@ -7,7 +7,7 @@ use super::compile::Compiled;
 use super::fonts;
 use super::packages;
 use super::template::{self, Kind};
-use super::writer::{self, Options, Writer};
+use super::writer::{self, BookLinks, Options, Writer};
 use crate::fonts::resolve::Values;
 use crate::markdown::labels::{self, Role as Part};
 use crate::markdown::{self, citations};
@@ -92,6 +92,8 @@ impl Walk<'_> {
             }
             (None, None) => String::new(),
         };
+        // text that looks like a label and is none: a warning naming the note, as the other exports say it (EDIT-192, #876)
+        self.warnings.extend(markdown::citations::malformed_labels(&text).iter().map(|m| m.warning(&text, Some(&title))));
         let mut blocks = blocks::parse_anchored(&text, &Default::default());
         let title_label = if role == Role::Intro { None } else { drop_title_heading(&mut blocks, &title) };
         let part = if role == Role::Chapter { Part::of_note(&text) } else { Part::Other };
@@ -118,6 +120,15 @@ impl Walk<'_> {
                 }
             }
         }
+    }
+}
+
+/// The label of the heading of section `n` (TYP-013): the `{#sec:id}` of its title line when it had one (BOOK-020, in the namespace of the
+/// book of its own it is in), else one of its own.
+fn section_label(n: usize, s: &Section) -> String {
+    match &s.title_label {
+        Some(id) => format!("<{}:{}{id}>", citations::Kind::Section.prefix(), if s.seg > 0 { format!("b{}-", s.seg) } else { String::new() }),
+        None => format!("<shale-{}>", n + 1),
     }
 }
 
@@ -241,6 +252,14 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
     let keys = bib.as_ref().map(|(_, k)| k);
     let wopts = Options { template, bib_file: "refs.bib", bib_keys: keys };
     let mut w = Writer::new(&wopts, lang);
+    // the label of every heading of the book: a link `[[Note]]` to a note of the book goes to its chapter (TYP-013)
+    let mut labels: HashMap<PathBuf, String> = HashMap::new();
+    for (n, s) in secs.iter().enumerate().filter(|(_, s)| s.role != Role::Intro) {
+        if let Some(rel) = &s.rel {
+            labels.entry(rel.clone()).or_insert_with(|| section_label(n, s));
+        }
+    }
+    w.book_links = Some(BookLinks { vault, from: None, labels });
     // the abbreviations and the glossary of the whole book, one list (TYP-007, ADR-0039 §8)
     w.glossary = Glossary::of_texts(&secs.iter().map(|s| s.text.as_str()).collect::<Vec<_>>());
     // the headings by their rank in the plan: the smallest rank is level 1, a heading of the template that starts a chapter
@@ -268,7 +287,10 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
         w.image_prefix = format!("s{n}/");
         w.notes = blocks::footnote_texts(&s.text);
         w.base = level;
-        let head = format!("{} {}{}\n\n", "=".repeat(level), writer::escape(&s.title), s.title_label.as_ref().map(|id| format!(" <{}:{}{id}>", citations::Kind::Section.prefix(), w.ns)).unwrap_or_default());
+        if let Some(b) = &mut w.book_links {
+            b.from = s.rel.clone();
+        }
+        let head = format!("{} {} {}\n\n", "=".repeat(level), writer::escape(&s.title), section_label(n, s));
         match s.role {
             // the folder notes' text has no number in its headings, and they are not in the contents (BOOK-014)
             Role::Intro | Role::Part => {

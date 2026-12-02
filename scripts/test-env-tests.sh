@@ -12,6 +12,8 @@ FAILED=0
 N=0
 # the tests use a lock file of their own, never the machine's (DEV-034)
 export SHALE_ENV_LOCK_FILE="$TMP/env-stacks.lock"
+# the Matrix suite has a lock of its own in the user cache dir (#897); the tests use a file of their own, never the machine's
+export SHALE_MATRIX_ENV_LOCK_FILE="$TMP/matrix-env.lock"
 unset SHALE_ENV_LOCK_TOKEN
 # smb_fuse_env needs /dev/fuse and fusermount3 (NET-018): here a character device that exists everywhere and a fake fusermount3
 export SHALE_FUSE_DEVICE=/dev/null
@@ -123,7 +125,7 @@ suites_case() {
     FAILED=1
   fi
 }
-ALL="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env"
+ALL="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests ui_env"
 suites_case "CalDAV code" "calendar::env_tests" src/calendar/ui.rs
 suites_case "CalDAV environment" "calendar::env_tests" tests/caldav-env/caldav-env.sh
 suites_case "mail code (src/mail.rs)" "mail_env" src/mail.rs
@@ -140,7 +142,7 @@ suites_case "the publish of a vault" "forgejo_env" src/site_export/publish/env_t
 suites_case "the LFS code of git sync" "forgejo_env" src/gitsync/lfs.rs
 suites_case "other git sync code needs none" "" src/gitsync/detect.rs
 suites_case "CalDAV and TeX together, in a fixed order" "calendar::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
-suites_case "CalDAV, mail, TeX, Forgejo, Samba, Matrix and Zammad together" "$ALL zammad::env_tests" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f src/matrix/g.rs src/zammad/h.rs
+suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i src/matrix/g.rs src/zammad/h.rs
 suites_case "the Zammad client code" "zammad::env_tests" src/zammad/client.rs
 suites_case "the Zammad env suite" "zammad::env_tests" src/zammad/env_tests.rs
 suites_case "the Zammad environment" "zammad::env_tests" tests/zammad-env/zammad-env.sh
@@ -164,8 +166,8 @@ suites_case "the Matrix env suite" "matrix_env" src/matrix/env_tests.rs
 suites_case "the Matrix seeding tool" "matrix_env" tools/matrix-seed/src/main.rs
 suites_case "the lock file (the SDK is in it)" "matrix_env" Cargo.lock
 suites_case "mail and the Matrix client together, in a fixed order" "mail_env matrix_env" src/matrix/a.rs src/mail/b.rs
-suites_case "the CI workflow runs all six" "$ALL" .forgejo/workflows/ci.yml
-suites_case "env-tests.sh itself runs all six" "$ALL" .forgejo/scripts/env-tests.sh
+suites_case "the CI workflow runs all of them" "$ALL" .forgejo/workflows/ci.yml
+suites_case "env-tests.sh itself runs all of them" "$ALL" .forgejo/scripts/env-tests.sh
 suites_case "another file needs none" "" src/editor/x.rs docs/a.md
 suites_case "another CI file needs none" "" .forgejo/scripts/check-coverage.sh
 
@@ -176,7 +178,7 @@ cat > "$TMP/runbin/cargo" <<'CARGO'
 echo "cargo $*" >> "$SCENARIO/calls"
 echo 'test result: ok. 3 passed; 0 failed; 0 ignored'
 CARGO
-for name in caldav mail tex forgejo smb zammad; do
+for name in caldav mail tex forgejo smb ui zammad; do
   cat > "$TMP/runbin/$name-env.sh" <<'ENVSH'
 #!/bin/sh
 echo "$(basename "$0" -env.sh) $*" >> "$SCENARIO/calls"
@@ -200,7 +202,7 @@ run_case() {
   : > "$SCENARIO/calls"
   OUT=$(env -u SHALE_ENV_TESTS_SUITES "$@" PATH="$TMP/runbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/runbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/runbin/mail-env.sh" \
-    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
   code=$?
   # the helpers and the suites run at the same time (#448): the calls are compared as a set, the order is tested below
@@ -231,8 +233,6 @@ MATRIX_RUN="cargo test --locked -- --ignored matrix_env --test-threads=1"
 ZAM_UP="zammad up"
 ZAM_RUN="cargo test --locked -- --ignored zammad::env_tests --test-threads=1"
 ZAM_DOWN="zammad reset"
-run_case "unset runs all six suites on the four stacks and builds the image, no Zammad stack (#855)" \
-  "$WARM,$SEED_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN"
 run_case "a Zammad list starts only the Zammad stack, no image (ZAM-088)" \
   "$WARM,$ZAM_DOWN,$ZAM_UP,$ZAM_RUN,$ZAM_DOWN" "SHALE_ENV_TESTS_SUITES=zammad::env_tests"
 run_case "a Matrix list starts no stack and no image, builds the seeding tool, and builds and runs it like the others (CHAT-240)" \
@@ -276,6 +276,35 @@ run_case "an extension list runs the environment's setup and its tests, and neit
   "ext setup,ext test" "SHALE_ENV_TESTS_SUITES=extension_env"
 run_case "the extension suite runs beside another one and the warm-up is for the other" \
   "$WARM,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MAIL_DOWN,ext setup,ext test" "SHALE_ENV_TESTS_SUITES=mail_env extension_env"
+run_case "unset runs every suite of the one list: the four stacks, Zammad, the image, the extension and Matrix (#880)" \
+  "$WARM,$SEED_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test,ui down,ui down,ui image,cargo test --locked -- --ignored ui_env --test-threads=1,$ZAM_RUN,$ZAM_DOWN,$ZAM_DOWN,$ZAM_UP"
+# spec: DEV-011 (#880): `suites` for a change of the CI files and the default of `run` come from ONE list, and every suite the
+# `case` of `run` knows is in it (a suite added to `run` and forgotten in the list would not run when the CI files change)
+known=$(awk '/^  run\)/ {r=1} r && /for suite in \$suites; do/ {f=1} f && /^ +[a-z_:]+\) need_[a-z]+=yes/ {n=$1; sub(/\)$/, "", n); print n} f && /^    done/ {exit}' "$SCRIPT")
+git -C "$REPO" reset -q --hard "$BASE"
+mkdir -p "$REPO/.forgejo/workflows"
+echo "# x" >> "$REPO/.forgejo/workflows/ci.yml"
+git -C "$REPO" add -A
+git -C "$REPO" commit -q -m ci
+listed=$(cd "$REPO" && sh "$REPO_SCRIPT" suites "$BASE" HEAD)
+missing=""
+for k in $known; do case " $listed " in *" $k "*) ;; *) missing="$missing $k" ;; esac; done
+if [ -n "$known" ] && [ -z "$missing" ] && [ "$(printf '%s\n' $known | wc -l)" = "$(printf '%s\n' $listed | wc -l)" ]; then
+  echo "ok - dev_011: every suite of run is in the all-suites list, and the list holds no other"
+else
+  echo "not ok - dev_011: every suite of run is in the all-suites list (known '$known', listed '$listed', missing '$missing')"
+  FAILED=1
+fi
+# spec: DEV-011 (#855): the tag CI names its suites explicitly (narrower than the default of `run`); every one must be a suite `run` knows
+ci_list=$(sed -n 's/^ *SHALE_ENV_TESTS_SUITES: *\(calendar::env_tests .*\)$/\1/p' "$(dirname "$SCRIPT")/../workflows/ci.yml")
+ci_bad=""
+for k in $ci_list; do case " $(printf "%s " $known) " in *" $k "*) ;; *) ci_bad="$ci_bad $k" ;; esac; done
+if [ -n "$ci_list" ] && [ -z "$ci_bad" ]; then
+  echo "ok - dev_011: every suite of the tag CI's list in ci.yml is a known suite of run"
+else
+  echo "not ok - dev_011: the tag CI's list in ci.yml ('$ci_list') names unknown suites:$ci_bad"
+  FAILED=1
+fi
 # a failing extension test fails the suite, a run with no passed test too
 mkdir -p "$TMP/x1"
 OUT=$(SCENARIO="$TMP/x1" FAKE_EXT_FAIL=1 sh "$SCRIPT" ext-suite 2>&1); CODE=$?
@@ -293,7 +322,7 @@ run_fails() {
   : > "$SCENARIO/calls"
   OUT=$(env -u SHALE_ENV_TESTS_SUITES "$@" PATH="$TMP/runbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/runbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/runbin/mail-env.sh" \
-    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
   code=$?
   if [ "$code" = 1 ] && [ ! -s "$SCENARIO/calls" ] && printf '%s' "$OUT" | grep -Fq -- "$needle"; then
@@ -318,7 +347,7 @@ mkdir -p "$SCENARIO"
 : > "$SCENARIO/calls"
 OUT=$(env -u SHALE_ENV_TESTS_SUITES SHALE_ENV_TESTS_SUITES=mail_env PATH="$TMP/runbin:$PATH" SCENARIO="$SCENARIO" \
   SHALE_CALDAV_ENV_SH="$TMP/runbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/runbin/mail-env.sh" \
-  SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+  SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
   sh "$SCRIPT" run podman 2>&1)
 code=$?
 if [ "$code" = 1 ] && [ "$(paste -sd, "$SCENARIO/calls")" = "mail reset,mail up,mail status,mail reset" ]; then
@@ -357,7 +386,7 @@ if [ "$suite" = "${FAKE_FAIL:-}" ]; then echo 'test result: FAILED. 0 passed; 1 
 if [ "$suite" = "${FAKE_NONE:-}" ]; then echo 'test result: ok. 0 passed; 0 failed; 0 ignored'; exit 0; fi
 echo 'test result: ok. 3 passed; 0 failed; 0 ignored'
 CARGO
-for name in caldav mail tex forgejo smb zammad; do
+for name in caldav mail tex forgejo smb ui zammad; do
   cat > "$TMP/pbin/$name-env.sh" <<'ENVSH'
 #!/bin/sh
 n=$(basename "$0" -env.sh)
@@ -380,7 +409,7 @@ par_run() {
   EVENTS="$SCENARIO/events"
   local t0 t1
   t0=$(date +%s%N)
-  OUT=$(env -u SHALE_ENV_TESTS_SUITES "$@" PATH="$TMP/pbin:$PATH" SCENARIO="$SCENARIO" \
+  OUT=$(env -u SHALE_ENV_TESTS_SUITES SHALE_ENV_TESTS_SUITES="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env" "$@" PATH="$TMP/pbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/pbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/pbin/mail-env.sh" \
     SHALE_TEX_ENV_SH="$TMP/pbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/pbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/pbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/pbin/zammad-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
@@ -510,7 +539,7 @@ echo "child got through" >> "$LOG"
 CHILD
 
 lt_run() { # runs `env-tests.sh run podman` in the copy, in the background; $1 is the log
-  (cd "$LT" && PATH="$LT/lbin:$PATH" LOG="$1" SHALE_ENV_TESTS_TEX_THREADS=1 sh .forgejo/scripts/env-tests.sh run podman > "$1.out" 2>&1; echo $? > "$1.rc") &
+  (cd "$LT" && PATH="$LT/lbin:$PATH" LOG="$1" SHALE_ENV_TESTS_TEX_THREADS=1 SHALE_ENV_TESTS_SUITES="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env" sh .forgejo/scripts/env-tests.sh run podman > "$1.out" 2>&1; echo $? > "$1.rc") &
 }
 lt_wait_for() { # <file> <text>: up to 10 s
   i=0; while [ "$i" -lt 100 ]; do grep -Fq -- "$2" "$1" 2>/dev/null && return 0; i=$((i + 1)); sleep 0.1; done; return 1
@@ -562,4 +591,64 @@ else
   echo "ok - dev_034: skipped, flock is not installed here"
 fi
 
+
+# --- the Matrix suite takes a machine-wide lock of its own (spec DEV-011, CHAT-240, #897) ---
+# matrix_run <scenario> [VAR=value…]: `run` of the Matrix suite alone, with the fake cargo, in the background; output in $SCENARIO/out, exit code in $SCENARIO/rc
+matrix_run() {
+  _sc=$1; shift
+  mkdir -p "$_sc"; : > "$_sc/calls"
+  ( env -u SHALE_ENV_TESTS_SUITES "$@" SHALE_ENV_TESTS_SUITES=matrix_env PATH="${MATRIX_PATH:-$TMP/runbin:$PATH}" SCENARIO="$_sc" \
+      SHALE_TEX_FAILED_LOGS="$_sc/failed" sh "$SCRIPT" run podman > "$_sc/out" 2>&1; echo $? > "$_sc/rc" ) &
+}
+mx_ran() { grep -q "^cargo test --locked -- --ignored matrix_env" "$1/calls"; }
+
+if command -v flock >/dev/null 2>&1; then
+  # the first run (another checkout, or a landing) holds the lock and wrote its note into the file
+  MX="$TMP/mx1"; mkdir -p "$MX"
+  (exec 8>>"$SHALE_MATRIX_ENV_LOCK_FILE"; flock 8; echo "pid 4242 in /other/checkout" > "$SHALE_MATRIX_ENV_LOCK_FILE"
+   while [ ! -f "$MX/release" ]; do sleep 0.05; done) &
+  HOLDER=$!
+  lt_wait_for "$SHALE_MATRIX_ENV_LOCK_FILE" "pid 4242"
+  matrix_run "$MX/second"
+  lt_wait_for "$MX/second/out" "waiting for the Matrix test stack"
+  lt_check "dev_011: a second Matrix run says it waits and who holds the lock" 'grep -Fq "holder: pid 4242 in /other/checkout" "$MX/second/out"'
+  sleep 1
+  lt_check "dev_011: the second Matrix run does not start the suite while the lock is held" '[ ! -f "$MX/second/rc" ] && ! mx_ran "$MX/second"'
+  touch "$MX/release"
+  wait "$HOLDER"
+  lt_wait_for "$MX/second/rc" 0
+  lt_check "dev_011: when the lock is free the Matrix run starts the suite and ends well, and writes its own note" '[ "$(cat "$MX/second/rc")" = 0 ] && mx_ran "$MX/second" && grep -q "^pid [0-9]* in " "$SHALE_MATRIX_ENV_LOCK_FILE"'
+  wait
+
+  # the override variable names the file: a run with another file does not wait for the held one
+  MX="$TMP/mx2"; mkdir -p "$MX"
+  (exec 8>>"$SHALE_MATRIX_ENV_LOCK_FILE"; flock 8; while [ ! -f "$MX/release" ]; do sleep 0.05; done) &
+  HOLDER=$!
+  sleep 0.3
+  matrix_run "$MX/other" SHALE_MATRIX_ENV_LOCK_FILE="$TMP/mx2-other.lock"
+  lt_wait_for "$MX/other/rc" 0
+  lt_check "dev_011: SHALE_MATRIX_ENV_LOCK_FILE names the lock file (another file is not held)" '[ "$(cat "$MX/other/rc")" = 0 ] && mx_ran "$MX/other" && [ -f "$TMP/mx2-other.lock" ] && ! grep -Fq "waiting" "$MX/other/out"'
+  touch "$MX/release"; wait "$HOLDER"; wait
+
+  # the default is a file under the user's cache dir (XDG_CACHE_HOME first), created with its folder, never inside a git dir
+  MX="$TMP/mx3"
+  matrix_run "$MX" XDG_CACHE_HOME="$TMP/xdg-cache" SHALE_MATRIX_ENV_LOCK_FILE=
+  lt_wait_for "$MX/rc" 0
+  lt_check "dev_011: the default Matrix lock file is shale-test/matrix-env.lock under the cache dir" '[ "$(cat "$MX/rc")" = 0 ] && [ -f "$TMP/xdg-cache/shale-test/matrix-env.lock" ]'
+  wait
+else
+  echo "ok - dev_011: skipped, flock is not installed here"
+fi
+
+# without flock the run says so and goes on without the lock (macOS): a PATH with the tools of the script, but no flock
+mkdir -p "$TMP/noflock"
+for tool in sh cat date mktemp mkdir rm tee grep sort paste ls wc dirname basename tr sleep pgrep kill od mv head awk sed env uname; do
+  src=$(command -v "$tool" 2>/dev/null) && [ -x "$src" ] && ln -sf "$src" "$TMP/noflock/$tool"
+done
+cp "$TMP/runbin/cargo" "$TMP/noflock/cargo"
+MX="$TMP/mx4"
+MATRIX_PATH="$TMP/noflock" matrix_run "$MX"
+lt_wait_for "$MX/rc" 0
+lt_check "dev_011: without flock the Matrix run says so and runs the suite without the lock" '[ "$(cat "$MX/rc")" = 0 ] && grep -Fq "flock is not installed" "$MX/out" && mx_ran "$MX"'
+wait
 exit "$FAILED"

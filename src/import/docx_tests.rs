@@ -383,6 +383,28 @@ fn pandoc_runs_in_the_folder_of_the_pictures_and_the_folder_is_renamed_into_plac
     assert_eq!(left, vec!["import_docx_My-Report"], "{left:?}");
 }
 
+// spec: VAULT-053, IMP-038
+#[cfg(unix)]
+#[test]
+fn vault_053_the_import_folder_of_a_word_file_is_in_the_media_folder_of_the_vault() {
+    let dir = temp_dir("fake-setting");
+    let root = temp_dir("fake-setting-vault");
+    std::fs::create_dir_all(root.join(".shale")).unwrap();
+    let pandoc = fake::script(&dir, "pandoc", fake::WRITES_A_PICTURE);
+    let docx = fake::word_file(&dir, "My Report.docx");
+    for (setting, want) in [(r#"{"folder": "Word", "dated": false}"#, "Word"), (r#"{"folder": "Word", "dated": true}"#, "Word/2026/11")] {
+        std::fs::write(root.join(".shale/settings.json"), format!(r#"{{"media": {setting}}}"#)).unwrap();
+        let cancel = AtomicBool::new(false);
+        let p = docx::prepare(&convert(&pandoc, &docx, &root, true, docx::TIMEOUT, &cancel), &mut HashSet::new()).unwrap();
+        let folder = Path::new(want).join("import_docx_My-Report");
+        assert_eq!(p.folder.as_deref(), Some(folder.as_path()), "{setting}");
+        p.commit(&root).unwrap();
+        assert!(root.join(&folder).join("My Report.docx").is_file());
+        std::fs::remove_dir_all(root.join("Word")).unwrap();
+    }
+    assert!(!root.join("z_media").exists());
+}
+
 // spec: IMP-035, IMP-038
 #[cfg(unix)]
 #[test]

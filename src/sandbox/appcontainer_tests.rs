@@ -470,3 +470,20 @@ fn sec_060_an_unknown_profile_folder_means_no_container_and_no_grant_is_checked_
     assert!(check_grants(&tree, Some(Path::new(""))).is_err());
     assert!(check_grants(&[grant(PathBuf::from("/c/t/work"), true, true)], Some(Path::new("/c/Users/ann"))).is_ok());
 }
+
+// spec: SEC-064, MERM-021
+#[test]
+fn sec_064_the_mermaid_helper_with_its_windows_font_cache_below_temp_is_confined_and_one_elsewhere_would_not_be() {
+    let pc = Pc::new("ac-mermaid");
+    let exe = pc.file("tools/ffmpeg/bin/shale.exe");
+    let home = crate::mermaid::fonts::cache_home_in(true, Some(pc.p("profile/AppData/Local")), pc.p("temp"));
+    assert!(under(&home, &pc.p("temp")) && home != pc.p("temp"), "below the temporary folder: {}", home.display());
+    std::fs::create_dir_all(&home).unwrap();
+    let mode = pc.mode(&crate::sandbox::policies::mermaid_layout(&exe, &home), Some(&exe), &[], None);
+    assert!(!matches!(mode, Mode::Unconfined { .. }), "the helper is not run unconfined: {mode:?}");
+    // a cache folder of the person's (the place of the other systems) would have meant no confinement at all
+    let elsewhere = crate::mermaid::fonts::cache_home_in(false, Some(pc.p("profile/AppData/Local")), pc.p("temp"));
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let mode = pc.mode(&crate::sandbox::policies::mermaid_layout(&exe, &elsewhere), Some(&exe), &[], None);
+    assert!(matches!(mode, Mode::Unconfined { .. }), "{mode:?}");
+}

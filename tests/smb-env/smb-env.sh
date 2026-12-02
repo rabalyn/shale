@@ -50,7 +50,7 @@ FCACHE=${XDG_RUNTIME_DIR:-/tmp}/shale-smb-env-fuse-cache-$(id -u)
 RCLONE_VERSION=1.70.3
 RCLONE_IMAGE=docker.io/rclone/rclone:$RCLONE_VERSION
 
-case "${1:-}" in up|down|mount|umount|fuse-mount|fuse-umount|reset) . ../env-lock.sh; shale_env_lock ;; esac
+case "${1:-}" in up|down|mount|umount|fuse-mount|fuse-umount|reset) . ../env-lock.sh; . ../env-up.sh; shale_env_lock ;; esac
 
 running() { "$ENGINE" container inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null | grep -q true; }
 mounted() { mountpoint -q "$MNT" 2>/dev/null; }
@@ -80,7 +80,7 @@ case "${1:-}" in
     if running; then echo "already up"; exit 0; fi
     "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
     # a share `vault` at /share, read-write, owned by the user shale (-p: the owner of a new file is the user, not root)
-    "$ENGINE" run -d --name "$NAME" -p "127.0.0.1:$PORT:445" "$IMAGE" -u "shale;shale" -s "vault;/share;yes;no;no;shale" -p >/dev/null 7>&-
+    shale_env_limited "$ENGINE" "$NAME" "$ENGINE" run -d --name "$NAME" -p "127.0.0.1:$PORT:445" "$IMAGE" -u "shale;shale" -s "vault;/share;yes;no;no;shale" -p >/dev/null 7>&-
     n=0
     until "$ENGINE" logs "$NAME" 2>&1 | grep -q "ready to serve connections"; do
       n=$((n + 1)); [ "$n" -lt 60 ] || { echo "smbd does not come up" >&2; "$ENGINE" logs "$NAME" >&2; exit 1; }

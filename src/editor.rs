@@ -14,6 +14,7 @@ mod find_ui;
 mod format;
 #[cfg(test)]
 mod insert_assist_ui_tests;
+mod mermaid_ui;
 mod query_ui;
 mod quote_ui;
 #[cfg(test)]
@@ -2265,6 +2266,13 @@ impl NoteEditor {
             None => Vec::new(),
         };
         let query_keys = query_ui::keys(&planned);
+        // the Mermaid blocks away from the cursor whose diagram is ready are drawn (MERM-001, MERM-007)
+        let diagrams = match &preview {
+            Some(raw) => mermaid_ui::plan(ui.ctx(), text, (raw, &fold.view), max_w),
+            None => mermaid_ui::Plan::default(),
+        };
+        let diagram_keys = mermaid_ui::keys(&diagrams);
+        let diagram_starts = mermaid_ui::drawn_starts(&diagrams);
         if self.inline_images {
             let focused = ui.ctx().memory(|m| m.has_focus(self.id));
             let sel = egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()).map(|r| {
@@ -2467,6 +2475,7 @@ impl NoteEditor {
                 ranges.extend(table_rows(s, &parse.tables(s), &table_keys, raw, &folds.view).into_iter().flat_map(|g| g.rows));
             }
             ranges.extend(query_ui::hidden(s, &query_keys).into_iter().flat_map(|(_, rows)| rows));
+            ranges.extend(mermaid_ui::hidden(s, &diagram_keys).into_iter().flat_map(|(_, rows)| rows));
             ranges.extend(folds.view.byte_ranges(s).into_iter().map(|r| (r, 0.0)));
             // the first line of a folded callout's body keeps its row: the "…" is painted over it (EDIT-160)
             ranges.extend(folds.view.veiled_bytes(s).into_iter().map(|r| (r, -1.0)));
@@ -2498,7 +2507,7 @@ impl NoteEditor {
                 syntax_gen: if s.contains("```") || s.contains("~~~") { crate::syntax::generation() } else { 0 },
                 palette_gen: crate::theme::generation(),
             };
-            let laid = layout_cache.get(key, settled.is_some(), |key, formats| {
+            let laid = layout_cache.get(key, settled.is_some(), |key, formats, stitcher| {
                 // The cached links belong to the text from the start of the frame; if the text box
                 // changed it this frame, find them again (cheap for normal notes).
                 let fresh;
@@ -2518,7 +2527,8 @@ impl NoteEditor {
                 let numbers = make_room_for_numbers(ui, &mut job, fonts, numbered_default, preview.as_ref(), book_numbers.as_ref());
                 callout_ui::make_room(ui, &mut job, fonts, preview.as_ref());
                 job.wrap.max_width = wrap_width;
-                let galley = ctx.fonts_mut(|f| f.layout_job(job));
+                // laid out block by block and stitched: a typed key lays out the one block it is in (EDIT-193)
+                let galley = stitcher.layout(ctx, job, formats.blocks(), key.font_set);
                 crate::editor_cache::Laid { galley, formulas: Arc::new(formulas), numbers: Arc::new(numbers) }
             });
             *cite_marks.borrow_mut() = marks;
@@ -2794,6 +2804,8 @@ impl NoteEditor {
         if let Some((note, new_tab)) = self.query.open.take() {
             action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
         }
+        // the diagrams of the Mermaid blocks, over their hidden lines (MERM-007)
+        mermaid_ui::paint(ui, (&output.galley, output.galley_pos), &diagrams, base_size, max_w);
         self.embeds.show_full(self.id, ui.ctx(), &self.media, rel);
         if self.line_numbers {
             let now_text = &output.galley.job.text;
@@ -2888,7 +2900,7 @@ impl NoteEditor {
         self.fold.follow_cursor(rel, &fold, cursor_line, typed);
         // the boxes of the code blocks (EDIT-080)
         if let Some(slot) = box_slot {
-            let shapes = crate::code_box::shapes(ui, &query_ui::without_boxes(&shown_folds, &planned), (&output.galley, &index), output.galley_pos, resp.rect.right(), base_size);
+            let shapes = crate::code_box::shapes(ui, &query_ui::without_boxes(&shown_folds, &planned, &diagram_starts), (&output.galley, &index), output.galley_pos, resp.rect.right(), base_size);
             ui.painter().set(slot, Shape::Vec(shapes));
         }
         // the markers and the badges of the folds (EDIT-071, EDIT-074)
@@ -2935,7 +2947,7 @@ impl NoteEditor {
             }
         }
         if box_slot.is_some() {
-            for (line, rect) in crate::code_box::buttons(ui, &query_ui::without_boxes(&shown_folds, &planned), &painted, cursor_line) {
+            for (line, rect) in crate::code_box::buttons(ui, &query_ui::without_boxes(&shown_folds, &planned, &diagram_starts), &painted, cursor_line) {
                 match self.fold.widgets.iter_mut().find(|w| w.line == line) {
                     Some(w) => w.copy = Some(rect),
                     None => self.fold.widgets.push(crate::fold_ui::Widget { line, marker: None, badge: None, copy: Some(rect) }),
@@ -3945,7 +3957,7 @@ mod tests {
         let (mut h, mut ed, mut text, v, d, out) = picker_on("doc.pdf", "picker-copy");
         ed.assist.outside = OutsideFiles::Copy;
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
-        assert!(painted(&h, "Files from outside the vault are copied to z_media/ · Alt+Shift+L: link them instead"), "the footer says what a pick does: {:?}", h.texts);
+        assert!(painted(&h, "Files from outside the vault are copied to the media folder · Alt+Shift+L: link them instead"), "the footer says what a pick does: {:?}", h.texts);
         let (_, a) = h.frame(&mut ed, &mut text, &v, rel, vec![key_event(Key::Enter, Modifiers::NONE)]);
         assert_eq!(text, format!("see [[{stamp}doc.pdf]]"));
         assert!(matches!(a, Some(EditorAction::FilesChanged)) && d.join(format!("{stamp}doc.pdf")).is_file());

@@ -1,6 +1,9 @@
 //! The calendar panel: month, week and day views in three sizes, and an event details popup.
 
-use crate::calendar::store::{CalendarStore, Occ};
+mod dragging;
+
+use crate::calendar::drag::{self, Grid, Kind};
+use crate::calendar::store::{CalendarStore, Occ, Scope};
 use crate::calendar::time::{self as t, civil_from_days, days_from_civil, MONTHS, WEEKDAYS};
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -68,6 +71,17 @@ pub enum CalAction {
     OpenUrl(String),
     /// import this event, or this one date of a repeating event, as a note (CAL-034)
     Import(Occ),
+    /// the occurrence was dragged to `start` .. `end` (UTC; all-day: days × 86 400); a repeating event: for this date or all repeats (CAL-036 to CAL-038)
+    Reschedule {
+        occ: Occ,
+        start: i64,
+        end: i64,
+        scope: Scope,
+    },
+    /// undo the last move or resize (CAL-040)
+    Undo,
+    /// tell the person something (a drag that cannot be done and why, CAL-039)
+    Notice(String),
 }
 
 /// The first day of the week that holds `day`.
@@ -144,6 +158,8 @@ pub struct CalendarView {
     frame: u64,
     /// "Import" chosen in the right-click menu of an event (CAL-034), handed out by `show`
     import_asked: Option<Occ>,
+    /// moving and resizing by dragging (CAL-036 to CAL-038)
+    drag: drag::State,
 }
 
 pub(crate) fn parse_hex(c: &str) -> Color32 {
@@ -222,12 +238,17 @@ struct ChipSpec<'a> {
     occ: &'a Occ,
     key: String,
     show_time: bool,
+    /// the day of the cell, column or list this chip is in
+    day: i64,
+    /// what the pointer is measured on when it is dragged
+    grid: Grid,
 }
 
 /// A button of the header's right group.
 #[derive(Clone, Copy)]
 enum HeaderTool {
     Spinner,
+    Undo,
     New,
     Large,
     Settings,
@@ -238,6 +259,7 @@ impl HeaderTool {
     fn width(self, ui: &Ui) -> f32 {
         match self {
             HeaderTool::Spinner => ui.spacing().interact_size.y + 2.0,
+            HeaderTool::Undo => button_w(ui, "↶", true),
             HeaderTool::New => button_w(ui, "＋", true),
             HeaderTool::Large => button_w(ui, "⤢", true),
             HeaderTool::Settings => button_w(ui, "⚙", true),
@@ -250,6 +272,9 @@ fn header_tools(store: &CalendarStore, large: bool) -> Vec<HeaderTool> {
     let mut v = vec![];
     if store.is_loading() {
         v.push(HeaderTool::Spinner);
+    }
+    if store.undo_title().is_some() {
+        v.push(HeaderTool::Undo);
     }
     if !store.sources.is_empty() {
         v.push(HeaderTool::New);
@@ -272,7 +297,7 @@ fn button_w(ui: &Ui, text: &str, small: bool) -> f32 {
 impl CalendarView {
     pub fn new(size: Size) -> Self {
         let today = t::today();
-        CalendarView { mode: Mode::Month, size, anchor: today, selected: today, popup: None, rects: vec![], scroll_done: false, popup_rect: None, frame: 0, import_asked: None }
+        CalendarView { mode: Mode::Month, size, anchor: today, selected: today, popup: None, rects: vec![], scroll_done: false, popup_rect: None, frame: 0, import_asked: None, drag: drag::State::default() }
     }
 
     fn rec(&mut self, key: impl Into<String>, r: Rect) {
@@ -308,11 +333,19 @@ impl CalendarView {
         }
     }
 
-    fn header_tool(&mut self, ui: &mut Ui, tool: HeaderTool) -> Option<CalAction> {
+    fn header_tool(&mut self, ui: &mut Ui, store: &CalendarStore, tool: HeaderTool) -> Option<CalAction> {
         let mut action = None;
         match tool {
             HeaderTool::Spinner => {
                 ui.spinner();
+            }
+            HeaderTool::Undo => {
+                let what = store.undo_title().unwrap_or_default();
+                let b = ui.small_button("↶").on_hover_text(format!("Undo the move of “{what}” (Ctrl+Z)"));
+                self.rec("undo", b.rect);
+                if b.clicked() {
+                    action = Some(CalAction::Undo);
+                }
             }
             HeaderTool::New => {
                 let b = ui.small_button("＋").on_hover_text("New event (or double-click a day or time)");
@@ -344,6 +377,7 @@ impl CalendarView {
     pub fn show(&mut self, ui: &mut Ui, store: &CalendarStore, monday: bool, large: bool) -> Option<CalAction> {
         self.frame += 1;
         self.rects.clear();
+        self.drag.begin_frame();
         let mut action = None;
         // ---- header
         let title = match self.mode {
@@ -382,7 +416,7 @@ impl CalendarView {
                 self.rec("title", r);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     for t in tools.iter().rev() {
-                        action = self.header_tool(ui, *t).or(action.take());
+                        action = self.header_tool(ui, store, *t).or(action.take());
                     }
                 });
             });
@@ -396,7 +430,7 @@ impl CalendarView {
                     self.header_nav(ui);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         for t in tools.iter().rev() {
-                            action = self.header_tool(ui, *t).or(action.take());
+                            action = self.header_tool(ui, store, *t).or(action.take());
                         }
                     });
                 });
@@ -408,7 +442,7 @@ impl CalendarView {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     for t in tools.iter() {
-                        action = self.header_tool(ui, *t).or(action.take());
+                        action = self.header_tool(ui, store, *t).or(action.take());
                     }
                 });
             }
@@ -472,6 +506,9 @@ impl CalendarView {
         if let Some(o) = self.import_asked.take() {
             action = Some(CalAction::Import(o));
         }
+        if let Some(a) = self.drag_frame(ui, store) {
+            action = Some(a);
+        }
         action
     }
 
@@ -489,7 +526,7 @@ impl CalendarView {
     }
 
     fn chip(&mut self, ui: &mut Ui, chip: ChipSpec, store: &CalendarStore, clicked: &mut Option<(Occ, Pos2)>) {
-        let ChipSpec { rect, occ: o, key, show_time } = chip;
+        let ChipSpec { rect, occ: o, key, show_time, day, grid } = chip;
         let Some(e) = store.event(o) else { return };
         let col = parse_hex(&store.sources[o.source].color);
         let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
@@ -512,6 +549,7 @@ impl CalendarView {
             if let Some(d) = CalDrag::new(store, o) {
                 egui::DragAndDrop::set_payload(ui.ctx(), d);
             }
+            self.drag.start(o, Kind::Move, grid, day, ui.input(|i| i.pointer.press_origin()).unwrap_or(rect.center()), store.why_not_movable(o));
         }
     }
 
@@ -556,6 +594,7 @@ impl CalendarView {
         }
         let today = t::today();
         let (grid, _) = ui.allocate_exact_size(Vec2::new(w, ch * rows as f32), Sense::hover());
+        self.drag.month = Some(drag::MonthGeom { grid, cw, ch, first: start, rows });
         for i in 0..rows * 7 {
             let d = start + i;
             let r = Rect::from_min_size(grid.min + Vec2::new(cw * (i % 7) as f32, ch * (i / 7) as f32), Vec2::new(cw, ch)).shrink(1.0);
@@ -613,7 +652,7 @@ impl CalendarView {
                         let cr = Rect::from_min_size(Pos2::new(r.min.x + 2.0, r.min.y + 19.0 + k as f32 * (chip_h + 2.0)), Vec2::new(r.width() - 4.0, chip_h));
                         let summary = store.event(o).map(|e| e.summary.clone()).unwrap_or_default();
                         let o2 = (*o).clone();
-                        self.chip(ui, ChipSpec { rect: cr, occ: &o2, key: format!("event:{summary}:{d}"), show_time: true }, store, clicked);
+                        self.chip(ui, ChipSpec { rect: cr, occ: &o2, key: format!("event:{summary}:{d}"), show_time: true, day: d, grid: Grid::Month }, store, clicked);
                     }
                     if list.len() > shown {
                         let mr = Rect::from_min_size(Pos2::new(r.min.x + 2.0, r.min.y + 19.0 + shown as f32 * (chip_h + 2.0)), Vec2::new(r.width() - 4.0, chip_h));
@@ -647,7 +686,7 @@ impl CalendarView {
                 let time = if o.all_day { "all day".to_string() } else { format!("{}–{}", t::hhmm(t::utc_to_local(o.start).1), t::hhmm(t::utc_to_local(o.end).1)) };
                 let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::hover());
                 let label_o = Occ { all_day: o.all_day, ..o.clone() };
-                self.chip(ui, ChipSpec { rect: r, occ: &label_o, key: format!("agenda:{summary}"), show_time: false }, store, clicked);
+                self.chip(ui, ChipSpec { rect: r, occ: &label_o, key: format!("agenda:{summary}"), show_time: false, day: self.selected, grid: Grid::Month }, store, clicked);
                 ui.painter().text(r.right_center() - Vec2::new(6.0, 0.0), Align2::RIGHT_CENTER, time, crate::fonts::font(11.0), if o.all_day { Color32::WHITE } else { theme::palette().muted });
             }
         }
@@ -684,12 +723,13 @@ impl CalendarView {
         let rows = lane.iter().map(|l| l.len()).max().unwrap_or(0).min(4);
         if rows > 0 {
             let (lr, _) = ui.allocate_exact_size(Vec2::new(w, rows as f32 * 18.0 + 4.0), Sense::hover());
+            self.drag.lane = Some(drag::LaneGeom { bounds: lr, x0: lr.min.x + gutter, col_w, days: days.clone() });
             ui.painter().text(Pos2::new(lr.min.x + 2.0, lr.min.y + 9.0), Align2::LEFT_CENTER, "all day", crate::fonts::font(10.0), theme::palette().faint);
             for (i, list) in lane.iter().enumerate() {
                 for (k, o) in list.iter().take(rows).enumerate() {
                     let r = Rect::from_min_size(Pos2::new(lr.min.x + gutter + col_w * i as f32 + 1.0, lr.min.y + 2.0 + k as f32 * 18.0), Vec2::new(col_w - 2.0, 16.0));
                     let summary = store.event(o).map(|e| e.summary.clone()).unwrap_or_default();
-                    self.chip(ui, ChipSpec { rect: r, occ: o, key: format!("event:{summary}:{}", days[i]), show_time: false }, store, clicked);
+                    self.chip(ui, ChipSpec { rect: r, occ: o, key: format!("event:{summary}:{}", days[i]), show_time: false, day: days[i], grid: Grid::Lane }, store, clicked);
                 }
             }
         }
@@ -710,6 +750,7 @@ impl CalendarView {
             let grid_resp = crate::clickable::pointer(grid_resp);
             let col_w = (gr.width() - gutter) / n as f32;
             self.rec("hours", gr);
+            self.drag.hours = Some(drag::HoursGeom { gr, vis: gr.intersect(ui.clip_rect()), gutter, col_w, hour_h, days: days.clone() });
             // double-click an empty spot: a new event from the next half hour there
             if grid_resp.double_clicked() {
                 if let Some(p) = grid_resp.interact_pointer_pos() {
@@ -777,7 +818,7 @@ impl CalendarView {
                     let x0 = gr.min.x + gutter + col_w * i as f32 + 1.0;
                     let r = Rect::from_min_max(Pos2::new(x0 + (col_w - 2.0) * c as f32 / ncols, gr.min.y + it.1 * hour_h + 1.0), Pos2::new(x0 + (col_w - 2.0) * (c as f32 + 1.0) / ncols - 1.0, gr.min.y + it.2 * hour_h - 1.0));
                     let summary = store.event(&it.0).map(|e| e.summary.clone()).unwrap_or_default();
-                    self.block(ui, r, &it.0, store, format!("event:{summary}:{d}"), clicked);
+                    self.block(ui, r, &it.0, store, (format!("event:{summary}:{d}"), *d), clicked);
                 }
                 if *d == today {
                     let (_, secs) = t::utc_to_local(t::now());
@@ -790,7 +831,7 @@ impl CalendarView {
         });
     }
 
-    fn block(&mut self, ui: &mut Ui, r: Rect, o: &Occ, store: &CalendarStore, key: String, clicked: &mut Option<(Occ, Pos2)>) {
+    fn block(&mut self, ui: &mut Ui, r: Rect, o: &Occ, store: &CalendarStore, (key, day): (String, i64), clicked: &mut Option<(Occ, Pos2)>) {
         let Some(e) = store.event(o) else { return };
         let col = parse_hex(&store.sources[o.source].color);
         let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
@@ -811,6 +852,16 @@ impl CalendarView {
         if resp.drag_started() {
             if let Some(d) = CalDrag::new(store, o) {
                 egui::DragAndDrop::set_payload(ui.ctx(), d);
+            }
+            self.drag.start(o, Kind::Move, Grid::Hours, day, ui.input(|i| i.pointer.press_origin()).unwrap_or(r.center()), store.why_not_movable(o));
+        }
+        // the bottom edge changes the length (CAL-037); a block that goes on the next day has it where it ends
+        if !o.all_day && o.end <= t::local_to_utc(day + 1, 0) && r.height() > 14.0 {
+            let strip = Rect::from_min_max(Pos2::new(r.min.x, r.max.y - 5.0), r.max);
+            let edge = ui.interact(strip, ui.scope_id().with((&key, o.start, "resize")), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeVertical);
+            self.rec(key.replacen("event:", "resize:", 1), strip);
+            if edge.drag_started() {
+                self.drag.start(o, Kind::Resize, Grid::Hours, day, ui.input(|i| i.pointer.press_origin()).unwrap_or(strip.center()), store.why_not_movable(o));
             }
         }
         self.rec(key, r);
@@ -1029,6 +1080,8 @@ mod tests {
     use crate::calendar::store::{CalendarSource, SourceKind};
     use eframe::egui::{Event, Modifiers, PointerButton, RawInput};
 
+    mod dragging_tests;
+
     struct H {
         ctx: egui::Context,
         t: f64,
@@ -1059,6 +1112,9 @@ mod tests {
                     CalAction::DeleteOne(o) => format!("delete-one:{}:{}", store.event(&o).map(|e| e.uid.clone()).unwrap_or_default(), o.start),
                     CalAction::Delete(o) => format!("delete:{}", store.event(&o).map(|e| e.uid.clone()).unwrap_or_default()),
                     CalAction::Import(o) => format!("import:{}:{}", store.event(&o).map(|e| e.summary.clone()).unwrap_or_default(), o.start),
+                    CalAction::Reschedule { occ, start, end, scope } => format!("reschedule:{}:{}:{start}:{end}:{scope:?}", store.event(&occ).map(|e| e.summary.clone()).unwrap_or_default(), occ.start),
+                    CalAction::Undo => "undo".into(),
+                    CalAction::Notice(m) => format!("notice:{m}"),
                 });
             }
         }

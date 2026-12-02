@@ -1,0 +1,75 @@
+---
+title: Diagrams
+language: en
+features:
+  - Diagrams (Mermaid)
+---
+A fenced block whose language is `mermaid` is a **diagram**, as in Obsidian: a flowchart, a state diagram, a pie chart, a sequence diagram, a class diagram or an ER diagram written as text. The **reading view** ([[Reading view]]) and the editor's Markdown preview show the picture instead of the block; the text stays the text of the note and nothing is written to the vault when a diagram is drawn. Back to [[Start here]]; the code block itself is described in [[Editor]].
+
+![[diagram-flowchart.png]]
+
+# What is drawn
+
+| Type | First line | Notes |
+|---|---|---|
+| Flowchart | `flowchart TD` or `graph LR` (`TD`, `TB`, `LR`, `RL`, `BT`) | node shapes, edge kinds and labels, subgraphs, `classDef`, `class`, `style` and `linkStyle` |
+| State diagram | `stateDiagram-v2` | states, transitions with labels, start and end, notes |
+| Pie chart | `pie` | a title, slices with their share in per cent and a legend |
+| Sequence diagram | `sequenceDiagram` | participants, messages, activations, notes, `alt`, `opt`, `loop` and `par` frames, `autonumber` |
+| Class diagram | `classDiagram` | classes with their members, inheritance, composition, dependency, cardinalities |
+| ER diagram | `erDiagram` | entities with attributes and keys, the relations with their crow's feet |
+
+Every other kind of Mermaid diagram (Gantt, mind map, timeline, Git graph and the rest) stays its code block for now; they are wanted later.
+
+```mermaid
+flowchart LR
+    Write[Write a note] --> Link{Link it?}
+    Link -->|yes| Graph[(Graph)]
+    Link -->|no| Keep[Keep it loose]
+```
+
+That block is the demo: here in the reading view it is a picture. Press **Show code** under a diagram to see its text, **Show diagram** to go back.
+
+![[diagram-state.png]]
+
+![[diagram-pie.png]]
+
+![[diagram-sequence.png]]
+
+![[diagram-class.png]]
+
+![[diagram-er.png]]
+
+# Colours
+
+A diagram uses the colours of the theme you have on ([[Themes]]), light or dark, and is drawn again when you change the theme. The slices of a pie chart have a palette of Shale's own. A block can choose its own with Mermaid's directive on its first line:
+
+```
+%%{init: {"theme": "dark", "themeVariables": {"primaryColor": "#ffcc00"}}}%%
+```
+
+`theme` is one of `default`, `neutral`, `dark`, `forest` or `base`; the `themeVariables` that Shale reads are `primaryColor`, `primaryTextColor`, `primaryBorderColor`, `lineColor`, `secondaryColor`, `tertiaryColor`, `background`, `noteBkgColor`, `noteTextColor`, the cluster and actor colours and `pie1` to `pie12`. A value that is not a colour is ignored. `classDef`, `class`, `style` and `linkStyle` colour single nodes and edges.
+
+# When a diagram is not drawn
+
+A diagram that Shale cannot draw stays the **code block**, with one line under it that says why. It is never an error and never stops you from reading the note:
+
+- **A syntax error**, or a diagram with nothing in it.
+- **Too big.** Flowcharts, state, class and ER diagrams are drawn up to **200 nodes and 120 edges**; a sequence diagram up to 60 participants and 1000 messages; a pie chart up to 200 slices; a block up to 64 KiB of text. Laying out a big graph grows fast, so a diagram over a limit is not tried.
+- **Too slow.** The drawing is made by a helper process of Shale's own that is confined like every program Shale starts (it reads only the system and its fonts, writes only its font cache and has no network), and it is stopped after **2 seconds**.
+- **A gap of the renderer.** Shale's renderer cannot draw these yet, so a diagram that uses them is shown as code instead of being drawn wrong: the sequence messages `-x`, `--x`, `-)` and `--)`, the invisible link `~~~` of a flowchart and the class annotation `<<interface>>`.
+
+Two differences from Mermaid are not detected, the diagram is still the right diagram: an arrow written `->` in a sequence diagram is drawn like `->>` (with an arrowhead), and an `actor` is drawn as a box like a `participant`. A link (`click`, `href`) of a diagram is never followed and a script in it never runs.
+
+A diagram is close to Mermaid's own drawing, not identical: the layout is Shale's renderer's, and the text is measured with the fonts of your system, so a long label can be a little different on another computer. The font files the renderer measured with are copied to a cache folder of Shale's own, which you can see and clear under Settings → Data → Data usage ([[Data usage and caches]], "Mermaid fonts"); it is made again when needed.
+
+# In the editor
+
+With the **Markdown preview** on ([[Editor]]), the editor draws a diagram in place of its block while the cursor is somewhere else, as it draws a table as a grid; put the cursor in the block (a click on the diagram does it) and you see and edit the code. While a diagram is being drawn, when it cannot be drawn (the line that says why stands in the row of the opening fence) and while its closing fence is not typed yet, you see the code. A diagram in a **list item**, a **callout** or a **quote** is drawn the same way, in the reading view and in the editor; a table cell cannot hold a block, so there is none. The search finds the words of a diagram as the text of the note they are.
+
+# In exports
+
+- **PDF** (the built-in one): a diagram is printed as **vector** drawing and real text, not as a picture, so it stays sharp at any zoom. It is as big as it is on screen, made smaller to fit the width of the text and the height of the page, and it is always in the light colours of the paper, whatever theme you use. Its labels use the font of the PDF.
+- **Site** ([[Publishing a vault]]): each diagram is written as an **SVG file** below `media/diagrams/` (its name comes from a hash of the diagram, so it does not change between exports), and the page shows it as an image with the diagram's code as its alt text. It needs no JavaScript, is drawn in the light colours on a white card in a dark page too, and a link of the diagram is never part of the file.
+- A diagram that cannot be drawn is printed or published as its **code block**, and the export's warnings name the note and say why, as the line under the block does on screen.
+- LaTeX, Typst and Word still print a diagram block as code until they learn it.

@@ -295,7 +295,7 @@ mod tests {
         assert_eq!(failure_of(&doc["error"]), Failure::new(Exit::Busy, "busy"));
     }
 
-    // spec: CLI-012, CLI-035
+    // spec: CLI-012, CLI-035, CLI-038
     #[test]
     fn cli_012_every_action_gives_the_same_stdout_stderr_and_exit_code_headless_and_through_a_window() {
         use crate::actions::test_support::{cli, env, FakeWindow};
@@ -315,6 +315,7 @@ mod tests {
             ("import.files", vec!["import", "files", &input, "--folder", "Inbox", "--dry-run"]),
             ("vault.check", vec!["vault", "check"]),
             ("mail.fetch", vec!["mail", "fetch"]),
+            ("typst-template.install", vec!["typst-template", "install", "no-such-template"]),
             ("update.check", vec!["update", "check"]),
             ("update.install", vec!["update", "install"]),
             ("sync.now", vec!["sync", "now"]),

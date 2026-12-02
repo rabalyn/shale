@@ -154,9 +154,9 @@ mod tests {
     #[test]
     fn picker_names_stay_inside_the_vault() {
         for name in ["..", "photo.png", "...png", "a b #1.pdf"] {
-            let rel = crate::media::media_rel_path(name, (2026, 11, 14));
+            let rel = crate::media::media_rel_path(&crate::media::MediaFolder::default(), name, (2026, 11, 14));
             assert!(VaultPath::new(&rel).is_ok(), "{name} -> {}", rel.display());
-            assert!(rel.starts_with(crate::media::MEDIA_DIR));
+            assert!(rel.starts_with(crate::media::folder::DEFAULT_DIR));
         }
     }
 }

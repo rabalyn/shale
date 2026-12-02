@@ -135,6 +135,9 @@ mod math_ui_tests;
 #[cfg(feature = "matrix")]
 mod matrix;
 mod media;
+mod mermaid;
+#[cfg(test)]
+mod mermaid_editor_ui_tests;
 #[cfg(test)]
 mod modal_keys_ui_tests;
 mod netguard;
@@ -207,6 +210,9 @@ mod social;
 mod source_folders;
 #[cfg(test)]
 mod start_dialog_tests;
+mod stitch;
+#[cfg(test)]
+mod stitch_tests;
 mod syntax;
 #[cfg(test)]
 mod tab_keys_ui_tests;
@@ -234,6 +240,7 @@ mod thread;
 mod thread_tests;
 #[cfg(test)]
 mod thread_ui_tests;
+mod trash;
 mod tree_rows;
 #[cfg(test)]
 mod ui_test_support;
@@ -258,6 +265,7 @@ mod vault_path;
 #[cfg(test)]
 mod vault_path_tests;
 mod vault_state;
+mod vault_watch;
 mod vim;
 mod virtual_list;
 mod web_images;
@@ -387,6 +395,15 @@ fn main() -> eframe::Result {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if clip::requested(&args) {
             std::process::exit(clip::run(&args));
+        }
+    }
+    // the layout helper of the Mermaid diagrams (MERM-019, SEC-064): started confined by the app, reads one request on its
+    // standard input and writes the paint list on its standard output; before anything of the app, so no window, vault or
+    // instance lock is touched
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if mermaid::helper::requested(&args) {
+            std::process::exit(mermaid::helper::run_stdio());
         }
     }
     // the trampoline of the Windows sandbox (SEC-060, ADR-0055): lowers its own token, starts the program and ends with its

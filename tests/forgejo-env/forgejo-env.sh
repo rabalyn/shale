@@ -45,11 +45,12 @@ wait_http() {
 }
 
 # no container started below may keep the lock's file descriptor (7): a daemon that outlived the script would hold the lock
-case "${1:-}" in up|down|reset) . ../env-lock.sh; shale_env_lock ;; esac
+case "${1:-}" in up|down|reset) . ../env-lock.sh; . ../env-up.sh; shale_env_lock ;; esac
 
 case "${1:-}" in
   up)
-    $COMPOSE -f compose.yaml up -d 7>&-
+    # shellcheck disable=SC2086 # COMPOSE is a command and its words
+    shale_env_limited "${COMPOSE%% *}" shale-forgejo-env $COMPOSE -f compose.yaml up -d 7>&-
     wait_http 120 || { echo "Forgejo did not come up on $URL (see: $0 logs)" >&2; exit 1; }
     # the administrator, once (a second run finds it and goes on)
     if ! curl -q -sf -o /dev/null -u "$USER_NAME:$USER_PASSWORD" "$URL/api/v1/user"; then

@@ -167,6 +167,16 @@ pub const COMMANDS: &[Command] = &[
         tool: Tool::Read,
     },
     Command {
+        id: "typst-template.install",
+        words: &["typst-template", "install"],
+        help: "install a template of the Typst Universe catalogue as the PDF dialog's Install button does (pinned, checked, no plugins)",
+        args: &[Arg { name: "entry", required: true, many: false }],
+        options: &[],
+        dry_run: true,
+        placement: Placement::App,
+        tool: Tool::Confirm,
+    },
+    Command {
         id: "completions",
         words: &["completions"],
         help: "print the completion script of a shell (bash, zsh, fish or powershell)",
@@ -321,13 +331,13 @@ mod tests {
         for id in ["sync.now", "import.files"] {
             assert_eq!(of(id), Placement::Vault, "{id} goes to the window that has the vault open");
         }
-        for id in ["publish.site", "update.install", "mail.fetch"] {
+        for id in ["publish.site", "update.install", "mail.fetch", "typst-template.install"] {
             assert_eq!(of(id), Placement::App, "{id} goes to the window whenever one runs");
         }
         for id in ["status", "completions", "mcp"] {
             assert_eq!(of(id), Placement::Local, "{id} is never sent");
         }
-        assert_eq!(COMMANDS.len(), 14, "a new command names its placement here");
+        assert_eq!(COMMANDS.len(), 15, "a new command names its placement here");
         // the catalogue over the socket says it too
         assert_eq!(find(&["sync", "now"]).unwrap().catalogue()["placement"], "vault");
     }

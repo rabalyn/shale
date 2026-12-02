@@ -5,7 +5,7 @@
 //! not the notes of the vault.
 
 use crate::config::FileSort;
-use crate::vault::{FileEntry, FileKind, Vault};
+use crate::vault::{FileEntry, FileKind, LinkEntry, Vault};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,6 +20,25 @@ pub struct Row {
     pub kind: Option<FileKind>,
     /// the tag at the right end of a file row ("canvas", "drawing", an extension, "conflict")
     pub badge: String,
+    /// Set for a symbolic link (VAULT-008): the row is shown, never opened or followed.
+    pub link: Option<LinkRow>,
+}
+
+/// What the file list says of a symbolic link (VAULT-008).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkRow {
+    /// where the link points, as written; None when it cannot be read
+    pub target: Option<PathBuf>,
+}
+
+impl LinkRow {
+    /// The note of the row: "not followed", and the target when it can be read.
+    pub fn note(&self) -> String {
+        match &self.target {
+            Some(t) => format!("Symbolic link, not followed. It points to {}", t.display()),
+            None => "Symbolic link, not followed. Its target cannot be read".to_string(),
+        }
+    }
 }
 
 impl Row {
@@ -36,6 +55,8 @@ type Entry<'a, T> = (String, (Time, Time), &'a T);
 struct Groups<'a> {
     files: HashMap<&'a Path, Vec<Entry<'a, FileEntry>>>,
     folders: HashMap<&'a Path, Vec<Entry<'a, PathBuf>>>,
+    /// the links of each folder, by name
+    links: HashMap<&'a Path, Vec<&'a LinkEntry>>,
 }
 
 fn groups(v: &Vault, sort: FileSort) -> Groups<'_> {
@@ -67,7 +88,12 @@ fn groups(v: &Vault, sort: FileSort) -> Groups<'_> {
     for list in folders.values_mut() {
         list.sort_by(|a, b| crate::panels::sort_order(sort, &a.0, &b.0, a.1, b.1));
     }
-    Groups { files, folders }
+    // `v.links` is in path order already
+    let mut links: HashMap<&Path, Vec<&LinkEntry>> = HashMap::new();
+    for l in &v.links {
+        links.entry(l.rel.parent().unwrap_or(Path::new(""))).or_default().push(l);
+    }
+    Groups { files, folders, links }
 }
 
 /// The rows of the open folders, made now ([`TreeRows`] keeps them).
@@ -75,7 +101,7 @@ pub fn build(v: &Vault, sort: FileSort, expanded: &HashSet<PathBuf>) -> Vec<Row>
     fn walk(v: &Vault, g: &Groups, dir: &Path, depth: usize, expanded: &HashSet<PathBuf>, out: &mut Vec<Row>) {
         for (_, _, f) in g.folders.get(dir).into_iter().flatten() {
             let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            out.push(Row { rel: (*f).clone(), name, depth, kind: None, badge: String::new() });
+            out.push(Row { rel: (*f).clone(), name, depth, kind: None, badge: String::new(), link: None });
             if expanded.contains(*f) {
                 walk(v, g, f, depth + 1, expanded, out);
             }
@@ -89,7 +115,12 @@ pub fn build(v: &Vault, sort: FileSort, expanded: &HashSet<PathBuf>) -> Vec<Row>
                 FileKind::Note if v.conflict_of(&f.rel).is_some() || !v.copies_of(&f.rel).is_empty() => "conflict",
                 FileKind::Note => "",
             };
-            out.push(Row { rel: f.rel.clone(), name: f.display_name(), depth, kind: Some(f.kind), badge: badge.to_string() });
+            out.push(Row { rel: f.rel.clone(), name: f.display_name(), depth, kind: Some(f.kind), badge: badge.to_string(), link: None });
+        }
+        // the links of the folder come last: shown with their target, never followed (VAULT-008)
+        for l in g.links.get(dir).into_iter().flatten() {
+            let name = l.rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            out.push(Row { rel: l.rel.clone(), name, depth, kind: Some(FileKind::Other), badge: "link".to_string(), link: Some(LinkRow { target: l.target.clone() }) });
         }
     }
     let g = groups(v, sort);
@@ -130,5 +161,44 @@ impl TreeRows {
         let rows = Arc::new(build(v, sort, expanded));
         self.made = Some((Key { state, sort, expanded: expanded.clone() }, rows.clone()));
         rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::FileSort;
+
+    // spec: VAULT-008
+    #[test]
+    fn vault_008_a_link_is_a_row_with_a_note_and_never_a_folder_or_a_note() {
+        let d = test_dir::TestDir::new("tree-rows-links");
+        std::fs::create_dir_all(d.join("Sub")).unwrap();
+        std::fs::write(d.join("Sub/Inner.md"), "x\n").unwrap();
+        std::fs::write(d.join("Plain.md"), "x\n").unwrap();
+        crate::fsutil::must_link(Path::new("Plain.md"), &d.join("Alias.md"));
+        crate::fsutil::must_link(Path::new("Sub"), &d.join("Shortcut"));
+        let v = Vault::open(&d).unwrap();
+        let mut open = HashSet::new();
+        open.insert(PathBuf::from("Shortcut"));
+        let rows = build(&v, FileSort::NameAsc, &open);
+        let shown: Vec<(String, usize, bool, bool)> = rows.iter().map(|r| (r.name.clone(), r.depth, r.is_folder(), r.link.is_some())).collect();
+        assert_eq!(
+            shown,
+            [("Sub".to_string(), 0, true, false), ("Plain".to_string(), 0, false, false), ("Alias.md".to_string(), 0, false, true), ("Shortcut".to_string(), 0, false, true)],
+            "the folder, the note, then the links; a link to a folder has no children even when it is listed as open"
+        );
+        let alias = rows.iter().find(|r| r.name == "Alias.md").unwrap();
+        assert_eq!(alias.badge, "link");
+        assert_eq!(alias.kind, Some(FileKind::Other));
+        let note = alias.link.as_ref().unwrap().note();
+        assert!(note.contains("not followed") && note.contains("Plain.md"), "{note}");
+    }
+
+    // spec: VAULT-008
+    #[test]
+    fn vault_008_the_note_of_a_link_whose_target_cannot_be_read_says_so() {
+        let note = LinkRow { target: None }.note();
+        assert!(note.contains("not followed") && note.contains("cannot be read"), "{note}");
     }
 }

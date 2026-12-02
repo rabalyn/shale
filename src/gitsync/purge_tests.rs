@@ -379,10 +379,22 @@ fn a_redaction_names_only_plain_notes_and_files_below_the_media_folder_or_the_tr
         assert!(note_path(bad).is_none(), "{bad:?}");
     }
     for ok in [PIC, ".trash/2026-11-28/z_media/a.png"] {
-        assert!(file_path(ok).is_some(), "{ok}");
+        assert!(file_path(ok, &crate::media::MediaFolder::default()).is_some(), "{ok}");
     }
     for bad in ["", "z_media", "z_media/../x", "../z_media/a.png", "Notes/a.png", "x.png", absolute.as_str(), ".git/HEAD"] {
-        assert!(file_path(bad).is_none(), "{bad:?}");
+        assert!(file_path(bad, &crate::media::MediaFolder::default()).is_none(), "{bad:?}");
+    }
+}
+
+// spec: VAULT-053, SEC-032
+#[test]
+fn a_redaction_may_remove_files_below_the_chosen_media_folder_and_the_old_default_but_not_the_folder_itself() {
+    let media = crate::media::MediaFolder { dir: "Pics/chat".into(), dated: false };
+    for ok in ["Pics/chat/a.png", "Pics/chat/2026/a.png", "z_media/2026/11/a.png", ".trash/x/a.png"] {
+        assert!(file_path(ok, &media).is_some(), "{ok}");
+    }
+    for bad in ["Pics/chat", "Pics", "Pics/other.png", "z_media", "Pics/chat/../x.png", "Other/Pics/chat/a.png"] {
+        assert!(file_path(bad, &media).is_none(), "{bad:?}");
     }
 }
 

@@ -1,6 +1,6 @@
 # ADR-0046: The notification center: one bus, per-source rules, a device-local recent list, one delivery step
 
-- **Status**: Proposed (2026-11-27; the owner's request on #798)
+- **Status**: Accepted (2026-12-01, owner decision on #923; proposed 2026-11-27 at the owner's request on #798)
 - **Date**: 2026-11-27
 - **Specs**: NOTIF-001 to NOTIF-104 ([`docs/spec/notifications.md`](../spec/notifications.md)); the reminder half of OPEN-010 is decided here
 - **Issues**: #798 (the notification center), #797 (Matrix: the per-room "should notify" decision), #799 (the focus timer, a source)

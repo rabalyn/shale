@@ -94,7 +94,7 @@ when you export. Every key is optional, and a value Shale cannot read is ignored
 | `print-heading-sizes` | six sizes in points for the levels 1 to 6, such as `"16 13 12 11 11 11"` (each 4 to 72; spaces or commas) | the usual proportions of the body size | The size of each heading level. Fewer or more than six numbers, or one out of range, and the whole value is ignored. |
 | `print-title` | `true`, `false` | `true` | Whether the note's name is printed as a title. |
 | `print-toc` | `true`, `false` | `true` | Whether a *Contents* page is printed. |
-| `print-include-books` | `true`, `false` | `false` | A book's top folder note: print the books of their own inside it as parts (the box "Include the books of their own as parts") and number their notes on the screen as that export does (BOOK-026); the box writes it, you do not have to. |
+| `print-include-books` | `true`, `false` | `false` | A book's top folder note: print the books of their own inside it as parts (the box "Include the books of their own as parts") and number their notes on the screen as that export does (BOOK-026); the box writes it, you do not have to; `shale export pdf <folder>` reads it too. |
 | `print-toc-page-break` | `true`, `false` | `true` | Whether the text starts on a new page after the contents (the box "Page break after the table of contents"). It holds for the LaTeX export, the Word export and a folder book too; a book reads it from its top folder note. |
 | `print-break-before` | a heading level, `1` to `6` | none | Every heading up to that level starts a new page: `1` is every `#` heading, `2` every `#` and `##`. The export dialog shows it as the box "Start each # heading on a new page" with the level next to it. |
 
@@ -659,7 +659,7 @@ and a drawing have no Typst choice.
   them the text is set in Libertinus Serif, code in Hack. A font that cannot be used is a warning. A folder as a book has the fonts of its folder note, as in the other engines.
 - **Limits**: the paper, margins and text size of the built-in export and the other `print-…` properties are
   not used. Besides the three, **HsH thesis (Typst)** (a thesis of the Hochschule Hannover, in German) is a template of Typst Universe: it is
-  downloaded (with the three packages it imports, from packages.typst.org, pinned and checked) only when you press **Install** under the list; its fields are `author`, `subtitle`, `email`, `matriculation`, `supervisor`, `second-supervisor` and `date`; what was
+  downloaded (with the three packages it imports, from packages.typst.org, pinned and checked) only when you press **Install** under the list (or run `shale typst-template install modern-hsh-thesis`, [[Command line]]); its fields are `author`, `subtitle`, `email`, `matriculation`, `supervisor`, `second-supervisor` and `date`; what was
   downloaded is listed as **Typst templates** in Data usage, where you can clear it. For a university's own
   template use **LaTeX template** (below).
 - **A folder as a book**: the dialog of a folder shows the **Reading order** as for the other engines and the templates
@@ -671,7 +671,7 @@ and a drawing have no Typst choice.
   too. Labels (`{#sec:id}`, `@fig:id`) work across the chapters. A folder that is a book of its own (the box **Include the
   books of their own as parts**) is a part whose labels are its own. **What differs from LaTeX**: Typst has one bibliography,
   so the books of their own share the one at the end (a key that two of their `.bib` files define differently is an error that
-  names it), and a link to another note prints its text instead of jumping to the chapter. From the command line:
+  names it), and a link `[[Note]]` to another note of the book jumps to its chapter (a link to a note outside the book prints its text). From the command line:
   `shale export pdf Thesis -o thesis.pdf --engine typst`.
 - The release is about 33 MB larger because Typst is built in; the decision is in the Typst record
   (ADR-0053).

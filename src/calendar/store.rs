@@ -77,6 +77,19 @@ fn run_job(f: impl FnOnce() -> Result<String, String> + Send + 'static, ctx: Opt
     job
 }
 
+mod reschedule;
+#[cfg(test)]
+mod reschedule_tests;
+pub use reschedule::{Scope, UndoStep};
+
+/// What a started job stands for until it has ended (CAL-040).
+enum Pending {
+    /// a move or resize: when it worked it can be undone
+    Step(UndoStep),
+    /// an undo: when it failed it can be tried again
+    Undone(UndoStep),
+}
+
 /// A new server address / version tag for the event with this uid, learned from a write.
 type Fix = (String, String, String, Option<String>);
 
@@ -291,6 +304,10 @@ pub struct CalendarStore {
     pub vault_root: Option<PathBuf>,
     /// the ranges asked for since the last change of the events (PERF-005)
     ranges: Mutex<RangeCache>,
+    /// the moves and resizes that can be undone, the last one at the end (CAL-040)
+    undo: Vec<UndoStep>,
+    /// moves and undos that are running
+    pending: Vec<(Job, Pending)>,
 }
 
 /// The occurrences of the day ranges the views asked for, valid for one `generation`.
@@ -306,10 +323,15 @@ type DayRange = (i64, i64);
 /// More than a month view, a week and a day at a time are not kept.
 const RANGES_KEPT: usize = 6;
 
+/// The days before today that a CalDAV calendar is loaded from (4 months, CAL-002).
+pub(crate) const SYNC_DAYS_BACK: i64 = 120;
+/// The days after today that a CalDAV calendar is loaded to (13 months, CAL-002).
+pub(crate) const SYNC_DAYS_AHEAD: i64 = 400;
+
 /// The time a CalDAV calendar is loaded for on `today` (a day number): 120 days (4 months) back
 /// to 400 days (13 months) ahead, as UTC seconds (CAL-002).
 fn sync_window(today: i64) -> (i64, i64) {
-    ((today - 120) * 86_400, (today + 400) * 86_400)
+    ((today - SYNC_DAYS_BACK) * 86_400, (today + SYNC_DAYS_AHEAD) * 86_400)
 }
 
 /// The job of a calendar's sync: the state request, then the events when the version tag changed.
@@ -353,6 +375,8 @@ impl CalendarStore {
             local_dir,
             vault_root: None,
             ranges: Default::default(),
+            undo: vec![],
+            pending: vec![],
         };
         s.reload_local();
         s

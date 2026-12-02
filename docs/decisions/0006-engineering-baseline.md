@@ -1,6 +1,6 @@
 # ADR-0006: Engineering baseline — CI gates, background jobs, external programs, structure
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01, owner decision on #923)
 - **Date**: 2026-11-14
 - **Specs**: SEC-005, SEC-006, PERF-001…PERF-003, BUILD-001…BUILD-005
 

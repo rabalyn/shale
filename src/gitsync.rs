@@ -328,7 +328,7 @@ pub fn connect(git: &Git, vault: &Path, url: &str) -> Result<(), String> {
         git.ok(vault, args!["init", "--quiet"])?;
         // (`Git::run` trusts a repository it made, before anything else runs in it)
         // media files go to LFS from the first commit on (SYNC-017)
-        lfs::prepare_new(git, vault)?;
+        lfs::prepare_new(git, vault, lfs::Routes::Vault)?;
     } else if !known::is_trusted(vault) {
         return Err("This folder's own git repository is not trusted yet. Answer the question about it first (Settings → Sync).".into());
     }
@@ -349,7 +349,7 @@ pub fn connect_moving(git: &Git, vault: &Path, url: &str, history_root: &Path, t
     let moved = movein::move_in(git, vault, history_root, tree, moveout::TREE_WAIT)?.is_some();
     if moved {
         // like a new repository: media go to LFS from the next commit on (SYNC-017)
-        lfs::prepare_new(git, vault)?;
+        lfs::prepare_new(git, vault, lfs::Routes::Vault)?;
     }
     connect(git, vault, url)?;
     Ok(moved)
@@ -500,8 +500,8 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
     drop(inspect);
     let mut report = Report::default();
 
-    // 0. media in LFS: set up, or stop before a media file lands in the history (SYNC-019)
-    tracing::info_span!("flow.git_sync.lfs_guard", peer = "git").in_scope(|| lfs::guard(git, vault))?;
+    // 0. media in LFS: set up, or stop before a media file lands in the history (SYNC-019); a block of an older Shale gets the pictures and PDFs (SYNC-098)
+    tracing::info_span!("flow.git_sync.lfs_guard", peer = "git").in_scope(|| lfs::guard(git, vault).and_then(|()| if lfs::in_use(vault) { lfs::refresh_block(vault) } else { Ok(()) }))?;
 
     // 1. commit everything (SYNC-006)
     let commit_local = tracing::info_span!("flow.git_sync.commit_local", peer = "git").entered();
