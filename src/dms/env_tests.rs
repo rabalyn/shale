@@ -6,13 +6,16 @@
 //! cargo test -- --ignored dms::env_tests --test-threads=1
 //! ```
 //!
-//! This file holds the smoke test of the stack (phase 1, #966): the API answers version 10 and the seed is there. The tests of the
-//! client (phase 2, #967) come next to it. The credentials are the test values of the stack (`compose.yaml`); the tests never read
+//! This file holds the smoke test of the stack (phase 1, #966): the API answers version 10 and the seed is there, and the tests of the
+//! client (phase 2, #967): token, version check, search, names, download, the duplicate check and an upload with its task poll. The credentials are the test values of the stack (`compose.yaml`); the tests never read
 //! or write Shale's settings or keyring (DEV-047) and never talk to another server than `127.0.0.1`.
 
+use super::client::{Client, Error, Names};
+use super::seam::{BlobHandle, DocumentSource, UploadMeta, Uploaded};
 use crate::calendar::dav;
 use crate::secret::Secret;
 use serde_json::Value;
+use std::sync::atomic::AtomicBool;
 
 const PORT: u16 = 18100;
 const HELP: &str = "Start the environment first: tests/paperless-env/paperless-env.sh up";
@@ -63,4 +66,132 @@ fn dms_006_the_stack_answers_api_version_10_and_holds_the_seed() {
     let duplicates = detail["duplicate_documents"].as_array().expect("a list of duplicates");
     assert_eq!(duplicates.len(), 1, "{detail}");
     assert_eq!(duplicates[0]["title"], "Rechnung Müller & Söhne März 2024");
+}
+
+/// A token of the admin (`POST /api/token/`, basic authentication as the seed does), and a client that uses it.
+fn client(dir: &test_dir::TestDir) -> Client {
+    let acct = dav::Account { url: server(), username: "admin".into(), password: Secret::new("shale-test-pw") };
+    let r = dav::request_bytes("POST", &format!("{}/api/token/", server()), &["Content-Type: application/json", "Accept: application/json; version=10"], r#"{"username":"admin","password":"shale-test-pw"}"#, &acct, 100_000)
+        .unwrap_or_else(|e| panic!("Paperless does not answer: {e}. {HELP}"));
+    assert_eq!(r.status, 200);
+    let token: Value = serde_json::from_slice(&r.body).unwrap();
+    Client::new(&server(), Secret::new(token["token"].as_str().expect("a token")), dir.path().join("spool")).unwrap()
+}
+
+/// A one-page PDF with a line of text that is different on every run (so it is never a duplicate of an earlier run).
+fn unique_pdf(text: &str) -> Vec<u8> {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let stream = format!("BT /F1 14 Tf 72 720 Td ({text} {nanos}) Tj ET");
+    let objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+        format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+    ];
+    let mut out = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offsets.push(out.len());
+        out.push_str(&format!("{} 0 obj\n{o}\nendobj\n", i + 1));
+    }
+    let xref = out.len();
+    out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1));
+    for off in offsets {
+        out.push_str(&format!("{off:010} 00000 n \n"));
+    }
+    out.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1));
+    out.into_bytes()
+}
+
+/// Remove a document the test made (the stack stays as seeded).
+fn delete_document(id: u64) {
+    let acct = dav::Account { url: server(), username: "admin".into(), password: Secret::new("shale-test-pw") };
+    let r = dav::request_bytes("DELETE", &format!("{}/api/documents/{id}/", server()), &["Accept: application/json; version=10"], "", &acct, 100_000).unwrap();
+    assert!(matches!(r.status, 200 | 204), "delete {id}: {}", r.status);
+}
+
+// spec: DMS-010, DMS-013, DMS-014
+#[test]
+#[ignore = "needs tests/paperless-env/paperless-env.sh up"]
+fn dms_013_the_client_checks_the_version_searches_titles_and_lists_names_on_the_real_server() {
+    crate::env_lock::hold();
+    let dir = test_dir::TestDir::new("dms-env-search");
+    let c = client(&dir);
+    c.check_version().unwrap();
+    let hits = c.search("Caf", 8).unwrap();
+    let cafe = hits.iter().find(|h| h.title == "Café Zürich – Quittung").unwrap_or_else(|| panic!("{hits:?}"));
+    assert_eq!(cafe.created, "2024-05-17");
+    assert!(cafe.document_type.is_some(), "the document type id is there");
+    // hostile titles come back as one plain line of text, nothing is rendered or dropped
+    let script = c.search("script", 8).unwrap();
+    assert!(script.iter().any(|h| h.title.contains("<script>")), "{script:?}");
+    let types = c.names(Names::DocumentTypes).unwrap();
+    assert_eq!(types.len(), 5);
+    assert!(types.values().any(|n| n == "Rechnung"));
+    assert!(c.names(Names::Correspondents).unwrap().values().any(|n| n == "Müller & Söhne GmbH"));
+    assert_eq!(c.names(Names::Tags).unwrap().len(), 5);
+    // a wrong token is refused in words
+    let bad = Client::new(&server(), Secret::new("not-a-token"), dir.path().join("spool")).unwrap();
+    assert_eq!(bad.check_version(), Err(Error::Unauthorized));
+}
+
+// spec: DMS-016, DMS-017, DMS-020
+#[test]
+#[ignore = "needs tests/paperless-env/paperless-env.sh up"]
+fn dms_016_the_client_downloads_a_pdf_and_finds_its_checksum_and_the_duplicate_pair_on_the_real_server() {
+    crate::env_lock::hold();
+    let dir = test_dir::TestDir::new("dms-env-download");
+    let c = client(&dir);
+    let hit = c.search("Müller & Söhne März", 8).unwrap().into_iter().find(|h| h.title.starts_with("Rechnung Müller & Söhne")).expect("document 1");
+    // with the Accept header of version 10, the archived file (with OCR off, the original) is a PDF
+    let blob = c.download(hit.id, &hit.title, 10 << 20).unwrap();
+    assert_eq!(blob.name, "Rechnung Müller & Söhne März 2024.pdf");
+    assert!(std::fs::read(&blob.path).unwrap().starts_with(b"%PDF-"));
+    // its checksum is found, and the server holds the same file twice (documents 1 and 14)
+    let found = c.find_by_checksum(&blob.sha256).unwrap().expect("the server has this file");
+    assert!(found.1.starts_with("Rechnung Müller"), "{found:?}");
+    blob.discard();
+    assert_eq!(c.find_by_checksum(&"0".repeat(64)).unwrap(), None);
+    // a document that is not there
+    assert_eq!(c.download(999_999, "x", 1 << 20).map(|b| b.len), Err(Error::NotFound));
+}
+
+// spec: DMS-019, DMS-020, DMS-021
+#[test]
+#[ignore = "needs tests/paperless-env/paperless-env.sh up"]
+fn dms_019_an_upload_is_consumed_found_as_a_duplicate_and_can_be_forced_on_the_real_server() {
+    crate::env_lock::hold();
+    let dir = test_dir::TestDir::new("dms-env-upload");
+    let c = client(&dir);
+    let file = dir.path().join("env scan.pdf");
+    std::fs::write(&file, unique_pdf("Shale env upload")).unwrap();
+    let handle = BlobHandle { path: file };
+    let cancel = AtomicBool::new(false);
+    let mut made = Vec::new();
+    // the correspondent and a tag by their ids
+    let correspondent = *c.names(Names::Correspondents).unwrap().iter().find(|(_, n)| n.starts_with("Finanzamt")).unwrap().0;
+    let tag = *c.names(Names::Tags).unwrap().iter().find(|(_, n)| *n == "finanzen").unwrap().0;
+    let meta = UploadMeta { title: Some("Shale env upload".into()), created: Some("2026-12-02".into()), correspondent: Some(correspondent), tags: vec![tag], ..UploadMeta::default() };
+    let first = match c.upload(&handle, &meta, &cancel).unwrap() {
+        Uploaded::Done { id } => id,
+        other => panic!("{other:?}"),
+    };
+    made.push(first);
+    let hits = c.search("Shale env upload", 8).unwrap();
+    let new = hits.iter().find(|h| h.id == first).unwrap_or_else(|| panic!("{hits:?}"));
+    assert_eq!((new.created.as_str(), new.correspondent, new.tags.clone()), ("2026-12-02", Some(correspondent), vec![tag]));
+    // the same file again: found before anything is sent
+    let again = c.upload(&handle, &UploadMeta::default(), &cancel).unwrap();
+    assert_eq!(again, Uploaded::Duplicate { id: first, title: "Shale env upload".into() });
+    // and after the person says so, the server takes it as a second document (measured on 3.5.1)
+    let forced = c.upload(&handle, &UploadMeta { allow_duplicate: true, title: Some("Shale env upload zwei".into()), ..UploadMeta::default() }, &cancel);
+    if let Ok(Uploaded::Done { id }) = &forced {
+        made.push(*id);
+    }
+    for id in made {
+        delete_document(id);
+    }
+    assert!(matches!(forced, Ok(Uploaded::Done { .. })), "{forced:?}");
+    assert!(std::fs::read_dir(dir.path().join("spool")).map(|d| d.count()).unwrap_or(0) == 0, "no copy is left in the spool");
 }
