@@ -14,6 +14,8 @@ so it works offline and search is instant. Back to [[Start here]].
 - **Syncing only reads.** Fetching never changes the server; only your own actions are written
   back: read or unread, flag, move, delete (always to Trash) and, inside Trash, delete forever.
   A change shows at once and is sent in the background; without a network it waits.
+- **What the last sync did** is told in a line of its own under the toolbar ("Synced · 3 new", or
+  "Sync problem: …" in red with the full text on hover), also in a narrow window.
 - **A mail deleted on the server stays here**, dimmed, with a note. To clean up, choose **Delete
   local copy…** (button, right-click menu, or Shift+D; on several marked mails at once) and confirm.
   Only mail that is gone from the server has it, because Shale would fetch any other again. The
