@@ -1013,6 +1013,28 @@ fn the_picture_comes_back_as_a_picture_with_its_caption_and_alternative_text_and
     assert_eq!(media.len(), 1, "the picture of the note, not the one of the template too: {media:?}");
 }
 
+// spec: DOCX-024, IMP-077
+#[test]
+fn lettered_and_roman_lists_and_the_restarts_come_back_as_in_the_original() {
+    let Some((got, trip)) = fixture_trip("lists") else { return };
+    assert!(got >= 1.0, "{:.1} % of the words", got * 100.0);
+    // the number format of the first level of each list of the numbering part, and the starts
+    let numbering = part(&trip.bytes, "word/numbering.xml");
+    let doc = roxmltree::Document::parse(&numbering).unwrap();
+    let w = |n: roxmltree::Node, name: &str| n.children().find(|c| c.tag_name().name() == name).and_then(|c| c.attributes().find(|a| a.name() == "val").map(|a| a.value().to_string()));
+    let mut formats: Vec<String> = doc
+        .descendants()
+        .filter(|n| n.tag_name().name() == "abstractNum")
+        .filter_map(|a| a.children().find(|l| l.tag_name().name() == "lvl" && l.attributes().any(|x| x.name() == "ilvl" && x.value() == "0")).and_then(|l| w(l, "numFmt")))
+        .collect();
+    formats.sort();
+    formats.dedup();
+    for want in ["decimal", "lowerLetter", "lowerRoman", "upperLetter"] {
+        assert!(formats.contains(&want.to_string()), "a list of the first level is {want}: {formats:?}");
+    }
+    assert!(numbering.contains("<w:startOverride w:val=\"5\""), "the list that starts at five restarts there");
+}
+
 // spec: DOCX-010
 #[test]
 fn tables_come_back_as_tables_and_a_german_original_is_a_template_pandoc_can_use() {

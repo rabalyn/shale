@@ -31,6 +31,14 @@ local function image(i)
   end
   return raw('![[' .. src .. label .. ']]')
 end
+-- a list that Word numbers with letters or roman numerals keeps its numbering style in a comment line above it
+-- (IMP-077): Markdown numbers it 1. 2. 3. and the line says how Word writes it; the Word export reads the line
+local LIST_STYLES = {LowerAlpha = 'lower-alpha', UpperAlpha = 'upper-alpha', LowerRoman = 'lower-roman', UpperRoman = 'upper-roman'}
+local function orderedlist(l)
+  local style = LIST_STYLES[l.listAttributes.style]
+  if not style then return nil end
+  return {pandoc.RawBlock('html', '<!-- shale-list ' .. style .. ' -->'), l}
+end
 -- a picture with a caption: the picture, then the caption in italics
 local function figure(f)
   local out = pandoc.Blocks(f.content)
@@ -176,6 +184,6 @@ return {
   end},
   {Pandoc = toc},
   {Figure = figure, Table = tbl, DefinitionList = deflist},
-  {Image = image, Header = header, Span = span, SmallCaps = smallcaps, Div = div, Link = link, Math = math, LineBreak = linebreak},
+  {Image = image, OrderedList = orderedlist, Header = header, Span = span, SmallCaps = smallcaps, Div = div, Link = link, Math = math, LineBreak = linebreak},
   {Pandoc = title},
 }

@@ -244,6 +244,14 @@ local function caption(b)
   return c
 end
 
+-- the comment line the Word import writes above a list that Word numbers with letters or roman numerals
+-- (IMP-077, DOCX-024): `<!-- shale-list lower-alpha -->`, then the ordered list, whose style it is
+local LIST_STYLES = {['lower-alpha'] = 'LowerAlpha', ['upper-alpha'] = 'UpperAlpha', ['lower-roman'] = 'LowerRoman', ['upper-roman'] = 'UpperRoman'}
+local function list_style(b)
+  if b.t ~= 'RawBlock' or b.format ~= 'html' then return nil end
+  return LIST_STYLES[b.text:match('^<!%-%-%s*shale%-list%s+([%a%-]+)%s*%-%->%s*$') or '']
+end
+
 local function blocks(list)
   local out = pandoc.Blocks({})
   local align
@@ -262,6 +270,10 @@ local function blocks(list)
       i = i + 1
     elseif align and align_close(b) then
       align = nil; i = i + 1
+    elseif list_style(b) and list[i + 1] and list[i + 1].t == 'OrderedList' then
+      local l = list[i + 1]
+      l.listAttributes = pandoc.ListAttributes(l.listAttributes.start, list_style(b), l.listAttributes.delimiter)
+      out:insert(l); i = i + 2
     elseif page_break(b) then
       out:insert(pandoc.RawBlock('openxml', BREAK)); i = i + 1
     elseif lone_image(b) and caption(list[i + 1]) then
