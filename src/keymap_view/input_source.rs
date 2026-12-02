@@ -4,7 +4,7 @@
 //!
 //! * a Windows keyboard layout id (`00000407`, the value of `HKCU\Keyboard Layout\Preload`);
 //! * the property list `com.apple.HIToolbox.plist` of macOS (binary or XML) and the names of Mac layouts;
-//! * the user's dconf file of GNOME, searched for the `xkb` entries of `input-sources`.
+//! * the user's dconf file of GNOME (a GVDB table of GVariants), read for its `input-sources` settings (KEY-072).
 
 use super::layouts::Layout;
 
@@ -83,18 +83,111 @@ fn xml_string_after(text: &str, name: &str) -> Option<String> {
     Some(rest.split_once("</string>")?.0.to_string())
 }
 
-/// The layout name of the first `xkb` input source in the user's dconf database of GNOME (`de`, `us+intl`). The
-/// file is a GVariant database, in which the setting `input-sources/sources` is a list of pairs of strings
-/// (`xkb`, `de`) that sit in the file as `xkb\0de\0`; the file is searched for that, and has to name `input-sources`.
-pub fn gnome_source(dconf: &[u8]) -> Option<String> {
-    const NEEDLE: &[u8] = b"input-sources";
-    if !dconf.windows(NEEDLE.len()).any(|w| w == NEEDLE) {
+/// The layout name of the first `xkb` input source of the user's dconf database of GNOME (`de`, `us+intl`).
+///
+/// The file is a GVDB hash table (the format dconf writes) whose keys are full paths. The settings
+/// `/org/gnome/desktop/input-sources/sources` (the configured layouts, in the order of the user's list) and
+/// `.../mru-sources` (the same entries, most recently used first: the one in front is the layout the user last
+/// switched to) are variants of type `a(ss)`, a list of pairs of the kind of source (`xkb`, `ibus`) and its name.
+/// With `live` the most recently used list is read first, else the configured one first; the other is the
+/// fallback (a setting that was never changed is not in the file). Only the little-endian format is read, every
+/// offset is checked against the end of the file, and nothing but those two settings is looked at.
+pub fn gnome_source(dconf: &[u8], live: bool) -> Option<String> {
+    const BASE: &str = "/org/gnome/desktop/input-sources/";
+    let order = if live { ["mru-sources", "sources"] } else { ["sources", "mru-sources"] };
+    order.iter().find_map(|name| {
+        let value = gvdb_value(dconf, &format!("{BASE}{name}"))?;
+        let pairs = variant_pairs(value, "a(ss)")?;
+        pairs.into_iter().find(|(kind, _)| kind == "xkb").map(|(_, name)| name).filter(|n| is_layout_name(n))
+    })
+}
+
+/// A layout name as GNOME writes it: `de`, `us+intl`, `ch+de_nodeadkeys`.
+fn is_layout_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 40 && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-+()".contains(c))
+}
+
+/// A little-endian `u32` at `at`.
+fn le32(data: &[u8], at: usize) -> Option<usize> {
+    usize::try_from(u32::from_le_bytes(data.get(at..at.checked_add(4)?)?.try_into().ok()?)).ok()
+}
+
+/// A little-endian `u16` at `at`.
+fn le16(data: &[u8], at: usize) -> Option<usize> {
+    Some(u16::from_le_bytes(data.get(at..at.checked_add(2)?)?.try_into().ok()?) as usize)
+}
+
+/// The serialised variant (value, a NUL, the type) that a GVDB file keeps under `key`, a full path.
+fn gvdb_value<'a>(file: &'a [u8], key: &str) -> Option<&'a [u8]> {
+    // header: "GVar" "iant" (the signature of a little-endian file), version, options, the root pointer
+    if file.get(..8)? != b"GVariant" || le32(file, 8)? != 0 {
         return None;
     }
-    let at = dconf.windows(4).position(|w| w == b"xkb\0")? + 4;
-    let name = dconf[at..].split(|b| *b == 0).next()?;
-    let name = std::str::from_utf8(name).ok()?;
-    (!name.is_empty() && name.len() <= 40 && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-+()".contains(c))).then(|| name.to_string())
+    let table = file.get(le32(file, 16)?..le32(file, 20)?)?;
+    // the table: bloom filter words (the low 27 bits count them), buckets, then 24-byte items
+    let bloom = le32(table, 0)? & 0x07FF_FFFF;
+    let buckets = le32(table, 4)?;
+    let items = 8usize.checked_add(bloom.checked_mul(4)?)?.checked_add(buckets.checked_mul(4)?)?;
+    table.get(items..)?.as_chunks::<24>().0.iter().find_map(|item| {
+        let (start, size) = (le32(item, 8)?, le16(item, 12)?);
+        if file.get(start..start.checked_add(size)?)? != key.as_bytes() || item[14] != b'v' {
+            return None;
+        }
+        file.get(le32(item, 16)?..le32(item, 20)?)
+    })
+}
+
+/// The pairs of strings of a serialised variant of type `ty` (`a(ss)`): the data, a NUL, the type.
+fn variant_pairs(variant: &[u8], ty: &str) -> Option<Vec<(String, String)>> {
+    let body = variant.strip_suffix(ty.as_bytes())?.strip_suffix(&[0])?;
+    // an array of variable-sized elements ends with the end offsets of its elements, each as wide as the
+    // whole array needs (1, 2 or 4 bytes); the last offset is where the offsets start
+    let width = offset_width(body.len())?;
+    let table = frame_offset(body, body.len().checked_sub(width)?, width)?;
+    let size = body.len().checked_sub(table)?;
+    if size == 0 || size % width != 0 {
+        return None;
+    }
+    let mut start = 0;
+    (0..size / width)
+        .map(|i| {
+            let end = frame_offset(body, table + i * width, width)?;
+            let pair = body.get(start..end).and_then(string_pair);
+            start = end;
+            pair
+        })
+        .collect()
+}
+
+/// A tuple `(ss)`: both strings end with a NUL, and the end of the first one is the framing offset at the end.
+fn string_pair(tuple: &[u8]) -> Option<(String, String)> {
+    let width = offset_width(tuple.len())?;
+    let second_end = tuple.len().checked_sub(width)?;
+    let first_end = frame_offset(tuple, second_end, width)?;
+    let string = |bytes: &[u8]| -> Option<String> {
+        let text = std::str::from_utf8(bytes.strip_suffix(&[0])?).ok()?;
+        (!text.contains('\0')).then(|| text.to_string())
+    };
+    Some((string(tuple.get(..first_end)?)?, string(tuple.get(first_end..second_end)?)?))
+}
+
+/// The width of the framing offsets of a container of `len` bytes.
+fn offset_width(len: usize) -> Option<usize> {
+    match len {
+        0 => None,
+        1..=0xFF => Some(1),
+        0x100..=0xFFFF => Some(2),
+        _ => Some(4),
+    }
+}
+
+/// The framing offset of `width` bytes at `at`.
+fn frame_offset(data: &[u8], at: usize, width: usize) -> Option<usize> {
+    match width {
+        1 => data.get(at).map(|b| *b as usize),
+        2 => le16(data, at),
+        _ => le32(data, at),
+    }
 }
 
 /// A binary property list (`bplist00`), as far as a lookup of strings in dictionaries and arrays needs it.
@@ -279,22 +372,150 @@ mod tests {
         assert_eq!(mac_input_source(&[0xFF; 100]), None);
     }
 
-    // spec: KEY-068
+    const SOURCES: &str = "/org/gnome/desktop/input-sources/sources";
+    const MRU: &str = "/org/gnome/desktop/input-sources/mru-sources";
+
+    // spec: KEY-072
     #[test]
-    fn key_068_gnomes_first_xkb_input_source_is_found_in_its_dconf_file() {
-        let mut file = b"GVariant\0\0input-sources\0sources\0".to_vec();
-        file.extend_from_slice(b"\x01xkb\0de+nodeadkeys\0\x0bxkb\0us\0");
-        assert_eq!(gnome_source(&file).as_deref(), Some("de+nodeadkeys"));
-        // an input method is not a layout: only the pair that starts with xkb counts
-        let mut ibus = b"input-sources\0ibus\0anthy\0xkb\0us\0".to_vec();
-        assert_eq!(gnome_source(&ibus).as_deref(), Some("us"));
-        // a file that does not name the setting, one with no xkb entry, an odd or cut name
-        assert_eq!(gnome_source(b"xkb\0de\0"), None);
-        assert_eq!(gnome_source(b"input-sources\0nothing"), None);
-        ibus.clear();
-        ibus.extend_from_slice(b"input-sources xkb\0\xff\xfe\0");
-        assert_eq!(gnome_source(&ibus), None);
-        assert_eq!(gnome_source(b"input-sources xkb\0"), None);
-        assert_eq!(gnome_source(&[]), None);
+    fn key_072_the_configured_sources_and_the_most_recently_used_ones_are_two_settings_of_the_file() {
+        // the user has German and US configured and switched to US: the lists are the same, in another order
+        let file = testdata::dconf(&[(SOURCES, &[("xkb", "de+nodeadkeys"), ("xkb", "us")]), (MRU, &[("xkb", "us"), ("xkb", "de+nodeadkeys")])]);
+        assert_eq!(gnome_source(&file, false).as_deref(), Some("de+nodeadkeys"), "configured: the first of `sources`");
+        assert_eq!(gnome_source(&file, true).as_deref(), Some("us"), "live: the first of `mru-sources`");
+        // the key that comes first in the file does not matter
+        let reversed = testdata::dconf(&[(MRU, &[("xkb", "us")]), (SOURCES, &[("xkb", "fr")])]);
+        assert_eq!(gnome_source(&reversed, false).as_deref(), Some("fr"));
+        assert_eq!(gnome_source(&reversed, true).as_deref(), Some("us"));
+        // a list that was never changed is not in the file: the other one is the answer
+        let only_sources = testdata::dconf(&[(SOURCES, &[("xkb", "it")])]);
+        assert_eq!(gnome_source(&only_sources, true).as_deref(), Some("it"));
+        let only_mru = testdata::dconf(&[(MRU, &[("xkb", "es")])]);
+        assert_eq!(gnome_source(&only_mru, false).as_deref(), Some("es"));
+        // other settings of the file, a key that only ends like ours, are not read
+        let other = testdata::dconf(&[("/org/gnome/desktop/input-sources/xkb-options", &[("xkb", "fr")]), ("/x/org/gnome/desktop/input-sources/sources", &[("xkb", "fr")])]);
+        assert_eq!(gnome_source(&other, false), None);
+    }
+
+    // spec: KEY-072
+    #[test]
+    fn key_072_only_a_pair_that_starts_with_xkb_and_names_a_layout_counts() {
+        // an input method is not a layout: the first xkb pair is taken
+        let ibus = testdata::dconf(&[(SOURCES, &[("ibus", "anthy"), ("xkb", "us+intl")])]);
+        assert_eq!(gnome_source(&ibus, false).as_deref(), Some("us+intl"));
+        let only_ibus = testdata::dconf(&[(SOURCES, &[("ibus", "anthy")])]);
+        assert_eq!(gnome_source(&only_ibus, false), None);
+        // an empty, odd or very long name is no layout; an empty list has no entry
+        let long = "a".repeat(41);
+        for name in ["", "de/../x", "ü", long.as_str()] {
+            assert_eq!(gnome_source(&testdata::dconf(&[(SOURCES, &[("xkb", name)])]), false), None, "{name:?}");
+        }
+        assert_eq!(gnome_source(&testdata::dconf(&[(SOURCES, &[])]), false), None);
+        // a name that is only found by searching the bytes is not an answer
+        assert_eq!(gnome_source(b"input-sources\0sources\0\x01xkb\0de\0", false), None);
+    }
+
+    // spec: KEY-072
+    #[test]
+    fn key_072_a_list_of_more_than_255_bytes_has_two_byte_offsets() {
+        let names: Vec<String> = (0..60).map(|i| format!("xx{i}")).collect();
+        let mut pairs: Vec<(&str, &str)> = names.iter().map(|n| ("ibus", n.as_str())).collect();
+        pairs.push(("xkb", "se"));
+        let file = testdata::dconf(&[(SOURCES, &pairs)]);
+        assert!(testdata::variant(&pairs).len() > 255, "the fixture needs the wider offsets");
+        assert_eq!(gnome_source(&file, false).as_deref(), Some("se"));
+    }
+
+    // spec: KEY-072
+    #[test]
+    fn key_072_a_damaged_or_foreign_dconf_file_is_no_answer_and_no_crash() {
+        let good = testdata::dconf(&[(SOURCES, &[("xkb", "de"), ("xkb", "us")]), (MRU, &[("xkb", "us"), ("xkb", "de")])]);
+        assert_eq!(gnome_source(&good, false).as_deref(), Some("de"));
+        // every cut-off and every changed byte: an answer or none, never a panic
+        for cut in 0..good.len() {
+            let _ = gnome_source(&good[..cut], true);
+        }
+        for at in 0..good.len() {
+            for value in [0x00, 0x55, 0xFF] {
+                let mut bad = good.clone();
+                bad[at] = value;
+                let _ = gnome_source(&bad, false);
+                let _ = gnome_source(&bad, true);
+            }
+        }
+        // a big-endian file, a wrong version, no file
+        let mut big = good.clone();
+        big[..8].copy_from_slice(b"raVGtnai");
+        assert_eq!(gnome_source(&big, false), None);
+        let mut version = good.clone();
+        version[8] = 1;
+        assert_eq!(gnome_source(&version, false), None);
+        assert_eq!(gnome_source(&[], false), None);
+        assert_eq!(gnome_source(b"GVariant", false), None);
+        assert_eq!(gnome_source(&[0xFF; 200], true), None);
+    }
+}
+
+/// A dconf database built in a test (GVDB: a header, the values, a hash table of items with the keys as paths).
+#[cfg(test)]
+pub mod testdata {
+    /// A serialised variant of type `a(ss)`: the pairs with their framing offsets, a NUL and the type.
+    pub fn variant(pairs: &[(&str, &str)]) -> Vec<u8> {
+        let mut body = Vec::new();
+        let mut ends = Vec::new();
+        for (a, b) in pairs {
+            let tuple_len = a.len() + 1 + b.len() + 1;
+            // the tuple has one framing offset (the end of the first string), as wide as the tuple needs
+            let width = if tuple_len < 0xFF { 1 } else { 2 };
+            body.extend_from_slice(a.as_bytes());
+            body.push(0);
+            body.extend_from_slice(b.as_bytes());
+            body.push(0);
+            body.extend_from_slice(&(a.len() as u16 + 1).to_le_bytes()[..width]);
+            ends.push(body.len());
+        }
+        // the array: the end offsets, as wide as the whole array needs
+        let width = [1usize, 2, 4].into_iter().find(|w| body.len() + ends.len() * w < 1 << (8 * w)).unwrap_or(4);
+        for end in ends {
+            body.extend_from_slice(&(end as u32).to_le_bytes()[..width]);
+        }
+        if pairs.is_empty() {
+            body.clear();
+        }
+        body.push(0);
+        body.extend_from_slice(b"a(ss)");
+        body
+    }
+
+    /// A little-endian GVDB file with these settings (key path and the pairs of its `a(ss)` value).
+    pub fn dconf(settings: &[(&str, &[(&str, &str)])]) -> Vec<u8> {
+        let mut file = b"GVariant".to_vec();
+        file.extend_from_slice(&[0; 8]); // version, options
+        file.extend_from_slice(&[0; 8]); // the root pointer, set below
+        let mut items = Vec::new();
+        for (key, pairs) in settings {
+            let value = variant(pairs);
+            let (value_start, key_start) = (file.len(), file.len() + value.len());
+            file.extend_from_slice(&value);
+            file.extend_from_slice(key.as_bytes());
+            let mut item = Vec::new();
+            item.extend_from_slice(&0u32.to_le_bytes()); // hash
+            item.extend_from_slice(&u32::MAX.to_le_bytes()); // parent
+            item.extend_from_slice(&(key_start as u32).to_le_bytes());
+            item.extend_from_slice(&(key.len() as u16).to_le_bytes());
+            item.extend_from_slice(&[b'v', 0]);
+            item.extend_from_slice(&(value_start as u32).to_le_bytes());
+            item.extend_from_slice(&(key_start as u32).to_le_bytes());
+            items.extend_from_slice(&item);
+        }
+        let root = file.len();
+        file.extend_from_slice(&1u32.to_le_bytes()); // one bloom word
+        file.extend_from_slice(&1u32.to_le_bytes()); // one bucket
+        file.extend_from_slice(&[0; 4]); // the bloom word
+        file.extend_from_slice(&[0; 4]); // the bucket
+        file.extend_from_slice(&items);
+        let end = file.len() as u32;
+        file[16..20].copy_from_slice(&(root as u32).to_le_bytes());
+        file[20..24].copy_from_slice(&end.to_le_bytes());
+        file
     }
 }

@@ -9,6 +9,8 @@
 //!   several layouts (`de,us`) is the one the session starts with.
 //! * **Windows**: the first layout of `HKEY_CURRENT_USER\Keyboard Layout\Preload` (`00000407`).
 //! * **macOS**: the current input source of `~/Library/Preferences/com.apple.HIToolbox.plist`.
+//! * **The live layout** (KEY-071): the layout the user has switched to, asked of the session on Windows and
+//!   macOS and read from GNOME's most recently used input sources; `Follower` asks again every second.
 //! * **The language**: `LC_ALL`, `LC_MESSAGES`, `LANG`, such as `de_CH.UTF-8`.
 
 use super::input_source;
@@ -16,6 +18,7 @@ use super::layouts::Layout;
 use super::model::System;
 use std::path::PathBuf;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 /// What the lookup reads: a variable, a text file, a binary file and a registry value, by name (the tests give
 /// them from a table).
@@ -27,6 +30,9 @@ pub struct Probe<'a> {
     pub bin: &'a dyn Fn(&str) -> Option<Vec<u8>>,
     /// A string value of the registry of the current user: the key and the name of the value.
     pub registry: &'a dyn Fn(&str, &str) -> Option<String>,
+    /// What the running session says the layout is right now (KEY-071): on Windows the keyboard layout id, on
+    /// macOS the id of the input source; none where the session cannot be asked.
+    pub live: &'a dyn Fn() -> Option<String>,
 }
 
 /// The layout of an XKB name (`de`, `de_CH`, `fr(oss)`, `gb`, `se`, `us(intl)`, `es`, `de-latin1`).
@@ -90,18 +96,28 @@ fn config_file(p: &Probe, rel: &[&str]) -> Option<String> {
     Some(rel.iter().fold(base, |path, part| path.join(part)).to_string_lossy().into_owned())
 }
 
-/// The layout of a Linux session (see the module).
-fn from_linux(p: &Probe) -> Option<Layout> {
+/// The layout of the variable of a compositor, else of KDE's `LayoutList`: the sources that come before GNOME's.
+fn linux_front(p: &Probe) -> Option<Layout> {
     if let Some(l) = (p.env)("XKB_DEFAULT_LAYOUT").and_then(|v| first_of(&v)) {
         return Some(l);
     }
-    // the desktops that keep the layout in their own settings
-    let kde = config_file(p, &["kxkbrc"]).and_then(|f| (p.file)(&f)).and_then(|t| value_in(&t, "LayoutList")).and_then(|v| first_of(&v));
-    let gnome = || config_file(p, &["dconf", "user"]).and_then(|f| (p.bin)(&f)).and_then(|b| input_source::gnome_source(&b)).and_then(|v| from_xkb(&v));
+    config_file(p, &["kxkbrc"]).and_then(|f| (p.file)(&f)).and_then(|t| value_in(&t, "LayoutList")).and_then(|v| first_of(&v))
+}
+
+/// The first `xkb` input source of GNOME's dconf database (KEY-072): with `live` the one the user switched to last.
+fn gnome_layout(p: &Probe, live: bool) -> Option<Layout> {
+    config_file(p, &["dconf", "user"]).and_then(|f| (p.bin)(&f)).and_then(|b| input_source::gnome_source(&b, live)).and_then(|v| from_xkb(&v))
+}
+
+/// The layout of a Linux session (see the module).
+fn from_linux(p: &Probe) -> Option<Layout> {
+    // the compositor's variable and KDE's settings come before GNOME's
+    let front = linux_front(p);
+    let gnome = || gnome_layout(p, false);
     let x11 = || (p.file)("/etc/X11/xorg.conf.d/00-keyboard.conf").and_then(|t| value_in(&t, "XkbLayout")).and_then(|v| first_of(&v));
     let debian = || (p.file)("/etc/default/keyboard").and_then(|t| value_in(&t, "XKBLAYOUT")).and_then(|v| first_of(&v));
     let console = || (p.file)("/etc/vconsole.conf").and_then(|t| value_in(&t, "KEYMAP")).and_then(|v| from_xkb(&v));
-    kde.or_else(gnome).or_else(x11).or_else(debian).or_else(console)
+    front.or_else(gnome).or_else(x11).or_else(debian).or_else(console)
 }
 
 /// The layout the system has, where reading it is reliable (see the module).
@@ -114,6 +130,17 @@ pub fn from_system(p: &Probe) -> Option<Layout> {
             let plist = [home.as_str(), "Library", "Preferences", "com.apple.HIToolbox.plist"].iter().collect::<PathBuf>();
             (p.bin)(&plist.to_string_lossy()).and_then(|b| input_source::mac_input_source(&b)).and_then(|v| input_source::from_mac(&v))
         }
+    }
+}
+
+/// The layout the user has switched to, where the session can tell (KEY-071): Windows and macOS ask it, GNOME keeps
+/// it in its most recently used input sources (not when the compositor's variable or KDE's settings name a layout,
+/// as in `from_linux`: a stale dconf file of another desktop is not a reason to change layout).
+pub fn live_with(p: &Probe) -> Option<Layout> {
+    match p.system {
+        System::Linux => linux_front(p).is_none().then(|| gnome_layout(p, true)).flatten(),
+        System::Windows => (p.live)().and_then(|v| input_source::from_klid(&v)),
+        System::MacOs => (p.live)().and_then(|v| input_source::from_mac(&v)),
     }
 }
 
@@ -151,22 +178,60 @@ fn registry_value(_key: &str, _name: &str) -> Option<String> {
     None
 }
 
+/// Runs `f` with a probe of this machine.
+fn on_machine<R>(f: impl FnOnce(&Probe) -> R) -> R {
+    let env = |k: &str| std::env::var(k).ok();
+    // a small file only: the text files are a few lines, a dconf database or a property list some KB
+    let file = |path: &str| crate::fsutil::read_small_to_string(path, 16 * 1024);
+    let bin = |path: &str| crate::fsutil::read_small(path, 1024 * 1024);
+    f(&Probe { system: System::running(), env: &env, file: &file, bin: &bin, registry: &registry_value, live: &super::live_source::live_source })
+}
+
 /// The default layout of this machine, read once.
 pub fn default_layout() -> Layout {
     static LAYOUT: OnceLock<Layout> = OnceLock::new();
-    *LAYOUT.get_or_init(|| {
-        let env = |k: &str| std::env::var(k).ok();
-        // a small file only: the text files are a few lines, a dconf database or a property list some KB
-        let file = |path: &str| crate::fsutil::read_small_to_string(path, 16 * 1024);
-        let bin = |path: &str| crate::fsutil::read_small(path, 1024 * 1024);
-        default_with(&Probe { system: System::running(), env: &env, file: &file, bin: &bin, registry: &registry_value })
-    })
+    *LAYOUT.get_or_init(|| on_machine(default_with))
+}
+
+/// How often the live layout is asked.
+const FOLLOW_EVERY: Duration = Duration::from_secs(1);
+
+/// The default layout while the program runs (KEY-071): the layout the user has switched to if the session can say
+/// it, else the one of `default_layout` (read once at the start). Asked once a second, not every frame.
+pub struct Follower {
+    base: Layout,
+    asked: Option<Instant>,
+    current: Layout,
+}
+
+impl Follower {
+    pub fn new(base: Layout) -> Self {
+        Follower { base, asked: None, current: base }
+    }
+
+    /// The layout at `now`, asking `read` (the live layout) when the last question is a second old.
+    pub fn poll_with(&mut self, now: Instant, read: &dyn Fn() -> Option<Layout>) -> Layout {
+        if self.asked.is_none_or(|at| now.saturating_duration_since(at) >= FOLLOW_EVERY) {
+            self.asked = Some(now);
+            self.current = read().unwrap_or(self.base);
+        }
+        self.current
+    }
+
+    /// The layout at `now`, asking this machine.
+    pub fn poll(&mut self, now: Instant) -> Layout {
+        self.poll_with(now, &|| on_machine(live_with))
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::input_source::testdata;
     use super::*;
     use std::collections::HashMap;
+
+    const SOURCES: &str = "/org/gnome/desktop/input-sources/sources";
+    const MRU: &str = "/org/gnome/desktop/input-sources/mru-sources";
 
     /// A fake machine: variables, text files, binary files and registry values by name.
     #[derive(Default)]
@@ -175,15 +240,25 @@ mod tests {
         files: Vec<(String, &'static str)>,
         bins: Vec<(String, Vec<u8>)>,
         registry: Vec<(&'static str, &'static str, &'static str)>,
+        live: Option<&'static str>,
     }
 
     impl Fake {
-        fn layout(&self, system: System) -> Layout {
+        fn probe_with<R>(&self, system: System, f: impl FnOnce(&Probe) -> R) -> R {
             let env: HashMap<String, String> = self.env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
             let files: HashMap<String, String> = self.files.iter().map(|(k, v)| (k.clone(), v.to_string())).collect();
             let bins: HashMap<String, Vec<u8>> = self.bins.iter().cloned().collect();
             let registry = |key: &str, name: &str| self.registry.iter().find(|(k, n, _)| *k == key && *n == name).map(|(_, _, v)| v.to_string());
-            default_with(&Probe { system, env: &|k| env.get(k).cloned(), file: &|k| files.get(k).cloned(), bin: &|k| bins.get(k).cloned(), registry: &registry })
+            let live = || self.live.map(str::to_string);
+            f(&Probe { system, env: &|k| env.get(k).cloned(), file: &|k| files.get(k).cloned(), bin: &|k| bins.get(k).cloned(), registry: &registry, live: &live })
+        }
+
+        fn layout(&self, system: System) -> Layout {
+            self.probe_with(system, default_with)
+        }
+
+        fn live_layout(&self, system: System) -> Option<Layout> {
+            self.probe_with(system, live_with)
         }
     }
 
@@ -308,7 +383,7 @@ mod tests {
         let moved = Fake { env: vec![("XDG_CONFIG_HOME", "/home/u/.cfg")], files: vec![(std::path::Path::new("/home/u/.cfg").join("kxkbrc").to_string_lossy().into_owned(), "LayoutList=es\n")], ..Fake::default() };
         assert_eq!(moved.layout(System::Linux), Layout::Spanish);
         // GNOME: the first xkb input source of the dconf file, a variant after a plus sign
-        let dconf = b"\0\0input-sources\0sources\0\x01xkb\0us+intl\0".to_vec();
+        let dconf = testdata::dconf(&[(SOURCES, &[("xkb", "us+intl")])]);
         let gnome = Fake { env: vec![("HOME", "/home/u")], bins: vec![(config(&["dconf", "user"]), dconf)], files: vec![system.clone()], ..Fake::default() };
         assert_eq!(gnome.layout(System::Linux), Layout::UsIntl);
         // the variable of a compositor is read before both, and a desktop with no layout of the view goes on to the files
@@ -322,5 +397,66 @@ mod tests {
         assert_eq!(from_xkb("de+nodeadkeys"), Some(Layout::German));
         assert_eq!(from_xkb("us+altgr-intl"), Some(Layout::UsIntl));
         assert_eq!(from_xkb("us+dvorak"), Some(Layout::Us));
+    }
+
+    // spec: KEY-071
+    #[test]
+    fn key_071_windows_and_macos_ask_the_session_and_the_registry_or_plist_is_only_the_start() {
+        let preload = r"Keyboard Layout\Preload";
+        let win = Fake { registry: vec![(preload, "1", "00000407")], live: Some("0000040C"), ..Fake::default() };
+        assert_eq!(win.layout(System::Windows), Layout::German, "the configured layout does not look at the session");
+        assert_eq!(win.live_layout(System::Windows), Some(Layout::French), "the layout switched to wins");
+        assert_eq!(Fake { live: Some("00020409"), ..Fake::default() }.live_layout(System::Windows), Some(Layout::UsIntl));
+        assert_eq!(Fake { live: Some("00000419"), ..Fake::default() }.live_layout(System::Windows), None, "Russian has no table");
+        assert_eq!(Fake::default().live_layout(System::Windows), None);
+        let mac = Fake { live: Some("com.apple.keylayout.Italian"), ..Fake::default() };
+        assert_eq!(mac.live_layout(System::MacOs), Some(Layout::Italian));
+        assert_eq!(Fake { live: Some("com.apple.keylayout.Russian"), ..Fake::default() }.live_layout(System::MacOs), None);
+        // the answer of one system is not read on another
+        assert_eq!(win.live_layout(System::Linux), None);
+        assert_eq!(mac.live_layout(System::Linux), None);
+    }
+
+    // spec: KEY-072
+    #[test]
+    fn key_072_gnome_follows_its_most_recently_used_source_unless_another_desktop_names_a_layout() {
+        let dconf = testdata::dconf(&[(SOURCES, &[("xkb", "de"), ("xkb", "us")]), (MRU, &[("xkb", "us"), ("xkb", "de")])]);
+        let gnome = Fake { env: vec![("HOME", "/home/u")], bins: vec![(config(&["dconf", "user"]), dconf)], ..Fake::default() };
+        assert_eq!(gnome.layout(System::Linux), Layout::German, "the default is the configured source");
+        assert_eq!(gnome.live_layout(System::Linux), Some(Layout::Us), "the live layout is the one used last");
+        // the variable of a compositor or KDE's list names a layout: the dconf file of another desktop is not read
+        let var = Fake { env: vec![("HOME", "/home/u"), ("XKB_DEFAULT_LAYOUT", "fr")], bins: gnome.bins.clone(), ..Fake::default() };
+        assert_eq!(var.live_layout(System::Linux), None);
+        let kde = Fake { env: vec![("HOME", "/home/u")], files: vec![(config(&["kxkbrc"]), "LayoutList=it\n")], bins: gnome.bins.clone(), ..Fake::default() };
+        assert_eq!(kde.live_layout(System::Linux), None);
+        assert_eq!(kde.layout(System::Linux), Layout::Italian);
+        // no file, no home, a source with no layout of the view
+        assert_eq!(Fake::default().live_layout(System::Linux), None);
+        let russian = Fake { env: vec![("HOME", "/home/u")], bins: vec![(config(&["dconf", "user"]), testdata::dconf(&[(MRU, &[("xkb", "ru")])]))], ..Fake::default() };
+        assert_eq!(russian.live_layout(System::Linux), None);
+    }
+
+    // spec: KEY-071
+    #[test]
+    fn key_071_the_follower_asks_once_a_second_and_falls_back_to_the_start_layout() {
+        use std::cell::Cell;
+        let t0 = Instant::now();
+        let asked = Cell::new(0);
+        let answer = Cell::new(Some(Layout::French));
+        let read = || {
+            asked.set(asked.get() + 1);
+            answer.get()
+        };
+        let mut f = Follower::new(Layout::German);
+        assert_eq!(f.poll_with(t0, &read), Layout::French, "the first poll asks at once");
+        answer.set(Some(Layout::Italian));
+        assert_eq!(f.poll_with(t0 + Duration::from_millis(900), &read), Layout::French, "within the second: the last answer");
+        assert_eq!(asked.get(), 1);
+        assert_eq!(f.poll_with(t0 + Duration::from_millis(1000), &read), Layout::Italian, "a second later: asked again");
+        answer.set(None);
+        assert_eq!(f.poll_with(t0 + Duration::from_secs(5), &read), Layout::German, "no answer: the layout the program started with");
+        assert_eq!(asked.get(), 3);
+        // a clock that goes back keeps the last answer rather than panicking
+        assert_eq!(f.poll_with(t0, &read), Layout::German);
     }
 }

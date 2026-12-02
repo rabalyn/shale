@@ -620,6 +620,8 @@ pub struct ShaleApp {
     pub keymap_view: crate::keymap_view::State,
     /// The layout the keymap view starts with (KEY-066): `new`, the real start, reads it from the machine, `build` gives US.
     pub default_layout: crate::keymap_view::Layout,
+    /// Follows the layout the user switches to while the program runs (KEY-071): none in `build`, which reads no machine.
+    pub layout_follow: Option<crate::keymap_view::Follower>,
     /// The mode and sort of the Unlinked notes tab and its list (NAV-072).
     pub unlinked: crate::unlinked::Unlinked,
     pub tasks: TasksFilter,
@@ -786,6 +788,8 @@ impl ShaleApp {
         let mut app = Self::build_with(opts, persist, persist.then_some(&cc.egui_ctx));
         // the one place the machine is read for the keyboard layout (KEY-066): `build`, which the tests use, has US
         app.default_layout = crate::keymap_view::default_layout();
+        // a screenshot run keeps the layout it starts with, so the pictures do not depend on what the keyboard is set to
+        app.layout_follow = persist.then(|| crate::keymap_view::Follower::new(app.default_layout));
         if scripted {
             // icon buttons tell the script their tooltips (BUILD-007), kept in this window's context
             crate::script::collect_hints(&cc.egui_ctx);
@@ -1004,6 +1008,7 @@ impl ShaleApp {
             boards: Default::default(),
             keymap_view: Default::default(),
             default_layout: crate::keymap_view::Layout::Us,
+            layout_follow: None,
             unlinked: Default::default(),
             tasks: TasksFilter::default(),
             graphs: Graphs::new(),
@@ -3914,7 +3919,10 @@ impl ShaleApp {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title_applied = title;
         }
-        // the defaults of the keyboard layout in use (KEY-069)
+        // the layout the user switched to is the default (KEY-071), and with it the defaults of the layout (KEY-069)
+        if let Some(follow) = &mut self.layout_follow {
+            self.default_layout = follow.poll(std::time::Instant::now());
+        }
         self.keymap.set_layout(self.cfg.keyboard_layout(self.default_layout));
         self.keyboard_guard(ui.ctx());
         self.search_worker.begin_frame(ui.ctx());
