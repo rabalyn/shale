@@ -28,6 +28,7 @@ How they work: [ADR-0001](../decisions/0001-spec-driven-development.md).
 | [notifications.md](notifications.md) | The notification center: the bus, privacy, the recent list and bell, the banner, opening, shortcuts, settings, the sources Tasks, Calendar reminders, Mail, Feeds | NOTIF |
 | [zammad.md](zammad.md) | Zammad tickets as notes: account and token, queries, seed and incremental sync, the notes, quote levels, the ticket cards, contacts and their matching, address-book views, privacy guards, the test stack | ZAM |
 | [addons.md](addons.md) | The addons folder: one folder below the vault root for everything a source syncs or imports, its no-escape checks, the dated layout, the web clipper's change, the one-time move of existing vaults | ADDON |
+| [dms.md](dms.md) | Paperless-ngx documents: the seam shaped like the Source Protocol, the test stack, the client, settings, `[[d` completion, download into the vault, upload, recognising links (Proposed, all SHOULD BE) | DMS |
 | [mail.md](mail.md) | Local mail store, IMAP account and sync, flags and moves, sending, signing and encrypting | MAIL |
 | [open-points.md](open-points.md) | Undecided questions (open work: GitHub issues) | OPEN |
 
