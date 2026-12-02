@@ -986,7 +986,7 @@ pub(crate) fn must_link(target: &Path, link: &Path) {
 /// A junction `link` to the folder `target` (Windows: no privilege is needed for one), or a failed test.
 #[cfg(windows)]
 pub(crate) fn must_junction(target: &Path, link: &Path) {
-    let out = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(target).output().expect("cmd runs");
+    let out = crate::program::unconfined("cmd", crate::program::Why::TestOnly).arg("/C").arg("mklink").arg("/J").arg(link).arg(target).output().expect("cmd runs");
     assert!(out.status.success(), "mklink /J failed: {}", String::from_utf8_lossy(&out.stdout));
 }
 

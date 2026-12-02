@@ -39,6 +39,15 @@ pub fn load_state(root: &Path) -> State {
     crate::fsutil::read(root.join(STATE_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+/// A push that stops at the error `e` keeps the state of what it already pushed (XWIKI-003); when that cannot be
+/// saved either, the error says so, since the next push then takes those pages for pages changed in the XWiki.
+pub(super) fn stopped(root: &Path, state: &State, mut e: Error) -> Error {
+    if let Err(saved) = save_state(root, state) {
+        e.message.push_str(&format!("; and what was already pushed could not be recorded: {saved}"));
+    }
+    e
+}
+
 pub fn save_state(root: &Path, state: &State) -> Result<(), String> {
     let text = serde_json::to_string_pretty(state).map_err(|e| e.to_string())? + "\n";
     let path = root.join(STATE_FILE);
@@ -179,10 +188,7 @@ fn push_pages(plan: &Plan, r: &Run, state: &mut State, out: &mut Outcome) -> Res
                             out.failed.push((reference, e.message));
                             continue;
                         }
-                        Err(e) => {
-                            save_state(root, state).ok();
-                            return Err(e);
-                        }
+                        Err(e) => return Err(stopped(root, state, e)),
                     }
                 }
             }
@@ -204,10 +210,7 @@ fn push_pages(plan: &Plan, r: &Run, state: &mut State, out: &mut Outcome) -> Res
                     sent += 1;
                 }
                 Err(e) if e.kind == Kind::Page || e.kind == Kind::Locked => out.failed.push((reference.clone(), e.message)),
-                Err(e) => {
-                    save_state(root, state).ok();
-                    return Err(e);
-                }
+                Err(e) => return Err(stopped(root, state, e)),
             }
         }
         out.attachments += sent;

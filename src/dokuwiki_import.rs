@@ -1,4 +1,4 @@
-//! The one-time import of a DokuWiki (IMP-077 to IMP-087, #866, [xwiki-evaluation](../docs/xwiki-evaluation.md)): the `data/`
+//! The one-time import of a DokuWiki (IMP-088 to IMP-098, #866, [xwiki-evaluation](../docs/xwiki-evaluation.md)): the `data/`
 //! folder of a DokuWiki, as a tar or a folder, becomes a folder of notes in the vault, its media files go to the media folder
 //! of the vault (VAULT-053), and a report note says what could not be converted. It is the first step of the way DokuWiki → Shale
 //! → XWiki.

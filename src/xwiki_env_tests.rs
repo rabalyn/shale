@@ -1,4 +1,4 @@
-//! Tests against the stock XWiki of `tests/xwiki-env/` (DEV-098, #867): the XWiki version of the office, pinned, with no
+//! Tests against the stock XWiki of `tests/xwiki-env/` (DEV-100, #867): the XWiki version of the office, pinned, with no
 //! extension, its made-up seed pages and the logins. They are ignored unless asked for, because they
 //! need the containers:
 //!
@@ -47,10 +47,10 @@ fn between<'a>(xml: &'a str, tag: &str) -> &'a str {
     &xml[from..from + xml[from..].find(&close).unwrap_or_else(|| panic!("no </{tag}> in {xml}"))]
 }
 
-// spec: DEV-098
+// spec: DEV-100
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
-fn dev_098_the_stack_is_the_pinned_stock_xwiki_and_has_its_seeded_pages() {
+fn dev_100_the_stack_is_the_pinned_stock_xwiki_and_has_its_seeded_pages() {
     crate::env_lock::hold(); // the machine-wide lock of the podman stacks (DEV-034)
     let root = call(&account(USER), "GET", "/", "");
     assert_eq!(root.status, 200, "{}", root.body);
@@ -67,10 +67,10 @@ fn dev_098_the_stack_is_the_pinned_stock_xwiki_and_has_its_seeded_pages() {
     assert!(between(&home.body, "version").contains('.') && between(&home.body, "author").starts_with("XWiki."));
 }
 
-// spec: DEV-098
+// spec: DEV-100
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
-fn dev_098_writing_asks_for_a_login_and_a_page_is_made_updated_and_removed_with_basic_auth() {
+fn dev_100_writing_asks_for_a_login_and_a_page_is_made_updated_and_removed_with_basic_auth() {
     crate::env_lock::hold();
     let path = format!("/wikis/xwiki/spaces/{SCRATCH}/pages/WebHome");
     // no login and a wrong password are refused; reading is open

@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (owner decisions of 2026-12-01 on #864); the login method is open (OPEN-023)
 - **Date**: 2026-12-01
-- **Specs**: [XWIKI-001 to XWIKI-046](../spec/xwiki-export.md), IMP-077 to IMP-087 (the DokuWiki import), DEV-098 (the test stack)
+- **Specs**: [XWIKI-001 to XWIKI-046](../spec/xwiki-export.md), IMP-088 to IMP-098 (the DokuWiki import), DEV-100 (the test stack)
 - **Issues**: rabalyn/shale#864 (research), #869 (export), #866 (DokuWiki import), #867 (test stack), #868 (HTTP client)
 - **Research**: [xwiki-evaluation.md](../xwiki-evaluation.md)
 
@@ -17,7 +17,7 @@ login and the conflicts with edits made in the XWiki.
 ## Decision
 
 1. **The way is DokuWiki → Shale → XWiki** (option A of the research; owner decision). The DokuWiki's `data/` is imported once
-   into a vault (IMP-077 to IMP-087), and the regular export does the migration as its first push, so the migration runs
+   into a vault (IMP-088 to IMP-098), and the regular export does the migration as its first push, so the migration runs
    the code that runs every day after it. The page history does not move; the current text is enough. The alternative (XWiki's
    own DokuWiki importer on a throw-away XWiki, then a XAR import by an admin, then a reader for XWiki syntax) costs more
    and is worth it only if the history must survive.
@@ -50,7 +50,7 @@ login and the conflicts with edits made in the XWiki.
    its people have no XWiki password, and Basic fails; the owner finds out whether a local password can be had (a local
    account, or a local password for the existing one: a one-time admin action, not a new dependency). If it cannot, the
    login method needs a new decision and this ADR is amended.
-10. **The tests run against a real stock XWiki**, in a podman stack (`tests/xwiki-env/`, DEV-098), pinned to the office's version, 18.4.8 (the owner's answer of
+10. **The tests run against a real stock XWiki**, in a podman stack (`tests/xwiki-env/`, DEV-100), pinned to the office's version, 18.4.8 (the owner's answer of
     2026-12-02, OPEN-024: it started as the LTS 17.10.15).
 
 ## Consequences

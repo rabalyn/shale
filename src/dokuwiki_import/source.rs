@@ -1,4 +1,4 @@
-//! Reading the source of a DokuWiki import (IMP-077, IMP-078): a tar (`.tar`, `.tar.gz`, `.tgz`) or a folder with the
+//! Reading the source of a DokuWiki import (IMP-088, IMP-089): a tar (`.tar`, `.tar.gz`, `.tgz`) or a folder with the
 //! pages, the media, the meta files and the configuration of a DokuWiki. The source is hostile input: the archive is
 //! unpacked by the one checked reader of the program (no path out of the folder, no link, no device, no name twice, sizes and counts
 //! limited), a folder is walked without following a link and refused when it holds one, and every file that is read has a size

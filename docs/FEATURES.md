@@ -251,7 +251,7 @@ section of Settings → Keybindings that holds them.
   carousel and the vault's own), filtered as you type; Enter or Tab writes the type and the `]`
   (EDIT-169). A `!` at the start of a line (after blanks only) opens a menu of insert actions: image
   carousel, callout, embed a file; never for the `!` at the end of a sentence (EDIT-170). The toolbar
-  has an image carousel button (`note.carousel`, no default key) and a callout button with a menu of the 13 types (`note.callout`, no default key; EDIT-194).
+  has an image carousel button (`note.carousel`, no default key) and a callout button with a menu of the 13 types (`note.callout`, no default key; EDIT-200).
 
   ![The Callout button of the toolbar with its menu of the 13 types](userguide/z_media/screenshots/editor-callout-menu.png)
 - **The media folder is a vault setting** (VAULT-053, VAULT-054, CFG-091, #924): where Shale saves the files it makes for a note
@@ -1350,7 +1350,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   "Markdown note"), not an attachment (IMP-033). When it has headings but no `#`, a box "Lift headings
   (## → #, ### → ##, …)" is ticked: all headings move up so that the highest becomes `#`; code and front
   matter stay as they are (IMP-034).
-- **A DokuWiki** is imported once with `shale import dokuwiki <tar or folder> --folder <new folder>`: namespaces become folders, start pages folder notes, DokuWiki syntax Markdown, media go to the vault's media folder, the plugins note, wrap, tag, folded, mermaid and include are mapped, and a report note lists what stayed as text or has no clean Markdown form. The source is hostile input (bounded, no links or device files) and nothing is written when anything fails (IMP-077 to IMP-087, CLI-039).
+- **A DokuWiki** is imported once with `shale import dokuwiki <tar or folder> --folder <new folder>`: namespaces become folders, start pages folder notes, DokuWiki syntax Markdown, media go to the vault's media folder, the plugins note, wrap, tag, folded, mermaid and include are mapped, and a report note lists what stayed as text or has no clean Markdown form. The source is hostile input (bounded, no links or device files) and nothing is written when anything fails (IMP-088 to IMP-098, CLI-039).
 - **Word files** (`.docx`) become notes through **pandoc** when you turn that on in Settings →
   Import and pandoc is installed (`sudo pacman -S pandoc-cli` / `sudo apt install pandoc`, `brew
   install pandoc`, `winget install JohnMacFarlane.Pandoc`); Shale finds it in `PATH` and the usual

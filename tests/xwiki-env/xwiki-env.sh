@@ -1,5 +1,5 @@
 #!/bin/sh
-# Helper for Shale's XWiki test environment (DEV-098, #867): a stock XWiki Standard (the version of the office's
+# Helper for Shale's XWiki test environment (DEV-100, #867): a stock XWiki Standard (the version of the office's
 # XWiki, pinned in compose.yaml, no extension) on PostgreSQL, on 127.0.0.1:18080 only, with made-up pages. It is what the XWiki export
 # (#869) is tested against. Usage: ./xwiki-env.sh up | down | reset | status | logs
 #   up      write .work/xwiki.cfg (the image's own xwiki.cfg plus the password of `superadmin`), start the containers,

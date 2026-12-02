@@ -1,4 +1,4 @@
-//! IMP-080 (blocks), IMP-085 (the plugins that are mapped and those that are reported) of the DokuWiki import.
+//! IMP-091 (blocks), IMP-096 (the plugins that are mapped and those that are reported) of the DokuWiki import.
 
 use super::inline::{Cx, Finding, MediaLink};
 use super::names::Names;
@@ -17,9 +17,9 @@ fn conv(text: &str) -> String {
     conv_on("start", text, &[]).body
 }
 
-// spec: IMP-080
+// spec: IMP-091
 #[test]
-fn imp_080_headings_count_the_other_way_and_rules_and_paragraphs_are_kept() {
+fn imp_091_headings_count_the_other_way_and_rules_and_paragraphs_are_kept() {
     assert_eq!(conv("====== One ======\n===== Two =====\n==== Three ====\n=== Four ===\n== Five ==\n"), "# One\n\n## Two\n\n### Three\n\n#### Four\n\n##### Five\n");
     // the closing run may be shorter or missing
     assert_eq!(conv("===== Two ==\n===== Bare\n"), "## Two\n\n## Bare\n");
@@ -28,9 +28,9 @@ fn imp_080_headings_count_the_other_way_and_rules_and_paragraphs_are_kept() {
     assert_eq!(conv("- not a list in DokuWiki\n# not a heading\n3. not a list\n"), "\\- not a list in DokuWiki\n\\# not a heading\n3\\. not a list\n");
 }
 
-// spec: IMP-080
+// spec: IMP-091
 #[test]
-fn imp_080_lists_nest_by_their_indent_and_ordered_and_unordered_mix() {
+fn imp_091_lists_nest_by_their_indent_and_ordered_and_unordered_mix() {
     let text = "  * one\n    * one a\n    * one b\n  * two\n  - first\n    - nested first\n  - second\n    * bullet below a number\n\nafter\n";
     assert_eq!(conv(text), "- one\n  - one a\n  - one b\n- two\n1. first\n   1. nested first\n1. second\n   - bullet below a number\n\nafter\n");
     // an indent that jumps is one level deeper, not two
@@ -39,9 +39,9 @@ fn imp_080_lists_nest_by_their_indent_and_ordered_and_unordered_mix() {
     assert_eq!(conv("before\n  * item\nafter\n"), "before\n\n- item\n\nafter\n");
 }
 
-// spec: IMP-080
+// spec: IMP-091
 #[test]
-fn imp_080_code_blocks_keep_their_text_and_language_and_a_fence_that_cannot_end_early() {
+fn imp_091_code_blocks_keep_their_text_and_language_and_a_fence_that_cannot_end_early() {
     assert_eq!(conv("<code>\nplain  text\n  indented\n</code>\n"), "```\nplain  text\n  indented\n```\n");
     assert_eq!(conv("<code rust Title>\nfn main() {}\n</code>\n"), "```rust\nfn main() {}\n```\n");
     assert_eq!(conv("<file>\nfile content\n</file>\n"), "```\nfile content\n```\n");
@@ -56,24 +56,24 @@ fn imp_080_code_blocks_keep_their_text_and_language_and_a_fence_that_cannot_end_
     assert!(c.body.contains("never closed") && !c.body.contains("```"), "{}", c.body);
 }
 
-// spec: IMP-080
+// spec: IMP-091
 #[test]
-fn imp_080_php_and_html_blocks_are_kept_as_code_and_reported() {
+fn imp_091_php_and_html_blocks_are_kept_as_code_and_reported() {
     let c = conv_on("p", "<php>\necho 1;\n</php>\n\n<HTML>\n<b>x</b>\n</HTML>\n", &[]);
     assert_eq!(c.body, "```php\necho 1;\n```\n\n```html\n<b>x</b>\n```\n");
     assert!(c.findings.iter().any(|f| matches!(f, Finding::Lossy(w) if w.contains("<php>"))), "{:?}", c.findings);
     assert!(c.findings.iter().any(|f| matches!(f, Finding::Lossy(w) if w.contains("<html>"))), "{:?}", c.findings);
 }
 
-// spec: IMP-080
+// spec: IMP-091
 #[test]
-fn imp_080_quotes_keep_their_depth_and_end_with_the_text_that_is_not_one() {
+fn imp_091_quotes_keep_their_depth_and_end_with_the_text_that_is_not_one() {
     assert_eq!(conv("before\n> one\n>> two\n> three\nafter\n"), "before\n\n> one\n>> two\n> three\n\nafter\n");
 }
 
-// spec: IMP-080
+// spec: IMP-091
 #[test]
-fn imp_080_a_plain_table_is_a_markdown_table_with_its_header_row_and_alignment() {
+fn imp_091_a_plain_table_is_a_markdown_table_with_its_header_row_and_alignment() {
     let text = "^ Name ^ Size ^\n| a | 1 |\n|  b  |  2 |\n";
     assert_eq!(conv(text), "| Name | Size |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n");
     // alignment is set by two spaces on a side of the header text
@@ -86,9 +86,9 @@ fn imp_080_a_plain_table_is_a_markdown_table_with_its_header_row_and_alignment()
     assert_eq!(conv("^ A ^ B ^ C ^\n| 1 | 2 |\n"), "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 |  |\n");
 }
 
-// spec: IMP-080
+// spec: IMP-091
 #[test]
-fn imp_080_merged_cells_make_an_html_table_and_say_so() {
+fn imp_091_merged_cells_make_an_html_table_and_say_so() {
     let c = conv_on("p", "^ Wide header  ^^\n| a | b |\n| c | d |\n", &[]);
     assert_eq!(c.body, "<table>\n<tr><th colspan=\"2\">Wide header</th></tr>\n<tr><td>a</td><td>b</td></tr>\n<tr><td>c</td><td>d</td></tr>\n</table>\n");
     assert!(c.findings.iter().any(|f| matches!(f, Finding::Lossy(w) if w.contains("HTML table"))), "{:?}", c.findings);
@@ -97,15 +97,15 @@ fn imp_080_merged_cells_make_an_html_table_and_say_so() {
     assert_eq!(r.body, "<table>\n<tr><th>A</th><th>B</th></tr>\n<tr><td rowspan=\"3\">one</td><td>x</td></tr>\n<tr><td>y</td></tr>\n<tr><td>z</td></tr>\n</table>\n");
 }
 
-// spec: IMP-080
+// spec: IMP-091
 #[test]
-fn imp_080_footnotes_become_markdown_footnotes_at_the_end() {
+fn imp_091_footnotes_become_markdown_footnotes_at_the_end() {
     assert_eq!(conv("A claim((Its source, **bold**.)) and another((Second.)).\n"), "A claim[^1] and another[^2].\n\n[^1]: Its source, **bold**.\n[^2]: Second.\n");
 }
 
-// spec: IMP-085
+// spec: IMP-096
 #[test]
-fn imp_085_wrap_and_note_become_callouts_that_nest_and_other_wraps_only_lay_out() {
+fn imp_096_wrap_and_note_become_callouts_that_nest_and_other_wraps_only_lay_out() {
     assert_eq!(conv("<note>\nA plain note.\n</note>\n"), "> [!note]\n> A plain note.\n");
     assert_eq!(conv("<note tip>Tip text.</note>\n"), "> [!tip]\n> Tip text.\n");
     assert_eq!(conv("<note important>\nI\n</note>\n\n<note warning>\nW\n</note>\n"), "> [!important]\n> I\n\n> [!warning]\n> W\n");
@@ -123,17 +123,17 @@ fn imp_085_wrap_and_note_become_callouts_that_nest_and_other_wraps_only_lay_out(
     assert!(conv("<WRAP info>\nnever closed\n").contains("never closed"));
 }
 
-// spec: IMP-085
+// spec: IMP-096
 #[test]
-fn imp_085_folded_becomes_details_and_mermaid_a_mermaid_fence() {
+fn imp_096_folded_becomes_details_and_mermaid_a_mermaid_fence() {
     assert_eq!(conv("++++ More details|\nHidden **text**.\n++++\n"), "<details>\n<summary>More details</summary>\n\nHidden **text**.\n\n</details>\n");
     assert_eq!(conv("++++ Outer|\n++++ Inner|\ndeep\n++++\n++++\n"), "<details>\n<summary>Outer</summary>\n\n<details>\n<summary>Inner</summary>\n\ndeep\n\n</details>\n\n</details>\n");
     assert_eq!(conv("<mermaid>\ngraph TD; A-->B;\n</mermaid>\n"), "```mermaid\ngraph TD; A-->B;\n```\n");
 }
 
-// spec: IMP-085
+// spec: IMP-096
 #[test]
-fn imp_085_tags_become_properties_and_an_unknown_plugin_stays_as_text_and_is_reported() {
+fn imp_096_tags_become_properties_and_an_unknown_plugin_stays_as_text_and_is_reported() {
     let c = conv_on("p", "Text.\n{{tag>wiki \"two words\" office}}\n~~NOTOC~~\n", &[]);
     assert_eq!(c.body, "Text.\n");
     assert_eq!(c.tags, ["wiki", "two words", "office"]);
@@ -148,9 +148,9 @@ fn imp_085_tags_become_properties_and_an_unknown_plugin_stays_as_text_and_is_rep
     assert!(i.findings.iter().any(|f| matches!(f, Finding::Broken(w) if w.contains("wiki:gone"))), "{:?}", i.findings);
 }
 
-// spec: IMP-078
+// spec: IMP-089
 #[test]
-fn imp_078_hostile_text_is_converted_in_linear_time_and_with_bounded_nesting() {
+fn imp_089_hostile_text_is_converted_in_linear_time_and_with_bounded_nesting() {
     let started = std::time::Instant::now();
     // many tags that are never closed, nested containers far beyond the limit, a thousand footnote marks, long runs of markup
     let mut text = String::new();

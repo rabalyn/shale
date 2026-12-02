@@ -1,4 +1,4 @@
-//! DokuWiki syntax to Markdown, the block part (IMP-080, IMP-085): headings, lists, code, tables, quotes, rules and the
+//! DokuWiki syntax to Markdown, the block part (IMP-091, IMP-096): headings, lists, code, tables, quotes, rules and the
 //! containers of the wrap, note and folded plugins. The text of every line goes through [`Inline`].
 //!
 //! The text is hostile (an imported wiki can hold anything): every pass is linear in the size of the page, the matching of

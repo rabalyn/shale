@@ -117,7 +117,7 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     Ok(Outcome { warnings, failed, exit: Some(exit), ..Outcome::new(text, data) })
 }
 
-/// `import dokuwiki <source> --folder <folder>` (CLI-039, IMP-077): the data of a DokuWiki, a tar or a folder, becomes a folder
+/// `import dokuwiki <source> --folder <folder>` (CLI-039, IMP-088): the data of a DokuWiki, a tar or a folder, becomes a folder
 /// of notes, its media files go to the media folder, and a report note lists what could not be converted. Under the exclusive
 /// vault lock (CLI-013). `--dry-run` reads and converts everything and says what would be made.
 pub fn dokuwiki(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
@@ -237,7 +237,7 @@ mod tests {
         drop(window);
     }
 
-    // spec: CLI-039, IMP-077, IMP-086
+    // spec: CLI-039, IMP-088, IMP-097
     #[test]
     fn cli_039_import_dokuwiki_makes_a_folder_of_notes_and_a_dry_run_makes_nothing() {
         let (d, v) = world("cli-dokuwiki");

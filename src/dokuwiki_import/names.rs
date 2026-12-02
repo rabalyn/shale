@@ -1,4 +1,4 @@
-//! Names of a DokuWiki (IMP-079, IMP-082): the id of a page from its file, DokuWiki's own cleaning of
+//! Names of a DokuWiki (IMP-090, IMP-093): the id of a page from its file, DokuWiki's own cleaning of
 //! a typed link target, the relative forms of a link (`.:page`, `..:page`, `ns:`), and the file name
 //! a note gets in the vault.
 
