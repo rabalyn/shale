@@ -35,7 +35,7 @@ Shale is a native Rust notes app. These rules are binding; the full versions are
   naming the commit); comment on an issue when you make partial progress or the plan changes. A
   SHOULD BE row names its issue; flipping it to IS NOW closes the issue.
 - **Your final report** lists the issues you opened, commented on or closed.
-- **Landing changes** (FORGE-010, FORGE-011, FORGE-031, [ADR-0016](docs/decisions/0016-local-landing.md)):
+- **Landing changes** (FORGE-010, FORGE-011, FORGE-033, [ADR-0016](docs/decisions/0016-local-landing.md)):
   `main` changes only through `scripts/land.sh <branch>…`, which merges each branch into the
   current `origin/main`, runs fmt, clippy (Linux, and macOS and Windows via `scripts/cross-check.sh`), `cargo nextest run` (and the podman suites when CalDAV or mail
   code changed) and pushes `main` when all pass; one landing at a time. It then fast-forwards the
@@ -94,7 +94,7 @@ This file is read by opencode and by Claude desktop alike; several sessions of b
   subagents from one session in batch mode, the rule for every orchestrator: lanes branch from and merge into one
   local `dev/<name>`, checked with fmt, clippy and targeted tests (never `land.sh`, #974); when the batch is done,
   merge `origin/main` in, resolve conflicts yourself, re-check, then send the main orchestrator `ready: dev/<name> at <sha>, issues #…` and idle. No landing per lane, and only
-  the main orchestrator lands (`dev/integration`, FORGE-031).
+  the main orchestrator lands (`dev/integration`, FORGE-033).
 
 ## Specs first (ADR-0001)
 
