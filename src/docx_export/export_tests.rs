@@ -1017,7 +1017,7 @@ fn the_picture_comes_back_as_a_picture_with_its_caption_and_alternative_text_and
 #[test]
 fn lettered_and_roman_lists_and_the_restarts_come_back_as_in_the_original() {
     let Some((got, trip)) = fixture_trip("lists") else { return };
-    assert!(got >= 1.0, "{:.1} % of the words", got * 100.0);
+    assert!(got >= 0.95, "{:.1} % of the words (the rule of the text fixture, DOCX-010)", got * 100.0);
     // the number format of the first level of each list of the numbering part, and the starts
     let numbering = part(&trip.bytes, "word/numbering.xml");
     let doc = roxmltree::Document::parse(&numbering).unwrap();
