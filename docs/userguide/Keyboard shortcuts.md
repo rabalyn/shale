@@ -36,6 +36,7 @@ German), French AZERTY, Spanish, Italian, Nordic (Swedish, Finnish, Norwegian, D
 changes to the shape those keyboards usually have (ISO, with the tall Enter and the key left of Z, or ANSI). It is a global
 setting, saved only when it differs from your default: Shale starts with the layout of your system where it can read it
 (on Windows the first keyboard layout of your user, on macOS the current input source, on Linux the KDE or GNOME setting or the X11 or console setting), otherwise with the layout of your language, otherwise US.
+While Shale runs it follows the layout you switch to with the keys, where your system can tell it: on Windows and macOS always, on GNOME the one you used last; on KDE, Sway, Hyprland and other Linux desktops the layout of your settings stays until you choose another in the row **Layout**, which also stops the following.
 
 Where a default shortcut sits on a key your layout types only with AltGr (a bracket or the backslash on a German, French, Spanish, Italian or Nordic keyboard), Shale uses another default there: Split right is **Ctrl+F6**, the next attachment of a mail is **N**, and on a Mac Back and Forward are **Ctrl+Alt+Z** and **Ctrl+Alt+X**. A key you set yourself is never changed; choosing another layout in the Layout row changes these defaults with it.
 
