@@ -37,6 +37,12 @@ pub struct Saved {
     /// the notes of the Zammad tickets (`type: zammad-ticket`) and the files in their `<number> files` folders (ZAM-085):
     /// part of the lines above, shown apart; None when the vault has no such note
     pub zammad: Option<Line>,
+    /// the notes that saved social posts made (`type: social-post`) and the files in `z_media/` they link, each counted
+    /// once (#905, USE-033): part of the lines above, shown apart; None when the vault has no such note
+    pub social: Option<Line>,
+    /// the notes that web clips made (`type: web-clip`) and the files in `z_media/` they link, each counted once (#906,
+    /// USE-034): part of the lines above, shown apart; None when the vault has no such note
+    pub clips: Option<Line>,
     /// the stores of the Matrix accounts (CHAT-427)
     #[cfg(feature = "matrix")]
     pub matrix: Vec<crate::matrix::usage::StoreUsage>,
@@ -111,8 +117,8 @@ type Largest = Vec<(PathBuf, u64)>;
 /// Count the vault (USE-002, USE-003): the lines, the largest files and folders (the tests' view of [`count`]).
 #[cfg(test)]
 pub fn vault(root: &Path) -> (Vec<Line>, Largest, Largest) {
-    let (lines, files, folders, _, _) = count(root);
-    (lines, files, folders)
+    let c = count(root);
+    (c.lines, c.files, c.folders)
 }
 
 /// The label of the line of the chat archive.
@@ -125,6 +131,7 @@ pub const CHAT_ARCHIVE_LABEL: &str = "Chat archive: notes and the files they lin
 fn chat_archive(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u64>) -> Option<Line> {
     let mut line = Line { label: CHAT_ARCHIVE_LABEL.to_string(), ..Default::default() };
     let mut linked: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let media = crate::media::MediaFolder::load(root);
     for (rel, len) in notes {
         // a look at the first bytes only: the whole note is read when it is an archive note
         let mut head = Vec::new();
@@ -135,22 +142,72 @@ fn chat_archive(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, 
         let Ok(text) = crate::fsutil::read_to_string(root.join(rel)) else { continue };
         line.files += 1;
         line.bytes += len;
-        let mut rest = text.as_str();
-        while let Some(start) = rest.find("[[") {
-            let after = &rest[start + 2..];
-            let Some(end) = after.find("]]") else { break };
-            let target = after[..end].split(['|', '#']).next().unwrap_or_default().trim();
-            let target = Path::new(target);
-            if target.starts_with(crate::media::MEDIA_DIR) && linked.insert(target.to_path_buf()) {
-                if let Some(size) = sizes.get(target) {
-                    line.files += 1;
-                    line.bytes += size;
-                }
-            }
-            rest = &after[end + 2..];
-        }
+        count_linked_media(&text, &media, sizes, &mut linked, &mut line);
     }
     (line.files > 0).then_some(line)
+}
+
+/// Add the files of the media folder that `text` links by their path in the vault to `line`, each once over all the notes
+/// of a line (`linked` remembers them).
+fn count_linked_media(text: &str, media: &crate::media::MediaFolder, sizes: &HashMap<PathBuf, u64>, linked: &mut std::collections::HashSet<PathBuf>, line: &mut Line) {
+    let mut rest = text;
+    while let Some(start) = rest.find("[[") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("]]") else { break };
+        let target = after[..end].split(['|', '#']).next().unwrap_or_default().trim();
+        let target = Path::new(target);
+        if media.holds(target) && linked.insert(target.to_path_buf()) {
+            if let Some(size) = sizes.get(target) {
+                line.files += 1;
+                line.bytes += size;
+            }
+        }
+        rest = &after[end + 2..];
+    }
+}
+
+/// The label of the line of the saved social posts.
+pub const SOCIAL_LABEL: &str = "Saved social posts: notes and the files they link";
+
+/// What the notes of saved social posts (`type: social-post`, SOC-011) and the files they link in the media folder take
+/// (#905, USE-033), each file once. Like the chat archive and the tickets they are the person's notes: there is no button to
+/// delete them.
+fn social_posts(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u64>) -> Option<Line> {
+    typed_notes(root, notes, sizes, "social-post", SOCIAL_LABEL)
+}
+
+/// The label of the line of the web clips.
+pub const CLIPS_LABEL: &str = "Web clips: notes and the files they link";
+
+/// What the notes of web clips (`type: web-clip`, CLIP-036) and the files they link in the media folder take (#906,
+/// USE-034), each file once; no button deletes them, they are the person's notes.
+fn web_clips(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u64>) -> Option<Line> {
+    typed_notes(root, notes, sizes, "web-clip", CLIPS_LABEL)
+}
+
+/// The notes whose front matter says `type: <ty>` and the files of the media folder they link, as one line.
+fn typed_notes(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u64>, ty: &str, label: &str) -> Option<Line> {
+    let mut line = Line { label: label.to_string(), ..Default::default() };
+    let mut linked = std::collections::HashSet::new();
+    let media = crate::media::MediaFolder::load(root);
+    for (rel, len) in notes {
+        let mut head = Vec::new();
+        let looked = crate::fsutil::open_read(root.join(rel)).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 1200), &mut head));
+        if looked.is_err() || !has_type(&String::from_utf8_lossy(&head), ty) {
+            continue;
+        }
+        let Ok(text) = crate::fsutil::read_to_string(root.join(rel)) else { continue };
+        line.files += 1;
+        line.bytes += len;
+        count_linked_media(&text, &media, sizes, &mut linked, &mut line);
+    }
+    (line.files > 0).then_some(line)
+}
+
+/// Whether the front matter at the start of `head` says `type: <ty>`.
+fn has_type(head: &str, ty: &str) -> bool {
+    let values = crate::markdown::front_matter_values(&format!("{head}\n---\n"));
+    values.iter().find(|(key, _)| key == "type").and_then(|(_, v)| v.first()).is_some_and(|v| v == ty)
 }
 
 /// The label of the line of the tickets that the Zammad retention deleted, which this computer remembers (ZAM-047, USE-030).
@@ -195,12 +252,13 @@ fn zammad_tickets(root: &Path, notes: &[(PathBuf, u64)], all: &[(PathBuf, u64)])
 }
 
 /// [`vault`] and the chat archive's and the Zammad tickets' lines, from one walk.
-fn count(root: &Path) -> (Vec<Line>, Largest, Largest, Option<Line>, Option<Line>) {
+fn count(root: &Path) -> Counted {
     let (files, problem) = walk(root);
     let mut lines: Vec<Line> = KINDS.iter().map(|k| Line { label: (*k).to_string(), ..Default::default() }).collect();
     let mut folders: HashMap<PathBuf, u64> = HashMap::new();
     let mut rels = vec![];
     let (mut notes, mut media) = (vec![], HashMap::new());
+    let media_folder = crate::media::MediaFolder::load(root);
     for (abs, len) in files {
         let Ok(rel) = abs.strip_prefix(root) else { continue };
         let k = kind(rel);
@@ -214,9 +272,9 @@ fn count(root: &Path) -> (Vec<Line>, Largest, Largest, Option<Line>, Option<Line
             *folders.entry(d.to_path_buf()).or_default() += len;
             p = d.parent();
         }
-        if k == 0 && !rel.starts_with(crate::media::MEDIA_DIR) && !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
+        if k == 0 && !media_folder.holds(rel) && !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
             notes.push((rel.to_path_buf(), len));
-        } else if rel.starts_with(crate::media::MEDIA_DIR) {
+        } else if media_folder.holds(rel) {
             media.insert(rel.to_path_buf(), len);
         }
         rels.push((rel.to_path_buf(), len));
@@ -227,7 +285,20 @@ fn count(root: &Path) -> (Vec<Line>, Largest, Largest, Option<Line>, Option<Line
     lines.retain(|l| l.files > 0 || l.problem.is_some() || KINDS[..5].contains(&l.label.as_str()));
     let archive = chat_archive(root, &notes, &media);
     let tickets = zammad_tickets(root, &notes, &rels);
-    (lines, largest(rels), largest(folders.into_iter().collect()), archive, tickets)
+    let social = social_posts(root, &notes, &media);
+    let clips = web_clips(root, &notes, &media);
+    Counted { lines, files: largest(rels), folders: largest(folders.into_iter().collect()), archive, tickets, social, clips }
+}
+
+/// What one walk of the vault counted.
+struct Counted {
+    lines: Vec<Line>,
+    files: Largest,
+    folders: Largest,
+    archive: Option<Line>,
+    tickets: Option<Line>,
+    social: Option<Line>,
+    clips: Option<Line>,
 }
 
 fn largest(mut v: Vec<(PathBuf, u64)>) -> Vec<(PathBuf, u64)> {
@@ -287,9 +358,9 @@ pub const LINKED_LABEL: &str = "Outside media linked by this vault";
 /// Everything "Saved" shows (a background job).
 pub fn saved(p: &Places) -> Saved {
     let _flow = tracing::info_span!("flow.data_usage_scan", peer = "app").entered();
-    let (vault, largest_files, largest_folders, chat_archive, zammad) = match &p.vault {
+    let Counted { lines: vault, files: largest_files, folders: largest_folders, archive: chat_archive, tickets: zammad, social, clips } = match &p.vault {
         Some(v) => count(v),
-        None => (vec![], vec![], vec![], None, None),
+        None => Counted { lines: vec![], files: vec![], folders: vec![], archive: None, tickets: None, social: None, clips: None },
     };
     // (only a build with the Matrix client adds its stores)
     #[cfg(feature = "matrix")]
@@ -308,6 +379,8 @@ pub fn saved(p: &Places) -> Saved {
         linked: linked(p),
         chat_archive,
         zammad,
+        social,
+        clips,
         #[cfg(feature = "matrix")]
         matrix,
     }

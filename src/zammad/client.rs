@@ -1,9 +1,9 @@
 //! The Zammad REST client (ADR-0054 §1): read requests only, over the same `curl` chokepoint as CalDAV
-//! and the social accounts (`calendar::dav::request_bytes`: https only, limited redirects, size limits,
+//! and the social accounts (`calendar::http_curl::request_bytes`: https only, limited redirects, size limits,
 //! a timeout; the token goes in `Authorization: Token token=…` on curl's standard input, never on the
 //! command line). The facts it relies on were measured on Zammad 7.2.2 (`docs/zammad-api-findings.md`).
 
-use crate::calendar::dav;
+use crate::http_curl;
 use crate::secret::Secret;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -73,7 +73,7 @@ impl std::fmt::Display for Error {
 /// The address Shale sends a token to: https, or http on this computer; no user name; no trailing slash.
 fn clean_base(url: &str) -> Result<String, Error> {
     let url = url.trim().trim_end_matches('/');
-    dav::check_url(url).map_err(Error::Setup)?;
+    http_curl::check_url(url).map_err(Error::Setup)?;
     if url.contains(['?', '#']) {
         return Err(Error::Setup("the address of the Zammad server must not hold a query or a fragment".into()));
     }
@@ -306,7 +306,7 @@ pub(crate) struct Client {
 
 impl std::fmt::Debug for Client {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Client").field("base", &self.base).field("token", &dav::redacted(self.token.expose())).finish()
+        f.debug_struct("Client").field("base", &self.base).field("token", &http_curl::redacted(self.token.expose())).finish()
     }
 }
 
@@ -346,10 +346,10 @@ impl Client {
     fn get_with(&self, path: &str, retries: u32, max_bytes: u64) -> Result<Reply, Error> {
         let url = format!("{}{path}", self.base);
         let auth = Zeroizing::new(format!("Authorization: Token token={}", self.token.expose()));
-        let acct = dav::Account { url: self.base.clone(), username: String::new(), password: Secret::default() };
+        let acct = http_curl::Account { url: self.base.clone(), username: String::new(), password: Secret::default() };
         let mut attempt = 0;
         loop {
-            let answer = dav::request_bytes(Method::Get.as_str(), &url, &[auth.as_str(), "Accept: application/json", "User-Agent: Shale"], "", &acct, max_bytes);
+            let answer = http_curl::request_bytes(Method::Get.as_str(), &url, &[auth.as_str(), "Accept: application/json", "User-Agent: Shale"], "", &acct, max_bytes);
             let retry_after = match &answer {
                 Ok(r) if r.status == 429 || r.status >= 500 => Some(r.retry_after.clone()),
                 Err(e) if transient(e) => Some(None),

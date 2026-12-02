@@ -96,6 +96,7 @@ fn render(nodes: &[Node], changed: &dyn Fn(&Node, &str) -> Option<String>) -> St
         };
         put(n.at.0, "file", &n.file, &mut members);
         put(n.at.1, "text", &n.text, &mut members);
+        put(n.at.1, "label", &n.file, &mut members);
         out.push_str(&format!("{}{{{}{}{}}}{}", b(), b(), members.join(&format!("{},{}", b(), b())), b(), if i + 1 < nodes.len() { "," } else { "" }));
     }
     out.push_str("] }\n");
@@ -112,6 +113,7 @@ proptest! {
         let expect = |n: &Node, key: &str| match (n.kind, key) {
             ("file", "file") => file_edit(&n.file.0),
             ("text", "text") => Some(text_edit(&n.text.0)).filter(|t| *t != n.text.0),
+            ("group", "label") => Some(text_edit(&n.file.0)).filter(|t| *t != n.file.0),
             _ => None,
         };
         let before = render(&nodes, &|_, _| None);
@@ -138,9 +140,44 @@ fn edit_190_a_rewrite_changes_the_strings_and_keeps_the_layout_the_escapes_and_t
     let after = rewrite_links(canvas, &file_edit, &text_edit).unwrap().unwrap();
     let expect = canvas
         .replacen("\"file\":\"old.md\",\"subpath\"", "\"file\":\"new/Renamed.md\",\"subpath\"", 1)
-        .replace("a \\\"[[old]]\\\" and [[old#H|x]] and [[old#^b1]] and [[other]]\\\\ \\u00e9", "a \\\"[[Renamed]]\\\" and [[Renamed#H|x]] and [[Renamed#^b1]] and [[other]]\\\\ é");
-    assert_eq!(after, expect, "only the file of the file node and the text of the text node differ; the nested `file`, the edge label and the unknown keys are untouched");
+        .replace("a \\\"[[old]]\\\" and [[old#H|x]] and [[old#^b1]] and [[other]]\\\\ \\u00e9", "a \\\"[[Renamed]]\\\" and [[Renamed#H|x]] and [[Renamed#^b1]] and [[other]]\\\\ é")
+        .replace("\"label\":\"[[old]]\"", "\"label\":\"[[Renamed]]\"");
+    assert_eq!(after, expect, "only the file of the file node, the text of the text node and the edge label differ; the nested `file` and the unknown keys are untouched");
     assert_eq!(rewrite_links(&after, &file_edit, &text_edit).unwrap(), None, "nothing is left to change");
+}
+
+// spec: EDIT-190
+#[test]
+fn edit_190_an_edge_label_follows_the_rename() {
+    let canvas = "{\"edges\" : [ {\"id\":\"e\",\"fromNode\":\"a\",\"toNode\":\"b\",\"label\" : \"see [[old#H|x]]\" ,\"color\":\"1\"} ],\"nodes\":[]}";
+    let after = rewrite_links(canvas, &file_edit, &text_edit).unwrap().unwrap();
+    assert_eq!(after, canvas.replace("[[old#H|x]]", "[[Renamed#H|x]]"));
+}
+
+// spec: EDIT-190
+#[test]
+fn edit_190_a_group_label_follows_the_rename() {
+    let canvas = "{\"nodes\":[{\"id\":\"g\",\"type\":\"group\",\"label\":\"[[old]] group\",\"x\":0,\"y\":0,\"width\":9,\"height\":9,\"text\":\"[[old]]\"}],\"edges\":[]}";
+    let after = rewrite_links(canvas, &file_edit, &text_edit).unwrap().unwrap();
+    assert_eq!(after, canvas.replace("\"[[old]] group\"", "\"[[Renamed]] group\""), "the label changes, a `text` member of a group does not");
+}
+
+// spec: EDIT-190
+#[test]
+fn edit_190_a_label_with_escapes_is_rewritten_with_its_escapes() {
+    let canvas = "{\"nodes\":[{\"id\":\"g\",\"type\":\"group\",\"label\":\"q \\\"[[old]]\\\"\\n\\u00e9 \\\\\"}],\"edges\":[{\"id\":\"e\",\"label\":\"[[old]]\\ttab \\ud83d\\ude42\"}]}";
+    let after = rewrite_links(canvas, &file_edit, &text_edit).unwrap().unwrap();
+    let expect = canvas.replace("q \\\"[[old]]\\\"\\n\\u00e9 \\\\", "q \\\"[[Renamed]]\\\"\\n\u{e9} \\\\").replace("[[old]]\\ttab \\ud83d\\ude42", "[[Renamed]]\\ttab \u{1F642}");
+    assert_eq!(after, expect);
+    let v: serde_json::Value = serde_json::from_str(&after).unwrap();
+    assert_eq!(v["nodes"][0]["label"], "q \"[[Renamed]]\"\n\u{e9} \\");
+}
+
+// spec: EDIT-190
+#[test]
+fn edit_190_a_label_without_a_link_and_an_unrelated_canvas_stay_byte_for_byte() {
+    let canvas = "{\n \"nodes\":[{\"id\":\"g\",\"type\":\"group\",\"label\":\"Plain \\u00e9\"}],\n \"edges\":[{\"id\":\"e\",\"label\":\"[[other]]\"},{\"id\":\"f\"}]\n}";
+    assert_eq!(rewrite_links(canvas, &file_edit, &text_edit).unwrap(), None);
 }
 
 // spec: EDIT-190

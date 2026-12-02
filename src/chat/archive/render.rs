@@ -5,6 +5,7 @@
 
 use super::super::*;
 use crate::import::local_stamp;
+use crate::media::MediaFolder;
 
 /// The block id of an event, as written at the end of the message (`m-` and 16 hex digits). Not the event
 /// id itself: that holds characters that no block id may (`$`, `:`, `!`).
@@ -51,9 +52,13 @@ pub fn missing_attachment(a: &Attachment) -> String {
 
 /// The line of a block that links the saved file of its attachment, if it has one: a line that is
 /// only a link or an embed of a file in the media folder (the last one: the archive writes it after the text).
-pub fn saved_attachment_line(block: &str) -> Option<String> {
-    let dir = format!("[[{}/", crate::media::MEDIA_DIR);
-    block.lines().map(str::trim).rev().find(|l| (l.starts_with(&dir) || l.starts_with(&format!("!{dir}"))) && l.ends_with("]]")).map(String::from)
+pub fn saved_attachment_line(block: &str, media: &MediaFolder) -> Option<String> {
+    // one link and nothing else on the line (SEC-033)
+    let in_media = |link: &str| {
+        let inner = link.strip_prefix("[[").and_then(|l| l.strip_suffix("]]"));
+        inner.is_some_and(|i| !i.contains("]]") && !i.contains("[[") && media.holds_link(i.split(['|', '#']).next().unwrap_or("").trim()))
+    };
+    block.lines().map(str::trim).rev().find(|l| in_media(l.strip_prefix('!').unwrap_or(l))).map(String::from)
 }
 
 /// The text of a message as Markdown: the formatted body as for a post, else the plain text.
@@ -146,12 +151,12 @@ pub const DELETED: &str = "*Message deleted*";
 /// attachment are made new (a saved file stays linked); what the source of this change does not know stays as it is:
 /// the quote of a reply, the mark of a thread, the count of its replies and the reactions. A deleted message is the
 /// plain block of a deleted message, as the timeline writes it. None for an event that is no message.
-pub fn refreshed(old: &str, e: &EventItem) -> Option<String> {
+pub fn refreshed(old: &str, e: &EventItem, media: &MediaFolder) -> Option<String> {
     if matches!(e.content, Content::Redacted) {
         return Some(DELETED.into());
     }
     let (lead, core, trail) = split_extras(old);
-    let kept = saved_attachment_line(&core);
+    let kept = saved_attachment_line(&core, media);
     let parts = content_parts(e, kept.as_deref())?;
     let trail = trail.into_iter().filter(|p| !p.starts_with(SHIELD)).chain(shield_line(e));
     Some(lead.into_iter().chain(parts).chain(trail).collect::<Vec<_>>().join("\n\n"))
@@ -327,12 +332,25 @@ pub(crate) mod tests {
         // read again, now sent in the clear: the one marker is the new one, the reactions stay
         let mut now = e.clone();
         now.shield = Shield::InTheClear;
-        let again = refreshed(&marked, &now).unwrap();
+        let again = refreshed(&marked, &now, &MediaFolder::default()).unwrap();
         assert_eq!(again.matches("[!caution]").count(), 1, "{again}");
         assert!(again.contains("Not encrypted") && again.contains("Reactions: 👍 1"), "{again}");
         // and a sound one loses it
         now.shield = Shield::Sound;
-        assert!(!refreshed(&marked, &now).unwrap().contains("[!caution]"));
+        assert!(!refreshed(&marked, &now, &MediaFolder::default()).unwrap().contains("[!caution]"));
+    }
+
+    // spec: VAULT-053, CHAT-407
+    #[test]
+    fn vault_053_the_saved_file_line_is_a_link_into_the_chosen_media_folder_or_the_old_default_and_nothing_else() {
+        let media = MediaFolder { dir: "Pics/chat".into(), dated: false };
+        for yes in ["![[Pics/chat/a.png]]", "[[Pics/chat/261120_a.pdf|name]]", "![[z_media/2026/11/a.png]]"] {
+            assert_eq!(saved_attachment_line(&format!("text\n\n{yes}"), &media).as_deref(), Some(yes), "{yes}");
+        }
+        for no in ["![[Pics/a.png]]", "[[Pics/chat]]", "[[Other/z_media/a.png]]", "[[Pics/chat/a.png]] and [[Other]]", "![[Pics/chat/../../x.png]]", "see [[Pics/chat/a.png]]"] {
+            assert_eq!(saved_attachment_line(&format!("text\n\n{no}"), &media), None, "{no}");
+        }
+        assert_eq!(saved_attachment_line("[[Pics/chat/a.png]]", &MediaFolder::default()), None, "the default folder does not hold it");
     }
 
     // spec: CHAT-438, CHAT-440
@@ -349,23 +367,23 @@ pub(crate) mod tests {
         // what the source knows of an edit: the content, none of the rest
         let mut edited = demo_event("Back from lunch");
         edited.content = Content::Message(Message { kind: MsgKind::Text, body: "Back from lunch, late.\n\nSecond paragraph.".into(), formatted: None, edited: true, attachment: None });
-        let now = refreshed(&old, &edited).unwrap();
+        let now = refreshed(&old, &edited, &MediaFolder::default()).unwrap();
         // the same as the message written again with everything the timeline knows
         let whole = EventItem { content: edited.content.clone(), ..e.clone() };
         assert_eq!(now, body(&whole));
         assert!(now.contains("Back from lunch, late.\n\nSecond paragraph.\n\n*(edited)*\n\nThread: 3 replies"), "{now}");
         // read again: nothing changes
-        assert_eq!(refreshed(&now, &edited).as_deref(), Some(now.as_str()));
+        assert_eq!(refreshed(&now, &edited, &MediaFolder::default()).as_deref(), Some(now.as_str()));
         // a deleted message keeps nothing of the text, the quote or the reactions
         let mut gone = edited.clone();
         gone.content = Content::Redacted;
-        assert_eq!(refreshed(&now, &gone).as_deref(), Some("*Message deleted*"));
+        assert_eq!(refreshed(&now, &gone, &MediaFolder::default()).as_deref(), Some("*Message deleted*"));
         // a message that was not readable is read at last
-        assert!(refreshed("> [!warning] Unable to decrypt: x", &edited).unwrap().starts_with("Back from lunch, late."));
+        assert!(refreshed("> [!warning] Unable to decrypt: x", &edited, &MediaFolder::default()).unwrap().starts_with("Back from lunch, late."));
         // a state line is no message
         let mut state = edited.clone();
         state.content = Content::State("Ben joined".into());
-        assert_eq!(refreshed(&now, &state), None);
+        assert_eq!(refreshed(&now, &state, &MediaFolder::default()), None);
     }
 
     // spec: CHAT-438
@@ -378,7 +396,7 @@ pub(crate) mod tests {
         if let Content::Message(m) = &mut caption.content {
             m.body = "A new caption".into();
         }
-        let now = refreshed(&linked, &caption).unwrap();
+        let now = refreshed(&linked, &caption, &MediaFolder::default()).unwrap();
         assert!(now.contains("A new caption") && now.contains("![[z_media/2026/11/build-graph.png]]") && !now.contains("not saved"), "{now}");
         // a paragraph of the text that only looks like a mark of the archive is text: counts are "Thread: N reply|replies" at the end
         let (lead, core, trail) = split_extras("Hello\n\nReactions: none\n\nThread: lots\n\nThread: 1 reply");
@@ -430,11 +448,11 @@ pub(crate) mod tests {
         assert_eq!(not, "_Attachment not saved: report.pdf (2 MB)_");
         let saved = message(&e, Some("[[z_media/2026/11/261120_report.pdf]]"), &no_links()).unwrap().body;
         assert_eq!(saved, "[[z_media/2026/11/261120_report.pdf]]");
-        assert_eq!(saved_attachment_line(&saved).as_deref(), Some("[[z_media/2026/11/261120_report.pdf]]"));
-        assert_eq!(saved_attachment_line(&not), None);
+        assert_eq!(saved_attachment_line(&saved, &MediaFolder::default()).as_deref(), Some("[[z_media/2026/11/261120_report.pdf]]"));
+        assert_eq!(saved_attachment_line(&not, &MediaFolder::default()), None);
         let pic = message(&demo_event("build-graph"), Some("![[z_media/2026/11/261120_build-graph.png]]"), &no_links()).unwrap().body;
         assert_eq!(pic, "![[z_media/2026/11/261120_build-graph.png]]", "a picture is embedded, the file's name is no caption");
-        assert_eq!(saved_attachment_line(&pic).as_deref(), Some("![[z_media/2026/11/261120_build-graph.png]]"));
+        assert_eq!(saved_attachment_line(&pic, &MediaFolder::default()).as_deref(), Some("![[z_media/2026/11/261120_build-graph.png]]"));
         // a caption is kept
         let mut cap = demo_event("build-graph");
         if let Content::Message(m) = &mut cap.content {

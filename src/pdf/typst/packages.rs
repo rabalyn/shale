@@ -212,7 +212,13 @@ pub fn default_store() -> Store {
 
 /// What the export says of a template whose packages are not installed (TYP-011): where the button is.
 pub fn not_installed(e: &Entry) -> String {
-    format!("The Typst template “{}” is not installed: choose it in the Typst template list of the PDF dialog and press Install (it downloads {} package(s) from packages.typst.org, {}).", e.title, e.packages().count(), e.licence)
+    format!(
+        "The Typst template “{}” is not installed: choose it in the Typst template list of the PDF dialog and press Install, or run `shale typst-template install {}` (it downloads {} package(s) from packages.typst.org, {}).",
+        e.title,
+        e.id,
+        e.packages().count(),
+        e.licence
+    )
 }
 
 /// The folder the installed packages are unpacked into, laid out as the Typst command line does: `preview/<name>/<version>/`.
@@ -274,7 +280,7 @@ impl Store {
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).map_err(|e| format!("{} could not be made ({e})", tmp.display()))?;
         let result = (|| {
-            crate::pdf::tex::archive::extract_with(bytes, &tmp, crate::pdf::tex::archive::Limits { total: MAX_ARCHIVE, file: MAX_ARCHIVE })?;
+            crate::pdf::tex::archive::extract_with(bytes, &tmp, crate::pdf::tex::archive::Limits { total: MAX_ARCHIVE, file: MAX_ARCHIVE, entries: crate::pdf::tex::archive::MAX_ENTRIES })?;
             if let Some(plugin) = find_plugin(&tmp) {
                 return Err(format!("it holds the WebAssembly plugin {plugin}, which would run code in Shale: refused"));
             }

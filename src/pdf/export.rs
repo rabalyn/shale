@@ -9,6 +9,7 @@
 use crate::busy::Cancel;
 use crate::drawing::{self, Element, Scene, View};
 use crate::markdown;
+use crate::pdf::diagram;
 use crate::pdf::export_fonts::{FontsAsk, Made};
 use crate::pdf::write::{restyle, Bookmark, Dest, Doc, FontKind, Image, Page, Rgba, TextStyle};
 use crate::theme;
@@ -798,6 +799,8 @@ pub(super) struct Writer<'a> {
     cancel: Option<Cancel>,
     /// the thesis syntax of the note: numbers, captions, citations and lists (PDF-032)
     thesis: Option<thesis::Thesis>,
+    /// what the layout has to tell the person: a diagram that is printed as its code (MERM-010)
+    pub(super) warnings: Vec<String>,
 }
 
 impl<'a> Writer<'a> {
@@ -827,6 +830,7 @@ impl<'a> Writer<'a> {
             inline_images: HashMap::new(),
             cancel: None,
             thesis: None,
+            warnings: Vec::new(),
         }
     }
     /// Whether Cancel was asked for: the layout stops before the next picture.
@@ -1294,6 +1298,10 @@ impl<'a> Writer<'a> {
                     i += 1;
                 }
                 i += 1;
+                if word == "mermaid" {
+                    self.diagram_block(rel, &code, base);
+                    continue;
+                }
                 self.code_block(&word, &code, base * 0.9);
                 self.y += base * 0.5;
                 continue;
@@ -1810,6 +1818,35 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// A `mermaid` block (MERM-010): the diagram as vector paths and text in the light colours of the paper, at its size
+    /// on a screen and no wider than the text, or, when it cannot be drawn, the code block of PDF-007 with the line that
+    /// says why (as the reading view shows it) and a warning of the export.
+    fn diagram_block(&mut self, rel: &Path, code: &[&str], base: f32) {
+        match crate::mermaid::export::draw(&code.join("\n")) {
+            Ok(list) => {
+                let scale = diagram::scale(&list, self.cw(), (self.h - self.top - self.bottom) * 0.9);
+                let h = list.height * scale;
+                self.need(h + base * 0.8 + self.float_room());
+                self.begin_float();
+                let (x, y, fonts) = (self.left, self.y + base * 0.4, (self.opts.font, self.opts.code_font));
+                diagram::draw(self.p(), &list, x, y, scale, fonts.0, fonts.1);
+                self.y += h + base * 0.8;
+                self.end_float();
+            }
+            Err(why) => {
+                self.warnings.push(format!("{}: a diagram is printed as its code: {why}", crate::vault::rel_to_string(rel)));
+                self.code_block("mermaid", code, base * 0.9);
+                self.y += base * 0.2;
+                let font = self.opts.font;
+                let mut note = Piece::plain(&format!("Not drawn as a diagram: {why}."), base * 0.8, print_color(theme::Palette::shale().faint), false);
+                note.kind = font;
+                let (x, cw) = (self.left, self.cw());
+                self.paragraph(&[note], x, cw);
+                self.y += base * 0.5;
+            }
+        }
+    }
+
     /// A fenced code block as the reading view shows it (PDF-007): the lines on the code
     /// background, each piece in the colour of its kind (`syntax::highlight`; plain without a
     /// known language), long lines wrapped by characters.
@@ -2148,6 +2185,7 @@ fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpti
             w.doc.bookmarks.push(Bookmark { level: *level, title: label(*line, title), to: *to });
         }
     }
+    warnings.extend(std::mem::take(&mut w.warnings));
     tracing::info_span!("flow.pdf_export.write_pdf", peer = "pdf").in_scope(|| finish(w.doc, opts, warnings))
 }
 
@@ -3301,6 +3339,56 @@ pub(crate) mod tests {
         let c = contents(&export_note(&v, rel, &long, &o).unwrap());
         assert!(c.contains(&format!("<{}> Tj", hex("    "))), "the tab is four spaces");
         assert!(c.matches(&rg(theme::Palette::shale().syntax(Kind::String))).count() >= 2, "the string goes on in its colour on the next row");
+    }
+
+    const FLOW: &str = "flowchart LR\n    A[Write] --> B{Link it?}\n    B -->|yes| C[Done]\n";
+
+    // spec: MERM-010
+    #[test]
+    fn merm_010_a_diagram_block_is_vector_paths_and_text_not_a_picture_and_not_its_code() {
+        let _in_process = crate::mermaid::export::InProcess::on();
+        let (v, _d) = vault();
+        let o = ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() };
+        let made = export_note_until(&v, Path::new("Notes and links.md"), &format!("Before\n\n```mermaid\n{FLOW}```\n\nAfter\n"), &o, None).unwrap();
+        let c = contents(&made.bytes);
+        assert!(c.contains(&hex("Write")) && c.contains(&hex("Link it?")) && c.contains(&hex("Done")), "the labels are text of the page");
+        assert!(c.contains(" m ") && c.contains(" l ") && c.contains("h B Q"), "the nodes are closed, filled and stroked paths");
+        assert!(!c.contains("/Im"), "no picture");
+        assert!(!c.contains(&hex("flowchart")), "the code is not printed");
+        assert!(c.contains(&hex("Before")) && c.contains(&hex("After")), "the text around it stays");
+        assert!(!made.warnings.iter().any(|w| w.contains("diagram")), "{:?}", made.warnings);
+        // in the light colours of the paper
+        let light = crate::mermaid::theme::Colors::light().node_fill.0;
+        let fill = format!("{:.3} {:.3} {:.3} rg", light[0] as f32 / 255.0, light[1] as f32 / 255.0, light[2] as f32 / 255.0);
+        assert!(c.contains(&fill), "{fill}");
+    }
+
+    // spec: MERM-010, MERM-003
+    #[test]
+    fn merm_010_a_diagram_that_cannot_be_drawn_is_its_code_block_with_a_line_and_a_warning() {
+        let _in_process = crate::mermaid::export::InProcess::on();
+        let (v, _d) = vault();
+        let o = ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() };
+        let made = export_note_until(&v, Path::new("Notes and links.md"), "```mermaid\nsequenceDiagram\nA-xB: hi\n```\n\nafter\n", &o, None).unwrap();
+        let c = contents(&made.bytes);
+        assert!(c.contains(&hex("sequenceDiagram")) && c.contains(&hex("A-xB: hi")), "the code is printed");
+        assert!(c.contains(&rg(theme::Palette::shale().code_bg)), "on the code background of PDF-007");
+        assert!(c.contains(&hex("Not")), "with the line that says why");
+        assert!(c.contains(&hex("after")));
+        assert_eq!(made.warnings.iter().filter(|w| w.contains("a diagram is printed as its code")).count(), 1, "{:?}", made.warnings);
+        assert!(made.warnings.iter().any(|w| w.starts_with("Notes and links.md: ")), "{:?}", made.warnings);
+    }
+
+    // spec: MERM-010
+    #[test]
+    fn merm_010_a_diagram_too_big_for_the_page_is_made_smaller_and_stays_on_one_page() {
+        let _in_process = crate::mermaid::export::InProcess::on();
+        let (v, _d) = vault();
+        let o = ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() };
+        let chain: String = (0..40).map(|n| format!("    N{n}[Step {n}] --> N{}\n", n + 1)).collect();
+        let bytes = export_note(&v, Path::new("Notes and links.md"), &format!("```mermaid\nflowchart TD\n{chain}```\n"), &o).unwrap();
+        assert_eq!(render(&bytes).len(), 1, "one page");
+        assert!(contents(&bytes).contains(&hex("Step 39")));
     }
 
     // spec: EDIT-189

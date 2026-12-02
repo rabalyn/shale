@@ -263,7 +263,7 @@ pub struct PublishSettings {
 }
 
 impl PublishSettings {
-    fn is_default(&self) -> bool {
+    pub fn is_default(&self) -> bool {
         *self == PublishSettings::default()
     }
 }
@@ -339,6 +339,10 @@ pub struct VaultSettings {
     pub print_font_sans: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub print_font_mono: String,
+    /// The days the trash of the vault keeps a date folder before Shale empties it (VAULT-058, CFG-092); 0 turns it
+    /// off. Left out of the file while it is the default, 30.
+    #[serde(skip_serializing_if = "is_default_trash_days")]
+    pub trash_empty_days: u32,
     pub sync: SyncSettings,
     /// The vault's own callout types (EDIT-162): a name, a colour, an icon and aliases each; left
     /// out of the file while the list is empty.
@@ -359,8 +363,40 @@ pub struct VaultSettings {
     /// out of the file while unset.
     #[serde(skip_serializing_if = "ZammadVault::is_default")]
     pub zammad: ZammadVault,
+    /// Where Shale saves the files it makes for a note and whether that folder has year and month folders
+    /// (VAULT-053, CFG-091); left out of the file while it is the default, `z_media`, dated.
+    #[serde(skip_serializing_if = "crate::media::MediaFolder::is_default")]
+    pub media: crate::media::MediaFolder,
+    /// What is pushed to an XWiki (XWIKI-040, ADR-0062); left out of the file while it is all default. The password is
+    /// never here: it is in the keyring (XWIKI-011).
+    #[serde(skip_serializing_if = "XwikiSettings::is_default")]
+    pub xwiki: XwikiSettings,
     #[serde(flatten)]
     pub other: Map<String, Value>,
+}
+
+/// The XWiki export of a vault (XWIKI-002, XWIKI-040): where it goes and which notes go.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct XwikiSettings {
+    /// The switch of the vault: off, nothing is pushed.
+    pub enabled: bool,
+    /// The address of the XWiki (`https://wiki.example.org`), without the `/rest` part.
+    pub url: String,
+    /// The wiki of the XWiki (empty: `xwiki`, the main wiki).
+    pub wiki: String,
+    /// The one space of this vault (empty: the vault's name).
+    pub space: String,
+    /// The user name of the login (the password is in the keyring).
+    pub user: String,
+    /// Which notes go: the rules of the Hugo site (SITE-053 to SITE-057), the `xwiki:` property of a note wins.
+    pub rules: PublishSettings,
+}
+
+impl XwikiSettings {
+    pub fn is_default(&self) -> bool {
+        *self == XwikiSettings::default()
+    }
 }
 
 impl VaultSettings {
@@ -404,6 +440,10 @@ impl VaultSettings {
     }
 }
 
+fn is_default_trash_days(d: &u32) -> bool {
+    *d == crate::trash::DEFAULT_KEEP_DAYS
+}
+
 impl Default for VaultSettings {
     fn default() -> Self {
         VaultSettings {
@@ -414,12 +454,15 @@ impl Default for VaultSettings {
             print_font: String::new(),
             print_font_sans: String::new(),
             print_font_mono: String::new(),
+            trash_empty_days: crate::trash::DEFAULT_KEEP_DAYS,
             sync: SyncSettings::default(),
             callout_types: Vec::new(),
             property_types: Default::default(),
             publish: PublishSettings::default(),
             clipper: Default::default(),
             zammad: ZammadVault::default(),
+            media: crate::media::MediaFolder::default(),
+            xwiki: XwikiSettings::default(),
             other: Map::new(),
         }
     }

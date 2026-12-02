@@ -517,6 +517,8 @@ jobs:
           SHALE_ENV_TESTS_TEX_IMPORT: ${{ (github.event_name == 'schedule' || (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-'))) && 'yes' || 'no' }}
           # and the TeX image built again from the current TeX Live, so upstream breakage shows up within a week (ADR-0020, ADR-0026); only the weekly run:
           SHALE_ENV_TESTS_TEX_REFRESH: ${{ github.event_name == 'schedule' && 'yes' || 'no' }}
+          # explicit and narrower than the all_suites default of `run`: the extension (#872), UI-test and XWiki stacks are untried on the runner; scripts/land.sh runs them
+          SHALE_ENV_TESTS_SUITES: calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests
           # the suites a manual run names (empty on every other run); checked below, never put into the script text
           ENV_SUITES_INPUT: ${{ github.event.inputs.env_suites }}
         run: |

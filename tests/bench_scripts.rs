@@ -124,7 +124,7 @@ fn build_035_land_sh_checks_the_benchmark_feature() {
     // clippy on every landing, the tests only by path (#449) or with --release
     let clippy = land.find("cargo clippy -q --all-targets --locked --features bench -- -D warnings").unwrap();
     let gate = land.find("sh scripts/bench-tests-wanted.sh").unwrap();
-    let tests = land.find("cargo test -q --locked --features bench bench::").unwrap();
+    let tests = land.find("cargo_test_locked --locked --features bench bench::").unwrap();
     assert!(clippy < gate && gate < tests);
     assert!(land[..clippy].lines().last().unwrap().trim_start().starts_with("s "), "clippy is gated");
     assert!(land[gate - 40..gate].contains("\"$RELEASE\" = yes"));

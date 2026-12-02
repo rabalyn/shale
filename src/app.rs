@@ -81,6 +81,8 @@ pub struct Tab {
     pub editor: NoteEditor,
     pub title_buf: String,
     pub title_for: Option<PathBuf>,
+    /// The title the title line was last set from: when the note's title changes by other means (an undo, a redo, a reload, a sync) and the field has no keyboard, the field follows (#895).
+    pub title_shown: String,
     /// The thesis bar was switched on for this tab (`note.thesis_bar`, the ⋯ menu; EDIT-130): not saved.
     pub thesis_bar: bool,
 }
@@ -225,6 +227,7 @@ mod remote;
 mod remote_tests;
 #[cfg(test)]
 mod script_check_tests;
+mod trash_ui;
 pub(crate) use outside_copy::OUTSIDE_COPY;
 mod chat;
 mod chat_archive;
@@ -236,6 +239,7 @@ mod outside_open;
 pub mod panes;
 mod pick;
 mod rescan;
+mod rescan_watch;
 mod screenshot;
 mod social;
 pub(crate) mod sync;
@@ -244,6 +248,8 @@ mod tex_newdoc;
 mod tex_setup;
 mod thesis_bar;
 mod thread_ui;
+#[cfg(all(test, target_os = "linux"))]
+mod trash_ui_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod tree_ui_tests;
 mod usage;
@@ -304,6 +310,8 @@ pub enum Modal {
     DataUsage,
     /// the deleted notes (SYNC-040); its state is `ShaleApp::history.deleted`
     History,
+    /// the Trash view of the vault (VAULT-056); its state is `ShaleApp::trash_view`
+    Trash,
     /// the comparison of two versions of a note (HIST-008); its state is `ShaleApp::history.changes`
     Changes,
     /// a conflict copy next to its original (NET-015)
@@ -512,6 +520,8 @@ pub enum Action {
     Trash(PathBuf),
     /// put the item moved to the trash last (in this session) back where it was (VAULT-020)
     RestoreTrashed,
+    /// open the Trash view (VAULT-056)
+    OpenTrash,
     NewFolder(PathBuf),
     OpenVault(PathBuf),
     /// close the vault in this folder: forget it, and remove the Shale files `remove` names (VAULT-035, VAULT-036)
@@ -689,6 +699,9 @@ pub struct ShaleApp {
     pub toasts: Vec<(String, Instant)>,
     /// What this session moved to the trash, newest last: where it is in `.trash/` (VAULT-020).
     pub trashed: Vec<PathBuf>,
+    /// The Trash view and the automatic emptying of the trash (VAULT-056, VAULT-058).
+    pub trash_view: crate::trash::View,
+    trash_auto: trash_ui::Auto,
     rescan: rescan::RescanState,
     /// When the session state was last looked at for a change to write, and what the file was
     /// then (NAV-041).
@@ -852,6 +865,8 @@ impl ShaleApp {
         self.pick = crate::file_picker::Host::with_native(std::sync::Arc::new(crate::file_picker::NoSystem));
         self.clip_import = clip_import::ClipImport::default();
         self.notify = crate::notify::Notifier::new_silent(None).0;
+        // no system watcher of the vault: the 3 s poll, unless a test of the watching installs a source
+        self.rescan.watch.with_source(rescan_watch::Source::off());
         self
     }
 
@@ -933,6 +948,7 @@ impl ShaleApp {
                 cleanup_file: crate::data_usage::cleanup::default_path(),
                 typst_packages: crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("typst-packages"),
                 zammad_state: crate::zammad::state::dir(),
+                mermaid: crate::mermaid::fonts::cache_home(),
                 zammad: Default::default(),
                 vault: None,
                 linked: Default::default(),
@@ -1024,6 +1040,8 @@ impl ShaleApp {
             actions: vec![],
             toasts: vec![],
             trashed: vec![],
+            trash_view: Default::default(),
+            trash_auto: Default::default(),
             rescan: rescan::RescanState::new(),
             state_tick: (Instant::now(), None),
             // (the start screen of a screenshot shows no real home folder)
@@ -1166,8 +1184,22 @@ impl ShaleApp {
                 self.show_view(View::SettingsFile, false);
             }
             Some("keybindings") => self.open_settings(SettingsTab::Keybindings),
+            // Settings → Data: the tickets' retention switched on (months, what happens to older tickets, the yes it waits for) and a fetch window
+            Some("settings-data") => {
+                self.cfg.caches.zammad_months = Some(18);
+                self.cfg.caches.zammad_fetch_months = Some(24);
+                self.open_settings(SettingsTab::Data);
+            }
             // the Data usage dialog with made-up cache files in the temporary folders
             Some("data-usage") => {
+                // a made-up Zammad account with a few ticket notes in the vault, so its rows show numbers, and a retention that waits for its yes
+                self.cfg.zammad_accounts = vec![crate::zammad::account::ZammadAccountEntry {
+                    account: crate::zammad::account::ZammadAccount { name: "Support".into(), url: "https://helpdesk.example.com".into(), ..Default::default() },
+                    secret: crate::secret::Secret::new("demo"),
+                }];
+                self.cfg.caches.zammad_months = Some(12);
+                self.usage.places.vault = self.vault.as_ref().map(|v| v.root.clone());
+                self.usage.places.zammad.accounts = crate::zammad::retention::places(&self.cfg.zammad_accounts);
                 if let Err(e) = crate::data_usage::seed_demo(&self.usage.places) {
                     eprintln!("could not make the demo caches: {e}");
                 }
@@ -2405,7 +2437,7 @@ impl ShaleApp {
                     t.back.retain(|b| !b.path().map(|p| p.starts_with(rel)).unwrap_or(false));
                     t.fwd.retain(|b| !b.path().map(|p| p.starts_with(rel)).unwrap_or(false));
                 }
-                self.toast(format!("Moved “{}” to the vault's .trash folder. Right-click the empty space in the file list and choose “Restore last deleted” to put it back", rel_to_string(rel)));
+                self.toast(format!("Moved “{}” to the vault's .trash folder. Right-click the empty space in the file list and choose “Trash…” to put it back (or “Restore last deleted”)", rel_to_string(rel)));
                 self.remember_open_files();
             }
             Err(e) => self.toast(format!("Could not move to trash: {e}")),
@@ -2574,6 +2606,7 @@ impl ShaleApp {
             KeyAction::NoteHighlightPalette if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Highlight),
             KeyAction::NoteFontPalette if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Font),
             KeyAction::NoteHeading if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Heading),
+            KeyAction::NoteCallout if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Callout),
             // the buttons of the thesis bar, and the key that shows it (EDIT-130, EDIT-150)
             KeyAction::NoteThesisBar => self.toggle_thesis_bar(),
             a if a.is_thesis_button() => self.thesis_key(a),
@@ -2640,6 +2673,18 @@ impl ShaleApp {
                     self.import_calendar_event(&drag, None);
                 }
             }
+            CalAction::Reschedule { occ, start, end, scope } => {
+                let Some(sid) = self.calendar.sources.get(occ.source).map(|s| s.id.clone()) else { return };
+                match self.calendar.reschedule(&sid, &occ, start, end, scope, self.ctx.clone()) {
+                    Ok(job) => self.cal.jobs.push((job, sid)),
+                    Err(e) => self.toast(format!("Could not move the event: {e}")),
+                }
+            }
+            CalAction::Undo => match self.calendar.undo_last(self.ctx.clone()) {
+                Ok((job, sid)) => self.cal.jobs.push((job, sid)),
+                Err(e) => self.toast(e),
+            },
+            CalAction::Notice(m) => self.toast(m),
             CalAction::NewEventAt(start) => {
                 let srcs = &self.calendar.sources;
                 let target = self.cal.last_event_calendar.as_ref().and_then(|id| srcs.iter().find(|s| s.id == *id)).or_else(|| srcs.iter().find(|s| s.enabled)).or_else(|| srcs.first()).map(|s| s.id.clone());
@@ -3261,6 +3306,7 @@ impl ShaleApp {
                 Action::KeepConflict { copy, this: true } => self.conflict_keep_this(&copy),
                 Action::KeepConflict { copy, this: false } => self.conflict_keep_other(&copy),
                 Action::RestoreTrashed => self.restore_trashed(),
+                Action::OpenTrash => self.open_trash(),
                 Action::NewFolder(parent) => self.modal = Some(Modal::NewFolder { parent, name: String::new() }),
                 Action::OpenVault(p) => self.open_vault_in_background(&p, vault_load::After::Nothing),
                 Action::CloseVault { path, remove } => self.close_vault(&path, remove),
@@ -3869,6 +3915,8 @@ impl ShaleApp {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title_applied = title;
         }
+        // the defaults of the keyboard layout in use (KEY-069)
+        self.keymap.set_layout(self.cfg.keyboard_layout(self.default_layout));
         self.keyboard_guard(ui.ctx());
         self.search_worker.begin_frame(ui.ctx());
         self.focus_overlay_keys(ui.ctx());
@@ -3906,6 +3954,7 @@ impl ShaleApp {
         self.publish_tick(&ctx);
         self.vault_leave_tick();
         self.history_tick(&ctx);
+        self.trash_tick(&ctx);
         self.mail_tick(&ctx);
         self.zammad_tick(&ctx);
         self.notify_tick(&ctx);
@@ -3918,12 +3967,13 @@ impl ShaleApp {
         let mut finished = Vec::new();
         self.cal.jobs.retain(|(job, sid)| match crate::calendar::store::job_result(job) {
             Some(r) => {
-                finished.push((r, sid.clone()));
+                finished.push((job.clone(), r, sid.clone()));
                 false
             }
             None => true,
         });
-        for (r, sid) in finished {
+        for (job, r, sid) in finished {
+            self.calendar.job_done(&job, r.is_ok());
             self.calendar.after_write(&[sid]);
             match r {
                 Ok(m) | Err(m) => self.toast(m),

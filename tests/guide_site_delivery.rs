@@ -125,7 +125,7 @@ mod check {
         let land = super::read("scripts/land.sh");
         assert!(land.contains(r#"s "the guide builds as a website (DEV-062)" sh scripts/userguide-site.sh --check"#), "land.sh does not run the check");
         // after the tests, where the program is built
-        let (tests, check) = (land.find("cargo nextest run, no test leaves").unwrap(), land.find("the guide builds as a website").unwrap());
+        let (tests, check) = (land.find(r#"nextest_steps "nextest run" "${NEXTEST_THREADS[@]}""#).unwrap(), land.find("the guide builds as a website").unwrap());
         assert!(tests < check);
     }
 }

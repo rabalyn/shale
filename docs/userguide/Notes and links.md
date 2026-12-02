@@ -50,7 +50,7 @@ Back to [[Start here]].
   "Date prefix for new notes" on, the new note is named `YYMMDD_<name>` and the link you followed is
   rewritten to `[[261117_Plan|Plan]]` so it still reaches the note.
 - Type `[!` to pick a file (at the start of a quote it lists the callout types instead, see [[Editor]]): `/` starts at the vault, `~/` at your home folder, and Tab
-  completes like a shell. A file from outside the vault is copied to `z_media/<year>/<month>/` or, for a
+  completes like a shell. A file from outside the vault is copied to the media folder (`z_media/<year>/<month>/`, see [[Notes and links#The media folder]]) or, for a
   picture, PDF, sound or video, linked where it is, as **Settings → Import → Files from outside the
   vault** says; with **Ask** (the start value) the picker asks "Copy into the vault" (C or Enter) or
   "Link where it is" (L) after you pick, and Esc goes back to the list. The last line of the picker says what a
@@ -92,6 +92,30 @@ right end of its caption ([[Sounds and videos]]). The
 **Outside the vault.** A picture, PDF, sound or video may stay where it is and be linked with a
 library link `![[@Pictures/a.png]]` or a file link; see [[Sounds and videos]].
 
+# The media folder
+
+Everything Shale saves for a note goes to one folder of the vault, the **media folder**: a picture you paste, a file
+you pick with `[!`, drop or import, the attachments of a mail, the picture of a formula, the files of a saved chat and
+the pictures of a web clip. It starts as `z_media/<year>/<month>/`, the month of the file, with the date in front of the
+file name (`261125_photo.png`).
+
+**Settings → Vault → Media folder** changes it:
+
+- **Folder**: any folder of the vault, for example `Attachments` or `assets/img`. It must be a path inside the vault:
+  no `..`, nothing hidden (a name that starts with a dot, such as `.shale`) and no name that Windows forbids; the page
+  says what is wrong and keeps the folder in use.
+- **Year and month folders**: on, the files go to `Attachments/2026/11/`; off, into `Attachments/` itself.
+
+A change **moves nothing**: the files that are in the old folder stay there, and every link to them keeps working. Only
+the files you save from then on go to the new place. The old folder still counts as media for Data usage, the
+list of folders in the Import dialog and the deletion of chat messages.
+
+If you open a vault from Obsidian as it is, and Obsidian keeps its attachments in a folder (its setting "Default
+location for new attachments", stored in `.obsidian/app.json`), the page offers that folder with **Use this folder**
+(without year and month folders, as Obsidian has none). Obsidian's other choices, "vault folder" and "same folder as
+current file" or a subfolder of it, have no counterpart in Shale, which has one media folder for the vault, and are not
+offered.
+
 # Moving and renaming
 
 ![[tree-drag.png]]
@@ -120,6 +144,22 @@ a name without it and the message says so ([[Vault settings]]).
 Export to PDF ([[PDF]]), export to Word ([[Import#Export to Word]]), insert a new drawing, rename, or move to the trash. The trash keeps
 the original folder (`.trash/<date>/<path>`), and "Restore last deleted" in the file list's
 context menu brings the last item back.
+
+# The trash
+
+Right-click the empty space of the file list and choose **Trash…** to see what is in the trash of the vault: newest first, each
+item with its original path, how long ago it was moved and when it is emptied, and a **Restore** button.
+
+![[trash-view.png]]
+
+**Restore** puts the item back where it was, makes the folders it was in again and never replaces a file that is
+there now: then the item stays in the trash and the window says why. The links of other notes that named it find it again, because
+nothing was rewritten while it was in the trash. A folder you trashed is listed by its files; each file goes back to its own place.
+
+Shale empties the trash by itself: a day of it (`.trash/<date>/`) that is 30 days old or older is removed for good, once a day while
+Shale runs and when the vault opens, and a message says which days. Settings → Vault → **Trash** changes the number of days or
+turns the emptying off (**Empty the trash after**, [[Settings reference]]). The text of a deleted note stays in the file history for
+longer ([[File history]]).
 
 # Go back and forward
 

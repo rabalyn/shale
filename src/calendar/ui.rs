@@ -1,6 +1,9 @@
 //! The calendar panel: month, week and day views in three sizes, and an event details popup.
 
-use crate::calendar::store::{CalendarStore, Occ};
+mod dragging;
+
+use crate::calendar::drag::{self, Grid, Kind};
+use crate::calendar::store::{CalendarStore, Occ, Scope};
 use crate::calendar::time::{self as t, civil_from_days, days_from_civil, MONTHS, WEEKDAYS};
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -68,6 +71,17 @@ pub enum CalAction {
     OpenUrl(String),
     /// import this event, or this one date of a repeating event, as a note (CAL-034)
     Import(Occ),
+    /// the occurrence was dragged to `start` .. `end` (UTC; all-day: days × 86 400); a repeating event: for this date or all repeats (CAL-036 to CAL-038)
+    Reschedule {
+        occ: Occ,
+        start: i64,
+        end: i64,
+        scope: Scope,
+    },
+    /// undo the last move or resize (CAL-040)
+    Undo,
+    /// tell the person something (a drag that cannot be done and why, CAL-039)
+    Notice(String),
 }
 
 /// The first day of the week that holds `day`.
@@ -144,6 +158,8 @@ pub struct CalendarView {
     frame: u64,
     /// "Import" chosen in the right-click menu of an event (CAL-034), handed out by `show`
     import_asked: Option<Occ>,
+    /// moving and resizing by dragging (CAL-036 to CAL-038)
+    drag: drag::State,
 }
 
 pub(crate) fn parse_hex(c: &str) -> Color32 {
@@ -222,12 +238,17 @@ struct ChipSpec<'a> {
     occ: &'a Occ,
     key: String,
     show_time: bool,
+    /// the day of the cell, column or list this chip is in
+    day: i64,
+    /// what the pointer is measured on when it is dragged
+    grid: Grid,
 }
 
 /// A button of the header's right group.
 #[derive(Clone, Copy)]
 enum HeaderTool {
     Spinner,
+    Undo,
     New,
     Large,
     Settings,
@@ -238,6 +259,7 @@ impl HeaderTool {
     fn width(self, ui: &Ui) -> f32 {
         match self {
             HeaderTool::Spinner => ui.spacing().interact_size.y + 2.0,
+            HeaderTool::Undo => button_w(ui, "↶", true),
             HeaderTool::New => button_w(ui, "＋", true),
             HeaderTool::Large => button_w(ui, "⤢", true),
             HeaderTool::Settings => button_w(ui, "⚙", true),
@@ -250,6 +272,9 @@ fn header_tools(store: &CalendarStore, large: bool) -> Vec<HeaderTool> {
     let mut v = vec![];
     if store.is_loading() {
         v.push(HeaderTool::Spinner);
+    }
+    if store.undo_title().is_some() {
+        v.push(HeaderTool::Undo);
     }
     if !store.sources.is_empty() {
         v.push(HeaderTool::New);
@@ -272,7 +297,7 @@ fn button_w(ui: &Ui, text: &str, small: bool) -> f32 {
 impl CalendarView {
     pub fn new(size: Size) -> Self {
         let today = t::today();
-        CalendarView { mode: Mode::Month, size, anchor: today, selected: today, popup: None, rects: vec![], scroll_done: false, popup_rect: None, frame: 0, import_asked: None }
+        CalendarView { mode: Mode::Month, size, anchor: today, selected: today, popup: None, rects: vec![], scroll_done: false, popup_rect: None, frame: 0, import_asked: None, drag: drag::State::default() }
     }
 
     fn rec(&mut self, key: impl Into<String>, r: Rect) {
@@ -308,11 +333,19 @@ impl CalendarView {
         }
     }
 
-    fn header_tool(&mut self, ui: &mut Ui, tool: HeaderTool) -> Option<CalAction> {
+    fn header_tool(&mut self, ui: &mut Ui, store: &CalendarStore, tool: HeaderTool) -> Option<CalAction> {
         let mut action = None;
         match tool {
             HeaderTool::Spinner => {
                 ui.spinner();
+            }
+            HeaderTool::Undo => {
+                let what = store.undo_title().unwrap_or_default();
+                let b = ui.small_button("↶").on_hover_text(format!("Undo the move of “{what}” (Ctrl+Z)"));
+                self.rec("undo", b.rect);
+                if b.clicked() {
+                    action = Some(CalAction::Undo);
+                }
             }
             HeaderTool::New => {
                 let b = ui.small_button("＋").on_hover_text("New event (or double-click a day or time)");
@@ -344,6 +377,7 @@ impl CalendarView {
     pub fn show(&mut self, ui: &mut Ui, store: &CalendarStore, monday: bool, large: bool) -> Option<CalAction> {
         self.frame += 1;
         self.rects.clear();
+        self.drag.begin_frame();
         let mut action = None;
         // ---- header
         let title = match self.mode {
@@ -382,7 +416,7 @@ impl CalendarView {
                 self.rec("title", r);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     for t in tools.iter().rev() {
-                        action = self.header_tool(ui, *t).or(action.take());
+                        action = self.header_tool(ui, store, *t).or(action.take());
                     }
                 });
             });
@@ -396,7 +430,7 @@ impl CalendarView {
                     self.header_nav(ui);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         for t in tools.iter().rev() {
-                            action = self.header_tool(ui, *t).or(action.take());
+                            action = self.header_tool(ui, store, *t).or(action.take());
                         }
                     });
                 });
@@ -408,7 +442,7 @@ impl CalendarView {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     for t in tools.iter() {
-                        action = self.header_tool(ui, *t).or(action.take());
+                        action = self.header_tool(ui, store, *t).or(action.take());
                     }
                 });
             }
@@ -472,6 +506,9 @@ impl CalendarView {
         if let Some(o) = self.import_asked.take() {
             action = Some(CalAction::Import(o));
         }
+        if let Some(a) = self.drag_frame(ui, store) {
+            action = Some(a);
+        }
         action
     }
 
@@ -489,7 +526,7 @@ impl CalendarView {
     }
 
     fn chip(&mut self, ui: &mut Ui, chip: ChipSpec, store: &CalendarStore, clicked: &mut Option<(Occ, Pos2)>) {
-        let ChipSpec { rect, occ: o, key, show_time } = chip;
+        let ChipSpec { rect, occ: o, key, show_time, day, grid } = chip;
         let Some(e) = store.event(o) else { return };
         let col = parse_hex(&store.sources[o.source].color);
         let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
@@ -512,6 +549,7 @@ impl CalendarView {
             if let Some(d) = CalDrag::new(store, o) {
                 egui::DragAndDrop::set_payload(ui.ctx(), d);
             }
+            self.drag.start(o, Kind::Move, grid, day, ui.input(|i| i.pointer.press_origin()).unwrap_or(rect.center()), store.why_not_movable(o));
         }
     }
 
@@ -556,6 +594,7 @@ impl CalendarView {
         }
         let today = t::today();
         let (grid, _) = ui.allocate_exact_size(Vec2::new(w, ch * rows as f32), Sense::hover());
+        self.drag.month = Some(drag::MonthGeom { grid, cw, ch, first: start, rows });
         for i in 0..rows * 7 {
             let d = start + i;
             let r = Rect::from_min_size(grid.min + Vec2::new(cw * (i % 7) as f32, ch * (i / 7) as f32), Vec2::new(cw, ch)).shrink(1.0);
@@ -613,7 +652,7 @@ impl CalendarView {
                         let cr = Rect::from_min_size(Pos2::new(r.min.x + 2.0, r.min.y + 19.0 + k as f32 * (chip_h + 2.0)), Vec2::new(r.width() - 4.0, chip_h));
                         let summary = store.event(o).map(|e| e.summary.clone()).unwrap_or_default();
                         let o2 = (*o).clone();
-                        self.chip(ui, ChipSpec { rect: cr, occ: &o2, key: format!("event:{summary}:{d}"), show_time: true }, store, clicked);
+                        self.chip(ui, ChipSpec { rect: cr, occ: &o2, key: format!("event:{summary}:{d}"), show_time: true, day: d, grid: Grid::Month }, store, clicked);
                     }
                     if list.len() > shown {
                         let mr = Rect::from_min_size(Pos2::new(r.min.x + 2.0, r.min.y + 19.0 + shown as f32 * (chip_h + 2.0)), Vec2::new(r.width() - 4.0, chip_h));
@@ -647,7 +686,7 @@ impl CalendarView {
                 let time = if o.all_day { "all day".to_string() } else { format!("{}–{}", t::hhmm(t::utc_to_local(o.start).1), t::hhmm(t::utc_to_local(o.end).1)) };
                 let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::hover());
                 let label_o = Occ { all_day: o.all_day, ..o.clone() };
-                self.chip(ui, ChipSpec { rect: r, occ: &label_o, key: format!("agenda:{summary}"), show_time: false }, store, clicked);
+                self.chip(ui, ChipSpec { rect: r, occ: &label_o, key: format!("agenda:{summary}"), show_time: false, day: self.selected, grid: Grid::Month }, store, clicked);
                 ui.painter().text(r.right_center() - Vec2::new(6.0, 0.0), Align2::RIGHT_CENTER, time, crate::fonts::font(11.0), if o.all_day { Color32::WHITE } else { theme::palette().muted });
             }
         }
@@ -684,12 +723,13 @@ impl CalendarView {
         let rows = lane.iter().map(|l| l.len()).max().unwrap_or(0).min(4);
         if rows > 0 {
             let (lr, _) = ui.allocate_exact_size(Vec2::new(w, rows as f32 * 18.0 + 4.0), Sense::hover());
+            self.drag.lane = Some(drag::LaneGeom { bounds: lr, x0: lr.min.x + gutter, col_w, days: days.clone() });
             ui.painter().text(Pos2::new(lr.min.x + 2.0, lr.min.y + 9.0), Align2::LEFT_CENTER, "all day", crate::fonts::font(10.0), theme::palette().faint);
             for (i, list) in lane.iter().enumerate() {
                 for (k, o) in list.iter().take(rows).enumerate() {
                     let r = Rect::from_min_size(Pos2::new(lr.min.x + gutter + col_w * i as f32 + 1.0, lr.min.y + 2.0 + k as f32 * 18.0), Vec2::new(col_w - 2.0, 16.0));
                     let summary = store.event(o).map(|e| e.summary.clone()).unwrap_or_default();
-                    self.chip(ui, ChipSpec { rect: r, occ: o, key: format!("event:{summary}:{}", days[i]), show_time: false }, store, clicked);
+                    self.chip(ui, ChipSpec { rect: r, occ: o, key: format!("event:{summary}:{}", days[i]), show_time: false, day: days[i], grid: Grid::Lane }, store, clicked);
                 }
             }
         }
@@ -710,6 +750,7 @@ impl CalendarView {
             let grid_resp = crate::clickable::pointer(grid_resp);
             let col_w = (gr.width() - gutter) / n as f32;
             self.rec("hours", gr);
+            self.drag.hours = Some(drag::HoursGeom { gr, vis: gr.intersect(ui.clip_rect()), gutter, col_w, hour_h, days: days.clone() });
             // double-click an empty spot: a new event from the next half hour there
             if grid_resp.double_clicked() {
                 if let Some(p) = grid_resp.interact_pointer_pos() {
@@ -777,7 +818,7 @@ impl CalendarView {
                     let x0 = gr.min.x + gutter + col_w * i as f32 + 1.0;
                     let r = Rect::from_min_max(Pos2::new(x0 + (col_w - 2.0) * c as f32 / ncols, gr.min.y + it.1 * hour_h + 1.0), Pos2::new(x0 + (col_w - 2.0) * (c as f32 + 1.0) / ncols - 1.0, gr.min.y + it.2 * hour_h - 1.0));
                     let summary = store.event(&it.0).map(|e| e.summary.clone()).unwrap_or_default();
-                    self.block(ui, r, &it.0, store, format!("event:{summary}:{d}"), clicked);
+                    self.block(ui, r, &it.0, store, (format!("event:{summary}:{d}"), *d), clicked);
                 }
                 if *d == today {
                     let (_, secs) = t::utc_to_local(t::now());
@@ -790,7 +831,7 @@ impl CalendarView {
         });
     }
 
-    fn block(&mut self, ui: &mut Ui, r: Rect, o: &Occ, store: &CalendarStore, key: String, clicked: &mut Option<(Occ, Pos2)>) {
+    fn block(&mut self, ui: &mut Ui, r: Rect, o: &Occ, store: &CalendarStore, (key, day): (String, i64), clicked: &mut Option<(Occ, Pos2)>) {
         let Some(e) = store.event(o) else { return };
         let col = parse_hex(&store.sources[o.source].color);
         let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
@@ -811,6 +852,16 @@ impl CalendarView {
         if resp.drag_started() {
             if let Some(d) = CalDrag::new(store, o) {
                 egui::DragAndDrop::set_payload(ui.ctx(), d);
+            }
+            self.drag.start(o, Kind::Move, Grid::Hours, day, ui.input(|i| i.pointer.press_origin()).unwrap_or(r.center()), store.why_not_movable(o));
+        }
+        // the bottom edge changes the length (CAL-037); a block that goes on the next day has it where it ends
+        if !o.all_day && o.end <= t::local_to_utc(day + 1, 0) && r.height() > 14.0 {
+            let strip = Rect::from_min_max(Pos2::new(r.min.x, r.max.y - 5.0), r.max);
+            let edge = ui.interact(strip, ui.scope_id().with((&key, o.start, "resize")), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeVertical);
+            self.rec(key.replacen("event:", "resize:", 1), strip);
+            if edge.drag_started() {
+                self.drag.start(o, Kind::Resize, Grid::Hours, day, ui.input(|i| i.pointer.press_origin()).unwrap_or(strip.center()), store.why_not_movable(o));
             }
         }
         self.rec(key, r);
@@ -1024,433 +1075,4 @@ impl CalendarView {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::calendar::store::{CalendarSource, SourceKind};
-    use eframe::egui::{Event, Modifiers, PointerButton, RawInput};
-
-    struct H {
-        ctx: egui::Context,
-        t: f64,
-        actions: Vec<String>,
-    }
-
-    impl H {
-        fn frame(&mut self, v: &mut CalendarView, store: &CalendarStore, large: bool, events: Vec<Event>) {
-            self.t += 0.05;
-            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 900.0))), time: Some(self.t), events, ..Default::default() };
-            let mut act = None;
-            let mut out = self.ctx.run_ui(raw, |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    if let Some(a) = v.show(ui, store, true, large) {
-                        act = Some(a);
-                    }
-                });
-            });
-            out.textures_delta.clear();
-            if let Some(a) = act {
-                self.actions.push(match a {
-                    CalAction::Settings => "settings".into(),
-                    CalAction::OpenUrl(u) => format!("url:{u}"),
-                    CalAction::OpenLarge => "large".into(),
-                    CalAction::NewEventAt(s) => format!("new:{s}"),
-                    CalAction::Edit(o) => format!("edit:{}", store.event(&o).map(|e| e.summary.clone()).unwrap_or_default()),
-                    CalAction::EditOne(o) => format!("edit-one:{}:{}", store.event(&o).map(|e| e.summary.clone()).unwrap_or_default(), o.start),
-                    CalAction::DeleteOne(o) => format!("delete-one:{}:{}", store.event(&o).map(|e| e.uid.clone()).unwrap_or_default(), o.start),
-                    CalAction::Delete(o) => format!("delete:{}", store.event(&o).map(|e| e.uid.clone()).unwrap_or_default()),
-                    CalAction::Import(o) => format!("import:{}:{}", store.event(&o).map(|e| e.summary.clone()).unwrap_or_default(), o.start),
-                });
-            }
-        }
-        fn rect(v: &CalendarView, key: &str) -> Rect {
-            v.rects.iter().find(|(k, _)| k == key || k.starts_with(&format!("{key}:"))).map(|r| r.1).unwrap_or_else(|| panic!("no {key}; have {:?}", v.rects.iter().map(|r| &r.0).take(80).collect::<Vec<_>>()))
-        }
-        fn click(&mut self, v: &mut CalendarView, store: &CalendarStore, large: bool, key: &str) {
-            let p = Self::rect(v, key).center();
-            self.click_at(v, store, large, p);
-        }
-        fn click_at(&mut self, v: &mut CalendarView, store: &CalendarStore, large: bool, p: Pos2) {
-            let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-            self.frame(v, store, large, vec![Event::PointerMoved(p)]);
-            self.frame(v, store, large, vec![b(true)]);
-            self.frame(v, store, large, vec![b(false)]);
-            self.frame(v, store, large, vec![]);
-        }
-        fn right_click_at(&mut self, v: &mut CalendarView, store: &CalendarStore, large: bool, p: Pos2) {
-            let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE };
-            self.frame(v, store, large, vec![Event::PointerMoved(p)]);
-            self.frame(v, store, large, vec![b(true)]);
-            self.frame(v, store, large, vec![b(false)]);
-            self.frame(v, store, large, vec![]);
-        }
-        fn dblclick_at(&mut self, v: &mut CalendarView, store: &CalendarStore, large: bool, p: Pos2) {
-            let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-            self.frame(v, store, large, vec![Event::PointerMoved(p)]);
-            self.frame(v, store, large, vec![b(true)]);
-            self.frame(v, store, large, vec![b(false)]);
-            self.frame(v, store, large, vec![b(true)]);
-            self.frame(v, store, large, vec![b(false)]);
-            self.frame(v, store, large, vec![]);
-        }
-    }
-
-    /// One directory per call: `cargo test` runs the tests as threads of one process, and many share a tag.
-    fn store_with_samples(tag: &str) -> (CalendarStore, String, test_dir::TestDir) {
-        let dir = test_dir::TestDir::new(&format!("calui-{tag}"));
-        let mut s = CalendarStore::new(vec![], dir.to_path_buf());
-        let src = s.new_local_source("Test", &[]);
-        let id = src.id.clone();
-        s.set_sources(vec![src]);
-        s.fill_sample(&id).unwrap();
-        (s, id, dir)
-    }
-
-    #[test]
-    fn view_buttons_switch_modes_sizes_and_dates() {
-        let (store, _, _dir) = store_with_samples("modes");
-        let mut v = CalendarView::new(Size::Small);
-        let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
-        h.frame(&mut v, &store, false, vec![]);
-        for (key, mode) in [("mode:Week", Mode::Week), ("mode:Day", Mode::Day), ("mode:Month", Mode::Month)] {
-            h.click(&mut v, &store, false, key);
-            assert_eq!(v.mode, mode, "{key}");
-        }
-        for (key, size) in [("size:M", Size::Medium), ("size:L", Size::Large), ("size:S", Size::Small)] {
-            h.click(&mut v, &store, false, key);
-            assert_eq!(v.size, size, "{key}");
-        }
-        let a = v.anchor;
-        h.click(&mut v, &store, false, "next");
-        assert!(v.anchor > a, "next month");
-        h.click(&mut v, &store, false, "prev");
-        h.click(&mut v, &store, false, "prev");
-        assert!(v.anchor < a, "previous month");
-        h.click(&mut v, &store, false, "today");
-        assert_eq!(v.anchor, t::today());
-        h.click(&mut v, &store, false, "settings");
-        h.click(&mut v, &store, false, "large");
-        let before = t::now();
-        h.click(&mut v, &store, false, "new");
-        assert_eq!(h.actions[..2], ["settings".to_string(), "large".into()]);
-        let start: i64 = h.actions[2].strip_prefix("new:").unwrap().parse().unwrap();
-        assert!(start >= before - 60 && start <= before + 1800, "the next half hour from now");
-        assert_eq!(t::utc_to_local(start).1 % 1800, 0, "on :00 or :30");
-        // week mode steps by 7 days, day mode by 1
-        h.click(&mut v, &store, false, "mode:Week");
-        let a = v.anchor;
-        h.click(&mut v, &store, false, "next");
-        assert_eq!(v.anchor, a + 7);
-        h.click(&mut v, &store, false, "mode:Day");
-        h.click(&mut v, &store, false, "next");
-        assert_eq!(v.anchor, a + 8);
-    }
-
-    #[test]
-    fn small_month_lists_the_selected_day_and_opens_details() {
-        let (store, _, _dir) = store_with_samples("small");
-        let mut v = CalendarView::new(Size::Small);
-        let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
-        h.frame(&mut v, &store, false, vec![]);
-        h.frame(&mut v, &store, false, vec![]);
-        assert!(v.rects.iter().any(|r| r.0 == "agenda:Design review"), "today's events are listed under the grid");
-        h.click(&mut v, &store, false, "agenda:Design review");
-        let p = v.popup.as_ref().expect("clicking an event opens the details popup");
-        assert_eq!(store.event(&p.occ).unwrap().summary, "Design review");
-        assert!(v.rects.iter().any(|r| r.0 == "popup-close"));
-        h.click(&mut v, &store, false, "popup-close");
-        assert!(v.popup.is_none(), "Close button");
-        // selecting the busy day lists its events
-        let busy = t::today() + 2;
-        h.click(&mut v, &store, false, &format!("day:{busy}"));
-        assert_eq!(v.selected, busy);
-        assert!(v.rects.iter().any(|r| r.0 == "agenda:Retro"));
-        // Esc closes the popup, and so does a click elsewhere
-        h.click(&mut v, &store, false, "agenda:Retro");
-        assert!(v.popup.is_some());
-        h.frame(&mut v, &store, false, vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
-        assert!(v.popup.is_none(), "Esc");
-        h.click(&mut v, &store, false, "agenda:Retro");
-        h.click_at(&mut v, &store, false, Pos2::new(1150.0, 880.0));
-        assert!(v.popup.is_none(), "click outside");
-    }
-
-    // spec: CAL-034
-    #[test]
-    fn cal_034_the_popup_of_a_clicked_event_has_an_import_button() {
-        let (store, _, _dir) = store_with_samples("import-popup");
-        let mut v = CalendarView::new(Size::Small);
-        let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
-        h.frame(&mut v, &store, false, vec![]);
-        h.frame(&mut v, &store, false, vec![]);
-        h.click(&mut v, &store, false, "agenda:Design review");
-        assert!(v.popup.is_some());
-        h.click(&mut v, &store, false, "popup-import");
-        assert_eq!(h.actions.len(), 1, "{:?}", h.actions);
-        assert!(h.actions[0].starts_with("import:Design review:"), "{:?}", h.actions);
-        assert!(v.popup.is_none(), "the popup closes");
-    }
-
-    // spec: CAL-034
-    #[test]
-    fn cal_034_the_right_click_menu_of_an_event_has_an_import_entry_in_every_view() {
-        let (store, _, _dir) = store_with_samples("import-menu");
-        let mut v = CalendarView::new(Size::Small);
-        let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
-        h.frame(&mut v, &store, false, vec![]);
-        h.frame(&mut v, &store, false, vec![]);
-        // the list under the small grid
-        let p = H::rect(&v, "agenda:Design review").center();
-        h.right_click_at(&mut v, &store, false, p);
-        assert!(v.popup.is_none(), "a right click opens the menu, not the popup");
-        h.click(&mut v, &store, false, "menu-import");
-        assert_eq!(h.actions.len(), 1, "{:?}", h.actions);
-        assert!(h.actions[0].starts_with("import:Design review:"), "{:?}", h.actions);
-        // a chip of the month grid and a block of the week grid
-        let today = t::today();
-        for mode in [Mode::Month, Mode::Week, Mode::Day] {
-            let mut v = CalendarView::new(Size::Large);
-            v.mode = mode;
-            h.actions.clear();
-            h.frame(&mut v, &store, true, vec![]);
-            h.frame(&mut v, &store, true, vec![]);
-            let r = H::rect(&v, &format!("event:Design review:{today}"));
-            h.right_click_at(&mut v, &store, true, r.center());
-            h.click(&mut v, &store, true, "menu-import");
-            assert_eq!(h.actions.len(), 1, "{mode:?}: {:?}", h.actions);
-            assert!(h.actions[0].starts_with("import:Design review:"), "{:?}", h.actions);
-        }
-    }
-
-    #[test]
-    fn bigger_month_shows_event_chips_and_more() {
-        let (store, _, _dir) = store_with_samples("big");
-        let mut v = CalendarView::new(Size::Medium);
-        let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
-        h.frame(&mut v, &store, true, vec![]);
-        let busy = t::today() + 2;
-        let busy_month = civil_from_days(busy).1 == civil_from_days(t::today()).1;
-        if busy_month {
-            assert!(v.rects.iter().any(|r| r.0 == format!("more:{busy}")), "a busy day doesn't fit and shows '+n more'");
-            h.click(&mut v, &store, true, &format!("more:{busy}"));
-            assert_eq!(v.mode, Mode::Day);
-            assert_eq!(v.anchor, busy);
-            assert!(v.rects.iter().filter(|r| r.0.starts_with("event:") && r.0.ends_with(&format!(":{busy}"))).count() >= 10, "the day view shows all of them");
-        }
-        h.click(&mut v, &store, true, "mode:Month");
-        h.click(&mut v, &store, true, "size:L");
-        let today = t::today();
-        let chips = v.rects.iter().filter(|r| r.0.starts_with("event:") && r.0.ends_with(&format!(":{today}"))).count();
-        assert!(chips >= 4, "large month cells hold several events, got {chips}");
-        h.click(&mut v, &store, true, &format!("event:Lunch with Sam:{today}"));
-        assert_eq!(store.event(&v.popup.as_ref().unwrap().occ).unwrap().summary, "Lunch with Sam");
-    }
-
-    // spec: CAL-011
-    #[test]
-    fn week_view_blocks_and_delete_from_popup() {
-        let (store, _, _dir) = store_with_samples("week");
-        let mut v = CalendarView::new(Size::Medium);
-        v.mode = Mode::Week;
-        let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
-        h.frame(&mut v, &store, true, vec![]);
-        h.frame(&mut v, &store, true, vec![]);
-        let today = t::today();
-        let review = H::rect(&v, &format!("event:Design review:{today}"));
-        let lunch = H::rect(&v, &format!("event:Lunch with Sam:{today}"));
-        assert!(review.height() > lunch.height(), "90 minutes are taller than 60");
-        assert!(review.min.y < lunch.min.y, "10:00 is above 12:30");
-        // overlapping events sit side by side
-        let focus = H::rect(&v, &format!("event:Focus time:{today}"));
-        let call = H::rect(&v, &format!("event:Call with supplier:{today}"));
-        assert!(focus.max.x <= call.min.x + 1.0 || call.max.x <= focus.min.x + 1.0, "overlapping events don't cover each other");
-        h.click(&mut v, &store, true, &format!("event:Gym:{today}"));
-        assert!(v.popup.is_some());
-        h.click(&mut v, &store, true, "popup-delete");
-        assert!(h.actions.is_empty(), "the first click only asks: {:?}", h.actions);
-        assert!(v.popup.is_some());
-        // "Keep" goes back to the buttons without deleting
-        h.click(&mut v, &store, true, "popup-keep");
-        assert!(h.actions.is_empty() && v.popup.is_some());
-        h.click(&mut v, &store, true, "popup-delete");
-        h.click(&mut v, &store, true, "popup-confirm");
-        assert!(h.actions.iter().any(|a| a.starts_with("delete:sample-gym")), "{:?}", h.actions);
-        assert!(v.popup.is_none());
-        h.click(&mut v, &store, true, &format!("event:Gym:{today}"));
-        h.click(&mut v, &store, true, "popup-edit");
-        assert_eq!(h.actions.last().unwrap(), "edit:Gym");
-        assert!(v.popup.is_none());
-        // clicking a day header shows that day
-        h.click(&mut v, &store, true, &format!("day:{}", today));
-        assert_eq!(v.mode, Mode::Day);
-    }
-
-    // spec: CAL-007, CAL-011
-    #[test]
-    fn a_repeating_event_offers_this_date_or_all_repeats() {
-        let (store, _, _dir) = store_with_samples("series");
-        let mut v = CalendarView::new(Size::Medium);
-        v.mode = Mode::Week;
-        let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
-        h.frame(&mut v, &store, true, vec![]);
-        h.frame(&mut v, &store, true, vec![]);
-        for (key, action) in [("popup-edit-one", "edit-one:Book club:"), ("popup-delete-one", "delete-one:sample-book"), ("popup-edit", "edit:Book club"), ("popup-delete", "delete:sample-book")] {
-            h.click(&mut v, &store, true, "event:Book club");
-            assert!(v.popup.is_some());
-            h.click(&mut v, &store, true, key);
-            if key.starts_with("popup-delete") {
-                let n = h.actions.len();
-                assert!(v.popup.is_some(), "{key}: the first click only asks");
-                h.click(&mut v, &store, true, "popup-confirm");
-                assert_eq!(h.actions.len(), n + 1, "{key}: only the confirmation sends the action");
-            }
-            assert!(h.actions.last().unwrap().starts_with(action), "{key}: {:?}", h.actions);
-            assert!(v.popup.is_none());
-        }
-        // an event that does not repeat has the two plain buttons only
-        h.click(&mut v, &store, true, "event:Gym");
-        assert!(!v.rects.iter().any(|r| r.0 == "popup-edit-one" || r.0 == "popup-delete-one"));
-        assert_eq!(reminder_text(&crate::calendar::ics::Alarm::before_start(900)), "15 minutes before");
-        assert_eq!(reminder_text(&crate::calendar::ics::Alarm::before_start(86_400)), "1 day before");
-        assert_eq!(reminder_text(&crate::calendar::ics::Alarm::before_start(0)), "at the start");
-    }
-
-    // spec: CAL-008
-    #[test]
-    fn next_half_hour_rounds_up() {
-        let d = days_from_civil(2026, 11, 13);
-        let at = |h: i64, m: i64| t::local_to_utc(d, h * 3600 + m * 60);
-        assert_eq!(next_half_hour(at(10, 0)), at(10, 0));
-        assert_eq!(next_half_hour(at(10, 1)), at(10, 30));
-        assert_eq!(next_half_hour(at(10, 29)), at(10, 30));
-        assert_eq!(next_half_hour(at(10, 31)), at(11, 0));
-        assert_eq!(next_half_hour(at(23, 45)), t::local_to_utc(d + 1, 0));
-    }
-
-    // spec: CAL-008
-    #[test]
-    fn double_click_creates_events_in_every_view() {
-        let (store, _, _dir) = store_with_samples("dbl");
-        let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
-        let day = t::today() + 3;
-        let local = |s: &str| -> (i64, i64) { t::utc_to_local(s.strip_prefix("new:").unwrap().parse().unwrap()) };
-        // month, all sizes: that day, at the next half hour of the current time
-        for size in [Size::Small, Size::Medium, Size::Large] {
-            let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
-            let mut v = CalendarView::new(size);
-            v.anchor = day;
-            h.actions.clear();
-            h.frame(&mut v, &store, true, vec![]);
-            let r = H::rect(&v, &format!("day:{day}"));
-            h.dblclick_at(&mut v, &store, true, Pos2::new(r.center().x, r.min.y + 4.0));
-            assert_eq!(h.actions.len(), 1, "{size:?}: {:?}", h.actions);
-            let (d, secs) = local(&h.actions[0]);
-            assert!(d == day || d == day + 1, "{size:?}");
-            assert_eq!(secs % 1800, 0);
-        }
-        // day view: at the clicked time, rounded up to the next half hour
-        let mut v = CalendarView::new(Size::Large);
-        v.mode = Mode::Day;
-        v.anchor = day;
-        h.actions.clear();
-        h.frame(&mut v, &store, true, vec![]);
-        h.frame(&mut v, &store, true, vec![]);
-        let g = H::rect(&v, "hours");
-        let hour_h = g.height() / 24.0;
-        let y = g.min.y + 9.25 * hour_h; // 09:15
-        assert!(y < 880.0 && y > 0.0, "the 9 o'clock row is on screen: {y}");
-        h.dblclick_at(&mut v, &store, true, Pos2::new(g.max.x - 20.0, y));
-        assert_eq!(h.actions.len(), 1, "{:?}", h.actions);
-        assert_eq!(local(&h.actions[0]), (day, 9 * 3600 + 30 * 60));
-        // week view: the column decides the day
-        let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
-        let mut v = CalendarView::new(Size::Medium);
-        v.mode = Mode::Week;
-        v.anchor = day;
-        h.actions.clear();
-        h.frame(&mut v, &store, true, vec![]);
-        h.frame(&mut v, &store, true, vec![]);
-        let g = H::rect(&v, "hours");
-        let col = H::rect(&v, &format!("day:{day}"));
-        let y = g.min.y + 11.6 * g.height() / 24.0; // 11:36
-        h.dblclick_at(&mut v, &store, true, Pos2::new(col.center().x, y));
-        assert_eq!(local(&h.actions[0]), (day, 12 * 3600));
-        // a single click on an empty spot does nothing
-        h.actions.clear();
-        h.click_at(&mut v, &store, true, Pos2::new(col.center().x, y));
-        assert!(h.actions.is_empty());
-    }
-
-    #[test]
-    fn empty_store_offers_to_add_a_calendar() {
-        let dir = test_dir::TestDir::new("calui-empty");
-        let store = CalendarStore::new(vec![], dir.to_path_buf());
-        let mut v = CalendarView::new(Size::Small);
-        let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
-        h.frame(&mut v, &store, false, vec![]);
-        h.click(&mut v, &store, false, "add-calendar");
-        assert_eq!(h.actions, vec!["settings".to_string()]);
-        let _ = CalendarSource { id: String::new(), name: String::new(), color: String::new(), enabled: true, sync_minutes: 15, kind: SourceKind::Local { file: Default::default() } };
-    }
-
-    #[test]
-    fn texts() {
-        let d = days_from_civil(2026, 11, 20);
-        let o = Occ { source: 0, event: 0, start: d * 86_400, end: (d + 3) * 86_400, all_day: true };
-        assert_eq!(when_text(&o), "Fri, 20 Nov 2026 – Sun, 22 Nov 2026 (3 days)");
-        assert_eq!(rrule_text("FREQ=WEEKLY;BYDAY=MO,WE;COUNT=6"), "weekly on Mon, Wed, 6 times");
-        assert_eq!(rrule_text("FREQ=MONTHLY;INTERVAL=2"), "every 2 months");
-    }
-
-    /// Lay the header out in a pane `w` points wide; the rects of its parts by key.
-    fn header_at(w: f32, large: bool) -> Vec<(String, Rect)> {
-        let (store, _, _dir) = store_with_samples(&format!("hdr{}", w as i32));
-        let mut v = CalendarView::new(Size::Small);
-        let ctx = egui::Context::default();
-        for k in 0..3 {
-            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 600.0))), time: Some(k as f64 * 0.05), ..Default::default() };
-            let mut out = ctx.run_ui(raw, |ui| {
-                egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
-                    v.show(ui, &store, true, large);
-                });
-            });
-            out.textures_delta.clear();
-        }
-        v.rects.into_iter().filter(|(k, _)| ["title", "prev", "today", "next", "settings", "large", "new"].contains(&k.as_str()) || k.starts_with("mode:") || k.starts_with("size:")).collect()
-    }
-
-    // spec: LAY-019
-    #[test]
-    fn lay_019_the_calendar_header_wraps_and_never_overlaps_at_any_width() {
-        for w in [120.0, 150.0, 185.0, 200.0, 230.0, 260.0, 330.0, 560.0, 1200.0] {
-            for large in [false, true] {
-                let parts = header_at(w, large);
-                assert!(parts.len() >= 10, "at {w}: {parts:?}");
-                for (k, r) in &parts {
-                    assert!(r.min.x >= -0.5 && r.max.x <= w + 0.5, "{k} leaves the pane at width {w}: {r:?}");
-                }
-                for (i, (ka, a)) in parts.iter().enumerate() {
-                    for (kb, b) in &parts[i + 1..] {
-                        assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{ka} {a:?} overlaps {kb} {b:?} at width {w}");
-                    }
-                }
-            }
-        }
-    }
-
-    // spec: LAY-019
-    #[test]
-    fn lay_019_the_header_is_one_line_when_wide_and_the_buttons_go_below_the_title_when_narrow() {
-        let get = |parts: &[(String, Rect)], k: &str| parts.iter().find(|(n, _)| n == k).map(|p| p.1).unwrap();
-        let wide = header_at(1200.0, false);
-        let (title, prev, settings) = (get(&wide, "title"), get(&wide, "prev"), get(&wide, "settings"));
-        assert!((title.center().y - prev.center().y).abs() < 6.0 && (settings.center().y - prev.center().y).abs() < 6.0, "one line when wide");
-        assert!(title.min.x > prev.max.x && settings.min.x > title.max.x);
-        for w in [150.0, 185.0, 230.0] {
-            let narrow = header_at(w, false);
-            let title = get(&narrow, "title");
-            for k in ["prev", "today", "next", "settings", "large", "new"] {
-                assert!(get(&narrow, k).min.y >= title.max.y - 0.5, "{k} is below the title at width {w}");
-            }
-        }
-    }
-}
+mod tests;

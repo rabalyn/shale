@@ -14,7 +14,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 /// What an unpacked update may be: a program is larger than a template.
-const LIMITS: Limits = Limits { total: 1 << 30, file: 512 << 20 };
+const LIMITS: Limits = Limits { total: 1 << 30, file: 512 << 20, entries: crate::pdf::tex::archive::MAX_ENTRIES };
 
 /// How long `install.sh`, `hdiutil` or `ditto` may take.
 const RUN_TIMEOUT: Duration = Duration::from_secs(10 * 60);

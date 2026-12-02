@@ -175,12 +175,14 @@ pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
 /// Read a small text file: `None` when it cannot be read, is not valid UTF-8 text or is `limit`
 /// bytes or more (a file that big is not read whole into memory).
 pub fn read_small_to_string(path: impl AsRef<Path>, limit: usize) -> Option<String> {
+    String::from_utf8(read_small(path, limit)?).ok()
+}
+
+/// Read a small file whole: `None` when it cannot be read or is `limit` bytes or more.
+pub fn read_small(path: impl AsRef<Path>, limit: usize) -> Option<Vec<u8>> {
     let mut buf = Vec::new();
     open_retrying(path.as_ref()).ok()?.take(limit as u64).read_to_end(&mut buf).ok()?;
-    if buf.len() >= limit {
-        return None;
-    }
-    String::from_utf8(buf).ok()
+    (buf.len() < limit).then_some(buf)
 }
 
 /// Open a file for reading (for files too big or too odd to read whole, such as mailboxes).
@@ -965,6 +967,27 @@ pub(crate) fn try_link(target: &Path, link: &Path) -> bool {
     #[cfg(windows)]
     let made = if target.is_dir() { std::os::windows::fs::symlink_dir(target, link) } else { std::os::windows::fs::symlink_file(target, link) };
     made.is_ok()
+}
+
+#[cfg(test)]
+/// A symbolic link `link` to `target`, or a failed test that says why it could not be made: on
+/// Windows that needs Developer Mode or an administrator. Never a silent skip (DEV-049).
+pub(crate) fn must_link(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let made = if link.parent().unwrap_or(Path::new("")).join(target).is_dir() { std::os::windows::fs::symlink_dir(target, link) } else { std::os::windows::fs::symlink_file(target, link) };
+    if let Err(e) = made {
+        panic!("this test needs a symbolic link from {} to {}, which this system does not let it make ({e}); on Windows turn on Developer Mode or run as an administrator", link.display(), target.display());
+    }
+}
+
+#[cfg(test)]
+/// A junction `link` to the folder `target` (Windows: no privilege is needed for one), or a failed test.
+#[cfg(windows)]
+pub(crate) fn must_junction(target: &Path, link: &Path) {
+    let out = crate::program::unconfined("cmd", crate::program::Why::TestOnly).arg("/C").arg("mklink").arg("/J").arg(link).arg(target).output().expect("cmd runs");
+    assert!(out.status.success(), "mklink /J failed: {}", String::from_utf8_lossy(&out.stdout));
 }
 
 #[cfg(test)]

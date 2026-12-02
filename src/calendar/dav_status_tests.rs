@@ -1,10 +1,11 @@
-//! The CalDAV client against a scripted HTTP server on a loopback port (`dav::tests::mock_http_with`):
+//! The CalDAV client against a scripted HTTP server on a loopback port (`http_curl::tests::mock_http_with`):
 //! redirects and error statuses of discovery, saving and deleting, and answers that are not HTTP
 //! at all. No container is needed; the real-server suite is `env_tests.rs`.
 
-use crate::calendar::dav::tests::{closed_port, mock_http_with};
-use crate::calendar::dav::{self, Account};
+use crate::calendar::dav;
 use crate::calendar::ics::{self, Event};
+use crate::http_curl::tests::{closed_port, mock_http_with};
+use crate::http_curl::{self, Account};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 
@@ -148,12 +149,12 @@ fn redirects_that_are_not_allowed_are_refused() {
     }
     // to a scheme that is neither http nor https: nothing is requested there
     let (base, h) = mock_http_with(1, |_, _, _, _| redirect(301, "ftp://127.0.0.1/x"));
-    let err = dav::request_with("GET", &format!("{base}/x"), &[], "", &acct(&base)).unwrap_err();
+    let err = http_curl::request_with("GET", &format!("{base}/x"), &[], "", &acct(&base)).unwrap_err();
     assert!(err.contains("redirected to an address that is not allowed"), "{err}");
     h.join().unwrap();
     // a redirect that never ends stops after 5 follow-ups and is an error in words (CAL-030)
     let (base, h) = mock_http_with(6, |_, path, _, _| redirect(302, &format!("{path}x")));
-    let err = dav::request_with("GET", &format!("{base}/a"), &[], "", &acct(&base)).unwrap_err();
+    let err = http_curl::request_with("GET", &format!("{base}/a"), &[], "", &acct(&base)).unwrap_err();
     assert!(err.contains("redirect loop"), "{err}");
     assert_eq!(h.join().unwrap().len(), 6);
 }
@@ -165,14 +166,14 @@ fn a_redirect_is_not_followed_when_the_caller_says_so_and_an_access_token_stays_
         return;
     }
     let (base, h) = mock_http_with(1, |_, _, _, _| redirect(307, "/elsewhere"));
-    let r = dav::request_opts("POST", &format!("{base}/token"), &[], "a=b", &acct(&base), false).unwrap();
+    let r = http_curl::request_opts("POST", &format!("{base}/token"), &[], "a=b", &acct(&base), false).unwrap();
     assert_eq!((r.status, r.url), (307, format!("{base}/token")), "the answer is the redirect itself");
     assert_eq!(h.join().unwrap(), vec!["POST /token".to_string()]);
     // a bearer token is never sent on to another server, even if curl would
     // (the other server is not asked at all, SEC-051)
     let target = "http://127.0.0.1:9/x".to_string();
     let (base, h) = mock_http_with(1, move |_, _, _, _| redirect(302, &target));
-    let err = dav::request_with("GET", &format!("{base}/x"), &["Authorization: Bearer secret"], "", &acct("")).unwrap_err();
+    let err = http_curl::request_with("GET", &format!("{base}/x"), &["Authorization: Bearer secret"], "", &acct("")).unwrap_err();
     assert!(err.contains("does not send your access token to another server"), "{err}");
     h.join().unwrap();
 }
@@ -326,13 +327,13 @@ fn an_answer_that_is_not_http_is_an_error() {
 fn bad_requests_are_refused_before_anything_is_sent() {
     let a = acct("http://127.0.0.1:1/");
     let url = "http://127.0.0.1:1/";
-    assert!(dav::request_bytes("get", url, &[], "", &a, 10).unwrap_err().contains("bad request method"));
-    assert!(dav::request_bytes("", url, &[], "", &a, 10).unwrap_err().contains("bad request method"));
+    assert!(http_curl::request_bytes("get", url, &[], "", &a, 10).unwrap_err().contains("bad request method"));
+    assert!(http_curl::request_bytes("", url, &[], "", &a, 10).unwrap_err().contains("bad request method"));
     let colon = Account { username: "a:b".into(), ..a.clone() };
-    assert!(dav::request_bytes("GET", url, &[], "", &colon, 10).unwrap_err().contains("user name"));
+    assert!(http_curl::request_bytes("GET", url, &[], "", &colon, 10).unwrap_err().contains("user name"));
     let nul = Account { password: "a\0b".into(), ..a.clone() };
-    assert!(dav::request_bytes("GET", url, &[], "", &nul, 10).unwrap_err().contains("NUL"));
-    assert!(dav::request_bytes("PUT", url, &[], "a\0b", &a, 10).unwrap_err().contains("NUL"));
+    assert!(http_curl::request_bytes("GET", url, &[], "", &nul, 10).unwrap_err().contains("NUL"));
+    assert!(http_curl::request_bytes("PUT", url, &[], "a\0b", &a, 10).unwrap_err().contains("NUL"));
 }
 
 // spec: SEC-001
@@ -342,9 +343,9 @@ fn an_answer_bigger_than_allowed_is_an_error_and_a_small_one_keeps_its_headers()
         return;
     }
     let (base, h) = mock_http_with(2, |_, _, _, _| (200, "ETag: \"abc\"\r\n".into(), "x".repeat(5000)));
-    let err = dav::request_bytes("GET", &format!("{base}/big"), &[], "", &acct(&base), 1000);
+    let err = http_curl::request_bytes("GET", &format!("{base}/big"), &[], "", &acct(&base), 1000);
     assert!(err.unwrap_err().contains("bigger than 1000 bytes"));
-    let ok = dav::request_bytes("GET", &format!("{base}/big"), &[], "", &acct(&base), 10_000).unwrap();
+    let ok = http_curl::request_bytes("GET", &format!("{base}/big"), &[], "", &acct(&base), 10_000).unwrap();
     assert_eq!((ok.status, ok.body.len(), ok.etag.as_deref(), ok.content_type.as_deref()), (200, 5000, Some("\"abc\""), Some("application/xml")));
     h.join().unwrap();
 }
@@ -358,7 +359,7 @@ fn a_redirect_loop_is_named_and_not_shown_as_its_last_status() {
     // five redirects are followed and the sixth answer ends it
     let (base, h) = mock_http_with(6, |_, _, _, _| redirect(302, "/again"));
     let url = format!("{base}/loop");
-    let err = dav::request_bytes("GET", &url, &[], "", &acct(&base), 10_000).unwrap_err();
+    let err = http_curl::request_bytes("GET", &url, &[], "", &acct(&base), 10_000).unwrap_err();
     assert!(err.contains("redirect loop"), "{err}");
     h.join().unwrap();
     let (base, h) = mock_http_with(6, |_, _, _, _| redirect(302, "/again"));
@@ -374,19 +375,19 @@ fn an_empty_reply_a_refused_connection_and_a_cut_short_answer_are_named() {
         return;
     }
     let (base, h) = raw_server(Vec::new());
-    let err = dav::request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+    let err = http_curl::request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
     assert!(err.contains("closed the connection without an answer"), "{err}");
     h.join().unwrap();
 
     // nobody listens at this port
     let down = closed_port();
     let base = format!("http://127.0.0.1:{}", down.port);
-    let err = dav::request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+    let err = http_curl::request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
     assert!(err.contains("could not connect"), "{err}");
 
     // a 200 with a body that stops before its announced length is not a success
     let (base, h) = raw_server(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc".to_vec());
-    let err = dav::request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+    let err = http_curl::request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
     assert!(err.contains("cut short"), "{err}");
     h.join().unwrap();
 }

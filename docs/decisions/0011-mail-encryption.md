@@ -1,6 +1,6 @@
 # ADR-0011: Mail phase 4: OpenPGP and S/MIME (verify, decrypt, sign, encrypt) with the system's GnuPG
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01, owner decision on #923)
 - **Date**: 2026-11-14
 - **Specs**: MAIL-170… (docs/spec/mail.md)
 - **Extends**: [ADR-0007](0007-mail-client.md) (§5 and §6, OPEN-017), [ADR-0010](0010-sending-mail.md) §4 (the hook of the sending pipeline), [ADR-0009](0009-mail-server-writes.md) (nothing here writes to the server except through the existing chokepoint), [ADR-0003](0003-data-safety.md), [ADR-0006](0006-engineering-baseline.md)

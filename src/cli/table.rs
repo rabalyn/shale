@@ -100,6 +100,26 @@ pub const COMMANDS: &[Command] = &[
         tool: Tool::Confirm,
     },
     Command {
+        id: "export.xwiki",
+        words: &["export", "xwiki"],
+        help: "write the pages of the notes the vault's XWiki rules choose, as XWiki 2.1 files in a folder, without pushing them",
+        args: &[Arg { name: "out", required: true, many: false }],
+        options: &[],
+        dry_run: true,
+        placement: Placement::Cli,
+        tool: Tool::Confirm,
+    },
+    Command {
+        id: "publish.xwiki",
+        words: &["publish", "xwiki"],
+        help: "push the pages of the chosen notes to the vault's XWiki (a page changed in the XWiki since the last push is refused and reported)",
+        args: &[],
+        options: &[Opt { long: "password-stdin", short: None, value: None, help: "read the password from the standard input and put it into the keyring", required: false }],
+        dry_run: true,
+        placement: Placement::Cli,
+        tool: Tool::Confirm,
+    },
+    Command {
         id: "export.pdf",
         words: &["export", "pdf"],
         help: "write a note, or a folder as one book, as a PDF",
@@ -147,6 +167,16 @@ pub const COMMANDS: &[Command] = &[
         tool: Tool::Confirm,
     },
     Command {
+        id: "import.dokuwiki",
+        words: &["import", "dokuwiki"],
+        help: "import the data of a DokuWiki (a tar or a folder with pages, media, meta and conf) as a folder of notes",
+        args: &[Arg { name: "source", required: true, many: false }],
+        options: &[Opt { long: "folder", short: None, value: Some("folder"), help: "a new vault folder for the notes (it must not exist yet)", required: true }],
+        dry_run: true,
+        placement: Placement::Vault,
+        tool: Tool::Confirm,
+    },
+    Command {
         id: "vault.check",
         words: &["vault", "check"],
         help: "list the files and folders whose names break on another system; --fix renames them and updates the links",
@@ -165,6 +195,16 @@ pub const COMMANDS: &[Command] = &[
         dry_run: false,
         placement: Placement::App,
         tool: Tool::Read,
+    },
+    Command {
+        id: "typst-template.install",
+        words: &["typst-template", "install"],
+        help: "install a template of the Typst Universe catalogue as the PDF dialog's Install button does (pinned, checked, no plugins)",
+        args: &[Arg { name: "entry", required: true, many: false }],
+        options: &[],
+        dry_run: true,
+        placement: Placement::App,
+        tool: Tool::Confirm,
     },
     Command {
         id: "completions",
@@ -315,19 +355,19 @@ mod tests {
     #[test]
     fn cli_010_the_placement_of_every_command_is_the_one_of_the_spec() {
         let of = |id: &str| COMMANDS.iter().find(|c| c.id == id).unwrap().placement;
-        for id in ["export.site", "export.pdf", "export.docx", "vault.check", "update.check", "sync.status"] {
+        for id in ["export.site", "export.pdf", "export.docx", "export.xwiki", "publish.xwiki", "vault.check", "update.check", "sync.status"] {
             assert_eq!(of(id), Placement::Cli, "{id} runs in the CLI process");
         }
-        for id in ["sync.now", "import.files"] {
+        for id in ["sync.now", "import.files", "import.dokuwiki"] {
             assert_eq!(of(id), Placement::Vault, "{id} goes to the window that has the vault open");
         }
-        for id in ["publish.site", "update.install", "mail.fetch"] {
+        for id in ["publish.site", "update.install", "mail.fetch", "typst-template.install"] {
             assert_eq!(of(id), Placement::App, "{id} goes to the window whenever one runs");
         }
         for id in ["status", "completions", "mcp"] {
             assert_eq!(of(id), Placement::Local, "{id} is never sent");
         }
-        assert_eq!(COMMANDS.len(), 14, "a new command names its placement here");
+        assert_eq!(COMMANDS.len(), 18, "a new command names its placement here");
         // the catalogue over the socket says it too
         assert_eq!(find(&["sync", "now"]).unwrap().catalogue()["placement"], "vault");
     }
@@ -352,6 +392,6 @@ mod tests {
             assert!(is_group(g), "{g}");
         }
         assert!(!is_group("notes") && !is_group("--vault"));
-        assert_eq!(of_group("export").len(), 3);
+        assert_eq!(of_group("export").len(), 4);
     }
 }

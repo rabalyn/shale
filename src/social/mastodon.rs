@@ -27,7 +27,7 @@ pub struct AppCredentials {
 
 impl std::fmt::Debug for AppCredentials {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AppCredentials").field("client_id", &self.client_id).field("client_secret", &dav::redacted(self.client_secret.expose())).finish()
+        f.debug_struct("AppCredentials").field("client_id", &self.client_id).field("client_secret", &http_curl::redacted(self.client_secret.expose())).finish()
     }
 }
 
@@ -101,7 +101,7 @@ fn full_acct(acct: &str, server: &str) -> String {
     if acct.contains('@') {
         acct.to_string()
     } else {
-        format!("{acct}@{}", dav::host_of(server))
+        format!("{acct}@{}", http_curl::host_of(server))
     }
 }
 
@@ -459,7 +459,7 @@ fn upload_video(server: &str, token: &str, v: &DraftVideo, limit: u64, poll: std
 fn upload_file(server: &str, token: &str, file: &TempFile, mime: &str, alt: &str, poll: std::time::Duration, tries: u32) -> Result<String, ActionError> {
     let alt = alt.trim();
     let fields: Vec<(&str, &str)> = if alt.is_empty() { vec![] } else { vec![("description", alt)] };
-    let v = api_upload("POST", &format!("{server}/api/v2/media"), token, None, dav::Upload::Form { field: "file", path: &file.0, mime, fields: &fields }).map_err(write_error)?;
+    let v = api_upload("POST", &format!("{server}/api/v2/media"), token, None, http_curl::Upload::Form { field: "file", path: &file.0, mime, fields: &fields }).map_err(write_error)?;
     let id = text(&v["id"]);
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("the server did not accept the file".into());
@@ -513,7 +513,7 @@ pub fn cancel_scheduled(server: &str, token: &str, id: &str) -> Result<(), Actio
 mod tests {
     use super::super::actions::Visibility;
     use super::*;
-    use crate::calendar::dav::tests::mock_http;
+    use crate::http_curl::tests::mock_http;
 
     pub(crate) fn status(id: &str, acct_id: &str, acct: &str, at: &str, reply_to: Option<&str>, html: &str) -> Value {
         json!({"id": id, "uri": format!("https://m.test/users/{acct}/statuses/{id}"), "url": format!("https://m.test/@{acct}/{id}"), "created_at": at, "in_reply_to_id": reply_to, "spoiler_text": "", "content": html,

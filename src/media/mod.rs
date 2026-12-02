@@ -12,6 +12,9 @@ pub mod download;
 pub mod embed;
 pub mod engine;
 pub mod ffmpeg;
+pub mod folder;
+#[cfg(test)]
+mod folder_tests;
 pub mod intake;
 pub mod linked;
 pub mod look;
@@ -32,7 +35,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub const MEDIA_DIR: &str = "z_media";
+pub use folder::MediaFolder;
 pub const IMAGE_EXTS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 /// The one list of media file extensions (lower case): sounds. Import (IMP-031), the player
 /// (MEDIA-001) and the Git LFS patterns (SYNC-017) all come from `AUDIO_EXTS` and `VIDEO_EXTS` (#206).
@@ -438,10 +441,11 @@ pub fn local_date() -> (i32, u32, u32) {
     crate::calendar::time::civil_from_days(crate::calendar::time::today())
 }
 
-/// `z_media/2026/11/261112_photo.png` for a file called `photo.png` on 2026-11-12.
-pub fn media_rel_path(file_name: &str, date: (i32, u32, u32)) -> PathBuf {
+/// `z_media/2026/11/261112_photo.png` for a file called `photo.png` on 2026-11-12 in the default media folder; with the
+/// folder `Pics` that is not dated, `Pics/261112_photo.png` (VAULT-053: the date prefix of the name stays).
+pub fn media_rel_path(folder: &MediaFolder, file_name: &str, date: (i32, u32, u32)) -> PathBuf {
     let (y, m, d) = date;
-    PathBuf::from(MEDIA_DIR).join(format!("{y:04}")).join(format!("{m:02}")).join(format!("{:02}{m:02}{d:02}_{file_name}", y.rem_euclid(100)))
+    folder.rel_dir(date).join(format!("{:02}{m:02}{d:02}_{file_name}", y.rem_euclid(100)))
 }
 
 /// Bring a file into the vault. Files already inside the vault are linked where they are;
@@ -454,9 +458,10 @@ pub fn import_file(vault_root: &Path, src: &Path, date: (i32, u32, u32)) -> io::
         return Ok(rel.to_path_buf());
     }
     let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| io::Error::other("not a file"))?;
+    let folder = MediaFolder::load(vault_root);
     // a name taken in the meantime (AlreadyExists) is never overwritten: pick the next one
     for _ in 0..MAX_NAME_TRIES {
-        let rel = free_media_path(vault_root, &name, date)?;
+        let rel = free_media_path(vault_root, &folder, &name, date)?;
         match crate::fsutil::copy_new(src, &vault_root.join(&rel)) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             r => return r.map(|_| rel),
@@ -465,14 +470,17 @@ pub fn import_file(vault_root: &Path, src: &Path, date: (i32, u32, u32)) -> io::
     Err(io::Error::other("no free name for the file"))
 }
 
+/// The bytes of the `YYMMDD_` that starts the name of every saved file, in a dated folder or not (VAULT-053).
+const DATE_PREFIX_LEN: usize = 7;
+
 /// How many numbered names are tried before a save gives up with an error (SEC-056).
 const MAX_NAME_TRIES: u32 = 10_000;
 
 /// A media path for `name` that isn't taken yet (a number is added if needed); makes the folder.
 /// The file name is portable (VAULT-027) and at most 127 bytes with its date prefix and number.
-fn free_media_path(vault_root: &Path, name: &str, date: (i32, u32, u32)) -> io::Result<PathBuf> {
+fn free_media_path(vault_root: &Path, folder: &MediaFolder, name: &str, date: (i32, u32, u32)) -> io::Result<PathBuf> {
     let mut i = 0;
-    let mut rel = numbered_media_path(name, date, i);
+    let mut rel = numbered_media_path(folder, name, date, i);
     // the media folder is never reached through a link (SEC-047)
     crate::vault::write_path(vault_root, vault_root.join(&rel).parent().unwrap_or(vault_root))?;
     // a name is taken by anything, a dangling link too (`exists` follows the link and says no, SEC-056)
@@ -481,7 +489,7 @@ fn free_media_path(vault_root: &Path, name: &str, date: (i32, u32, u32)) -> io::
         if i > MAX_NAME_TRIES {
             return Err(io::Error::other("no free name for the file"));
         }
-        rel = numbered_media_path(name, date, i);
+        rel = numbered_media_path(folder, name, date, i);
     }
     if let Some(p) = vault_root.join(&rel).parent() {
         fs::create_dir_all(p)?;
@@ -491,21 +499,21 @@ fn free_media_path(vault_root: &Path, name: &str, date: (i32, u32, u32)) -> io::
 
 /// The path a file of this name gets in the media folder: `i` 0 is the plain name, a larger number is
 /// the name with ` i` before its extension (the number is part of the 127 bytes).
-fn numbered_media_path(name: &str, date: (i32, u32, u32), i: u32) -> PathBuf {
+fn numbered_media_path(folder: &MediaFolder, name: &str, date: (i32, u32, u32), i: u32) -> PathBuf {
     // names have to work inside [[links]]
     let safe = crate::markdown::link_safe_name(name);
-    let prefix = media_rel_path("", date).file_name().map(|n| n.len()).unwrap_or(0);
+    let prefix = DATE_PREFIX_LEN;
     let room = crate::fsutil::MADE_NAME_MAX - prefix;
     let name = crate::fsutil::portable_name(&safe, room);
     let name = if name.trim().is_empty() { "file".to_string() } else { name };
     if i == 0 {
-        return media_rel_path(&name, date);
+        return media_rel_path(folder, &name, date);
     }
     let stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = Path::new(&name).extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default();
     let suffix = format!(" {i}");
     let stem = crate::fsutil::portable_name(&stem, room.saturating_sub(ext.len() + suffix.len()));
-    media_rel_path(&format!("{stem}{suffix}{ext}"), date)
+    media_rel_path(folder, &format!("{stem}{suffix}{ext}"), date)
 }
 
 /// Like [`save_bytes`], but a file of the name this one would get (or of its numbered variants) that
@@ -513,9 +521,10 @@ fn numbered_media_path(name: &str, date: (i32, u32, u32), i: u32) -> PathBuf {
 /// left behind (CHAT-425). `.0` is the path, `.1` is true when it was already there.
 pub fn save_bytes_reusing(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<(PathBuf, bool)> {
     let mut i = 0;
+    let folder = MediaFolder::load(vault_root);
     // a link is no file to reuse (SEC-056): it is stepped over like anything else that is there
     loop {
-        let rel = numbered_media_path(name, date, i);
+        let rel = numbered_media_path(&folder, name, date, i);
         let abs = vault_root.join(&rel);
         if i > MAX_NAME_TRIES {
             return Err(io::Error::other("no free name for the file"));
@@ -536,8 +545,9 @@ pub fn save_bytes_reusing(vault_root: &Path, name: &str, data: &[u8], date: (i32
 /// cut when it is too long, never ` formula N.svg`. Makes the folder. The file does not exist yet:
 /// write it with `create_new`, and ask again when that says `AlreadyExists`.
 pub fn formula_svg_path(vault_root: &Path, note: &Path, date: (i32, u32, u32)) -> io::Result<PathBuf> {
+    let folder = MediaFolder::load(vault_root);
     for n in 1..=u32::MAX {
-        let rel = media_rel_path(&formula_svg_name(note, n), date);
+        let rel = media_rel_path(&folder, &formula_svg_name(note, n), date);
         crate::vault::write_path(vault_root, vault_root.join(&rel).parent().unwrap_or(vault_root))?;
         if fs::symlink_metadata(vault_root.join(&rel)).is_err() {
             if let Some(p) = vault_root.join(&rel).parent() {
@@ -555,7 +565,7 @@ pub fn formula_svg_path(vault_root: &Path, note: &Path, date: (i32, u32, u32)) -
 fn formula_svg_name(note: &Path, n: u32) -> String {
     let file = note.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let safe = crate::markdown::link_safe_name(crate::vault::title_of(&file));
-    let prefix = media_rel_path("", (2000, 1, 1)).file_name().map_or(0, |n| n.len());
+    let prefix = DATE_PREFIX_LEN;
     let tail = format!("formula {n}.svg");
     // the room of the note name: what is left of the 127 bytes, and the blank before the tail
     let room = crate::fsutil::MADE_NAME_MAX.saturating_sub(prefix + tail.len() + 1);
@@ -601,8 +611,9 @@ fn save_bytes_with(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, 
     // a file that came from outside is a file, never a note of the vault: `.md` (and a drawing) get `.txt` (SEC-041)
     let clean = if crate::vault::kind_of(Path::new(clean)).is_note_or_drawing() { format!("{clean}.txt") } else { clean.to_string() };
     let clean = clean.as_str();
+    let folder = MediaFolder::load(vault_root);
     for _ in 0..MAX_NAME_TRIES {
-        let rel = free_media_path(vault_root, if clean.is_empty() { "file" } else { clean }, date)?;
+        let rel = free_media_path(vault_root, &folder, if clean.is_empty() { "file" } else { clean }, date)?;
         let made = if private { crate::fsutil::create_new_private(&vault_root.join(&rel), data) } else { crate::fsutil::create_new(&vault_root.join(&rel), data) };
         match made {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -671,7 +682,7 @@ mod tests {
     fn sec_056_a_dangling_link_as_the_next_free_name_does_not_loop() {
         let d = test_dir::TestDir::new("media-dangling");
         let date = (2026, 1, 2);
-        let first = super::numbered_media_path("pic.png", date, 0);
+        let first = super::numbered_media_path(&MediaFolder::default(), "pic.png", date, 0);
         std::fs::create_dir_all(d.join(&first).parent().unwrap()).unwrap();
         let gone = d.join("gone");
         if !crate::fsutil::try_link(&gone, &d.join(&first)) {
@@ -684,7 +695,7 @@ mod tests {
         assert_eq!(std::fs::read(d.join(&rel)).unwrap(), b"x");
         let (again, reused) = super::save_bytes_reusing(&d, "pic.png", b"x", date).unwrap();
         assert!(reused && again == rel, "the file next to the link is reused");
-        let free = super::free_media_path(&d, "pic.png", date).unwrap();
+        let free = super::free_media_path(&d, &MediaFolder::default(), "pic.png", date).unwrap();
         assert_ne!(free, first);
     }
 
@@ -814,7 +825,7 @@ mod tests {
         let vault = tmp("dst");
         fs::write(home.join("cat.png"), b"meow").unwrap();
         let date = (2026, 11, 12);
-        assert_eq!(media_rel_path("cat.png", date), PathBuf::from("z_media/2026/11/261112_cat.png"));
+        assert_eq!(media_rel_path(&MediaFolder::default(), "cat.png", date), PathBuf::from("z_media/2026/11/261112_cat.png"));
         let rel = import_file(&vault, &home.join("cat.png"), date).unwrap();
         assert_eq!(rel, PathBuf::from("z_media/2026/11/261112_cat.png"));
         assert_eq!(fs::read(vault.join(&rel)).unwrap(), b"meow");
@@ -933,10 +944,10 @@ mod tests {
         assert_eq!(crate::vault::rel_to_string(&rel), "z_media/2026/11/261125_Thesis formula 1.svg");
         // N is the first number whose file is not there, from 1
         for n in [1, 2, 4] {
-            fs::write(root.join(media_rel_path(&format!("Thesis formula {n}.svg"), (2026, 11, 25))), "x").unwrap();
+            fs::write(root.join(media_rel_path(&MediaFolder::default(), &format!("Thesis formula {n}.svg"), (2026, 11, 25))), "x").unwrap();
         }
         assert_eq!(formula_name(&root, "261117_Thesis.md"), "261125_Thesis formula 3.svg");
-        fs::write(root.join(media_rel_path("Thesis formula 3.svg", (2026, 11, 25))), "x").unwrap();
+        fs::write(root.join(media_rel_path(&MediaFolder::default(), "Thesis formula 3.svg", (2026, 11, 25))), "x").unwrap();
         assert_eq!(formula_name(&root, "Thesis.md"), "261125_Thesis formula 5.svg");
         // another day is another name
         let rel = formula_svg_path(&root, Path::new("Thesis.md"), (2026, 12, 1)).unwrap();

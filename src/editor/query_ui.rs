@@ -173,11 +173,12 @@ impl QueryUi {
     }
 }
 
-/// The folds of the frame without the code blocks that are query blocks drawn as their result: they get no box and no
-/// badge of a code block (EDIT-080), the result is their frame.
-pub(crate) fn without_boxes<'a>(frame: &'a crate::fold_ui::Frame, planned: &[Planned]) -> std::borrow::Cow<'a, crate::fold_ui::Frame> {
+/// The folds of the frame without the code blocks that are query blocks drawn as their result, or (`diagrams`: the start
+/// lines) Mermaid blocks drawn as their diagram: they get no box and no badge of a code block (EDIT-080), the result is
+/// their frame.
+pub(crate) fn without_boxes<'a>(frame: &'a crate::fold_ui::Frame, planned: &[Planned], diagrams: &[usize]) -> std::borrow::Cow<'a, crate::fold_ui::Frame> {
     use crate::fold::FoldKind;
-    let drawn = |b: &crate::fold::Block| b.kind == FoldKind::Code && planned.iter().any(|p| p.block.lines.start == b.header);
+    let drawn = |b: &crate::fold::Block| b.kind == FoldKind::Code && (planned.iter().any(|p| p.block.lines.start == b.header) || diagrams.contains(&b.header));
     if !frame.blocks.iter().any(drawn) {
         return std::borrow::Cow::Borrowed(frame);
     }

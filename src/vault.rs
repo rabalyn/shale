@@ -27,6 +27,15 @@ impl FileKind {
     }
 }
 
+/// A symbolic link inside the vault (on Windows also a junction): listed by the file tree, never followed (VAULT-008).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkEntry {
+    /// Path of the link itself, relative to the vault root.
+    pub rel: PathBuf,
+    /// Where the link points, as it is written in the link (not resolved, not checked); None when it cannot be read.
+    pub target: Option<PathBuf>,
+}
+
 /// What a link target names, exactly ([`Vault::resolve_exactly`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lookup {
@@ -233,6 +242,8 @@ pub struct Vault {
     pub root: PathBuf,
     pub files: Vec<FileEntry>,
     pub folders: Vec<PathBuf>,
+    /// The symbolic links of the vault, in path order: shown by the file tree, never followed (VAULT-008).
+    pub links: Vec<LinkEntry>,
     /// (created, modified) of each folder, for sorting the file tree.
     pub folder_times: HashMap<PathBuf, (Option<SystemTime>, Option<SystemTime>)>,
     pub notes: HashMap<PathBuf, Arc<NoteIndex>>,
@@ -361,7 +372,7 @@ pub fn rel_to_string(p: &Path) -> String {
     p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
 }
 
-/// The vault's trash folder. Shale never empties it.
+/// The vault's trash folder. Shale empties the date folders in it that are older than the vault setting `trash_empty_days` (VAULT-058), and nothing else in it.
 pub const TRASH_DIR: &str = ".trash";
 
 /// `rel` with ` (n)` before the extension of its name (a folder: at the end); `n` 1 is `rel`.
@@ -584,6 +595,7 @@ pub struct Scan {
     epoch: u64,
     files: Vec<FileEntry>,
     folders: Vec<PathBuf>,
+    links: Vec<LinkEntry>,
     folder_times: HashMap<PathBuf, (Option<SystemTime>, Option<SystemTime>)>,
     notes: HashMap<PathBuf, ReadNote>,
     drawings: HashMap<PathBuf, ReadDrawing>,
@@ -607,7 +619,9 @@ impl ScanInput {
         let began = Instant::now();
         let mut files = Vec::new();
         let mut folders = Vec::new();
-        walk(&self.root, Path::new(""), &mut files, &mut folders);
+        let mut links = Vec::new();
+        walk(&self.root, Path::new(""), &mut files, &mut folders, &mut links);
+        links.sort_by_cached_key(|l: &LinkEntry| sort_key(&l.rel));
         let folder_times = folders
             .iter()
             .map(|f: &PathBuf| {
@@ -667,7 +681,7 @@ impl ScanInput {
             }
         }
         let prop_types = read_prop_types(&self.root);
-        Scan { uid: self.uid, epoch: self.epoch, files, folders, folder_times, notes, drawings, formulas, bases, prop_types, took: began.elapsed() }
+        Scan { uid: self.uid, epoch: self.epoch, files, folders, links, folder_times, notes, drawings, formulas, bases, prop_types, took: began.elapsed() }
     }
 }
 
@@ -774,6 +788,7 @@ impl Vault {
         self.rescan_epoch += 1;
         let files = std::mem::take(&mut scan.files);
         let folders = std::mem::take(&mut scan.folders);
+        self.links = std::mem::take(&mut scan.links);
         self.folder_times = std::mem::take(&mut scan.folder_times);
         self.prop_types = std::mem::take(&mut scan.prop_types);
         let mut changed = Vec::new();
@@ -1890,7 +1905,7 @@ impl Vault {
 
     /// Rewrite the links of the canvas at `rel` (EDIT-190): the `file` of file nodes that is one of
     /// the old `triples` becomes the full path of the file it points to now, and the links in text
-    /// nodes change as in notes. Only those JSON strings are replaced; the rest of the file stays
+    /// nodes and in group and edge labels change as in notes. Only those JSON strings are replaced; the rest of the file stays
     /// byte for byte.
     fn rewrite_canvas(&mut self, rel: &Path, triples: &[(String, String, PathBuf)], done: &mut LinkUpdate) -> io::Result<()> {
         let abs = self.abs_checked(rel)?;
@@ -2024,7 +2039,8 @@ impl Vault {
     }
 
     /// Put an entry of the dated trash (`.trash/<date>/<path>`) back at its original path
-    /// (VAULT-020). Never replaces: if something is there, it stays and nothing moves.
+    /// (VAULT-020, VAULT-057). Never replaces: if something is there, it stays and nothing moves.
+    /// The folders it leaves empty in the trash are removed.
     /// Returns the restored path, relative to the vault.
     pub fn restore(&mut self, trash_rel: &Path) -> io::Result<PathBuf> {
         let orig = trash_origin(trash_rel).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "that is not an entry of the dated trash"))?;
@@ -2038,6 +2054,10 @@ impl Vault {
         }
         match fsutil::rename_noreplace(&self.abs(trash_rel), &to) {
             Ok(()) => {
+                // the folders the item was in, in the trash, are empty now (the day itself too, when it was the last): they go
+                let day_dir = self.abs(trash_rel.components().take(2).collect::<PathBuf>().as_path());
+                let mut dir = self.abs(trash_rel);
+                while dir.pop() && dir.starts_with(&day_dir) && fs::remove_dir(&dir).is_ok() {}
                 self.rescan();
                 Ok(orig)
             }
@@ -2142,7 +2162,9 @@ pub struct GraphNode {
     pub kind: FileKind,
 }
 
-fn walk(root: &Path, rel: &Path, files: &mut Vec<FileEntry>, folders: &mut Vec<PathBuf>) {
+/// Walk `rel` below `root`. A symbolic link (on Windows also a junction) is listed in `links` and
+/// never followed, a file or a folder behind it is not looked at (VAULT-007, VAULT-008).
+fn walk(root: &Path, rel: &Path, files: &mut Vec<FileEntry>, folders: &mut Vec<PathBuf>, links: &mut Vec<LinkEntry>) {
     let Ok(rd) = fs::read_dir(root.join(rel)) else { return };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -2153,7 +2175,10 @@ fn walk(root: &Path, rel: &Path, files: &mut Vec<FileEntry>, folders: &mut Vec<P
         let Ok(ft) = e.file_type() else { continue };
         if ft.is_dir() {
             folders.push(r.clone());
-            walk(root, &r, files, folders);
+            walk(root, &r, files, folders, links);
+        } else if ft.is_symlink() {
+            let target = fs::read_link(root.join(&r)).ok();
+            links.push(LinkEntry { rel: r, target });
         } else if ft.is_file() {
             let kind = kind_of(&r);
             let meta = e.metadata().ok();
@@ -3474,26 +3499,89 @@ mod tests {
         assert_eq!(v.folders, [PathBuf::from("Visible")], "no folder starting with a dot is listed");
     }
 
-    // spec: VAULT-007
-    #[cfg(unix)]
-    #[test]
-    fn vault_007_symbolic_links_are_skipped_silently() {
-        let d = temp_vault("vault-007");
-        let outside = temp_vault("vault-007-outside");
+    /// A vault with a folder of notes, a note, and one link of each kind (relative targets, so they hold on every system):
+    /// to a note, to a folder outside, to a note outside, in a folder to the folder above it (a loop), and to nothing.
+    fn vault_with_links(tag: &str) -> (test_dir::TestDir, test_dir::TestDir) {
+        let d = temp_vault(tag);
+        let outside = temp_vault(&format!("{tag}-outside"));
         fs::write(outside.join("Elsewhere.md"), "x\n").unwrap();
         fs::create_dir_all(d.join("Real")).unwrap();
         fs::write(d.join("Real/Note.md"), "x\n").unwrap();
         fs::write(d.join("Plain.md"), "x\n").unwrap();
-        std::os::unix::fs::symlink(d.join("Plain.md"), d.join("Link to file.md")).unwrap();
-        std::os::unix::fs::symlink(outside.join("Elsewhere.md"), d.join("Link outside.md")).unwrap();
-        std::os::unix::fs::symlink(&outside, d.join("Link to folder")).unwrap();
-        std::os::unix::fs::symlink(&d, d.join("Real/Loop")).unwrap();
-        std::os::unix::fs::symlink(d.join("Missing.md"), d.join("Broken.md")).unwrap();
+        crate::fsutil::must_link(Path::new("Plain.md"), &d.join("Link to file.md"));
+        crate::fsutil::must_link(&outside.join("Elsewhere.md"), &d.join("Link outside.md"));
+        crate::fsutil::must_link(&outside, &d.join("Link to folder"));
+        crate::fsutil::must_link(Path::new(".."), &d.join("Real/Loop"));
+        crate::fsutil::must_link(Path::new("Missing.md"), &d.join("Broken.md"));
+        (d, outside)
+    }
+
+    // spec: VAULT-007
+    #[test]
+    fn vault_007_a_link_is_never_followed() {
+        let (d, _outside) = vault_with_links("vault-007");
         let v = Vault::open(&d).unwrap();
         let mut files: Vec<String> = v.files.iter().map(|f| rel_to_string(&f.rel)).collect();
         files.sort();
-        assert_eq!(files, ["Plain.md", "Real/Note.md"], "no link, to a file or a folder, is listed, and no link is followed");
-        assert_eq!(v.folders, [PathBuf::from("Real")]);
+        assert_eq!(files, ["Plain.md", "Real/Note.md"], "no link, to a file or a folder, is a file of the vault, and none is followed");
+        assert_eq!(v.folders, [PathBuf::from("Real")], "a link to a folder is no folder of the vault, and its content is not walked");
+    }
+
+    // spec: VAULT-008
+    #[test]
+    fn vault_008_links_are_listed_with_their_target_and_not_followed() {
+        let (d, outside) = vault_with_links("vault-008");
+        let v = Vault::open(&d).unwrap();
+        let listed: Vec<(String, Option<PathBuf>)> = v.links.iter().map(|l| (rel_to_string(&l.rel), l.target.clone())).collect();
+        let outside_note = fs::read_link(d.join("Link outside.md")).unwrap();
+        let outside_folder = fs::read_link(d.join("Link to folder")).unwrap();
+        assert_eq!(
+            listed,
+            [
+                ("Broken.md".to_string(), Some(PathBuf::from("Missing.md"))),
+                ("Link outside.md".to_string(), Some(outside_note)),
+                ("Link to file.md".to_string(), Some(PathBuf::from("Plain.md"))),
+                ("Link to folder".to_string(), Some(outside_folder)),
+                ("Real/Loop".to_string(), Some(PathBuf::from(".."))),
+            ],
+            "every link of the vault, in path order, with the target as written, a broken link and a loop too"
+        );
+        assert!(outside.join("Elsewhere.md").exists(), "nothing behind a link was touched");
+        assert_eq!(v.files.len(), 2, "…and nothing behind a link became a file");
+        // a rescan after a link was removed and one added
+        fs::remove_file(d.join("Broken.md")).ok();
+        fs::remove_dir(d.join("Broken.md")).ok();
+        crate::fsutil::must_link(Path::new("Real"), &d.join("Zeta"));
+        let mut v = v;
+        v.rescan();
+        let names: Vec<String> = v.links.iter().map(|l| rel_to_string(&l.rel)).collect();
+        assert_eq!(names, ["Link outside.md", "Link to file.md", "Link to folder", "Real/Loop", "Zeta"]);
+    }
+
+    // spec: VAULT-008
+    #[test]
+    fn vault_008_a_link_whose_name_starts_with_a_dot_is_hidden_like_any_file() {
+        let d = temp_vault("vault-008-dot");
+        fs::write(d.join("Plain.md"), "x\n").unwrap();
+        crate::fsutil::must_link(Path::new("Plain.md"), &d.join(".hidden link"));
+        let v = Vault::open(&d).unwrap();
+        assert!(v.links.is_empty());
+    }
+
+    // spec: VAULT-008 (a junction needs no privilege on Windows, a symbolic link does)
+    #[cfg(windows)]
+    #[test]
+    fn vault_008_a_junction_is_listed_and_not_followed() {
+        let d = temp_vault("vault-008-junction");
+        let outside = temp_vault("vault-008-junction-outside");
+        fs::write(outside.join("Elsewhere.md"), "x\n").unwrap();
+        fs::write(d.join("Plain.md"), "x\n").unwrap();
+        crate::fsutil::must_junction(&outside, &d.join("Junction"));
+        let v = Vault::open(&d).unwrap();
+        assert_eq!(v.links.iter().map(|l| rel_to_string(&l.rel)).collect::<Vec<_>>(), ["Junction"]);
+        assert!(v.links[0].target.is_some(), "the target of a junction can be read");
+        assert_eq!(v.files.iter().map(|f| rel_to_string(&f.rel)).collect::<Vec<_>>(), ["Plain.md"], "nothing behind the junction is a file");
+        assert!(v.folders.is_empty());
     }
 
     // spec: SEC-047, VAULT-018

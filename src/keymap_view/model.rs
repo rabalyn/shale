@@ -408,7 +408,7 @@ impl Entry {
     /// How to reach the key where the layout does not type it plainly, or that it cannot be typed (KEY-065).
     pub fn how_to_type(&self, system: System, layout: Layout) -> Option<String> {
         let sign = key_text(self.logical);
-        let pos = layout.pos_name(self.key);
+        let pos = layout.pos_name(system.is_mac(), self.key);
         let dead = if self.dead { format!(" {sign} is a dead key here: press it, then Space.") } else { String::new() };
         match self.reach {
             Reach::Plain => self.dead.then(|| format!("{sign} is a dead key on {}: press it, then Space.", layout.name())),
@@ -417,6 +417,10 @@ impl Entry {
             Reach::AltGr => {
                 let altgr = if system.is_mac() { "Option" } else { "AltGr" };
                 Some(format!("{sign} needs {altgr} on {}: hold {altgr} and press {pos}.{dead}", layout.name()))
+            }
+            Reach::AltGrShift => {
+                let altgr = if system.is_mac() { "Option" } else { "AltGr" };
+                Some(format!("{sign} needs {altgr} and Shift on {}: hold {altgr} and Shift and press {pos}.{dead}", layout.name()))
             }
         }
     }
@@ -434,10 +438,11 @@ impl Model {
     /// defaults. Each action sits on the position where `layout` types the key of its chord (KEY-065).
     pub fn with_layout(live: &Keymap, system: System, layout: Layout) -> Model {
         let other;
-        let km = if live.is_mac() == system.is_mac() && live.is_windows() == (system == System::Windows) {
+        let km = if live.is_mac() == system.is_mac() && live.is_windows() == (system == System::Windows) && (live.layout() == Some(layout) || (live.layout().is_none() && layout == Layout::Us)) {
             live
         } else {
-            other = Keymap::from_overrides_on(&live.overrides(), system.is_mac(), system == System::Windows);
+            // the defaults of that system and that layout (KEY-019, KEY-069)
+            other = Keymap::from_overrides_on(&live.overrides(), system.is_mac(), system == System::Windows).with_layout(Some(layout));
             &other
         };
         let mut entries = vec![];
@@ -487,12 +492,12 @@ impl Model {
             });
         }
         for e in &mut entries {
-            match layout.place(e.logical) {
+            match layout.place(system.is_mac(), e.logical) {
                 Some(p) => {
                     e.key = p.pos;
                     e.reach = p.reach;
                     e.dead = p.dead;
-                    e.layer = if p.reach == Reach::Shift { e.bound.with(Mod::Shift, true) } else { e.bound };
+                    e.layer = if p.reach.adds_shift() { e.bound.with(Mod::Shift, true) } else { e.bound };
                 }
                 None => e.typed = false,
             }
@@ -510,8 +515,8 @@ impl Model {
                 let (mods, exact) = Layer::parse(r.keys)?;
                 let at = match (r.kind, exact) {
                     (Match::Exact, Some(k)) => {
-                        let p = layout.place(k)?;
-                        Some((if p.reach == Reach::Shift { mods.with(Mod::Shift, true) } else { mods }, p.pos))
+                        let p = layout.place(system.is_mac(), k)?;
+                        Some((if p.reach.adds_shift() { mods.with(Mod::Shift, true) } else { mods }, p.pos))
                     }
                     (Match::Exact, None) => return None,
                     _ => None,
@@ -608,7 +613,7 @@ pub fn chord_text(system: System, layer: Layer, key: Key) -> String {
 /// `Ctrl+Shift+Z` for the key at a position on a layout: the character the position types plain (KEY-065).
 pub fn chord_text_at(system: System, layout: Layout, layer: Layer, pos: Key) -> String {
     let mut parts: Vec<String> = [Mod::Super, Mod::Ctrl, Mod::Alt, Mod::Shift].into_iter().filter(|m| layer.has(*m)).map(|m| system.name_of(m).to_string()).collect();
-    parts.push(layout.pos_name(pos));
+    parts.push(layout.pos_name(system.is_mac(), pos));
     parts.join("+")
 }
 

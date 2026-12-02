@@ -2,9 +2,10 @@
 //! refresh of remote calendars, and sample events for trying the views out.
 
 use crate::busy::{Busy, Cancel, Job as BusyJob, Key, LISTED_AFTER};
-use crate::calendar::dav::{self, Account};
+use crate::calendar::dav;
 use crate::calendar::ics::{self, Event};
 use crate::calendar::time::{self as t, days_from_civil};
+use crate::http_curl::{self, Account};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -26,7 +27,7 @@ impl std::fmt::Debug for SourceKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SourceKind::Local { file } => f.debug_struct("Local").field("file", file).finish(),
-            SourceKind::Caldav { url, username, password } => f.debug_struct("Caldav").field("url", url).field("username", username).field("password", &dav::redacted(password.expose())).finish(),
+            SourceKind::Caldav { url, username, password } => f.debug_struct("Caldav").field("url", url).field("username", username).field("password", &http_curl::redacted(password.expose())).finish(),
         }
     }
 }
@@ -75,6 +76,19 @@ fn run_job(f: impl FnOnce() -> Result<String, String> + Send + 'static, ctx: Opt
         },
     );
     job
+}
+
+mod reschedule;
+#[cfg(test)]
+mod reschedule_tests;
+pub use reschedule::{Scope, UndoStep};
+
+/// What a started job stands for until it has ended (CAL-040).
+enum Pending {
+    /// a move or resize: when it worked it can be undone
+    Step(UndoStep),
+    /// an undo: when it failed it can be tried again
+    Undone(UndoStep),
 }
 
 /// A new server address / version tag for the event with this uid, learned from a write.
@@ -291,6 +305,10 @@ pub struct CalendarStore {
     pub vault_root: Option<PathBuf>,
     /// the ranges asked for since the last change of the events (PERF-005)
     ranges: Mutex<RangeCache>,
+    /// the moves and resizes that can be undone, the last one at the end (CAL-040)
+    undo: Vec<UndoStep>,
+    /// moves and undos that are running
+    pending: Vec<(Job, Pending)>,
 }
 
 /// The occurrences of the day ranges the views asked for, valid for one `generation`.
@@ -306,10 +324,15 @@ type DayRange = (i64, i64);
 /// More than a month view, a week and a day at a time are not kept.
 const RANGES_KEPT: usize = 6;
 
+/// The days before today that a CalDAV calendar is loaded from (4 months, CAL-002).
+pub(crate) const SYNC_DAYS_BACK: i64 = 120;
+/// The days after today that a CalDAV calendar is loaded to (13 months, CAL-002).
+pub(crate) const SYNC_DAYS_AHEAD: i64 = 400;
+
 /// The time a CalDAV calendar is loaded for on `today` (a day number): 120 days (4 months) back
 /// to 400 days (13 months) ahead, as UTC seconds (CAL-002).
 fn sync_window(today: i64) -> (i64, i64) {
-    ((today - 120) * 86_400, (today + 400) * 86_400)
+    ((today - SYNC_DAYS_BACK) * 86_400, (today + SYNC_DAYS_AHEAD) * 86_400)
 }
 
 /// The job of a calendar's sync: the state request, then the events when the version tag changed.
@@ -353,6 +376,8 @@ impl CalendarStore {
             local_dir,
             vault_root: None,
             ranges: Default::default(),
+            undo: vec![],
+            pending: vec![],
         };
         s.reload_local();
         s
@@ -970,7 +995,7 @@ pub(crate) mod tests {
         // the request that load_calendar sends names exactly that time
         let asked = Arc::new(Mutex::new(String::new()));
         let a2 = asked.clone();
-        let (base, handle) = crate::calendar::dav::tests::mock_http(2, move |m, _, _, body| match m {
+        let (base, handle) = crate::http_curl::tests::mock_http(2, move |m, _, _, body| match m {
             "PROPFIND" => (207, r#"<d:multistatus xmlns:d="DAV:"/>"#.into()),
             _ => {
                 *a2.lock().unwrap() = body.to_string();
@@ -1016,7 +1041,7 @@ pub(crate) mod tests {
         // calendar "rw" accepts writes and removals; "ro" refuses writes
         let log = Arc::new(Mutex::new(Vec::<String>::new()));
         let l2 = log.clone();
-        let (base, _h) = crate::calendar::dav::tests::mock_http(40, move |method, path, _, _| {
+        let (base, _h) = crate::http_curl::tests::mock_http(40, move |method, path, _, _| {
             l2.lock().unwrap().push(format!("{method} {path}"));
             match (method, path) {
                 ("PUT", p) if p.starts_with("/ro/") => (403, String::new()),
@@ -1061,7 +1086,7 @@ pub(crate) mod tests {
         }
         let count = Arc::new(Mutex::new(0usize));
         let c2 = count.clone();
-        let (base, _h) = crate::calendar::dav::tests::mock_http(10, move |m, _, _, _| {
+        let (base, _h) = crate::http_curl::tests::mock_http(10, move |m, _, _, _| {
             if m == "REPORT" {
                 *c2.lock().unwrap() += 1;
                 std::thread::sleep(Duration::from_millis(150));
@@ -1128,7 +1153,7 @@ pub(crate) mod tests {
         }
         let reports = Arc::new(Mutex::new(0usize));
         let r2 = reports.clone();
-        let (base, _h) = crate::calendar::dav::tests::mock_http(10, move |m, _, _, _| {
+        let (base, _h) = crate::http_curl::tests::mock_http(10, move |m, _, _, _| {
             match m {
             "PROPFIND" => (207, r#"<d:multistatus xmlns:d="DAV:" xmlns:cs="http://calendarserver.org/ns/"><d:response><d:href>/ro/</d:href><d:propstat><d:prop><cs:getctag>7</cs:getctag><d:current-user-privilege-set><d:privilege><d:read/></d:privilege></d:current-user-privilege-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#.into()),
             _ => {
@@ -1172,7 +1197,7 @@ pub(crate) mod tests {
         }
         let reports = Arc::new(Mutex::new(0usize));
         let r2 = reports.clone();
-        let (base, _h) = crate::calendar::dav::tests::mock_http(10, move |m, _, _, _| {
+        let (base, _h) = crate::http_curl::tests::mock_http(10, move |m, _, _, _| {
             match m {
             "PROPFIND" => (207, r#"<d:multistatus xmlns:d="DAV:" xmlns:cs="http://calendarserver.org/ns/"><d:response><d:href>/w/</d:href><d:propstat><d:prop><cs:getctag>7</cs:getctag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#.into()),
             _ => {
@@ -1215,7 +1240,7 @@ pub(crate) mod tests {
         if std::process::Command::new("curl").arg("--version").output().is_err() {
             return;
         }
-        let (base, _h) = crate::calendar::dav::tests::mock_http_with(3, |m, _, _, _| match m {
+        let (base, _h) = crate::http_curl::tests::mock_http_with(3, |m, _, _, _| match m {
             "PUT" => (204, "ETag: \"v2\"\r\n".into(), String::new()),
             _ => (404, String::new(), String::new()),
         });
@@ -1305,7 +1330,7 @@ pub(crate) mod tests {
         }
         let bodies = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
         let b2 = bodies.clone();
-        let (base, _h) = crate::calendar::dav::tests::mock_http(40, move |method, _, headers, body| {
+        let (base, _h) = crate::http_curl::tests::mock_http(40, move |method, _, headers, body| {
             if method == "PUT" {
                 b2.lock().unwrap().push((headers.to_string(), body.to_string()));
                 return (204, String::new());
@@ -1449,7 +1474,7 @@ pub(crate) mod tests {
         let (entered_tx, entered) = std::sync::mpsc::channel::<()>();
         let (release, gate) = std::sync::mpsc::channel::<()>();
         let first = std::sync::atomic::AtomicBool::new(true);
-        let (base, _h) = crate::calendar::dav::tests::mock_http(60, move |m, path, _, _| {
+        let (base, _h) = crate::http_curl::tests::mock_http(60, move |m, path, _, _| {
             if m == "PROPFIND" && held.is_none_or(|h| h == path) && first.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 let _ = entered_tx.send(());
                 let _ = gate.recv_timeout(Duration::from_secs(20));

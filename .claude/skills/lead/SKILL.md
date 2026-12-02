@@ -72,7 +72,9 @@ starts with no context, so its prompt says:
   orchestrator runs the full check on `dev/integration`);
 - commit with `Closes #N` (or `Refs #N` when the issue stays open), **do not run `land.sh`, do not
   push, do not comment on or close issues** (you do that), and report: the worktree path and
-  branch, the commits, the spec IDs, what was checked, what is left open.
+  branch, the commits, the spec IDs, what was checked (`cargo fmt --check`, clippy, `cargo nextest run`,
+  run as `scripts/test-lock.sh run -- cargo nextest run …` after `--no-run`: one test run at a time on
+  the machine, FORGE-031), what is left open.
 
 Start the independent lanes together; do not poll them, wait for their reports.
 

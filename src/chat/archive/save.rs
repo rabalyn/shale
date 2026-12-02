@@ -169,10 +169,11 @@ pub fn save(io: &mut dyn NoteIo, job: &Job) -> Result<Outcome, String> {
         move |id: &str| batch.get(id).cloned().or_else(|| index.find(user, id).map(|f| f.0.clone())).map(|p| notes::link_target(&p, id))
     };
     // a message that was archived without its file gets the file now, in the block where it is
+    let media = crate::media::MediaFolder::load(&io.vault().root);
     for e in &known {
         let (Some((path, _)), Some(_)) = (index.find(user, &e.event_id), attachment_of(e)) else { continue };
         let Some(old) = text_of(&*io, path).and_then(|t| notes::find(&t, &anchor(&e.event_id))) else { continue };
-        if render::saved_attachment_line(&old.body).is_some() {
+        if render::saved_attachment_line(&old.body, &media).is_some() {
             continue;
         }
         let Some(line) = keep_file(io, job, e, &mut out) else { continue };
@@ -283,7 +284,7 @@ pub(crate) mod tests {
         let pic = demo_events("build-graph", "build-graph");
         let bytes = |_: &Attachment| Some(Arc::new(vec![1u8]));
         assert!(save(&mut v, &job(&entry, &pic, &bytes)).is_err());
-        assert!(!d.join(crate::media::MEDIA_DIR).exists());
+        assert!(!d.join(crate::media::folder::DEFAULT_DIR).exists());
     }
 
     // spec: CHAT-403, CHAT-404, CHAT-013
@@ -357,7 +358,7 @@ pub(crate) mod tests {
         let o = save(&mut v, &job(&entry, &pic, &bytes)).unwrap();
         assert_eq!(o.files.len(), 1);
         let file = o.files[0].clone();
-        assert!(file.starts_with(crate::media::MEDIA_DIR) && file.to_string_lossy().ends_with("_build-graph.png"), "{file:?}");
+        assert!(file.starts_with(crate::media::folder::DEFAULT_DIR) && file.to_string_lossy().ends_with("_build-graph.png"), "{file:?}");
         assert_eq!(std::fs::read(d.join(&file)).unwrap(), b"PNGDATA");
         let t = text(&v, o.note.as_ref().unwrap());
         assert!(t.contains(&format!("![[{}]]", crate::vault::rel_to_string(&file))), "{t}");
@@ -369,6 +370,26 @@ pub(crate) mod tests {
         assert_ne!(o2.files[0], file, "never over a file");
         assert_eq!(std::fs::read(d.join(&file)).unwrap(), b"PNGDATA");
         assert!(o.message().contains("and 1 file"), "{}", o.message());
+    }
+
+    // spec: VAULT-053, CHAT-407
+    #[test]
+    fn vault_053_an_attachment_goes_to_the_media_folder_of_the_vault_and_the_line_is_found_again_there() {
+        let d = test_dir::TestDir::new("chat-save-media-setting");
+        std::fs::create_dir_all(d.join(".shale")).unwrap();
+        std::fs::write(d.join(".shale").join("settings.json"), r#"{"media": {"folder": "Chat files", "dated": false}}"#).unwrap();
+        let mut v = Vault::open(&d).unwrap();
+        let entry = consenting();
+        let pic = demo_events("build-graph", "build-graph");
+        let bytes = |_: &Attachment| Some(Arc::new(b"PNGDATA".to_vec()));
+        let o = save(&mut v, &job(&entry, &pic, &bytes)).unwrap();
+        let file = o.files[0].clone();
+        assert!(file.starts_with("Chat files") && file.parent() == Some(Path::new("Chat files")), "undated, in the chosen folder: {file:?}");
+        assert_eq!(std::fs::read(d.join(&file)).unwrap(), b"PNGDATA");
+        assert!(!d.join("z_media").exists());
+        // saving again finds the line in the block and keeps nothing more
+        let again = save(&mut v, &job(&entry, &pic, &bytes)).unwrap();
+        assert!(again.files.is_empty(), "{:?}", again.files);
     }
 
     // spec: CHAT-407
@@ -389,7 +410,7 @@ pub(crate) mod tests {
         // once it is there, a third save keeps nothing again
         let third = save(&mut v, &job(&entry, &file, &bytes)).unwrap();
         assert!(third.files.is_empty());
-        assert_eq!(std::fs::read_dir(d.join(crate::media::MEDIA_DIR).join("2027").join("01")).map(|r| r.count()).unwrap_or(0), 1);
+        assert_eq!(std::fs::read_dir(d.join(crate::media::folder::DEFAULT_DIR).join("2027").join("01")).map(|r| r.count()).unwrap_or(0), 1);
     }
 
     // spec: CHAT-403, CHAT-408

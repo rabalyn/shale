@@ -210,7 +210,7 @@ mod tests {
         if std::process::Command::new("curl").arg("--version").output().is_err() {
             return;
         }
-        let (base, handle) = crate::calendar::dav::tests::mock_http(1, |_, _, headers, _| {
+        let (base, handle) = crate::http_curl::tests::mock_http(1, |_, _, headers, _| {
             assert!(!headers.to_ascii_lowercase().contains("authorization"), "no login: {headers}");
             (200, "GIF89a-pretend-picture".into())
         });

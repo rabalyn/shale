@@ -107,7 +107,11 @@ pub struct Choice {
 
 /// The notes of `vault` the publishing rules choose and those they hold back (SITE-002, SITE-056).
 pub fn choice(vault: &Vault, settings: &crate::vault_state::VaultSettings) -> Choice {
-    let publish = &settings.publish;
+    choice_by(vault, settings, &settings.publish, "publish")
+}
+
+/// [`choice`] with other rules and the note property `key` that wins over them (the XWiki export, XWIKI-001).
+pub fn choice_by(vault: &Vault, settings: &crate::vault_state::VaultSettings, publish: &crate::vault_state::PublishSettings, key: &str) -> Choice {
     let mut notes: Vec<&PathBuf> = vault.notes.keys().collect();
     notes.sort_by_cached_key(|p| sort_key(p));
     let mut out = Choice::default();
@@ -120,7 +124,7 @@ pub fn choice(vault: &Vault, settings: &crate::vault_state::VaultSettings) -> Ch
         // a board's tags are those of its page, not those of its lanes' queries (SITE-045)
         let tags = if boards::is_board(&n.text) { boards::tags(&n.text, &boards::intro(&n.text)) } else { n.tags.clone() };
         let c = Candidate { rel, text: &n.text, tags: &tags };
-        if rules::chosen(publish, &settings.book_folders(), &c) {
+        if rules::chosen_by(publish, &settings.book_folders(), &c, key) {
             out.chosen.push(rel.clone());
         } else if rules::held_back(publish, &settings.book_folders(), &c) {
             out.held_back.push(rel.clone());
@@ -233,6 +237,12 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     // the pictures of the drawings that pages embed (SITE-037)
     for (rel, (svg, _)) in &st.drawings {
         let path = format!("static/{}", body::drawing_path(rel));
+        files.push(OutFile { path: path.clone(), content: Content::Text(svg.clone()) });
+        media.push(path);
+    }
+    // the pictures of the diagrams that pages hold (MERM-014)
+    for (name, (svg, _)) in &st.diagrams {
+        let path = format!("static/{}", body::diagram_path(name));
         files.push(OutFile { path: path.clone(), content: Content::Text(svg.clone()) });
         media.push(path);
     }

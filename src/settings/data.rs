@@ -29,6 +29,11 @@ impl ShaleApp {
                         }
                     });
                 }
+                // the windows that are fixed in the program, next to the settings (USE-032)
+                for (_, source, text) in crate::data_usage::dialog::fixed_windows() {
+                    ui.label(format!("{source}: data-collection window"));
+                    ui.indent(("window", source), |ui| crate::theme::prose(ui, crate::app::muted(text).size(12.0)));
+                }
             });
         });
         changed

@@ -32,6 +32,8 @@ mod boards_tests;
 #[cfg(test)]
 mod cli_tests;
 #[cfg(test)]
+mod diagram_tests;
+#[cfg(test)]
 mod drawing_tests;
 #[cfg(test)]
 mod export_tests;
