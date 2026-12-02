@@ -1791,6 +1791,10 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
 
+## Paperless-ngx: the server of a vault
+
+- **Settings → Paperless** (DMS-003, DMS-025 to DMS-029): one Paperless-ngx 3.x server per vault: its address (`https`; `http` for this computer only; no user name or password in it; a `/api` suffix and a trailing slash are removed), other addresses of the same server, the prefix of the `[[` completion (one to three letters or digits, `d` by default, never one another completion uses), and what a picked document does by default (a link, or a download). They are saved in the vault's settings and travel with it; the token is typed into a password field and kept in the system keyring of this computer only (without a keyring: for this run, with a notice), never in a file of the vault. **Test connection** asks the server with the typed address and token, without saving them, and says that it speaks API version 10, who the token belongs to and how many documents it may read; the errors are in words (refused token, not reachable, a Paperless before 3.x). **Remove the server** forgets the settings and the token. The completion, links, downloads and uploads of these documents come in the next steps of the epic (#870).
+
 ## Zammad: tickets of your helpdesk as notes
 
 ![Settings, Zammad](userguide/z_media/screenshots/settings-zammad.png)

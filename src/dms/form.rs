@@ -1,0 +1,71 @@
+//! The form of the Paperless settings (DMS-025 to DMS-029): what is typed, kept apart from what is saved until Save checks it, and
+//! the test of the connection as a task that the page polls. The page itself is `settings/paperless.rs`.
+
+use super::client::Error;
+use super::settings::{self, Checked, PaperlessVault, Pick};
+use crate::busy::{Job, Key};
+use crate::secret::Secret;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::TryRecvError;
+
+/// The test of the connection as a task of the busy registry (DMS-028).
+pub const PAPERLESS_CHECK: Key = Key::new("paperless-check");
+
+/// What the window knows of the Paperless settings.
+#[derive(Default)]
+pub struct DmsState {
+    pub form: Option<Form>,
+}
+
+/// The typed values of one vault's page.
+pub struct Form {
+    /// the vault this form was made for (a form of another vault is made again)
+    pub vault: PathBuf,
+    pub url: String,
+    /// one alias per line
+    pub aliases: String,
+    pub prefix: String,
+    pub pick: Pick,
+    /// the token typed now; empty: the saved one stays
+    pub token: Secret,
+    pub problem: Option<String>,
+    pub(crate) check: Option<Job<Result<Checked, Error>>>,
+    /// the lines of the last test, or its error in words
+    pub checked: Option<Result<Vec<String>, String>>,
+}
+
+impl Form {
+    pub fn from_saved(vault: &Path, saved: &PaperlessVault) -> Form {
+        Form { vault: vault.to_path_buf(), url: saved.url.clone(), aliases: saved.aliases.join("\n"), prefix: saved.prefix_or_default().to_string(), pick: saved.pick, token: Secret::default(), problem: None, check: None, checked: None }
+    }
+
+    /// The settings the typed values make, or what is wrong with them in words (DMS-027, DMS-029).
+    pub fn built(&self) -> Result<PaperlessVault, String> {
+        if self.url.trim().is_empty() {
+            // no address: no server (the other fields are kept as they are)
+            return Ok(PaperlessVault { url: String::new(), aliases: Vec::new(), prefix: settings::clean_prefix(&self.prefix)?, pick: self.pick });
+        }
+        let url = settings::clean_address(&self.url)?;
+        let aliases = settings::clean_aliases(&self.aliases, &url)?;
+        Ok(PaperlessVault { url, aliases, prefix: settings::clean_prefix(&self.prefix)?, pick: self.pick })
+    }
+
+    /// Take in the answer of the test when it has come; true when it did.
+    pub fn poll(&mut self) -> bool {
+        let Some(job) = &self.check else { return false };
+        let answer = match job.try_recv() {
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err("The test stopped without an answer.".to_string()),
+            Ok(Err(panic)) => Err(panic),
+            Ok(Ok(Err(e))) => Err(e.to_string()),
+            Ok(Ok(Ok(found))) => Ok(found.lines()),
+        };
+        self.check = None;
+        self.checked = Some(answer);
+        true
+    }
+}
+
+#[cfg(test)]
+#[path = "form_tests.rs"]
+mod tests;

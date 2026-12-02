@@ -4,7 +4,7 @@ features:
 ---
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
-button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Zammad, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
+button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Zammad, Paperless, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
 **Open settings file** at the top right (see below). The tab list is as wide as its longest name at any font size; drag its border to change the width, double-click the border to make it automatic again.
 
 Two files hold settings:
@@ -251,6 +251,17 @@ system keyring, never in this file):
 | `chat_typing_notices` | off | Settings → Matrix → Sending → Tell the room while I type: off by default, nothing is sent while you type, not even the end of a notice. Applies to every account |
 | `chat_exclude_insecure_devices` | off | Settings → Matrix → Sending → Exclude insecure devices when sending: encrypted messages go only to devices their owner has signed; off by default, as in Element X; also messages from devices that are not cross-signed are shown as unreadable; changing it ends the connection of the accounts and builds it again |
 | `chat_preview` | on | Settings → Matrix → Sending → Show a preview below the box: the input box shows the message as other clients will show it; it can be switched off in the box too |
+
+## Paperless ([[Paperless]])
+
+These are the settings of the vault, kept in `.shale/settings.json` under `paperless`; the token is not among them (it is in the system keyring of this computer).
+
+| Key | Default | Where |
+|---|---|---|
+| `paperless.url` | none (no server) | Settings → Paperless → Address: the address of the server, `https` (or `http` for a server on this computer); no user name, password, query or fragment, a trailing slash and a `/api` suffix are removed. Empty: no server |
+| `paperless.aliases` | empty | Settings → Paperless → Other addresses: more addresses of the same server, up to 8, one per line; links to them are Paperless links too |
+| `paperless.prefix` | `d` | Settings → Paperless → Prefix: one to three letters or digits that follow `[[` (`[[d `) to ask the server; not `p` (the people) |
+| `paperless.pick` | `link` | Settings → Paperless → A picked document: `link` puts a link into the note, `download` saves the PDF in the vault; a note's front matter `paperless:` decides for that note |
 
 ## Zammad ([[Zammad]])
 

@@ -15,7 +15,7 @@ type Waits = Arc<Mutex<Vec<Duration>>>;
 pub(super) fn client_for(fake: &FakePaperless, dir: &test_dir::TestDir) -> (Client, Waits) {
     let waits: Waits = Arc::default();
     let w = waits.clone();
-    let client = Client::new(&fake.address(), Secret::new(TOKEN), dir.path().join("spool")).unwrap().with_pause(move |d| w.lock().unwrap().push(d));
+    let client = Client::new(&fake.address(), Secret::new(TOKEN)).unwrap().with_temp(dir.path().join("spool")).with_pause(move |d| w.lock().unwrap().push(d));
     (client, waits)
 }
 
@@ -49,7 +49,7 @@ fn dms_001_every_request_asks_for_api_version_10_and_a_406_ends_the_calls_in_wor
 // spec: DMS-010
 #[test]
 fn dms_010_the_token_reaches_the_server_as_a_header_and_the_request_is_a_plain_get() {
-    let fake = with_root(|_| Response::json(200, &json!({"results": []})));
+    let fake = with_root(|_| Response::json(200, &json!({"count": 0, "results": []})));
     let dir = test_dir::TestDir::new("dms-010");
     let (c, _) = client_for(&fake, &dir);
     c.check_version().unwrap();
@@ -60,12 +60,11 @@ fn dms_010_the_token_reaches_the_server_as_a_header_and_the_request_is_a_plain_g
 // spec: DMS-011
 #[test]
 fn dms_011_the_client_never_shows_its_token_or_address() {
-    let dir = test_dir::TestDir::new("dms-011");
-    let c = Client::new("http://127.0.0.1:9", Secret::new(TOKEN), dir.path().to_path_buf()).unwrap();
+    let c = Client::new("http://127.0.0.1:9", Secret::new(TOKEN)).unwrap();
     let shown = format!("{c:?}");
     assert!(!shown.contains(TOKEN) && !shown.contains("127.0.0.1"), "{shown}");
-    assert!(matches!(Client::new("http://127.0.0.1:9", Secret::new("  "), dir.path().to_path_buf()), Err(Error::Setup(_))), "an empty token");
-    assert!(matches!(Client::new("http://127.0.0.1:9", Secret::new("a\nb"), dir.path().to_path_buf()), Err(Error::Setup(_))), "a token with a line break");
+    assert!(matches!(Client::new("http://127.0.0.1:9", Secret::new("  ")), Err(Error::Setup(_))), "an empty token");
+    assert!(matches!(Client::new("http://127.0.0.1:9", Secret::new("a\nb")), Err(Error::Setup(_))), "a token with a line break");
 }
 
 // spec: DMS-012
@@ -91,7 +90,7 @@ fn dms_012_the_token_goes_only_to_https_or_this_computer_and_never_to_another_se
 fn dms_013_the_version_check_asks_a_one_document_list_and_refuses_an_answer_that_is_no_api() {
     let fake = FakePaperless::start(|_| Response::json(200, &json!({"count": 0, "results": []})));
     let dir = test_dir::TestDir::new("dms-013");
-    assert_eq!(client_for(&fake, &dir).0.check_version(), Ok(()));
+    assert_eq!(client_for(&fake, &dir).0.check_version(), Ok(0));
     assert_eq!(fake.requests()[0].target, "/api/documents/?page_size=1&fields=id");
     let fake = FakePaperless::start(|_| Response::json(200, &json!(["not", "an", "object"])));
     assert!(matches!(client_for(&fake, &dir).0.check_version(), Err(Error::Parse(_))));
@@ -199,7 +198,7 @@ fn dms_022_each_status_has_its_own_words_and_busy_servers_are_tried_again_with_a
     assert_eq!(secs(&waits), [60, 60, 60]);
     // a server that cannot be reached is named in words
     let port = crate::calendar::dav::tests::closed_port();
-    let c = Client::new(&format!("http://127.0.0.1:{}", port.port), Secret::new(TOKEN), dir.path().join("s")).unwrap().with_pause(|_| {});
+    let c = Client::new(&format!("http://127.0.0.1:{}", port.port), Secret::new(TOKEN)).unwrap().with_pause(|_| {});
     assert!(matches!(c.search("x", 5), Err(Error::Network(m)) if !m.is_empty()));
 }
 

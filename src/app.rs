@@ -642,6 +642,8 @@ pub struct ShaleApp {
     pub social: crate::social::state::SocialState,
     /// The Zammad accounts: syncs, checks and the form of the settings (ZAM-030).
     pub zammad: crate::zammad::job::ZammadState,
+    /// The Paperless settings of the vault being typed (DMS-025).
+    pub dms: crate::dms::form::DmsState,
     /// the chat view (Matrix, read-only)
     pub chat: crate::chat::state::ChatState,
     /// for background jobs to wake the window up when they finish
@@ -1033,6 +1035,7 @@ impl ShaleApp {
                 s
             },
             zammad: Default::default(),
+            dms: Default::default(),
             chat: crate::chat::state::ChatState::new().with_real(persist),
             ctx: None,
             drag: drops::DragState::default(),
