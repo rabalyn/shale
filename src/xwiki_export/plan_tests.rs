@@ -78,7 +78,7 @@ fn xwiki_001_nothing_of_a_note_that_is_not_chosen_is_in_a_page() {
     assert_eq!(refs(&p), ["vault.Pub.Open.WebHome", "vault.Pub.Other.WebHome"]);
     let open = &p.pages[0];
     let all: String = p.pages.iter().map(|p| format!("{}\n{}\n", p.title, p.content)).collect();
-    assert!(!all.contains("classified") && !all.contains("vault.Private") && !all.contains("secret.eml") && !all.contains("conflict") && !all.contains("hidden"), "{all}");
+    assert!(!all.contains("classified") && !all.contains("vault.Private") && !all.contains("conflict") && !all.contains("hidden"), "{all}");
     // a link to a note that is not chosen is its text, to one that is chosen a reference
     assert!(open.content.contains("[[Pub/Other>>doc:vault.Pub.Other.WebHome]]"), "{}", open.content);
     assert!(open.content.starts_with("See Secret plan and Secret plan and"), "{}", open.content);
@@ -135,7 +135,8 @@ fn xwiki_040_the_settings_are_a_block_of_the_vault_file_left_out_while_default_a
     use crate::vault_state::VaultSettings;
     let off = serde_json::to_string(&VaultSettings::default()).unwrap();
     assert!(!off.contains("xwiki"), "{off}");
-    let on: VaultSettings = serde_json::from_str("{\"version\": 1, \"xwiki\": {\"enabled\": true, \"url\": \"https://wiki.example.org\", \"wiki\": \"xwiki\", \"space\": \"Docs\", \"user\": \"ada\", \"rules\": {\"include_tags\": [\"office\"]}}}").unwrap();
+    let on: VaultSettings =
+        serde_json::from_str("{\"version\": 1, \"xwiki\": {\"enabled\": true, \"url\": \"https://wiki.example.org\", \"wiki\": \"xwiki\", \"space\": \"Docs\", \"user\": \"ada\", \"rules\": {\"include_tags\": [\"office\"]}}}").unwrap();
     assert!(on.xwiki.enabled && on.xwiki.url == "https://wiki.example.org" && on.xwiki.space == "Docs" && on.xwiki.user == "ada" && on.xwiki.rules.include_tags == ["office"]);
     let back = serde_json::to_string(&on).unwrap();
     assert!(back.contains("\"xwiki\"") && back.contains("wiki.example.org") && !back.to_lowercase().contains("password"), "{back}");

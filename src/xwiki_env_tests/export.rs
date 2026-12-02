@@ -133,7 +133,8 @@ fn xwiki_042_a_page_a_colleague_changed_is_refused_not_overwritten_and_a_deleted
 fn xwiki_042_a_wrong_password_and_a_server_that_is_not_there_are_said_in_words() {
     crate::env_lock::hold();
     let wrong = Client::new(&url(), "", USER.0, crate::secret::Secret::new("not-the-password")).unwrap();
-    let e = wrong.page(&PageRef(vec!["ShaleEnvExportThree".into(), "A".into()])).unwrap_err();
+    // (a read with a wrong password is a read as a visitor, which the wiki allows: the write is what says no)
+    let e = wrong.put_page(&PageRef(vec!["ShaleEnvExportThree".into(), "A".into()]), "t", "c", "m", false).unwrap_err();
     assert_eq!(e.kind, crate::xwiki_export::client::Kind::Login);
     assert!(e.message.contains("user name or password"), "{e}");
     let good = Client::new(&url(), "", USER.0, crate::secret::Secret::new(USER.1)).unwrap();

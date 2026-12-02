@@ -280,7 +280,7 @@ mod tests {
         assert_eq!(p(&["--json", "--screenshot", "a.png"]), Parsed::NotACommand);
         assert_eq!(p(&["./export"]), Parsed::NotACommand, "a folder named like a group is opened with a path");
         assert_eq!(bad(&["export", "nonsense"]), "unknown command export nonsense");
-        assert_eq!(bad(&["export"]), "export needs one of: site, pdf, docx");
+        assert_eq!(bad(&["export"]), "export needs one of: site, xwiki, pdf, docx");
     }
 
     // spec: CLI-003

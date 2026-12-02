@@ -62,7 +62,7 @@ fn xwiki_030_what_xwiki_would_read_as_markup_is_escaped() {
     let html = text("<b>x</b> <script>alert(1)</script>\n");
     assert!(html.contains("<b>x</b>") && !html.contains("{{html"), "{html}");
     // code with a `}}}` in it is not written as verbatim text
-    assert_eq!(text("`a }}} b`\n"), "##a }}} b##\n");
+    assert_eq!(text("`a }}} b`\n"), "##a ~}~}~} b##\n");
 }
 
 // spec: XWIKI-031

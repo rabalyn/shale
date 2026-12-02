@@ -392,6 +392,6 @@ mod tests {
             assert!(is_group(g), "{g}");
         }
         assert!(!is_group("notes") && !is_group("--vault"));
-        assert_eq!(of_group("export").len(), 3);
+        assert_eq!(of_group("export").len(), 4);
     }
 }

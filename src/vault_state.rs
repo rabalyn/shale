@@ -462,6 +462,7 @@ impl Default for VaultSettings {
             clipper: Default::default(),
             zammad: ZammadVault::default(),
             media: crate::media::MediaFolder::default(),
+            xwiki: XwikiSettings::default(),
             other: Map::new(),
         }
     }

@@ -158,9 +158,9 @@ fn push_pages(plan: &Plan, r: &Run, state: &mut State, out: &mut Outcome) -> Res
         let stored = state.pages.get(&reference).cloned();
         let decision = decide(remote.as_ref(), stored.as_ref(), &hash);
         let mut now = stored.clone().unwrap_or_default();
-        match decision {
+        match &decision {
             Decision::Refuse(why) => {
-                out.refused.push((reference, why));
+                out.refused.push((reference, why.clone()));
                 continue;
             }
             Decision::Create | Decision::Update => {

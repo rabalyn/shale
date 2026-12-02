@@ -40,7 +40,8 @@ pub fn export(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
             crate::fsutil::copy_new(&a.file, &dir.join(crate::dokuwiki_import::names::file_name(&a.name))).map_err(|e| Failure::failed(format!("{} could not be copied ({e})", a.name)))?;
         }
     }
-    text.push_str(&format!("{} page(s), {attachments} attachment(s){}.", plan.pages.len(), if ctx.global.dry_run { " would be written" } else { &format!(" written to {}", out.display()) }));
+    let where_to = if ctx.global.dry_run { " would be written".to_string() } else { format!(" written to {}", out.display()) };
+    text.push_str(&format!("{} page(s), {attachments} attachment(s){where_to}.", plan.pages.len()));
     let data = json!({ "space": plan.space, "pages": plan.pages.iter().map(|p| p.page.reference()).collect::<Vec<_>>(), "attachments": attachments, "heldBack": plan.held_back });
     Ok(Outcome { warnings: plan.warnings, ..Outcome::new(text, data) })
 }

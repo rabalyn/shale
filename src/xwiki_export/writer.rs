@@ -42,15 +42,12 @@ pub fn write(text: &str, res: &mut dyn Resolver) -> Output {
     let mut title = fm.iter().find(|(k, _)| k == "title").and_then(|(_, v)| v.first().cloned()).filter(|t| !t.trim().is_empty());
     if let Some(i) = first {
         let heading = if let Block::Heading { text, .. } = &blocks[i] { markdown::heading_plain(text) } else { String::new() };
-        match &title {
-            None => {
-                title = Some(heading);
-                blocks.remove(i);
-            }
-            Some(t) if heading.to_lowercase() == t.to_lowercase() => {
-                blocks.remove(i);
-            }
-            _ => {}
+        let repeats = title.as_ref().is_none_or(|t| heading.to_lowercase() == t.to_lowercase());
+        if title.is_none() {
+            title = Some(heading);
+        }
+        if repeats {
+            blocks.remove(i);
         }
     }
     let mut w = Writer { res, notes: blocks::footnote_texts(text), warnings: Vec::new(), out: String::new(), callouts: Vec::new() };

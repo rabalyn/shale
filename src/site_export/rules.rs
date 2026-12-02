@@ -113,11 +113,7 @@ fn rules_choose(s: &PublishSettings, c: &Candidate) -> bool {
 /// The note's own `publish:` wins over every rule (SITE-057); an exclude rule wins over every
 /// include rule (SITE-055); a private note whose kind is not ticked is chosen by no rule, neither
 /// "all notes" nor a folder nor a tag (SITE-056).
-pub fn chosen(s: &PublishSettings, books: &[String], c: &Candidate) -> bool {
-    chosen_by(s, books, c, "publish")
-}
-
-/// [`chosen`] for the note property `key` that wins over the rules (`publish` for the site, `xwiki` for the XWiki, XWIKI-001).
+/// `key` is the note property that wins: `publish` for the site (SITE-057), `xwiki` for the XWiki (XWIKI-001).
 pub fn chosen_by(s: &PublishSettings, books: &[String], c: &Candidate, key: &str) -> bool {
     if s.exclude_notes.iter().any(|n| name_key(n) == name_key(&crate::vault::rel_to_string(c.rel))) {
         return false;
