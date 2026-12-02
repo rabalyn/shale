@@ -139,6 +139,8 @@ mod matrix;
 mod media;
 mod mermaid;
 #[cfg(test)]
+mod mermaid_editor_ui_tests;
+#[cfg(test)]
 mod modal_keys_ui_tests;
 mod netguard;
 #[cfg(test)]
