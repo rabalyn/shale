@@ -792,6 +792,13 @@ pub enum EditorAction {
     FilesChanged,
     /// `[[p Name` picked "new contact": make a contact note in the people folder
     CreatePerson(String),
+    /// `[[Name` picked "＋ Create “Name”" (EDIT-001): the link `[[Name]]` is written, make the note now; the
+    /// window names it like a click on a red link (LINK-005) and points the link at it. `cursor` is the char
+    /// index just after the link, where the text cursor is.
+    CreateLinkedNote {
+        name: String,
+        cursor: usize,
+    },
     /// `[[Note#^` picked a block without an ID: write ` ^id` at the end of its line in `note`, as long as the line still reads `text` (LINK-009)
     AddBlockId {
         note: String,
@@ -4914,6 +4921,32 @@ mod tests {
         let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
         h.frame(&mut ed, &mut text, &v, rel, vec![enter]);
         assert_eq!(text, "See [[Notes and links]]");
+    }
+
+    // spec: EDIT-001
+    #[test]
+    fn edit_001_the_last_entry_of_the_list_writes_the_link_and_asks_for_the_note() {
+        let (v, _d) = vault_for_tests("ac-create");
+        let rel = Path::new("Start here.md");
+        let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let mut text = String::new();
+        let mut ed = NoteEditor::new(egui::Id::unique("ac-create"));
+        ed.request_focus = true;
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("See [[Zebra crossing".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        assert_eq!(ed.assist.ac_labels, ["＋ Create “Zebra crossing”"], "a name that is no note offers to create it");
+        let (_, act) = h.frame(&mut ed, &mut text, &v, rel, vec![enter.clone()]);
+        assert_eq!(text, "See [[Zebra crossing]]");
+        assert!(matches!(act, Some(EditorAction::CreateLinkedNote { name, cursor }) if name == "Zebra crossing" && cursor == "See [[Zebra crossing]]".chars().count()));
+        // a note that exists is only linked
+        let mut text = String::new();
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("[[Notes and l".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        let (_, act) = h.frame(&mut ed, &mut text, &v, rel, vec![enter]);
+        assert_eq!(text, "[[Notes and links]]");
+        assert!(act.is_none());
     }
 
     // spec: EDIT-001

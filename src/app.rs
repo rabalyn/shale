@@ -539,6 +539,12 @@ pub enum Action {
     OpenUrl(String),
     /// make a contact note in the people folder (from `[[p Name`)
     CreatePerson(String),
+    /// the list of `[[` made the link `[[name]]` in `from` (the cursor is after it, at char `cursor`) and the note it names is to be made (EDIT-001)
+    CreateLinkedNote {
+        name: String,
+        from: PathBuf,
+        cursor: usize,
+    },
     /// move a file or folder into a folder (drag and drop in the file list)
     Move {
         from: PathBuf,
@@ -1802,20 +1808,40 @@ impl ShaleApp {
     /// A red link in `from` to `target` made the note `made`; when the note got another name than
     /// the link says, a date prefix (CFG-043) or a portable name (VAULT-027), the links of `from`
     /// to that name are rewritten so they reach it.
-    fn relink_red_link(&mut self, from: Option<&Path>, target: &str, made: Option<&Path>) {
-        let (Some(from), Some(made)) = (from, made) else { return };
-        let Some(stem) = self.vault.as_ref().and_then(|v| v.file(made)).map(|f| f.link_name.clone()) else { return };
+    fn relink_red_link(&mut self, from: Option<&Path>, target: &str, made: Option<&Path>) -> Option<String> {
+        let (from, made) = (from?, made?);
+        let stem = self.vault.as_ref().and_then(|v| v.file(made)).map(|f| f.link_name.clone())?;
         let old_last = markdown::strip_md_ext(target.trim()).rsplit('/').next().unwrap_or_default();
-        if stem.rsplit('/').next().unwrap_or(&stem).eq_ignore_ascii_case(old_last) {
-            return;
+        let new_last = stem.rsplit('/').next().unwrap_or(&stem).to_string();
+        if new_last.eq_ignore_ascii_case(old_last) {
+            return None;
         }
-        let Some(doc) = self.notes.get_mut(from).filter(|d| d.unreadable.is_none()) else { return };
-        let Some(text) = markdown::relink_to(&doc.text, target, stem.rsplit('/').next().unwrap_or(&stem)) else { return };
+        let doc = self.notes.get_mut(from).filter(|d| d.unreadable.is_none())?;
+        let text = markdown::relink_to(&doc.text, target, &new_last)?;
         doc.text = text.clone();
         doc.dirty = true;
         doc.last_edit = Instant::now();
         if let Some(v) = self.vault.as_mut() {
             v.set_note_text(from, &text);
+        }
+        Some(new_last)
+    }
+
+    /// The `[[` list's last entry, "＋ Create “name”" (EDIT-001): the link `[[name]]` is in `from`
+    /// already; make the note now, named as a click on a red link names it (LINK-005: the folder,
+    /// the date prefix, a portable name) and point the link at it. The note is not opened: the
+    /// person goes on typing. `cursor` is the char index after the link; it moves with the longer
+    /// link.
+    pub fn create_linked_note(&mut self, name: &str, from: &Path, cursor: usize) {
+        let name = name.trim();
+        let folder = if self.cfg.new_notes_next_to_current { from.parent().map(|p| p.to_path_buf()).unwrap_or_default() } else { PathBuf::new() };
+        let before: String = self.notes.get(from).map(|d| d.text.chars().take(cursor).collect()).unwrap_or_default();
+        let Some(made) = self.make_note(&folder, name, None) else { return };
+        let Some(stem) = self.relink_red_link(Some(from), name, Some(&made)) else { return };
+        if let Some(moved) = markdown::relink_to(&before, name, &stem) {
+            if let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active).filter(|t| t.view.path() == Some(from)) {
+                tab.editor.pending_cursor = Some(moved.chars().count());
+            }
         }
     }
 
@@ -1842,6 +1868,17 @@ impl ShaleApp {
     /// [`ShaleApp::create_note`] with the text the note starts with (a note made from a template,
     /// TEX-074); without one, an empty note (a drawing: its empty scene).
     pub fn create_note_with(&mut self, folder: &Path, typed: &str, new_tab: bool, text: Option<&str>) -> Option<PathBuf> {
+        let rel = self.make_note(folder, typed, text)?;
+        self.open(&rel, new_tab);
+        if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active) {
+            t.editor.request_focus = true;
+        }
+        Some(rel)
+    }
+
+    /// Make the note (or drawing) `typed` in `folder` as [`ShaleApp::create_note_with`] does, and
+    /// say so, without opening it.
+    fn make_note(&mut self, folder: &Path, typed: &str, text: Option<&str>) -> Option<PathBuf> {
         let name = self.with_date_prefix(typed);
         let v = self.vault.as_mut()?;
         let rel = v.new_note_path(folder, &name);
@@ -1860,10 +1897,6 @@ impl ShaleApp {
                 // a typed name that had to change is told (VAULT-027)
                 let got = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 self.toast(fsutil::portable_notice("Saved as", typed, &got, fsutil::TYPED_NAME_MAX).unwrap_or_else(|| format!("Created “{shown}”")));
-                self.open(&rel, new_tab);
-                if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active) {
-                    t.editor.request_focus = true;
-                }
                 Some(rel)
             }
             Err(e) => {
@@ -3327,6 +3360,7 @@ impl ShaleApp {
                     }
                 }
                 Action::CreatePerson(name) => self.create_person(&name),
+                Action::CreateLinkedNote { name, from, cursor } => self.create_linked_note(&name, &from, cursor),
                 Action::ConvertCanvas { rel, new_tab } => {
                     self.convert_canvas(&rel, new_tab);
                 }
@@ -4103,6 +4137,7 @@ pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from
             app_actions.push(Action::Toast(msg));
         }
         EditorAction::CreatePerson(name) => app_actions.push(Action::CreatePerson(name)),
+        EditorAction::CreateLinkedNote { name, cursor } => app_actions.push(Action::CreateLinkedNote { name, from: from.to_path_buf(), cursor }),
         EditorAction::AddBlockId { note, line, text, id } => app_actions.push(Action::AddBlockId { from: from.to_path_buf(), note, line, text, id }),
         EditorAction::AskLiftHeadings(text) => app_actions.push(Action::AskLiftHeadings(text)),
         EditorAction::AskOutsideFiles(text) => app_actions.push(Action::AskOutsideFiles(text)),
@@ -4442,6 +4477,25 @@ pub(crate) mod tests {
         // a red link to a drawing creates a drawing file
         app.open_link("Plan.excalidraw", None, None, false);
         assert!(d.join("Plan.excalidraw").exists());
+    }
+
+    // spec: EDIT-001, LINK-005
+    #[test]
+    fn edit_001_the_create_entry_makes_the_note_named_as_a_red_link_does_and_the_link_points_at_it() {
+        let (mut app, d) = test_app("create-linked");
+        app.cfg.date_prefix_new_notes = true;
+        let today = vault::date_prefix_today();
+        std::fs::write(d.join("Linker.md"), "see [[Reading list]] and [[Reading list]]").unwrap();
+        app.rescan();
+        app.open(Path::new("Linker.md"), false);
+        let cursor = "see [[Reading list]]".chars().count();
+        app.create_linked_note("Reading list", Path::new("Linker.md"), cursor);
+        let made = format!("{today}Reading list.md");
+        assert!(d.join(&made).exists(), "the note is made at once, with the date prefix of a new note");
+        assert_eq!(app.current_path(), Some(PathBuf::from("Linker.md")), "the person goes on typing: the note is not opened");
+        let text = &app.notes[Path::new("Linker.md")].text;
+        assert_eq!(text, &format!("see [[{today}Reading list|Reading list]] and [[{today}Reading list|Reading list]]"));
+        assert!(app.vault.as_ref().unwrap().exists(&format!("{today}Reading list"), None), "the link is blue");
     }
 
     // spec: CFG-043, VAULT-025

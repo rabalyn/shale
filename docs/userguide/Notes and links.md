@@ -12,7 +12,9 @@ Back to [[Start here]].
 
 - `[[Note]]` is **blue** when the note exists and **red** when it does not. Click a blue link to
   open the note; click a red one to create it (next to the current note if you set
-  "Create notes from red links next to the current note").
+  "Create notes from red links next to the current note"). While you type `[[`, the last entry of the
+  list, "＋ Create “name”", makes the note at once (named the same way) and the link points at it; the
+  note is not opened, so you go on typing.
 - `[[Note|shown text]]` shows another text, `[[Note#Heading]]` goes to a heading: the note opens with
   that heading at the top of the view, in the mode the tab is in (the cursor on the heading in the
   editor, the reading view scrolled to it in the reading view). `[[#Heading]]` is a heading of this
