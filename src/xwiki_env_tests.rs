@@ -11,6 +11,8 @@
 //! one filter `xwiki_env` finds them all. The tests never read or write Shale's settings or keyring
 //! (DEV-047): the accounts are the test accounts the helper script documents.
 
+mod export;
+
 use crate::http_curl::{request_with, Account, Response};
 use crate::secret::Secret;
 

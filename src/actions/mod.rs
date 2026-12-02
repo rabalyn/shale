@@ -13,8 +13,8 @@ mod status;
 pub mod sync;
 pub mod typst_template;
 pub mod update;
-mod xwiki;
 mod vault;
+mod xwiki;
 
 use crate::busy::Cancel;
 use crate::cli::exit::Exit;

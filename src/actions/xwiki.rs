@@ -91,6 +91,72 @@ pub fn publish(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         "orphans": o.orphans.iter().map(|(p, _)| p).collect::<Vec<_>>(), "heldBack": plan.held_back, "dryRun": ctx.global.dry_run,
     });
     let failed: Vec<String> = o.refused.iter().chain(o.failed.iter()).map(|(p, w)| format!("{p}: {w}")).collect();
-    let exit = if o.cancelled { Some(Exit::Interrupted) } else if failed.is_empty() { None } else { Some(Exit::Partly) };
+    let exit = if o.cancelled {
+        Some(Exit::Interrupted)
+    } else if failed.is_empty() {
+        None
+    } else {
+        Some(Exit::Partly)
+    };
     Ok(Outcome { text: text.trim_end().to_string(), data, warnings: plan.warnings, failed, exit })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::password_of;
+    use crate::actions::test_support::{cli, env};
+    use crate::secret::Secret;
+
+    fn world(tag: &str, on: bool) -> (test_dir::TestDir, std::path::PathBuf) {
+        let d = test_dir::TestDir::new(tag);
+        let v = d.join("v");
+        std::fs::create_dir_all(v.join(".shale")).unwrap();
+        let settings = format!("{{\"version\": 1, \"xwiki\": {{\"enabled\": {on}, \"url\": \"http://127.0.0.1:1\", \"user\": \"shale\", \"rules\": {{\"all_notes\": true}}}}}}");
+        std::fs::write(v.join(".shale/settings.json"), settings).unwrap();
+        std::fs::write(v.join("Guide.md"), "# The guide\n\nSome **text**.\n").unwrap();
+        std::fs::create_dir_all(v.join("Sub")).unwrap();
+        std::fs::write(v.join("Sub/Page.md"), "Nested.\n").unwrap();
+        (d, v)
+    }
+
+    // spec: CLI-040, XWIKI-041
+    #[test]
+    fn cli_040_export_xwiki_writes_the_pages_as_files_and_a_dry_run_only_lists_them() {
+        let (d, v) = world("cli-xwiki-export", true);
+        let at = v.to_str().unwrap();
+        let out = d.join("out");
+        let o = out.to_str().unwrap();
+        let (code, text, err) = cli(&["export", "xwiki", o, "--dry-run", "--vault", at], env(&d));
+        assert_eq!(code, 0, "{err}");
+        assert!(text.contains("would write v.Guide.WebHome") && text.contains("2 page(s), 0 attachment(s) would be written."), "{text}");
+        assert!(!out.exists());
+        let (code, text, err) = cli(&["export", "xwiki", o, "--vault", at], env(&d));
+        assert_eq!(code, 0, "{err}");
+        assert!(text.contains("2 page(s)") && text.contains("written to"), "{text}");
+        assert_eq!(std::fs::read_to_string(out.join("v/Guide/WebHome.xwiki")).unwrap(), "The guide\n\nSome **text**.\n");
+        assert!(out.join("v/Sub/Page/WebHome.xwiki").is_file());
+        // never into a file that is there
+        let (code, _, err) = cli(&["export", "xwiki", o, "--vault", at], env(&d));
+        assert_eq!(code, 1, "{err}");
+        // the export switched off
+        let (d2, v2) = world("cli-xwiki-export-off", false);
+        let (code, _, err) = cli(&["export", "xwiki", d2.join("o").to_str().unwrap(), "--vault", v2.to_str().unwrap()], env(&d2));
+        assert_eq!(code, 1);
+        assert!(err.contains("is off"), "{err}");
+    }
+
+    // spec: CLI-041, XWIKI-010, XWIKI-041
+    #[test]
+    fn cli_041_publish_xwiki_needs_a_password_and_takes_the_keyring_before_the_environment() {
+        assert_eq!(password_of(Some(Secret::new("kr")), Some("env".into())).unwrap().expose(), "kr");
+        assert_eq!(password_of(None, Some("env".into())).unwrap().expose(), "env");
+        assert_eq!(password_of(Some(Secret::default()), Some("env".into())).unwrap().expose(), "env", "an empty entry is none");
+        assert!(password_of(None, Some(String::new())).is_none() && password_of(None, None).is_none());
+        // no password stored for this server: exit 4 and the way to set it; nothing is sent
+        let (d, v) = world("cli-xwiki-publish", true);
+        let (code, text, err) = cli(&["publish", "xwiki", "--vault", v.to_str().unwrap()], env(&d));
+        assert_eq!((code, text.as_str()), (4, ""), "{err}");
+        assert!(err.contains("--password-stdin"), "{err}");
+        assert!(!v.join(".shale/xwiki-state.json").exists());
+    }
 }

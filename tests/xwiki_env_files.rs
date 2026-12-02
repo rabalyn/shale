@@ -8,7 +8,7 @@ fn read(path: &str) -> String {
     fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-// spec: DEV-098
+// spec: DEV-098, XWIKI-043
 #[test]
 fn dev_098_the_stack_is_the_pinned_lts_listens_on_loopback_only_and_takes_the_lock() {
     let compose = read("tests/xwiki-env/compose.yaml");

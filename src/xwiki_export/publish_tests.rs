@@ -218,7 +218,7 @@ fn xwiki_041_a_dry_run_asks_the_server_and_changes_nothing_here_or_there() {
     assert!(o.cancelled && o.created.is_empty());
 }
 
-// spec: XWIKI-003
+// spec: XWIKI-003, XWIKI-011
 #[test]
 fn xwiki_003_the_state_is_about_one_server_and_a_wiki_and_holds_no_password() {
     let w = World::new("xwiki-publish-state");

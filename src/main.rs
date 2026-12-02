@@ -271,12 +271,12 @@ mod vault_watch;
 mod vim;
 mod virtual_list;
 mod web_images;
-mod xwiki_export;
 mod xml_limits;
 #[cfg(test)]
 mod xml_limits_tests;
 #[cfg(test)]
 mod xwiki_env_tests;
+mod xwiki_export;
 mod zammad;
 
 use eframe::egui;
