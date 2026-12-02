@@ -202,7 +202,7 @@ fn addon_030_the_button_in_settings_vault_runs_the_move_again_and_the_line_besid
     put(&d, "Mail/2026-12-02 Late.md", "---\ntype: email\ndate: 2026-12-02 09:00\nimported: 2026-12-02\n---\n\n# Late\n");
     let at = hl.find_label(&mut app, "Move now").center();
     hl.click(&mut app, at, egui::PointerButton::Primary);
-    hl.settle(&mut app);
+    hl.settle_until(&mut app, "the move has ended", |_, app| app.addons_move.last.as_deref().is_some_and(|l| l != "Moving…"));
     assert!(d.join("addons/Mail/2026/12/2026-12-02 Late.md").is_file() && !d.join("Mail/2026-12-02 Late.md").exists(), "the button moved what the start had not seen");
     assert!(app.addons_move.last.as_deref().is_some_and(|l| l.starts_with("Moved 1 note")), "{:?}", app.addons_move.last);
 }
