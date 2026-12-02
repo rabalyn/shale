@@ -346,12 +346,14 @@ section of Settings → Keybindings that holds them.
   new drawing, rename the note (links in other notes are updated: wikilinks, embeds of notes and files, Markdown links and links in properties, also when a file or folder is moved or renamed from the title line; one history step), or move it to the trash. The
   trash keeps the original folder (`.trash/<date>/<path>`) and nothing in it is replaced;
   right-click the empty space of the file list and choose "Restore last deleted" to put
-  the last item you trashed back, or **Trash…** (VAULT-056, VAULT-057, VAULT-058, CFG-092, #927) for the Trash view:
+  the last item you trashed back, or **Trash…** (VAULT-056 to VAULT-060, CFG-092, #927, #937) for the Trash tab (also an icon of the sidebar):
   everything in the trash of the vault, newest first, with **Restore**, which puts an item back at its original path
-  (never over a file that is there, and the links that named it find it again). Days of the trash older than 30 days are
+  (never over a file that is there, and the links that named it find it again). A folder you trash is one row with
+  **Restore folder** (a small manifest in the day's folder remembers where it came from); **Empty trash now…** counts what is in the trash,
+  asks, and removes it for good. Days of the trash older than 30 days are
   emptied for good, once a day and when the vault opens; Settings → Vault → Trash changes the number of days or turns it off.
 
-  ![The Trash view](userguide/z_media/screenshots/trash-view.png)
+  ![The Trash tab](userguide/z_media/screenshots/trash-view.png)
 
   ![The PDF export dialog](userguide/z_media/screenshots/pdf-export-dialog.png)
   ![The font fields of the export dialog, with a font of the vault and one that is missing](userguide/z_media/screenshots/pdf-export-fonts.png)

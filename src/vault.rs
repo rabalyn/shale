@@ -430,7 +430,13 @@ pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
             fs::create_dir_all(parent)?;
         }
         match fsutil::rename_noreplace(&root.join(rel), &root.join(&dest)) {
-            Ok(()) => return Ok(dest),
+            Ok(()) => {
+                // a folder is kept whole in the trash with a note of where it came from (VAULT-059)
+                if is_dir {
+                    crate::trash::note_folder(root, &day, &numbered(rel, n, true), rel);
+                }
+                return Ok(dest);
+            }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
@@ -2044,6 +2050,14 @@ impl Vault {
     /// Returns the restored path, relative to the vault.
     pub fn restore(&mut self, trash_rel: &Path) -> io::Result<PathBuf> {
         let orig = trash_origin(trash_rel).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "that is not an entry of the dated trash"))?;
+        self.restore_to(trash_rel, &orig)
+    }
+
+    /// [`Vault::restore`] to the path `orig` that the Trash view names: for a folder that was moved to the trash whole,
+    /// or something in it, that is not the path it has in the trash (` (2)` of a name that was taken, VAULT-059).
+    pub fn restore_to(&mut self, trash_rel: &Path, orig: &Path) -> io::Result<PathBuf> {
+        trash_origin(trash_rel).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "that is not an entry of the dated trash"))?;
+        let orig = orig.to_path_buf();
         self.abs_checked(trash_rel)?;
         let to = self.abs_checked(&orig)?;
         if fs::symlink_metadata(self.abs(trash_rel)).is_err() {
@@ -2058,6 +2072,8 @@ impl Vault {
                 let day_dir = self.abs(trash_rel.components().take(2).collect::<PathBuf>().as_path());
                 let mut dir = self.abs(trash_rel);
                 while dir.pop() && dir.starts_with(&day_dir) && fs::remove_dir(&dir).is_ok() {}
+                // the day's note of folders kept whole forgets what is gone, and the day goes when only that was left (VAULT-059)
+                crate::trash::tidy_day(&self.root, &trash_rel.components().take(2).collect::<PathBuf>());
                 self.rescan();
                 Ok(orig)
             }

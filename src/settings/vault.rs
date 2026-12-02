@@ -255,7 +255,7 @@ impl ShaleApp {
     }
 
     /// The one line of the state of the watching (NET-022).
-    pub(super) fn watching_text(state: &crate::app::WatchState) -> &'static str {
+    pub(crate) fn watching_text(state: &crate::app::WatchState) -> &'static str {
         use crate::app::WatchState::*;
         match state {
             Checking => "Checking whether the vault can be watched…",
@@ -287,7 +287,7 @@ impl ShaleApp {
         });
         crate::theme::hint(
             ui,
-            "What you delete goes to .trash/<date>/ in the vault. Right-click the empty space of the file list and choose Trash… to see it and put things back. Days older than this setting are emptied for good (30 days by default).",
+            "What you delete goes to .trash/<date>/ in the vault. Click the Trash icon of the sidebar, or right-click the empty space of the file list and choose Trash…, to see it, put things back and empty it. Days older than this setting are emptied for good (30 days by default).",
         );
         changed
     }
