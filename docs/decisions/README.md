@@ -66,6 +66,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0058](0058-addons-folder.md) | One addons folder for everything a source brings into a vault: no-escape checks, one dated layout (`<YYYY>/<MM>/` and `data/`), the web clipper brought in line, an automatic one-time move of existing vaults (#890) | Accepted |
 | [0059](0059-lfs-for-pdfs-and-pictures.md) | PDFs and pictures go to Git LFS too: the vault's block grows, SVG stays plain, old plain files are left, an older block is refreshed by the next sync, a site repository stays media-only (#930) | Accepted |
 | [0060](0060-ui-tests-of-the-real-window.md) | UI tests of the real window: scenario files, a runner with a report, the podman fence, and the suite runs on demand only, not from land.sh or the Forgejo CI (epic #888, owner decision 2026-12-01) | Accepted |
+| [0061](0061-paperless-ngx-integration.md) | Paperless-ngx integration (DMS): find, link, download and upload documents behind a seam shaped like the Source Protocol; system curl, hostile-input rules, a stopgap consent until #810, an own podman stack (#870) | Proposed |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.
