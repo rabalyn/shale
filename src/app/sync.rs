@@ -154,7 +154,7 @@ impl ShaleApp {
     pub(crate) fn sync_options(&self) -> gitsync::Options {
         let s = &self.vdata.settings.sync;
         // the young chat notes wait before they are committed (CHAT-443); a folder that is no folder of the vault holds nothing
-        let holding = gitsync::holding::Holding::of_config(&self.cfg);
+        let holding = gitsync::holding::Holding::of_config(&self.vdata, &self.cfg);
         gitsync::Options { commit_prefix: s.commit_prefix.clone(), commit_suffix: s.commit_suffix.clone(), host: gitsync::host_name(), stamp: gitsync::stamp_now(), holding, private_folders: self.ignore_sources().folders() }
     }
 

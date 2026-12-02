@@ -38,8 +38,9 @@ pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body:
     };
     let mut files: Vec<String> = vec![];
     // only the file the archive saved for this message: its own line, never a link the sender's text holds (SEC-033)
-    for f in render::saved_attachment_line(old_body).iter().flat_map(|l| holding::media_links(l)) {
-        let Some(abs) = purge::file_path(&crate::vault::rel_to_string(&f)).and_then(|p| purge::confined(&root, &p)) else { continue };
+    let addons = purge::addons_of(&root);
+    for f in render::saved_attachment_line(old_body).iter().flat_map(|l| holding::media_links(l, &addons)) {
+        let Some(abs) = purge::file_path(&crate::vault::rel_to_string(&f), &addons).and_then(|p| purge::confined(&root, &p)) else { continue };
         if !linked_elsewhere(io, &root, &f) {
             note(remove_file(&abs));
             files.push(crate::vault::rel_to_string(&f));

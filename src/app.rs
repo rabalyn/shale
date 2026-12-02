@@ -1243,7 +1243,7 @@ impl ShaleApp {
         if let Some(v) = self.vault.as_mut() {
             v.set_libraries(&self.cfg.media_libraries);
             // the folders that outside sources fill (NAV-076)
-            v.set_source_folders(&crate::source_folders::source_folders(&self.vdata, &self.cfg));
+            v.set_source_folders(&crate::source_folders::unlinked_folders(&self.vdata, &self.cfg));
         }
         // videos that cannot play here (no ffmpeg) go to the system's player (MEDIA-010)
         for abs in self.media.take_open_requests() {

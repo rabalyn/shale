@@ -405,7 +405,7 @@ fn imp_076_notes_made_from_a_dropped_file_and_dropped_text_stay_orphans_in_their
     assert_eq!(rels.len(), 4, "Inner and three new notes: {rels:?}");
     let text_note = rels.iter().find(|r| r.contains("Beamer")).expect("the note of the dropped text");
     assert!(!std::fs::read_to_string(vault.root.join("Sub").join(text_note)).unwrap().contains("imported:"), "dropped text is the person's own");
-    vault.set_source_folders(&crate::source_folders::source_folders(&w.app.vdata, &w.app.cfg));
+    vault.set_source_folders(&crate::source_folders::unlinked_folders(&w.app.vdata, &w.app.cfg));
     let found = crate::unlinked::without_backlinks(vault);
     let listed: Vec<String> = found.entries.iter().filter(|e| e.rel.starts_with("Sub")).map(|e| e.name.clone()).collect();
     assert_eq!(listed.len(), 4, "every note of the import folder is in the Unlinked notes view: {listed:?}");

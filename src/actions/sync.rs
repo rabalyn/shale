@@ -20,13 +20,13 @@ pub fn now(ctx: &Ctx) -> Result<Outcome, Failure> {
     let lock = ctx.exclusive_lock(&vault)?;
     let vdata = crate::vault_state::VaultData::load(&vault).0;
     let private_folders = gitsync::ignore::Sources::of(&vdata, &ctx.env.config).folders();
-    let settings = vdata.settings.sync;
+    let settings = vdata.settings.sync.clone();
     let opts = gitsync::Options {
         commit_prefix: settings.commit_prefix,
         commit_suffix: settings.commit_suffix,
         host: gitsync::host_name(),
         stamp: gitsync::stamp_now(),
-        holding: gitsync::holding::Holding::of_config(&ctx.env.config),
+        holding: gitsync::holding::Holding::of_config(&vdata, &ctx.env.config),
         private_folders,
     };
     (ctx.say)(&format!("syncing {}", vault.display()));

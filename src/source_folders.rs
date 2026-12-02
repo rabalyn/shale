@@ -92,6 +92,21 @@ pub fn source_folders(vdata: &VaultData, config: &Config) -> Vec<SourceFolder> {
     out
 }
 
+/// The folders whose notes the Unlinked notes view and the search words `orphan` and `no-backlinks` leave out (NAV-072,
+/// QUERY-031, ADR-0058 §6): **everything below the addons folder** (whichever source or none wrote it) and the old source
+/// folders of [`source_folders`] outside it that a vault not moved yet still has (ADDON-019). Vault-relative.
+pub fn unlinked_folders(vdata: &VaultData, config: &Config) -> Vec<std::path::PathBuf> {
+    let addons = check_addons_name(&vdata.settings.addons_folder).ok().map(|p| crate::vault::rel_to_string(p.as_path()));
+    let mut out: Vec<std::path::PathBuf> = addons.iter().map(std::path::PathBuf::from).collect();
+    for f in source_folders(vdata, config) {
+        let p = std::path::PathBuf::from(&f.folder);
+        if !out.iter().any(|o| p.starts_with(o)) {
+            out.push(p);
+        }
+    }
+    out
+}
+
 /// The front-matter key that marks a note made by the Import dialog from a mail or an event (IMP-076);
 /// its value is the day of the import.
 pub const IMPORTED_KEY: &str = "imported";

@@ -1075,7 +1075,7 @@ mod tests {
         assert_eq!(titles(&v, "orphan").len(), 7, "without the settings every note is an orphan but the marked mail and event");
         let mut vdata = crate::vault_state::VaultData::load(&dir).0;
         vdata.state.last_import_folder = "Mail".into();
-        v.set_source_folders(&crate::source_folders::source_folders(&vdata, &crate::config::Config::default()));
+        v.set_source_folders(&crate::source_folders::unlinked_folders(&vdata, &crate::config::Config::default()));
         let left = ["Ada", "Old event", "Old mail", "Own", "Own in the import folder"];
         assert_eq!(titles(&v, "orphan"), left, "the import folder is no source folder; only the marked mail and event leave; older unmarked ones stay");
         assert_eq!(titles(&v, "no-backlinks"), left);
@@ -1101,17 +1101,15 @@ mod tests {
         }
         let mut v = Vault::open(&dir).unwrap();
         let vdata = crate::vault_state::VaultData::load(&dir).0;
-        // the clip target is this vault, so the clips are a source here (CLIP-057)
-        let mut config = crate::config::Config::default();
-        config.clipper.change(dir.to_path_buf(), "Clips".into());
-        v.set_source_folders(&crate::source_folders::source_folders(&vdata, &config));
+        let config = crate::config::Config::default();
+        v.set_source_folders(&crate::source_folders::unlinked_folders(&vdata, &config));
         let mut t: Vec<String> = note_hits(&v, &Query::sidebar("orphan")).into_iter().map(|h| h.title).collect();
         t.sort();
         assert_eq!(t, ["Ada", "Own"], "below the addons folder and the old chat folder leave; the people folder's note stays");
         // another addons folder from the setting is the one that counts
         let mut vdata = vdata;
         vdata.settings.addons_folder = "Sources".into();
-        v.set_source_folders(&crate::source_folders::source_folders(&vdata, &config));
+        v.set_source_folders(&crate::source_folders::unlinked_folders(&vdata, &config));
         let mut t: Vec<String> = note_hits(&v, &Query::sidebar("orphan")).into_iter().map(|h| h.title).collect();
         t.sort();
         assert_eq!(t.len(), 6, "{t:?}: with `Sources` as the addons folder, `addons/` is the person's own folder; the old chat folder still leaves");
