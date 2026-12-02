@@ -188,6 +188,7 @@ impl HistoryState {
     }
 
     /// The panel's read of the history runs or waits to be collected (DEV-055).
+    #[cfg(test)]
     pub fn read_running(&self) -> bool {
         self.query.is_some()
     }
