@@ -123,7 +123,7 @@ suites_case() {
     FAILED=1
   fi
 }
-ALL="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env"
+ALL="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests"
 suites_case "CalDAV code" "calendar::env_tests" src/calendar/ui.rs
 suites_case "CalDAV environment" "calendar::env_tests" tests/caldav-env/caldav-env.sh
 suites_case "mail code (src/mail.rs)" "mail_env" src/mail.rs
@@ -140,7 +140,7 @@ suites_case "the publish of a vault" "forgejo_env" src/site_export/publish/env_t
 suites_case "the LFS code of git sync" "forgejo_env" src/gitsync/lfs.rs
 suites_case "other git sync code needs none" "" src/gitsync/detect.rs
 suites_case "CalDAV and TeX together, in a fixed order" "calendar::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
-suites_case "CalDAV, mail, TeX, Forgejo, Samba, Matrix and Zammad together" "$ALL zammad::env_tests" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f src/matrix/g.rs src/zammad/h.rs
+suites_case "CalDAV, mail, TeX, Forgejo, Samba, Matrix and Zammad together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f src/matrix/g.rs src/zammad/h.rs
 suites_case "the Zammad client code" "zammad::env_tests" src/zammad/client.rs
 suites_case "the Zammad env suite" "zammad::env_tests" src/zammad/env_tests.rs
 suites_case "the Zammad environment" "zammad::env_tests" tests/zammad-env/zammad-env.sh
@@ -164,8 +164,8 @@ suites_case "the Matrix env suite" "matrix_env" src/matrix/env_tests.rs
 suites_case "the Matrix seeding tool" "matrix_env" tools/matrix-seed/src/main.rs
 suites_case "the lock file (the SDK is in it)" "matrix_env" Cargo.lock
 suites_case "mail and the Matrix client together, in a fixed order" "mail_env matrix_env" src/matrix/a.rs src/mail/b.rs
-suites_case "the CI workflow runs all six" "$ALL" .forgejo/workflows/ci.yml
-suites_case "env-tests.sh itself runs all six" "$ALL" .forgejo/scripts/env-tests.sh
+suites_case "the CI workflow runs all seven" "$ALL" .forgejo/workflows/ci.yml
+suites_case "env-tests.sh itself runs all seven" "$ALL" .forgejo/scripts/env-tests.sh
 suites_case "another file needs none" "" src/editor/x.rs docs/a.md
 suites_case "another CI file needs none" "" .forgejo/scripts/check-coverage.sh
 
@@ -231,8 +231,8 @@ MATRIX_RUN="cargo test --locked -- --ignored matrix_env --test-threads=1"
 ZAM_UP="zammad up"
 ZAM_RUN="cargo test --locked -- --ignored zammad::env_tests --test-threads=1"
 ZAM_DOWN="zammad reset"
-run_case "unset runs all six suites on the four stacks and builds the image, no Zammad stack (#855)" \
-  "$WARM,$SEED_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN"
+run_case "unset runs all seven suites on the five stacks and builds the image, Zammad included, not extension_env (#855, #872)" \
+  "$WARM,$SEED_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$ZAM_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,$ZAM_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$ZAM_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,$ZAM_DOWN"
 run_case "a Zammad list starts only the Zammad stack, no image (ZAM-088)" \
   "$WARM,$ZAM_DOWN,$ZAM_UP,$ZAM_RUN,$ZAM_DOWN" "SHALE_ENV_TESTS_SUITES=zammad::env_tests"
 run_case "a Matrix list starts no stack and no image, builds the seeding tool, and builds and runs it like the others (CHAT-240)" \
@@ -396,11 +396,11 @@ check() {
 pos() { grep -nxF -- "$1" "$EVENTS" | head -n 1 | cut -d: -f1 | sed 's/^$/0/'; }
 nopos() { local p; p=$(pos "$1"); echo "${p:-0}"; }
 
-# spec: DEV-011 (#448): the stacks and the image start together, the suites run together: six suites of 3 x S each, helpers of S
+# spec: DEV-011 (#448): the stacks and the image start together, the suites run together: seven suites of 3 x S each, helpers of S
 # (S = FAKE_SLEEP; a big S keeps a loaded machine's start-up and polling overhead, #659, small against the gap)
 S=1
 par_run "all" FAKE_SLEEP=$S
-check "run: all six suites ran, with their own thread counts, and the run ends well" '[ "$CODE" = 0 ] && grep -qx "start matrix_env --test-threads=1" "$EVENTS" && grep -qx "start smb_fuse_env --test-threads=1" "$EVENTS" && grep -qx "start calendar::env_tests --test-threads=1" "$EVENTS" && grep -qx "start mail_env --test-threads=1" "$EVENTS" && grep -qx "start forgejo_env --test-threads=1" "$EVENTS" && grep -qx "start tex_env --test-threads=4" "$EVENTS"'
+check "run: all seven suites ran, with their own thread counts, and the run ends well" '[ "$CODE" = 0 ] && grep -qx "start matrix_env --test-threads=1" "$EVENTS" && grep -qx "start smb_fuse_env --test-threads=1" "$EVENTS" && grep -qx "start calendar::env_tests --test-threads=1" "$EVENTS" && grep -qx "start mail_env --test-threads=1" "$EVENTS" && grep -qx "start forgejo_env --test-threads=1" "$EVENTS" && grep -qx "start tex_env --test-threads=4" "$EVENTS" && grep -qx "start zammad::env_tests --test-threads=1" "$EVENTS"'
 # sequential: 3 helpers (3 S) + the two warm-ups (2 S) + 6 suites of 3 S (18 S) = 23 S = 23 s;
 # at the same time: helpers S + warm-ups 2 S + suites 3 S = 6 S = 6 s plus the polling.
 # The bound 12 S (about half of the sum) sits in the middle: measured 7.4 s, so 4 s of extra overhead are fine, and the sum (23 s) fails by far.
@@ -416,7 +416,7 @@ check "run: the suites overlap (all started before the first ended)" '
   [ "$(nopos "start tex_env --test-threads=4")" -lt "$(nopos "end calendar::env_tests")" ] && [ "$(nopos "start mail_env --test-threads=1")" -lt "$(nopos "end calendar::env_tests")" ]'
 # each log is printed on its own, in one piece
 check "run: the output of a suite is not interleaved with another one" '
-  [ "$(printf "%s\n" "$OUT" | grep "^out " | awk "{print \$2}" | uniq | wc -l)" = 6 ] && [ "$(printf "%s\n" "$OUT" | grep -c "^out ")" = 18 ]'
+  [ "$(printf "%s\n" "$OUT" | grep "^out " | awk "{print \$2}" | uniq | wc -l)" = 7 ] && [ "$(printf "%s\n" "$OUT" | grep -c "^out ")" = 21 ]'
 check "run: every log has a heading with its exit code" '
   printf "%s\n" "$OUT" | grep -q "^===== calendar::env_tests: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== mail_env: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== tex_env: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== forgejo_env: exit 0"'
 

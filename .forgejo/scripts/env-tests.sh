@@ -17,12 +17,12 @@
 #       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `assets/tex/` and `tests/tex-env/`, `extension_env` for `extension/`, `scripts/extension-crx.mjs` and
 #       `tests/ext-env/` (the Playwright and geckodriver tests of the browser extension, CLIP-016 to CLIP-031 and CLIP-076, Chromium and Firefox, in the pinned image with no network:
 #       `run` calls `tests/ext-env/ext-env.sh setup`, which fetches the image and the one npm package on the first run only, then
-#       `ext-suite`), not part of the "all" of the CI (the Forgejo runner has not been tried with the Chromium of the image, #855: a manual CI run names it in its input `env_suites` to try it there; land.sh runs it
+#       `ext-suite`), not part of the "all" of the CI (on the Forgejo runner 71 of its 72 tests passed and one flaked, #872, so it stays out until that is fixed; a manual CI run names it in its input `env_suites`; land.sh runs it
 #       whenever those files change), `ui_env` for `tests/ui-env/`, `tests/ui_env_script.rs`, `tests/ui/`, `scripts/ui-tests.sh`, `tests/ui_tests_script.rs` (the runner of the UI tests runs its scenarios in the fence, DEV-090), `docs/screenshots/regen.sh` and the
 #       `setup-certs.sh` of the mail and CalDAV stacks (the fence and the fresh profile of the UI tests, DEV-084 to DEV-087: it builds the
 #       image of `tests/ui-env/` and needs no stack; not part of the "all" either), `matrix_env` for `src/matrix/`,
 #       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file), `zammad::env_tests` for `src/zammad/` and
-#       `tests/zammad-env/` (the Zammad client against a real Zammad 7.2 in a podman stack, ZAM-088, about 4 GB of memory), not part of the "all" of the CI (the Forgejo runner has not been tried with its stack, #855: a manual CI run names it in its input `env_suites` to try it there; land.sh runs it whenever those files change); all six of the others when
+#       `tests/zammad-env/` (the Zammad client against a real Zammad 7.2 in a podman stack, ZAM-088, about 4 GB of memory), part of the "all" of the CI since the Forgejo runner brought its stack up and passed it (#855); land.sh runs it whenever those files change); all of the others when
 #       `.forgejo/workflows/ci.yml` or this script changes; scripts/land.sh runs those suites locally
 #       (FORGE-011, #447)
 #   env-tests.sh wanted <base> <head>
@@ -42,7 +42,7 @@
 #       prints "podman", "docker" or "none": which container engine the job container can use
 #   env-tests.sh run [podman|docker]
 #       uses the given engine (the one the detect step found; detected again when left out),
-#       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all six, as the
+#       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all seven (not `extension_env`, #872), as the
 #       tag CI runs them; empty or an unknown name: `run` fails at once) and starts only the stacks they need
 #       (CalDAV for `calendar::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which runs
 #       `cargo test --locked -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
@@ -91,7 +91,7 @@ case "${1:-}" in
   suites)
     files=$(git diff --name-only "$2" "$3")
     if printf '%s\n' "$files" | grep -Eq '^\.forgejo/(workflows/ci\.yml|scripts/env-tests\.sh)$'; then
-      echo "calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env"
+      echo "calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests"
       exit 0
     fi
     out=""
@@ -186,7 +186,7 @@ case "${1:-}" in
     esac
 
     # the suites to run: the list of `suites` (land.sh), unset = all (the tag CI)
-    suites=${SHALE_ENV_TESTS_SUITES-calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env}
+    suites=${SHALE_ENV_TESTS_SUITES-calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests}
     need_caldav=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no; need_zammad=no; need_ui=no
     for suite in $suites; do
       case $suite in
