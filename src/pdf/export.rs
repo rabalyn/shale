@@ -3363,7 +3363,7 @@ pub(crate) mod tests {
         assert!(c.contains(&fill), "{fill}");
     }
 
-    // spec: MERM-010
+    // spec: MERM-010, MERM-003
     #[test]
     fn merm_010_a_diagram_that_cannot_be_drawn_is_its_code_block_with_a_line_and_a_warning() {
         let _in_process = crate::mermaid::export::InProcess::on();

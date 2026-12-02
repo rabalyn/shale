@@ -54,7 +54,7 @@ fn merm_013_a_diagram_wider_than_the_text_is_made_as_wide_as_the_text() {
     assert!(out.contains("\"shale-width=6.0000in\""), "{out}");
 }
 
-// spec: MERM-013
+// spec: MERM-013, MERM-003
 #[test]
 fn merm_013_a_diagram_that_cannot_be_drawn_is_its_code_block_with_a_line_and_a_warning_that_names_the_note() {
     // not in process: a test is not Shale, so the layout fails with its line

@@ -46,7 +46,7 @@ fn merm_014_the_file_is_the_same_for_two_equal_diagrams_and_another_for_another_
     assert_eq!(paths(&e), paths(&again));
 }
 
-// spec: MERM-014
+// spec: MERM-014, MERM-003
 #[test]
 fn merm_014_a_diagram_that_cannot_be_drawn_stays_its_code_block_and_the_summary_says_why() {
     let _in_process = InProcess::on();

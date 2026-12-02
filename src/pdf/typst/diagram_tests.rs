@@ -46,7 +46,7 @@ fn merm_012_a_diagram_is_in_the_pdf_that_typst_compiles() {
     assert!(done.warnings.is_empty(), "{:?}", done.warnings);
 }
 
-// spec: MERM-012
+// spec: MERM-012, MERM-003
 #[test]
 fn merm_012_a_diagram_that_cannot_be_drawn_is_its_code_block_with_a_line_and_a_warning() {
     // not in process: a test is not Shale, so the layout fails with its line

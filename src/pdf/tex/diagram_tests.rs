@@ -29,7 +29,7 @@ fn merm_011_a_diagram_is_a_one_page_pdf_next_to_the_tex_and_an_includegraphics_o
     assert_eq!(twice.tex.matches(&name).count(), 2);
 }
 
-// spec: MERM-011
+// spec: MERM-011, MERM-003
 #[test]
 fn merm_011_a_diagram_that_cannot_be_drawn_is_the_code_block_of_tex_030_with_a_line_and_a_warning() {
     // not in process: a test is not Shale, so the layout fails with its line

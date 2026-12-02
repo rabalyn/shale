@@ -928,13 +928,7 @@ fn callout(text: &str, sel: Range<usize>, kind: crate::callout::Kind) -> Out {
     let body = &text[start..end];
     let selected = sel.start < sel.end && !body.trim().is_empty();
     // with no selection the block goes after the cursor's line (on a blank line it takes the place of the line)
-    let (from, to) = if selected {
-        (start, end)
-    } else if text[start..end].trim().is_empty() {
-        (start, end)
-    } else {
-        (end, end)
-    };
+    let (from, to) = if selected || text[start..end].trim().is_empty() { (start, end) } else { (end, end) };
     let mut out = String::from(&text[..from]);
     if !out.is_empty() && !out.ends_with("\n\n") {
         out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
