@@ -233,3 +233,21 @@ fn xwiki_003_the_state_is_about_one_server_and_a_wiki_and_holds_no_password() {
     let o = other.go(&plan(vec![page("A", "one")]), false);
     assert_eq!(o.refused.len(), 1, "{o:?}");
 }
+
+// spec: XWIKI-003
+#[test]
+fn xwiki_003_a_push_that_stops_keeps_its_error_and_says_when_the_state_could_not_be_recorded_either() {
+    use super::client::{Error, Kind};
+    use super::publish::{stopped, State};
+    let dir = test_dir::TestDir::new("xwiki-stopped");
+    // the vault's .shale is a file, so the state folder cannot be made
+    crate::fsutil::write_atomic(&dir.join(".shale"), b"not a folder").unwrap();
+    let e = stopped(&dir, &State::default(), Error { kind: Kind::Server, message: "the XWiki answered 500".into() });
+    assert_eq!(e.kind, Kind::Server);
+    assert!(e.message.starts_with("the XWiki answered 500; and what was already pushed could not be recorded: "), "{}", e.message);
+    // a state that can be saved: the error is the push's alone, and the state is on disk
+    let ok = test_dir::TestDir::new("xwiki-stopped-ok");
+    let e = stopped(&ok, &State::default(), Error { kind: Kind::Server, message: "the XWiki answered 500".into() });
+    assert_eq!(e.message, "the XWiki answered 500");
+    assert!(ok.join(super::publish::STATE_FILE).is_file());
+}
