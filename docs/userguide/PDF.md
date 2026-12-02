@@ -314,8 +314,8 @@ Settings → LaTeX.
 
    ![[setup-logo-drop.webm]]
 
-4. **Your details.** The **accent colour** (the colours of the templates as swatches with their codes,
-   `0a` to `11d`), the **language** of your documents (German or English), your **department** and,
+4. **Your details.** The **accent colour** (asked only for a set whose templates use one; the colours of the templates as swatches with their codes,
+   `0a` to `11d`), the **language** of your documents (German, English, French, Spanish, Italian or Dutch), your **department** and,
    if you like, your **name**. They are written to the set's `settings.toml` and are kept when the set is
    updated; the department and the name fill the fields of that name in the export dialog when a note
    gives none.
@@ -500,7 +500,7 @@ The set "Thesis (KOMA-Script)" is for a thesis at any university. It is a folder
   **institution** and **date** (empty: today), filled from the properties of the same names (see "How the
   note becomes the document"). The contents list the lists of figures and tables, the abbreviations and
   the glossary too.
-- A document gets the settings of the set: the language (`en` or `de`, for the words "Chapter" and
+- A document gets the settings of the set: the language (`en`, `de`, `fr`, `es`, `it` or `nl`, for the words "Chapter" and
   "Kapitel", the quotation marks and the hyphenation), the citation style, **the caption above a table
   and below a figure** (change `table_caption` and `figure_caption` to `above` or `below` when your
   institute asks for all captions on one side, see "Your choices"), and the fonts XCharter and Roboto
@@ -561,7 +561,8 @@ Each set has its own `settings.toml`, which a re-import keeps:
 | Key | Meaning |
 |---|---|
 | `accent` | the accent colour of the templates; for tuda-ci `0a` to `0d` and `1a` to `11d` (default `9c`) |
-| `language` | `en` or `de`: the language of the documents (class option and babel) |
+| `language` | `en`, `de`, `fr`, `es`, `it` or `nl`: the language of the documents (class option and babel; the captions and cross-reference names of a thesis exist in German and English, the other languages use the English ones) |
+| `date` | text that fills the `date` field of a template when the note and the dialog give none (for example `Winter 2026`); empty: the class prints today's date |
 | `department` | used for the `department` field of a kind when a note and the dialog give none |
 | `author` | used for the `author` field of a kind when a note and the dialog give none |
 | `logo` | the logo file in `logo/`, set by **Choose logo…** |

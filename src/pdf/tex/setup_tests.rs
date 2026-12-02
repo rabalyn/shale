@@ -107,7 +107,7 @@ fn the_author_and_the_department_of_the_settings_are_what_is_left_when_nothing_e
     let s = SetSettings { author: " Ada ".into(), department: "Informatik".into(), ..SetSettings::default() };
     assert_eq!(settings_default(&s, "author").as_deref(), Some("Ada"));
     assert_eq!(settings_default(&s, "department").as_deref(), Some("Informatik"));
-    assert_eq!(settings_default(&s, "title"), None, "only these two");
+    assert_eq!(settings_default(&s, "title"), None, "only these three");
     assert_eq!(settings_default(&SetSettings::default(), "author"), None, "empty is none");
 }
 
@@ -143,4 +143,19 @@ fn tex_059_the_details_of_the_guided_setup_keep_the_fonts_of_the_set() {
     let d = Details { accent: "3b".into(), language: Language::De, department: "Informatik".into(), author: "Ada".into() };
     let applied = d.apply(&base);
     assert_eq!((applied.accent.as_str(), applied.font.as_str(), applied.font_sans.as_str(), applied.font_mono.as_str()), ("3b", "Libertinus Serif", "Heros", "Cursor"));
+}
+
+// spec: TEX-109
+#[test]
+fn tex_109_the_date_of_the_settings_fills_the_date_field_and_the_details_keep_it() {
+    let s = SetSettings { date: " Winter 2026 ".into(), ..SetSettings::default() };
+    assert_eq!(settings_default(&s, "date").as_deref(), Some("Winter 2026"));
+    assert_eq!(settings_default(&SetSettings::default(), "date"), None);
+    let v = vault("date");
+    let dir = make_set(&v, "tuda", META, &[("article", "name = \"A\"\nmapping = \"article\"\nclass = \"my\"\n")]);
+    std::fs::write(dir.join("settings.toml"), "date = \"Winter 2026\"\n").unwrap();
+    let set = read_set("tuda", &dir).unwrap();
+    save_details(&vault_ref(&v), &set, &Details { language: Language::Fr, ..Details::default() }).unwrap();
+    let back = load_settings(&dir).unwrap();
+    assert_eq!((back.date.as_str(), back.language), ("Winter 2026", Language::Fr));
 }

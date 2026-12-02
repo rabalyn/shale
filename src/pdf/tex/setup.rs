@@ -168,6 +168,7 @@ impl Details {
             author: self.author.trim().to_string(),
             logo: base.logo.clone(),
             department_logo: base.department_logo.clone(),
+            date: base.date.clone(),
             font: base.font.clone(),
             font_sans: base.font_sans.clone(),
             font_mono: base.font_mono.clone(),

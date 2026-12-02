@@ -142,7 +142,7 @@ fn the_settings_have_defaults_are_checked_and_survive_a_save() {
         ("logo = \"../x.pdf\"\n", "plain file name"),
         ("logo = \".hidden\"\n", "plain file name"),
         ("department_logo = \"../x.png\"\n", "plain file name"),
-        ("language = \"fr\"\n", "settings.toml"),
+        ("language = \"xx\"\n", "settings.toml"),
         ("not toml [", "settings.toml"),
     ] {
         std::fs::write(d.join("settings.toml"), bad).unwrap();
@@ -533,4 +533,21 @@ fn tex_059_the_font_keys_are_read_left_out_while_empty_and_kept_by_the_details_o
     let with = SetSettings { accent: "9c".into(), font: "A".into(), font_sans: "B".into(), font_mono: "C".into(), ..SetSettings::default() };
     save_settings(&d, &with).unwrap();
     assert_eq!(load_settings(&d).unwrap(), with);
+}
+
+// spec: TEX-109
+#[test]
+fn tex_109_every_language_has_its_babel_name_code_and_label_and_a_set_can_say_it_and_its_date() {
+    let rows = [(Language::En, "english", "en"), (Language::De, "ngerman", "de"), (Language::Fr, "french", "fr"), (Language::Es, "spanish", "es"), (Language::It, "italian", "it"), (Language::Nl, "dutch", "nl")];
+    assert_eq!(Language::ALL.len(), rows.len());
+    let d = TestDir::new("tex109-lang");
+    for (l, babel, code) in rows {
+        assert_eq!((l.babel(), l.code()), (babel, code));
+        assert!(l.label().ends_with(&format!("({code})")), "{}", l.label());
+        std::fs::write(d.join("settings.toml"), format!("language = \"{code}\"\ndate = \"Winter 2026\"\n")).unwrap();
+        let s = load_settings(&d).unwrap();
+        assert_eq!((s.language, s.date.as_str()), (l, "Winter 2026"));
+        save_settings(&d, &s).unwrap();
+        assert_eq!(load_settings(&d).unwrap(), s);
+    }
 }
