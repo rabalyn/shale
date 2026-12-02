@@ -108,7 +108,7 @@ impl Writer<'_> {
                 }
                 Block::Math(tex) | Block::Equation { tex, .. } => {
                     self.warn("formulas are written as their TeX in a code block: the stock XWiki has no formula macro");
-                    self.code("latex", &[tex.clone()]);
+                    self.code("latex", std::slice::from_ref(tex));
                 }
                 Block::Embed(link) | Block::Figure { link, .. } => {
                     let line = self.embed(link);
