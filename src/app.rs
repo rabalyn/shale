@@ -278,6 +278,7 @@ impl egui::DroppedFile for ScriptDrop {
 }
 
 pub use crate::settings::SettingsTab;
+pub use rescan_watch::WatchState;
 
 pub enum Modal {
     /// The picker window (`Space f f`, NAV-020)

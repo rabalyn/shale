@@ -59,6 +59,7 @@ pub const ENTRIES: &[Entry] = &[
     e("vault.media_folder", Vault, "Media folder", &[], "attachments pictures images files paste drop import folder z_media dated year month obsidian attachment"),
     e("vault.callout_types", Vault, "Callout types", &[], "callouts admonitions custom own types colour icon alias note tip warning"),
     e("vault.fonts", Vault, "Fonts of the exports", &[], "pdf latex export print-font text headings code family typeface look up fonts again scan"),
+    e("vault.watching", Vault, "How changes outside Shale are found", &[], "watch watcher watched polled poll inotify max_user_watches file system events network share sysctl outside changes"),
     e("vault.trash", Vault, "Empty the trash after", &[], "trash bin deleted removed days empty automatically purge restore .trash old"),
     e("vault.names", Vault, "Check names for Windows and macOS", &[], "file names rename compatible other systems"),
     e("editor.cursor_shape", Editor, "Cursor while typing", &["cursor_shape"], "caret bar block underline"),

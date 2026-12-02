@@ -20,6 +20,48 @@ pub enum Signal {
 /// Where the signals go; called on the watcher's thread.
 pub type Sink = Arc<dyn Fn(Signal) + Send + Sync>;
 
+/// Why a watcher did not start (NET-021, NET-022): what the system said, and, when the cause is a
+/// limit of the system that the owner can raise, how.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartError {
+    pub reason: String,
+    pub hint: Option<String>,
+}
+
+impl StartError {
+    /// A failure without a hint.
+    pub fn plain(reason: impl Into<String>) -> Self {
+        Self { reason: reason.into(), hint: None }
+    }
+
+    /// What the system's error says, and the hint for the limits of Linux's inotify (NET-022).
+    fn from_notify(e: &notify::Error) -> Self {
+        Self { reason: format!("the system could not start watching: {e}"), hint: limit_hint(e, cfg!(target_os = "linux")) }
+    }
+}
+
+/// Linux's `ENOSPC` and `EMFILE`.
+const ENOSPC: i32 = 28;
+const EMFILE: i32 = 24;
+
+/// The sysctl to raise when `e` is a limit of inotify (NET-022): the number of watched folders
+/// (`ENOSPC`, which `notify` reports as `MaxFilesWatch`) or of inotify instances (`EMFILE`).
+/// Only on Linux (`linux`), where those are the limits.
+fn limit_hint(e: &notify::Error, linux: bool) -> Option<String> {
+    if !linux {
+        return None;
+    }
+    let sysctl = |name: &str| {
+        format!("Raise the limit of the system: run `sudo sysctl fs.inotify.{name}=524288` (and put the line `fs.inotify.{name}=524288` in a file in /etc/sysctl.d/ to keep it), then reopen the vault.")
+    };
+    match &e.kind {
+        notify::ErrorKind::MaxFilesWatch => Some(sysctl("max_user_watches")),
+        notify::ErrorKind::Io(io) if io.raw_os_error() == Some(ENOSPC) => Some(sysctl("max_user_watches")),
+        notify::ErrorKind::Io(io) if io.raw_os_error() == Some(EMFILE) => Some(sysctl("max_user_instances")),
+        _ => None,
+    }
+}
+
 /// A running watcher; dropping it stops the watching.
 pub struct Watcher {
     _inner: notify::RecommendedWatcher,
@@ -27,16 +69,16 @@ pub struct Watcher {
 
 /// Start watching `root` and everything below it. An error says why the system cannot (no more
 /// inotify watches, a file system without events), and the vault is polled instead (NET-021).
-pub fn start(root: &Path, sink: Sink) -> Result<Watcher, String> {
-    let root = root.canonicalize().map_err(|e| format!("{}: {e}", root.display()))?;
+pub fn start(root: &Path, sink: Sink) -> Result<Watcher, StartError> {
+    let root = root.canonicalize().map_err(|e| StartError::plain(format!("{}: {e}", root.display())))?;
     let base = root.clone();
     let mut inner = notify::recommended_watcher(move |ev: notify::Result<Event>| {
         if let Some(signal) = classify(&base, ev) {
             sink(signal);
         }
     })
-    .map_err(|e| e.to_string())?;
-    inner.watch(&root, RecursiveMode::Recursive).map_err(|e| e.to_string())?;
+    .map_err(|e| StartError::from_notify(&e))?;
+    inner.watch(&root, RecursiveMode::Recursive).map_err(|e| StartError::from_notify(&e))?;
     Ok(Watcher { _inner: inner })
 }
 
@@ -148,5 +190,20 @@ mod tests {
         assert_eq!(failed, Some(Signal::Failed("no more watches".into())));
         let missing = start(&root.join("does-not-exist"), Arc::new(|_| {}));
         assert!(missing.is_err(), "a folder that is not there cannot be watched");
+    }
+
+    // spec: NET-022
+    #[test]
+    fn net_022_the_inotify_limits_name_their_sysctl_on_linux_only() {
+        let watches = notify::Error::new(notify::ErrorKind::MaxFilesWatch);
+        let hint = limit_hint(&watches, true).expect("the watch limit has a hint");
+        assert!(hint.contains("fs.inotify.max_user_watches"), "{hint}");
+        assert_eq!(limit_hint(&watches, false), None, "no inotify elsewhere");
+        let enospc = notify::Error::io(std::io::Error::from_raw_os_error(ENOSPC));
+        assert!(limit_hint(&enospc, true).unwrap().contains("max_user_watches"));
+        let emfile = notify::Error::io(std::io::Error::from_raw_os_error(EMFILE));
+        assert!(limit_hint(&emfile, true).unwrap().contains("max_user_instances"));
+        assert_eq!(limit_hint(&notify::Error::generic("something else"), true), None);
+        assert_eq!(StartError::from_notify(&watches).reason, "the system could not start watching: OS file watch limit reached.");
     }
 }
