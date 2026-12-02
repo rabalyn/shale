@@ -53,7 +53,7 @@ impl ShaleApp {
             Err(e) if !typed.trim().is_empty() => {
                 theme::problem(ui, format!("The address is not usable: {e}."));
             }
-            _ => {
+            Err(_) | Ok(_) => {
                 theme::hint(ui, "https:// (http:// only for a server on this computer), without /rest and without a user name or password in it.");
             }
         }
