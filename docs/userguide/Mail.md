@@ -72,6 +72,8 @@ inside whatever its name says, or whose name hides its type behind invisible or 
 characters. On Windows and macOS the copy (and a file you **Save to vault**) is marked as coming from
 the internet (Mark of the Web, quarantine), so the system asks again before it runs anything.
 
+![[mail-audio.png]]
+
 **Sounds in a mail.** An attached sound (mp3, ogg, oga, opus, m4a, aac, wav or flac, also a `.wav` that the
 sender's program called a plain file) gets the same player as in your notes ([[Sounds and videos]]) under its
 line in the message, next to **Open** and **Save to vault**. It plays from a private temporary copy that is
