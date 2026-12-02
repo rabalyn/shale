@@ -1032,7 +1032,7 @@ fn lettered_and_roman_lists_and_the_restarts_come_back_as_in_the_original() {
     for want in ["decimal", "lowerLetter", "lowerRoman", "upperLetter"] {
         assert!(formats.contains(&want.to_string()), "a list of the first level is {want}: {formats:?}");
     }
-    assert!(numbering.contains("<w:startOverride w:val=\"5\""), "the list that starts at five restarts there");
+    assert!(numbering.contains("<w:startOverride w:val=\"5\""), "the list that starts at five restarts there: {} / {}", trip.text, &numbering[..numbering.len().min(1500)]);
 }
 
 // spec: DOCX-010
