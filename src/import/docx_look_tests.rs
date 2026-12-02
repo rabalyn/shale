@@ -478,9 +478,9 @@ fn a_heading_style_with_page_break_before_gives_the_property_and_no_markers() {
     let on = st(pbb, "");
     let p = props(&read(&doc(""), Some(&on), None));
     assert_eq!(p[p.len() - 5..], ["print-heading-weight: normal", "print-break-before: 1", "print-title: false", "print-toc: false", "numbered-headings: false"]);
-    // the style of level 2 alone gives its level, found by its name; the lowest level wins
-    assert!(props(&read(&doc(""), Some(&st("", pbb)), None)).contains(&"print-break-before: 2".to_string()));
-    assert!(props(&read(&doc(""), Some(&st(pbb, pbb)), None)).contains(&"print-break-before: 1".to_string()));
+    // the deepest level of the run from 1 (Heading 2 found by its name), none when Heading 1 does not start a page (#498)
+    assert!(props(&read(&doc(""), Some(&st(pbb, pbb)), None)).contains(&"print-break-before: 2".to_string()));
+    assert!(!props(&read(&doc(""), Some(&st("", pbb)), None)).iter().any(|p| p.starts_with("print-break-before")));
     assert!(!props(&read(&doc(""), Some(&st(r#"<w:pPr><w:pageBreakBefore w:val="false"/></w:pPr>"#, "")), None)).iter().any(|p| p.starts_with("print-break-before")));
     // the order: after the heading colour, before the title
     let both = st(r#"<w:pPr><w:pageBreakBefore/></w:pPr><w:rPr><w:color w:val="2F5496"/></w:rPr>"#, "");
@@ -491,6 +491,13 @@ fn a_heading_style_with_page_break_before_gives_the_property_and_no_markers() {
     let h = |ppr: &str| bpara(&format!(r#"<w:pStyle w:val="Heading1"/>{ppr}"#), "x");
     assert_eq!(marked(&h(""), Some(&on)), None);
     assert_eq!(marked(&h("<w:pageBreakBefore/>"), Some(&on)), None, "the style says it already");
+    // Heading 2 alone starts a page: no property, so its headings get markers
+    let h2 = |ppr: &str| bpara(&format!(r#"<w:pStyle w:val="Titel2"/>{ppr}"#), "x");
+    let only2 = st("", pbb);
+    assert_eq!(marked(&h2(""), Some(&only2)).unwrap(), format!("{}{}", marker_para(), h2("")));
+    // both start a page: the property covers both
+    let both12 = st(pbb, pbb);
+    assert_eq!(marked(&h2(""), Some(&both12)), None);
     let plain = st("", "");
     assert_eq!(marked(&h("<w:pageBreakBefore/>"), Some(&plain)).unwrap(), format!("{}{}", marker_para(), h("<w:pageBreakBefore/>")));
     // a style based on a Heading style is no Heading style itself: its paragraphs get markers

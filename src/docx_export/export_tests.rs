@@ -602,8 +602,8 @@ fn a_bad_value_is_ignored_as_in_the_pdf_export_and_a_note_without_properties_get
 // spec: DOCX-008
 #[test]
 fn the_word_import_gives_the_properties_back() {
-    // the import reads the first level that starts a page: 1 comes back as 1 (2 would come back as 1, IMP-044)
-    let look = PrintLook::of(&note_with(&ALL_PROPS.replace("print-break-before: 2", "print-break-before: 1")));
+    // the import reads the deepest level of the run from 1 that starts a page: 2 comes back as 2 (IMP-044, #498)
+    let look = PrintLook::of(&note_with(ALL_PROPS));
     let default = zip_of(&[("[Content_Types].xml", "<t/>"), ("word/styles.xml", &pandoc_styles())]);
     let made = Package::read(&reference::from_props(&default, &look).unwrap()).unwrap();
     let document = format!("<w:document xmlns:w=\"{W}\"><w:body/></w:document>");
@@ -619,7 +619,7 @@ fn the_word_import_gives_the_properties_back() {
         ("print-heading-color", "#2F5496"),
         ("print-heading-weight", "bold"),
         ("print-heading-sizes", "20 16 14 12 12 12"),
-        ("print-break-before", "1"),
+        ("print-break-before", "2"),
     ]
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
