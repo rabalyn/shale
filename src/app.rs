@@ -4160,7 +4160,13 @@ pub(crate) mod tests {
     #[test]
     fn dataflow_vault_open() {
         let (mut app, d) = test_app("dataflow-vault-open");
-        let flow = crate::dataflow::record(|| app.open_vault(&d));
+        let (_, other) = test_app("dataflow-vault-open-other");
+        let flow = crate::dataflow::record(|| {
+            app.open_vault(&d);
+            // the window saves the state of the vault it leaves (the tests do not save, `persist_config` is off)
+            app.persist_config = true;
+            app.open_vault(&other);
+        });
         crate::dataflow::verify(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/vault-open.md"), "vault_open", &crate::dataflow::render_mermaid(&flow));
     }
 

@@ -171,14 +171,15 @@ pub fn setup(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result
     if !uses_repo(vault) {
         return Err("The vault is not a git repository".into());
     }
+    let _flow = tracing::info_span!("flow.git_lfs_setup", peer = "sync").entered();
     let _tree = tree.hold();
     ensure_idle(git, vault)?;
     if git.lfs_version().is_none() {
         return Err(missing());
     }
     let ident = identity(git, vault)?;
-    install_local(git, vault)?;
-    write_block(vault, Routes::Vault)?;
+    tracing::info_span!("flow.git_lfs_setup.install", peer = "git").in_scope(|| install_local(git, vault))?;
+    tracing::info_span!("flow.git_lfs_setup.attributes", peer = "vault").in_scope(|| write_block(vault, Routes::Vault))?;
     git.ok(vault, args!["add", "--", ATTRIBUTES])?;
     // only tracked files can be converted (a pattern without a match would make `git add` fail);
     // files not tracked yet are cleaned by the next sync's `git add`. Pictures and PDFs that are
@@ -192,12 +193,12 @@ pub fn setup(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result
         let specs: Vec<String> = chunk.iter().map(|p| format!(":(literal){p}")).collect();
         let mut a: Vec<&OsStr> = vec![OsStr::new("add"), OsStr::new("--renormalize"), OsStr::new("--")];
         a.extend(specs.iter().map(OsStr::new));
-        git.ok(vault, &a)?;
+        tracing::info_span!("flow.git_lfs_setup.convert", peer = "git").in_scope(|| git.ok(vault, &a))?;
     }
     let staged = git.ok(vault, args!["diff", "--cached", "--name-only", "-z"])?.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).count();
     if staged > 0 {
         let msg = opts.message("Store media files with Git LFS", super::history::Reason::Sync);
-        commit(git, vault, &ident, &["commit", "--quiet", "-m", &msg])?;
+        tracing::info_span!("flow.git_lfs_setup.commit", peer = "git").in_scope(|| commit(git, vault, &ident, &["commit", "--quiet", "-m", &msg]))?;
     }
     Ok(staged)
 }
@@ -352,12 +353,13 @@ pub fn download(git: &Git, vault: &Path, rel: &Path, tree: &TreeLock) -> Result<
 
 /// `git lfs pull` for the whole repository, the setting `always` after a sync (SYNC-020).
 pub fn pull_all(git: &Git, vault: &Path, tree: &TreeLock) -> Result<(), String> {
+    let _flow = tracing::info_span!("flow.git_lfs_pull_all", peer = "sync").entered();
     let _tree = tree.hold();
     if git.lfs_version().is_none() {
         return Err(missing());
     }
     check_config(git, vault)?;
-    git.ok(vault, args!["lfs", "pull"]).map(|_| ())
+    tracing::info_span!("flow.git_lfs_pull_all.pull", peer = "remote").in_scope(|| git.ok(vault, args!["lfs", "pull"])).map(|_| ())
 }
 
 /// Whether a finished sync is followed by `git lfs pull`: the vault's setting says `always` and

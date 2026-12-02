@@ -414,6 +414,8 @@ checks() {
   [ ! -d "$real_config/containers" ] || ln -s "$real_config/containers" "$XDG_SANDBOX/config/containers"
   export XDG_CONFIG_HOME="$XDG_SANDBOX/config" XDG_DATA_HOME="$XDG_SANDBOX/data" XDG_CACHE_HOME="$XDG_SANDBOX/cache" XDG_STATE_HOME="$XDG_SANDBOX/state"
   touch "$XDG_SANDBOX/started"
+  # a missing git-lfs or curl fails the dataflow driving tests here instead of skipping them (DEV-026, #419)
+  export SHALE_REQUIRE_TOOLS=1
   # $2 is the list of checks: run_checks, or run_rerun for --rerun-failed
   ANY_FAILED=no
   "${2:-run_checks}" "$1" || rc=1
