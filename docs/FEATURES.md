@@ -673,7 +673,7 @@ Settings → Keybindings behind the **Keyboard** switch (the **List** switch is 
 
 The labels of the keys follow the **keyboard layout**: a row **Layout** chooses US QWERTY, UK, German QWERTZ, French
 AZERTY, Spanish, Italian, Nordic or US International (a global setting, `keyboard_layout`, written only when it differs
-from the layout of your system, which Shale reads on Linux (also KDE and GNOME), Windows and macOS and otherwise takes from your language). Every shortcut sits on the key
+from the layout of your system, which Shale reads on Linux (also KDE and GNOME), Windows and macOS, follows while you switch it on Windows, macOS and GNOME, and otherwise takes from your language). Every shortcut sits on the key
 that types its letter or sign: on a German keyboard Ctrl+Z is on the key labelled Z, which is the key of Y on a US one. A default on a key the layout types only with AltGr (a bracket, the backslash) has another default key on that layout, as Windows cannot press Ctrl with AltGr; a key you set is never changed. With the system set to macOS the German, French and UK keyboards show the signs where a Mac types them (Option, Option+Shift).
 A key the layout types with Shift, AltGr or a dead key has a mark in its corner and a line in its panel that says how to
 reach it, or that Windows cannot type it (AltGr is Ctrl+Alt there, so `Ctrl+[` on a German keyboard is not typeable).
@@ -1790,6 +1790,10 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   25 MB whatever the server states, is refused naming the file and the limit.
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
+
+## Paperless-ngx: the server of a vault
+
+- **Settings → Paperless** (DMS-003, DMS-025 to DMS-029): one Paperless-ngx 3.x server per vault: its address (`https`; `http` for this computer only; no user name or password in it; a `/api` suffix and a trailing slash are removed), other addresses of the same server, the prefix of the `[[` completion (one to three letters or digits, `d` by default, never one another completion uses), and what a picked document does by default (a link, or a download). They are saved in the vault's settings and travel with it; the token is typed into a password field and kept in the system keyring of this computer only (without a keyring: for this run, with a notice), never in a file of the vault. **Test connection** asks the server with the typed address and token, without saving them, and says that it speaks API version 10, who the token belongs to and how many documents it may read; the errors are in words (refused token, not reachable, a Paperless before 3.x). **Remove the server** forgets the settings and the token. The completion, links, downloads and uploads of these documents come in the next steps of the epic (#870).
 
 ## Zammad: tickets of your helpdesk as notes
 

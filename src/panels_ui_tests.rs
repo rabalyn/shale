@@ -1674,3 +1674,68 @@ fn vault_050_a_file_manager_that_cannot_be_started_ends_in_a_toast_without_block
     }
     assert!(p.app.toasts.iter().any(|(m, _)| m.starts_with("Could not show it in the file browser")), "{:?}", p.app.toasts);
 }
+
+// spec: DMS-003, DMS-025, DMS-026, DMS-028, DMS-030
+#[test]
+fn dms_025_the_paperless_tab_saves_the_server_in_the_vault_and_the_token_in_the_keyring_tests_the_connection_and_removes_it() {
+    use crate::dms::fake_server::{FakePaperless, Response};
+    let mut p = P::new("settings-paperless", &[]);
+    p.app.open_settings(SettingsTab::Paperless);
+    for text in ["Paperless-ngx server", "Address", "Token", "Prefix", "A picked document", "Save", "Test connection"] {
+        assert!(p.shows(Show::Modals, text), "{text}");
+    }
+    assert!(!p.shows(Show::Modals, "Remove the server"), "no server yet (DMS-030)");
+    // typed values are checked in words and nothing is saved
+    p.app.dms.form.as_mut().expect("the form of this vault").url = "https://user:pw@paperless.example".into();
+    p.click(Show::Modals, "Save");
+    assert!(p.shows(Show::Modals, "must not hold a user name"));
+    assert!(p.app.vdata.settings.paperless.is_default());
+    // a good server: the settings go to the vault, the token to the keyring and not into any file
+    {
+        let f = p.app.dms.form.as_mut().unwrap();
+        f.url = "https://paperless.example/api/".into();
+        f.aliases = "https://paperless.lan\nhttps://paperless.lan/".into();
+        f.prefix = "X".into();
+        f.pick = crate::dms::settings::Pick::Download;
+        f.token = crate::secret::Secret::new("tok-ui-test");
+    }
+    p.click(Show::Modals, "Save");
+    let saved = p.app.vdata.settings.paperless.clone();
+    assert_eq!((saved.url.as_str(), saved.aliases.clone(), saved.prefix.as_str(), saved.pick), ("https://paperless.example", vec!["https://paperless.lan".to_string()], "x", crate::dms::settings::Pick::Download));
+    assert_eq!(crate::secrets::paperless_secret("https://paperless.example").as_ref().map(|s| s.expose()), Some("tok-ui-test"));
+    assert!(p.app.dms.form.as_ref().unwrap().token.is_empty(), "the typed token is gone from the form");
+    assert!(!serde_json::to_string(&p.app.vdata.settings).unwrap().contains("tok-ui-test"), "the vault's settings never hold the token");
+    assert!(p.shows(Show::Modals, "Remove the server"));
+    // the test of the connection, against a pretend server, with the typed token
+    let fake = FakePaperless::start(|r| match r.path() {
+        "/api/documents/" => Response::json(200, &serde_json::json!({"count": 3, "results": [{"id": 1}]})),
+        _ => Response::json(200, &serde_json::json!({"user": {"username": "julia"}})),
+    });
+    p.app.dms.form.as_mut().unwrap().url = fake.address();
+    p.app.dms.form.as_mut().unwrap().token = crate::secret::Secret::new("tok-fake");
+    p.click(Show::Modals, "Test connection");
+    let mut done = false;
+    for _ in 0..200 {
+        if p.shows(Show::Modals, "The token may read documents (3 found).") {
+            done = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(done, "the test answered");
+    assert!(p.shows(Show::Modals, "Signed in as julia.") && p.shows(Show::Modals, "Paperless-ngx answers API version 10."));
+    assert_eq!(fake.requests()[0].header("authorization"), Some("Token tok-fake"), "the typed token was used, not saved");
+    // a bad prefix is said in words
+    p.app.dms.form.as_mut().unwrap().url = "https://paperless.example".into();
+    p.app.dms.form.as_mut().unwrap().prefix = "p".into();
+    p.click(Show::Modals, "Save");
+    assert!(p.shows(Show::Modals, "is used by another completion"));
+    assert_eq!(p.app.vdata.settings.paperless.prefix, "x", "the saved prefix stays");
+    // removing the server forgets it and its token
+    p.click(Show::Modals, "Remove the server");
+    assert!(p.app.vdata.settings.paperless.is_default());
+    assert!(crate::secrets::paperless_secret("https://paperless.example").is_none());
+    assert!(!p.shows(Show::Modals, "Remove the server"));
+    // the settings are found by the search (CFG-072)
+    assert!(crate::settings::registry::ENTRIES.iter().any(|e| e.id == "paperless.server" && e.tab == SettingsTab::Paperless));
+}
