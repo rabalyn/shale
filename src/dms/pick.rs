@@ -31,12 +31,13 @@ pub fn effective(note: &str, default: Pick, flip: bool) -> Pick {
     }
 }
 
-/// The label of a link: the title as one line without the characters that end a Markdown label (DMS-037).
-fn label(title: &str) -> String {
-    let t: String = crate::remote_text::plain_name(title).chars().filter(|c| !matches!(c, '[' | ']')).collect();
-    let t = t.trim().to_string();
+/// The label of a link: the title without the characters that end a Markdown label, as one line (DMS-037); the same text the
+/// completion writes (`completion::pick_text`), because the download finds its placeholder in the note by it.
+fn label(title: &str, id: u64) -> String {
+    let t: String = title.chars().filter(|c| !matches!(c, '[' | ']')).collect();
+    let t = crate::remote_text::plain_name(&t);
     if t.is_empty() {
-        "Paperless document".into()
+        format!("Document {id}")
     } else {
         t
     }
@@ -50,13 +51,13 @@ pub fn document_url(base: &str, id: u64) -> String {
 /// The link to a document in Paperless: what a pick in link mode inserts, and what stands in the note while a download runs
 /// (DMS-040): a link that works whether the file ever arrives or not.
 pub fn link(base: &str, id: u64, title: &str) -> String {
-    format!("[{}]({})", label(title), document_url(base, id))
+    format!("[{}]({})", label(title, id), document_url(base, id))
 }
 
 /// What replaces the placeholder when the file has arrived (DMS-040, DMS-042): the link to the file in the vault and, next to it,
 /// the source: the document in Paperless. `file_link` is the Markdown link to the vault file (`media::link_for`).
 pub fn arrived(file_link: &str, base: &str, id: u64, title: &str) -> String {
-    format!("{file_link} ([{} in Paperless]({}))", label(title), document_url(base, id))
+    format!("{file_link} ([{} in Paperless]({}))", label(title, id), document_url(base, id))
 }
 
 #[cfg(test)]

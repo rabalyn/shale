@@ -12,19 +12,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 #[cfg(test)]
-/// One hit of a title search: what the completion list shows (ids of the correspondent, type and tags
-/// are looked up with [`super::client::Client::names`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Hit {
-    pub(crate) id: u64,
-    /// one plain line
-    pub(crate) title: String,
-    /// `YYYY-MM-DD` or empty
-    pub(crate) created: String,
-    pub(crate) correspondent: Option<u64>,
-    pub(crate) document_type: Option<u64>,
-    pub(crate) tags: Vec<u64>,
-}
+pub(crate) use super::client::Hit;
 
 /// A fetched document: a private file the host copies from, and the name Shale built for it (DMS-018).
 #[derive(Debug, PartialEq, Eq)]

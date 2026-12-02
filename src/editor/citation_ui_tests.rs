@@ -212,6 +212,77 @@ fn edit_192_a_caption_in_place_of_an_id_is_drawn_red_with_the_reason_and_the_fix
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// One frame of the editor with the history of the note kept from frame to frame (the harness starts each with an empty one).
+fn frame_with(h: &mut Harness, ed: &mut NoteEditor, text: &mut String, v: &Vault, rel: &Path, undo: &mut crate::undo::Histories, events: Vec<Event>) {
+    h.time += 0.05;
+    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(h.time), events, ..Default::default() };
+    let mut out = h.ctx.run_ui(raw, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            ed.show(ui, text, v, Note { rel, undo }, &EditorFonts::uniform(15.0), false);
+        });
+    });
+    out.textures_delta.clear();
+}
+
+/// Press and release the secondary button at `p`.
+fn right_click(h: &mut Harness, ed: &mut NoteEditor, text: &mut String, v: &Vault, rel: &Path, p: Pos2) {
+    for pressed in [true, false] {
+        h.frame(ed, text, v, rel, vec![Event::PointerMoved(p), Event::PointerButton { pos: p, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
+    }
+    h.frame(ed, text, v, rel, vec![]);
+}
+
+// spec: EDIT-199, EDIT-192
+#[test]
+fn edit_199_a_right_click_on_a_malformed_label_offers_the_fix_which_is_one_undo_step() {
+    let (mut ed, mut h, v, d) = setup("c194a", MALFORMED, None);
+    let rel = Path::new("Welcome.md");
+    let mut text = MALFORMED.to_string();
+    h.frame(&mut ed, &mut text, &v, rel, vec![]);
+    let on = point_on(&ed, &text, "{#fig: Dies");
+    // the tooltip only says it; the button is in the peek that a right click keeps open
+    let shown = hover(&mut h, &mut ed, &mut text, &v, rel, on);
+    assert!(!shown.iter().any(|t| t == cite::FIX_LABEL), "{shown:?}");
+    right_click(&mut h, &mut ed, &mut text, &v, rel, on);
+    assert!(h.texts.iter().any(|t| t == cite::FIX_LABEL), "the peek has the fix: {:?}", h.texts);
+    assert_eq!(text, MALFORMED, "nothing changed yet");
+    h.click_text(&mut ed, &mut text, &v, rel, cite::FIX_LABEL);
+    let mut undo = crate::undo::Histories::default();
+    undo.of(rel).checkpoint(&text);
+    frame_with(&mut h, &mut ed, &mut text, &v, rel, &mut undo, vec![]);
+    let fixed = MALFORMED.replace("![[formula 1.svg]]{#fig: Dies ist eine wichtige Formel}", "![[formula 1.svg|Dies ist eine wichtige Formel]]{#fig:dies-ist-eine-wichtige}");
+    assert_eq!(text, fixed, "the caption is in the link and the label is an id");
+    assert!(crate::markdown::citations::malformed_labels(&text).is_empty());
+    assert!(ed.peeked.is_none(), "the peek is closed");
+    // one step of Ctrl+Z brings the text back (the editor has the keyboard again)
+    frame_with(&mut h, &mut ed, &mut text, &v, rel, &mut undo, vec![]);
+    assert!(h.ctx.memory(|m| m.has_focus(ed.id)), "the editor has the keyboard after the fix");
+    let behind = text.find("{#fig:dies-ist-eine-wichtige}").unwrap() + "{#fig:dies-ist-eine-wichtige}".len();
+    let cursor = egui::text_edit::TextEditState::load(&h.ctx, ed.id).and_then(|s| s.cursor.char_range()).map(|r| r.primary.index.0);
+    assert_eq!(cursor, Some(markdown::byte_to_char(&text, behind)), "the cursor stands behind the new label");
+    let ctrl_z = Event::Key { key: Key::Z, physical_key: Some(Key::Z), pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+    frame_with(&mut h, &mut ed, &mut text, &v, rel, &mut undo, vec![ctrl_z]);
+    frame_with(&mut h, &mut ed, &mut text, &v, rel, &mut undo, vec![]);
+    assert_eq!(text, MALFORMED, "undone in one step");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+// spec: EDIT-199
+#[test]
+fn edit_199_a_malformed_label_with_no_clear_fix_has_no_button() {
+    let doc = "A line {#fig:x} of prose.\n";
+    let (mut ed, mut h, v, d) = setup("c194b", doc, None);
+    let rel = Path::new("Welcome.md");
+    let mut text = doc.to_string();
+    h.frame(&mut ed, &mut text, &v, rel, vec![]);
+    assert_eq!(crate::markdown::citations::malformed_labels(&text).len(), 1);
+    let on = point_on(&ed, &text, "{#fig:x}");
+    right_click(&mut h, &mut ed, &mut text, &v, rel, on);
+    assert!(!h.texts.iter().any(|t| t == cite::FIX_LABEL), "{:?}", h.texts);
+    assert_eq!(text, doc);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// Hover the pointer at `p` for a few frames, so that the tooltip is up, and the texts painted then.
 fn hover(h: &mut Harness, ed: &mut NoteEditor, text: &mut String, v: &Vault, rel: &Path, p: Pos2) -> Vec<String> {
     h.frame(ed, text, v, rel, vec![Event::PointerMoved(p)]);

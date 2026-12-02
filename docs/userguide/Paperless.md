@@ -8,8 +8,7 @@ Shale can work with the documents of a [Paperless-ngx](https://docs.paperless-ng
 type a note, link to it, keep a copy of its PDF in the vault, and put a file of the vault into Paperless. Back to [[Start here]];
 every setting is in [[Settings reference]].
 
-**What works today:** setting up the server of a vault, testing the connection, and the download of a picked document (below). Finding
-documents while you type and uploads come step by step and will be described here when they arrive.
+**What works today:** setting up the server of a vault, testing the connection, finding a document while you type a note, and the download of a picked document. Uploads come in the next steps and will be described here when they arrive.
 
 # Set it up
 
@@ -27,9 +26,23 @@ documents while you type and uploads come step by step and will be described her
    token belongs to and how many documents it may read. A refused token, an address that is not reachable and a Paperless that is too
    old (before 3.x) each have their own message. **Save** keeps the settings.
 
+# Find a document while you type
+
+Type `[[`, the prefix and a space, then a few words of the title: `[[d rechnung`. After the last key Shale waits a quarter of a
+second and, from two characters on, asks the server in the background (typing is never blocked). Up to eight documents are listed
+under a **Paperless** header with their date, correspondent and type. **Enter** or **Tab** (or a click) writes a link at the place of
+the `[[`: `[Title](https://paperless.example/documents/12/details)`; **Esc** closes the list and you keep what you typed.
+
+- The plain `[[` completion of your notes never asks the server, and neither does a vault without a server or a `[[d` without the
+  space after it.
+- Shale remembers the answers to your last queries for a minute, so deleting a letter does not ask again.
+- If the server cannot be asked, the list shows one muted line, for example **Paperless: token refused**, **Paperless: unreachable**
+  or **Paperless: certificate not trusted**; typing goes on. Check the address and token in **Settings → Paperless** ([[Settings reference]]).
+- What the server calls the document (`[`, `]` and line breaks in the title are left out of the link text) is only ever shown as plain text.
+
 # A picked document: link or download
 
-When you pick a document (from the `[[d ` completion, which arrives in the next step), Shale puts a link to it in the note. With
+When you pick a document (from the `[[d ` completion), Shale puts a link to it in the note. With
 **download** the link is only a placeholder: when the PDF has arrived, the link in the note becomes a link to the **file in the
 vault** and, next to it, a link back to the document in Paperless, for example
 `[[z_media/2026/12/261202_Rechnung.pdf]] ([Rechnung in Paperless](https://paperless.example/documents/12/details))`.
