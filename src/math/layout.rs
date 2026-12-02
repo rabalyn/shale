@@ -2,7 +2,7 @@
 //! with the constants of the font's MATH table. The result is a list of glyphs and rules at
 //! positions, independent of any drawing: the screen and the PDF both paint it.
 
-use super::font::{font, MathFont};
+use super::font::{font, Construction, MathFont, Part};
 use super::parse::{Class, Env, Force, Limits, Node};
 use skrifa::raw::tables::math::{MathConstant as K, MathKernCorner};
 use skrifa::GlyphId;
@@ -215,14 +215,24 @@ impl Ctx {
             Node::Frac { num, den, bar, force } => self.frac(num, den, *bar, *force, st),
             Node::Sqrt { index, body } => self.sqrt(index.as_deref(), body, st),
             Node::Op { symbol, name, .. } => self.op(*symbol, name, st),
-            Node::Delimited { left, right, body } => {
-                let inner = self.row(body, st)?;
-                self.wrap(*left, *right, inner, st)
-            }
+            Node::Delimited { left, right, body } => self.delimited(*left, *right, body, st),
             Node::Accent { mark, body } => self.accent(*mark, body, st),
             Node::Line { over, body } => self.line(*over, body, st),
             Node::Space(em) => Ok(Bx { w: em * self.em(st), ..Bx::empty() }),
             Node::Matrix { env, rows } => self.matrix(*env, rows, st),
+            Node::Styled { level, body } => self.row(body, Style { level: *level, cramped: st.cramped }),
+            Node::Sized { ch, level, .. } => self.delimiter(*ch, [1.2, 1.8, 2.4, 3.0][usize::from(*level).clamp(1, 4) - 1] * self.em(st), st),
+            // a `\middle` that is not between `\left` and `\right` any more (a style switch wrapped it): its size as it is
+            Node::Middle(c) => c.map_or_else(|| Ok(Bx::empty()), |c| self.glyph_box(c, st)),
+            Node::Stretch { mark, over, body, .. } => self.stretch(*mark, *over, body, st),
+            Node::XArrow { mark, over, under } => self.xarrow(*mark, over, under.as_deref(), st),
+            Node::Stack { base, over, under } => self.limits(base, under.as_deref(), over.as_deref(), st),
+            Node::Phantom { body, width, height } => {
+                let b = self.node(body, st)?;
+                Ok(Bx { w: if *width { b.w } else { 0.0 }, h: if *height { b.h } else { 0.0 }, d: if *height { b.d } else { 0.0 }, ..Bx::empty() })
+            }
+            Node::Classed { body, .. } => self.node(body, st),
+            Node::Boxed(body) => self.boxed(body, st),
         }
     }
 
@@ -249,6 +259,7 @@ impl Ctx {
             Node::Scripts { base, .. } => return Self::cls(base),
             Node::Op { .. } => Cls::Op,
             Node::Frac { .. } | Node::Delimited { .. } => Cls::Inner,
+            Node::Sized { class, .. } | Node::Classed { class, .. } => (*class).into(),
             Node::Space(_) => return None,
             _ => Cls::Ord,
         })
@@ -307,6 +318,10 @@ impl Ctx {
             if above {
                 return self.limits(base, sub, sup, st);
             }
+        }
+        // the braces of `\overbrace` and `\underbrace` take their scripts above and below, always
+        if matches!(base, Node::Stretch { limits: true, .. }) {
+            return self.limits(base, sub, sup, st);
         }
         let b = self.node(base, st)?;
         let sup_b = sup.map(|n| self.node(n, st.sup())).transpose()?;
@@ -436,8 +451,25 @@ impl Ctx {
         if cons.parts.is_empty() {
             return Ok(cons.variants.last().map_or(own, |(g, _)| single(*g)));
         }
-        // an assembly: repeat the extenders until the parts are long enough, then overlap them
-        // evenly to the size that is wanted
+        let (seq, overlap) = self.assembly(&cons, min, u);
+        let mut items = Vec::new();
+        let (mut bottom, mut y0, mut y1, mut w) = (0.0f32, f32::MAX, f32::MIN, 0.0f32);
+        for p in &seq {
+            let b = self.f.bounds(p.gid);
+            // the glyph sits with the foot of its ink at the foot of its part
+            let origin = bottom - b.y0 * u;
+            items.push(Item::Glyph { gid: p.gid, x: 0.0, y: origin, size });
+            y0 = y0.min(bottom);
+            y1 = y1.max(bottom + (b.y1 - b.y0) * u);
+            w = w.max(self.f.advance(p.gid) * u);
+            bottom += p.advance * u - overlap;
+        }
+        Ok(Stretched { items, y0, y1, w })
+    }
+
+    /// The parts of an assembly, in order, and the overlap that makes them `min` long: the extenders
+    /// are repeated until the parts are long enough, then overlapped evenly to the size that is wanted.
+    fn assembly(&self, cons: &Construction, min: f32, u: f32) -> (Vec<Part>, f32) {
         let min_overlap = self.f.min_overlap() * u;
         let seq_for = |repeats: usize| {
             let mut seq = Vec::new();
@@ -460,19 +492,40 @@ impl Ctx {
         let joints = seq.len().saturating_sub(1) as f32;
         let max_overlap = seq.windows(2).map(|w| w[0].end.min(w[1].start) * u).fold(f32::MAX, f32::min);
         let overlap = if joints > 0.0 { ((sum - min) / joints).clamp(min_overlap, max_overlap.max(min_overlap)) } else { 0.0 };
-        let mut items = Vec::new();
-        let (mut bottom, mut y0, mut y1, mut w) = (0.0f32, f32::MAX, f32::MIN, 0.0f32);
+        (seq, overlap)
+    }
+
+    /// `c` or the smallest of its wider variants that is at least `min` wide, or a row of parts; a glyph
+    /// that cannot grow is used as it is. Its ink is from `y0` to `y1`.
+    fn stretch_horizontal(&self, c: char, min: f32, st: Style) -> Result<Stretched, String> {
+        let gid = self.f.glyph(c).ok_or_else(|| format!("the math font has no glyph for {c} (U+{:04X})", c as u32))?;
+        let u = self.unit(st);
+        let size = self.em(st);
+        let single = |g: GlyphId| {
+            let b = self.f.bounds(g);
+            Stretched { items: vec![Item::Glyph { gid: g, x: 0.0, y: 0.0, size }], y0: b.y0 * u, y1: b.y1 * u, w: self.f.advance(g) * u }
+        };
+        let own = single(gid);
+        if own.w >= min {
+            return Ok(own);
+        }
+        let Some(cons) = self.f.construction(gid, false) else { return Ok(own) };
+        if let Some((g, _)) = cons.variants.iter().find(|(_, m)| m * u >= min) {
+            return Ok(single(*g));
+        }
+        if cons.parts.is_empty() {
+            return Ok(cons.variants.last().map_or(own, |(g, _)| single(*g)));
+        }
+        let (seq, overlap) = self.assembly(&cons, min, u);
+        let (mut items, mut left, mut y0, mut y1) = (Vec::new(), 0.0f32, f32::MAX, f32::MIN);
         for p in &seq {
             let b = self.f.bounds(p.gid);
-            // the glyph sits with the foot of its ink at the foot of its part
-            let origin = bottom - b.y0 * u;
-            items.push(Item::Glyph { gid: p.gid, x: 0.0, y: origin, size });
-            y0 = y0.min(bottom);
-            y1 = y1.max(bottom + (b.y1 - b.y0) * u);
-            w = w.max(self.f.advance(p.gid) * u);
-            bottom += p.advance * u - overlap;
+            items.push(Item::Glyph { gid: p.gid, x: left, y: 0.0, size });
+            y0 = y0.min(b.y0 * u);
+            y1 = y1.max(b.y1 * u);
+            left += p.advance * u - overlap;
         }
-        Ok(Stretched { items, y0, y1, w })
+        Ok(Stretched { items, y0, y1, w: left + overlap })
     }
 
     /// A delimiter that covers `total` points, centred on the axis.
@@ -487,9 +540,49 @@ impl Ctx {
 
     /// `inner` between delimiters that grow with it (TeXbook rule 19).
     fn wrap(&self, left: Option<char>, right: Option<char>, inner: Bx, st: Style) -> Result<Bx, String> {
+        let total = self.delimiter_total(&inner, st);
+        self.wrap_to(left, right, inner, total, st)
+    }
+
+    /// How tall delimiters around `inner` are (TeXbook rule 19).
+    fn delimiter_total(&self, inner: &Bx, st: Style) -> f32 {
         let a = self.k(K::AxisHeight, st);
         let delta = (inner.h - a).max(inner.d + a);
-        let total = (delta * 2.0 * 0.901).max(delta * 2.0 - 0.5 * self.em(st));
+        (delta * 2.0 * 0.901).max(delta * 2.0 - 0.5 * self.em(st))
+    }
+
+    /// `\left … \middle … \right`: every delimiter covers the tallest part (#779, EDIT-197).
+    fn delimited(&self, left: Option<char>, right: Option<char>, body: &[Node], st: Style) -> Result<Bx, String> {
+        if !body.iter().any(|n| matches!(n, Node::Middle(_))) {
+            let inner = self.row(body, st)?;
+            return self.wrap(left, right, inner, st);
+        }
+        let mut parts: Vec<Bx> = Vec::new();
+        let mut mids: Vec<Option<char>> = Vec::new();
+        for seg in body.split(|n| matches!(n, Node::Middle(_))) {
+            parts.push(self.row(seg, st)?);
+        }
+        mids.extend(body.iter().filter_map(|n| if let Node::Middle(c) = n { Some(*c) } else { None }));
+        let tall = parts.iter().fold(Bx::empty(), |t, p| Bx { h: t.h.max(p.h), d: t.d.max(p.d), ..Bx::empty() });
+        let total = self.delimiter_total(&tall, st);
+        let mut inner = Bx::empty();
+        for (i, part) in parts.iter().enumerate() {
+            put(&mut inner.items, &part.items, inner.w, 0.0);
+            inner.w += part.w;
+            inner.h = inner.h.max(part.h);
+            inner.d = inner.d.max(part.d);
+            if let Some(Some(c)) = mids.get(i) {
+                let m = self.delimiter(*c, total, st)?;
+                put(&mut inner.items, &m.items, inner.w, 0.0);
+                inner.w += m.w;
+                inner.h = inner.h.max(m.h);
+                inner.d = inner.d.max(m.d);
+            }
+        }
+        self.wrap_to(left, right, inner, total, st)
+    }
+
+    fn wrap_to(&self, left: Option<char>, right: Option<char>, inner: Bx, total: f32, st: Style) -> Result<Bx, String> {
         let null = 0.08 * self.em(st);
         let l = left.map(|c| self.delimiter(c, total, st)).transpose()?;
         let r = right.map(|c| self.delimiter(c, total, st)).transpose()?;
@@ -624,10 +717,71 @@ impl Ctx {
         Ok(out)
     }
 
+    /// A mark stretched over or under `body` as wide as it (`\widehat`, `\overbrace`, `\overrightarrow` …).
+    fn stretch(&self, mark: char, over: bool, body: &Node, st: Style) -> Result<Bx, String> {
+        let b = self.node(body, if over { st.cramped() } else { st })?;
+        let s = self.stretch_horizontal(mark, b.w, st)?;
+        let gap = self.k(if over { K::UpperLimitGapMin } else { K::LowerLimitGapMin }, st);
+        let mut out = Bx { w: b.w.max(s.w), h: b.h, d: b.d, ..Bx::empty() };
+        let shift = (out.w - b.w) / 2.0;
+        put(&mut out.items, &b.items, shift, 0.0);
+        let at = (out.w - s.w) / 2.0;
+        if over {
+            let dy = b.h + gap - s.y0;
+            put(&mut out.items, &s.items, at, dy);
+            out.h = dy + s.y1;
+        } else {
+            let dy = -(b.d + gap) - s.y1;
+            put(&mut out.items, &s.items, at, dy);
+            out.d = -(dy + s.y0);
+        }
+        Ok(out)
+    }
+
+    /// `\xrightarrow[under]{over}`: the arrow is as long as the longer label and a margin, centred on the axis.
+    fn xarrow(&self, mark: char, over: &Node, under: Option<&Node>, st: Style) -> Result<Bx, String> {
+        let up = self.node(over, st.sup())?;
+        let down = under.map(|n| self.node(n, st.sub())).transpose()?;
+        let labels = up.w.max(down.as_ref().map_or(0.0, |d| d.w));
+        let want = labels + 0.9 * self.em(st);
+        let s = self.stretch_horizontal(mark, want, st)?;
+        let w = s.w.max(want);
+        let a = self.k(K::AxisHeight, st);
+        let dy = a - (s.y0 + s.y1) / 2.0;
+        let (top, bottom) = (s.y1 + dy, s.y0 + dy);
+        let gap = self.k(K::UpperLimitGapMin, st).max(0.1 * self.em(st));
+        let mut out = Bx { w, h: top, d: -bottom, ..Bx::empty() };
+        put(&mut out.items, &s.items, (w - s.w) / 2.0, dy);
+        let y = top + gap + up.d;
+        put(&mut out.items, &up.items, (w - up.w) / 2.0, y);
+        out.h = y + up.h;
+        if let Some(d) = &down {
+            let y = bottom - gap - d.h;
+            put(&mut out.items, &d.items, (w - d.w) / 2.0, y);
+            out.d = -(y - d.d);
+        }
+        Ok(out)
+    }
+
+    /// `\boxed`: the body in a frame of the thickness of a fraction bar.
+    fn boxed(&self, body: &Node, st: Style) -> Result<Bx, String> {
+        let b = self.node(body, st)?;
+        let (t, pad) = (self.k(K::FractionRuleThickness, st), 0.2 * self.em(st));
+        let (w, top, bottom) = (b.w + 2.0 * pad, b.h + pad, -(b.d + pad));
+        let mut out = Bx { w: w + 2.0 * t, h: top + t, d: -bottom + t, ..Bx::empty() };
+        put(&mut out.items, &b.items, t + pad, 0.0);
+        out.items.push(Item::Rule { x: 0.0, y: bottom - t, w: w + 2.0 * t, h: t });
+        out.items.push(Item::Rule { x: 0.0, y: top, w: w + 2.0 * t, h: t });
+        out.items.push(Item::Rule { x: 0.0, y: bottom, w: t, h: top - bottom });
+        out.items.push(Item::Rule { x: w + t, y: bottom, w: t, h: top - bottom });
+        Ok(out)
+    }
+
     fn matrix(&self, env: Env, rows: &[Vec<Node>], st: Style) -> Result<Bx, String> {
         // matrices are set in text style, `cases` and `aligned` keep the style they are in
         let cell_st = match env {
-            Env::Cases | Env::Aligned => st,
+            Env::Cases | Env::Aligned | Env::Stack => st,
+            Env::SmallMatrix => Style { level: st.level.max(2), cramped: false },
             _ => Style { level: st.level.max(1), cramped: false },
         };
         let em = self.em(cell_st);
@@ -683,7 +837,7 @@ impl Ctx {
             for (c, b) in line.iter().enumerate() {
                 let slack = widths[c] - b.w;
                 let off = match env {
-                    Env::Matrix | Env::PMatrix | Env::BMatrix | Env::VMatrix => slack / 2.0,
+                    Env::Matrix | Env::PMatrix | Env::BMatrix | Env::VMatrix | Env::BraceMatrix | Env::DoubleBarMatrix | Env::SmallMatrix | Env::Stack => slack / 2.0,
                     Env::Cases => 0.0,
                     Env::Aligned => {
                         if c.is_multiple_of(2) {
@@ -703,6 +857,8 @@ impl Ctx {
             Env::PMatrix => (Some('('), Some(')')),
             Env::BMatrix => (Some('['), Some(']')),
             Env::VMatrix => (Some('|'), Some('|')),
+            Env::BraceMatrix => (Some('{'), Some('}')),
+            Env::DoubleBarMatrix => (Some('\u{2016}'), Some('\u{2016}')),
             Env::Cases => (Some('{'), None),
             _ => (None, None),
         };
