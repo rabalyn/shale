@@ -615,7 +615,6 @@ impl Wire {
         }
     }
 
-    /// Bytes that arrived but were not read yet (data that came before an encryption started is an attack).
     /// A STARTTLS connection: a plain server greets at once. Silence for a few seconds may be a
     /// server that speaks TLS from the first byte (port 993 or 465), which waits for the client's
     /// hello; a stray line makes it answer with a TLS alert, and that is told plainly (MAIL-026)
@@ -634,6 +633,7 @@ impl Wire {
         Ok(())
     }
 
+    /// Bytes that arrived but were not read yet (data that came before an encryption started is an attack).
     pub(crate) fn has_buffered(&self) -> bool {
         self.pos != self.len
     }
