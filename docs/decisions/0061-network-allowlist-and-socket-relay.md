@@ -3,7 +3,7 @@
 - **Status**: Proposed (2026-12-02; the owner agreed the design in chat, the owner accepts the record separately)
 - **Date**: 2026-12-02
 - **Specs**: SEC-065, SEC-066, SEC-067, SEC-068 ([`docs/spec/features.md`](../spec/features.md), all SHOULD BE)
-- **Issues**: #810 (the epic); the planned work is filed as three issues (#TBD-A, #TBD-B, #TBD-C); related: #868 (the curl HTTP client moves into `src/http_curl.rs`)
+- **Issues**: #810 (the epic); the planned work is filed as three issues (#994, #995, #996); related: #868 (the curl HTTP client moves into `src/http_curl.rs`)
 - **Builds on**: [ADR-0055](0055-confinement-at-the-program-chokepoint.md) (confinement at the program chokepoint), ADR-0056 (extensions: decisions 3 and 12; still Proposed, on the branch `claude/addon-adr-810`)
 
 ## Context
@@ -151,8 +151,8 @@ connect is done by Shale itself, so the prompt stays with Shale.
 ### Order
 
 (1) and (2) first: small, on all systems, useful alone, and the extension manifests rely on them. (3) next, because it
-needs the one checked address per hop from (2). (4) is small and independent. Planned as three issues: A (1 and 2), B (3,
-after A), C (4).
+needs the one checked address per hop from (2). (4) is small and independent. Filed as three issues: #994 (1 and 2), #995 (3,
+after #994), #996 (4).
 
 ### Why both layers
 
