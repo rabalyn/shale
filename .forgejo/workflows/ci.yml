@@ -427,7 +427,9 @@ jobs:
       # step finds no engine and skips
       - name: Container engine (Podman)
         run: |
-          (apt-get update -qq && apt-get install -y -qq --no-install-recommends podman python3-pip openssl curl netcat-openbsd util-linux openssh-client git-lfs zstd >/dev/null) \
+          # catatonit: `podman run --init` (ext-env) and the pod infra container (podman-compose) need
+          # it, and --no-install-recommends drops it from podman's Recommends (#855)
+          (apt-get update -qq && apt-get install -y -qq --no-install-recommends podman catatonit python3-pip openssl curl netcat-openbsd util-linux openssh-client git-lfs zstd >/dev/null) \
             || echo "Could not install Podman here."
           # bookworm's podman-compose (1.0.3) does not know `network_mode: "service:…"`, which the mail
           # stack uses: a pinned newer one from PyPI
