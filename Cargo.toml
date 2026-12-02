@@ -48,6 +48,8 @@ serde_yaml = "=0.9.34"
 toml = { version = "1", default-features = false, features = ["parse", "display", "serde"] }
 # the Mermaid parser and layout (MERM-001, ADR-0057): always built in, no cargo feature; `default-features = false` leaves out its CLI and PNG output. Pinned: 0.x, one maintainer
 mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
+# the PNG of a Mermaid diagram for the Word export (MERM-013): it draws the SVG file of the diagram; text only (the fonts are Shale's own), no raster images; already in the tree through typst-pdf
+resvg = { version = "0.47", default-features = false, features = ["text"] }
 fontdb = { version = "0.24", default-features = false, features = ["fs", "memmap", "fontconfig"] }
 # spans that mark the steps of a flow (DEV-026); no subscriber is installed outside tests, so they cost nothing
 tracing = { version = "0.1", default-features = false, features = ["std"] }

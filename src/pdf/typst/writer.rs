@@ -37,6 +37,8 @@ pub struct Output {
     /// The pictures from the web that the export has fetched (EDIT-186): the name the document writes and the `file://` address of the
     /// file in the cache, outside the vault.
     pub web: Vec<(String, String)>,
+    /// The SVG files of the diagrams (MERM-012): the name the document writes and the text of the file.
+    pub diagrams: Vec<(String, String)>,
 }
 
 /// Write `text` (a note with its front matter) for `opts.template`.
@@ -161,6 +163,28 @@ impl<'a> Writer<'a> {
         string(&name)
     }
 
+    /// A `mermaid` block (MERM-012): an `image` of the diagram's SVG file, as wide as it is on paper and no wider than the
+    /// text, or, when it cannot be drawn, the code block with a line that says why and a warning. Nothing of the diagram is
+    /// markup: the file is a file, the line is a string.
+    fn diagram(&mut self, lines: &[String]) -> String {
+        let text = lines.join("\n");
+        match crate::mermaid::export::draw(&text) {
+            Ok(list) => {
+                let name = crate::mermaid::export::file_name(&text);
+                if !self.out.diagrams.iter().any(|(n, _)| *n == name) {
+                    self.out.diagrams.push((name.clone(), crate::mermaid::svg::write(&list)));
+                }
+                let width = list.width * crate::pdf::diagram::POINTS_PER_UNIT;
+                format!("#layout(size => align(center, image({}, width: calc.min(size.width, {width:.2}pt))))\n\n", string(&name))
+            }
+            Err(why) => {
+                let at = self.book_links.as_ref().and_then(|b| b.from.as_ref()).map(|f| format!("{}: ", crate::vault::rel_to_string(f))).unwrap_or_default();
+                self.warn(format!("{at}{}: {why}", crate::mermaid::export::PRINTED_AS_CODE));
+                format!("{}#text(size: 0.8em, fill: luma(110), {})\n\n", code("mermaid", lines).trim_end(), string(&format!("Not drawn as a diagram: {why}.")))
+            }
+        }
+    }
+
     pub(super) fn warn(&mut self, m: String) {
         if !self.out.warnings.contains(&m) {
             self.out.warnings.push(m);
@@ -204,6 +228,7 @@ impl<'a> Writer<'a> {
             Block::Para(lines) => format!("{}\n\n", lines.iter().map(|l| self.inline(l)).collect::<Vec<_>>().join(" \\\n")),
             Block::Quote(lines) => self.quote(lines),
             Block::List(lines) => self.list(lines),
+            Block::Code { lang, lines } if lang.trim() == "mermaid" => self.diagram(lines),
             Block::Code { lang, lines } => code(lang, lines),
             Block::Table(t) => self.table(&t.table, None),
             Block::Math(tex) => format!("$ {} $\n\n", self.math(tex)),

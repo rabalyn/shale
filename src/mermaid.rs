@@ -14,6 +14,7 @@ pub mod helper;
 pub mod init;
 pub mod limits;
 pub mod paint;
+pub mod png;
 pub mod run;
 pub mod svg;
 pub mod theme;

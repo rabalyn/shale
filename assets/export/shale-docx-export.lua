@@ -350,7 +350,17 @@ local function inside_vault(src)
 end
 
 local function vet_image(img)
-  if allowed[img.src] or inside_vault(img.src) then return nil end
+  if allowed[img.src] then
+    -- a diagram's picture (MERM-013): Shale wrote its width, in inches, as the title of the image
+    local w = img.title:match('^shale%-width=([%d.]+in)$')
+    if w then
+      img.attributes.width = w
+      img.title = ''
+      return img
+    end
+    return nil
+  end
+  if inside_vault(img.src) then return nil end
   local words = pandoc.utils.stringify(img.caption)
   if words == '' then words = img.src:match('([^/\\]+)$') or '' end
   return pandoc.Str(words)

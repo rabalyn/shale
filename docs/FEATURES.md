@@ -556,10 +556,12 @@ section of Settings → Keybindings that holds them.
   it that says why. `->` is drawn like `->>` and an `actor` like a participant, which is not detected.
 - Text is measured with the system fonts; the crate's font cache is a folder of Shale's own (`<cache folder>/shale/mermaid`), a row
   in Data usage ("Mermaid fonts"), not a hidden `~/.cache/mmdr`. Every other diagram type is code for now.
-- **Exports** (MERM-010, MERM-014): the built-in PDF draws a diagram as vector paths and text in the light colours, scaled to
+- **Exports** (MERM-010 to MERM-015): the built-in PDF draws a diagram as vector paths and text in the light colours, scaled to
   the text width and the page; the site export writes it as an SVG file below `media/diagrams/` (a name from a hash of the
-  diagram) shown as an image with the code as its alt text. A diagram that cannot be drawn stays the code block and the
-  export's warnings say why. LaTeX, Typst and Word follow in the next part of #738.
+  diagram) shown as an image with the code as its alt text; the LaTeX export writes a one-page PDF of it next to the `.tex` and
+  includes it, the Typst export an SVG file as an `image`, and the Word export a PNG picture (2 pixels for each unit, drawn by
+  `resvg`), each as wide as the text allows; a book or a folder does the same per note. A diagram that cannot be drawn stays the
+  code block with a line under it, and the export's warnings name the note and say why.
 
 ![A state diagram](userguide/z_media/screenshots/diagram-state.png)
 

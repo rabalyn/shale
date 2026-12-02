@@ -7257,6 +7257,7 @@ dependencies = [
  "pulldown-cmark",
  "rcgen",
  "regex",
+ "resvg",
  "rfd",
  "roxmltree 0.20.0",
  "rubato",

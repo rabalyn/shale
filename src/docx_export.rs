@@ -6,6 +6,7 @@
 //! run like the import runs it: an argument list, no shell, stdin closed, no console window, a time limit.
 //! Nothing is written before the file is finished.
 
+mod diagram;
 pub mod dialog;
 mod finish;
 pub mod look;
@@ -213,6 +214,8 @@ pub struct Job {
     pub web_images: bool,
     /// the images that could not be had, written by the export when it ran, for the dialog to say
     pub web_warnings: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    /// the name of the note (its vault path), which a warning about a diagram of it starts with (MERM-013)
+    pub note: String,
 }
 
 impl Job {
@@ -243,7 +246,20 @@ impl Job {
         let prepared = prepare_text_with(&with_callouts, &|target| vault.resolve(target, Some(rel)).map(|p| rel_to_string(&p)), &svg_tex);
         // the dialog's box says whether the table of contents is followed by a page break (DOCX-013)
         let look = PrintLook { toc_page_break: Some(toc && toc_break), ..PrintLook::of(text) };
-        Job { pandoc, root: vault.root.clone(), text: prepared, look, original: original.map(|o| vault.abs(o)), toc, timeout: TIMEOUT, thesis: thesis.setup, warnings: thesis.warnings, web_images: false, web_warnings: Default::default() }
+        Job {
+            pandoc,
+            root: vault.root.clone(),
+            text: prepared,
+            look,
+            original: original.map(|o| vault.abs(o)),
+            toc,
+            timeout: TIMEOUT,
+            thesis: thesis.setup,
+            warnings: thesis.warnings,
+            web_images: false,
+            web_warnings: Default::default(),
+            note: rel_to_string(rel),
+        }
     }
 }
 
@@ -266,8 +282,7 @@ pub fn export(job: &Job, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     let write = |name: &str, bytes: &[u8]| work.write(name, bytes).map_err(|e| format!("could not write {name} to the temporary folder: {e}"));
     write("filter.lua", FILTER.as_bytes())?;
     // the images from the web: fetched into the cache and written as files, or plain links that pandoc leaves alone (EDIT-186)
-    let (note, outside) = job.note();
-    write("note.md", note.as_bytes())?;
+    let (note, mut outside) = job.note();
     if let Some(t) = &job.thesis {
         write(thesis::DATA_FILE, t.data.as_bytes())?;
         for (name, bytes) in &t.bibliography {
@@ -285,6 +300,9 @@ pub fn export(job: &Job, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     write("reference.docx", &template)?;
     let out = work.path().join("out.docx");
     let width = reference::text_width(&template, &job.look);
+    // the diagrams of the note as pictures of the work folder (MERM-013), then the text pandoc reads
+    let note = diagram::embed(&note, &job.note, &work, width, &mut outside, &job.web_warnings);
+    write("note.md", note.as_bytes())?;
     // the vault for its pictures (vetted by the filter, SEC-038), the folder of the web pictures Shale wrote, and the work folder, the only one pandoc writes in (SEC-060)
     let home = work.path().join("home");
     std::fs::create_dir(&home).map_err(|e| format!("could not make a temporary folder: {e}"))?;
