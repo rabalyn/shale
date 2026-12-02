@@ -157,6 +157,7 @@ mod pandoc_limit_tests;
 mod panels;
 #[cfg(test)]
 mod panes_ui_tests;
+mod paperless;
 mod pdf;
 mod personal_data;
 mod picker;
