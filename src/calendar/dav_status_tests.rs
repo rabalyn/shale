@@ -390,3 +390,22 @@ fn an_empty_reply_a_refused_connection_and_a_cut_short_answer_are_named() {
     assert!(err.contains("cut short"), "{err}");
     h.join().unwrap();
 }
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_confined_curl_reaches_a_public_host_by_its_name() {
+    use std::net::ToSocketAddrs;
+    if !has_curl() {
+        eprintln!("SKIPPED: curl is not installed");
+        return;
+    }
+    // unconfined, in this process: when the name does not resolve here, there is nothing to compare with
+    if ("api.github.com", 443).to_socket_addrs().map_or(true, |mut a| a.next().is_none()) {
+        eprintln!("SKIPPED: api.github.com does not resolve without the sandbox either (no network)");
+        return;
+    }
+    let none = Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() };
+    // any answer counts as reached; a name that is not found (curl 6), no connection (7) or a timeout (28) is the failure
+    let got = dav::request_bytes("GET", "https://api.github.com/", &["Accept: application/json"], "", &none, 1 << 20);
+    assert!(got.is_ok(), "a confined curl reaches the host by its name: {:?}", got.err());
+}
