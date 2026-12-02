@@ -312,11 +312,19 @@ fn move_file(vault: &mut Vault, journal: &mut Journal, note: &Path, f: &FileMove
     let name = f.from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let target = files_dir.join(layout::free_name(&root.join(files_dir), &name, false));
     if !f.copy {
-        vault.rename(&f.from, &target, true)?;
-        journal.done(&f.from, &target)?;
-        return Ok(Some(target));
+        // an atomic rename that never replaces, where the file system allows it; across a mount inside the vault (or an equivalent
+        // refusal) the file is copied, checked and its source removed (ADR-0058 §5.4, owner decision 2026-12-02)
+        let renamed = if rename_is_forced_to_fail() { Err(io::Error::from(io::ErrorKind::CrossesDevices)) } else { vault.rename(&f.from, &target, true).map(|_| ()) };
+        match renamed {
+            Ok(()) => {
+                journal.done(&f.from, &target)?;
+                return Ok(Some(target));
+            }
+            Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {}
+            Err(e) => return Err(e),
+        }
     }
-    // a file another note embeds: copied, checked, and only then given its name; the original stays
+    // a file another note embeds, or one that cannot be renamed: copied, checked, and only then given its name
     let abs = vault.abs_checked(&target)?;
     if let Some(dir) = abs.parent() {
         crate::vault::write_path(&root, dir)?;
@@ -334,7 +342,28 @@ fn move_file(vault: &mut Vault, journal: &mut Journal, note: &Path, f: &FileMove
     journal.done(&f.from, &target)?;
     vault.rescan();
     retarget(vault, note, &f.from, &target)?;
+    // a file that was to be moved loses its source only now that the copy is whole and the note points at it; the original of a copied file stays
+    if !f.copy {
+        fs::remove_file(root.join(&f.from))?;
+        vault.rescan();
+    }
     Ok(Some(target))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test makes the rename of a file fail as a mount would, to take the fallback (ADDON-022).
+    pub(super) static FORCE_COPY_FALLBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn rename_is_forced_to_fail() -> bool {
+    FORCE_COPY_FALLBACK.with(std::cell::Cell::get)
+}
+
+#[cfg(not(test))]
+fn rename_is_forced_to_fail() -> bool {
+    false
 }
 
 /// Whether two files hold the same bytes (the size first, then in blocks).

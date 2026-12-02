@@ -281,3 +281,20 @@ fn addon_024_no_other_code_of_a_source_moves_or_trashes_a_note() {
     }
     assert!(scanned > 40, "the scan looked at the sources: {scanned}");
 }
+
+// spec: ADDON-022
+#[test]
+fn addon_022_where_a_file_cannot_be_renamed_it_is_copied_checked_and_its_source_removed() {
+    let d = old_vault("addons-move-fallback");
+    migrate::FORCE_COPY_FALLBACK.with(|f| f.set(true));
+    let r = go(&d, &inputs());
+    migrate::FORCE_COPY_FALLBACK.with(|f| f.set(false));
+    assert_eq!((r.notes, r.unmoved.len(), r.complete), (4, 0, true), "{r:?}");
+    // the file is in its new place with its bytes, the source is gone, the note's link follows, nothing is left half done
+    assert_eq!(read(&d, "addons/Mail/data/2026/11/2026-12-01 Hello files/att.pdf"), "pdf");
+    assert!(!there(&d, "z_media/2026/11/att.pdf") && !there(&d, "z_media/2026/11/att.pdf.shale-move"));
+    assert!(read(&d, "addons/Mail/2026/11/2026-12-01 Hello.md").contains("![[addons/Mail/data/2026/11/2026-12-01 Hello files/att.pdf]]"));
+    assert!(!journal::interrupted(&d));
+    let v = Vault::open(&d).unwrap();
+    assert!(v.notes.values().all(|n| n.resolved.iter().all(Option::is_some)), "a link was left red");
+}
