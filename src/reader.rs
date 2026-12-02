@@ -1125,7 +1125,14 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
         shared
     });
     let wanted: Vec<usize> = target.into_iter().chain(extras.scroll_to).collect();
+    // the Mermaid blocks of the text (MERM-008): in the body, in list items and in quotes
+    let mermaid_blocks = crate::mermaid::blocks::find(text);
+    // the reasons that a block in a quote stays code, to be told under its last line: its end line and why
+    let mut quote_notes: Vec<(usize, String)> = Vec::new();
     while i < lines.len() {
+        while let Some(k) = quote_notes.iter().position(|(end, _)| *end == i) {
+            mermaid_not_drawn(ui, &quote_notes.remove(k).1, base);
+        }
         if let Some(h) = frame.as_ref().and_then(|f| f.view.hidden_at(i)) {
             // what a fold hides is not drawn (EDIT-095)
             i = h.end;
@@ -1258,6 +1265,34 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     (l, *ok)
                 })
                 .collect();
+            // a Mermaid diagram in a quote (MERM-008): the lines carry the marks of the quote, so it is no fenced block of the
+            // body; it is drawn with the bars of its quote, and while it is pending, failed or opened as code its lines are quote text
+            if let Some(b) = mermaid_blocks.iter().find(|b| b.level > 0 && b.lines.start == i) {
+                if !frame.as_ref().is_some_and(|f| f.view.badges.binary_search_by_key(&i, |k| k.0).is_ok()) {
+                    let level = b.level.min(crate::quote_levels::MAX_DRAWN);
+                    let mut shown = None;
+                    let left = (4.0 + QUOTE_STEP * level as f32) as i8;
+                    egui::Frame::new().inner_margin(egui::Margin { left, right: 4, top: 2, bottom: 2 }).show(ui, |ui| {
+                        shown = Some(crate::mermaid::view::reader_block(ui, ui.scope_id().with(("mermaid", rel, i)), &b.code, base));
+                        if matches!(shown, Some(crate::mermaid::view::Shown::Diagram)) {
+                            let (r, p) = (ui.min_rect(), theme::palette());
+                            for k in 1..=level {
+                                let x = r.left() - 10.0 - QUOTE_STEP * (level - k) as f32;
+                                ui.painter().line_segment([Pos2::new(x, r.top()), Pos2::new(x, r.bottom())], Stroke::new(crate::quote_levels::bar_width(k), crate::quote_levels::bar_colour(&p, k)));
+                            }
+                        }
+                    });
+                    match shown {
+                        Some(crate::mermaid::view::Shown::Diagram) => {
+                            ui.add_space(6.0);
+                            i = b.lines.end;
+                            break 'line;
+                        }
+                        Some(crate::mermaid::view::Shown::Code(Some(note))) => quote_notes.push((b.lines.end, note)),
+                        _ => {}
+                    }
+                }
+            }
             // fenced code block
             if let Some(block) = glossary_blocks.iter().find(|b| b.lines.start == i) {
                 i = block.lines.end;
@@ -1278,8 +1313,9 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 // a Mermaid diagram instead of its block (MERM-007); while it is pending, when it failed and when the person
                 // opened its code, the block below is shown, with the reason under it
                 let mut mermaid_note = None;
-                if word == "mermaid" && !frame.as_ref().is_some_and(|f| f.view.badges.binary_search_by_key(&open, |b| b.0).is_ok()) {
-                    match crate::mermaid::view::reader_block(ui, ui.scope_id().with(("mermaid", rel, open)), &code, base) {
+                let diagram = mermaid_blocks.iter().find(|b| b.level == 0 && b.lines.start == open);
+                if let Some(b) = diagram.filter(|_| !frame.as_ref().is_some_and(|f| f.view.badges.binary_search_by_key(&open, |b| b.0).is_ok())) {
+                    match crate::mermaid::view::reader_block(ui, ui.scope_id().with(("mermaid", rel, open)), &b.code, base) {
                         crate::mermaid::view::Shown::Diagram => {
                             ui.add_space(6.0);
                             break 'line;
@@ -1327,7 +1363,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     }
                 });
                 if let Some(note) = mermaid_note {
-                    ui.label(egui::RichText::new(format!("Not drawn as a diagram: {note}.")).size((base * 0.8).max(9.0)).color(theme::palette().faint));
+                    mermaid_not_drawn(ui, &note, base);
                 }
                 ui.add_space(6.0);
                 break 'line;
@@ -1491,11 +1527,19 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             h.lock().unwrap_or_else(|e| e.into_inner()).segs.insert(start, (i, ui.cursor().min.y - top));
         }
     }
+    for (_, note) in quote_notes {
+        mermaid_not_drawn(ui, &note, base);
+    }
     // the references of a note that stands alone come at its end, unless a marker put them elsewhere; a chapter of a book has them where the book says
     if let Some(t) = labelled.filter(|t| t.book.is_none() && !bibliography_drawn) {
         thesis::bibliography(ui, t, base);
     }
     out
+}
+
+/// The line under a Mermaid block that stays code, with the reason (MERM-003).
+fn mermaid_not_drawn(ui: &mut Ui, why: &str, base: f32) {
+    ui.label(egui::RichText::new(format!("Not drawn as a diagram: {why}.")).size((base * 0.8).max(9.0)).color(theme::palette().faint));
 }
 
 /// How far one level of a quote is from the next in the reading view.

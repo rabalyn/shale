@@ -702,6 +702,7 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
     if let Some(p) = progress {
         p.done.store(secs.len(), Ordering::SeqCst);
     }
+    warnings.extend(std::mem::take(&mut w.warnings));
     tracing::info_span!("flow.book_export.write_pdf", peer = "pdf").in_scope(|| finish_from(w.doc, opts, usize::from(opts.title), warnings))
 }
 

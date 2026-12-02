@@ -531,7 +531,7 @@ fn heading_menu(ui: &mut Ui, b: Look, text: &str, sel: &Range<usize>, open_now: 
     out
 }
 
-/// The callout button: a menu of the 13 built-in types, each with its icon and colour (EDIT-193, EDIT-161).
+/// The callout button: a menu of the 13 built-in types, each with its icon and colour (EDIT-194, EDIT-161).
 /// Off in a table cell, with the reason in its tooltip.
 fn callout_menu(ui: &mut Ui, b: Look, open_now: bool) -> Option<Cmd> {
     let (s, cell) = (b.scale, b.cell);

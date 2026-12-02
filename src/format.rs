@@ -31,7 +31,7 @@ pub enum Cmd {
     Table,
     /// a carousel callout with an embed to fill: `> [!carousel]` and `> ![[]]` (EDIT-169)
     Carousel,
-    /// a callout of a built-in type as a block of its own; a selection becomes its body (EDIT-193)
+    /// a callout of a built-in type as a block of its own; a selection becomes its body (EDIT-194)
     Callout(crate::callout::Kind),
     /// a highlight colour; `None` takes the highlight off
     HighlightColour(Option<[u8; 3]>),
@@ -916,7 +916,7 @@ pub(crate) fn callout_word(kind: crate::callout::Kind) -> &'static str {
     crate::callout::WORDS.iter().find(|(k, _)| *k == kind).map_or("note", |(_, words)| words[0])
 }
 
-/// The callout button (EDIT-193): the head line `> [!type] ` as a block of its own, set off from the text
+/// The callout button (EDIT-194): the head line `> [!type] ` as a block of its own, set off from the text
 /// around it by blank lines (a quote line right under a paragraph line would join it). With no selection the cursor goes
 /// after `] ` of the head, for the title. A selection becomes the body: the lines it touches (a selection that ends at the
 /// start of a line leaves that line out) are each prefixed with `> `, a blank one with `>`, and the cursor goes to the end of the body.
@@ -1127,9 +1127,9 @@ mod tests {
         apply(Cmd::Callout(kind), text, sel).unwrap()
     }
 
-    // spec: EDIT-193
+    // spec: EDIT-194
     #[test]
-    fn edit_193_the_callout_button_with_no_selection_writes_the_head_and_the_cursor_goes_after_the_bracket() {
+    fn edit_194_the_callout_button_with_no_selection_writes_the_head_and_the_cursor_goes_after_the_bracket() {
         use crate::callout::Kind;
         let (text, sel) = callout_of(Kind::Tip, "", 0..0);
         assert_eq!(text, "> [!tip] \n");
@@ -1149,9 +1149,9 @@ mod tests {
         assert!(!works_in_a_cell(Cmd::Callout(Kind::Note)));
     }
 
-    // spec: EDIT-193
+    // spec: EDIT-194
     #[test]
-    fn edit_193_a_callout_in_the_middle_of_a_paragraph_splits_it_into_blocks_with_blank_lines_between() {
+    fn edit_194_a_callout_in_the_middle_of_a_paragraph_splits_it_into_blocks_with_blank_lines_between() {
         use crate::callout::Kind;
         let (text, sel) = callout_of(Kind::Info, "one\ntwo\nthree\n", 5..5);
         assert_eq!(text, "one\ntwo\n\n> [!info] \n\nthree\n", "the quote does not join the line under it");
@@ -1162,9 +1162,9 @@ mod tests {
         assert!(text.starts_with("one\n\n> [!info] \n"), "{text:?}");
     }
 
-    // spec: EDIT-193
+    // spec: EDIT-194
     #[test]
-    fn edit_193_a_selection_becomes_the_body_with_a_quote_mark_on_every_line_and_the_cursor_at_its_end() {
+    fn edit_194_a_selection_becomes_the_body_with_a_quote_mark_on_every_line_and_the_cursor_at_its_end() {
         use crate::callout::Kind;
         // one line, selected in part: the whole line is the body
         let (text, sel) = callout_of(Kind::Quote, "Intro\n\nsome words here\n\nafter", 8..13);

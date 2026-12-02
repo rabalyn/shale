@@ -12,7 +12,7 @@ fn failed(text: &str) -> String {
     }
 }
 
-// spec: MERM-019
+// spec: MERM-019, MERM-005
 #[test]
 fn merm_019_a_flowchart_is_laid_out_into_a_paint_list_with_its_labels() {
     let Response::Drawn(list) = layout(&req("flowchart LR\n  A[Start] -->|go| B{Choice}\n  B --> C(End)\n")) else { panic!("drawn") };

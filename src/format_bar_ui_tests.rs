@@ -2082,12 +2082,12 @@ fn edit_152_a_single_use_has_greyed_out_buttons_and_an_edit_in_the_peek_counts_a
     assert!(fx.painted("Not used yet"), "counted again after the peek was closed");
 }
 
-// The callout button (EDIT-193)
+// The callout button (EDIT-194)
 
 const CALLOUT_BUTTON: &str = "Callout: a box of one of 13 types (> [!type])";
 const CALLOUT_NAMES: [&str; 13] = ["Note", "Abstract", "Info", "Todo", "Tip", "Success", "Question", "Warning", "Failure", "Danger", "Bug", "Example", "Quote"];
 
-// spec: EDIT-193
+// spec: EDIT-194
 #[test]
 fn the_callout_button_opens_a_menu_of_the_13_types_and_a_click_writes_the_head_one_undo_step() {
     let mut fx = Fx::new("callout-menu", "Intro\n\nafter\n");
@@ -2105,7 +2105,7 @@ fn the_callout_button_opens_a_menu_of_the_13_types_and_a_click_writes_the_head_o
     assert_eq!(fx.undo(), "Intro\n\nafter\n");
 }
 
-// spec: EDIT-193
+// spec: EDIT-194
 #[test]
 fn the_callout_menu_wraps_a_selection_as_the_body_and_a_paragraph_is_split_into_blocks() {
     let mut fx = Fx::new("callout-sel", "one\ntwo\nthree\n");
@@ -2124,7 +2124,7 @@ fn the_callout_menu_wraps_a_selection_as_the_body_and_a_paragraph_is_split_into_
     assert_eq!(fx.text(), "one\n\n> [!quote] \n\ntwo\nthree\n");
 }
 
-// spec: EDIT-193, EDIT-030
+// spec: EDIT-194, EDIT-030
 #[test]
 fn in_a_table_cell_the_callout_button_is_off_with_a_tooltip_that_says_why() {
     let mut fx = Fx::table("callout-cell");
@@ -2139,7 +2139,7 @@ fn in_a_table_cell_the_callout_button_is_off_with_a_tooltip_that_says_why() {
     assert_eq!(fx.editor().editing_cell(), Some((1, 0)));
 }
 
-// spec: EDIT-193, KEY-015
+// spec: EDIT-194, KEY-015
 #[test]
 fn the_callout_action_has_no_key_until_one_is_given_and_then_opens_the_menu_but_not_in_a_cell() {
     use crate::keys::{Action, Binding, Keymap};
