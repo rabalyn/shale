@@ -26,7 +26,10 @@ iCloud or Syncthing syncs. Back to [[Start here]].
   something. The system cannot see what another computer writes to a network share (SMB, NFS, a folder
   mounted through FUSE), so there Shale does not rely on it and looks at the folder every 3 seconds,
   as it does when the system's file watching cannot start (for example when Linux has run out of
-  watches, `fs.inotify.max_user_watches`). On an NFS share a change can take up to a minute to appear (NFS caches folder listings).
+  watches, `fs.inotify.max_user_watches`). **Settings → Vault → Changes made outside Shale** says which of the two
+  applies to the open vault and why; when Linux has run out of watches it names the setting to raise
+  (`sudo sysctl fs.inotify.max_user_watches=524288`, and the same line in a file of `/etc/sysctl.d/` to keep it) and you
+  reopen the vault. On an NFS share a change can take up to a minute to appear (NFS caches folder listings).
 
 # Shale tells you
 

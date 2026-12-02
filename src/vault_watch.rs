@@ -51,9 +51,7 @@ fn limit_hint(e: &notify::Error, linux: bool) -> Option<String> {
     if !linux {
         return None;
     }
-    let sysctl = |name: &str| {
-        format!("Raise the limit of the system: run `sudo sysctl fs.inotify.{name}=524288` (and put the line `fs.inotify.{name}=524288` in a file in /etc/sysctl.d/ to keep it), then reopen the vault.")
-    };
+    let sysctl = |name: &str| format!("Raise the limit of the system: run `sudo sysctl fs.inotify.{name}=524288` (and put the line `fs.inotify.{name}=524288` in a file in /etc/sysctl.d/ to keep it), then reopen the vault.");
     match &e.kind {
         notify::ErrorKind::MaxFilesWatch => Some(sysctl("max_user_watches")),
         notify::ErrorKind::Io(io) if io.raw_os_error() == Some(ENOSPC) => Some(sysctl("max_user_watches")),
