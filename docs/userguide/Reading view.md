@@ -15,7 +15,7 @@ alternative while you edit is the Markdown preview in [[Editor]].
 
 ![[math-reading.png]]
 
-# Image carousel
+# Carousel
 
 Several pictures that belong together, such as the layers of a keyboard or the steps of a setup, can be a carousel: a quote whose first line is `[!carousel]` and whose other lines are each one picture. In the reading view it shows **one picture at a time**, at the size its link gives it, with its caption (the text after the `|` of the link, or the alt text of `![alt](file.png)`), the buttons **Previous image** and **Next image**, a dot per picture and "2 / 3". Click a dot to go to that picture. **← and → work while the pointer is over the carousel**, and the pictures go round: after the last comes the first. Which picture is shown is not saved in the note, and each carousel of a note has its own.
 
@@ -26,6 +26,10 @@ Several pictures that belong together, such as the layers of a keyboard or the s
 > ![[calendar-sidebar.png|In the sidebar]]
 ```
 
+A slide does not have to be a picture: any embed that can stand alone on a line can be a slide, drawn the way it is drawn on its own and with its own controls. A PDF with a page (`![[manual.pdf#page=3|The setup]]`) shows that page, a video or a sound has its player, a drawing is drawn, a note shows its name (a click opens it) and a file without a preview, such as a web page (`.html`), shows its name and an **Open** button; the page itself is never drawn. While a video or sound has the keyboard (after a click on its controls) **← and →** are the player's and the carousel leaves them alone; click a button of the carousel to give the arrows back to it.
+
+Writing one: with the cursor at the end of a slide line **Enter** starts the next slide, `> ![[`, and the list of files opens; **Enter** on an empty slide line ends the carousel, as on an empty list item. In vim-style editing **o** on a slide line does the same (see [[Editor]]).
+
 Here it is, made from the pictures of this guide:
 
 > [!carousel] Calendar views
@@ -35,7 +39,7 @@ Here it is, made from the pictures of this guide:
 
 Callouts (`> [!note] Title`) are drawn as boxes in the colour of their type, and one with a fold mark (`-` or `+`) folds with a click on its title; that writes the mark into the note, see [[Callouts]].
 
-The note stays plain Markdown: Obsidian and GitHub show the same lines as a quote with all the pictures, and Shale's exports (PDF, LaTeX, Word and the Hugo site, see [[PDF]] and [[Publishing a vault]]) print or publish every picture in order, the title in bold and each caption below its picture. A `[!carousel]` line with no picture after it, is a callout of the type note, and any other quote stays an ordinary quote. The editor has the same carousel in its rendered state: one picture with the buttons below it. While the cursor is in the quote its lines are shown as written so you can edit them, and ← and → work under the pointer only while the text does not have the keyboard.
+The note stays plain Markdown: Obsidian and GitHub show the same lines as a quote with all the pictures, and Shale's exports (PDF, LaTeX, Word and the Hugo site, see [[PDF]] and [[Publishing a vault]]) print or publish every slide in order, the title in bold and each caption below its slide. A `[!carousel]` line with no picture after it, is a callout of the type note, and any other quote stays an ordinary quote. The editor has the same carousel in its rendered state: one picture with the buttons below it. While the cursor is in the quote its lines are shown as written so you can edit them, and ← and → work under the pointer only while the text does not have the keyboard.
 
 # Query blocks
 

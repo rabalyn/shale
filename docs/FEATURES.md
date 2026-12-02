@@ -47,13 +47,16 @@ section of Settings → Keybindings that holds them.
   TikZ path in the title), a nested callout a box in the box, a folded callout printed open.
 ![Callouts in the reading view, one folded](userguide/z_media/screenshots/callouts-reading.png)
 ![Callouts in the editor, with chevrons and a folded callout](userguide/z_media/screenshots/callouts-editor.png)
-- **Image carousel** (#711, EDIT-142, EDIT-143): a quote that starts `> [!carousel] Title` and whose other lines are each one
-  picture (`> ![[a.png|Caption]]`, or `> ![alt](a.png)`) is shown in the reading view one picture at a time, at the size of its
+- **Carousel** (#711, #1003, EDIT-142, EDIT-143): a quote that starts `> [!carousel] Title` and whose other lines are each one
+  embed (`> ![[a.png|Caption]]`, `> ![alt](a.png)`) is shown in the reading view one slide at a time, at the size of its
   link, with its caption, the buttons *Previous image* and *Next image*, a dot per picture and "2 / 6"; ← and → go through
   the pictures while the pointer is over it, and they go round at the ends. The shown picture is not saved in the note. The
   Markdown stays as written, so other editors show a quote with all the pictures; the PDF, LaTeX, Word and site exports show every
   picture in order with its caption (PDF-040, TEX-060, DOCX-018, SITE-083). The editor's rendered state has the same carousel (EDIT-144): one picture
   with the buttons below it; the cursor in the quote shows its lines as written, and ← and → work under the pointer while the text has no keyboard.
+  A slide can be any embed that stands alone on a line, drawn as it is alone: a picture, a drawing, a PDF page (`![[doc.pdf#page=3]]`), a video or sound with its player, a note;
+  an `.html` file is its name and an Open button, never rendered (EDIT-208, LINK-027). While a player has the keyboard ← and → are its own (EDIT-209).
+  **Enter** at the end of a slide starts the next one and opens the list of files, on an empty slide it ends the carousel; vim-lite's **o** does the same (EDIT-206, EDIT-207).
 
 - **Obsidian searches and more query terms** (#744, QUERY-039 to QUERY-043, QUERY-049): a fenced block `query` holds an Obsidian
   search that is translated and listed like a query block (the matching lines are not drawn yet); the language gained `file:`

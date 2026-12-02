@@ -1171,7 +1171,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             if let Some(c) = carousels.iter().find(|c| c.lines.start == i) {
                 let id = ui.scope_id().with(("carousel", rel, i));
                 crate::carousel::show(ui, id, c, |ui, slide| {
-                    let drawn = block_embed(ui, (vault, rel), (&slide.target, crate::markdown::EmbedAsk { width: slide.width, ..Default::default() }), caches, (base, dark_canvas), &mut out, |_| {});
+                    let drawn = block_embed(ui, (vault, rel), (&slide.target, slide.ask), caches, (base, dark_canvas), &mut out, |_| {});
                     if matches!(drawn, Block::Nothing) {
                         // a file that is not there: its link in the colour of a missing link, as on a line of its own
                         ui.label(egui::RichText::new(format!("![[{}]]", slide.target)).color(theme::palette().link_missing));

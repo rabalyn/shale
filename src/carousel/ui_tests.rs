@@ -4,7 +4,7 @@
 use super::view::{NEXT, PREVIOUS};
 use crate::reader::{show, Caches, Extras, SceneCache};
 use crate::vault::Vault;
-use eframe::egui::{self, epaint::Shape, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
+use eframe::egui::{self, epaint::Shape, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use std::path::Path;
 
 /// What a frame painted: the texts, the pictures of embeds (their rectangles), the labelled buttons.
@@ -49,6 +49,10 @@ impl Rig {
         for (name, w, r) in [("a.png", 40, 230), ("b.png", 60, 20), ("c.png", 80, 90)] {
             image::RgbaImage::from_pixel(w, 30, image::Rgba([r, 20, 20, 255])).save(dir.join(name)).unwrap();
         }
+        // a PDF of three pages, a video and a web page, for the slides that are not pictures (EDIT-208)
+        std::fs::write(dir.join("doc.pdf"), crate::pdf::view::sample_pdf()).unwrap();
+        std::fs::copy(crate::media::testdata::fixture("clip.mp4"), dir.join("clip.mp4")).unwrap();
+        std::fs::write(dir.join("page.html"), "<p>hi</p>").unwrap();
         let vault = Vault::open(&dir).unwrap();
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
@@ -209,4 +213,83 @@ fn edit_143_any_other_quote_is_drawn_as_a_quote_without_a_carousel() {
     let mut rig = Rig::new("> [!note] Layers\n> ![[a.png]]\n");
     let s = rig.at();
     assert!(!s.buttons.iter().any(|(l, _)| l == NEXT) && !s.texts.iter().any(|t| t.contains(" / ")), "{:?}", s.texts);
+}
+
+impl Rig {
+    /// Frames (waiting for the workers) until `done` holds for what is painted.
+    fn until(&mut self, done: impl Fn(&Seen) -> bool) -> Seen {
+        for _ in 0..400 {
+            let s = self.frame(vec![]);
+            if done(&s) {
+                return s;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("not painted: {:?}", self.frame(vec![]).texts);
+    }
+}
+
+// spec: EDIT-208
+#[test]
+fn edit_208_a_pdf_slide_shows_its_page_alone_like_the_embed_on_a_line_of_its_own() {
+    let mut rig = Rig::new("> [!carousel]\n> ![[doc.pdf#page=3]]\n> ![[doc.pdf]]\n");
+    let s = rig.until(|s| s.shows("1 / 2") && !s.pictures.is_empty());
+    assert_eq!(s.pictures.len(), 1, "page 3 alone: {:?}", s.pictures);
+    let s = rig.click(s.button(NEXT).center());
+    let s = rig.until(|s| s.shows("2 / 2") && !s.pictures.is_empty());
+    assert_eq!(s.pictures.len(), 3, "without a page every page is shown, as alone: {:?}", s.pictures);
+}
+
+// spec: EDIT-208
+#[test]
+fn edit_208_a_note_slide_is_its_name_with_an_open_button() {
+    let mut rig = Rig::new("> [!carousel]\n> ![[Notes and links|About links]]\n> ![[a.png]]\n");
+    let s = rig.at();
+    assert!(s.shows("Notes and links") && s.shows("About links") && s.shows("1 / 2"), "{:?}", s.texts);
+    assert!(s.shows("Open"), "{:?}", s.texts);
+}
+
+// spec: EDIT-208
+#[test]
+fn edit_208_a_video_slide_is_the_player_with_its_controls() {
+    let mut rig = Rig::new("> [!carousel]\n> ![[clip.mp4|The clip]]\n> ![[a.png]]\n");
+    let s = rig.at();
+    assert!(s.shows("clip.mp4") && s.shows("The clip") && s.shows("1 / 2"), "{:?}", s.texts);
+    assert!(s.buttons.iter().any(|(l, _)| l == "Mute" || l == "Unmute"), "the controls of the player: {:?}", s.buttons);
+}
+
+// spec: EDIT-209
+#[test]
+fn edit_209_the_arrow_keys_are_the_players_while_a_control_of_the_video_slide_has_the_keyboard() {
+    let mut rig = Rig::new("> [!carousel]\n> ![[clip.mp4]]\n> ![[a.png]]\n");
+    let s = rig.at();
+    let mute = s.buttons.iter().find(|(l, _)| l == "Mute" || l == "Unmute").expect("a mute button").1;
+    let over = mute.center() - Vec2::new(0.0, 40.0);
+    assert!(rig.key(over, Key::ArrowRight).shows("2 / 2"), "no control has the keyboard: the arrow goes to the next slide");
+    assert!(rig.key(over, Key::ArrowLeft).shows("1 / 2"));
+    // a click on a control of the player gives the card the keyboard (MEDIA-004)
+    let s = rig.click(mute.center());
+    assert!(s.shows("1 / 2"));
+    assert!(rig.key(over, Key::ArrowRight).shows("1 / 2"), "the player has the keys now");
+    assert!(rig.key(over, Key::ArrowLeft).shows("1 / 2"));
+    // a click on the carousel's own button takes the keyboard back: the arrows are the carousel's again
+    let s = rig.at();
+    let s = rig.click(s.button(NEXT).center());
+    assert!(s.shows("2 / 2"));
+    assert!(rig.key(over, Key::ArrowRight).shows("1 / 2"), "round, as before");
+}
+
+// spec: LINK-027
+#[test]
+fn link_027_an_html_file_is_its_name_and_an_open_button_alone_and_as_a_slide() {
+    let mut rig = Rig::new("![[page.html]]\n");
+    let s = rig.at();
+    assert!(s.shows("page.html") && s.shows("Open"), "{:?}", s.texts);
+    assert!(s.pictures.is_empty(), "the page is not drawn");
+    assert!(!s.texts.iter().any(|t| t.contains("hi")), "nothing of the page is shown: {:?}", s.texts);
+    let mut rig = Rig::new("> [!carousel]\n> ![[a.png]]\n> ![[page.html]]\n");
+    let s = rig.at();
+    let s = rig.click(s.button(NEXT).center());
+    assert!(s.shows("page.html") && s.shows("Open") && s.shows("2 / 2"), "{:?}", s.texts);
+    assert!(s.pictures.is_empty());
 }
