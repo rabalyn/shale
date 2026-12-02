@@ -181,9 +181,15 @@ impl HistoryState {
         *self = kept;
     }
 
-    /// A snapshot job is running.
+    /// A snapshot job is running. The panel's read is not counted: sync and the wizard gate on this
+    /// and do not wait for a read (`read_running` names it for `busy_jobs`, DEV-055).
     pub fn busy(&self) -> bool {
         self.job.is_some() || self.thin.is_some()
+    }
+
+    /// The panel's read of the history runs or waits to be collected (DEV-055).
+    pub fn read_running(&self) -> bool {
+        self.query.is_some()
     }
 
     /// A note or drawing was saved (SYNC-033).
