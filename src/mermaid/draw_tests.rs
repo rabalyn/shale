@@ -44,7 +44,7 @@ fn merm_007_a_diagram_is_as_wide_as_the_column_allows_and_no_wider_than_its_own_
     assert_eq!(fit(&list, 200.0), Vec2::new(200.0, 100.0));
 }
 
-// spec: MERM-024
+// spec: MERM-024, MERM-017
 #[test]
 fn merm_024_the_painter_makes_a_shape_for_each_item_and_the_labels_as_galleys() {
     let list = drawn("flowchart LR\n  A[Start] --> B[End]\n");

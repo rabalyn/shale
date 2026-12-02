@@ -248,6 +248,7 @@ cannot be given (the path is gone, the file system keeps no permissions: FAT, so
 | the screen recorder's ffmpeg | low integrity if its folder is temporary, else unconfined | captures the screen (`Policy::desktop`), which an AppContainer has no access to |
 | git (sync, history, LFS, publish) | unconfined (writes the vault) | writes outside the temporary folder: D1's rule, unchanged. git's `--version` probe has no vault: in the container when git is installed below Program Files, else low integrity |
 | gpg, gpgconf (the throw-away home, the person's keys) | low integrity or unconfined | talk to `gpg-agent` over a loopback connection (Windows' unix-socket stand-in), which a container cannot make; the person's `GNUPGHOME` is a write folder outside temporary |
+| Shale's own helper `shale --mermaid-layout` (SEC-064) | container, no capability | reads the system fonts and its own install folder, writes its font cache, which on Windows is `<temp folder>/shale/mermaid/` (MERM-021, owner decision 2026-12-01: a cache folder outside temporary would mean no confinement) |
 | a script (`.bat`, `.cmd`: the TeX Live installer) | low integrity or unconfined | needs `cmd.exe` and the files of the person |
 
 The decision is `appcontainer::decide(policy, facts)` (pure, tested on Linux with a made-up computer), made in the
