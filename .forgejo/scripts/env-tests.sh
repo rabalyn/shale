@@ -9,7 +9,9 @@
 # (a developer), together with the seed variables, and it is built and run like the others (the feature `matrix` is on by default, CHAT-001); `run` also builds the seeding
 # tool `tools/matrix-seed` (its own manifest and lock file, `cargo build --locked`, into SHALE_MATRIX_SEED_TARGET, default
 # ~/.cache/shale-test/matrix-seed-target) and sets SHALE_MATRIX_TEST_SEED_BIN to it, which the verification test with another
-# device (`matrix_env_trust_*`) starts and which otherwise says SKIPPED (a SHALE_MATRIX_TEST_SEED_BIN already set is kept). Usage:
+# device (`matrix_env_trust_*`) starts and which otherwise says SKIPPED (a SHALE_MATRIX_TEST_SEED_BIN already set is kept). It also
+# exports SHALE_MATRIX_TEST_ENV_FILE (the `matrix-env.env` it sourced) and SHALE_MATRIX_TEST_CONFIG_DIR (the folder of the
+# `matrix-seed.env` it sourced), which the tool reads as its defaults, so it finds the same files as the tests (#975). Usage:
 #   env-tests.sh suites <base> <head>
 #       prints the suites the change from <base> to <head> needs, space separated (empty: none):
 #       `smb_fuse_env` for `src/netshare_env_tests.rs`, `src/fsutil.rs`, `src/vault.rs` and `tests/smb-env/` (NET-018),
@@ -384,10 +386,13 @@ case "${1:-}" in
     # the servers and the test accounts of the Matrix stack (CHAT-240) come from two files that the deployment of the stack and
     # `matrix-seed` write: in the CI job container under /etc/shale-test (the seed file in seed/), on a developer's machine under
     # ~/.config/shale-test. Sourced into the environment of the tests; their values are never printed here. Without them the tests
-    # say SKIPPED.
+    # say SKIPPED. The file that was sourced is left in $sourced_file: the seeding tool the tests start must read the same files,
+    # not its default under ~/.config (#975).
     source_first() {
+      sourced_file=
       for _f in "$@"; do
         if [ -r "$_f" ]; then
+          sourced_file=$_f
           set -a
           # shellcheck disable=SC1090 # the file is written by the stack's deployment
           . "$_f"
@@ -400,7 +405,9 @@ case "${1:-}" in
     }
     if [ "$need_matrix" = yes ]; then
       source_first /etc/shale-test/matrix-env.env "${HOME:-/nonexistent}/.config/shale-test/matrix-env.env"
+      if [ -n "$sourced_file" ]; then SHALE_MATRIX_TEST_ENV_FILE=$sourced_file; export SHALE_MATRIX_TEST_ENV_FILE; fi
       source_first /etc/shale-test/seed/matrix-seed.env "${HOME:-/nonexistent}/.config/shale-test/matrix-seed.env"
+      if [ -n "$sourced_file" ]; then SHALE_MATRIX_TEST_CONFIG_DIR=$(dirname "$sourced_file"); export SHALE_MATRIX_TEST_CONFIG_DIR; fi
     fi
 
     # the warm-up (DEV-035, #462): ONE cargo before the suites go at the same time. In a fresh container the toolchain of

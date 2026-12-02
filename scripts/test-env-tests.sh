@@ -174,6 +174,8 @@ mkdir -p "$TMP/runbin"
 cat > "$TMP/runbin/cargo" <<'CARGO'
 #!/bin/sh
 echo "cargo $*" >> "$SCENARIO/calls"
+# what the seeding tool would find, as the Matrix suite sees it (#975)
+case "$*" in *matrix_env*) echo "env_file=${SHALE_MATRIX_TEST_ENV_FILE:-} config_dir=${SHALE_MATRIX_TEST_CONFIG_DIR:-}" >> "$SCENARIO/matrix-vars" ;; esac
 echo 'test result: ok. 3 passed; 0 failed; 0 ignored'
 CARGO
 for name in caldav mail tex forgejo smb zammad; do
@@ -237,6 +239,28 @@ run_case "a Zammad list starts only the Zammad stack, no image (ZAM-088)" \
   "$WARM,$ZAM_DOWN,$ZAM_UP,$ZAM_RUN,$ZAM_DOWN" "SHALE_ENV_TESTS_SUITES=zammad::env_tests"
 run_case "a Matrix list starts no stack and no image, builds the seeding tool, and builds and runs it like the others (CHAT-240)" \
   "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env"
+# the seeding tool reads the files the run sourced, not its default under ~/.config (CHAT-240, #975); HOME is a test folder
+# with the developer's two files (the job container's /etc/shale-test is not there)
+MHOME="$TMP/mhome"
+mkdir -p "$MHOME/.config/shale-test"
+echo "SHALE_MATRIX_TEST_HOMESERVER=https://hs.example" > "$MHOME/.config/shale-test/matrix-env.env"
+echo "SHALE_MATRIX_TEST_SEED_MANIFEST=$MHOME/.config/shale-test/matrix-seed.json" > "$MHOME/.config/shale-test/matrix-seed.env"
+run_case "a Matrix run exports the test-values file and the seed folder it sourced (#975)" \
+  "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME"
+if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$MHOME/.config/shale-test/matrix-env.env config_dir=$MHOME/.config/shale-test" ]; then
+  echo "ok - dev_011: run exports SHALE_MATRIX_TEST_ENV_FILE and SHALE_MATRIX_TEST_CONFIG_DIR from the files it sourced (#975)"
+else
+  echo "not ok - dev_011: run exports SHALE_MATRIX_TEST_ENV_FILE and SHALE_MATRIX_TEST_CONFIG_DIR from the files it sourced (#975): $(cat "$SCENARIO/matrix-vars")"
+  FAILED=1
+fi
+run_case "a Matrix run without the files exports neither variable (the tests say SKIPPED, #975)" \
+  "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$TMP/nohome"
+if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file= config_dir=" ]; then
+  echo "ok - dev_011: run exports neither Matrix variable without the files (#975)"
+else
+  echo "not ok - dev_011: run exports neither Matrix variable without the files (#975): $(cat "$SCENARIO/matrix-vars")"
+  FAILED=1
+fi
 run_case "Matrix and mail: the mail stack only, no second build for Matrix" \
   "$WARM,$SEED_BUILD,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MATRIX_RUN,$MAIL_DOWN" "SHALE_ENV_TESTS_SUITES=mail_env matrix_env"
 run_case "a Samba list starts only the Samba server and its FUSE mount (NET-018), no image" \
