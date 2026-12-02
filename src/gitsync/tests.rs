@@ -20,8 +20,7 @@ impl Env {
 
     /// A hermetic git with the real git-lfs, or None (and a printed note) without it (BUILD-018).
     pub(super) fn lfs(tag: &str) -> Option<Env> {
-        if Git::default().lfs_version().is_none() {
-            eprintln!("skipping: git-lfs is not installed here (CI installs it)");
+        if crate::dataflow::skip_without("git-lfs", Git::default().lfs_version().is_some()) {
             return None;
         }
         Some(Env::build(tag, true))
@@ -1291,6 +1290,16 @@ fn dev_029_dataflow_of_a_first_sync_a_pull_and_an_incremental_sync_with_lfs() {
         env.sync(&b);
         env.sync(&a);
         assert_eq!(env.sync(&a).committed, 0);
+        // both change the note before either syncs: b pushes, a merges, and the clash is kept as a conflict copy
+        write(&a, "Note.md", "a again\n");
+        write(&b, "Note.md", "b again\n");
+        env.sync(&b);
+        assert_eq!(env.sync(&a).conflicts.len(), 1);
+        // b edits other notes while a merges the changes of b and pushes it (a merge without a clash)
+        write(&b, "Other.md", "only b\n");
+        write(&a, "Mine.md", "only a\n");
+        env.sync(&b);
+        env.sync(&a);
     });
     crate::dataflow::verify(&Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/git-sync.md"), "git_sync", &crate::dataflow::render_mermaid(&flow));
 }
@@ -1308,4 +1317,30 @@ fn dev_029_dataflow_of_an_lfs_download_on_demand() {
     let tree = TreeLock::default();
     let flow = crate::dataflow::record(|| lfs::download(&env.git, &b, Path::new("One.mp3"), &tree).unwrap());
     crate::dataflow::verify(&Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/git-lfs-download.md"), "git_lfs_download", &crate::dataflow::render_mermaid(&flow));
+}
+
+// spec: DEV-026, DEV-029
+#[test]
+fn dev_029_dataflow_of_setting_lfs_up_and_pulling_everything() {
+    let Some(env) = Env::lfs("dataflow-lfs-setup") else { return };
+    let remote = env.bare();
+    // a repository without a remote yet, as the vault of someone who has used git for a while; the song is committed as a plain file
+    let a = env.folder("a");
+    env.git(&a, &["init", "--quiet"]);
+    crate::fsutil::write_atomic(&a.join("Song.mp3"), &media(31)).unwrap();
+    write(&a, "Note.md", "a note\n");
+    // an old file, as in a vault that has been used for a while (git re-reads a file whose time is not older than its index)
+    fs::File::options().write(true).open(a.join("Song.mp3")).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)).unwrap();
+    env.sync(&a);
+    let tree = TreeLock::default();
+    let opts = env.opts("test");
+    let setup_flow = crate::dataflow::record(|| assert_eq!(lfs::setup(&env.git, &a, &opts, &tree).unwrap(), 2));
+    crate::dataflow::verify(&Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/git-lfs-setup.md"), "git_lfs_setup", &crate::dataflow::render_mermaid(&setup_flow));
+    env.git(&a, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    assert!(env.sync(&a).pushed);
+    // another computer holds pointers only; the setting `always` pulls every file after a sync
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    let pull_flow = crate::dataflow::record(|| lfs::pull_all(&env.git, &b, &tree).unwrap());
+    crate::dataflow::verify(&Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/git-lfs-pull-all.md"), "git_lfs_pull_all", &crate::dataflow::render_mermaid(&pull_flow));
 }

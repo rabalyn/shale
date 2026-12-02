@@ -17,7 +17,7 @@ fn doc(name: &str) -> std::path::PathBuf {
 // spec: DEV-026, DEV-029
 #[test]
 fn dev_029_dataflow_of_a_mastodon_sign_in_and_timeline() {
-    if !has_curl() {
+    if crate::dataflow::skip_without("curl", has_curl()) {
         return;
     }
     let server = FakeServer::start();
@@ -43,7 +43,7 @@ fn dev_029_dataflow_of_a_mastodon_sign_in_and_timeline() {
 // spec: DEV-026, DEV-029
 #[test]
 fn dev_029_dataflow_of_a_bluesky_sign_in_and_timeline() {
-    if !has_curl() {
+    if crate::dataflow::skip_without("curl", has_curl()) {
         return;
     }
     let server = FakeServer::start();

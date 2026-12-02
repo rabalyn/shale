@@ -1563,9 +1563,17 @@ fn dev_032_dataflow_of_a_download_with_its_checksum() {
     github.publish("9.9.9", &[("shale-9.9.9-linux-x86_64.tar.gz", tarball(NEW_PROGRAM))], false);
     let _stage = temp("flow-download");
     let (backend, release) = get_latest(&github, &_stage);
+    // a download that is already there and passes is not fetched again, and one whose checksum does not match is refused and removed
+    let bad_github = FakeGithub::start();
+    bad_github.publish("9.9.10", &[("shale-9.9.10-linux-x86_64.tar.gz", tarball(b"#!/bin/sh\necho evil\n"))], true);
+    let bad_stage = temp("flow-download-bad");
+    let (bad_backend, bad_release) = get_latest(&bad_github, &bad_stage);
     let flow = crate::dataflow::record(|| {
         (backend.fetch)(&release, &AtomicBool::new(false)).unwrap();
+        (backend.fetch)(&release, &AtomicBool::new(false)).unwrap();
+        assert!((bad_backend.fetch)(&bad_release, &AtomicBool::new(false)).unwrap_err().contains("is damaged"));
     });
+    assert!(!bad_stage.join("9.9.10").exists(), "the damaged download is removed");
     crate::dataflow::verify_flow(&flow, "update_download", &update_doc());
 }
 

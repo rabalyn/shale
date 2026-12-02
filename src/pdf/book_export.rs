@@ -711,13 +711,14 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
 /// page); the warnings about fonts and about web images that could not be had are returned. `web_images` is `--web-images`: the
 /// images from the web are downloaded and printed (EDIT-186, CLI-036, #804). `typst` is the id of the Typst template (`--engine typst`, TYP-005).
 pub fn export_folder(root: &Path, dir: &Path, file: &Path, web_images: bool, typst: Option<&'static str>) -> Result<Vec<String>, String> {
+    let _flow = tracing::info_span!("flow.pdf_export_folder", peer = "cli").entered();
     if !root.is_dir() || !root.join(dir).is_dir() {
         return Err(format!("{} is not a folder", root.join(dir).display()));
     }
-    let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
+    let vault = tracing::info_span!("flow.pdf_export_folder.open_vault", peer = "vault").in_scope(|| Vault::open(root)).map_err(|e| format!("could not open {}: {e}", root.display()))?;
     let opts = ExportOptions { web_images, typst, ..ExportOptions::for_note() }.with_include_books_property(&top_note_text(&vault, dir));
     let made = export_book_made(&vault, dir, &opts, None)?;
-    write_file(file, &made.bytes)?;
+    tracing::info_span!("flow.pdf_export_folder.write_file", peer = "file").in_scope(|| write_file(file, &made.bytes))?;
     Ok(made.warnings)
 }
 

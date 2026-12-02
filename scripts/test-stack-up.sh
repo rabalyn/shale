@@ -56,4 +56,40 @@ check "dev_095: a failing compose (exit 125) still fails up, with the diagnosis"
 out=$(SHALE_ENV_UP_TIMEOUT=abc SHALE_MAIL_ENV_COMPOSE="$TMP/bin/compose-hangs" sh "$TMP/tree/tests/mail-env/mail-env.sh" up 2>&1); rc=$?
 check "dev_095: a bad SHALE_ENV_UP_TIMEOUT is refused" '[ "$rc" -ne 0 ] && echo "$out" | grep -q "positive whole number"'
 
+# nfs-env (#915): fake sudo and a fake podman, root is never needed
+mkdir -p "$TMP/tree/tests/nfs-env" "$TMP/nfsbin"
+cp "$ROOT/tests/nfs-env/nfs-env.sh" "$TMP/tree/tests/nfs-env/"
+cat > "$TMP/nfsbin/sudo-password" <<'SUDO'
+#!/bin/sh
+# sudo that would ask for a password: -n fails
+for a in "$@"; do [ "$a" != -n ] || { echo "sudo: a password is required" >&2; exit 1; }; done
+exec "$@"
+SUDO
+cat > "$TMP/nfsbin/sudo-ok" <<'SUDO'
+#!/bin/sh
+[ "${1:-}" != -n ] || shift
+exec "$@"
+SUDO
+cat > "$TMP/nfsbin/podman" <<'PODMAN'
+#!/bin/sh
+case "$1" in
+  run) exec sleep 600 ;;
+  ps) printf 'shale-nfs-env	Created
+' ;;
+  start) echo "Error: netavark: nftables error" >&2; exit 125 ;;
+  logs) echo "no log yet" ;;
+esac
+PODMAN
+chmod +x "$TMP/nfsbin/"*
+mkdir -p "$TMP/nfsbin-a" "$TMP/nfsbin-b"
+cp "$TMP/nfsbin/podman" "$TMP/nfsbin-a/podman"; cp "$TMP/nfsbin/sudo-password" "$TMP/nfsbin-a/sudo"
+cp "$TMP/nfsbin/podman" "$TMP/nfsbin-b/podman"; cp "$TMP/nfsbin/sudo-ok" "$TMP/nfsbin-b/sudo"
+start=$SECONDS
+out=$(PATH="$TMP/nfsbin-a:$PATH" sh "$TMP/tree/tests/nfs-env/nfs-env.sh" up 2>&1); rc=$?
+check "dev_095: nfs-env up stops at once when sudo needs a password (rc $rc)" '[ "$rc" -ne 0 ] && [ $((SECONDS - start)) -lt 2 ] && echo "$out" | grep -q "sudo -v"'
+start=$SECONDS
+out=$(PATH="$TMP/nfsbin-b:$PATH" sh "$TMP/tree/tests/nfs-env/nfs-env.sh" up 2>&1); rc=$?
+check "dev_095: nfs-env up gives up on a hanging sudo podman run within the limit (rc $rc, $((SECONDS - start))s)" '[ "$rc" -ne 0 ] && [ $((SECONDS - start)) -lt 20 ] && echo "$out" | grep -q "did not start within 2s"'
+check "dev_095: nfs-env up names the stuck root container and the netavark hint" 'echo "$out" | grep -q "shale-nfs-env is not running" && echo "$out" | grep -q "podman stop -a"'
+
 [ "$FAILED" = 0 ] && echo "all passed" || { echo "FAILED"; exit 1; }

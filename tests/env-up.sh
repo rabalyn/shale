@@ -12,23 +12,34 @@
 #   errors, and returns 1, so the caller exits non-zero and env-tests.sh reports the stack as "did not come up",
 #   as it does for exit 125. The limit uses `timeout` (GNU coreutils; the stacks run on Linux only, where it is
 #   there); without it the command runs unlimited, with a note.
+# SHALE_ENV_SUDO=1 (tests/nfs-env, which needs root): the container is root's, so shale_env_diagnose looks at it with
+#   `sudo -n podman …`; shale_env_need_sudo checks `sudo -n true` first and says what to do when a password is needed, so the
+#   time limit never covers an invisible password prompt (#915). The caller passes `sudo -n podman run …` as the command.
 # The command's own file descriptors are the caller's business (`… 7>&-`, the lock of env-lock.sh).
 shale_env_diagnose() { # engine name-part
   # <engine> may be the compose command (podman-compose, docker): the container engine is docker for docker*, else podman
   case ${1##*/} in docker*) set -- docker "$2" ;; *) set -- podman "$2" ;; esac
   command -v "$1" >/dev/null 2>&1 || return 0
-  _names=$("$1" ps -a --filter "name=$2" --format '{{.Names}}	{{.Status}}' 2>/dev/null) || return 0
+  _pre=
+  [ -z "${SHALE_ENV_SUDO:-}" ] || _pre='sudo -n'
+  _names=$($_pre "$1" ps -a --filter "name=$2" --format '{{.Names}}	{{.Status}}' 2>/dev/null) || return 0
   printf '%s\n' "$_names" | while IFS='	' read -r _n _st; do
     [ -n "$_n" ] || continue
     case $_st in Up*) continue ;; esac
     echo "container $_n is not running (state: $_st)" >&2
-    _start=$(timeout -k 2 20 "$1" start "$_n" 2>&1 </dev/null || true)
-    _logs=$("$1" logs --tail 10 "$_n" 2>&1 </dev/null || true)
+    _start=$(timeout -k 2 20 $_pre "$1" start "$_n" 2>&1 </dev/null || true)
+    _logs=$($_pre "$1" logs --tail 10 "$_n" 2>&1 </dev/null || true)
     echo "  $1 start: $_start" >&2
     [ -z "$_logs" ] || printf '  last log lines:\n%s\n' "$_logs" >&2
     case "$_start$_logs" in *netavark*|*nftables*) echo "hint: the container network failed (netavark/nftables). Stop all rootless containers (podman stop -a) and retry: podman rebuilds its network namespace." >&2 ;; esac
   done
   return 0
+}
+
+shale_env_need_sudo() { # the stack needs root: stop at once, with a hint, when sudo would ask for a password
+  if sudo -n true >/dev/null 2>&1; then return 0; fi
+  echo "this stack needs root and sudo would ask for a password (or sudo is missing): run 'sudo -v' first, then retry (the time limit of SHALE_ENV_UP_TIMEOUT does not cover a password prompt)" >&2
+  return 1
 }
 
 shale_env_limited() { # engine name-part command…

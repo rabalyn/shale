@@ -381,6 +381,18 @@ fn dataflow_data_usage_scan() {
 
 // spec: DEV-031
 #[test]
+fn dataflow_data_usage_stats() {
+    let (p, _d) = places_with_caches("dataflow-stats");
+    let flow = crate::dataflow::record(|| {
+        let all = measure_all(&p);
+        assert_eq!(all.len(), CacheId::ALL.len());
+        assert_eq!(all.iter().find(|(id, _)| *id == CacheId::SocialPictures).unwrap().1.as_ref().unwrap().entries, 2);
+    });
+    crate::dataflow::verify(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/data-usage.md"), "data_usage_stats", &crate::dataflow::render_mermaid(&flow));
+}
+
+// spec: DEV-031
+#[test]
 fn dataflow_data_usage_clear() {
     let (p, _d) = places_with_caches("dataflow-clear");
     let flow = crate::dataflow::record(|| {

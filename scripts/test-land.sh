@@ -132,6 +132,19 @@ check "forge_024: the log file of a step holds its output" 'grep -Fq "mod_b::t_t
 export LAND_CHECK_CMD='test -f d.txt'
 expect "the checks run in the merged tree" 0 "landed broken" broken
 
+# DEV-098, #882: --coverage-report lists the new lines without a hit and never fails the landing
+git checkout -q -b cov1 origin/main
+mkdir -p src && printf 'a\nb\nc\nd\n' > src/cov.rs
+git add src/cov.rs && git commit -q -m "cov1 (Refs #1)" && git push -q origin cov1 && git checkout -q --detach
+export LAND_CHECK_CMD=true
+export LAND_COVERAGE_CMD='printf "SF:%s/src/cov.rs\nDA:1,3\nDA:2,0\nDA:3,0\nDA:4,1\nend_of_record\n" "$PWD" > "$LAND_COVERAGE_LCOV"'
+expect "dev_098: --coverage-report names the lines of the change that no test ran" 0 "src/cov.rs: 2-3 (2 of 4)" --coverage-report cov1
+branch cov2 c2.txt c2
+export LAND_COVERAGE_CMD='echo "instrumented run broke" >&2; exit 1'
+expect "dev_098: a failing instrumented run does not fail the landing" 0 "landed cov2" --coverage-report cov2
+check "dev_098: the failed instrumented run is said, not hidden" 'printf "%s" "$OUT" | grep -Fq "no lcov file was written"'
+unset LAND_COVERAGE_CMD
+
 # DEV-047, #685: the checks see the user's folders of the XDG standard as fresh empty ones, and a
 # landing fails when something writes a `shale` folder into them
 branch xdg1 x1.txt x1

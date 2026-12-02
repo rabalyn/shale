@@ -636,6 +636,19 @@ fn dev_029_dataflow_of_a_book_export() {
 
 // spec: DEV-026, DEV-029
 #[test]
+fn dev_029_dataflow_of_a_folder_export_to_a_file() {
+    let (_v, d) = handbook("dataflow-folder");
+    let out = test_dir::TestDir::new("dataflow-folder-out");
+    let file = out.join("pdf").join("Handbook.pdf");
+    let flow = crate::dataflow::record(|| {
+        crate::pdf::book_export::export_folder(&d, Path::new("Handbook"), &file, false, None).unwrap();
+    });
+    assert!(std::fs::read(&file).unwrap().starts_with(b"%PDF"));
+    crate::dataflow::verify(&dataflow_doc("pdf-export-folder.md"), "pdf_export_folder", &crate::dataflow::render_mermaid(&flow));
+}
+
+// spec: DEV-026, DEV-029
+#[test]
 fn dev_029_dataflow_of_a_note_export() {
     let (v, d) = handbook("dataflow-note");
     let rel = Path::new("Handbook/Getting started.md");

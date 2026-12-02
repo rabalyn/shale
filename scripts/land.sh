@@ -4,8 +4,8 @@
 # there and pushes `main` only when all of them pass. One landing at a time: a lock in the git
 # folder makes a second `land.sh` (another agent) wait.
 #
-#   scripts/land.sh [--release] [--no-env-tests] [--fail-fast] <branch>…
-#   scripts/land.sh --check-only [--release] [--no-env-tests] [--fail-fast] <branch>
+#   scripts/land.sh [--release] [--no-env-tests] [--coverage-report] [--fail-fast] <branch>…
+#   scripts/land.sh --check-only [--release] [--no-env-tests] [--coverage-report] [--fail-fast] <branch>
 #   scripts/land.sh --rerun-failed [--no-env-tests] <branch>
 #
 # Every failure in one run (FORGE-024, #859): the checks below all run even after one failed (keep-going,
@@ -23,6 +23,12 @@
 # the tests of `failed-tests.txt` (nextest filterset `binary_id(=ID) & test(=NAME)` for each, exact) and the
 # podman suites of `failed-suites.txt`, then updates the files; other failed steps (fmt, clippy, …) are
 # listed, not run again: fix them and run --check-only. It needs the record of the same branch.
+#
+# --coverage-report (DEV-098, #882): after the tests, one more step runs them again instrumented (`cargo llvm-cov nextest --lcov`, its
+# own target folder `<git dir>/land/target-cov`) and lists the lines the change added or changed in `src/**/*.rs` that no test ran
+# (`scripts/diff-coverage.sh`). A report only: the step never fails a landing or a check, it is skipped with a note when
+# `cargo llvm-cov` is missing, and the normal nextest step stays as it is (the instrumented run is an extra run, so it is opt-in).
+# LAND_COVERAGE_CMD replaces the llvm-cov command (it must write the lcov file named by $LAND_COVERAGE_LCOV; the test of this script).
 #
 # A branch is a local branch if one has the name, else `origin/<branch>`, else any commit.
 # The checks: every new commit names an issue (FORGE-008), a changed or removed property test changes
@@ -70,6 +76,7 @@ REMOTE=${LAND_REMOTE:-origin}
 LAND_SCRIPTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 RELEASE=no
 ENV_TESTS=yes
+COVERAGE_REPORT=no
 MODE=land
 KEEP_GOING=yes
 BRANCHES=()
@@ -77,6 +84,7 @@ for a in "$@"; do
   case $a in
     --release) RELEASE=yes ;;
     --no-env-tests) ENV_TESTS=no ;;
+    --coverage-report) COVERAGE_REPORT=yes ;;
     --check-only) MODE=check ;;
     --rerun-failed) MODE=rerun ;;
     --keep-going) KEEP_GOING=yes ;;
@@ -87,8 +95,8 @@ for a in "$@"; do
   esac
 done
 if [ ${#BRANCHES[@]} -eq 0 ]; then
-  echo "usage: scripts/land.sh [--release] [--no-env-tests] [--fail-fast] <branch>…" >&2
-  echo "       scripts/land.sh --check-only [--release] [--no-env-tests] <branch>" >&2
+  echo "usage: scripts/land.sh [--release] [--no-env-tests] [--coverage-report] [--fail-fast] <branch>…" >&2
+  echo "       scripts/land.sh --check-only [--release] [--no-env-tests] [--coverage-report] <branch>" >&2
   echo "       scripts/land.sh --rerun-failed [--no-env-tests] <branch>" >&2
   exit 2
 fi
@@ -371,6 +379,29 @@ nextest_steps() {
   return 0
 }
 
+# The diff coverage report (DEV-098, #882): the tests again, instrumented, then the lines of the change without a hit. It
+# returns 0 whatever happens (a report, never a failure), and says so when it cannot run.
+diff_coverage_report() {
+  local base=$1 lcov="$HOME_DIR/${P}diff-coverage.lcov" test_tmp
+  rm -f "$lcov"
+  if [ -n "${LAND_COVERAGE_CMD:-}" ]; then
+    LAND_COVERAGE_LCOV="$lcov" sh -c "$LAND_COVERAGE_CMD" || echo "note: the instrumented test run failed; the report uses what it wrote"
+  elif ! cargo llvm-cov --version >/dev/null 2>&1; then
+    echo "-- SKIPPED: the diff coverage report needs cargo-llvm-cov (cargo install cargo-llvm-cov --locked; rustup component add llvm-tools-preview)"
+    return 0
+  else
+    test_tmp=$(mktemp -d "${TMPDIR:-/tmp}/shale-land-cov-XXXXXX") || return 0
+    with_test_lock env TMPDIR="$test_tmp" CARGO_TARGET_DIR="$HOME_DIR/target-cov" cargo llvm-cov nextest --locked --no-fail-fast "${NEXTEST_THREADS[@]}" --lcov --output-path "$lcov" || echo "note: the instrumented test run failed; the report uses what it wrote"
+    rm -rf "$test_tmp"
+  fi
+  if [ -s "$lcov" ]; then
+    bash "$LAND_SCRIPTS/diff-coverage.sh" "$lcov" "$base" HEAD || echo "note: the report could not be made"
+  else
+    echo "note: no lcov file was written, no report"
+  fi
+  return 0
+}
+
 # The checks of FORGE-011 on the merged tree in the current folder, then the check of the user's
 # folders (DEV-047). Every test runs in the environment of XDG_SANDBOX.
 checks() {
@@ -383,6 +414,8 @@ checks() {
   [ ! -d "$real_config/containers" ] || ln -s "$real_config/containers" "$XDG_SANDBOX/config/containers"
   export XDG_CONFIG_HOME="$XDG_SANDBOX/config" XDG_DATA_HOME="$XDG_SANDBOX/data" XDG_CACHE_HOME="$XDG_SANDBOX/cache" XDG_STATE_HOME="$XDG_SANDBOX/state"
   touch "$XDG_SANDBOX/started"
+  # a missing git-lfs or curl fails the dataflow driving tests here instead of skipping them (DEV-026, #419)
+  export SHALE_REQUIRE_TOOLS=1
   # $2 is the list of checks: run_checks, or run_rerun for --rerun-failed
   ANY_FAILED=no
   "${2:-run_checks}" "$1" || rc=1
@@ -413,6 +446,7 @@ run_checks() {
     if [ -n "${LAND_NEXTEST_RUN_CMD:-}" ]; then
       nextest_steps "nextest run" || return 1
     fi
+    if [ "$COVERAGE_REPORT" = yes ]; then s "diff coverage report (DEV-098, report only)" diff_coverage_report "$base"; fi
     return 0
   fi
   s "commits name an issue (FORGE-008)" sh .forgejo/scripts/check-commit-issues.sh "$base" HEAD || return 1
@@ -442,6 +476,7 @@ run_checks() {
   set_nextest_threads
   echo "-- the tests: compiled by 'nextest build', run by 'nextest run' (no test leaves its temp folders, DEV-055; times in the JUnit report, FORGE-032)"
   nextest_steps "nextest run" "${NEXTEST_THREADS[@]}" || return 1
+  if [ "$COVERAGE_REPORT" = yes ]; then s "diff coverage report (DEV-098, report only)" diff_coverage_report "$base"; fi
   # the user guide builds as a website with its own settings (DEV-062, #831): the program's site export and Hugo, offline, no Pagefind
   s "the guide builds as a website (DEV-062)" sh scripts/userguide-site.sh --check || return 1
   # its tests only when the change touches the harness or the build, and with --release (BUILD-035, #449)
