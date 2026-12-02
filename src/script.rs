@@ -498,9 +498,9 @@ pub fn take_hints(ctx: &egui::Context) -> Vec<(String, egui::Rect)> {
 mod tests {
     use super::*;
 
-    // spec: DEV-098
+    // spec: DEV-099
     #[test]
-    fn dev_098_ctrl_is_a_real_ctrl_press_of_the_platform_and_cmd_the_command_key() {
+    fn dev_099_ctrl_is_a_real_ctrl_press_of_the_platform_and_cmd_the_command_key() {
         use eframe::egui::{Key, Modifiers};
         let ctrl_command = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
         // Linux and Windows: Ctrl is ctrl and command together, so both Ctrl+J and Ctrl+Z match
