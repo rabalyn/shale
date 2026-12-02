@@ -1021,6 +1021,9 @@ fn lettered_and_roman_lists_and_the_restarts_come_back_as_in_the_original() {
     // the number format of the first level of each list of the numbering part, and the starts
     let numbering = part(&trip.bytes, "word/numbering.xml");
     let doc = roxmltree::Document::parse(&numbering).unwrap();
+    fn w_val(n: roxmltree::Node) -> Option<String> {
+        n.attributes().find(|a| a.name() == "val").map(|a| a.value().to_string())
+    }
     let w = |n: roxmltree::Node, name: &str| n.children().find(|c| c.tag_name().name() == name).and_then(|c| c.attributes().find(|a| a.name() == "val").map(|a| a.value().to_string()));
     let mut formats: Vec<String> = doc
         .descendants()
@@ -1032,7 +1035,25 @@ fn lettered_and_roman_lists_and_the_restarts_come_back_as_in_the_original() {
     for want in ["decimal", "lowerLetter", "lowerRoman", "upperLetter"] {
         assert!(formats.contains(&want.to_string()), "a list of the first level is {want}: {formats:?}");
     }
-    assert!(numbering.contains("<w:startOverride w:val=\"5\""), "the list that starts at five restarts there: {} / {}", trip.text, &numbering[..numbering.len().min(1500)]);
+    // the start of the list a paragraph is in: the override of its `w:num`, else the start of its abstract list, at its level
+    let document = part(&trip.bytes, "word/document.xml");
+    let docx = roxmltree::Document::parse(&document).unwrap();
+    let started = |text: &str| -> Option<String> {
+        let p = docx.descendants().find(|p| p.tag_name().name() == "p" && p.descendants().filter(|t| t.tag_name().name() == "t").map(|t| t.text().unwrap_or("")).collect::<String>() == text)?;
+        let num_id = p.descendants().find(|n| n.tag_name().name() == "numId").and_then(|n| w_val(n))?;
+        let num = doc.descendants().find(|n| n.tag_name().name() == "num" && n.attributes().any(|a| a.name() == "numId" && a.value() == num_id))?;
+        let over = num
+            .descendants()
+            .find(|o| o.tag_name().name() == "lvlOverride" && o.attributes().any(|a| a.name() == "ilvl" && a.value() == "0"))
+            .and_then(|o| o.children().find(|c| c.tag_name().name() == "startOverride"))
+            .and_then(|c| w_val(c));
+        let abstract_id = num.children().find(|c| c.tag_name().name() == "abstractNumId").and_then(|c| w_val(c))?;
+        let abs = doc.descendants().find(|n| n.tag_name().name() == "abstractNum" && n.attributes().any(|a| a.name() == "abstractNumId" && a.value() == abstract_id))?;
+        let from_abstract = abs.children().find(|l| l.tag_name().name() == "lvl" && l.attributes().any(|x| x.name() == "ilvl" && x.value() == "0")).and_then(|l| l.children().find(|c| c.tag_name().name() == "start")).and_then(|c| w_val(c));
+        over.or(from_abstract)
+    };
+    assert_eq!(started("Starts at five").as_deref(), Some("5"), "the list that starts at five restarts there");
+    assert_eq!(started("Lettered first").as_deref(), Some("1"), "a list after another starts again at one");
 }
 
 // spec: DOCX-010
