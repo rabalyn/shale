@@ -33,8 +33,11 @@ fn stored(file: &std::path::Path) -> Vec<Event> {
     parse_ics(&crate::fsutil::read_to_string(file).unwrap())
 }
 
+/// An event's uid, start, end, RRULE, EXDATEs, RECURRENCE-ID and summary.
+type Shape = (String, i64, i64, Option<String>, Vec<i64>, Option<i64>, String);
+
 /// What matters of the events for these tests: a write adds a DTSTAMP line, which is not a change of the event.
-fn shape(evs: &[Event]) -> Vec<(String, i64, i64, Option<String>, Vec<i64>, Option<i64>, String)> {
+fn shape(evs: &[Event]) -> Vec<Shape> {
     let mut v: Vec<_> = evs.iter().map(|e| (e.uid.clone(), e.start, e.end, e.rrule.clone(), e.exdates.clone(), e.recurrence_id, e.summary.clone())).collect();
     v.sort();
     v
