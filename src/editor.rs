@@ -803,6 +803,13 @@ pub enum EditorAction {
     FilesChanged,
     /// `[[p Name` picked "new contact": make a contact note in the people folder
     CreatePerson(String),
+    /// `[[Name` picked "＋ Create “Name”" (EDIT-001): the link `[[Name]]` is written, make the note now; the
+    /// window names it like a click on a red link (LINK-005) and points the link at it. `cursor` is the char
+    /// index just after the link, where the text cursor is.
+    CreateLinkedNote {
+        name: String,
+        cursor: usize,
+    },
     /// `[[Note#^` picked a block without an ID: write ` ^id` at the end of its line in `note`, as long as the line still reads `text` (LINK-009)
     AddBlockId {
         note: String,
@@ -903,6 +910,8 @@ pub struct NoteEditor {
     cite_cache: cite::Cache,
     /// the citation or reference whose peek was pinned with Ctrl+click: the byte it stands at and where the pointer was
     peeked: Option<(usize, Pos2)>,
+    /// The fix of the malformed label that starts at this byte, done by the next frame (EDIT-199)
+    label_fix: Option<usize>,
     /// Put the cursor here (char index) on the next frame and scroll to it.
     pub pending_cursor: Option<usize>,
     /// The key "Paste as Markdown" was pressed: the next frame pastes the clipboard's web page as Markdown (CLIP-056).
@@ -1033,6 +1042,7 @@ impl NoteEditor {
             thesis: Arc::default(),
             cite_cache: Default::default(),
             peeked: None,
+            label_fix: None,
             pending_cursor: None,
             paste_markdown: false,
             pending_mark_end: None,
@@ -1338,6 +1348,26 @@ impl NoteEditor {
         new.replace_range(e.range.clone(), &e.with);
         let at = e.range.start + e.with.len();
         self.commit(ui, text, new, at..at, hist);
+        true
+    }
+
+    /// The one-click fix of the malformed label that starts at byte `at` (EDIT-199): the caption after the embed goes
+    /// into the link (`![[a.svg|Caption]]{#fig:caption}`), as one undo step; the cursor stands behind the label. The label is
+    /// found again in the text as it is now, so a text that changed since the peek is not fixed by a stale range. True when
+    /// the text changed.
+    fn apply_label_fix(&mut self, ui: &Ui, text: &mut String, at: usize, hist: &mut crate::undo::History) -> bool {
+        let Some((range, to)) = markdown::citations::malformed_labels(text).into_iter().find(|m| m.range.start == at).and_then(|m| m.fix) else { return false };
+        let mut new = text.clone();
+        new.replace_range(range.clone(), &to);
+        hist.checkpoint(text);
+        let before = std::mem::replace(text, new);
+        let cursor = CCursorRange::one(CCursor::new(markdown::byte_to_char(text, range.start + to.len())));
+        hist.checkpoint(text);
+        self.record_edit(ui.ctx(), &before, text, cursor);
+        self.last_cursor = None;
+        // the click on the button took the keyboard from the text box: give it back
+        ui.ctx().memory_mut(|m| m.request_focus(self.id));
+        ui.ctx().request_repaint();
         true
     }
 
@@ -2019,13 +2049,18 @@ impl NoteEditor {
             return;
         };
         let view = self.thesis.clone();
+        let mut fix = false;
         egui::Area::new(self.id.with("peek")).order(egui::Order::Foreground).fixed_pos(pos + Vec2::new(0.0, 14.0)).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                cite::peek_ui(ui, mark, &view);
+                fix = cite::peek_ui(ui, mark, &view, true);
                 ui.label(egui::RichText::new("Esc closes").small().color(theme::palette().faint));
             });
         });
-        if clicked_away {
+        if fix {
+            self.label_fix = Some(at);
+            self.peeked = None;
+            ui.ctx().request_repaint();
+        } else if clicked_away {
             self.peeked = None;
         }
     }
@@ -2175,6 +2210,12 @@ impl NoteEditor {
         }
         if let Some(e) = self.formula_request.take() {
             if self.apply_formula(ui, text, &e, undo.of(rel)) {
+                changed = true;
+                self.refresh_links(text, vault, rel);
+            }
+        }
+        if let Some(at) = self.label_fix.take() {
+            if self.apply_label_fix(ui, text, at, undo.of(rel)) {
                 changed = true;
                 self.refresh_links(text, vault, rel);
             }
@@ -3109,8 +3150,11 @@ impl NoteEditor {
                 // a citation or a reference: its entry or number in a tooltip, and Ctrl+click keeps it open (EDIT-125)
                 if let Some(mark) = cite::at(&cite_marks_now, byte) {
                     let (shown, view) = (mark.clone(), self.thesis.clone());
-                    resp.clone().on_hover_ui_at_pointer(|ui| cite::peek_ui(ui, &shown, &view));
-                    if resp.clicked() && modifiers.command {
+                    resp.clone().on_hover_ui_at_pointer(|ui| {
+                        cite::peek_ui(ui, &shown, &view, false);
+                    });
+                    // a right click on a label with a fix keeps the peek open too: it has the button of the fix (EDIT-199)
+                    if (resp.clicked() && modifiers.command) || (resp.secondary_clicked() && mark.fix.is_some()) {
                         self.peeked = Some((mark.range.start, hp));
                     }
                 }
@@ -3434,7 +3478,7 @@ mod tests {
         }
 
         /// Press and release the mouse on the text painted last frame as `label` (two frames).
-        fn click_text(&mut self, ed: &mut NoteEditor, text: &mut String, vault: &Vault, rel: &Path, label: &str) -> (bool, Option<EditorAction>) {
+        pub(super) fn click_text(&mut self, ed: &mut NoteEditor, text: &mut String, vault: &Vault, rel: &Path, label: &str) -> (bool, Option<EditorAction>) {
             let p = self.rects.iter().find(|(t, _)| t == label).unwrap_or_else(|| panic!("“{label}” is not on screen: {:?}", self.texts)).1.center();
             self.frame(ed, text, vault, rel, click_events(p, true));
             self.frame(ed, text, vault, rel, click_events(p, false))
@@ -5043,6 +5087,32 @@ mod tests {
         let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
         h.frame(&mut ed, &mut text, &v, rel, vec![enter]);
         assert_eq!(text, "See [[Notes and links]]");
+    }
+
+    // spec: EDIT-001
+    #[test]
+    fn edit_001_the_last_entry_of_the_list_writes_the_link_and_asks_for_the_note() {
+        let (v, _d) = vault_for_tests("ac-create");
+        let rel = Path::new("Start here.md");
+        let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let mut text = String::new();
+        let mut ed = NoteEditor::new(egui::Id::unique("ac-create"));
+        ed.request_focus = true;
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("See [[Zebra crossing".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        assert_eq!(ed.assist.ac_labels, ["＋ Create “Zebra crossing”"], "a name that is no note offers to create it");
+        let (_, act) = h.frame(&mut ed, &mut text, &v, rel, vec![enter.clone()]);
+        assert_eq!(text, "See [[Zebra crossing]]");
+        assert!(matches!(act, Some(EditorAction::CreateLinkedNote { name, cursor }) if name == "Zebra crossing" && cursor == "See [[Zebra crossing]]".chars().count()));
+        // a note that exists is only linked
+        let mut text = String::new();
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("[[Notes and l".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        let (_, act) = h.frame(&mut ed, &mut text, &v, rel, vec![enter]);
+        assert_eq!(text, "[[Notes and links]]");
+        assert!(act.is_none());
     }
 
     // spec: EDIT-001

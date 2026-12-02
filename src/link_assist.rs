@@ -402,6 +402,9 @@ impl LinkAssist {
                         }
                     }
                     self.set_cursor_byte(ui, text, cursor_at);
+                    if !exists && !self.ac_people && action.is_none() {
+                        action = Some(EditorAction::CreateLinkedNote { name: name.clone(), cursor: markdown::byte_to_char(text, cursor_at) });
+                    }
                     changed = true;
                     self.ac_active = false;
                 }
