@@ -81,12 +81,21 @@ pub fn note_path(p: &str) -> Option<PathBuf> {
     (p.to_lowercase().ends_with(".md") && !matches!(first.as_str(), ".git" | ".shale")).then_some(path)
 }
 
-/// The path of a file a redaction may remove (SEC-032): a file below the media folder or the trash.
-pub fn file_path(p: &str) -> Option<PathBuf> {
+/// The path of a file a redaction may remove (SEC-032): a file below the media folder, the trash or the addons folder `addons`
+/// (vault-relative, empty for none; the files of a saved chat are in `<addons>/<chat folder>/data/`, CHAT-444).
+pub fn file_path(p: &str, addons: &str) -> Option<PathBuf> {
     let path = plain(p)?;
     let mut parts = path.components();
     let first = parts.next()?.as_os_str().to_string_lossy().into_owned();
-    (parts.next().is_some() && (first == crate::media::MEDIA_DIR || first == crate::vault::TRASH_DIR)).then_some(path)
+    let below_addons = !addons.is_empty() && path.starts_with(addons);
+    (parts.next().is_some() && (first == crate::media::MEDIA_DIR || first == crate::vault::TRASH_DIR || below_addons)).then_some(path)
+}
+
+/// The addons folder of the vault at `vault` as a vault-relative path (what [`file_path`] takes), from its settings; empty when
+/// the setting is no usable folder name.
+pub fn addons_of(vault: &Path) -> String {
+    let settings = crate::site_export::rules::read_settings(vault).unwrap_or_default();
+    crate::addons::path::check_addons_name(&settings.addons_folder).ok().map(|p| crate::vault::rel_to_string(p.as_path())).unwrap_or_default()
 }
 
 /// `rel` (already plain, see [`note_path`], [`file_path`]) below the vault, only when no part of it is a symbolic link
@@ -241,13 +250,13 @@ struct Targets<'a> {
     files: BTreeSet<String>,
 }
 
-fn targets(reds: &[Redaction]) -> Targets<'_> {
+fn targets<'a>(reds: &'a [Redaction], addons: &str) -> Targets<'a> {
     let mut t = Targets { notes: BTreeMap::new(), files: BTreeSet::new() };
     for r in reds {
         for p in r.note_paths().filter(|p| note_path(p).is_some()) {
             t.notes.entry(p.clone()).or_default().push(r);
         }
-        t.files.extend(r.files.iter().filter(|p| file_path(p).is_some()).cloned());
+        t.files.extend(r.files.iter().filter(|p| file_path(p, addons).is_some()).cloned());
     }
     t
 }
@@ -391,7 +400,7 @@ fn tips(refs: &[(String, String)]) -> Vec<String> {
 
 /// Look through the history for what the deletions left.
 pub fn assess(repo: &Repo, reds: &[Redaction]) -> Result<Assessment, String> {
-    let t = targets(reds);
+    let t = targets(reds, &addons_of(&repo.vault));
     let refs = commit_refs(repo)?;
     let s = scan(repo, &t, &tips(&refs))?;
     let bad: Vec<&Seen> = s.commits.iter().filter(|c| c.bad(&s.fixed)).collect();
@@ -444,7 +453,7 @@ fn meta_of(repo: &Repo, sha: &str) -> Result<Meta, String> {
 /// Rewrite every ref so that no commit holds the text or the files of the deletions. Nothing is changed when no
 /// commit does. The refs are moved at the end; the old ones are returned for [`restore`].
 pub fn rewrite(repo: &Repo, reds: &[Redaction]) -> Result<Rewritten, String> {
-    let t = targets(reds);
+    let t = targets(reds, &addons_of(&repo.vault));
     let refs = commit_refs(repo)?;
     let s = scan(repo, &t, &tips(&refs))?;
     if !s.commits.iter().any(|c| c.bad(&s.fixed)) {
@@ -718,6 +727,7 @@ struct Entry {
 /// The text of the notes and the files of the deletions are taken out of the working tree. A path that is not a note
 /// of the vault or a file below `z_media/` or `.trash/` (SEC-032), or that goes through a symbolic link, is skipped.
 pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
+    let addons = addons_of(vault);
     for r in reds {
         for p in r.note_paths() {
             let Some(abs) = note_path(p).and_then(|rel| confined(vault, &rel)) else { continue };
@@ -727,7 +737,7 @@ pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
             }
         }
         for f in &r.files {
-            let Some(abs) = file_path(f).and_then(|rel| confined(vault, &rel)) else { continue };
+            let Some(abs) = file_path(f, &addons).and_then(|rel| confined(vault, &rel)) else { continue };
             if !std::fs::symlink_metadata(&abs).is_ok_and(|m| m.is_file()) {
                 continue;
             }
@@ -747,7 +757,7 @@ fn really_rewritten(repo: &Repo, reds: &[Redaction], before: Option<&str>, their
     if before.is_some_and(|b| repo.run(&os(&["merge-base", "--is-ancestor", b, theirs])).is_ok_and(|o| o.ok)) {
         return Ok(false);
     }
-    let t = targets(reds);
+    let t = targets(reds, &addons_of(&repo.vault));
     let s = scan(repo, &t, &[theirs.to_string()])?;
     Ok(!s.commits.iter().any(|c| c.bad(&s.fixed)))
 }
