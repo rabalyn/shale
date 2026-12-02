@@ -10,6 +10,7 @@
 use super::ShaleApp;
 use crate::addons::migrate::{self, journal, Inputs, Report};
 use crate::busy::{self, Key};
+use crate::gitsync;
 use crate::gitsync::history::{self, Outcome, Reason, Request};
 use eframe::egui;
 use std::collections::HashSet;
@@ -36,11 +37,18 @@ pub struct MoveState {
     pub now: bool,
     /// What the last run said, for Settings → Vault.
     pub last: Option<String>,
+    /// The last run, or the one before it, left files that could not be moved (the list is kept in the device-local state).
+    pub left_over: bool,
     /// The warning "update Shale" was shown for this vault.
     warned: bool,
 }
 
 impl MoveState {
+    /// Settings → Vault shows Move now while something is going on or there is something to say or to try again (ADDON-030).
+    pub fn shows_button(&self) -> bool {
+        self.running() || self.last.is_some() || self.left_over
+    }
+
     pub fn running(&self) -> bool {
         self.job.is_some()
     }
@@ -83,6 +91,7 @@ impl ShaleApp {
             return;
         }
         self.addons_move.looked_at = Some(uid);
+        self.addons_move.left_over = !migrate::retry::read(&root).is_empty();
         if migrate::needs_update(&self.vdata.settings) {
             if !self.addons_move.warned {
                 self.addons_move.warned = true;
@@ -126,6 +135,10 @@ impl ShaleApp {
                 let report = migrate::run(&job_root, &inputs, &skip, &cancel, &|done, total| labeller.step(&format!("{done} of {total}")))?;
                 let paths = paths_of(&report);
                 let snapshot = match (&repo, &hist) {
+                    // a vault with its own git: one commit that holds the old and the new places of everything that moved, the data files
+                    // included, made before the next sync (ADDON-023)
+                    (Some(repo), Some((git, vault, _, opts))) if !paths.is_empty() && repo.git_dir.is_none() => gitsync::commit_move(git, vault, opts, &paths),
+                    // without git: one snapshot of the notes in the history of its own
                     (Some(repo), Some((.., opts))) if !paths.is_empty() => history::snapshot_held(repo, opts, &Request::new(Reason::Move, paths)).map(|o| match o {
                         Outcome::Committed(id) => Some(id),
                         Outcome::Unchanged | Outcome::Busy(_) => None,
@@ -207,6 +220,7 @@ impl ShaleApp {
             self.toast(e);
         }
         self.save_config();
+        self.addons_move.left_over = !report.retry.is_empty();
         if report.is_idle() {
             self.addons_move.last = Some("Nothing is outside the addons folder: there is nothing to move.".into());
         } else {

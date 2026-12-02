@@ -220,7 +220,7 @@ mod tests {
         assert!(v.notes.is_empty() && !d.join("Chat").exists());
     }
 
-    // spec: CHAT-409, CHAT-013, CHAT-434
+    // spec: CHAT-409, CHAT-013, CHAT-434, ADDON-014
     #[test]
     fn the_messages_of_a_day_go_into_one_note_of_the_room_in_the_folder_of_its_month_and_a_new_day_makes_a_new_note() {
         let (mut v, _d) = vault("chat-auto-days");

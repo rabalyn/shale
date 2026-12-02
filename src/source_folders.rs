@@ -210,7 +210,7 @@ mod tests {
         assert!(list.iter().all(|f| f.source != Source::Chat && f.folder != "../outside"), "{list:?}");
     }
 
-    // spec: ADDON-019
+    // spec: ADDON-019, NAV-076
     #[test]
     fn addon_019_every_source_has_its_folder_below_the_addons_folder_of_the_vault() {
         let dir = test_dir::TestDir::new("srcfolders-addons");

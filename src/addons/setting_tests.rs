@@ -21,7 +21,7 @@ fn addon_008_a_valid_folder_is_stored_as_the_checked_name() {
     assert_eq!(change(&d, &mut data.settings, "addons", &sources), Outcome::Changed, "back to the default");
 }
 
-// spec: ADDON-008
+// spec: ADDON-008, ADDON-006
 #[test]
 fn addon_008_an_invalid_folder_keeps_the_old_one_and_says_why() {
     let (d, mut data) = vault("addons-field-bad");

@@ -54,7 +54,7 @@ pub fn save_private(vault_root: &Path, dir: &Path, name: &str, data: &[u8], reus
 mod tests {
     use super::*;
 
-    // spec: ADDON-014
+    // spec: ADDON-014, CHAT-425
     #[test]
     fn a_file_is_saved_in_the_folder_named_a_taken_name_gets_a_number_and_equal_bytes_are_reused() {
         let d = test_dir::TestDir::new("media-in-folder");

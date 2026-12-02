@@ -139,11 +139,14 @@ fn addon_023_an_interrupted_move_is_taken_up_at_the_start_before_any_sync() {
 
 // spec: ADDON-023
 #[test]
-fn addon_023_the_move_is_one_entry_of_the_history_after_the_state_before_it() {
+fn addon_023_in_a_vault_with_git_the_move_is_one_commit_of_all_moved_paths_data_files_included() {
     let _cfg = crate::config::testing::TestConfig::new("addons-move-history");
     let d = old_vault("addons-move-history");
     assert!(std::process::Command::new("git").arg("-C").arg(&*d).args(["init", "--quiet"]).envs(hermetic().env.iter().cloned()).status().unwrap().success());
     crate::gitsync::known::trust(&d).unwrap();
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&*d).args(["-c", "user.name=T", "-c", "user.email=t@t"]).args(args).envs(hermetic().env.iter().cloned()).status().unwrap().success());
+    git(&["add", "-A"]);
+    git(&["commit", "--quiet", "-m", "before"]);
     let mut app = app_on(&d);
     app.history.on = true;
     app.history.fake_now = Some(1_000);
@@ -156,6 +159,12 @@ fn addon_023_the_move_is_one_entry_of_the_history_after_the_state_before_it() {
     // (the vault's own repository has a start already, SYNC-044)
     assert_eq!(metas.first().map(|m| m.reason), Some(Some(Reason::Move)), "one entry for the move: {metas:?}");
     assert_eq!(metas[0].subject, migrate::COMMIT_SUBJECT);
+    assert_eq!(metas.iter().filter(|m| m.reason == Some(Reason::Move)).count(), 1);
+    // the commit holds the old and the new places of the note, of its attachment and of the note that linked to it
+    let shown = repo.run_for_test(&["show", "--name-only", "--no-renames", "--format=", "HEAD"]);
+    for want in ["Mail/2026-12-01 Hello.md", "addons/Mail/2026/11/2026-12-01 Hello.md", "z_media/2026/11/att.pdf", "addons/Mail/data/2026/11/2026-12-01 Hello files/att.pdf", "Home.md"] {
+        assert!(shown.lines().any(|l| l == want), "{want} is in the commit: {shown}");
+    }
 }
 
 // spec: ADDON-008
@@ -197,6 +206,10 @@ fn addon_030_the_button_in_settings_vault_runs_the_move_again_and_the_line_besid
     let mut hl = Headless::new();
     hl.frames(&mut app, 3);
     app.open_settings(SettingsTab::Vault);
+    hl.frames(&mut app, 3);
+    assert!(hl.try_label(&mut app, "Move now").is_none(), "the button is not on a page while there is nothing to say or to try again");
+    // a run has said something (here that there was nothing to move): the button is there
+    app.addons_move.last = Some("Nothing is outside the addons folder: there is nothing to move.".into());
     hl.frames(&mut app, 3);
     // something was left outside the addons folder after the start (an older Shale wrote it)
     put(&d, "Mail/2026-12-02 Late.md", "---\ntype: email\ndate: 2026-12-02 09:00\nimported: 2026-12-02\n---\n\n# Late\n");

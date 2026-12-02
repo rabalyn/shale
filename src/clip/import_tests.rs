@@ -419,7 +419,7 @@ fn clip_081_the_title_is_not_repeated_when_the_note_starts_with_the_same_heading
     }
 }
 
-// spec: ADDON-017
+// spec: ADDON-017, CLIP-012
 #[test]
 fn addon_017_the_note_goes_to_the_month_of_the_capture_time_below_the_clip_folder_and_keeps_its_name() {
     let vault = TestDir::new("clip-month");
@@ -463,7 +463,7 @@ fn addon_018_the_pictures_go_to_data_month_and_the_files_folder_of_the_note_name
     assert!(!vault.path().join("z_media").exists());
 }
 
-// spec: ADDON-006, ADDON-004
+// spec: ADDON-006, ADDON-004, ADDON-017
 #[test]
 fn addon_006_a_clip_path_that_fails_the_check_on_use_writes_nothing_and_names_the_setting() {
     let dir = TestDir::new("clip-refused");
