@@ -119,8 +119,7 @@ impl Client {
         crate::fsutil::create_new_private(&copy.0, &bytes).map_err(|e| Error::Refused(format!("the file cannot be copied: {e}")))?;
         drop(bytes);
         let fields = form_fields(meta);
-        let refs: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let r = self.request("POST", "/api/documents/post_document/", &Body::Form { path: &copy.0, mime: mime_of(&ext), fields: &refs }, 0, MAX_SMALL_JSON)?;
+        let r = self.request("POST", "/api/documents/post_document/", &Body::Form { path: copy.0.clone(), mime: mime_of(&ext).to_string(), fields }, 0, MAX_SMALL_JSON)?;
         let task: String = serde_json::from_slice(&r.body).map_err(|_| Error::Parse("the answer to the upload is not a task id".into()))?;
         if task.is_empty() || task.len() > 64 || !task.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
             return Err(Error::Parse("the task id of the upload is not one".into()));
@@ -165,22 +164,22 @@ impl Client {
 }
 
 /// The text fields of an upload form.
-fn form_fields(meta: &UploadMeta) -> Vec<(&'static str, String)> {
+fn form_fields(meta: &UploadMeta) -> Vec<(String, String)> {
     let mut f = Vec::new();
     if let Some(t) = meta.title.as_deref().map(crate::remote_text::plain_name).filter(|t| !t.is_empty()) {
-        f.push(("title", t));
+        f.push(("title".into(), t));
     }
     if let Some(c) = meta.created.as_deref().filter(|c| c.len() == 10 && c.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() })) {
-        f.push(("created", c.to_string()));
+        f.push(("created".into(), c.to_string()));
     }
     if let Some(c) = meta.correspondent {
-        f.push(("correspondent", c.to_string()));
+        f.push(("correspondent".into(), c.to_string()));
     }
     if let Some(t) = meta.document_type {
-        f.push(("document_type", t.to_string()));
+        f.push(("document_type".into(), t.to_string()));
     }
     for t in &meta.tags {
-        f.push(("tags", t.to_string()));
+        f.push(("tags".into(), t.to_string()));
     }
     f
 }

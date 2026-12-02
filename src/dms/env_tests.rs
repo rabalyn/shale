@@ -75,7 +75,7 @@ fn client(dir: &test_dir::TestDir) -> Client {
         .unwrap_or_else(|e| panic!("Paperless does not answer: {e}. {HELP}"));
     assert_eq!(r.status, 200);
     let token: Value = serde_json::from_slice(&r.body).unwrap();
-    Client::new(&server(), Secret::new(token["token"].as_str().expect("a token")), dir.path().join("spool")).unwrap()
+    Client::new(&server(), Secret::new(token["token"].as_str().expect("a token"))).unwrap().with_temp(dir.path().join("spool"))
 }
 
 /// A one-page PDF with a line of text that is different on every run (so it is never a duplicate of an earlier run).
@@ -132,7 +132,7 @@ fn dms_013_the_client_checks_the_version_searches_titles_and_lists_names_on_the_
     assert!(c.names(Names::Correspondents).unwrap().values().any(|n| n == "Müller & Söhne GmbH"));
     assert_eq!(c.names(Names::Tags).unwrap().len(), 5);
     // a wrong token is refused in words
-    let bad = Client::new(&server(), Secret::new("not-a-token"), dir.path().join("spool")).unwrap();
+    let bad = Client::new(&server(), Secret::new("not-a-token")).unwrap();
     assert_eq!(bad.check_version(), Err(Error::Unauthorized));
 }
 
