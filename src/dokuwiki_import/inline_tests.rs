@@ -1,4 +1,4 @@
-//! IMP-081 (inline text), IMP-082 (links), IMP-083 (media) of the DokuWiki import.
+//! IMP-092 (inline text), IMP-093 (links), IMP-094 (media) of the DokuWiki import.
 
 use super::inline::{Cx, Finding, Inline, MediaLink};
 use super::names::Names;
@@ -39,9 +39,9 @@ fn md(text: &str) -> String {
     line_on("wiki:start", text).0
 }
 
-// spec: IMP-081
+// spec: IMP-092
 #[test]
-fn imp_081_emphasis_monospace_and_underline_are_converted_and_the_rest_is_kept_literally() {
+fn imp_092_emphasis_monospace_and_underline_are_converted_and_the_rest_is_kept_literally() {
     assert_eq!(md("**bold** //italic// ''mono'' <del>gone</del>"), "**bold** *italic* `mono` ~~gone~~");
     assert_eq!(md("__under__ and <sub>2</sub><sup>3</sup>"), "<u>under</u> and <sub>2</sub><sup>3</sup>");
     assert!(line_on("p", "__under__").1.iter().any(|f| matches!(f, Finding::Lossy(w) if w.contains("underlined"))));
@@ -56,9 +56,9 @@ fn imp_081_emphasis_monospace_and_underline_are_converted_and_the_rest_is_kept_l
     assert_eq!(md("first\\\\ second"), "first\\\nsecond");
 }
 
-// spec: IMP-082
+// spec: IMP-093
 #[test]
-fn imp_082_internal_links_resolve_as_dokuwiki_does_and_name_the_note_by_its_path() {
+fn imp_093_internal_links_resolve_as_dokuwiki_does_and_name_the_note_by_its_path() {
     // in the namespace of the page; from the root; relative with . and ..; the start page of a namespace
     assert_eq!(md("[[printers]]"), "[[Docs/wiki/printers]]");
     assert_eq!(md("[[Printers|the printers]]"), "[[Docs/wiki/printers|the printers]]");
@@ -74,9 +74,9 @@ fn imp_082_internal_links_resolve_as_dokuwiki_does_and_name_the_note_by_its_path
     assert_eq!(md("[[:Wiki:Sub:Deep]]"), "[[Docs/wiki/sub/deep]]");
 }
 
-// spec: IMP-082
+// spec: IMP-093
 #[test]
-fn imp_082_a_link_to_a_page_that_is_not_in_the_source_is_kept_and_reported() {
+fn imp_093_a_link_to_a_page_that_is_not_in_the_source_is_kept_and_reported() {
     let (text, findings) = line_on("wiki:start", "[[missing:page|Gone]] and [[nowhere]]");
     assert_eq!(text, "[[page|Gone]] and [[nowhere]]");
     assert_eq!(findings.len(), 2, "{findings:?}");
@@ -87,9 +87,9 @@ fn imp_082_a_link_to_a_page_that_is_not_in_the_source_is_kept_and_reported() {
     assert!(matches!(&findings[0], Finding::Broken(w) if w.contains("above the root")), "{findings:?}");
 }
 
-// spec: IMP-082
+// spec: IMP-093
 #[test]
-fn imp_082_external_mail_interwiki_and_share_links() {
+fn imp_093_external_mail_interwiki_and_share_links() {
     assert_eq!(md("[[https://example.org/a b|Example (site)]]"), "[Example (site)](https://example.org/a%20b)");
     assert_eq!(md("[[https://example.org]]"), "[https://example.org](https://example.org)");
     assert_eq!(md("[[ada@example.org|Ada]] <ada@example.org>"), "[Ada](mailto:ada@example.org) <ada@example.org>");
@@ -102,9 +102,9 @@ fn imp_082_external_mail_interwiki_and_share_links() {
     assert!(matches!(&findings[0], Finding::Lossy(w) if w.contains("Windows shares")), "{findings:?}");
 }
 
-// spec: IMP-083
+// spec: IMP-094
 #[test]
-fn imp_083_images_become_embeds_with_their_width_and_other_files_links() {
+fn imp_094_images_become_embeds_with_their_width_and_other_files_links() {
     assert_eq!(md("{{logo.png}}"), "![[z_media/2026/12/wiki-logo.png]]");
     assert_eq!(md("{{:top.png?200}}"), "![[z_media/2026/12/top.png|200]]");
     assert_eq!(md("{{:wiki:logo.png?300x100&nolink}}"), "![[z_media/2026/12/wiki-logo.png|300]]");
@@ -121,9 +121,9 @@ fn imp_083_images_become_embeds_with_their_width_and_other_files_links() {
     assert!(matches!(&findings[0], Finding::Broken(w) if w.contains("missing.png")), "{findings:?}");
 }
 
-// spec: IMP-081
+// spec: IMP-092
 #[test]
-fn imp_081_a_table_cell_escapes_its_bars_even_inside_a_link() {
+fn imp_092_a_table_cell_escapes_its_bars_even_inside_a_link() {
     let w = world();
     let cx = Cx { id: "wiki:start", names: &w.names, pages: &w.pages, media: &w.media, interwiki: &w.interwiki };
     let mut inl = Inline::new(&cx);

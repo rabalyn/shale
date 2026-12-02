@@ -1,4 +1,4 @@
-//! The files of the XWiki test stack (`tests/xwiki-env/`, DEV-098, #867): what can be checked without
+//! The files of the XWiki test stack (`tests/xwiki-env/`, DEV-100, #867): what can be checked without
 //! starting it. The stack itself and the suite against it are `src/xwiki_env_tests.rs`.
 
 use std::fs;
@@ -8,9 +8,9 @@ fn read(path: &str) -> String {
     fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-// spec: DEV-098, XWIKI-043
+// spec: DEV-100, XWIKI-043
 #[test]
-fn dev_098_the_stack_is_the_pinned_lts_listens_on_loopback_only_and_takes_the_lock() {
+fn dev_100_the_stack_is_the_pinned_lts_listens_on_loopback_only_and_takes_the_lock() {
     let compose = read("tests/xwiki-env/compose.yaml");
     let script = read("tests/xwiki-env/xwiki-env.sh");
     // the stock image of the current LTS and PostgreSQL, both with a full version and no `latest`
@@ -34,9 +34,9 @@ fn dev_098_the_stack_is_the_pinned_lts_listens_on_loopback_only_and_takes_the_lo
     assert!(readme.contains("17.10.15") && readme.contains("127.0.0.1") && readme.contains("2 GB"), "the README names the version, the address and the memory");
 }
 
-// spec: DEV-098
+// spec: DEV-100
 #[test]
-fn dev_098_the_secrets_stay_in_the_stack_folder_and_out_of_git_and_the_settings() {
+fn dev_100_the_secrets_stay_in_the_stack_folder_and_out_of_git_and_the_settings() {
     let ignore = read(".gitignore");
     assert!(ignore.lines().any(|l| l == "/tests/xwiki-env/.work/"), "the folder with the xwiki.cfg is not committed");
     // nothing of the stack or its suite reads or writes the user's settings, keyring or config folder (DEV-047)

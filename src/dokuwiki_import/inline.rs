@@ -1,4 +1,4 @@
-//! The inline part of DokuWiki syntax to Markdown (IMP-081, IMP-082, IMP-083, IMP-085): emphasis, monospace, links of every kind,
+//! The inline part of DokuWiki syntax to Markdown (IMP-092, IMP-093, IMP-094, IMP-096): emphasis, monospace, links of every kind,
 //! images and files, footnotes and the plugin markup that can stand in a line. Links and images are lifted out of the line first
 //! (so a `//` in an address is no italics and a `_` in a name no emphasis), the rest is converted, then they are put back.
 
@@ -18,7 +18,7 @@ pub struct MediaLink {
     pub image: bool,
 }
 
-/// What the converter found that the person should know about (IMP-086).
+/// What the converter found that the person should know about (IMP-097).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Finding {
     /// markup of a plugin (or anything else) that is not known: it stays in the note as text

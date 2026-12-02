@@ -240,7 +240,7 @@ ZAM_DOWN="zammad reset"
 XW_UP="xwiki up"
 XW_RUN="cargo test --locked -- --ignored xwiki_env --test-threads=1"
 XW_DOWN="xwiki reset"
-run_case "an XWiki list starts only the XWiki stack, no image (DEV-098)" \
+run_case "an XWiki list starts only the XWiki stack, no image (DEV-100)" \
   "$WARM,$XW_DOWN,$XW_UP,$XW_RUN,$XW_DOWN" "SHALE_ENV_TESTS_SUITES=xwiki_env"
 run_case "a Zammad list starts only the Zammad stack, no image (ZAM-088)" \
   "$WARM,$ZAM_DOWN,$ZAM_UP,$ZAM_RUN,$ZAM_DOWN" "SHALE_ENV_TESTS_SUITES=zammad::env_tests"

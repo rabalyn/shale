@@ -1,7 +1,7 @@
 name: shale-xwiki-env
 
 # A stock XWiki Standard (no extension installed beyond what the image ships) on PostgreSQL: the server the XWiki
-# export of Shale (XWIKI-001...) is tested against. The version is the current LTS (DEV-098); `up` writes
+# export of Shale (XWIKI-001...) is tested against. The version is the current LTS (DEV-100); `up` writes
 # `.work/xwiki.cfg` (the image's own xwiki.cfg plus the password of `superadmin`) before it starts the containers.
 services:
   db:

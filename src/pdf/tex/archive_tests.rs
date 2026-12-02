@@ -314,7 +314,7 @@ fn the_root_folder_of_an_archive_is_stepped_into_only_when_it_is_the_only_thing(
     assert_eq!(single_root(&e), e.to_path_buf(), "a folder named tex is the set's own folder, not a wrapper");
 }
 
-// spec: IMP-078
+// spec: IMP-089
 #[test]
 fn a_plain_tar_is_unpacked_with_the_same_checks_as_a_tar_gz() {
     let mut tar: Vec<u8> = [tar_entry("data/", b'5', b""), tar_entry("data/pages/a.txt", b'0', b"====== A ======\n")].concat();

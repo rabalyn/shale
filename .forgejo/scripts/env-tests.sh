@@ -21,7 +21,7 @@
 #       `setup-certs.sh` of the mail and CalDAV stacks (the fence and the fresh profile of the UI tests, DEV-084 to DEV-087: it builds the
 #       image of `tests/ui-env/` and needs no stack), `matrix_env` for `src/matrix/`,
 #       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file), `zammad::env_tests` for `src/zammad/` and
-#       `tests/zammad-env/` (the Zammad client against a real Zammad 7.2 in a podman stack, ZAM-088, about 4 GB of memory; the Forgejo runner has not been tried with its stack, #855, so the tag CI does not run it; land.sh runs it whenever those files change), `xwiki_env` for `src/xwiki_export/`, `src/xwiki_env_tests.rs` and `tests/xwiki-env/` (the XWiki export against a stock XWiki 17.10 LTS in a podman stack, DEV-098, about 2 GB of memory; the tag CI does not run it, like Zammad's: not tried on the runner); all ten when
+#       `tests/zammad-env/` (the Zammad client against a real Zammad 7.2 in a podman stack, ZAM-088, about 4 GB of memory; the Forgejo runner has not been tried with its stack, #855, so the tag CI does not run it; land.sh runs it whenever those files change), `xwiki_env` for `src/xwiki_export/`, `src/xwiki_env_tests.rs` and `tests/xwiki-env/` (the XWiki export against a stock XWiki 17.10 LTS in a podman stack, DEV-100, about 2 GB of memory; the tag CI does not run it, like Zammad's: not tried on the runner); all ten when
 #       `.forgejo/workflows/ci.yml` or this script changes; scripts/land.sh runs those suites locally
 #       (FORGE-011, #447)
 #   env-tests.sh wanted <base> <head>

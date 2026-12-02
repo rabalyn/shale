@@ -1,4 +1,4 @@
-//! IMP-077 to IMP-079, IMP-086, IMP-087 of the DokuWiki import: the whole way from a tar or a folder to notes in a vault, the
+//! IMP-088 to IMP-090, IMP-097, IMP-098 of the DokuWiki import: the whole way from a tar or a folder to notes in a vault, the
 //! names, the hostile sources and the all-or-nothing write. All data is made up for these tests.
 
 use super::*;
@@ -53,9 +53,9 @@ fn read(p: PathBuf) -> String {
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
 }
 
-// spec: IMP-077, IMP-079, IMP-082, IMP-083, IMP-084, IMP-085, IMP-086
+// spec: IMP-088, IMP-090, IMP-093, IMP-094, IMP-095, IMP-096, IMP-097
 #[test]
-fn imp_077_a_tarball_of_a_dokuwiki_becomes_notes_in_a_folder_with_folder_notes_media_and_a_report() {
+fn imp_088_a_tarball_of_a_dokuwiki_becomes_notes_in_a_folder_with_folder_notes_media_and_a_report() {
     let d = TestDir::new("doku-import-tar");
     let v = vault(&d);
     let tgz = tar_gz(&wiki_files("dokuwiki/").iter().map(|(p, b)| tar_entry(p, b'0', b)).collect::<Vec<_>>());
@@ -96,9 +96,9 @@ fn imp_077_a_tarball_of_a_dokuwiki_becomes_notes_in_a_folder_with_folder_notes_m
     assert!(!v.join(".shale/import-stage").exists());
 }
 
-// spec: IMP-077
+// spec: IMP-088
 #[test]
-fn imp_077_a_folder_is_read_in_place_and_data_may_be_the_top_of_a_tar_without_conf() {
+fn imp_088_a_folder_is_read_in_place_and_data_may_be_the_top_of_a_tar_without_conf() {
     let d = TestDir::new("doku-import-folder");
     let v = vault(&d);
     // the DokuWiki folder itself
@@ -119,9 +119,9 @@ fn imp_077_a_folder_is_read_in_place_and_data_may_be_the_top_of_a_tar_without_co
     assert!(plan(&d.join("empty"), &v, Path::new("X")).unwrap_err().contains("no DokuWiki found"));
 }
 
-// spec: IMP-078
+// spec: IMP-089
 #[test]
-fn imp_078_a_hostile_tar_is_refused_whole_and_nothing_is_written() {
+fn imp_089_a_hostile_tar_is_refused_whole_and_nothing_is_written() {
     let d = TestDir::new("doku-import-hostile");
     let v = vault(&d);
     let good = ("data/pages/a.txt", b'0', b"text".as_slice());
@@ -161,10 +161,10 @@ fn imp_078_a_hostile_tar_is_refused_whole_and_nothing_is_written() {
     assert!(plan(&d.join("src"), &v, Path::new("")).unwrap_err().contains("folder of its own"));
 }
 
-// spec: IMP-078
+// spec: IMP-089
 #[cfg(unix)]
 #[test]
-fn imp_078_a_folder_with_a_link_in_it_is_refused() {
+fn imp_089_a_folder_with_a_link_in_it_is_refused() {
     let d = TestDir::new("doku-import-link");
     let v = vault(&d);
     write_tree(&d.join("src"), &wiki_files(""));
@@ -176,9 +176,9 @@ fn imp_078_a_folder_with_a_link_in_it_is_refused() {
     assert!(plan(&d.join("data-link"), &v, Path::new("Wiki")).expect_err("refused").contains("is a link"));
 }
 
-// spec: IMP-078
+// spec: IMP-089
 #[test]
-fn imp_078_a_page_that_is_too_big_and_a_name_that_makes_no_id_are_left_out_and_said() {
+fn imp_089_a_page_that_is_too_big_and_a_name_that_makes_no_id_are_left_out_and_said() {
     let d = TestDir::new("doku-import-bounds");
     let v = vault(&d);
     let mut files = wiki_files("");
@@ -192,9 +192,9 @@ fn imp_078_a_page_that_is_too_big_and_a_name_that_makes_no_id_are_left_out_and_s
     assert!(p.report.notes.iter().any(|n| n.contains("makes no page id")), "{:?}", p.report.notes);
 }
 
-// spec: IMP-079
+// spec: IMP-090
 #[test]
-fn imp_079_the_settings_of_local_php_decide_how_names_are_read() {
+fn imp_090_the_settings_of_local_php_decide_how_names_are_read() {
     let (n, notes) = Names::from_local_php("<?php\n$conf['fnencode'] = 'utf-8';\n$conf[\"start\"] = \"home\";\n$conf['deaccent'] = 2;\n$conf['sepchar'] = '-';\n// $conf['start'] = 'no';\n");
     assert_eq!((n.fnencode, n.start.as_str(), n.deaccent, n.sepchar), (FnEncode::Utf8, "home", 2, '-'));
     assert!(notes.is_empty());
@@ -213,9 +213,9 @@ fn imp_079_the_settings_of_local_php_decide_how_names_are_read() {
     assert_eq!(url.id_of(&[]), None);
 }
 
-// spec: IMP-079
+// spec: IMP-090
 #[test]
-fn imp_079_a_typed_link_target_is_cleaned_the_way_dokuwiki_cleans_it() {
+fn imp_090_a_typed_link_target_is_cleaned_the_way_dokuwiki_cleans_it() {
     let mut n = Names::default();
     assert_eq!(n.clean_id("Wiki:Über Uns!"), "wiki:uber_uns");
     assert_eq!(n.clean_id(":Top:Level Page:"), ":top:level_page:");
@@ -227,9 +227,9 @@ fn imp_079_a_typed_link_target_is_cleaned_the_way_dokuwiki_cleans_it() {
     assert_eq!(n.clean_id("Über"), "über");
 }
 
-// spec: IMP-079, IMP-082
+// spec: IMP-090, IMP-093
 #[test]
-fn imp_079_relative_targets_resolve_from_the_namespace_of_the_page() {
+fn imp_090_relative_targets_resolve_from_the_namespace_of_the_page() {
     let r = |cur: &str, t: &str| resolve_id(cur, t);
     assert_eq!(r("a:b:c", "d").as_deref(), Some("a:b:d"));
     assert_eq!(r("c", "d").as_deref(), Some("d"));
@@ -246,9 +246,9 @@ fn imp_079_relative_targets_resolve_from_the_namespace_of_the_page() {
     assert_eq!(r("a:b:c", ":x:").as_deref(), Some("x:"));
 }
 
-// spec: IMP-079
+// spec: IMP-090
 #[test]
-fn imp_079_start_pages_are_folder_notes_names_are_portable_and_a_clash_gets_a_number() {
+fn imp_090_start_pages_are_folder_notes_names_are_portable_and_a_clash_gets_a_number() {
     let ids: Vec<String> = ["start", "wiki:start", "wiki:wiki", "wiki:page", "wiki:con", "aux:x", "wiki:trailing.", "docs:docs"].iter().map(|s| s.to_string()).collect();
     let (paths, changed) = note_paths(&ids, "start", "Import");
     assert_eq!(paths["start"], "Import");
@@ -267,9 +267,9 @@ fn imp_079_start_pages_are_folder_notes_names_are_portable_and_a_clash_gets_a_nu
     assert_eq!(file_name("..."), "_");
 }
 
-// spec: IMP-083, IMP-087
+// spec: IMP-094, IMP-098
 #[test]
-fn imp_087_nothing_that_is_there_is_replaced_and_a_media_name_in_use_is_numbered() {
+fn imp_098_nothing_that_is_there_is_replaced_and_a_media_name_in_use_is_numbered() {
     let d = TestDir::new("doku-import-keep");
     let v = vault(&d);
     write_tree(&d.join("src"), &wiki_files(""));
@@ -285,9 +285,9 @@ fn imp_087_nothing_that_is_there_is_replaced_and_a_media_name_in_use_is_numbered
     assert!(plan(&d.join("src"), &v, Path::new("Office")).unwrap_err().contains("in the vault already"));
 }
 
-// spec: IMP-087
+// spec: IMP-098
 #[test]
-fn imp_087_a_failed_write_leaves_the_vault_as_it_was() {
+fn imp_098_a_failed_write_leaves_the_vault_as_it_was() {
     let d = TestDir::new("doku-import-rollback");
     let v = vault(&d);
     write_tree(&d.join("src"), &wiki_files(""));

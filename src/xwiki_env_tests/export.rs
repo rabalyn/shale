@@ -1,4 +1,4 @@
-//! The XWiki export against the real stock XWiki of `tests/xwiki-env/` (XWIKI-042, DEV-098): a vault is pushed, pushed again, a colleague
+//! The XWiki export against the real stock XWiki of `tests/xwiki-env/` (XWIKI-042, DEV-100): a vault is pushed, pushed again, a colleague
 //! edits a page, a note is deleted. Run with the filter `xwiki_env` (the parent module's).
 
 use super::{account, call, ADMIN, PORT, USER};
