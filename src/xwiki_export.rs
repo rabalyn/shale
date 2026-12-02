@@ -1,4 +1,4 @@
-//! Export to a stock XWiki (XWIKI-001 to XWIKI-043, [ADR-0061](../docs/decisions/0061-xwiki-export.md), #869): the notes the rules choose are
+//! Export to a stock XWiki (XWIKI-001 to XWIKI-043, [ADR-0062](../docs/decisions/0062-xwiki-export.md), #869): the notes the rules choose are
 //! pushed through the REST API in XWiki 2.1 syntax, one space per vault, nothing overwritten that changed in the XWiki, deleted notes only
 //! reported.
 //!

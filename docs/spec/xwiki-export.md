@@ -1,7 +1,7 @@
 # Spec: export to an XWiki (XWIKI)
 
 **IS NOW** = true of the code today · **SHOULD BE** = agreed target.
-Format: [ADR-0001](../decisions/0001-spec-driven-development.md). Decision: [ADR-0061](../decisions/0061-xwiki-export.md). Issues: #864 (research and the owner's decisions of 2026-12-01), #869 (this spec and the export), #866 (the DokuWiki import that feeds the vault), #867 (the test stack, DEV-098), #868 (the HTTP client, `http_curl.rs`). Research: [xwiki-evaluation](../xwiki-evaluation.md).
+Format: [ADR-0001](../decisions/0001-spec-driven-development.md). Decision: [ADR-0062](../decisions/0062-xwiki-export.md). Issues: #864 (research and the owner's decisions of 2026-12-01), #869 (this spec and the export), #866 (the DokuWiki import that feeds the vault), #867 (the test stack, DEV-098), #868 (the HTTP client, `http_curl.rs`). Research: [xwiki-evaluation](../xwiki-evaluation.md).
 
 The office moved from a DokuWiki to an XWiki. The docs are written in a Shale vault (the DokuWiki was imported once, IMP-077) and **pushed to the XWiki from there**, so there is one place to write them. The XWiki is a **stock XWiki Standard**: its admins add no extension, so Shale uses only what it ships, the **REST API** and the **XWiki 2.1 syntax** (Markdown is a contrib extension and is not there). The export is **one way**: what a colleague changes in the XWiki is never read back into a note; a page changed there since Shale's last push is **never overwritten** but reported. Which notes go is decided by publishing rules like those of the Hugo site (SITE-051 to SITE-059), the privacy rules are the site's (SITE-001 to SITE-010), and the HTTP is the client every account feature shares (`http_curl.rs`, SEC-001, SEC-051).
 

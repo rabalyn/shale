@@ -1,4 +1,4 @@
-//! A note as XWiki 2.1 syntax (XWIKI-030 to XWIKI-037, ADR-0061): the blocks the LaTeX and Typst writers read
+//! A note as XWiki 2.1 syntax (XWIKI-030 to XWIKI-037, ADR-0062): the blocks the LaTeX and Typst writers read
 //! (`pdf::tex::blocks::parse_anchored`), written as the syntax a stock XWiki shows without an extension. Pure text in, text out: what a
 //! link or an embed points to is asked of a [`Resolver`], which the plan of the export implements.
 
