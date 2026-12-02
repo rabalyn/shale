@@ -61,6 +61,8 @@ mod dataflow;
 mod dataflow_tests;
 mod device_local;
 mod dialog;
+#[cfg(test)]
+mod dms;
 mod docx_export;
 mod download;
 mod drawing;

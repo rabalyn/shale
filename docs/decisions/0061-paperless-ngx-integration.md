@@ -1,8 +1,8 @@
 # ADR-0061: Paperless-ngx integration (DMS): find, link, download and upload documents behind a seam shaped like the Source Protocol
 
-- **Status**: Proposed (2026-12-02; the decisions of the owner on #870 of 2026-11-29, 2026-12-01 and 2026-12-02 are folded in; the owner accepts it by the go for phase 1)
+- **Status**: Accepted (2026-12-02, owner decision on #870; the answers of 2026-11-29, 2026-12-01 and 2026-12-02 are folded in; code per phase)
 - **Date**: 2026-12-02
-- **Specs**: DMS-001 to DMS-062 ([`docs/spec/dms.md`](../spec/dms.md), all SHOULD BE)
+- **Specs**: DMS-001 to DMS-063 ([`docs/spec/dms.md`](../spec/dms.md), all SHOULD BE)
 - **Issues**: #870 (the epic); phases #966 (test stack), #967 (client core), #968 (settings), #969 (`[[d` completion), #970 (download), #971 (upload), #972 (recognising links); related: #810 (the extension API), #842 (sources as optional plugins)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md), [ADR-0005](0005-where-state-lives.md) (device-local state vs. vault data), [ADR-0007](0007-mail-client.md) and [ADR-0012](0012-social-feeds.md) (accounts, keyring secrets, curl on stdin, background jobs), [ADR-0030](0030-media-outside-the-vault.md) (files from outside the vault, the `[!` picker rule MEDIA-019), [ADR-0055](0055-confinement-at-the-program-chokepoint.md) (programs at one chokepoint), [ADR-0056](0056-addon-api-source-protocol.md) (the Source Protocol and its document family, decision 7)
 - **Same pattern as**: [ADR-0054](0054-zammad-tickets.md) (Zammad: a client on curl, hostile remote text, a podman test stack)
@@ -148,10 +148,12 @@ no tag changes).
   `.shale/paperless.json`; after an upload the Paperless link is added next to the local one and the file
   is kept; `/documents/<id>/details` with the title as label; quick upload plus "with details"; one server
   per vault; Tika and Gotenberg as an opt-in suite); scope all phases 0 to 7, with the stopgap consent.
+- 2026-12-02 (later): the provisional numbers of the rows are accepted (see "Still to decide"), and `.shale/paperless.json` goes into the ignore list and the push check (DMS-063); the ADR is Accepted.
 
 ## Still to decide
 
-None that blocks phase 1. Chosen here without a stated owner decision, to be confirmed or changed in the
-phase that builds them: the download size cap (100 MiB, DMS-016), the number of hits (8, DMS-034), the
-completion cache (32 queries, 60 s, DMS-035), the task poll limits (1 s doubling to 10 s, 5 minutes in
-total, DMS-021) and the retry rule (3 times, DMS-022).
+Nothing blocks the phases. The numbers below were chosen without a stated owner decision and are now decided
+(owner, 2026-12-02): the download size cap of 100 MiB (DMS-016), 8 hits (DMS-034), the completion cache of 32
+queries for 60 s (DMS-035), the task poll of 1 s doubling to 10 s for 5 minutes in total (DMS-021), the retry rule
+of 3 times with `Retry-After` honoured up to 60 s (DMS-022) and the prefix of 1 to 3 letters or digits (DMS-029).
+`.shale/paperless.json` **is** on the git sync's ignore list and in the personal-data check before a push (owner, 2026-12-02, later the same day; DMS-063, built with #970): it records which documents the vault holds.
