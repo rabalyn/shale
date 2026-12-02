@@ -1021,6 +1021,10 @@ fn files_note(root: &Path, paths: &[PathBuf], title: &str, tags: &[String], noti
     s.push_str(&format!("\n# {title}\n\n"));
     for p in paths {
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        // a file that is still an LFS pointer would be copied as a few lines of text named like the picture (SYNC-099)
+        if let Some(words) = crate::gitsync::lfs::not_downloaded_words(p) {
+            return Err(format!("could not copy “{}”: {words}", p.display()));
+        }
         let rel = match disguised(&name, &file_head(p)) {
             Some((safe, message)) => {
                 notices.push(message);
@@ -1060,6 +1064,13 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                 if let Some((safe, message)) = disguised(&file, &head) {
                     file = safe;
                     errors.push(message);
+                }
+            }
+            // a file that is still an LFS pointer would be copied as a few lines of text named like the picture (SYNC-099)
+            if let (MediaData::Path(p), true) = (data, *how != media::intake::Choice::Link) {
+                if let Some(words) = crate::gitsync::lfs::not_downloaded_words(p) {
+                    errors.push(format!("could not save “{file}”: {words}"));
+                    continue;
                 }
             }
             let copied = |rel| Ok(media::intake::Taken::Copied(rel));
@@ -1631,6 +1642,26 @@ mod tests {
         items[0].title = "Deep again".into();
         let Imported { notes: made, .. } = import(&mut v, &items[..1], &o);
         assert_eq!(std::fs::read_to_string(v.abs(&made[0])).unwrap(), deep);
+    }
+
+    // spec: SYNC-099
+    #[test]
+    fn sync_099_a_file_that_is_an_lfs_pointer_is_not_copied_into_the_vault() {
+        let (mut v, _d) = temp_vault("pointer");
+        let src = test_dir::TestDir::new("import-pointer");
+        std::fs::write(src.join("photo.png"), crate::gitsync::lfs::test_pointer(3_000_000)).unwrap();
+        std::fs::write(src.join("plan.pdf"), crate::gitsync::lfs::test_pointer(1_000_000)).unwrap();
+        std::fs::write(src.join("real.png"), b"png").unwrap();
+        std::fs::write(src.join("more.dat"), crate::gitsync::lfs::test_pointer(10)).unwrap();
+        let paths: Vec<PathBuf> = ["photo.png", "plan.pdf", "real.png", "more.dat"].iter().map(|n| src.join(n)).collect();
+        let (items, _) = items_from_paths(&paths);
+        let o = Options { folder: PathBuf::from("In"), tags: vec![], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
+        let Imported { files, errors, notes, .. } = import(&mut v, &items, &o);
+        assert_eq!(files.len(), 1, "only the real picture is copied: {files:?}");
+        assert!(rel_to_string(&files[0]).ends_with("real.png") && notes.is_empty(), "{files:?} {notes:?}");
+        for name in ["photo.png", "plan.pdf", "more.dat"] {
+            assert!(errors.iter().any(|e| e.contains(name) && e.contains("is not downloaded")), "{name}: {errors:?}");
+        }
     }
 
     // spec: IMP-031

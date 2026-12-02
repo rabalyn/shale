@@ -27,13 +27,12 @@ to vaults that were set up before this change, and the SVG of the formula builde
 2. **SVG stays plain git.** It is text: it diffs and merges, formula SVGs (VAULT-049, ADR-0042) are
    small and carry their TeX in `<metadata>`, and a pointer file would make them unreadable on a
    machine that did not download them.
-3. **Existing plain files are left alone.** "Store media with Git LFS" (ADR-0015 B.4) still
+3. **Existing plain files are left alone.** "Store pictures, PDFs and media with Git LFS" (ADR-0015 B.4) still
    renormalises only sounds and videos. Pictures and PDFs that are tracked as plain files stay
    so until they change: then the next sync stores the new version as a pointer. History is never
    rewritten (SYNC-012), and one commit that converts thousands of pictures is not a side effect of
    a button. A migration (`git lfs migrate import` and a force push, which Shale never does) is a
-   manual step the user guide explains. A button that offers the conversion can follow as its own
-   issue.
+   manual step the user guide explains. A button that offers the conversion followed (#936, SYNC-100): one commit, no rewrite.
 4. **Vaults set up before this change get the new lines with their next sync** (SYNC-098): before
    a sync commits, an out-of-date Shale block (and only that block) is rewritten. Without it, a
    vault that already stores sounds with LFS would keep committing new pictures as plain files
@@ -52,10 +51,9 @@ to vaults that were set up before this change, and the SVG of the formula builde
 - Other computers get pointers for the new pictures and PDFs, which are downloaded on demand or by
   the vault setting `sync.lfs_download = always`. Places that read a picture outside the viewers
   (the editor's PDF embed, exports, mail attachments) see the pointer until it is downloaded;
-  follow-up work in #930's report.
+  handled in #935 (SYNC-099): one pointer check, "Not downloaded" in the editor, a left-out file and a warning in the exports, a refusal for mail, chat and import.
 - A vault with many old plain pictures keeps them in the history; only new versions are small.
-- The setting's name and the button's label ("Store media with Git LFS") keep saying media: the
-  user guide says what they cover.
+- The setting's name and the button's label said "media" first; since #936 they say "Store pictures, PDFs and media with Git LFS".
 
 ## Alternatives considered
 

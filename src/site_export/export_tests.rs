@@ -314,6 +314,21 @@ fn site_005_temp_and_sync_debris_is_never_written() {
     assert!(!all.contains("junk") && !all.contains("big.pdf.part"));
 }
 
+// spec: SYNC-099
+#[test]
+fn sync_099_a_picture_or_pdf_that_is_an_lfs_pointer_is_not_written_to_the_site_and_the_export_warns() {
+    let f = Fixture::with("s099", "\"all_notes\": true", &[("Plan.md", "![[ptr.png]] [the file](ptr.pdf) ![[ok.png]]\n")]);
+    f.bytes("ptr.png", crate::gitsync::lfs::test_pointer(4_000_000).as_bytes());
+    f.bytes("ptr.pdf", crate::gitsync::lfs::test_pointer(2_000_000).as_bytes());
+    f.bytes("ok.png", b"png");
+    let e = f.export();
+    assert_eq!(e.media, ["static/media/files/ok.png"], "only the real file is written");
+    assert!(!everything(&e).contains("oid sha256"), "the pointer's text is nowhere in the site");
+    for name in ["ptr.png", "ptr.pdf"] {
+        assert_eq!(e.warnings.iter().filter(|w| w.contains(name) && w.contains("is not downloaded") && w.contains("left out of the site")).count(), 1, "{:?}", e.warnings);
+    }
+}
+
 // spec: SITE-006
 #[test]
 fn site_006_a_media_file_is_written_only_when_a_published_note_names_it() {

@@ -599,6 +599,21 @@ fn sync_096_a_pdf_that_is_an_lfs_pointer_says_not_downloaded_in_the_reading_view
     assert_eq!(fx.app.media.notice(fx.hl.ctx(), &plan).unwrap().line(), "Not downloaded (4 MB)");
 }
 
+// spec: SYNC-099
+#[test]
+fn sync_099_a_pdf_that_is_an_lfs_pointer_says_not_downloaded_in_the_editor_and_its_download_link_asks() {
+    let mut fx = Fx::new("pointer-pdf-editor", "Look:\n\n![[Plan.pdf]]\n\nafter\n", &[]);
+    let plan = fx.dir.join("Plan.pdf");
+    write_pointer(&plan, 4_000_000);
+    fx.app.vault.as_mut().unwrap().rescan();
+    fx.disk_changed();
+    fx.reading(false);
+    fx.label("Download");
+    assert!(!fx.hl.text.iter().any(|(t, _)| t.contains("can't be shown")), "no render error for the pointer");
+    fx.click_label("Download");
+    fx.until_in("asked and failed in words (the vault is no repository)", |a, ctx| a.media.notice(ctx, &plan).is_some_and(|n| n.error.is_some()));
+}
+
 // spec: SYNC-020
 #[test]
 fn a_picture_that_is_an_lfs_pointer_says_not_downloaded_in_the_reading_view_and_the_editor() {
