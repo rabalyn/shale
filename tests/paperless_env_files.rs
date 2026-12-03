@@ -69,6 +69,7 @@ fn dms_008_tika_and_gotenberg_are_an_opt_in_profile_the_default_run_never_starts
 #[test]
 fn dms_009_the_suite_is_in_the_list_of_env_tests_and_named_for_its_files() {
     let runner = read(".forgejo/scripts/env-tests.sh");
-    assert!(runner.contains("zammad::env_tests dms::env_tests ui_env\""), "the suite is in the one list of suites");
+    let list = runner.lines().find_map(|l| l.strip_prefix("all_suites=\"")).expect("the runner has an all_suites= line");
+    assert!(list.trim_end_matches('"').split_whitespace().any(|s| s == "dms::env_tests"), "the suite is in the one list of suites");
     assert!(runner.contains("'^(src/dms/|tests/paperless-env/)'"), "a change of the client or the stack names the suite");
 }
