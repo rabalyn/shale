@@ -313,7 +313,7 @@ fn zam_047_the_retention_trashes_the_seeded_old_tickets_and_no_run_fetches_them_
     let v = SyncVault::new(ALL);
     let r = v.run(&env.agent());
     assert!(r.new >= 10 && r.failed == 0, "{r:?}");
-    let place = retention::Place { account: "Env".into(), folder: "addons/Zammad-Tickets".into() };
+    let place = retention::Place { account: "Env".into(), folder: "addons/Zammad-Tickets".into(), contacts: "addons/Zammad-Kontakte".into() };
     let before = retention::notes(&v.root(), &place);
     let oldest = before.iter().filter_map(|n| n.updated).min().expect("the tickets have an update date");
     // a clock a year and a day after the oldest update: the oldest ticket is older than 12 months, and the retention takes what is

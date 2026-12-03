@@ -831,32 +831,74 @@ fn zam_060_a_contacts_folder_that_leaves_the_addons_folder_is_refused_and_the_ti
 
 // spec: ZAM-062
 #[test]
-fn zam_062_a_change_in_zammad_that_moves_no_ticket_reaches_the_note_and_a_deactivated_user_stays() {
+fn zam_062_a_change_in_zammad_that_moves_no_ticket_reaches_the_note_by_one_search_and_a_deactivated_user_stays() {
     let rig = Rig::new(2);
     rig.fake.state.lock().unwrap().users.get_mut(&7).unwrap()["active"] = json!(true);
     rig.run();
     assert!(rig.contact("10", "Julia Agent").contains("\nzammad-active: true\n"));
+    // (the pretend server dates a change far ahead, so that it is after the point of the last pass, which is this computer's now)
     {
         let mut g = rig.fake.state.lock().unwrap();
         let max = g.users.get_mut(&5).unwrap();
         max["phone"] = json!("+49 30 999");
         max["department"] = json!("Einkauf");
         max["organization"] = json!("Kunde GmbH");
+        max["updated_at"] = json!("2099-01-01T00:00:00.000Z");
         g.users.get_mut(&7).unwrap()["active"] = json!(false);
     }
     let before: Vec<String> = (1..=2).map(|i| rig.note(i)).collect();
+    let mark = rig.fake.requests().len();
     let r = rig.run();
-    assert_eq!((r.new, r.changed, r.unchanged, r.contacts), (0, 0, 2, 2), "no ticket changed, both contacts did: {r:?}");
+    assert_eq!((r.new, r.changed, r.unchanged, r.contacts), (0, 0, 2, 1), "no ticket changed, one contact did (Julia's change is not dated, so it is not asked for): {r:?}");
+    let asked = rig.requests_since(mark);
+    let users: Vec<&String> = asked.iter().filter(|q| q.contains("/users")).collect();
+    assert_eq!(users.len(), 1, "one search for the changed users, no user one by one: {users:?}");
+    assert!(users[0].contains("/users/search?query=") && users[0].contains("updated_at"), "{users:?}");
     let max = rig.contact("10", "Max Mustermann");
     assert!(max.contains("\nphone: +49 30 999\ndepartment: Einkauf\norganization: Kunde GmbH\n"), "{max}");
+    assert!(rig.contact("10", "Julia Agent").contains("\nzammad-active: true\n"), "not asked for, so as it was");
+    // a user whose change is dated is read: deactivated, the note stays
+    rig.fake.state.lock().unwrap().users.get_mut(&7).unwrap()["updated_at"] = json!("2099-01-02T00:00:00.000Z");
+    let r = rig.run();
+    assert_eq!(r.contacts, 1, "both are asked for, only Julia's note changes: {r:?}");
     assert!(rig.contact("10", "Julia Agent").contains("\nzammad-active: false\n"), "deactivated: still there");
     assert_eq!(rig.contacts().len(), 2);
     assert_eq!((1..=2).map(|i| rig.note(i)).collect::<Vec<_>>(), before, "the ticket notes are as they were");
-    // a token that may not read users any more changes no note and takes none away
+    // a token that may not read users changes nothing and takes no note away
     rig.fake.state.lock().unwrap().forbid_users = true;
     let again = rig.run();
     assert_eq!(again.contacts, 0, "{again:?}");
     assert_eq!(rig.contacts().len(), 2, "no note went");
+}
+
+// spec: ZAM-062
+#[test]
+fn zam_062_a_server_that_refuses_the_search_gets_the_contacts_one_by_one_at_most_once_a_day() {
+    let rig = Rig::new(2);
+    rig.fake.state.lock().unwrap().users_search_refused = true;
+    rig.run();
+    rig.fake.state.lock().unwrap().users.get_mut(&5).unwrap()["phone"] = json!("+49 30 999");
+    // the next run: the search is refused, and the full pass ran a moment ago, so nothing is read one by one
+    let mark = rig.fake.requests().len();
+    let r = rig.run();
+    let asked = rig.requests_since(mark);
+    assert_eq!(r.contacts, 0, "{r:?}");
+    assert!(asked.iter().all(|q| !q.contains("/users/5") && !q.contains("/users/7")), "{asked:?}");
+    assert!(!rig.contact("10", "Max Mustermann").contains("phone"));
+    // a day later it is read one by one, each contact once
+    let mut st = AccountState::load(&rig.state());
+    st.contacts_full -= 2 * 86_400;
+    st.save(&rig.state()).unwrap();
+    let mark = rig.fake.requests().len();
+    let r = rig.run();
+    let asked = rig.requests_since(mark);
+    assert_eq!(r.contacts, 1, "{r:?}");
+    assert_eq!(asked.iter().filter(|q| q.contains("/users/5") || q.contains("/users/7")).count(), 2, "{asked:?}");
+    assert!(rig.contact("10", "Max Mustermann").contains("\nphone: +49 30 999\n"));
+    // and the same day again: not again
+    let mark = rig.fake.requests().len();
+    rig.run();
+    assert!(rig.requests_since(mark).iter().all(|q| !q.contains("/users/5") && !q.contains("/users/7")));
 }
 
 // spec: ZAM-062

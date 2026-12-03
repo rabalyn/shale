@@ -79,14 +79,17 @@ never moved back. A field Zammad does not give (or the token may not read) is le
 - The ticket notes show these people as **links**: `customer`, `owner` and `people` point to the contact notes, so a person's
   note lists their tickets as backlinks. A person Zammad does not know (an address in a mail) stays a name in the text.
 - **A change in Zammad changes the note** at the next sync (a phone number, a department, a new organisation), also when no
-  ticket of that person changed. A person who was deactivated in Zammad stays, with `zammad-active: false`. Zammad's system user
+  ticket of that person changed: each sync asks Zammad once for the users changed since the last one. A Zammad that cannot
+  answer that is asked about every known contact, at most once a day. A person who was deactivated in Zammad stays, with `zammad-active: false`. Zammad's system user
   and robots (`noreply`, `mailer-daemon` and the like) get no note.
 - The sync owns the properties above and rewrites them. **Other properties and everything below the title, `## My notes`
   included, are yours** and stay byte for byte.
 - **Your own address book is never written** by the sync: the Zammad contacts are a separate book, so a person can be in both.
   (Linking the two comes in a later version.)
 - The contacts are personal data like the tickets: the folder is on the ignore list for git sync and never published unless you
-  say so, and a retention that anonymizes a ticket removes the names from its note (the links too), but does not touch these notes.
+  say so. **The retention covers them:** a retention that deletes or anonymizes old tickets also moves the contact note of a person
+  that no younger ticket names to the vault's trash (a note you wrote text in too, so look at the trash first if that matters);
+  the names in the anonymized tickets, links included, become pseudonyms.
 
 # Privacy
 

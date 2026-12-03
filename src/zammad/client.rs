@@ -507,6 +507,30 @@ impl Client {
         Ok(self.get_json(&format!("/api/v1/users/{id}?expand=true"))?.0)
     }
 
+    /// The users changed since `since` (UTC seconds), expanded, by the search with the range query of the incremental
+    /// sync (`updated_at:[<time>Z TO *]`, ZAM-062). **Measured for tickets only** (findings section 3); for users it is
+    /// the same query syntax of Zammad's search, but the findings did not try it, so a server that refuses it gives an
+    /// error and the caller falls back to reading the contacts one by one (at most once a day).
+    pub(crate) fn users_since(&self, since: i64, per_page: usize) -> Result<Vec<Value>, Error> {
+        let query = format!("updated_at:[{} TO *]", iso_utc(since));
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let (v, _) = self.get_json(&format!("/api/v1/users/search?query={}&expand=true&per_page={per_page}&page={page}", encode(&query)))?;
+            let list = v.as_array().ok_or_else(|| Error::Parse("no user list".into()))?;
+            let before = out.len();
+            for u in list {
+                if u["id"].as_u64().is_some_and(|id| seen.insert(id)) {
+                    out.push(u.clone());
+                }
+            }
+            if out.len() == before || list.len() < per_page {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
     /// An organisation (the notes of the organisations are a later phase, ZAM-061).
     #[cfg(test)]
     pub(crate) fn organization(&self, id: u64) -> Result<Value, Error> {

@@ -245,16 +245,54 @@ impl People {
     }
 }
 
+/// How many users a page of the search for changed users holds.
+const USERS_PER_PAGE: usize = 100;
+/// The pass that reads every known contact one by one (the fallback of `People::refresh`) runs at most this often.
+const FULL_PASS_SECS: i64 = 86_400;
+
 impl People {
-    /// The contacts the run did not read (no ticket of theirs changed) are read once more, so that a change in Zammad
-    /// that moves no ticket's `updated_at` (a phone number, a department, a deactivation) reaches the note (ZAM-062). A
-    /// user that is gone (404) keeps their note.
-    fn refresh(&mut self, client: &Client, cancel: &Cancel, result: &mut RunResult) -> Result<(), Error> {
+    /// The contacts the run did not read for a ticket are brought up to date, so that a change in Zammad that moves
+    /// no ticket's `updated_at` (a phone number, a department, a deactivation) reaches the note (ZAM-062). **Not one
+    /// request per contact per run:** the users changed since the last pass (and `margin` seconds before it, for a
+    /// clock that is off) are asked for by one search (`Client::users_since`). A server that refuses that search gets
+    /// the pass over every known contact instead, at most once a day (`contacts_full`). A token that may not read users
+    /// changes nothing; a user that is gone (404) keeps the note.
+    fn refresh(&mut self, client: &Client, cancel: &Cancel, state: &mut AccountState, margin: i64, result: &mut RunResult) -> Result<(), Error> {
         let Some(book) = self.book.as_mut() else { return Ok(()) };
+        let now = crate::time::now();
+        if state.contacts_ok > 0 {
+            match client.users_since(state.contacts_ok - margin, USERS_PER_PAGE) {
+                Ok(list) => {
+                    for v in list {
+                        if cancel.is_cancelled() {
+                            result.cancelled = true;
+                            return Ok(());
+                        }
+                        let Some(id) = v["id"].as_u64().filter(|id| book.has(*id) && !self.names.contains_key(id)) else { continue };
+                        if let Some(name) = person(&v) {
+                            book.write(&v, &name, &mut result.contacts)?;
+                        }
+                        self.names.insert(id, person(&v));
+                    }
+                    state.contacts_ok = now;
+                    return Ok(());
+                }
+                Err(Error::Status { code: 403, .. }) => {
+                    result.lack("users");
+                    return Ok(());
+                }
+                Err(e @ (Error::Unauthorized | Error::Network(_))) => return Err(e),
+                // (the search does not take the range: the contacts one by one, below)
+                Err(_) => {}
+            }
+        }
+        if state.contacts_ok > 0 && state.contacts_full > 0 && now - state.contacts_full < FULL_PASS_SECS {
+            return Ok(());
+        }
         for id in book.ids().into_iter().filter(|id| !self.names.contains_key(id)) {
             if cancel.is_cancelled() {
                 result.cancelled = true;
-                break;
+                return Ok(());
             }
             match client.user(id) {
                 Ok(v) => {
@@ -264,12 +302,13 @@ impl People {
                 }
                 Err(Error::Status { code: 403, .. }) => {
                     result.lack("users");
-                    break;
+                    return Ok(());
                 }
                 Err(Error::Status { code: 404, .. }) => {}
                 Err(e) => return Err(e),
             }
         }
+        (state.contacts_ok, state.contacts_full) = (now, now);
         Ok(())
     }
 }
@@ -553,7 +592,7 @@ pub(crate) fn run(run: &Run, mut progress: impl FnMut(usize, usize)) -> RunResul
     }
     progress(total, total);
     if !result.cancelled && result.stopped.is_none() {
-        if let Err(e) = ctx.people.refresh(run.client, run.cancel, &mut result) {
+        if let Err(e) = ctx.people.refresh(run.client, run.cancel, &mut state, account.margin_secs(), &mut result) {
             result.error(format!("The contacts: {e}"));
             if matches!(e, Error::Unauthorized | Error::Network(_)) {
                 result.stopped = Some(failed_text(&e));
@@ -580,7 +619,7 @@ pub(crate) fn run(run: &Run, mut progress: impl FnMut(usize, usize)) -> RunResul
 
 /// The folder setting of the contacts book (relative to the addons folder) and whether the vault has no book of kind
 /// `zammad` yet, so that the default folder is used and the window adds the book (ZAM-060).
-fn contacts_folder(settings: &VaultSettings) -> (String, bool) {
+pub(super) fn contacts_folder(settings: &VaultSettings) -> (String, bool) {
     match settings.books().into_iter().find(|b| b.kind == BookKind::Zammad) {
         Some(b) => (b.folder.trim().trim_matches('/').to_string(), false),
         None => (crate::gitsync::ignore::ZAMMAD_CONTACTS.to_string(), true),

@@ -163,6 +163,11 @@ impl Book {
         !self.notes.is_empty()
     }
 
+    /// Whether the book has a note of this Zammad user.
+    pub(crate) fn has(&self, id: u64) -> bool {
+        self.notes.contains_key(&id)
+    }
+
     /// The Zammad user ids of the notes the book has, in order.
     pub(crate) fn ids(&self) -> Vec<u64> {
         let mut ids: Vec<u64> = self.notes.keys().copied().collect();
