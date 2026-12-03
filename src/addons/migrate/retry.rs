@@ -29,7 +29,7 @@ fn path(root: &Path) -> PathBuf {
 
 /// The files the last run left, in the order they were written.
 pub fn read(root: &Path) -> Vec<Retry> {
-    let Ok(text) = fs::read_to_string(path(root)) else { return vec![] };
+    let Ok(text) = crate::fsutil::read_to_string(path(root)) else { return vec![] };
     text.lines()
         .filter_map(|l| {
             let mut p = l.split('\t');
@@ -52,5 +52,5 @@ pub fn write(root: &Path, left: &[Retry]) -> io::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
-    fs::write(file, text)
+    crate::fsutil::write_atomic(&file, text.as_bytes())
 }
