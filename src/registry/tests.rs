@@ -43,3 +43,21 @@ fn a_registry_keeps_the_order_and_refuses_a_key_twice() {
     assert!(r.contains(&Key::core("a").unwrap()) && !r.contains(&Key::new("x", "a").unwrap()));
     assert_eq!(Error::Refused("no".into()).to_string(), "no");
 }
+
+// spec: EXT-047
+#[test]
+fn a_payload_holds_a_value_of_the_entrys_own_type_that_the_core_clones_compares_and_prints() {
+    let a = Payload::new(5_u32);
+    assert_eq!(a.get::<u32>(), Some(&5));
+    assert_eq!(a.get::<i64>(), None, "another type is not there");
+    assert!(a == a.clone() && a == Payload::new(5_u32) && a != Payload::new(6_u32) && a != Payload::new(5_u8), "equal by value and by type");
+    assert!(Payload::none().is_none() && Payload::none() == Payload::default() && Payload::none() != a && !a.is_none());
+    assert_eq!(Payload::none().get::<u32>(), None);
+    assert_eq!(format!("{a:?}"), "Payload(5)");
+    assert_eq!(format!("{:?}", Payload::none()), "Payload(none)");
+    // a value that cannot be compared or printed is carried, and is equal to nothing
+    let o = Payload::opaque(String::from("x"));
+    assert_eq!(o.get::<String>().map(String::as_str), Some("x"));
+    assert!(o != o.clone() && o != Payload::none());
+    assert_eq!(format!("{o:?}"), "Payload(..)");
+}

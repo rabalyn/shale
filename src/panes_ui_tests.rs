@@ -420,8 +420,8 @@ fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     use crate::calendar::ui::Mode;
     let mut w = W::new("views");
     // pane 0: Start here, Notes and links, Mail (pinned), Calendar, Tasks (open); an empty tab is not saved
-    w.app.show_view(View::Mail, true);
-    w.app.show_view(View::Calendar, true);
+    w.app.show_view(View::mail(), true);
+    w.app.show_view(View::calendar(), true);
     w.app.show_view(View::Tasks, true);
     w.app.tabbar.new_tab(View::Empty);
     w.app.set_tab_pinned(2, true);
@@ -455,7 +455,7 @@ fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     let notes = |v: Vec<View>| v.into_iter().filter(|v| *v != View::Empty).collect::<Vec<_>>();
     assert_eq!(kinds(&again, 0), notes(left.clone()), "the first pane: the tabs in their order");
     assert_eq!(kinds(&again, 1), right);
-    assert_eq!(kinds(&again, 0)[0], View::Mail);
+    assert_eq!(kinds(&again, 0)[0], View::mail());
     assert!(again.pane_bar(0).tabs[0].pinned && !again.pane_bar(0).tabs[1].pinned);
     assert_eq!(again.pane_bar(0).tabs[again.pane_bar(0).active].view, View::Tasks);
     assert_eq!(again.pane_bar(1).tabs[again.pane_bar(1).active].view, View::Graph);
@@ -473,7 +473,7 @@ fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     w2.app.vdata.state.panes = vec![crate::vault_state::SavedPane { tabs: vec![tab("kanban"), mail, tab("calendar")], active: 2, ..Default::default() }];
     w2.app.vdata.save().unwrap();
     let mut again = reopen(&w2);
-    assert_eq!(kinds(&again, 0), vec![View::Mail, View::Calendar]);
+    assert_eq!(kinds(&again, 0), vec![View::mail(), View::calendar()]);
     assert!(again.mail.restore.is_some());
     let mut hl = Headless::new();
     hl.frames(&mut again, 4);
@@ -498,7 +498,7 @@ fn ext_046_a_tab_of_a_view_that_is_not_registered_is_saved_again_where_it_was() 
     let mut hl = Headless::new();
     hl.frames(&mut again, 4);
     let kinds = |a: &ShaleApp, p: usize| a.pane_bar(p).tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>();
-    assert_eq!(kinds(&again, 0), vec![View::Calendar, View::Tasks], "nothing is shown for them");
+    assert_eq!(kinds(&again, 0), vec![View::calendar(), View::Tasks], "nothing is shown for them");
     assert_eq!(kinds(&again, 1), vec![View::Graph]);
     let saved = again.saved_panes();
     // (a tab that is shown saves the place of its view; the tabs that were not restored come back as they were)
@@ -804,4 +804,25 @@ fn nav_037_a_click_that_takes_the_keyboard_away_is_not_undone_by_the_guard() {
     w.hl.frame(&mut w.app, vec![button(false)]);
     w.frames(4);
     assert_eq!(w.keyboard_pane(), None, "the click's choice stays");
+}
+
+// spec: EXT-065
+#[test]
+fn ext_065_the_tabs_of_feeds_and_chat_are_saved_in_the_fields_they_always_had() {
+    let mut w = W::new("views-fields");
+    let feed = crate::social::FeedRef::new("acct", "home");
+    let room = crate::chat::ChatRef { account: "acct".into(), room: "!r:x".into() };
+    w.app.show_view(View::social(Some(feed.clone())), true);
+    w.app.show_view(View::chat(Some(room.clone())), true);
+    // a Feeds tab that names no feed and a chat tab that names no room are not saved
+    w.app.show_view(View::social(None), true);
+    w.app.show_view(View::chat(None), true);
+    let saved = w.app.saved_panes();
+    let tabs = &saved[0].tabs;
+    assert!(tabs.iter().any(|t| t.feed.as_ref() == Some(&feed) && t.view.is_none() && t.chat.is_none()), "the feed is in the `feed` field: {tabs:?}");
+    assert!(tabs.iter().any(|t| t.chat.as_ref() == Some(&room) && t.view.is_none() && t.feed.is_none()), "the room is in the `chat` field: {tabs:?}");
+    assert_eq!(tabs.iter().filter(|t| t.feed.is_some() || t.chat.is_some()).count(), 2, "{tabs:?}");
+    // what is written is what a Shale before the registry reads
+    let text = serde_json::to_string(tabs).unwrap();
+    assert!(text.contains("\"feed\":{") && text.contains("\"chat\":{") && !text.contains("shale/"), "{text}");
 }

@@ -8,7 +8,7 @@
 
 use super::tabs::TabBar;
 use super::{rel_to_string, ShaleApp, Tab, View};
-use crate::vault_state::{SavedCalendar, SavedGraph, SavedPane, SavedTab, SavedTasks, SavedUnlinked};
+use crate::vault_state::{SavedGraph, SavedPane, SavedTab, SavedTasks, SavedUnlinked};
 use eframe::egui::Rect;
 
 /// No pane is drawn narrower than this many points (NAV-034).
@@ -33,11 +33,6 @@ pub struct Panes {
     pressed_last: bool,
     /// the saved tabs that could not be brought back (EXT-046), saved again where they were
     parked: Vec<Parked>,
-}
-
-/// The saved tab of the main view of a built-in source, stored by its registry key (EXT-046).
-fn source_tab(name: &str) -> SavedTab {
-    SavedTab::of_source(&crate::registry::Key::core(name).expect("a built-in key is valid"))
 }
 
 /// A saved tab that was not restored (its view is of a source that is not registered) and where it was.
@@ -295,7 +290,7 @@ impl ShaleApp {
         match self.current_tab() {
             // the mail view has its own panes keyboard, and a table grid keeps the keyboard
             // while a cell is edited or a block of cells is selected
-            Some(t) if matches!(t.view, View::Mail) || t.editor.grid_has_keyboard() => return,
+            Some(t) if t.view.source_desc().is_some_and(|d| d.own_pane_keys) || t.editor.grid_has_keyboard() => return,
             _ => {}
         }
         self.focus_pane_keyboard(self.panes.focused);
@@ -310,13 +305,11 @@ impl ShaleApp {
                 let mut active = 0;
                 for (k, t) in bar.tabs.iter().enumerate() {
                     let saved = match &t.view {
-                        View::Chat(Some(c)) => SavedTab { chat: Some(c.clone()), pinned: t.pinned, ..Default::default() },
-                        View::Social(Some(f)) if !f.feed.is_empty() => SavedTab { feed: Some(f.feed_only()), pinned: t.pinned, ..Default::default() },
-                        View::Mail => SavedTab { mail: self.mail.saved_place(), pinned: t.pinned, ..source_tab(SavedTab::MAIL) },
-                        View::Calendar => {
-                            let c = &self.cal.main;
-                            SavedTab { calendar: Some(SavedCalendar { mode: c.mode.name().into(), day: c.anchor, ..Default::default() }), pinned: t.pinned, ..source_tab(SavedTab::CALENDAR) }
-                        }
+                        // a view of a source says how its tab is stored (the stored names did not change, EXT-046, EXT-047)
+                        View::Source(s) => match (s.descriptor().saved)(self, s) {
+                            Some(saved) => SavedTab { pinned: t.pinned, ..saved },
+                            None => continue,
+                        },
                         View::Tasks => {
                             let f = &self.tasks;
                             let saved = SavedTasks { query: f.query.clone(), show_done: f.show_done, only_due: f.only_due, ..Default::default() };

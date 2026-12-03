@@ -22,21 +22,21 @@ impl ShaleApp {
                 vec![if shown { Action::ShowView(View::Tasks) } else { Action::ShowViewInNewTab(View::Tasks) }]
             }
             Target::Calendar => {
-                let shown = self.tabbar.tabs.iter().any(|t| t.view == View::Calendar);
-                vec![if shown { Action::ShowView(View::Calendar) } else { Action::ShowViewInNewTab(View::Calendar) }]
+                let shown = self.tabbar.tabs.iter().any(|t| t.view == View::calendar());
+                vec![if shown { Action::ShowView(View::calendar()) } else { Action::ShowViewInNewTab(View::calendar()) }]
             }
             // the occurrence is found again in the current store; when it moved or is gone, the view opens
             Target::CalendarEvent { source, uid, start } => match self.calendar_occurrence(source, uid, *start) {
-                Some(occ) => vec![Action::OpenCalendarEvent(Box::new(occ))],
-                None => vec![Action::ShowView(View::Calendar)],
+                Some(occ) => vec![Action::open_calendar_event(occ)],
+                None => vec![Action::ShowView(View::calendar())],
             },
             Target::Feed { .. } | Target::FeedPost { .. } => self.feeds_open_actions(target),
             Target::Timer => vec![Action::ShowFocusTimer],
             // the message when the index still has it, else its folder (NOTIF-043)
             Target::Mail { account, folder, message } => {
                 let open = match self.mail.message_by_id(*message) {
-                    Some(m) => Action::OpenMail(Box::new(m)),
-                    None => Action::OpenMailFolder { account: account.clone(), folder: folder.clone() },
+                    Some(m) => Action::open_mail(m),
+                    None => Action::open_mail_folder(account.clone(), folder.clone()),
                 };
                 self.in_mail_tab(open)
             }
@@ -44,11 +44,11 @@ impl ShaleApp {
             Target::Chat { account, room, event, thread } => {
                 let chat = crate::chat::ChatRef { account: account.clone(), room: room.clone() };
                 vec![match event {
-                    Some(event) => Action::OpenChatMessage { chat, event: event.clone(), thread: thread.clone() },
-                    None => Action::OpenChat { chat, new_tab: false },
+                    Some(event) => Action::open_chat_message(chat, event.clone(), thread.clone()),
+                    None => Action::open_chat(chat, false),
                 }]
             }
-            Target::MailFolder { account, folder } => self.in_mail_tab(Action::OpenMailFolder { account: account.clone(), folder: folder.clone() }),
+            Target::MailFolder { account, folder } => self.in_mail_tab(Action::open_mail_folder(account.clone(), folder.clone())),
             Target::NoteLine { rel, line } => {
                 let rel = PathBuf::from(rel);
                 let shown = self.tabbar.tabs.iter().any(|t| t.view == View::Note(rel.clone()));
@@ -64,10 +64,10 @@ impl ShaleApp {
 
     /// `open` in the Mail tab: a new tab first when none shows the mail view (NOTIF-042).
     fn in_mail_tab(&self, open: Action) -> Vec<Action> {
-        if self.tabbar.tabs.iter().any(|t| t.view == View::Mail) {
+        if self.tabbar.tabs.iter().any(|t| t.view == View::mail()) {
             vec![open]
         } else {
-            vec![Action::ShowViewInNewTab(View::Mail), open]
+            vec![Action::ShowViewInNewTab(View::mail()), open]
         }
     }
 

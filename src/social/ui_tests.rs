@@ -8,7 +8,7 @@ use super::schedule::Scheduled;
 use super::state::{post_key, Source, Timeline};
 use super::tests::post;
 use super::{demo, Feed, FeedRef, Fresh, Page, Post, Since, ThreadView};
-use crate::app::{Options, ShaleApp, View};
+use crate::app::{Modal, Options, ShaleApp, View};
 use eframe::egui::{self, Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, Vec2};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -192,7 +192,7 @@ impl W {
         let mut w = W { script, app, ctx, t: 0.0, dir };
         // the window starts with the Feeds tab only (the Feeds button would add one to the note tab)
         w.app.tabbar.tabs.clear();
-        w.app.show_view(View::Social(None), false);
+        w.app.show_view(View::social(None), false);
         w.frames(4);
         w
     }
@@ -277,10 +277,7 @@ impl W {
     }
 
     pub fn title(&self, tab: usize) -> String {
-        self.app.social_title(match &self.app.tabbar.tabs[tab].view {
-            View::Social(f) => f.as_ref(),
-            _ => None,
-        })
+        self.app.social_title(self.app.tabbar.tabs[tab].view.feed())
     }
 
     /// The screen y of the post at `index` of the list shown.
@@ -316,7 +313,7 @@ fn perf_006_posts_far_from_the_view_are_not_laid_out_again_and_come_back_when_sc
 fn two_feeds_open_in_two_tabs_each_with_its_own_scroll_and_title() {
     let mut w = W::new("tabs");
     assert_eq!(w.app.tabbar.tabs.len(), 1);
-    assert_eq!(w.view(0), View::Social(Some(home())), "the tab names the feed it shows once the feeds are known");
+    assert_eq!(w.view(0), View::social(Some(home())), "the tab names the feed it shows once the feeds are known");
     assert_eq!(w.title(0), "Mastodon · Home");
     let top = w.y(0);
     w.scroll(700.0);
@@ -326,7 +323,7 @@ fn two_feeds_open_in_two_tabs_each_with_its_own_scroll_and_title() {
     w.click("feed-combo");
     w.click("feed-new-tab:list:1");
     assert_eq!((w.app.tabbar.tabs.len(), w.app.tabbar.active), (2, 1));
-    assert_eq!(w.view(1), View::Social(Some(list())));
+    assert_eq!(w.view(1), View::social(Some(list())));
     assert_eq!(w.title(1), "Mastodon · List: Rust people");
     assert!((w.y(0) - top).abs() < 1.0, "a new tab starts at the top");
     w.scroll(300.0);
@@ -360,15 +357,15 @@ fn the_feeds_button_always_opens_a_new_feeds_tab_and_an_empty_tab_is_filled() {
     w.app.tabbar.new_tab(View::Note(PathBuf::from("Welcome.md")));
     // the ribbon button, clicked twice: two more Feeds tabs, none focused or replaced
     for n in [3, 4] {
-        w.app.show_view(View::Social(None), false);
+        w.app.show_view(View::social(None), false);
         assert_eq!((w.app.tabbar.tabs.len(), w.app.tabbar.active), (n, n - 1));
         w.frames(3);
-        assert_eq!(w.view(n - 1), View::Social(Some(home())), "the new tab shows the feed set-up");
+        assert_eq!(w.view(n - 1), View::social(Some(home())), "the new tab shows the feed set-up");
     }
     assert!(matches!(w.view(1), View::Note(_)), "the note tab stays");
     // the (+) button: an empty tab, then Feeds in it, makes no extra tab
     w.app.tabbar.new_tab(View::Empty);
-    w.app.show_view(View::Social(None), false);
+    w.app.show_view(View::social(None), false);
     assert_eq!((w.app.tabbar.tabs.len(), w.app.tabbar.active), (5, 4));
 }
 
@@ -379,18 +376,18 @@ fn choosing_another_feed_is_a_step_in_the_tab_history() {
     let mut w = W::new("history");
     w.click("feed-combo");
     w.click("feed:list:1");
-    assert_eq!((w.app.tabbar.tabs.len(), w.view(0)), (1, View::Social(Some(list()))));
+    assert_eq!((w.app.tabbar.tabs.len(), w.view(0)), (1, View::social(Some(list()))));
     assert_eq!(w.title(0), "Mastodon · List: Rust people");
     w.app.go_back();
-    assert_eq!(w.view(0), View::Social(Some(home())));
+    assert_eq!(w.view(0), View::social(Some(home())));
     w.app.go_forward();
-    assert_eq!(w.view(0), View::Social(Some(list())));
+    assert_eq!(w.view(0), View::social(Some(list())));
     // Shift+click on an entry opens it in a new tab
     w.click("feed-combo");
     w.frame(vec![Event::ModifiersChanged(Modifiers::SHIFT)]);
     w.click("feed:home");
     w.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
-    assert_eq!((w.app.tabbar.tabs.len(), w.view(1)), (2, View::Social(Some(home()))));
+    assert_eq!((w.app.tabbar.tabs.len(), w.view(1)), (2, View::social(Some(home()))));
     // and so does a middle click
     w.click_tab(0);
     w.click("feed-combo");
@@ -489,13 +486,13 @@ fn escape_does_not_close_the_accounts_dialog_while_a_sign_in_runs() {
     };
     w.app.open_social_accounts();
     w.frames(3);
-    if let Some(crate::app::Modal::Social(d)) = &mut w.app.modal {
+    if let Some(d) = w.app.modal.as_mut().and_then(Modal::as_social_mut) {
         d.pretend_busy(true);
     }
     w.frames(2);
     press(&mut w);
-    assert!(matches!(w.app.modal, Some(crate::app::Modal::Social(_))), "a sign-in is running: Esc does not close the dialog");
-    if let Some(crate::app::Modal::Social(d)) = &mut w.app.modal {
+    assert!(w.app.modal.as_ref().is_some_and(Modal::is_social), "a sign-in is running: Esc does not close the dialog");
+    if let Some(d) = w.app.modal.as_mut().and_then(Modal::as_social_mut) {
         d.pretend_busy(false);
     }
     w.frames(2);
@@ -532,8 +529,8 @@ fn a_post_found_in_the_sidebar_search_opens_in_its_feed_scrolled_to_the_post() {
     let p = w.app.social.hit_rects[0].1.center();
     w.click_at(p);
     assert_eq!((w.app.tabbar.tabs.len(), w.app.tabbar.active), (2, 1), "a new Feeds tab");
-    assert_eq!(w.view(1), View::Social(Some(list())));
-    assert_eq!(w.view(0), View::Social(Some(home())), "the first tab is left as it was");
+    assert_eq!(w.view(1), View::social(Some(list())));
+    assert_eq!(w.view(0), View::social(Some(home())), "the first tab is left as it was");
     w.frames(4);
     let at = |w: &W, k: &str| w.app.social.post_rects.iter().find(|r| r.0 == k).unwrap_or_else(|| panic!("post {k} not shown")).1.min.y - w.app.social.list_rect.min.y;
     assert!(at(&w, &post_key(&held)).abs() < 2.0, "the post is at the top of the list, not at {}", at(&w, &post_key(&held)));
@@ -582,9 +579,8 @@ fn a_post_found_in_the_sidebar_search_opens_in_its_feed_scrolled_to_the_post() {
     w.click_at(p);
     w.frames(4);
     let n = w.app.tabbar.tabs.len();
-    assert!(matches!(w.view(n - 1), View::Social(Some(f)) if f.account == acct), "{:?}", w.view(n - 1));
-    let shown = w.app.tabbar.tabs[n - 1].view.clone();
-    let View::Social(Some(shown)) = shown else { panic!() };
+    assert!(w.view(n - 1).feed().is_some_and(|f| f.account == acct), "{:?}", w.view(n - 1));
+    let shown = w.app.tabbar.tabs[n - 1].view.feed().cloned().expect("the tab shows a feed");
     assert!(w.app.social.timelines[&(acct.clone(), shown.feed)].posts.iter().any(|p| p.id == "elsewhere"));
     // 6: the account is gone: nothing opens, the user is told
     let hit = w.app.social.index.search_wild("zebra", 1).remove(0);
@@ -629,7 +625,7 @@ fn open_feed_tabs_come_back_and_an_old_state_file_still_loads() {
     let mut again = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.to_path_buf()), view: None, keys: None }, false);
     again.cfg.social_accounts = vec![demo::account()];
     again.open_vault(&w.dir);
-    assert_eq!(again.tabbar.tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>(), vec![View::Social(Some(home())), View::Note(PathBuf::from("Welcome.md")), View::Social(Some(list()))], "every tab comes back in its place");
+    assert_eq!(again.tabbar.tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>(), vec![View::social(Some(home())), View::Note(PathBuf::from("Welcome.md")), View::social(Some(list()))], "every tab comes back in its place");
     // an old state file (no open_feeds) and a feed of an account that is gone
     for (json, feeds) in [(r#"{"version": 1, "open_files": ["Welcome.md"]}"#, 0), (r#"{"version": 1, "open_files": ["Welcome.md"], "open_feeds": [{"account": "gone", "feed": "home"}]}"#, 0)] {
         crate::fsutil::write_atomic(&w.dir.join(".shale/state.json"), json.as_bytes()).unwrap();
@@ -659,7 +655,7 @@ fn notes_a_drawing_and_feeds_tabs_come_back_in_one_order_with_their_pins() {
     w.app.set_tab_pinned(1, true);
     w.app.set_tab_pinned(3, true);
     let order: Vec<View> = w.app.tabbar.tabs.iter().map(|t| t.view.clone()).collect();
-    assert_eq!(order[..2], [View::Drawing(PathBuf::from("Sketch.excalidraw")), View::Social(Some(list()))]);
+    assert_eq!(order[..2], [View::Drawing(PathBuf::from("Sketch.excalidraw")), View::social(Some(list()))]);
     w.app.vdata.save().unwrap();
     let mut again = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.to_path_buf()), view: None, keys: None }, false);
     again.cfg.social_accounts = vec![demo::account()];
@@ -905,7 +901,7 @@ fn the_period_key_shows_the_new_posts_unless_a_dialog_is_open() {
     w.click("check-now");
     w.until_waiting(&home(), 1);
     let key = |pressed| Event::Key { key: egui::Key::Period, physical_key: Some(egui::Key::Period), pressed, repeat: false, modifiers: Modifiers::NONE };
-    w.app.modal = Some(crate::app::Modal::Social(Box::default()));
+    w.app.modal = Some(Modal::social(Default::default()));
     w.frames(3);
     w.frame(vec![key(true)]);
     w.frame(vec![key(false)]);

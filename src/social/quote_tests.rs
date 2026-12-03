@@ -76,7 +76,7 @@ fn soc_060_show_thread_on_the_quoted_post_opens_its_conversation_in_the_tab() {
     let mut w = window("quote-open-thread");
     w.click("qthread:0");
     w.frames(2);
-    assert_eq!(w.view(0), crate::app::View::Social(Some(super::FeedRef { thread: Some("q0".into()), ..super::FeedRef::new(home().account, "home") })));
+    assert_eq!(w.view(0), crate::app::View::social(Some(super::FeedRef { thread: Some("q0".into()), ..super::FeedRef::new(home().account, "home") })));
     wait_for(&mut w, |w| !w.script.thread_calls.lock().unwrap().is_empty());
     assert_eq!(*w.script.thread_calls.lock().unwrap(), ["q0"], "the conversation of the quoted post is asked for, not the card's");
 }
