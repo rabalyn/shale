@@ -40,8 +40,7 @@ pub(crate) struct Hit {
     pub(crate) created: String,
     pub(crate) correspondent: Option<u64>,
     pub(crate) document_type: Option<u64>,
-    /// read by the tests; neither the completion nor the details form of the upload shows the tags of a hit
-    #[cfg(test)]
+    /// the ids of the tags: the details form of the upload (#971) and the preview of a link (#972) read them; the completion does not show tags
     pub(crate) tags: Vec<u64>,
 }
 
@@ -293,6 +292,12 @@ impl Client {
         Ok(results.iter().filter_map(hit_of).take(limit).collect())
     }
 
+    /// One document by its id, with the fields of the search and nothing else (DMS-059): the preview of a link reads it.
+    pub(crate) fn document(&self, id: u64) -> Result<Hit, Error> {
+        let v = self.get_json(&format!("/api/documents/{id}/?fields=id,title,created,correspondent,document_type,tags"))?;
+        hit_of(&v).ok_or_else(|| Error::Parse("no document".into()))
+    }
+
     /// The names of correspondents, document types or tags by id (the first page of 1000; `fields=id,name`).
     pub(crate) fn names(&self, kind: Names) -> Result<BTreeMap<u64, String>, Error> {
         let field = kind.field();
@@ -328,7 +333,6 @@ fn hit_of(v: &Value) -> Option<Hit> {
         created,
         correspondent: id_of(&v["correspondent"]),
         document_type: id_of(&v["document_type"]),
-        #[cfg(test)]
         tags: v["tags"].as_array().map(|a| a.iter().filter_map(id_of).collect()).unwrap_or_default(),
     })
 }
