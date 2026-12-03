@@ -460,6 +460,39 @@ fn dev_109_the_forgejo_script_seeds_the_repository_on_up_and_the_readme_says_so(
     assert!(readme.contains("shale/ui-sync"), "the README names the seeded repository");
 }
 
+// spec: DEV-118
+#[test]
+fn dev_118_the_image_has_the_real_pandoc_outside_the_search_path_and_the_scenarios_put_it_on_path() {
+    let text = std::fs::read_to_string(root().join("tests/ui-env/Containerfile")).unwrap();
+    let packages: Vec<&str> = text.lines().filter(|l| l.starts_with("        ")).flat_map(|l| l.trim().trim_end_matches('\\').split_whitespace()).collect();
+    assert!(packages.contains(&"pandoc-cli"), "the image installs pandoc: {packages:?}");
+    assert!(text.contains("mv /usr/bin/pandoc /opt/pandoc/pandoc"), "pandoc is moved out of /usr/bin, a place Shale always searches");
+    // the scenarios of a Word file say where it is; the ones of a missing pandoc do not
+    let conf = std::fs::read_to_string(root().join("tests/ui/exports.conf")).unwrap();
+    assert!(conf.contains("env = PATH=/opt/pandoc:/usr/local/bin:/usr/bin:/bin"), "a scenario of the Word file puts /opt/pandoc on PATH");
+    let missing = conf.split("[word-dialog-without-pandoc-says-so-and-exports-nothing]").nth(1).and_then(|s| s.split("\n[").next()).expect("the scenario");
+    assert!(!missing.contains("env ="), "the scenario of a missing pandoc keeps the default PATH:{missing}");
+}
+
+// spec: DEV-118
+#[test]
+#[ignore = "needs podman: the image of the fence with its pandoc"]
+fn ui_env_dev_118_the_image_runs_pandoc_from_its_own_folder_and_finds_none_on_the_default_path() {
+    let _ = ui_env(&["down"]);
+    let script = r#"
+/opt/pandoc/pandoc --version | head -1
+command -v pandoc >/dev/null && echo pandoc-on-path || echo no-pandoc-on-path
+printf '# T\n\ntext\n' | /opt/pandoc/pandoc -f commonmark -t docx -o /tmp/t.docx && head -c 2 /tmp/t.docx && echo && echo docx-ok
+"#;
+    let run = ui_env(&["run", "--no-display", "--", "bash", "-c", script]);
+    let _ = ui_env(&["down"]);
+    let out = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success(), "{out}\n{}", stderr(&run));
+    for want in ["pandoc 3", "no-pandoc-on-path", "PK", "docx-ok"] {
+        assert!(out.contains(want), "{want} missing in {out}");
+    }
+}
+
 // spec: DEV-108
 #[test]
 #[ignore = "needs podman: the image of the fence with its git, curl, openssh and keyring"]

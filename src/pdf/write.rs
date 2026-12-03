@@ -279,7 +279,7 @@ pub fn win_ansi(c: char) -> Option<u8> {
     HIGH.iter().find(|(ch, _)| *ch == c).map(|(_, b)| *b)
 }
 
-fn char_of_win_ansi(b: u8) -> Option<char> {
+pub(crate) fn char_of_win_ansi(b: u8) -> Option<char> {
     match b {
         0x20..=0x7e | 0xa0..=0xff => Some(b as char),
         _ => ['€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0', '\0', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\0', 'ž', 'Ÿ']

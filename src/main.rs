@@ -209,6 +209,7 @@ mod sandbox_profile_tests;
 mod sandbox_tests;
 mod script;
 mod script_live;
+mod script_pdf;
 mod search_all;
 mod search_form;
 #[cfg(test)]
@@ -520,6 +521,8 @@ fn main() -> eframe::Result {
         }
     }
     let screenshot = screenshot.or(record);
+    // a script run of the UI tests may slow its background jobs down, to look at them and cancel them (DEV-117)
+    script_live::init_job_delay(screenshot.is_some(), keys.is_some());
 
     // Not for screenshots: they use their own temporary folders and may run beside the real app. A script run of the UI
     // tests that asks for it (SHALE_SCRIPT_INSTANCE=1, in the fence's profile of its own) is the one exception (DEV-103).

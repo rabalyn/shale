@@ -540,3 +540,29 @@ fn job_041_a_step_changes_the_label_of_a_running_task_and_does_nothing_after_it_
     assert_eq!(busy.info(&SYNC).unwrap().label, "Syncing…");
     drop(again);
 }
+
+// spec: DEV-117
+#[test]
+fn dev_117_a_slowed_task_starts_late_and_cancel_ends_the_wait_and_housekeeping_is_not_slowed() {
+    let busy = Busy::default();
+    // a task that is listed at once waits; its job has not run, the task is still listed
+    let mut task = busy.begin(SYNC, "Exporting…").unwrap();
+    let cancel = task.cancellable();
+    let seen = cancel.clone();
+    let job = task.run_slowed(Some(Duration::from_secs(60)), move || seen.is_cancelled(), || {});
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(matches!(job.try_recv(), Err(TryRecvError::Empty)) && busy.is_running(&SYNC), "the job waits");
+    // Cancel ends the wait, and the job runs and sees the request
+    job.cancel();
+    assert_eq!(result(&job), Ok(true));
+    assert!(!busy.is_running(&SYNC));
+    // no delay: no wait
+    assert_eq!(result(&busy.begin(OTHER, "x").unwrap().run_slowed(None, || 7, || {})), Ok(7));
+    // housekeeping that the indicator lists only after a while is not slowed
+    let quiet = busy.begin_listed_after(MAIL_INDEX, "Indexing…", LISTED_AFTER).unwrap();
+    assert_eq!(result(&quiet.run_slowed(Some(Duration::from_secs(60)), || 8, || {})), Ok(8));
+    // a task with a delay but no way to cancel waits its time
+    let start = Instant::now();
+    assert_eq!(result(&busy.begin(OTHER, "x").unwrap().run_slowed(Some(Duration::from_millis(150)), || 9, || {})), Ok(9));
+    assert!(start.elapsed() >= Duration::from_millis(150));
+}

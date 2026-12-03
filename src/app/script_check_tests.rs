@@ -117,6 +117,28 @@ fn dev_081_a_file_check_looks_into_the_vault() {
     assert!(w.app.script.steps.is_empty() && w.app.script.report.failure().is_none());
 }
 
+// spec: DEV-116
+#[test]
+fn dev_116_a_pdf_check_looks_at_the_text_of_the_pages() {
+    use crate::pdf::write::{Doc, FontKind, Rgba, TextStyle};
+    let pdf = |base: &std::path::Path| {
+        let mut doc = Doc::new("Test");
+        let p = doc.add_page(300.0, 200.0);
+        doc.page(p).text(TextStyle::plain(FontKind::Sans, 12.0, Rgba::BLACK), 10.0, 50.0, "Hello pages");
+        std::fs::write(base.join("vault").join("Out.pdf"), doc.finish()).unwrap();
+    };
+    let mut w = W::new("pdf-pass");
+    pdf(w.base.path());
+    w.run("timeout:0|expect-pdf:Out.pdf~Hello pages|absent-pdf:Out.pdf~Goodbye");
+    assert_eq!(w.app.script.report.failure(), None, "{:?}", w.app.script.report.failure());
+    for keys in ["expect-pdf:Out.pdf~Goodbye", "absent-pdf:Out.pdf~Hello", "expect-pdf:Nope.pdf~Hello"] {
+        let mut w = W::new("pdf-fail");
+        pdf(w.base.path());
+        w.run(&format!("timeout:0|{keys}|text:never"));
+        assert_eq!(w.app.script.report.failed_step().map(|s| s.index), Some(2), "{keys}");
+    }
+}
+
 // spec: DEV-102
 #[test]
 fn dev_102_write_config_is_refused_in_a_run_that_does_not_keep_its_file() {

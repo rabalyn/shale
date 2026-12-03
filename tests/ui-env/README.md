@@ -83,6 +83,13 @@ over `/usr/bin/git` and `/usr/bin/git-lfs`: a run on a computer without git (the
 `env = SHALE_UI_NO_GIT=1`). The fence is the same: git reaches only the test stacks, or a bare repository mounted at `/remote`
 (`remote =` of a scenario, DEV-110).
 
+### pandoc in the image (DEV-118, #965)
+
+The image also holds the real `pandoc` (Arch package `pandoc-cli`), moved to `/opt/pandoc/pandoc`, which is not on the image's `PATH` and not a place Shale searches by itself: a run finds no pandoc unless it says
+`--env PATH=/opt/pandoc:/usr/local/bin:/usr/bin:/bin` (a scenario: `env = PATH=/opt/pandoc:/usr/local/bin:/usr/bin:/bin`). So the scenarios of the Word export have the real program (the export runs a Lua filter and
+changes the file pandoc wrote, a stand-in could not), and the ones of a missing pandoc keep working. The size of the package is noted at the first build of the image (it is a statically linked Haskell program: tens of MB, perhaps
+more than 100). The image tag is made from the Containerfile, so this change builds the image once.
+
 ## Tests
 
 `cargo test --test ui_env_script` (no podman needed: dry run, mount refusals, certificates, `regen.sh`'s
