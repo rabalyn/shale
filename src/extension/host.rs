@@ -6,6 +6,7 @@
 
 use super::check::{admit_features, check, check_hello, Checked, Incoming};
 use super::launch::{Launcher, Link};
+use super::net::NetService;
 use super::services::ServiceHandler;
 use super::supervise::{idle_expired, Next, Restarts, Timing};
 use crate::chat::Waker;
@@ -39,11 +40,13 @@ pub struct Config {
     pub waker: Waker,
     /// Answers the extension's requests for the host's services (EXT-055); none: every one is refused.
     pub services: Option<Arc<dyn ServiceHandler>>,
+    /// The connection service that answers `net/connect` and `http/request` (EXT-062); without it they get an error value.
+    pub net: Option<Arc<NetService>>,
 }
 
 impl Config {
     pub fn new(id: &str, waker: Waker) -> Config {
-        Config { id: id.to_string(), features: Vec::new(), allow_experimental: false, timing: Timing::default(), waker, services: None }
+        Config { id: id.to_string(), features: Vec::new(), allow_experimental: false, timing: Timing::default(), waker, services: None, net: None }
     }
 }
 
@@ -588,6 +591,19 @@ impl Supervisor {
                 drop(queue);
                 (self.shared.wake)();
             }
+            // EXT-061: the bytes of a stream the host opened for the extension, queued for the stream's own thread
+            Ok(Checked::Stream(event)) => {
+                self.last_activity = now;
+                match &self.cfg.net {
+                    Some(net) => net.on_event(event),
+                    None => self.drop_message("a stream message and no streams"),
+                }
+            }
+            // EXT-062: `net/connect` and `http/request` wait for the server, so a thread of their own sends the answer
+            Ok(Checked::ServiceRequest(r)) if NetService::handles(&r.method) => match (&self.cfg.net, &self.link) {
+                (Some(net), Some(live)) => net.spawn_answer(r, live.out.clone()),
+                _ => self.send(Message::err(r.id, RpcError::new(METHOD_NOT_FOUND, "the host does not offer this service yet"))),
+            },
             // a service of the host (EXT-055): its handler answers; without one an error value, so the extension goes on
             Ok(Checked::ServiceRequest(r)) => {
                 let outcome = match &self.cfg.services {

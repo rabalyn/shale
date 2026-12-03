@@ -1,15 +1,16 @@
-//! The Zammad REST client (ADR-0054 §1): read requests only, over the same `curl` chokepoint as CalDAV
-//! and the social accounts (`calendar::http_curl::request_bytes`: https only, limited redirects, size limits,
-//! a timeout; the token goes in `Authorization: Token token=…` on curl's standard input, never on the
-//! command line). The facts it relies on were measured on Zammad 7.2.2 (`docs/zammad-api-findings.md`).
+//! The Zammad REST client (ADR-0054 §1): read requests only, through the host's connection service
+//! (`connect::http`, EXT-042, EXT-060) over the same `curl` chokepoint as CalDAV and the social accounts
+//! (https only, limited redirects, size limits, a timeout; the token is added there as
+//! `Authorization: Token token=…` on curl's standard input, never on the command line, and only for this server). The facts it relies on were measured on Zammad 7.2.2 (`docs/zammad-api-findings.md`).
 
+use crate::connect::http::HttpRequest;
+use crate::connect::{self, ConnectAccount, Credentials, Grant};
 use crate::http_curl;
 use crate::secret::Secret;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
-use zeroize::Zeroizing;
 
 /// The biggest JSON answer read (a page of 100 expanded tickets is far below).
 const MAX_JSON_BYTES: u64 = 30_000_000;
@@ -345,13 +346,14 @@ impl Client {
     /// up to `retries` times, with `Retry-After` honoured.
     fn get_with(&self, path: &str, retries: u32, max_bytes: u64) -> Result<Reply, Error> {
         let url = format!("{}{path}", self.base);
-        let auth = Zeroizing::new(format!("Authorization: Token token={}", self.token.expose()));
-        let acct = http_curl::Account { url: self.base.clone(), username: String::new(), password: Secret::default() };
+        // the host's connection service (EXT-042, EXT-060) adds `Authorization: Token token=…` for this server only
+        let account = ConnectAccount { grant: Grant::new().own_url(&self.base).map_err(Error::Setup)?, credentials: Credentials::token(self.token.expose()) };
+        let req = HttpRequest::new(Method::Get.as_str(), &url).header("Accept", "application/json").header("User-Agent", "Shale").max_bytes(max_bytes);
         let mut attempt = 0;
         loop {
-            let answer = http_curl::request_bytes(Method::Get.as_str(), &url, &[auth.as_str(), "Accept: application/json", "User-Agent: Shale"], "", &acct, max_bytes);
+            let answer = connect::http::request(&account, &req);
             let retry_after = match &answer {
-                Ok(r) if r.status == 429 || r.status >= 500 => Some(r.retry_after.clone()),
+                Ok(r) if r.status == 429 || r.status >= 500 => Some(r.header("Retry-After").map(str::to_string)),
                 Err(e) if transient(e) => Some(None),
                 _ => None,
             };
@@ -362,7 +364,7 @@ impl Client {
             }
             let r = answer.map_err(Error::Network)?;
             return match r.status {
-                200..=299 => Ok(Reply { server_time: r.date.as_deref().and_then(parse_http_date), body: r.body }),
+                200..=299 => Ok(Reply { server_time: r.header("Date").and_then(parse_http_date), body: r.body }),
                 401 => Err(Error::Unauthorized),
                 code => Err(Error::Status { code, message: zammad_words(&r.body) }),
             };
