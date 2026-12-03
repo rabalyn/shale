@@ -240,6 +240,9 @@ mod remote;
 mod remote_tests;
 #[cfg(test)]
 mod script_check_tests;
+mod shared_edit;
+#[cfg(test)]
+mod shared_edit_tests;
 mod trash_ui;
 pub(crate) use outside_copy::OUTSIDE_COPY;
 mod chat;
@@ -691,6 +694,8 @@ pub struct ShaleApp {
     pub status: crate::editor_cache::StatusCache,
     /// backlinks, unlinked mentions and tasks of the vault, kept while it does not change (PERF-001)
     pub vault_cache: crate::vault_cache::VaultCache,
+    /// the question before a file that several notes link to is changed (VAULT-063 to VAULT-066)
+    pub shared_edit: shared_edit::SharedEdit,
     /// the calendar views, the jobs of their popups and the default calendar for new events
     pub cal: crate::calendar::ui::CalendarUi,
     /// the feed view (Mastodon / Bluesky)
@@ -1091,6 +1096,7 @@ impl ShaleApp {
             mail: crate::mail::ui::MailView::new(mail_root),
             status: Default::default(),
             vault_cache: Default::default(),
+            shared_edit: Default::default(),
             cal: crate::calendar::ui::CalendarUi::new(),
             social: {
                 let mut s = crate::social::state::SocialState::new(social_dir);
@@ -2229,6 +2235,13 @@ impl ShaleApp {
 
     /// Like [`ShaleApp::save_note`], for an open drawing.
     pub fn save_drawing(&mut self, rel: &Path) {
+        if !self.drawings.get(rel).is_some_and(|d| d.dirty) {
+            return;
+        }
+        // a drawing that several notes link to is not written before the question is answered (VAULT-063)
+        if !self.guard_shared_edit(rel) {
+            return;
+        }
         let (Some(v), Some(d)) = (self.vault.as_mut(), self.drawings.get_mut(rel)) else { return };
         if !d.dirty {
             return;
