@@ -139,7 +139,7 @@ mod tests {
     // spec: USE-031, DEV-094
     #[test]
     fn use_031_every_cache_belongs_to_a_source_and_every_source_names_its_caches_by_their_ids() {
-        let all: Vec<String> = CacheId::ALL.iter().map(|id| cache_name(*id)).collect();
+        let all: Vec<String> = CacheId::all().iter().map(|id| cache_name(*id)).collect();
         let named: Vec<&str> = SOURCES.iter().flat_map(|s| ids(s.caches)).collect();
         for id in &all {
             // (the tag words, the undo histories and the debug log keep Shale's own data, not an outside source's)
@@ -171,7 +171,7 @@ mod tests {
         }
         for s in SOURCES {
             // the scheduled cleanup prunes exactly the caches of the source that have a retention
-            let scheduled: Vec<String> = ids(s.caches).iter().filter(|n| CacheId::ALL.iter().any(|id| cache_name(*id) == **n && !id.kept_current())).map(|n| n.to_string()).collect();
+            let scheduled: Vec<String> = ids(s.caches).iter().filter(|n| CacheId::all().iter().any(|id| cache_name(*id) == **n && !id.kept_current())).map(|n| n.to_string()).collect();
             if let Point::Has(c) = s.cleanup {
                 assert_eq!(c.iter().map(|x| x.to_string()).collect::<Vec<_>>(), scheduled, "{}", s.name);
             } else if matches!(s.caches, Point::Has(_)) {
@@ -221,8 +221,8 @@ mod tests {
         let years = crate::mail::imap_sync::SyncOptions::default().window_years;
         assert_eq!(years, 3);
         assert!(text.contains(&format!("last {years} years")), "{text}");
-        assert_eq!(crate::data_usage::dialog::window_text(CacheId::MailIndex).as_deref(), Some(text.as_str()));
-        assert!(CacheId::ALL.iter().filter(|c| **c != CacheId::MailIndex).all(|c| crate::data_usage::dialog::window_text(*c).is_none()));
+        assert_eq!(crate::data_usage::dialog::window_text(CacheId::MAIL_INDEX).as_deref(), Some(text.as_str()));
+        assert!(CacheId::all().iter().filter(|c| **c != CacheId::MAIL_INDEX).all(|c| crate::data_usage::dialog::window_text(*c).is_none()));
         // the range is the one the sync loads (CAL-002), and the spec says that nothing of it is kept (CAL-035)
         assert_eq!((crate::calendar::store::SYNC_DAYS_BACK, crate::calendar::store::SYNC_DAYS_AHEAD), (120, 400));
         assert!(w[1].2.contains("120 days (4 months) back to 400 days (13 months) ahead") && w[1].2.contains("no copy"), "{}", w[1].2);

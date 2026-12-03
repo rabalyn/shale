@@ -1403,7 +1403,7 @@ impl ShaleApp {
             if pi > 0 {
                 self.add_pane_right();
             }
-            self.restore_pane_tabs(sp);
+            self.restore_pane_tabs(sp, pi);
             // a pane whose tabs are all gone is not brought back
             if pi > 0 && self.tabbar.tabs.is_empty() {
                 self.close_pane(self.panes.focused);
@@ -1432,7 +1432,7 @@ impl ShaleApp {
 
     /// Open the tabs of one saved pane in the (empty) focused pane: pinned tabs left-most, the
     /// open one as saved (the last one when it is gone).
-    fn restore_pane_tabs(&mut self, sp: &crate::vault_state::SavedPane) {
+    fn restore_pane_tabs(&mut self, sp: &crate::vault_state::SavedPane, pane: usize) {
         let mut open_id = None;
         for (k, st) in sp.tabs.iter().enumerate() {
             let before = self.tabbar.tabs.len();
@@ -1449,7 +1449,10 @@ impl ShaleApp {
                     self.open(&rel, new_tab);
                 }
             } else if let Some(kind) = &st.view {
-                self.restore_view_tab(kind, st, new_tab);
+                // a view of a source that is not registered (an extension that is not installed) is kept to be saved again (EXT-046)
+                if !self.restore_view_tab(kind, st, new_tab) {
+                    self.panes.park(pane, k, st.clone());
+                }
             } else if let Some(c) = st.chat.as_ref().filter(|c| self.cfg.chat_accounts.iter().any(|e| e.id == c.account)) {
                 self.show_view(View::Chat(Some(c.clone())), new_tab);
             } else if let Some(f) = &st.feed {
@@ -1481,8 +1484,9 @@ impl ShaleApp {
     /// Bring back a tab of a view that has no file (NAV-044): the view as it is shown when opened by
     /// hand, with the place it was left at (NAV-045 to NAV-047). The mail view and the calendar
     /// are one each in the window, so their place is the one of the first such tab. A kind that is
-    /// not known is skipped.
-    pub(crate) fn restore_view_tab(&mut self, kind: &str, st: &crate::vault_state::SavedTab, new_tab: bool) {
+    /// not known is skipped: false, so the caller can keep the saved tab (EXT-046). The view of a source
+    /// that is registered (its key is the `view`) is the view its entry opens.
+    pub(crate) fn restore_view_tab(&mut self, kind: &str, st: &crate::vault_state::SavedTab, new_tab: bool) -> bool {
         use crate::vault_state::SavedTab;
         let view = match kind {
             SavedTab::MAIL => {
@@ -1528,9 +1532,13 @@ impl ShaleApp {
             }
             SavedTab::KEYMAP => View::Keymap,
             SavedTab::SETTINGS_FILE => View::SettingsFile,
-            _ => return,
+            _ => match st.view_key().and_then(|k| crate::sidebar_sources::SidebarSource::of_key(&k)) {
+                Some(source) => source.view(),
+                None => return false,
+            },
         };
         self.show_view(view, new_tab);
+        true
     }
 
     /// Show `view`: the one way every note, drawing and view is opened (NAV-062). A tab that is
@@ -4179,7 +4187,7 @@ pub(crate) mod tests {
         app.open_data_usage();
         assert!(matches!(app.modal, Some(Modal::DataUsage)));
         let mut n = 0;
-        while (app.usage.saved.is_none() || app.usage.stats.len() < CacheId::ALL.len()) && n < 300 {
+        while (app.usage.saved.is_none() || app.usage.stats.len() < CacheId::all().len()) && n < 300 {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.run_frame(ui));
             out.textures_delta.clear();
             std::thread::sleep(Duration::from_millis(10));
@@ -4187,17 +4195,17 @@ pub(crate) mod tests {
         }
         let saved = app.usage.saved.clone().unwrap().unwrap();
         assert!(saved.vault.iter().any(|l| l.label == "Notes" && l.files > 0), "{:?}", saved.vault);
-        assert_eq!(app.usage.stats[&CacheId::TagWords].as_ref().unwrap().entries, 1);
+        assert_eq!(app.usage.stats[&CacheId::TAG_WORDS].as_ref().unwrap().entries, 1);
         // the mail store is not open: the rebuild is refused with the reason and nothing runs
-        app.usage_ask(Ask::Clear(CacheId::MailIndex));
-        assert!(!app.usage.running(CacheId::MailIndex));
+        app.usage_ask(Ask::Clear(CacheId::MAIL_INDEX));
+        assert!(!app.usage.running(CacheId::MAIL_INDEX));
         assert!(app.toasts.iter().any(|(t, _)| t.contains("not now")), "{:?}", app.toasts);
-        assert!(app.usage.record.caches[&CacheId::MailIndex].error.is_some());
+        assert!(app.usage.record.caches[&CacheId::MAIL_INDEX].error.is_some());
         // tag words: cleared, and learned again at once
         app.tag_learner.generation = 0;
-        app.usage_ask(Ask::Clear(CacheId::TagWords));
+        app.usage_ask(Ask::Clear(CacheId::TAG_WORDS));
         let mut n = 0;
-        while app.usage.running(CacheId::TagWords) && n < 300 {
+        while app.usage.running(CacheId::TAG_WORDS) && n < 300 {
             app.usage_tick();
             std::thread::sleep(Duration::from_millis(10));
             n += 1;
@@ -4217,10 +4225,10 @@ pub(crate) mod tests {
             std::thread::sleep(Duration::from_millis(10));
             n += 1;
         }
-        assert_eq!(app.usage.stats[&CacheId::UndoHistories].as_ref().unwrap().entries, 1);
-        app.usage_ask(Ask::Clear(CacheId::UndoHistories));
+        assert_eq!(app.usage.stats[&CacheId::UNDO_HISTORIES].as_ref().unwrap().entries, 1);
+        app.usage_ask(Ask::Clear(CacheId::UNDO_HISTORIES));
         let mut n = 0;
-        while app.usage.running(CacheId::UndoHistories) && n < 300 {
+        while app.usage.running(CacheId::UNDO_HISTORIES) && n < 300 {
             app.usage_tick();
             std::thread::sleep(Duration::from_millis(10));
             n += 1;
@@ -4248,17 +4256,17 @@ pub(crate) mod tests {
             n += 1;
         }
         assert!(app.mail.ready_store().is_some(), "the store of the test app opens");
-        app.usage_ask(Ask::Clear(CacheId::MailIndex));
-        assert!(app.usage.running(CacheId::MailIndex));
+        app.usage_ask(Ask::Clear(CacheId::MAIL_INDEX));
+        assert!(app.usage.running(CacheId::MAIL_INDEX));
         assert!(app.mail.ready_store().is_none(), "while the index is rebuilt nothing may write to it");
         assert!(app.mail.rebuild_blocked().is_some());
         let mut n = 0;
-        while app.usage.running(CacheId::MailIndex) && n < 500 {
+        while app.usage.running(CacheId::MAIL_INDEX) && n < 500 {
             app.usage_tick();
             std::thread::sleep(Duration::from_millis(10));
             n += 1;
         }
-        assert!(!app.usage.running(CacheId::MailIndex));
+        assert!(!app.usage.running(CacheId::MAIL_INDEX));
         assert!(app.mail.ready_store().is_some(), "the finished clear gives the store back");
         assert!(app.mail.rebuild_blocked().is_none());
         assert!(!app.toasts.is_empty() && app.toasts.iter().all(|(t, _)| !t.contains("not now")), "a clear says what it did: {:?}", app.toasts);
@@ -4707,7 +4715,7 @@ pub(crate) mod tests {
             let canvas = Path::new("Maps/Map.canvas");
             app.cfg.auto_convert_canvas = auto;
             let tab = crate::vault_state::SavedTab { file: Some("Maps/Map.canvas".into()), ..Default::default() };
-            app.restore_pane_tabs(&crate::vault_state::SavedPane { tabs: vec![tab], ..Default::default() });
+            app.restore_pane_tabs(&crate::vault_state::SavedPane { tabs: vec![tab], ..Default::default() }, 0);
             assert!(app.modal.is_none(), "no question (setting {auto})");
             assert_eq!(app.current_path().as_deref(), Some(canvas));
             assert!(app.drawings[canvas].read_only.is_some(), "read-only, not converted (setting {auto})");

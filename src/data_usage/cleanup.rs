@@ -84,7 +84,7 @@ impl Record {
     pub fn text(&self, id: CacheId, now: i64) -> String {
         let Some(l) = self.caches.get(&id) else { return "never cleaned".into() };
         let what = match (l.kind, id) {
-            (Kind::Clear, CacheId::MailIndex) => "rebuilt",
+            (Kind::Clear, CacheId::MAIL_INDEX) => "rebuilt",
             (Kind::Clear, _) => "cleared",
             (Kind::Prune, _) => "cleaned up",
         };
@@ -94,7 +94,7 @@ impl Record {
         };
         match (&l.error, &l.freed) {
             (Some(e), _) => format!("{when}: failed: {e}"),
-            (None, Some(fr)) if l.kind == Kind::Clear && id == CacheId::MailIndex => format!("{when}: {} message(s)", fr.entries),
+            (None, Some(fr)) if l.kind == Kind::Clear && id == CacheId::MAIL_INDEX => format!("{when}: {} message(s)", fr.entries),
             (None, Some(fr)) => format!("{when}: {} entr{}, {}", fr.entries, if fr.entries == 1 { "y" } else { "ies" }, super::human_bytes(fr.bytes)),
             (None, None) => when,
         }

@@ -589,10 +589,10 @@ fn use_001_the_button_in_settings_opens_the_data_usage_dialog_and_the_total_of_t
     p.app.open_settings(SettingsTab::Data);
     assert!(shown_labels(&mut p).iter().any(|s| s == "caches: not counted yet"), "nothing counted yet");
     // what was counted last: the total of all caches
-    for id in CacheId::ALL {
+    for id in CacheId::all() {
         p.app.usage.stats.insert(id, Ok(CacheStats { bytes: 1024, entries: 1, oldest: None, due: 0 }));
     }
-    let total = format!("caches: {}", crate::data_usage::human_bytes(1024 * CacheId::ALL.len() as u64));
+    let total = format!("caches: {}", crate::data_usage::human_bytes(1024 * CacheId::all().len() as u64));
     let shown = shown_labels(&mut p);
     assert!(shown.contains(&total), "{total:?} in {shown:?}");
     p.click(Show::Modals, "Data usage…");
