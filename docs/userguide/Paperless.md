@@ -8,7 +8,7 @@ Shale can work with the documents of a [Paperless-ngx](https://docs.paperless-ng
 type a note, link to it, keep a copy of its PDF in the vault, and put a file of the vault into Paperless. Back to [[Start here]];
 every setting is in [[Settings reference]].
 
-**What works today:** setting up the server of a vault, testing the connection, finding a document while you type a note, and the download of a picked document. Uploads come in the next steps and will be described here when they arrive.
+**What works today:** setting up the server of a vault, testing the connection, finding a document while you type a note, the download of a picked document, and what a link to a Paperless document does in a note (a preview, opening it, downloading it, and moving it when the server moves). Uploads come in the next steps and will be described here when they arrive.
 
 # Set it up
 
@@ -57,6 +57,25 @@ vault** and, next to it, a link back to the document in Paperless, for example
 - **Where a copy came from** is recorded in `.shale/paperless.json`, which git sync leaves out by default and holds back from a push until
   you checked it. Picking the same unchanged document again links the copy that is there instead of saving it twice.
 - If the download fails (a refused token, a document that is gone, a file that is no PDF), the note keeps the link and a message says why.
+
+# Links to Paperless documents
+
+A link to a document of your server, `[Title](https://paperless.example/documents/12/details)` (also without `/details`), is recognised
+by the **address and the other addresses** of **Settings → Paperless**, in the editor and in the reading view. Nothing else is ever
+recognised: a link to another address, even one that only looks like your server's, is an ordinary link and Shale never asks it anything.
+
+- **Open:** a click, as on every web link, opens it in your system browser (never inside Shale).
+- **Right click** on the link: **Open in your browser**, **Download the PDF into the vault** (as after a pick in download mode: the link is the
+  placeholder that becomes the file with the Paperless link next to it, after the question of the first time in a vault; a link to one of the other
+  addresses is downloaded from the address in the settings) and **Copy address**.
+- **Preview:** rest the pointer on the link and a small frame shows the document's title, its date, correspondent, type and tags. Shale reads
+  them once from the server in the background and keeps them while Shale runs. If the server cannot be asked, the frame shows the link's own text
+  and nothing else: no error pops up.
+- **The server moved?** Keep the old address under **Other addresses** and save the new one as the **address**. Then
+  **Settings → Paperless → Rewrite Paperless links…** lists the links of this note or of the whole vault that use an old address and shows the
+  first changes; **Rewrite** turns them into links on the new address, each note as a normal change you can undo. Code (inline or in a fenced block)
+  and other servers' links are left alone, and a note you changed while the dialog was open is skipped and named.
+- A Paperless link is an ordinary link in the reading view, in the site export and in the PDF export, so it works there as anywhere.
 
 # One server per vault
 

@@ -1,8 +1,11 @@
 //! A picked Paperless document in the window (DMS-037, DMS-039 to DMS-045): the link or the download, the stopgap consent to
-//! write a fetched file into the vault, and the note's placeholder that becomes the file when it arrives.
+//! write a fetched file into the vault, and the note's placeholder that becomes the file when it arrives. And the previews of
+//! Paperless links that are in notes (DMS-059, #972): the window publishes what recognises a link and reads the documents the
+//! views ask for; the menu and the rewrite are `dms_links.rs`.
 
 use super::{Modal, ShaleApp};
 use crate::dms::fetch::{self, Running};
+use crate::dms::links::{self, Recogniser};
 use crate::dms::settings::Pick;
 use crate::dms::{consent, pick};
 use eframe::egui::Context;
@@ -26,7 +29,7 @@ impl ShaleApp {
             if given {
                 self.dms_start(id, title, note, ctx);
             } else {
-                self.modal = Some(Modal::PaperlessConsent { id, title: title.to_string(), note: note.to_path_buf() });
+                self.modal = Some(Modal::PaperlessConsent { id, title: title.to_string(), note: note.to_path_buf(), link: None });
             }
         }
         Some(pick::link(&settings.url, id, title))
@@ -34,6 +37,12 @@ impl ShaleApp {
 
     /// Start the download of a document whose link waits in `note` (DMS-040, DMS-045).
     pub(crate) fn dms_start(&mut self, id: u64, title: &str, note: &Path, ctx: &Context) {
+        self.dms_start_link(id, title, note, None, ctx);
+    }
+
+    /// [`ShaleApp::dms_start`] for a link that is in the note already (DMS-058): `link` is its text, which the file replaces; none:
+    /// the link a pick writes.
+    pub(crate) fn dms_start_link(&mut self, id: u64, title: &str, note: &Path, link: Option<String>, ctx: &Context) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let base = self.vdata.settings.paperless.url.clone();
         let Some(token) = crate::secrets::paperless_secret(&base) else {
@@ -42,13 +51,17 @@ impl ShaleApp {
         };
         let c = ctx.clone();
         match fetch::start(&self.busy, &base, token, id, title, move || c.request_repaint()) {
-            Some(job) => self.dms.downloads.push(Running { id, title: title.to_string(), note: note.to_path_buf(), vault: root, link: pick::link(&base, id, title), base, job }),
+            Some(job) => self.dms.downloads.push(Running { id, title: title.to_string(), note: note.to_path_buf(), vault: root, link: link.unwrap_or_else(|| pick::link(&base, id, title)), base, job }),
             None => self.toast("This document is being downloaded already".to_string()),
         }
     }
 
     /// Every frame: take in the downloads that have ended (DMS-040).
     pub(crate) fn dms_tick(&mut self, ctx: &Context) {
+        // the views recognise Paperless links and ask for their previews through the context (DMS-057, DMS-059)
+        self.dms.previews.follow(&self.vdata.settings.paperless);
+        links::publish(ctx, Recogniser::of(&self.vdata.settings.paperless), &self.dms.previews.shared);
+        self.dms.previews.pump(&self.busy, ctx);
         let mut waiting = Vec::new();
         for r in std::mem::take(&mut self.dms.downloads) {
             match r.job.try_recv() {

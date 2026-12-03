@@ -891,10 +891,18 @@ fn follow_span(ui: &Ui, resp: &egui::Response, (byte, row): (usize, Rect), spans
         }
     } else if let Some((_, l, _)) = spans.iter().find(|(r, l, _)| r.contains(&byte) && crate::lists::is_web_url(&l.target)) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        // a link to the vault's Paperless server: a preview of the document and a menu (DMS-058, DMS-059)
+        let paperless = crate::dms::links::recognise_in(ui.ctx(), &l.target);
         resp.clone().on_hover_ui_at_pointer(|ui| {
+            if let Some(doc) = &paperless {
+                crate::dms::links::preview_ui(ui, &crate::dms::links::peek_in(ui.ctx(), doc), l.alias.as_deref().unwrap_or(&l.target));
+            }
             ui.label(egui::RichText::new(&l.target).color(theme::palette().link));
             ui.label(egui::RichText::new("Opens in your browser").small().color(theme::palette().muted));
         });
+        if let (Some(doc), true, Some(p)) = (paperless, resp.secondary_clicked(), ui.input(|i| i.pointer.interact_pos())) {
+            crate::dms::links::open_menu(ui.ctx(), p, links.from, &l.target, doc);
+        }
         if resp.clicked() || resp.middle_clicked() {
             *out = Some(ReaderAction::OpenUrl(l.target.clone()));
         }

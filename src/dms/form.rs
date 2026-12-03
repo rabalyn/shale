@@ -17,6 +17,10 @@ pub struct DmsState {
     pub form: Option<Form>,
     /// the downloads that run, each with the placeholder link that waits in a note (DMS-040)
     pub downloads: Vec<super::fetch::Running>,
+    /// the previews of Paperless links that were read, and the reads that run (DMS-059)
+    pub(crate) previews: super::links::Previews,
+    /// the dialog "Rewrite Paperless links" while it is open (DMS-060)
+    pub(crate) rewrite: Option<super::rewrite::Dialog>,
 }
 
 /// The typed values of one vault's page.

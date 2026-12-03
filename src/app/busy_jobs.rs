@@ -36,6 +36,7 @@ impl ShaleApp {
             ("the opening of the mail index", matches!(self.mail.store, crate::mail::ui::StoreState::Opening)),
             ("the loading of the calendars", self.calendar.is_loading()),
             ("the Paperless search", self.all_tabs().any(|t| t.editor.assist.dms_busy())),
+            ("the reading of Paperless documents for previews", self.dms.previews.busy()),
             ("the Zammad accounts", self.zammad.busy()),
             ("the loading of the feeds", self.social.feeds.values().any(|f| matches!(f, crate::social::state::FeedsState::Loading)) || self.social.timelines.values().any(|t| t.loading || t.checking || t.filling)),
         ];

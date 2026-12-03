@@ -3172,10 +3172,18 @@ impl NoteEditor {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
                     let hint = if ctrl_to_follow { "Ctrl+click to open in your browser" } else { "Click to open in your browser · Ctrl+click to edit" };
+                    // a link to the vault's Paperless server: a preview of the document and a menu (DMS-058, DMS-059)
+                    let paperless = crate::dms::links::recognise_in(ui.ctx(), &w.url);
                     resp.clone().on_hover_ui_at_pointer(|ui| {
+                        if let Some(doc) = &paperless {
+                            crate::dms::links::preview_ui(ui, &crate::dms::links::peek_in(ui.ctx(), doc), &w.label);
+                        }
                         ui.label(egui::RichText::new(&w.url).color(theme::palette().link));
                         ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
                     });
+                    if let (Some(doc), true) = (paperless, resp.secondary_clicked()) {
+                        crate::dms::links::open_menu(ui.ctx(), hp, rel, &w.url, doc);
+                    }
                 }
                 if let Some((l, exists)) = &link {
                     if follow_ok {

@@ -201,6 +201,9 @@ pub mod conflict;
 #[cfg(test)]
 mod conflict_ui_tests;
 mod dms;
+mod dms_links;
+#[cfg(test)]
+mod dms_links_tests;
 mod docx_export;
 mod drops;
 #[cfg(all(test, target_os = "linux"))]
@@ -352,6 +355,8 @@ pub enum Modal {
         id: u64,
         title: String,
         note: PathBuf,
+        /// the text of the link in the note that the file replaces, when the download started from a link already there (DMS-058)
+        link: Option<String>,
     },
     /// an Obsidian canvas is being opened: convert it or open it read-only?
     ConvertCanvas {
@@ -4072,6 +4077,7 @@ impl ShaleApp {
         self.link_preview_ui(ui);
         self.modals(ui);
         self.formula_menu_tick(ui.ctx());
+        self.dms_links_tick(ui.ctx());
         self.pick_tick(ui.ctx());
         self.update_dialogs(ui.ctx());
         self.handle_drops(ui);

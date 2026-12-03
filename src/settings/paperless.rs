@@ -15,6 +15,7 @@ enum Action {
     Save,
     Test,
     Remove,
+    Rewrite,
 }
 
 impl ShaleApp {
@@ -98,6 +99,13 @@ impl ShaleApp {
                 action = Some(Action::Remove);
             }
         });
+        // after a server move: the links of the old address become links on the new one (DMS-060)
+        if configured && !self.vdata.settings.paperless.aliases.is_empty() {
+            theme::hint(ui, "The server moved? Keep its old address under Other addresses above and save, then rewrite the links that use it.");
+            if ui.button("Rewrite Paperless links…").on_hover_text("Shows which links in this note or in the whole vault change to the saved address, and changes nothing until you confirm").clicked() {
+                action = Some(Action::Rewrite);
+            }
+        }
         let changed = match action {
             Some(Action::Save) => self.paperless_save(&mut form),
             Some(Action::Test) => {
@@ -107,6 +115,10 @@ impl ShaleApp {
             Some(Action::Remove) => {
                 self.paperless_remove(&root, &mut form);
                 true
+            }
+            Some(Action::Rewrite) => {
+                self.dms_rewrite_open();
+                false
             }
             None => false,
         };

@@ -1846,3 +1846,109 @@ fn dms_040_a_download_that_fails_leaves_the_link_and_says_why() {
     let (y, m, _) = crate::media::local_date();
     assert!(crate::dms::origin::load(&root).is_empty() && !root.join(format!("z_media/{y}/{m:02}")).exists(), "nothing was saved");
 }
+
+// spec: DMS-058, DMS-040, DMS-043, DMS-061
+#[test]
+fn dms_058_the_menu_items_open_copy_and_download_with_the_link_in_the_note_as_the_placeholder() {
+    use crate::dms::fake_server::{FakePaperless, Response};
+    use crate::dms::links::{Choice, Pick, Recogniser};
+    use crate::dms::settings::PaperlessVault;
+    let fake = FakePaperless::start(|r| if r.path().ends_with("/download/") { Response::bytes(200, b"%PDF-1.4 a linked document".to_vec()) } else { Response::json(404, &serde_json::json!({})) });
+    let alias = "https://paperless.lan";
+    let mut p = P::with_files("dms-link-menu", &[("Inbox.md", "")]);
+    let note = std::path::Path::new("Inbox.md");
+    p.app.open(note, false);
+    let ctx = p.ctx.clone();
+    p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), aliases: vec![alias.to_string()], ..PaperlessVault::default() };
+    crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok-link"));
+    let url = format!("{alias}/documents/7/details");
+    let link = format!("[Rechnung]({url})");
+    let seen = p.app.notes.get(note).unwrap().text.clone();
+    p.app.edit_note_text(note, &seen, |t| Some(format!("{t}Read {link} now.\n")));
+    let pick = |app: &ShaleApp, choice: Choice| {
+        let doc = Recogniser::of(&app.vdata.settings.paperless).unwrap().recognise(&url).expect("an alias is a Paperless link");
+        Pick { choice, rel: note.to_path_buf(), url: url.clone(), doc }
+    };
+    // Open: the system browser, with the address as it is written, never a request of Shale's own
+    let open = pick(&p.app, Choice::Open);
+    p.app.dms_link_pick(open, &ctx);
+    assert!(p.app.actions.iter().any(|a| matches!(a, Action::OpenUrl(u) if *u == url)));
+    p.app.actions.clear();
+    // Copy address
+    let copy = pick(&p.app, Choice::CopyAddress);
+    p.app.dms_link_pick(copy, &ctx);
+    assert!(p.app.toasts.iter().any(|(t, _)| t == "Copied the address"));
+    assert!(fake.requests().is_empty(), "neither of them asks the server");
+    // Download of a link to another address: not ours, nothing happens (DMS-061)
+    p.app.dms_download_link(note, "https://example.org/documents/7/details", &ctx);
+    assert!(p.app.modal.is_none() && p.app.dms.downloads.is_empty());
+    assert!(p.app.toasts.iter().any(|(t, _)| t.contains("not a link to the Paperless server")));
+    // Download asks for the consent of the vault first, with the link that stands in the note as the placeholder (DMS-043)
+    let download = pick(&p.app, Choice::Download);
+    p.app.dms_link_pick(download, &ctx);
+    assert!(matches!(&p.app.modal, Some(Modal::PaperlessConsent { id: 7, title, link: Some(l), .. }) if title == "Rechnung" && *l == link), "{:?}", p.app.modal.is_some());
+    p.click(Show::Modals, "Allow");
+    assert_eq!(p.app.dms.downloads.len(), 1, "the download runs");
+    let mut ticks = 0;
+    while !p.app.dms.downloads.is_empty() && ticks < 400 {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        p.app.dms_tick(&ctx);
+        ticks += 1;
+    }
+    assert!(p.app.dms.downloads.is_empty(), "the download ended");
+    // the link of the note, whatever address it used, became the file with the source on the server's base address beside it
+    let text = p.app.notes.get(note).unwrap().text.clone();
+    assert!(!text.contains(&link), "the link is gone: {text}");
+    assert!(text.contains("Read [[z_media/") && text.contains(".pdf]] ([Rechnung in Paperless](") && text.contains(&format!("{}/documents/7/details)) now.", fake.address())), "{text}");
+    assert_eq!(fake.requests().len(), 1, "one request, to the server of the settings");
+    assert_eq!((fake.requests()[0].path(), fake.requests()[0].header("authorization")), ("/api/documents/7/download/", Some("Token tok-link")));
+    // the link is not in the note any more: said, nothing started
+    let again = pick(&p.app, Choice::Download);
+    p.app.dms_link_pick(again, &ctx);
+    assert!(p.app.toasts.iter().any(|(t, _)| t == "The link is not in the note any more"));
+    assert!(p.app.dms.downloads.is_empty());
+}
+
+// spec: DMS-059, DMS-061
+#[test]
+fn dms_059_a_hover_reads_the_document_once_on_a_task_with_the_token_and_shows_no_error_banner() {
+    use crate::dms::fake_server::{FakePaperless, Response};
+    use crate::dms::links::{self, Peek};
+    use crate::dms::settings::PaperlessVault;
+    let fake = FakePaperless::start(|r| match r.path() {
+        "/api/documents/7/" => Response::json(200, &serde_json::json!({"id": 7, "title": "Rechnung Mars", "created": "2026-03-01", "correspondent": 2, "document_type": null, "tags": []})),
+        "/api/correspondents/" => Response::json(200, &serde_json::json!({"count": 1, "results": [{"id": 2, "name": "Muller"}]})),
+        _ => Response::json(404, &serde_json::json!({})),
+    });
+    let mut p = P::with_files("dms-preview", &[("Inbox.md", "")]);
+    let ctx = p.ctx.clone();
+    p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), ..PaperlessVault::default() };
+    crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok-peek"));
+    p.app.dms_tick(&ctx);
+    // what a view does with the link under the pointer
+    let url = format!("{}/documents/7/details", fake.address());
+    let doc = links::recognise_in(&ctx, &url).expect("the server's own link");
+    assert_eq!(links::peek_in(&ctx, &doc), Peek::Loading);
+    let mut ticks = 0;
+    while !matches!(p.app.dms.previews.shared.peek(7), Some(Peek::Ready(_) | Peek::Failed)) && ticks < 400 {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        p.app.dms_tick(&ctx);
+        ticks += 1;
+    }
+    match links::peek_in(&ctx, &doc) {
+        Peek::Ready(preview) => assert_eq!((preview.title.as_str(), preview.detail().as_str()), ("Rechnung Mars", "2026-03-01 · Muller")),
+        other => panic!("{other:?}"),
+    }
+    // asked for again by every frame of the hover, read once
+    for _ in 0..3 {
+        links::peek_in(&ctx, &doc);
+        p.app.dms_tick(&ctx);
+    }
+    let requests = fake.requests();
+    assert_eq!(requests.iter().filter(|r| r.path() == "/api/documents/7/").count(), 1, "{requests:?}");
+    assert!(requests.iter().all(|r| r.method == "GET" && r.header("authorization") == Some("Token tok-peek")), "{requests:?}");
+    assert!(p.app.toasts.is_empty(), "a preview never raises a banner");
+    // an address that is not the server's is never asked for
+    assert!(links::recognise_in(&ctx, "https://example.org/documents/7/details").is_none());
+    assert!(links::recognise_in(&ctx, &format!("{}.evil.test/documents/7/details", fake.address())).is_none());
+}
