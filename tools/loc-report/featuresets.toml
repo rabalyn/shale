@@ -69,4 +69,4 @@ features = ["main", "busy", "jobs", "program", "sandbox", "instance", "autostart
 
 [[set]]
 name = "Developer tooling"
-features = ["bench", "recorder", "script", "env_lock"]
+features = ["bench", "recorder", "script", "script_live", "env_lock"]
