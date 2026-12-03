@@ -83,6 +83,8 @@ this guide are embedded exactly like this. Switch it off in Settings → Appeara
 
 **Notes.** `![[Note]]` on a line of its own shows the other note in the reading view, framed, with its name above it as a link to the source. `![[Note#Heading]]` shows that heading's section and `![[Note#^id]]` one block (see Block links above). A note that embeds itself, or embeds notes more than three levels deep, shows a short message instead, as does a note, heading or block that is not there. The PDF (also of a book), Word, LaTeX and site exports write the embedded text out where the line stands, with the same rules and a line in italics for what is not there; the figures, tables and equations in it are numbered with the note that embeds it.
 
+**Text and code files.** `![[tool.rs]]` on a line of its own shows the file as a code block with line numbers, `![[tool.rs#L10-L40]]` lines 10 to 40 (`#L10` one line); the name above it opens the file in a tab ([[Text and code files]]). The PDF, Word and site exports draw it as a code block of its language.
+
 **Captions.** Every embed that is shown has its link as a small caption below it: the file's
 link (`z_media/photo.png`), or the words you give it after a `|`: `![[photo.png|Sea at dusk]]`
 (and `![[photo.png|Sea at dusk|300]]` with a width). Click the caption to open the file. A file outside the vault has **Copy into the vault** at the

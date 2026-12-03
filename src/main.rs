@@ -224,6 +224,7 @@ mod task_box;
 mod test_exec;
 #[cfg(all(test, unix))]
 mod test_exec_tests;
+mod text_view;
 mod theme;
 #[cfg(test)]
 mod theme_switch_ui_tests;

@@ -85,7 +85,7 @@ pub fn build(v: &Vault, sort: FileSort, expanded: &HashSet<PathBuf>) -> Vec<Row>
                 FileKind::Drawing if crate::drawing::canvas::is_canvas_path(&f.rel) => "canvas",
                 FileKind::Drawing => "drawing",
                 FileKind::Base => "base",
-                FileKind::Other => f.rel.extension().and_then(|e| e.to_str()).unwrap_or(""),
+                FileKind::Text | FileKind::Other => f.rel.extension().and_then(|e| e.to_str()).unwrap_or(""),
                 FileKind::Note if v.conflict_of(&f.rel).is_some() || !v.copies_of(&f.rel).is_empty() => "conflict",
                 FileKind::Note => "",
             };

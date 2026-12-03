@@ -39,6 +39,8 @@ pub enum View {
     Drawing(PathBuf),
     /// an Obsidian base, read-only (QUERY-045); its state is `ShaleApp::base_tabs`
     Base(PathBuf),
+    /// a text or source code file, read-only (EDIT-202); its state is `ShaleApp::text_tabs`
+    Text(PathBuf),
     Tasks,
     Graph,
     /// the Kanban boards of the vault (BOARD-007); the board shown is `ShaleApp::boards.current`
@@ -60,7 +62,7 @@ pub enum View {
 impl View {
     pub fn path(&self) -> Option<&Path> {
         match self {
-            View::Note(p) | View::Drawing(p) | View::Base(p) => Some(p),
+            View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) => Some(p),
             _ => None,
         }
     }
@@ -370,6 +372,8 @@ pub enum Action {
     ExportFolder(PathBuf),
     /// show a file or folder of the vault in the system's file manager; the empty path is the vault (VAULT-050)
     RevealInFileBrowser(PathBuf),
+    /// open a file of the vault with the system's program (EDIT-205)
+    OpenInProgram(PathBuf),
     Open {
         rel: PathBuf,
         new_tab: bool,
@@ -594,6 +598,8 @@ pub struct ShaleApp {
     pub drawings: HashMap<PathBuf, DrawingDoc>,
     /// What the tabs of bases remember: the view each shows (QUERY-045)
     pub base_tabs: HashMap<PathBuf, crate::bases::tab::BaseTab>,
+    /// What the tabs of text files remember: the line to scroll to (EDIT-202, LINK-026)
+    pub text_tabs: HashMap<PathBuf, crate::text_view::ui::TextTab>,
     /// The icons of the ribbon and the right sidebar, and a drag of one of them (LAY-001).
     pub side: crate::sidebar_ui::SideState,
     /// the file list: the open folders and the row the keyboard is on
@@ -980,6 +986,7 @@ impl ShaleApp {
             undo: crate::undo::Histories::default(),
             drawings: HashMap::new(),
             base_tabs: HashMap::new(),
+            text_tabs: HashMap::new(),
             side: crate::sidebar_ui::SideState::new(crate::sidebar::Layout::from_config(&cfg)),
             tree: FileTree::default(),
             search: SearchBox::default(),
@@ -1584,7 +1591,9 @@ impl ShaleApp {
                 self.show_view(View::Drawing(rel.to_path_buf()), new_tab);
             }
             FileKind::Base => self.show_view(View::Base(rel.to_path_buf()), new_tab),
-            FileKind::Other => {
+            // a text file in a tab; one that turns out to be no text (VAULT-062) goes to the system's program
+            FileKind::Text if crate::text_view::file::is_text(&v.abs(rel)) => self.show_view(View::Text(rel.to_path_buf()), new_tab),
+            FileKind::Text | FileKind::Other => {
                 let abs = v.abs(rel);
                 let opened = crate::opener::open_vault_file(&abs, &v.root);
                 if let Err(e) = opened {
@@ -1728,6 +1737,13 @@ impl ShaleApp {
         if let Some(rel) = v.resolve(target, from.as_deref()) {
             self.open(&rel, new_tab);
             if let Some(h) = heading.filter(|h| !h.trim().is_empty()) {
+                // a line of a text file (`[[file.rs#L10]]`, LINK-026): its tab scrolls there; another part is ignored
+                if self.vault.as_ref().and_then(|v| v.file(&rel)).is_some_and(|f| f.kind == FileKind::Text) {
+                    if let Some(r) = crate::text_view::range::LineRange::parse(&h) {
+                        self.text_tabs.entry(rel).or_default().scroll_to = Some(r.start - 1);
+                    }
+                    return;
+                }
                 let found = self.notes.get(&rel).and_then(|d| markdown::find_heading(&d.text, &h));
                 match found {
                     Some(line) => self.goto_heading(&rel, line),
@@ -2322,7 +2338,7 @@ impl ShaleApp {
         for t in self.all_tabs_mut() {
             for view in std::iter::once(&mut t.view).chain(t.back.iter_mut()).chain(t.fwd.iter_mut()) {
                 match view {
-                    View::Note(p) | View::Drawing(p) | View::Base(p) => {
+                    View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) => {
                         if let Some(np) = remap(p) {
                             *p = np;
                         }
@@ -3269,6 +3285,13 @@ impl ShaleApp {
                 Action::ExportDocx(rel) => self.open_docx_export_dialog(&rel),
                 Action::ExportFolder(dir) => self.open_export_folder_dialog(&dir),
                 Action::RevealInFileBrowser(rel) => self.reveal_in_file_browser(&rel),
+                Action::OpenInProgram(rel) => {
+                    if let Some(v) = &self.vault {
+                        if let Err(e) = crate::opener::open_vault_file(&v.abs(&rel), &v.root) {
+                            self.toast(e);
+                        }
+                    }
+                }
                 Action::Rescan => self.rescan(),
                 Action::Toast(m) => self.toast(m),
                 Action::OpenUrl(url) => {
@@ -4068,6 +4091,7 @@ pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from
         ReaderAction::DeclareType { key, ty } => app_actions.push(Action::DeclareType { rel: from.to_path_buf(), key, ty }),
         ReaderAction::ToggleCallout { offset, to } => app_actions.push(Action::FoldCallout { rel: from.to_path_buf(), offset, to }),
         ReaderAction::OpenFile(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
+        ReaderAction::OpenInProgram(rel) => app_actions.push(Action::OpenInProgram(rel)),
         ReaderAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
         ReaderAction::OpenDay(day) => app_actions.push(Action::OpenCalendarDay(day)),
         ReaderAction::CopyOutside(target) => app_actions.push(Action::CopyOutside { rel: from.to_path_buf(), target: Some(target) }),
