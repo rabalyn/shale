@@ -121,7 +121,7 @@ fn zam_089_the_seed_run_writes_one_note_per_ticket_with_front_matter_headings_at
     let vpn = env.by_title(TITLE_VPN);
     let n = v.note(vpn.id);
     assert!(n.starts_with(&format!("---\ntype: zammad-ticket\nzammad-account: Env\nzammad-id: {}\nzammad-url: {}/#ticket/zoom/{}\nnumber: \"{}\"\ntitle: {TITLE_VPN}\n", vpn.id, server(), vpn.id, vpn.number)), "{n}");
-    assert!(n.contains("\ntags: [zammad/vpn, zammad/zertifikat]\n") && n.contains("\ncustomer: Max Mustermann\n") && n.contains("\ngroup: ") && n.contains("\nzammad-queries: [q]\n"), "{n}");
+    assert!(n.contains("\ntags: [zammad/vpn, zammad/zertifikat]\n") && n.contains("\ncustomer: \"[[addons/Zammad-Kontakte/") && n.contains("|Max Mustermann]]\"\n") && n.contains("\ngroup: ") && n.contains("\nzammad-queries: [q]\n"), "{n}");
     assert!(n.contains(&format!("\n# {TITLE_VPN}\n\n## 1. ")) && n.contains("```zammad-article\nid: ") && n.ends_with("\n## My notes\n"), "{n}");
     let articles = env.agent().articles(vpn.id).unwrap();
     assert!(n.contains(&format!("articles: {}\n", articles.len())) && n.matches("\n```zammad-article\n").count() == articles.len(), "one section per article");
@@ -227,7 +227,7 @@ fn zam_089_a_state_title_tag_and_owner_change_in_zammad_reaches_the_note() {
     let r = v.run(&env.agent());
     assert_eq!((r.changed, r.failed), (1, 0), "{r:?}");
     let now = v.note(a.id);
-    assert!(now.contains("\nstate: closed\n") && now.contains("\nowner: Julia Agent\n") && now.contains("\ntags: [zammad/env-tag]\n"), "{now}");
+    assert!(now.contains("\nstate: closed\n") && now.contains("\nowner: \"[[addons/Zammad-Kontakte/") && now.contains("|Julia Agent]]\"\n") && now.contains("\ntags: [zammad/env-tag]\n"), "{now}");
     assert!(now.contains(&format!("\ntitle: {} (neu betitelt)\n", a.title)) && now.contains(&format!("\n# {} (neu betitelt)\n", a.title)), "{now}");
     assert!(now.contains("\nclosed: "), "the closing time follows: {now}");
     assert_eq!(v.notes().iter().map(|p| p.file_name().unwrap().to_owned()).collect::<Vec<_>>(), names_before, "the file name is frozen at creation");
@@ -353,4 +353,44 @@ fn zam_047_the_retention_trashes_the_seeded_old_tickets_and_no_run_fetches_them_
     let r = crate::zammad::sync::run(&Run { account: &v.account, client: &env.agent(), root: &root, settings: &VaultSettings::default(), state_path: &state, confirmed: true, cancel: &cancel, horizon: Some(cutoff) }, |_, _| {});
     assert!(r.skipped as usize >= due.len() && r.new == 0, "{r:?}");
     assert_eq!(retention::notes(&v.root(), &place).len(), after.len());
+}
+
+// spec: ZAM-089, ZAM-061, ZAM-062, ZAM-056, ZAM-067
+#[test]
+#[ignore = "needs tests/zammad-env/zammad-env.sh up"]
+fn zam_089_the_people_of_the_tickets_get_contact_notes_and_a_change_and_a_deactivation_in_zammad_reach_them() {
+    let env = Env::start();
+    let (a, _b) = scratch_pair(&env, "contacts");
+    let v = SyncVault::new(SCRATCH_QUERY);
+    // the own address book: a note of the same person, which no run may touch
+    let own = v.root().join("Adressbuch");
+    std::fs::create_dir_all(&own).unwrap();
+    let own_text = "---\ntype: person\nemail: max.mustermann@kunde.de\n---\n\n# Max Mustermann\n\nMein Eintrag.\n";
+    std::fs::write(own.join("Max Mustermann.md"), own_text).unwrap();
+    let r = v.run(&env.agent());
+    assert!(r.failed == 0 && r.errors.is_empty() && r.contacts >= 1 && r.new_book, "{r:?}");
+    let book = v.root().join("addons/Zammad-Kontakte");
+    let mut found = Vec::new();
+    crate::zammad::sync::notes_below(&book, true, 0, &mut found);
+    let texts: Vec<String> = found.iter().map(|p| std::fs::read_to_string(p).unwrap()).collect();
+    let max = texts.iter().find(|t| t.contains("\nemail: max.mustermann@kunde.de\n")).expect("a contact note of the scratch tickets' customer");
+    for want in ["type: person\n", "source: zammad\n", "zammad-account: Env\n", "name: Max Mustermann\n", "department: Einkauf\n", "organization: Kunde GmbH\n", "zammad-role: customer\n", "zammad-active: true\n"] {
+        assert!(max.contains(want), "{want:?} missing:\n{max}");
+    }
+    // the ticket note links to it
+    let note = v.note(a.id);
+    assert!(note.contains("\ncustomer: \"[[addons/Zammad-Kontakte/") && note.contains("|Max Mustermann]]\"\n"), "{note}");
+    assert_eq!(std::fs::read_to_string(own.join("Max Mustermann.md")).unwrap(), own_text, "the own address book is not written (ZAM-067)");
+    // a change in Zammad: a phone number reaches the note without any change of a ticket
+    let id = max.lines().find_map(|l| l.strip_prefix("zammad-user-id: ")).unwrap().to_string();
+    let original = env.agent().user(id.parse().unwrap()).unwrap()["phone"].as_str().unwrap_or("").to_string();
+    env.admin("PUT", &format!("/api/v1/users/{id}"), Some(json!({"phone": "+49 30 5550100"})));
+    let r = v.run(&env.agent());
+    assert!(r.contacts >= 1 && r.failed == 0, "{r:?}");
+    let mut found = Vec::new();
+    crate::zammad::sync::notes_below(&book, true, 0, &mut found);
+    assert!(found.iter().any(|p| std::fs::read_to_string(p).unwrap().contains("\nphone: +49 30 5550100\n")), "the change is in the note");
+    // and back, so that the shared stack is as it was
+    env.admin("PUT", &format!("/api/v1/users/{id}"), Some(json!({"phone": original})));
+    assert_eq!(std::fs::read_to_string(own.join("Max Mustermann.md")).unwrap(), own_text);
 }

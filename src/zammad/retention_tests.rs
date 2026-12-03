@@ -114,6 +114,23 @@ fn zam_048_anonymize_keeps_the_ticket_and_replaces_the_people_by_stable_pseudony
     assert_eq!(run(&v.root(), &place(), &v.state(), &on(ZammadAction::Anonymize), NOW), Ok(Freed::default()));
 }
 
+// spec: ZAM-048, ZAM-056
+#[test]
+fn zam_048_the_links_to_the_contact_notes_of_the_people_become_pseudonyms_too_and_no_link_stays() {
+    let max = "[[addons/Zammad-Kontakte/2026/10/Max Mustermann|Max Mustermann]]";
+    let julia = "[[addons/Zammad-Kontakte/2026/10/Julia Agent|Julia Agent]]";
+    let text = note_text(7, "100", "2024-01-06T10:00:00Z")
+        .replace("customer: Max Mustermann", &format!("customer: \"{max}\""))
+        .replace("owner: Julia Agent", &format!("owner: \"{julia}\""))
+        .replace("people: [Max Mustermann, Julia Agent]", &format!("people: [\"{max}\", \"{julia}\"]"));
+    let out = anonymize(&text, "salt", "2026-11-30");
+    for gone in ["Max Mustermann", "Julia Agent", "Zammad-Kontakte", "[[addons"] {
+        assert!(!out.contains(gone), "{gone} is still in:\n{out}");
+    }
+    let p = pseudonym("salt", "Max Mustermann");
+    assert!(out.contains(&format!("customer: \"{p}\"")) && out.contains(&format!("Hallo, ich bin {p}")), "{out}");
+}
+
 // spec: ZAM-049
 #[test]
 fn zam_049_the_horizon_is_the_narrower_of_the_fetch_window_and_a_confirmed_retention() {

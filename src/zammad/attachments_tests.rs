@@ -18,6 +18,7 @@ fn article(id: u64, atts: Vec<Attachment>) -> Article {
         cc: String::new(),
         subject: String::new(),
         created_by: String::new(),
+        created_by_id: None,
         internal: false,
         content_type: "text/plain".into(),
         body: String::new(),

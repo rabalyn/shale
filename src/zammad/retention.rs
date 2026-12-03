@@ -441,6 +441,25 @@ fn drop_file_links(line: &str) -> String {
     out
 }
 
+/// The people of the front matter (`owner`, `customer`, `people`) as plain names: a `[[link|Name]]` to their contact note
+/// (ZAM-056) becomes `Name`, so that the pseudonym replaces the name and no link to the person's note stays (ZAM-048).
+fn plain_people_links(text: &str, fm: usize) -> String {
+    let plain = |line: &str| {
+        let (mut out, mut rest) = (String::new(), line);
+        while let Some(at) = rest.find("[[") {
+            let after = &rest[at + 2..];
+            let Some(end) = after.find("]]") else { break };
+            let inner = &after[..end];
+            out.push_str(&rest[..at]);
+            out.push_str(inner.rsplit_once('|').map_or_else(|| inner.rsplit('/').next().unwrap_or(inner), |(_, shown)| shown));
+            rest = &after[end + 2..];
+        }
+        out.push_str(rest);
+        out
+    };
+    text.split('\n').enumerate().map(|(i, line)| if i < fm && ["owner:", "customer:", "people:"].iter().any(|k| line.starts_with(k)) { plain(line) } else { line.to_string() }).collect::<Vec<_>>().join("\n")
+}
+
 /// The note of a ticket without the people (ZAM-048): names, addresses and phone numbers become stable pseudonyms,
 /// the file links and the names of the attachments go, `zammad-anonymized: <date>` is written and the hash of the sync
 /// with it (the sync never touches the note again).
@@ -449,6 +468,7 @@ pub(crate) fn anonymize(text: &str, salt: &str, date: &str) -> String {
     if fm == 0 {
         return text.to_string();
     }
+    let text = &plain_people_links(text, fm);
     let mut names: Vec<String> = known_names(text).into_iter().collect();
     names.sort_by_key(|n| std::cmp::Reverse(n.chars().count()));
     // addresses first, so that a name in front of one is found by itself

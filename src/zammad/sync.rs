@@ -3,15 +3,19 @@
 //! account's settings and a folder, so the tests run it against the pretend server and a temporary
 //! vault; the background task, the schedule and the device check are `job.rs`.
 //!
+//! The people the tickets name get their notes in the contacts book while the tickets are written
+//! (`people.rs`, ZAM-061, ZAM-062); the matching with the own address book (ZAM-063 to ZAM-065) is a
+//! later phase.
+//!
 //! What it leaves for later phases: the marks of a ticket that vanished or was merged (ZAM-042,
-//! ZAM-043), the refresh of the known open tickets (ZAM-041)
-//! and the people's notes (ZAM-061 to ZAM-067). A ticket that the by-id call finds gone while it is
+//! ZAM-043) and the refresh of the known open tickets (ZAM-041). A ticket that the by-id call finds gone while it is
 //! being written is counted as `vanished` and its note is not touched.
 
 use super::account::ZammadAccount;
 use super::attachments::{self, Files};
 use super::client::{Client, Error, Ticket};
 use super::note::{self, ArticleIn, Att, Existing, TicketIn};
+use super::people::Book;
 use super::query::{self, Hit};
 use super::state::{AccountState, QueryState};
 use crate::addons::layout::{self, Month};
@@ -19,7 +23,7 @@ use crate::addons::source_path;
 use crate::busy::Cancel;
 use crate::fsutil;
 use crate::source_folders::Source;
-use crate::vault_state::VaultSettings;
+use crate::vault_state::{BookKind, VaultSettings};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::io::Read as _;
@@ -57,6 +61,10 @@ pub struct RunResult {
     pub skipped: u32,
     /// conflict copies of notes the person had edited (ZAM-039)
     pub conflicts: u32,
+    /// contact notes written: new ones and changed ones (ZAM-061, ZAM-062)
+    pub contacts: u32,
+    /// the contacts book is used and the vault's settings have no address book of kind `zammad`: the window adds it (ZAM-060)
+    pub new_book: bool,
     /// what the token could not read: "users", "tags", "attachments" (ZAM-008)
     pub lacked: Vec<String>,
     /// the first errors, in words
@@ -103,6 +111,9 @@ impl RunResult {
         }
         if self.conflicts > 0 {
             parts.push(format!("{} conflict copies", self.conflicts));
+        }
+        if self.contacts > 0 {
+            parts.push(format!("{} contacts written", self.contacts));
         }
         if self.failed > 0 {
             parts.push(format!("{} failed", self.failed));
@@ -159,6 +170,17 @@ pub(super) fn notes_below(dir: &Path, top: bool, depth: usize, out: &mut Vec<Pat
 /// moved them), by ticket id: found by their front matter, so a note that the person renamed or moved
 /// is still the note (ZAM-050).
 fn index(dir: &Path, account: &str) -> HashMap<u64, PathBuf> {
+    index_where(dir, |get| {
+        if get("type").as_deref() != Some("zammad-ticket") || get("zammad-account").as_deref() != Some(account) {
+            return None;
+        }
+        get("zammad-id").and_then(|v| v.parse().ok())
+    })
+}
+
+/// The notes below a folder by the id that `id_of` reads from their front matter (it is given the first value of a
+/// key), the first note in name order for an id; the copy of a note the person edited is not the note.
+pub(super) fn index_where(dir: &Path, id_of: impl Fn(&dyn Fn(&str) -> Option<String>) -> Option<u64>) -> HashMap<u64, PathBuf> {
     let mut out = HashMap::new();
     let mut files = Vec::new();
     notes_below(dir, true, 0, &mut files);
@@ -175,10 +197,7 @@ fn index(dir: &Path, account: &str) -> HashMap<u64, PathBuf> {
         let text = String::from_utf8_lossy(&buf);
         let values = crate::markdown::front_matter_values(&text);
         let get = |k: &str| values.iter().find(|(key, _)| key == k).and_then(|(_, v)| v.first().cloned());
-        if get("type").as_deref() != Some("zammad-ticket") || get("zammad-account").as_deref() != Some(account) {
-            continue;
-        }
-        if let Some(id) = get("zammad-id").and_then(|v| v.parse().ok()) {
+        if let Some(id) = id_of(&get) {
             out.entry(id).or_insert(p);
         }
     }
@@ -192,10 +211,12 @@ fn person(v: &Value) -> Option<String> {
     [name, text("name"), text("login")].into_iter().find(|n| !n.is_empty())
 }
 
-/// What is known of the people of a run: a user is asked for once.
-#[derive(Default)]
+/// What is known of the people of a run: a user is asked for once, and a user the tickets name gets a note in the
+/// contacts book (ZAM-061) when it is first read.
 struct People {
     names: HashMap<u64, Option<String>>,
+    /// the contacts book; None when its folder is refused (the names stay text)
+    book: Option<Book>,
 }
 
 impl People {
@@ -209,6 +230,9 @@ impl People {
         match client.user(id) {
             Ok(v) => {
                 let n = person(&v);
+                if let (Some(book), Some(name)) = (self.book.as_mut(), n.as_deref()) {
+                    book.write(&v, name, &mut result.contacts)?;
+                }
                 self.names.insert(id, n.clone());
                 Ok(Some(n))
             }
@@ -218,6 +242,35 @@ impl People {
             }
             Err(e) => Err(e),
         }
+    }
+}
+
+impl People {
+    /// The contacts the run did not read (no ticket of theirs changed) are read once more, so that a change in Zammad
+    /// that moves no ticket's `updated_at` (a phone number, a department, a deactivation) reaches the note (ZAM-062). A
+    /// user that is gone (404) keeps their note.
+    fn refresh(&mut self, client: &Client, cancel: &Cancel, result: &mut RunResult) -> Result<(), Error> {
+        let Some(book) = self.book.as_mut() else { return Ok(()) };
+        for id in book.ids().into_iter().filter(|id| !self.names.contains_key(id)) {
+            if cancel.is_cancelled() {
+                result.cancelled = true;
+                break;
+            }
+            match client.user(id) {
+                Ok(v) => {
+                    if let Some(name) = person(&v) {
+                        book.write(&v, &name, &mut result.contacts)?;
+                    }
+                }
+                Err(Error::Status { code: 403, .. }) => {
+                    result.lack("users");
+                    break;
+                }
+                Err(Error::Status { code: 404, .. }) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
 }
 
@@ -266,7 +319,7 @@ impl Ctx<'_> {
             return Ok(Outcome::Unchanged);
         }
         let base = self.run.account.base();
-        let mut input = TicketIn { account: name, base_url: &base, ticket: t, tags: None, queries: &hit.queries, extra: &self.extra, owner: None, customer: None, articles: None };
+        let mut input = TicketIn { account: name, base_url: &base, ticket: t, tags: None, queries: &hit.queries, extra: &self.extra, owner: None, customer: None, links: None, articles: None };
         let tags: Option<Vec<String>>;
         let articles: Vec<ArticleIn>;
         let (mut owner, mut customer) = (None, None);
@@ -294,6 +347,8 @@ impl Ctx<'_> {
                 None => self.new_path(t, month, attachments::longest_file(&list)),
             };
             let note_name = place.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            // the people of the articles that Zammad knows (the system user is 1, which `People::name` leaves out)
+            let authors: Vec<u64> = list.iter().filter_map(|a| a.created_by_id).collect();
             let (files_dir, files_rel) = attachments::dir_of(self.run.root, &self.folder, month, &t.number, &note_name);
             let files = Files { client: self.run.client, root: self.run.root, dir: &files_rel, max_bytes: self.run.account.max_file_bytes() };
             let mut seen = attachments::logos_seen(&files_dir);
@@ -317,6 +372,10 @@ impl Ctx<'_> {
             articles = built;
             owner = self.people.name(self.run.client, id_of(t, "owner_id"), result)?;
             customer = self.people.name(self.run.client, id_of(t, "customer_id"), result)?;
+            for id in authors {
+                self.people.name(self.run.client, Some(id), result)?;
+            }
+            input.links = self.people.book.as_ref().map(Book::links);
             input.tags = tags.as_deref();
             input.articles = Some(&articles);
         }
@@ -435,7 +494,17 @@ pub(crate) fn run(run: &Run, mut progress: impl FnMut(usize, usize)) -> RunResul
     let mut hits = query::merge_hits(found);
     hits.sort_by_key(|h| h.ticket.id);
     let dir = run.root.join(&folder);
-    let mut ctx = Ctx { run, folder: folder.clone(), notes: index(&dir, &account.name), people: People::default(), extra: account.extra_fields.clone() };
+    // the contacts book is below the addons folder too and checked on every run: when it is refused the tickets are
+    // still written, the people stay names, and the run says why (ZAM-060, ADDON-006)
+    let (book_folder, book_missing) = contacts_folder(run.settings);
+    let book = match source_path(run.root, run.settings, Source::ZammadContacts, &book_folder) {
+        Ok(p) => Some(Book::open(run.root, &crate::vault::rel_to_string(p.as_path()), &account.name)),
+        Err(e) => {
+            result.error(e.to_string());
+            None
+        }
+    };
+    let mut ctx = Ctx { run, folder: folder.clone(), notes: index(&dir, &account.name), people: People { names: HashMap::new(), book }, extra: account.extra_fields.clone() };
     let total = hits.len();
     let retired = super::retention::Retired::load(&super::retention::retired_path(run.state_path)).ids;
     // a query whose seed or run had a failed ticket does not move its points on (ZAM-032)
@@ -483,6 +552,15 @@ pub(crate) fn run(run: &Run, mut progress: impl FnMut(usize, usize)) -> RunResul
         }
     }
     progress(total, total);
+    if !result.cancelled && result.stopped.is_none() {
+        if let Err(e) = ctx.people.refresh(run.client, run.cancel, &mut result) {
+            result.error(format!("The contacts: {e}"));
+            if matches!(e, Error::Unauthorized | Error::Network(_)) {
+                result.stopped = Some(failed_text(&e));
+            }
+        }
+    }
+    result.new_book = book_missing && ctx.people.book.as_ref().is_some_and(Book::any);
     apply_cursors(&mut state, &cursors);
     // a query whose run reached its end without a failure moves its points on
     let ended = !result.cancelled && result.stopped.is_none();
@@ -498,6 +576,15 @@ pub(crate) fn run(run: &Run, mut progress: impl FnMut(usize, usize)) -> RunResul
         result.error(e);
     }
     result
+}
+
+/// The folder setting of the contacts book (relative to the addons folder) and whether the vault has no book of kind
+/// `zammad` yet, so that the default folder is used and the window adds the book (ZAM-060).
+fn contacts_folder(settings: &VaultSettings) -> (String, bool) {
+    match settings.books().into_iter().find(|b| b.kind == BookKind::Zammad) {
+        Some(b) => (b.folder.trim().trim_matches('/').to_string(), false),
+        None => (crate::gitsync::ignore::ZAMMAD_CONTACTS.to_string(), true),
+    }
 }
 
 fn failed_text(e: &Error) -> String {
