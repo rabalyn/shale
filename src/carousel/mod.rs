@@ -25,6 +25,8 @@ pub struct Slide {
     pub line: usize,
     /// the link target (`a.png`)
     pub target: String,
+    /// the embed as the link parser read it (its range is in the text of the quote line): what the reading view hands to the code that draws that embed alone
+    pub link: LinkSpan,
     /// the text under the image: the alias of a wiki embed without its size, the alt text of a `![alt](a.png)`
     pub caption: Option<String>,
     /// what the embed asks for: the width (`|300`), the height, and for a PDF the page (`#page=3`)
@@ -63,7 +65,7 @@ fn slide(content: &str, line: usize) -> Option<Slide> {
         return None;
     }
     let (caption, _, bare) = parts(l, content);
-    Some(Slide { line, target: l.target.clone(), caption, ask: l.embed_ask(), bare })
+    Some(Slide { line, target: l.target.clone(), link: l.clone(), caption, ask: l.embed_ask(), bare })
 }
 
 /// The caption, the asked width and the bare embed of the link `source` (the text of `l`).

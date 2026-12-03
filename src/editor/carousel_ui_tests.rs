@@ -17,6 +17,7 @@ fn setup_text(tag: &str, note: &str) -> (NoteEditor, Harness, Vault, test_dir::T
     let (v, d) = vault_for_tests(tag);
     std::fs::write(d.join("doc.pdf"), crate::pdf::view::sample_pdf()).unwrap();
     std::fs::copy(crate::media::testdata::fixture("clip.mp4"), d.join("clip.mp4")).unwrap();
+    std::fs::write(d.join("tool.rs"), "fn first() {}\nfn second() {}\n").unwrap();
     for (name, c) in [("a.png", 200u8), ("b.png", 120), ("c.png", 40)] {
         image::RgbaImage::from_pixel(200, 120, image::Rgba([c, 30, 30, 255])).save(d.join(name)).unwrap();
     }
@@ -173,7 +174,7 @@ fn edit_208_a_pdf_page_a_video_and_a_note_are_slides_with_their_buttons() {
     v.rescan();
     until(&mut h, &mut ed, &mut text, &v, |h| shows(h, "PDF · page 1 of 3"));
     assert!(shows(&h, "1 / 4"), "the PDF page has the row of buttons: {:?}", h.texts);
-    for (n, at) in [(2, "clip.mp4"), (3, "Notes and links can't be shown here"), (4, "page.html can't be shown here")] {
+    for (n, at) in [(2, "clip.mp4"), (3, "Notes and links can't be shown here"), (4, "<p>hi</p>")] {
         let (_, next, _) = buttons(&h, &format!("{} / 4", n - 1));
         click(&mut h, &mut ed, &mut text, &v, next);
         assert!(shows(&h, &format!("{n} / 4")) && h.texts.iter().any(|t| t.contains(at)), "slide {n} shows {at:?}: {:?}", h.texts);
@@ -304,5 +305,19 @@ fn edit_207_o_on_an_empty_slide_ends_the_carousel_and_a_plain_line_gets_a_plain_
         }
         assert_eq!(text, want);
     }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+// spec: EDIT-208, EDIT-205
+#[test]
+fn edit_208_a_text_file_slide_is_a_block_of_code_in_the_editor_with_its_buttons() {
+    let note = "> [!carousel] T\n> ![[a.png]]\n> ![[tool.rs]]\n\nafter";
+    let (mut ed, mut h, v, d, mut text) = setup_text("car-text", note);
+    let (_, next, _) = buttons(&h, "1 / 2");
+    click(&mut h, &mut ed, &mut text, &v, next);
+    assert!(shows(&h, "2 / 2"), "the buttons stay: {:?}", h.texts);
+    assert!(h.texts.iter().any(|t| t.contains("fn first()")), "the lines of the file: {:?}", h.texts);
+    assert!(!h.texts.iter().any(|t| t.contains("can't be shown here")), "not the strip of a slide without a preview: {:?}", h.texts);
+    assert_eq!(text, note);
     let _ = std::fs::remove_dir_all(&d);
 }

@@ -197,7 +197,7 @@ pub fn skipped(rel: &Path) -> bool {
 
 /// A path a snapshot takes: a note or a drawing (VAULT-002) outside hidden folders and not skipped.
 pub fn tracked(rel: &Path) -> bool {
-    crate::vault::kind_of(rel) != crate::vault::FileKind::Other && !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) && !skipped(rel)
+    !matches!(crate::vault::kind_of(rel), crate::vault::FileKind::Other | crate::vault::FileKind::Text) && !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) && !skipped(rel)
 }
 
 /// The repository of one vault: the git to run, the vault, and the git directory when it is not

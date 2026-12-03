@@ -7,9 +7,13 @@ use crate::vault::Vault;
 use eframe::egui::{self, epaint::Shape, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
 use std::path::Path;
 
+const HTML: &str = "<!doctype html>\n<p class=\"a\">Hello <b>there</b></p>\n";
+
 /// What a frame painted: the texts, the pictures of embeds (their rectangles), the labelled buttons.
 struct Seen {
     texts: Vec<String>,
+    /// how many different colours each text is painted in (a highlighted line has several)
+    colours: Vec<(String, usize)>,
     pictures: Vec<Rect>,
     buttons: Vec<(String, Rect)>,
 }
@@ -52,7 +56,9 @@ impl Rig {
         // a PDF of three pages, a video and a web page, for the slides that are not pictures (EDIT-208)
         std::fs::write(dir.join("doc.pdf"), crate::pdf::view::sample_pdf()).unwrap();
         std::fs::copy(crate::media::testdata::fixture("clip.mp4"), dir.join("clip.mp4")).unwrap();
-        std::fs::write(dir.join("page.html"), "<p>hi</p>").unwrap();
+        std::fs::write(dir.join("page.html"), HTML).unwrap();
+        std::fs::write(dir.join("Short.md"), "Short note body\n").unwrap();
+        std::fs::write(dir.join("tool.rs"), "fn first() {}\nfn second() {}\n").unwrap();
         let vault = Vault::open(&dir).unwrap();
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
@@ -78,10 +84,16 @@ impl Rig {
             });
         });
         out.textures_delta.clear();
-        let mut seen = Seen { texts: vec![], pictures: vec![], buttons: vec![] };
+        let mut seen = Seen { texts: vec![], colours: vec![], pictures: vec![], buttons: vec![] };
         fn walk(s: &Shape, seen: &mut Seen) {
             match s {
-                Shape::Text(t) => seen.texts.push(t.galley.job.text.clone()),
+                Shape::Text(t) => {
+                    seen.texts.push(t.galley.job.text.clone());
+                    let mut colours: Vec<_> = t.galley.job.sections.iter().map(|s| s.format.color).collect();
+                    colours.sort_by_key(|c| c.to_array());
+                    colours.dedup();
+                    seen.colours.push((t.galley.job.text.clone(), colours.len()));
+                }
                 Shape::Rect(r) if r.brush.is_some() => seen.pictures.push(r.rect),
                 Shape::Vec(v) => v.iter().for_each(|s| walk(s, seen)),
                 _ => {}
@@ -242,11 +254,23 @@ fn edit_208_a_pdf_slide_shows_its_page_alone_like_the_embed_on_a_line_of_its_own
 
 // spec: EDIT-208
 #[test]
-fn edit_208_a_note_slide_is_its_name_with_an_open_button() {
-    let mut rig = Rig::new("> [!carousel]\n> ![[Notes and links|About links]]\n> ![[a.png]]\n");
+fn edit_208_a_note_slide_is_the_embedded_note_as_it_is_on_a_line_of_its_own() {
+    let mut rig = Rig::new("> [!carousel]\n> ![[Short|About it]]\n> ![[a.png]]\n");
     let s = rig.at();
-    assert!(s.shows("Notes and links") && s.shows("About links") && s.shows("1 / 2"), "{:?}", s.texts);
-    assert!(s.shows("Open"), "{:?}", s.texts);
+    assert!(s.shows("Short") && s.shows("About it") && s.shows("1 / 2"), "the frame of LINK-019 with the name of the note, and the caption: {:?}", s.texts);
+    assert!(s.texts.iter().any(|t| t.contains("Short note body")), "the text of the note: {:?}", s.texts);
+}
+
+// spec: EDIT-208, EDIT-205
+#[test]
+fn edit_208_a_text_file_slide_is_a_block_of_code_with_its_name_and_a_line_range_works() {
+    let mut rig = Rig::new("> [!carousel]\n> ![[tool.rs|The tool]]\n> ![[tool.rs#L2|Second line]]\n> ![[a.png]]\n");
+    let s = rig.at();
+    assert!(s.texts.iter().any(|t| t.contains("fn first()")) && s.texts.iter().any(|t| t.contains("fn second()")), "{:?}", s.texts);
+    assert!(s.shows("tool.rs") && s.shows("Open") && s.shows("The tool") && s.shows("1 / 3"), "{:?}", s.texts);
+    assert!(s.colours.iter().any(|(t, n)| t.contains("fn first()") && *n > 1), "the source is highlighted: {:?}", s.colours);
+    let s = rig.click(s.button(NEXT).center());
+    assert!(s.shows("2 / 3") && s.texts.iter().any(|t| t.contains("fn second()")) && !s.texts.iter().any(|t| t.contains("fn first()")), "the range L2 is the second line only: {:?}", s.texts);
 }
 
 // spec: EDIT-208
@@ -282,15 +306,18 @@ fn edit_209_the_arrow_keys_are_the_players_while_a_control_of_the_video_slide_ha
 
 // spec: LINK-027
 #[test]
-fn link_027_an_html_file_is_its_name_and_an_open_button_alone_and_as_a_slide() {
+fn link_027_an_html_file_is_its_highlighted_source_and_an_open_button_alone_and_as_a_slide() {
+    let shows_source = |s: &Seen| {
+        assert!(s.texts.iter().any(|t| t.contains("Hello <b>there</b>")), "the source as text: {:?}", s.texts);
+        assert!(s.colours.iter().any(|(t, n)| t.contains("Hello <b>there</b>") && *n > 1), "highlighted: {:?}", s.colours);
+        assert!(s.shows("page.html") && s.shows("Open"), "the name and the Open button: {:?}", s.texts);
+        assert!(s.pictures.is_empty(), "the page is not rendered");
+    };
     let mut rig = Rig::new("![[page.html]]\n");
-    let s = rig.at();
-    assert!(s.shows("page.html") && s.shows("Open"), "{:?}", s.texts);
-    assert!(s.pictures.is_empty(), "the page is not drawn");
-    assert!(!s.texts.iter().any(|t| t == "hi" || t.contains("<p>")), "nothing of the page is shown: {:?}", s.texts);
+    shows_source(&rig.at());
     let mut rig = Rig::new("> [!carousel]\n> ![[a.png]]\n> ![[page.html]]\n");
     let s = rig.at();
     let s = rig.click(s.button(NEXT).center());
-    assert!(s.shows("page.html") && s.shows("Open") && s.shows("2 / 2"), "{:?}", s.texts);
-    assert!(s.pictures.is_empty());
+    assert!(s.shows("2 / 2"));
+    shows_source(&s);
 }

@@ -20,6 +20,11 @@ section of Settings → Keybindings that holds them.
   `![[photo.png|Sea at dusk]]`, else the file's link); a click on the caption opens the file.
   A picture embedded inside a line of text (`an icon ![[icon.png]] here`) is drawn in the line in the reading view and the
   PDF export, 0.9 of the line high and set a little below its baseline like a letter, as in the LaTeX export; the editor shows it as a picture of its own size (unless its link gives it a small size, see below).
+![A source file in its tab](userguide/z_media/screenshots/text-file.png)
+
+![The lines of a file embedded in a note](userguide/z_media/screenshots/text-embed.png)
+
+- **Text and source files** (#1002, VAULT-061, VAULT-062, EDIT-202 to EDIT-205, LINK-025, LINK-026, PDF-046, SEC-069): a `.txt`, `.log`, `.csv`, `.json`, `.yaml`, `.toml` or source code file (`.rs`, `.py`, `.js`, … ) is a text file of its own kind, no note and no link target of the graph. It opens in a **read-only tab** with line numbers, coloured by its language through the same grammars as the code blocks (plain for `.txt`, logs and tables); a file counts as text when it is valid UTF-8 or BOM'd UTF-16 with no NUL in its first 8 KiB, and a file over 2 MiB shows its start with a note. The text is inert (control characters and direction marks are replaced, markup is never read). `![[tool.rs]]` embeds it as a numbered code block (in a frame with its name as a link in the reading view, in place of the link in the editor), `![[tool.rs#L10-L40]]`, `#L10-40` and `#L10` choose lines, `[[tool.rs#L120]]` opens the tab at that line, and the PDF, LaTeX, Word and site exports write an embed as a fenced code block of the file's language. Dropped or imported code files are copied unchanged. Editing them is an open question (OPEN-025).
 - **Comments** (#735, EDIT-154 to EDIT-157): `%%inline%%` and `%%` blocks over several lines (as in Obsidian) are not shown in the
   reading view, dimmed in the editor, and in no export: the built-in PDF, LaTeX, Word, the Hugo site and a book all read the note
   through one pass first (`prepare_for_export`: PDF-043, TEX-067, DOCX-020, SITE-085, BOOK-023). Code and a `%%` that is not closed stay
@@ -54,8 +59,8 @@ section of Settings → Keybindings that holds them.
   Markdown stays as written, so other editors show a quote with all the pictures; the PDF, LaTeX, Word and site exports show every
   picture in order with its caption (PDF-040, TEX-060, DOCX-018, SITE-083). The editor's rendered state has the same carousel (EDIT-144): one picture
   with the buttons below it; the cursor in the quote shows its lines as written, and ← and → work under the pointer while the text has no keyboard.
-  A slide can be any embed that stands alone on a line, drawn as it is alone: a picture, a drawing, a PDF page (`![[doc.pdf#page=3]]`), a video or sound with its player, a note;
-  an `.html` file is its name and an Open button, never rendered (EDIT-208, LINK-027). While a player has the keyboard ← and → are its own (EDIT-209).
+  A slide can be any embed that stands alone on a line, drawn as it is alone: a picture, a drawing, a PDF page (`![[doc.pdf#page=3]]`), a video or sound with its player, a note, a text or code file (highlighted source and an Open button);
+  an `.html` file is its highlighted source and an Open button, never rendered (EDIT-208, LINK-027). While a player has the keyboard ← and → are its own (EDIT-209).
   **Enter** at the end of a slide starts the next one and opens the list of files, on an empty slide it ends the carousel; vim-lite's **o** does the same (EDIT-206, EDIT-207).
 
 - **Obsidian searches and more query terms** (#744, QUERY-039 to QUERY-043, QUERY-049): a fenced block `query` holds an Obsidian
@@ -931,6 +936,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   in: the cursor on the heading line in the editor, the reading view scrolled to it in the reading view. The heading is found ignoring case, spaces and inline markup
   (`## **Plan** v2` matches `#Plan v2`); a missing one opens the note at its top and says so. The outline's entries do the same.
   While typing `[[Note#` or `[[#`, the suggestions list that note's headings (indented by level, with their numbers, filtered by what follows the `#`) and insert the plain text of the one you pick (LINK-016).
+- **The `[[` and `![[` list offers every file** (EDIT-001, EDIT-201, #1001): after `![[` every file of the vault, after `[[` notes and drawings first and the other files after them, matched fuzzily on the file name (`post`, `Post` and `pqr` find `261202_Post-quantum readiness - status report.pdf`), without needing a `.` in the query. An entry shows its kind (`PDF`, `Picture`, `Video`, `Audio`, `Drawing`, `Base`, the extension for others) and its folder when two listed files share a name; a pick writes the shortest link that finds it.
 - The vault graph shows every note. Red dots are missing notes and green ones are drawings.
 
 ## The ribbon and the sidebars

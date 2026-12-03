@@ -182,6 +182,7 @@ the settings themselves in [[Settings reference]].
 | Tags | Tags and tag suggestions ([[Tags and people]]) | none | none |
 | Tasks | Every to-do of the vault in one list; check a task in vim normal mode, the reading view and the list ([[Tasks]]) | `Space Space` | Main views (search and find) |
 | Themes | Light and dark colour themes ([[Themes]]) | none | none |
+| Text file | A text or source code file opens in a read-only tab with line numbers and the colours of its language; `![[tool.rs#L10-L40]]` embeds lines of it, `[[tool.rs#L120]]` scrolls to a line ([[Text and code files]]) | none | none |
 | Thesis bar | A second row of buttons for citations, labels, markers and parts; off at first ([[Writing a thesis]], [[Editor]]) | none at first (`note.thesis_bar`) | Note view |
 | Thesis sample | A complete small thesis as a folder of notes, to read, export and copy ([[Writing a thesis]]) | none | none |
 | Thread view | The mails of one conversation: previous and next message, and the overview ([[Thread view]]) | `Ctrl+Shift+PageUp` `Ctrl+Shift+PageDown` `Ctrl+Shift+T` | Everywhere |

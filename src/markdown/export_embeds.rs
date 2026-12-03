@@ -64,6 +64,10 @@ fn expand_in(vault: &Vault, text: &str, open: &mut Vec<PathBuf>) -> String {
 /// The text the embed `l` is written as; none when it is no note (a picture, a sound, a PDF, a drawing: it stays).
 fn written(vault: &Vault, l: &super::LinkSpan, open: &mut Vec<PathBuf>) -> Option<String> {
     let host = open.last()?.clone();
+    // a text file: a fenced code block (PDF-046)
+    if let Some(code) = crate::text_view::export::written(vault, &host, l) {
+        return Some(code);
+    }
     let part = l.heading.as_deref();
     let label = format!("{}{}", l.target.trim(), part.map(|p| format!("#{p}")).unwrap_or_default());
     let Some(rel) = vault.resolve(&l.target, Some(&host)).filter(|r| vault.file(r).is_some_and(|f| f.kind == FileKind::Note)) else {
