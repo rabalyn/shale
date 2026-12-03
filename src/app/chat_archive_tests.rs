@@ -132,9 +132,7 @@ fn chat_412_a_chat_folder_that_leaves_the_addons_folder_is_refused_with_the_sett
     }
     // a link inside the addons folder that leads out is refused on use (a real link where the platform lets us make one)
     std::fs::create_dir_all(root.join("addons")).unwrap();
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&*outside, root.join("addons").join("Linked")).unwrap();
+    if crate::test_links::link_dir(&outside, &root.join("addons").join("Linked")) {
         s.app.toasts.clear();
         s.app.cfg.chat_archive_folder = "Linked".into();
         s.app.archive_request(req.clone());
