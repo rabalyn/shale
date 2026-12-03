@@ -228,12 +228,16 @@ pub struct BytesResponse {
     pub date: Option<String>,
     /// the `Retry-After` header of the answer, when it holds no control character
     pub retry_after: Option<String>,
+    /// the `XWiki-Form-Token` header of the answer (XWIKI-049), when it holds no control character
+    pub form_token: Option<String>,
+    /// the `XWiki-User` header of the answer: the signed-in user, absent for a guest (XWIKI-050)
+    pub xwiki_user: Option<String>,
 }
 
 /// One HTTP request with any headers and a binary answer of at most `max_bytes` (bigger answers
 /// are an error). All the security rules of this file apply; a header `Authorization: …` is only
 /// accepted when the answer finally comes from the same server (curl itself drops it on a
-/// redirect to another server).
+/// redirect to another server); a `Cookie` header is treated the same way (XWIKI-047).
 pub fn request_bytes(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64) -> Result<BytesResponse, String> {
     request_bytes_opts(method, url, headers, body, acct, max_bytes, How { follow: true, upload: None, public_only: false })
 }
@@ -354,7 +358,11 @@ const MAX_REDIRECTS: usize = 5;
 /// server drops the user name and password and is refused when the request carries an `Authorization` header; a
 /// `301`, `302` or `303` after a `POST` goes on as a `GET` without a body, like curl does.
 fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, how: How) -> Result<BytesResponse, String> {
-    let with_auth = headers.iter().any(|h| h.trim_start().to_ascii_lowercase().starts_with("authorization:"));
+    // a header that carries a login (a token, a session cookie, XWIKI-047) never goes to another server
+    let with_auth = headers.iter().any(|h| {
+        let h = h.trim_start().to_ascii_lowercase();
+        h.starts_with("authorization:") || h.starts_with("cookie:") || h.starts_with("xwiki-form-token:")
+    });
     let (mut at, mut method, mut body, mut upload) = (url.to_string(), method, body, how.upload);
     let mut login: Option<Account> = None;
     let mut hops = 0;
@@ -496,7 +504,20 @@ fn request_hop(method: &str, url: &str, headers: &[&str], body: &str, acct: &Acc
     // curl followed nothing: the answer is the one of `url`
     let location = last_header(&head, "location").filter(|l| !l.is_empty() && !has_control(l));
     let plain_header = |name: &str| last_header(&head, name).filter(|v| !v.is_empty() && !has_control(v));
-    Ok((BytesResponse { status, body, url: url.to_string(), etag: clean_etag(&etag), content_type, date: plain_header("date"), retry_after: plain_header("retry-after") }, location))
+    Ok((
+        BytesResponse {
+            status,
+            body,
+            url: url.to_string(),
+            etag: clean_etag(&etag),
+            content_type,
+            date: plain_header("date"),
+            retry_after: plain_header("retry-after"),
+            form_token: plain_header("xwiki-form-token"),
+            xwiki_user: plain_header("xwiki-user"),
+        },
+        location,
+    ))
 }
 
 /// The words for a curl exit code other than 0 (CAL-030). Unknown codes say the number, so a report can name it.
@@ -655,7 +676,7 @@ pub(crate) mod tests {
         assert_eq!(s, "\"a\\\"b:c\\\\d\\r\\n\\te\"");
     }
 
-    // spec: SEC-002, SEC-051
+    // spec: SEC-002, SEC-051, XWIKI-047
     #[test]
     fn the_curl_command_has_no_secret_in_it_and_ignores_the_curlrc() {
         let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", (None, crate::sandbox::Target::Public), None);
@@ -665,7 +686,7 @@ pub(crate) mod tests {
         assert!(q == 0 || args[q - 1] == "curl", "-q is the first argument of curl: {args:?}");
         let k = args.iter().position(|a| a == "-K").expect("the configuration is read with -K");
         assert_eq!(args[k + 1], "-", "{args:?}");
-        for banned in ["--user", "-u", "--data", "-d", "--data-binary", "-H", "--header", "--form", "-F"] {
+        for banned in ["--user", "-u", "--data", "-d", "--data-binary", "-H", "--header", "--form", "-F", "-b", "--cookie"] {
             assert!(!args.iter().any(|a| a == banned), "{banned} is on the command line: {args:?}");
         }
         // nothing but fixed words, numbers and the method and address is on the line
@@ -1007,7 +1028,7 @@ pub(crate) mod tests {
         assert_eq!(r.body, "<x>HTTP/1.1 200 OK\r\n\r\nnot a header</x>");
     }
 
-    // spec: SEC-051
+    // spec: SEC-051, XWIKI-047
     #[test]
     fn a_redirect_is_checked_before_it_is_followed_and_never_takes_the_password_to_another_server() {
         if !has_curl() {
@@ -1039,6 +1060,14 @@ pub(crate) mod tests {
         let (first, _h) = mock_http_with(1, move |_, _, _, _| (302, format!("Location: {target}\r\n"), String::new()));
         let e = request_bytes("GET", &format!("{first}/a"), &["Authorization: Bearer t"], "", &acct, 1000).unwrap_err();
         assert!(e.contains("another server"), "{e}");
+        // nor is a session cookie, or the form token of one (XWIKI-047)
+        for header in ["Cookie: JSESSIONID=s-1", "XWiki-Form-Token: t-1"] {
+            let (second, _h) = mock_http_with(1, |_, _, _, _| (200, String::new(), "ok".into()));
+            let target = format!("{second}/x");
+            let (first, _h) = mock_http_with(1, move |_, _, _, _| (302, format!("Location: {target}\r\n"), String::new()));
+            let e = request_bytes("GET", &format!("{first}/a"), &[header], "", &acct, 1000).unwrap_err();
+            assert!(e.contains("another server") && !e.contains("s-1") && !e.contains("t-1"), "{e}");
+        }
         // a loop ends
         let (base, _h) = mock_http_with(MAX_REDIRECTS + 1, |_, _, _, _| (302, "Location: /a\r\n".into(), String::new()));
         let e = request("GET", &format!("{base}/a"), "0", "", &acct).unwrap_err();

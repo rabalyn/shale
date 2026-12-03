@@ -114,7 +114,10 @@ pub const COMMANDS: &[Command] = &[
         words: &["publish", "xwiki"],
         help: "push the pages of the chosen notes to the vault's XWiki (a page changed in the XWiki since the last push is refused and reported)",
         args: &[],
-        options: &[Opt { long: "password-stdin", short: None, value: None, help: "read the password from the standard input and put it into the keyring", required: false }],
+        options: &[
+            Opt { long: "password-stdin", short: None, value: None, help: "read the password from the standard input and put it into the keyring", required: false },
+            Opt { long: "cookie-stdin", short: None, value: None, help: "read the browser session cookies from the standard input and put them into the keyring (a login by session cookie)", required: false },
+        ],
         dry_run: true,
         placement: Placement::Cli,
         tool: Tool::Confirm,
