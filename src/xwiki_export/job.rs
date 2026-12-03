@@ -122,8 +122,8 @@ impl XwikiState {
 }
 
 fn now_hhmm() -> String {
-    let (_, sod) = crate::calendar::time::utc_to_local(crate::calendar::time::now());
-    crate::calendar::time::hhmm(sod)
+    let (_, sod) = crate::time::utc_to_local(crate::time::now());
+    crate::time::hhmm(sod)
 }
 
 impl ShaleApp {
