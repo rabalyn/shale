@@ -4,6 +4,8 @@
 //! Every setting has a description, the keyboard layout of the keymap too (KEY-066, CFG-009).
 
 use super::Config;
+use crate::addon_settings::{self, Section};
+use crate::registry::Registry;
 use serde_json::{Map, Value};
 
 /// The first lines of the file.
@@ -328,9 +330,24 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("keybindings.*", "The keys of this action, such as [\"Ctrl+Shift+P\"]; an empty list leaves the action without a key."),
 ];
 
+/// The description of a notification policy of an extension's source (`notifications.extensions."<id>/<name>"`, EXT-063):
+/// the entry and its two fields. The sources are not known here (they are registered), so these are not rows of `DESCRIPTIONS`.
+fn extension_policy_description(path: &[String]) -> Option<&'static str> {
+    match path {
+        [n, e] if n == "notifications" && e == "extensions" => Some("The notification policies of the sources that extensions registered, one table for each source under its key <addon-id>/<name>."),
+        [n, e, _] if n == "notifications" && e == "extensions" => Some("The policy of one source of notifications that an extension registered, named by its key <addon-id>/<name>. It is kept as it is while the extension is not installed."),
+        [n, e, _, f] if n == "notifications" && e == "extensions" && f == "enabled" => Some("Notify about this source (true) or not (false)."),
+        [n, e, _, f] if n == "notifications" && e == "extensions" && f == "min_minutes" => Some("The least time between two notifications about this source, in minutes (0 to 1440); 0 notifies every item at once."),
+        _ => None,
+    }
+}
+
 /// The description of a setting by its path in the file (nested keys joined with `.`).
 pub fn description(path: &[String]) -> Option<&'static str> {
     let find = |p: &str| DESCRIPTIONS.iter().find(|(k, _)| *k == p).map(|(_, d)| *d);
+    if let Some(d) = extension_policy_description(path) {
+        return Some(d);
+    }
     if let Some(d) = find(&path.join(".")) {
         return Some(d);
     }
@@ -346,10 +363,11 @@ pub fn described_keys() -> Vec<&'static str> {
     DESCRIPTIONS.iter().map(|(k, _)| *k).filter(|k| !k.ends_with('*')).collect()
 }
 
-/// Where the description of a setting stands in the table: the order of the file.
-fn rank(path: &[String]) -> usize {
+/// Where the description of a setting stands in the table: the order of the file; the settings of the
+/// registered extensions come after the core's, in the order they were registered.
+fn rank(sections: &Registry<Section>, path: &[String]) -> usize {
     let at = |p: &str| DESCRIPTIONS.iter().position(|(k, _)| *k == p);
-    at(&path.join(".")).or_else(|| path.split_last().and_then(|(_, parent)| at(&format!("{}.*", parent.join("."))))).unwrap_or(usize::MAX)
+    at(&path.join(".")).or_else(|| path.split_last().and_then(|(_, parent)| at(&format!("{}.*", parent.join("."))))).or_else(|| addon_settings::rank(sections, path).map(|i| DESCRIPTIONS.len() + i)).unwrap_or(usize::MAX)
 }
 
 /// A key as TOML writes it: bare when it can be, quoted otherwise.
@@ -408,7 +426,9 @@ fn comment(out: &mut String, text: &str) {
     }
 }
 
-struct Writer {
+struct Writer<'a> {
+    /// the settings sections of the extensions (EXT-048)
+    sections: &'a Registry<Section>,
     out: String,
     /// the settings without a description
     missing: Vec<String>,
@@ -419,7 +439,7 @@ struct Writer {
     fresh: bool,
 }
 
-impl Writer {
+impl Writer<'_> {
     /// A blank line, unless there is one (or a table header, whose settings follow closely).
     fn gap(&mut self) {
         if !self.fresh && !self.out.ends_with("\n\n") {
@@ -431,7 +451,7 @@ impl Writer {
     fn describe(&mut self, path: &[String]) {
         #[cfg(test)]
         self.keys.push(path.join("."));
-        match description(path) {
+        match description(path).or_else(|| addon_settings::describe(self.sections, path)) {
             Some(d) => comment(&mut self.out, d),
             None => {
                 self.missing.push(path.join("."));
@@ -447,7 +467,7 @@ impl Writer {
         let mut map: Vec<(&String, &Value)> = map.iter().collect();
         map.sort_by_cached_key(|(k, _)| {
             path.push((*k).clone());
-            let r = rank(path);
+            let r = rank(self.sections, path);
             path.pop();
             (r, (*k).clone())
         });
@@ -494,6 +514,11 @@ impl Writer {
 
 /// `config` as the text of the settings file, the settings that had no description and (tests) every setting written.
 fn render(config: &Config) -> (String, Vec<String>, Vec<String>) {
+    render_with(config, addon_settings::sections())
+}
+
+/// [`render`] with the settings sections of the extensions that are registered in `sections` (EXT-048).
+fn render_with(config: &Config, sections: &Registry<Section>) -> (String, Vec<String>, Vec<String>) {
     // through the JSON text, so that a number is what serde wrote (an f32 of 0.8 stays 0.8)
     let json = serde_json::to_string(config).unwrap_or_default();
     let mut map = match serde_json::from_str::<Value>(&json) {
@@ -506,7 +531,17 @@ fn render(config: &Config) -> (String, Vec<String>, Vec<String>) {
             *v = Value::String(NONE_WORD.into());
         }
     }
+    // a registered section is written whole; every other table of `addons` is written as it was read
+    let mut addons = match map.remove("addons") {
+        Some(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    addon_settings::normalize(sections, &mut addons);
+    if !addons.is_empty() {
+        map.insert("addons".into(), Value::Object(addons));
+    }
     let mut w = Writer {
+        sections,
         out: String::new(),
         missing: vec![],
         #[cfg(test)]
@@ -752,6 +787,46 @@ mod tests {
             assert!(!matches!(k, "secret" | "token" | "access_token" | "refresh_token") && (!k.contains("password") || l == "password = \"\""), "{l}");
         }
         assert!(c.mail_accounts[0].host == "imap.example.com" && text.contains("host = \"imap.example.com\""));
+    }
+
+    // spec: EXT-048
+    #[test]
+    fn ext_048_a_registered_section_is_written_whole_and_described_and_the_others_round_trip_unchanged() {
+        let reg = crate::addon_settings::tests::registry();
+        let hand = "[addons.mail-extra]\nsync_minutes = 99\nadded_later = true\n[addons.gone]\nx = 1\n[addons.gone.deep]\ny = \"z\"\n";
+        let (c, _) = Config::parse_text(hand).unwrap();
+        assert_eq!(c.addons.len(), 2, "the sections are kept as they were read");
+        let (text, missing, _) = render_with(&c, &reg);
+        for line in ["[addons.mail-extra]", "sync_minutes = 60", "enabled = true", "folder = \"INBOX\"", "mode = \"fast\"", "added_later = true", "[addons.gone]"] {
+            assert!(text.lines().any(|l| l == line), "{line:?} is not in\n{text}");
+        }
+        assert!(text.contains("# The folder of the extension.") && text.contains("# Settings of the mail-extra extension."), "{text}");
+        assert!(text.contains("# The settings of extensions, one table [addons.<id>]"), "{text}");
+        assert!(missing.contains(&"addons.mail-extra.added_later".to_string()) && missing.contains(&"addons.gone".to_string()), "{missing:?}");
+        assert!(!missing.iter().any(|m| m.starts_with("addons.mail-extra.folder") || m == "addons.mail-extra"), "{missing:?}");
+        // what was written reads back; the section of an extension that is not installed is the same
+        let (back, _) = Config::parse_text(&text).unwrap();
+        assert_eq!(back.addons["gone"], c.addons["gone"]);
+        assert_eq!(back.addons["mail-extra"]["added_later"], Value::Bool(true));
+        assert_eq!(back.addons["mail-extra"]["sync_minutes"], Value::from(60));
+        // without the extension (no section registered) nothing is touched or added
+        let bare = to_toml(&c);
+        assert!(bare.lines().any(|l| l == "sync_minutes = 99"), "{bare}");
+        assert_eq!(Config::parse_text(&bare).unwrap().0.addons, c.addons);
+        assert!(!to_toml(&Config::default()).contains("[addons"), "a file without extensions has no table for them");
+    }
+
+    // spec: EXT-063
+    #[test]
+    fn ext_063_the_notification_policy_of_an_extension_source_is_described_and_kept_as_read() {
+        let (c, _) = Config::parse_text("[notifications.extensions.\"zammad/tickets\"]\nenabled = false\nmin_minutes = 10\nfuture = 1\n").unwrap();
+        let text = to_toml(&c);
+        assert!(text.lines().any(|l| l == "[notifications.extensions.\"zammad/tickets\"]"), "{text}");
+        assert!(text.contains("# Notify about this source (true) or not (false)."), "{text}");
+        assert!(text.contains("# The least time between two notifications about this source"), "{text}");
+        assert_eq!(render(&c).1, ["notifications.extensions.zammad/tickets.future"], "only the field nobody knows has no description");
+        assert_eq!(Config::parse_text(&text).unwrap().0.notifications, c.notifications);
+        assert!(!to_toml(&Config::default()).contains("[notifications.extensions"));
     }
 
     // spec: CFG-009

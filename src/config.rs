@@ -571,6 +571,10 @@ pub struct Config {
     /// Which sources of the notification center notify, and how often (NOTIF-061 to NOTIF-064).
     #[serde(deserialize_with = "lenient")]
     pub notifications: crate::notify::NotifyConfig,
+    /// The settings of extensions: one table `[addons.<id>]` each (EXT-048, `addon_settings.rs`). Kept as it was read, so
+    /// the table of an extension that is not installed, or a setting of a newer version of one, is written back unchanged.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "serde_json::Map::is_empty")]
+    pub addons: serde_json::Map<String, serde_json::Value>,
     /// The search over notes, mail and posts: the letters of the source prefixes and the default
     /// selection of the sources (NAV-050…NAV-054, CFG-067).
     #[serde(deserialize_with = "lenient")]
@@ -691,6 +695,7 @@ impl Default for Config {
             updates: Default::default(),
             focus_timer: Default::default(),
             notifications: Default::default(),
+            addons: serde_json::Map::new(),
             search: Default::default(),
             clipper: Default::default(),
             keybindings: Default::default(),

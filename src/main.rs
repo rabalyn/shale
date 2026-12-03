@@ -21,6 +21,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
+mod addon_settings;
 mod addons;
 #[cfg(test)]
 mod align_ui_tests;
