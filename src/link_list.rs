@@ -6,12 +6,13 @@ use crate::vault::{self, FileEntry, FileKind, Vault};
 use std::path::Path;
 
 /// The short kind label of a file: none for a note; `Picture`, `PDF`, `Video`, `Audio`, `Drawing` and `Base` for those;
-/// the upper-case extension for any other file (`File` when it has none).
+/// `Text` for a text or code file (VAULT-061); the upper-case extension for any other file (`File` when it has none).
 pub(crate) fn kind_label(f: &FileEntry) -> Option<String> {
     match f.kind {
         FileKind::Note => None,
         FileKind::Drawing => Some("Drawing".into()),
         FileKind::Base => Some("Base".into()),
+        FileKind::Text => Some("Text".into()),
         FileKind::Other => Some(match media::media_kind(Path::new(&f.link_name)) {
             Some(Kind::Image) => "Picture".to_string(),
             Some(k) => k.label().to_string(),

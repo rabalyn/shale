@@ -322,3 +322,11 @@ fn vault_061_dropped_text_and_code_files_are_copied_as_they_are_and_are_text_fil
     let note = std::fs::read_to_string(after.abs(&made.notes[0])).unwrap();
     assert!(note.contains("tool.rs]]") && note.contains("todo.txt]]"), "{note}");
 }
+
+// spec: VAULT-061, EDIT-201
+#[test]
+fn vault_061_the_link_list_labels_a_text_file_text_and_a_note_not_at_all() {
+    let (v, _d) = vault_with("text-label", &[("n.md", b"x"), ("tool.rs", b"fn a() {}"), ("p.png", b"x")]);
+    let label = |name: &str| v.files.iter().find(|f| f.link_name == name).and_then(crate::link_list::kind_label);
+    assert_eq!((label("tool.rs"), label("n"), label("p.png")), (Some("Text".to_string()), None, Some("Picture".to_string())));
+}

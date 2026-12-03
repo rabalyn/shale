@@ -224,6 +224,7 @@ mod task_box;
 mod test_exec;
 #[cfg(all(test, unix))]
 mod test_exec_tests;
+mod text_view;
 mod theme;
 #[cfg(test)]
 mod theme_switch_ui_tests;
@@ -235,7 +236,6 @@ mod thread;
 mod thread_tests;
 #[cfg(test)]
 mod thread_ui_tests;
-mod text_view;
 mod tree_rows;
 #[cfg(test)]
 mod ui_test_support;

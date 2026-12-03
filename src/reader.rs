@@ -77,10 +77,10 @@ pub enum ReaderAction {
 mod details;
 #[cfg(test)]
 mod details_tests;
+mod text_embed;
 mod thesis;
 #[cfg(test)]
 mod thesis_tests;
-mod text_embed;
 mod transclude;
 
 /// What the reading view shows besides the text: the numbers of the headings by line (LINK-014)

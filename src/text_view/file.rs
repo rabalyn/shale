@@ -99,7 +99,7 @@ pub fn inert(text: &str) -> String {
 pub fn decode(bytes: &[u8], size: u64) -> Loaded {
     let cut = (bytes.len() as u64) < size;
     let utf16 = |le: bool| {
-        let mut units: Vec<u16> = bytes[2..].chunks_exact(2).map(|p| if le { u16::from_le_bytes([p[0], p[1]]) } else { u16::from_be_bytes([p[0], p[1]]) }).collect();
+        let mut units: Vec<u16> = bytes[2..].as_chunks::<2>().0.iter().map(|p| if le { u16::from_le_bytes(*p) } else { u16::from_be_bytes(*p) }).collect();
         // (a cut file may end between the two halves of a character)
         if cut && units.last().is_some_and(|u| (0xd800..0xdc00).contains(u)) {
             units.pop();
