@@ -86,7 +86,7 @@ fn zam_084_a_redirect_to_another_server_is_refused_and_that_server_sees_nothing(
     let (fake, client, waits) = setup(1);
     fake.state.lock().unwrap().redirect_to = Some(other.address());
     let err = client.me().unwrap_err();
-    assert!(matches!(&err, Error::Network(m) if m.contains("does not send your access token")), "{err:?}");
+    assert!(matches!(&err, Error::Network(m) if m.contains("may not connect")), "{err:?}");
     assert!(other.state.lock().unwrap().auth_seen.iter().all(String::is_empty), "the other server never saw the token");
     assert!(fake.state.lock().unwrap().auth_seen.iter().all(|a| a.contains(TOKEN)));
     assert!(secs(&waits).is_empty(), "a refusal is not tried again");

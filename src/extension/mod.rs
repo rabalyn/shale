@@ -8,6 +8,7 @@
 //! * [`supervise`]: the pure timing rules of EXT-002 (backoff, crash loop, idle).
 //! * [`host`]: the [`Host`](host::Host), a handle for the UI thread over one supervisor thread; nothing in it blocks
 //!   the caller, and it calls a waker when there is something to read.
+//! * [`net`]: the host's answer to `net/connect` and `http/request` (EXT-062).
 //! * [`sandbox`]: the helper runs confined (EXT-031) or not at all.
 //!
 //! No UI yet: the banner of a crash loop is drawn from [`host::Status::CrashLoop`] later. Nothing outside the tests starts a Host
@@ -16,8 +17,11 @@
 pub mod check;
 pub mod host;
 pub mod launch;
+pub mod net;
 pub mod sandbox;
 pub mod supervise;
 
 #[cfg(test)]
 mod host_tests;
+#[cfg(test)]
+mod net_tests;

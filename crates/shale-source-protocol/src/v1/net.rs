@@ -27,11 +27,20 @@ pub struct NetConnect {
     pub port: u16,
 }
 
-/// The result of `net/connect`: the handle of the open stream. How the stream reaches the extension (a socket handed
-/// over to the process) is not part of protocol 1 yet.
+/// Where the extension picks up an open stream (EXT-060): the host listens on this port of the loopback address
+/// (`127.0.0.1`) for one connection, which must send `nonce` and a line break first and then speaks the protocol of
+/// the server on the stream (IMAP, SMTP, ...). The nonce is good for this one stream and holds no credential.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamRelay {
+    pub port: u16,
+    pub nonce: String,
+}
+
+/// The result of `net/connect`: the handle of the open stream and where to pick it up.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetConnected {
     pub stream: u64,
+    pub relay: StreamRelay,
 }
 
 /// One header of an HTTP request or answer.
@@ -81,8 +90,10 @@ mod tests {
         let v = serde_json::to_value(&c).unwrap();
         assert_eq!(v, json!({"account": "work", "kind": "imap", "host": "imap.example.com", "port": 993}));
         assert_eq!(serde_json::from_value::<NetConnect>(v).unwrap(), c);
-        let r = NetConnected { stream: 7 };
-        assert_eq!(serde_json::from_value::<NetConnected>(serde_json::to_value(&r).unwrap()).unwrap(), r);
+        let r = NetConnected { stream: 7, relay: StreamRelay { port: 40123, nonce: "n0nce".into() } };
+        let v = serde_json::to_value(&r).unwrap();
+        assert_eq!(v, json!({"stream": 7, "relay": {"port": 40123, "nonce": "n0nce"}}));
+        assert_eq!(serde_json::from_value::<NetConnected>(v).unwrap(), r);
     }
 
     #[test]

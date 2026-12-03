@@ -484,7 +484,7 @@ pub(crate) enum Io {
 
 impl Io {
     /// How long a read waits for data (None: for ever). The connection stays good after a read that timed out.
-    fn set_read_timeout(&self, t: Option<Duration>) -> Result<()> {
+    pub(crate) fn set_read_timeout(&self, t: Option<Duration>) -> Result<()> {
         match self {
             Io::Plain(s) => s.set_read_timeout(t),
             Io::Tls(s) => s.sock.set_read_timeout(t),

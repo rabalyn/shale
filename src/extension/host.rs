@@ -6,6 +6,7 @@
 
 use super::check::{admit_features, check, check_hello, Checked, Incoming};
 use super::launch::{Launcher, Link};
+use super::net::NetService;
 use super::supervise::{idle_expired, Next, Restarts, Timing};
 use crate::chat::Waker;
 use serde_json::Value;
@@ -36,11 +37,13 @@ pub struct Config {
     pub allow_experimental: bool,
     pub timing: Timing,
     pub waker: Waker,
+    /// The connection service that answers `net/connect` and `http/request` (EXT-062); without it they get an error value.
+    pub net: Option<Arc<NetService>>,
 }
 
 impl Config {
     pub fn new(id: &str, waker: Waker) -> Config {
-        Config { id: id.to_string(), features: Vec::new(), allow_experimental: false, timing: Timing::default(), waker }
+        Config { id: id.to_string(), features: Vec::new(), allow_experimental: false, timing: Timing::default(), waker, net: None }
     }
 }
 
@@ -586,9 +589,13 @@ impl Supervisor {
                 (self.shared.wake)();
             }
             // the services of the host (OAuth, vault, network) are not there yet: an error value, so the extension goes on
-            Ok(Checked::ServiceRequest(r)) => {
-                self.send(Message::err(r.id, RpcError::new(METHOD_NOT_FOUND, "the host does not offer this service yet")));
-            }
+            Ok(Checked::ServiceRequest(r)) => match (&self.cfg.net, &self.link) {
+                // EXT-062: the answer waits for the server, so a thread of its own sends it
+                (Some(net), Some(live)) if NetService::handles(&r.method) => net.spawn_answer(r, live.out.clone()),
+                _ => {
+                    self.send(Message::err(r.id, RpcError::new(METHOD_NOT_FOUND, "the host does not offer this service yet")));
+                }
+            },
         }
     }
 }
