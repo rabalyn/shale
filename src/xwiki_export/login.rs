@@ -43,10 +43,7 @@ pub fn cookie_line(pasted: &str) -> Result<String, String> {
     if text.chars().any(char::is_control) {
         return Err("the cookie must be one line with no line break or control character: copy only the value of the Cookie header".into());
     }
-    let text = match text.get(..7) {
-        Some(head) if head.eq_ignore_ascii_case("cookie:") => text[7..].trim(),
-        _ => text,
-    };
+    let text = text.get(..7).filter(|head| head.eq_ignore_ascii_case("cookie:")).map_or(text, |_| text[7..].trim());
     let mut pairs: Vec<(&str, &str)> = Vec::new();
     for part in text.split(';').map(str::trim).filter(|p| !p.is_empty()) {
         let Some((name, value)) = part.split_once('=') else {
