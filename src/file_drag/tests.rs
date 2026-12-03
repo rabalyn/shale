@@ -1,4 +1,4 @@
-//! The pure decisions of a drop from the file list (EDIT-201 to EDIT-204, EDIT-206, MAIL-246 to MAIL-248):
+//! The pure decisions of a drop from the file list (EDIT-210 to EDIT-213, EDIT-215, MAIL-246 to MAIL-248):
 //! which text, which attachments and which label, for which items and target, without a window.
 
 use super::decide::{decide, Target, ATTACH_FOLDER_HINT};
@@ -26,9 +26,9 @@ fn paths(list: &[&str]) -> Vec<PathBuf> {
     list.iter().map(PathBuf::from).collect()
 }
 
-// spec: EDIT-202
+// spec: EDIT-211
 #[test]
-fn edit_202_a_note_is_a_wiki_link_and_a_picture_drawing_or_pdf_is_an_embed() {
+fn edit_211_a_note_is_a_wiki_link_and_a_picture_drawing_or_pdf_is_an_embed() {
     let (v, _d) = vault("forms");
     let link = |rel: &str| links::link_for(&v, Path::new(rel), None).unwrap();
     assert_eq!(link("Alpha.md"), "[[Alpha]]", "a note: its name without .md");
@@ -40,9 +40,9 @@ fn edit_202_a_note_is_a_wiki_link_and_a_picture_drawing_or_pdf_is_an_embed() {
     assert_eq!(kinds, [Some(Item::Note), Some(Item::Embed), Some(Item::Embed), Some(Item::Embed), Some(Item::File), Some(Item::Folder), None]);
 }
 
-// spec: EDIT-202
+// spec: EDIT-211
 #[test]
-fn edit_202_the_target_is_the_name_when_it_finds_the_file_from_the_note_else_the_vault_path() {
+fn edit_211_the_target_is_the_name_when_it_finds_the_file_from_the_note_else_the_vault_path() {
     let (v, _d) = vault("names");
     let sub_plan = Path::new("Sub").join("Plan.md");
     // from a note next to it the name finds it; from the top of the vault, and from no note, the other `Plan` wins
@@ -53,16 +53,16 @@ fn edit_202_the_target_is_the_name_when_it_finds_the_file_from_the_note_else_the
     assert_eq!(links::link_for(&v, Path::new("Plan.md"), None).unwrap(), "[[Plan]]");
 }
 
-// spec: EDIT-202
+// spec: EDIT-211
 #[test]
-fn edit_202_a_name_that_wiki_brackets_cannot_hold_becomes_a_markdown_link_with_the_path() {
+fn edit_211_a_name_that_wiki_brackets_cannot_hold_becomes_a_markdown_link_with_the_path() {
     let (v, _d) = vault("markdown");
     assert_eq!(links::link_for(&v, Path::new("Odd #1.md"), None).unwrap(), "[Odd #1](<Odd %231.md>)");
 }
 
-// spec: EDIT-203
+// spec: EDIT-212
 #[test]
-fn edit_203_several_items_give_one_link_per_line_in_the_order_dragged() {
+fn edit_212_several_items_give_one_link_per_line_in_the_order_dragged() {
     let (v, _d) = vault("several");
     let l = links::for_items(&v, &paths(&["pic.png", "Alpha.md", "data.csv"]), None);
     assert_eq!(l.text, "![[pic.png]]\n[[Alpha]]\n[[data.csv]]");
@@ -71,9 +71,9 @@ fn edit_203_several_items_give_one_link_per_line_in_the_order_dragged() {
     assert_eq!(one.text, "[[Alpha]]", "one item is one inline link without a line break");
 }
 
-// spec: EDIT-203
+// spec: EDIT-212
 #[test]
-fn edit_203_links_of_several_lines_get_line_breaks_around_them_where_the_place_is_inside_a_line() {
+fn edit_212_links_of_several_lines_get_line_breaks_around_them_where_the_place_is_inside_a_line() {
     let two = "[[A]]\n[[B]]";
     assert_eq!(links::insert_at("one\ntwo\n", 0, two).unwrap(), "[[A]]\n[[B]]\none\ntwo\n", "at the start of a line: nothing before");
     assert_eq!(links::insert_at("one\ntwo\n", 4, two).unwrap(), "one\n[[A]]\n[[B]]\ntwo\n", "at a line's start: nothing before, a break after");
@@ -85,9 +85,9 @@ fn edit_203_links_of_several_lines_get_line_breaks_around_them_where_the_place_i
     assert_eq!(links::insert_at("ab", 1, ""), None, "nothing to put in");
 }
 
-// spec: EDIT-204
+// spec: EDIT-213
 #[test]
-fn edit_204_a_folder_inserts_nothing_and_the_others_of_several_are_linked() {
+fn edit_213_a_folder_inserts_nothing_and_the_others_of_several_are_linked() {
     let (v, _d) = vault("folder");
     assert_eq!(links::link_for(&v, Path::new("Folder"), None), None);
     let l = links::for_items(&v, &paths(&["Folder", "Alpha.md", "Missing.md"]), None);
@@ -98,9 +98,9 @@ fn edit_204_a_folder_inserts_nothing_and_the_others_of_several_are_linked() {
     assert!(!mixed.is_noop() && mixed.hint.is_none() && mixed.insert == "[[Alpha]]", "{mixed:?}");
 }
 
-// spec: EDIT-206
+// spec: EDIT-215
 #[test]
-fn edit_206_the_label_says_what_the_drop_does_on_a_note() {
+fn edit_215_the_label_says_what_the_drop_does_on_a_note() {
     let (v, _d) = vault("label");
     let label = |items: &[&str]| decide(&v, &paths(items), Target::Editor, None).label;
     assert_eq!(label(&["Alpha.md"]), "Insert link");

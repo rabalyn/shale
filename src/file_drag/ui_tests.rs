@@ -1,5 +1,5 @@
 //! Dragging a file from the file list onto an open note and onto a mail being written, and the menu and
-//! key that do the same (EDIT-201 to EDIT-208, MAIL-246 to MAIL-249), in the whole window with real
+//! key that do the same (EDIT-210 to EDIT-217, MAIL-246 to MAIL-249), in the whole window with real
 //! pointer and key events (ADR-0060).
 
 use super::ui::{MENU_ATTACH, MENU_LINK};
@@ -179,9 +179,9 @@ impl W {
     }
 }
 
-// spec: EDIT-201, EDIT-202
+// spec: EDIT-210, EDIT-211
 #[test]
-fn edit_201_a_note_dragged_from_the_file_list_is_linked_at_the_place_of_the_drop() {
+fn edit_210_a_note_dragged_from_the_file_list_is_linked_at_the_place_of_the_drop() {
     let mut w = W::with_note("note");
     let to = w.editor_char(HOST.find("Second").unwrap() + 3);
     w.drag("Alpha", to);
@@ -201,9 +201,9 @@ fn edit_201_a_note_dragged_from_the_file_list_is_linked_at_the_place_of_the_drop
     assert!(w.host().ends_with("Third line\n[[Beta]]") || w.host().ends_with("Third line\n[[Beta]]\n"), "{:?}", w.host());
 }
 
-// spec: EDIT-202
+// spec: EDIT-211
 #[test]
-fn edit_202_a_picture_and_a_pdf_are_embeds_and_another_file_a_link() {
+fn edit_211_a_picture_and_a_pdf_are_embeds_and_another_file_a_link() {
     let mut w = W::with_note("forms");
     let to = w.editor_char(0);
     assert!(w.dir.join("pic.png").exists());
@@ -216,9 +216,9 @@ fn edit_202_a_picture_and_a_pdf_are_embeds_and_another_file_a_link() {
     }
 }
 
-// spec: EDIT-204
+// spec: EDIT-213
 #[test]
-fn edit_204_a_folder_dropped_on_a_note_inserts_nothing_and_says_so() {
+fn edit_213_a_folder_dropped_on_a_note_inserts_nothing_and_says_so() {
     let mut w = W::with_note("folder");
     let to = w.editor_char(3);
     w.drag("Folder", to);
@@ -229,9 +229,9 @@ fn edit_204_a_folder_dropped_on_a_note_inserts_nothing_and_says_so() {
     assert!(w.dir.join("Folder").join("Inner.md").exists(), "nothing was moved");
 }
 
-// spec: EDIT-205
+// spec: EDIT-214
 #[test]
-fn edit_205_undo_takes_the_inserted_link_out_in_one_step() {
+fn edit_214_undo_takes_the_inserted_link_out_in_one_step() {
     let mut w = W::with_note("undo");
     w.app.open(Path::new("Host.md"), false);
     let to = w.editor_char(5);
@@ -243,9 +243,9 @@ fn edit_205_undo_takes_the_inserted_link_out_in_one_step() {
     assert_eq!(w.host(), HOST, "one Ctrl+Z puts the text back");
 }
 
-// spec: EDIT-206
+// spec: EDIT-215
 #[test]
-fn edit_206_the_text_is_outlined_while_a_file_is_dragged_over_it() {
+fn edit_215_the_text_is_outlined_while_a_file_is_dragged_over_it() {
     let mut w = W::with_note("feedback");
     let area = w.app.tabbar.tabs[w.app.tabbar.active].editor.last_area.unwrap();
     let to = w.editor_char(2);
@@ -260,9 +260,9 @@ fn edit_206_the_text_is_outlined_while_a_file_is_dragged_over_it() {
     w.drop_at(over_list);
 }
 
-// spec: EDIT-207
+// spec: EDIT-216
 #[test]
-fn edit_207_esc_cancels_the_drag_and_nothing_is_inserted() {
+fn edit_216_esc_cancels_the_drag_and_nothing_is_inserted() {
     let mut w = W::with_note("esc");
     let to = w.editor_char(4);
     w.drag("Alpha", to);
@@ -275,9 +275,9 @@ fn edit_207_esc_cancels_the_drag_and_nothing_is_inserted() {
     w.files_unchanged();
 }
 
-// spec: EDIT-208
+// spec: EDIT-217
 #[test]
-fn edit_208_the_menu_of_a_file_inserts_its_link_at_the_cursor_and_only_while_a_note_is_open() {
+fn edit_217_the_menu_of_a_file_inserts_its_link_at_the_cursor_and_only_while_a_note_is_open() {
     let mut w = W::without_note("menu");
     w.right_click_row("Alpha");
     assert!(!w.painted(MENU_LINK), "no note is open in the editor: no entry; {:?}", w.hl.text);
@@ -298,9 +298,9 @@ fn edit_208_the_menu_of_a_file_inserts_its_link_at_the_cursor_and_only_while_a_n
     assert!(!w.painted(MENU_LINK) && !w.painted(MENU_ATTACH), "{:?}", w.hl.text);
 }
 
-// spec: EDIT-208
+// spec: EDIT-217
 #[test]
-fn edit_208_the_key_of_the_file_list_inserts_a_link_to_the_selected_file() {
+fn edit_217_the_key_of_the_file_list_inserts_a_link_to_the_selected_file() {
     let mut w = W::with_note("key");
     w.key(Key::B, Modifiers::COMMAND | Modifiers::SHIFT);
     assert!(w.app.tree.sel.is_some(), "the file list has the keyboard");
@@ -313,9 +313,9 @@ fn edit_208_the_key_of_the_file_list_inserts_a_link_to_the_selected_file() {
     assert!(w.app.tree.sel.is_none(), "the note has the keyboard again");
 }
 
-// spec: EDIT-208
+// spec: EDIT-217
 #[test]
-fn edit_208_the_key_with_no_note_open_says_so_and_changes_nothing() {
+fn edit_217_the_key_with_no_note_open_says_so_and_changes_nothing() {
     let mut w = W::without_note("keynone");
     w.key(Key::B, Modifiers::COMMAND | Modifiers::SHIFT);
     w.select_row("Beta.md");
@@ -370,9 +370,9 @@ fn mail_248_a_folder_dropped_on_the_mail_attaches_nothing_and_says_so() {
     assert!(w.app.toasts.iter().any(|(t, _)| t == super::decide::ATTACH_FOLDER_HINT), "{:?}", w.app.toasts);
 }
 
-// spec: EDIT-207
+// spec: EDIT-216
 #[test]
-fn edit_207_esc_over_the_mail_cancels_the_drag_and_the_window_stays_open() {
+fn edit_216_esc_over_the_mail_cancels_the_drag_and_the_window_stays_open() {
     let mut w = W::with_compose("esc");
     let to = w.window_outside_body();
     w.drag("Alpha", to);
@@ -399,9 +399,9 @@ fn mail_249_the_menu_of_a_file_attaches_it_to_the_mail_being_written() {
     assert!(!w.painted(MENU_ATTACH), "a folder has no such entry");
 }
 
-// spec: EDIT-204, EDIT-208
+// spec: EDIT-213, EDIT-217
 #[test]
-fn edit_204_a_folder_through_the_key_inserts_nothing_and_says_so() {
+fn edit_213_a_folder_through_the_key_inserts_nothing_and_says_so() {
     let mut w = W::with_note("keyfolder");
     w.app.insert_link_from_list(Path::new("Folder"));
     w.settle();
@@ -418,9 +418,9 @@ fn mail_248_a_folder_through_the_attach_action_attaches_nothing_and_says_so() {
     assert!(w.app.toasts.iter().any(|(t, _)| t == super::decide::ATTACH_FOLDER_HINT), "{:?}", w.app.toasts);
 }
 
-// spec: EDIT-201
+// spec: EDIT-210
 #[test]
-fn edit_201_the_reading_view_is_no_target_and_a_drop_below_the_text_goes_to_its_end() {
+fn edit_210_the_reading_view_is_no_target_and_a_drop_below_the_text_goes_to_its_end() {
     let mut w = W::with_note("below");
     let area = w.app.tabbar.tabs[w.app.tabbar.active].editor.last_area.unwrap();
     // below the last line of the text but inside the text box: the end of the text

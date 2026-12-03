@@ -364,7 +364,7 @@ impl MailView {
         let ctx = ui.ctx().clone();
         // keys first, so a text field does not see Ctrl+Enter or Esc (MAIL-150)
         let (send_key, esc) = ui.input_mut(|i| (i.consume_key(Modifiers::COMMAND, Key::Enter), i.consume_key(Modifiers::NONE, Key::Escape)));
-        // Esc while a file of the file list is dragged over the window cancels the drag, not the window (EDIT-207)
+        // Esc while a file of the file list is dragged over the window cancels the drag, not the window (EDIT-216)
         let esc = esc && !crate::file_drag::cancel_drag(&ctx);
         let crypting = self.compose.as_ref().is_some_and(|c| c.crypting.is_some());
         let asking = self.compose.as_ref().is_some_and(|c| c.ask.is_some()) || crypting;

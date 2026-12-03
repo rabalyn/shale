@@ -161,7 +161,7 @@ fn imp_017_off_the_list_nothing_moves_and_a_closed_folder_opens_under_the_pointe
     w.app.tree.expanded.clear();
     w.frames(3);
     let top = w.row("Top.md");
-    // let go over the status bar: not a place for it (the text of the note takes a file now, EDIT-201)
+    // let go over the status bar: not a place for it (the text of the note takes a file now, EDIT-210)
     let editor = Pos2::new(w.editor().x, 882.0);
     w.carry(top, editor);
     assert!(w.painted("Move “Top”: drop it on a folder"), "{:?}", w.hl.text);

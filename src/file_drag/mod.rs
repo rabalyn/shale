@@ -2,11 +2,11 @@
 //! list's menu or key (#998): a link in the note or in the mail's body, or an attachment. Chat is not a
 //! target (#847).
 //!
-//! * [`links`] builds the text of a link in the forms of the link completion (EDIT-202), for several items
-//!   (EDIT-203) and says what a folder does (EDIT-204).
-//! * [`decide`] says what a drop on a target does, and the label at the pointer (EDIT-206).
+//! * [`links`] builds the text of a link in the forms of the link completion (EDIT-211), for several items
+//!   (EDIT-212) and says what a folder does (EDIT-213).
+//! * [`decide`] says what a drop on a target does, and the label at the pointer (EDIT-215).
 //! * `ui` finds the target under the pointer, paints the feedback, carries the drop out and handles Esc
-//!   (EDIT-207), and the menu and key entries (EDIT-208, MAIL-249).
+//!   (EDIT-216), and the menu and key entries (EDIT-217, MAIL-249).
 //!
 //! The drag is the file list's own ([`crate::panels::TreeDrag`], VAULT-015); over a target of this module the
 //! file list does not also move the file.
@@ -34,7 +34,7 @@ pub struct ComposeAreas {
     pub text: (Arc<Galley>, Pos2),
 }
 
-/// Cancel the drag of a file of the file list, if there is one: Esc (EDIT-207). True when one was cancelled.
+/// Cancel the drag of a file of the file list, if there is one: Esc (EDIT-216). True when one was cancelled.
 pub fn cancel_drag(ctx: &egui::Context) -> bool {
     let dragging = egui::DragAndDrop::has_payload_of_type::<crate::panels::TreeDrag>(ctx);
     if dragging {

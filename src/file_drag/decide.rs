@@ -1,4 +1,4 @@
-//! What a drop of files of the file list does on a target (EDIT-201, EDIT-204, EDIT-206, MAIL-246 to
+//! What a drop of files of the file list does on a target (EDIT-210, EDIT-213, EDIT-215, MAIL-246 to
 //! MAIL-248), decided from the items and the target alone, so that it is tested without a window.
 
 use super::links::{self, Item};
@@ -20,13 +20,13 @@ pub enum Target {
 /// nothing, why.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Decision {
-    /// links to put into the text, one per line (EDIT-203)
+    /// links to put into the text, one per line (EDIT-212)
     pub insert: String,
     /// vault paths to attach to the mail (MAIL-246)
     pub attach: Vec<PathBuf>,
-    /// the small label at the pointer (EDIT-206)
+    /// the small label at the pointer (EDIT-215)
     pub label: String,
-    /// the message of a drop that does nothing because of a folder (EDIT-204, MAIL-248)
+    /// the message of a drop that does nothing because of a folder (EDIT-213, MAIL-248)
     pub hint: Option<&'static str>,
 }
 
@@ -40,7 +40,7 @@ impl Decision {
 /// What a folder says in a mail (MAIL-248).
 pub const ATTACH_FOLDER_HINT: &str = "Folders can't be attached; drop the files instead";
 
-/// What dropping `items` (vault paths) on `target` does; `from` is the note being edited (EDIT-202).
+/// What dropping `items` (vault paths) on `target` does; `from` is the note being edited (EDIT-211).
 pub fn decide(vault: &Vault, items: &[PathBuf], target: Target, from: Option<&Path>) -> Decision {
     let mut link_items = Vec::new();
     let mut attach = Vec::new();

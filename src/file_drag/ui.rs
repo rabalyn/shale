@@ -12,11 +12,11 @@ use eframe::egui::{self, CornerRadius, Key, Modifiers, Pos2, Rect, Stroke, Ui};
 use egui::text::{CCursor, CCursorRange};
 use std::path::Path;
 
-/// The text of the menu entry that links a file into the open note (EDIT-208).
+/// The text of the menu entry that links a file into the open note (EDIT-217).
 pub(crate) const MENU_LINK: &str = "Insert link into the open note";
 /// The text of the menu entry that attaches a file to the mail being written (MAIL-249).
 pub(crate) const MENU_ATTACH: &str = "Attach to the mail being written";
-/// What the key says when no note is open in the editor (EDIT-208).
+/// What the key says when no note is open in the editor (EDIT-217).
 const NO_NOTE: &str = "Open a note in the editor first: there is nowhere to put the link";
 
 impl ShaleApp {
@@ -31,7 +31,7 @@ impl ShaleApp {
         }
     }
 
-    /// Is a note open in the editor (EDIT-208)?
+    /// Is a note open in the editor (EDIT-217)?
     pub(crate) fn note_editor_open(&self) -> bool {
         self.note_in_editor().is_some()
     }
@@ -42,7 +42,7 @@ impl ShaleApp {
     }
 
     /// The target of a drop of files at `p` and the area to outline: the text of the note being edited, the text of
-    /// the body of the mail being written, or the rest of its window (EDIT-201, MAIL-246, MAIL-247).
+    /// the body of the mail being written, or the rest of its window (EDIT-210, MAIL-246, MAIL-247).
     fn file_target_at(&self, ctx: &egui::Context, p: Pos2) -> Option<(Target, Rect)> {
         let fresh = |a: &&ComposeAreas| a.frame + 1 >= ctx.cumulative_frame_nr();
         if let Some(a) = self.mail.compose.as_ref().and_then(|c| c.drop_areas.as_ref()).filter(fresh) {
@@ -60,7 +60,7 @@ impl ShaleApp {
 
     /// While a file of the file list is dragged: over the text of a note or over a mail being written the drop is
     /// ours (the file list does not also move the file). Marks the target, says at the pointer what the drop does and
-    /// carries it out when the button is let go; Esc cancels (EDIT-206, EDIT-207). True when the drag is over a target.
+    /// carries it out when the button is let go; Esc cancels (EDIT-215, EDIT-216). True when the drag is over a target.
     pub(crate) fn file_drag_tick(&mut self, ctx: &egui::Context) -> bool {
         let Some(drag) = egui::DragAndDrop::payload::<TreeDrag>(ctx) else { return false };
         let Some(p) = ctx.input(|i| i.pointer.latest_pos()) else { return false };
@@ -87,7 +87,7 @@ impl ShaleApp {
         true
     }
 
-    /// Carry out a drop of `decision` at `p` on `target` (EDIT-201, MAIL-246 to MAIL-248).
+    /// Carry out a drop of `decision` at `p` on `target` (EDIT-210, MAIL-246 to MAIL-248).
     fn file_drop(&mut self, ctx: &egui::Context, p: Pos2, target: Target, decision: Decision) {
         if let Some(hint) = decision.hint {
             self.toast(hint);
@@ -114,7 +114,7 @@ impl ShaleApp {
     }
 
     /// The menu entries of a file of the file list that put it into the open note or the mail being written
-    /// (EDIT-208, MAIL-249); each only while there is somewhere to put it.
+    /// (EDIT-217, MAIL-249); each only while there is somewhere to put it.
     pub(crate) fn file_list_menu(&mut self, ui: &mut Ui, rel: &Path) {
         if self.note_editor_open() && ui.button(MENU_LINK).clicked() {
             self.actions.push(Action::InsertLink(rel.to_path_buf()));
@@ -127,7 +127,7 @@ impl ShaleApp {
     }
 
     /// Put the link of the file `rel` into the note being edited, at its cursor, as one undo step, and give the note the
-    /// keyboard: the menu entry and the key (EDIT-208).
+    /// keyboard: the menu entry and the key (EDIT-217).
     pub(crate) fn insert_link_from_list(&mut self, rel: &Path) {
         let Some(note) = self.note_in_editor().map(Path::to_path_buf) else {
             self.toast(NO_NOTE);

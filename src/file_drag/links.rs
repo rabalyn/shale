@@ -1,4 +1,4 @@
-//! The text that links files of the file list (EDIT-202, EDIT-203, EDIT-204): one routine for the drop
+//! The text that links files of the file list (EDIT-211, EDIT-212, EDIT-213): one routine for the drop
 //! on a note, the drop on a mail's body, the menu entry and the key. The forms are the ones of the
 //! link completion and of a board's pins ([`crate::board::file::pin_item`]): the file's name when that
 //! finds it from where the link is written, else its vault path, and a Markdown link when `[[ ]]` cannot
@@ -7,7 +7,7 @@
 use crate::vault::{rel_to_string, FileKind, Vault};
 use std::path::{Path, PathBuf};
 
-/// What the hint says about a folder (EDIT-204).
+/// What the hint says about a folder (EDIT-213).
 pub const FOLDER_HINT: &str = "Folders can't be linked; drop the notes instead";
 
 /// What an item of the file list is for a drop.
@@ -19,7 +19,7 @@ pub enum Item {
     Embed,
     /// any other file: a link
     File,
-    /// a folder: nothing (EDIT-204)
+    /// a folder: nothing (EDIT-213)
     Folder,
 }
 
@@ -38,7 +38,7 @@ pub fn kind_of(vault: &Vault, rel: &Path) -> Option<Item> {
 }
 
 /// The link to the file `rel` as written in the note `from` (none: in no note, as in a mail), or none for a
-/// folder and for what the vault does not have (EDIT-202).
+/// folder and for what the vault does not have (EDIT-211).
 pub fn link_for(vault: &Vault, rel: &Path, from: Option<&Path>) -> Option<String> {
     let kind = kind_of(vault, rel)?;
     if kind == Item::Folder {
@@ -52,7 +52,7 @@ pub fn link_for(vault: &Vault, rel: &Path, from: Option<&Path>) -> Option<String
 }
 
 /// The links of some items, one per line in the order given, and how many folders were left out
-/// (EDIT-203, EDIT-204).
+/// (EDIT-212, EDIT-213).
 pub struct Links {
     pub text: String,
     pub count: usize,
@@ -80,7 +80,7 @@ pub fn for_items(vault: &Vault, items: &[PathBuf], from: Option<&Path>) -> Links
 }
 
 /// `text` with `links` put in at the byte `at`; links of several lines get a line break before them unless the
-/// place is at a line's start, and after them unless it is at a line's end (EDIT-203). None when `at` is no
+/// place is at a line's start, and after them unless it is at a line's end (EDIT-212). None when `at` is no
 /// place of the text or there is nothing to put in.
 pub fn insert_at(text: &str, at: usize, links: &str) -> Option<String> {
     if links.is_empty() || at > text.len() || !text.is_char_boundary(at) {

@@ -229,7 +229,7 @@ impl ShaleApp {
             self.actions.push(Action::Open { rel: path, new_tab: false });
             self.focus_editor();
         } else if is(KeyAction::TreeInsertLink) {
-            // the link of the selected file goes into the open note (EDIT-208)
+            // the link of the selected file goes into the open note (EDIT-217)
             self.actions.push(Action::InsertLink(path));
         } else if esc {
             self.focus_editor();

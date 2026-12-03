@@ -870,7 +870,7 @@ pub struct NoteEditor {
     focus_retry: u8,
     /// Where the text was drawn last frame (used by tests and for scrolling).
     pub last_layout: Option<(Arc<Galley>, Pos2)>,
-    /// The place of the text box in the last frame: where a file dropped from the file list lands (EDIT-201)
+    /// The place of the text box in the last frame: where a file dropped from the file list lands (EDIT-210)
     pub last_area: Option<Rect>,
     /// Draw embedded images, drawings and PDFs inside the editor (set from the app's settings).
     pub inline_images: bool,
@@ -923,7 +923,7 @@ pub struct NoteEditor {
     /// The change the formula builder's Insert made to the text of the note, done at the start of the next frame (EDIT-150)
     formula_request: Option<crate::formula_builder::Edit>,
     /// Links dropped from the file list or inserted from its menu, put into the text at the start of the next frame: the place
-    /// (a char index of the text, none: the cursor) and the text; one undo step (EDIT-201, EDIT-205, EDIT-208)
+    /// (a char index of the text, none: the cursor) and the text; one undo step (EDIT-210, EDIT-214, EDIT-217)
     link_request: Option<(Option<usize>, String)>,
     /// The selection (char indices, as the text box has them) when the editor last had the keyboard:
     /// a press on the toolbar takes the keyboard away, and the text box then drops its selection
@@ -1290,18 +1290,18 @@ impl NoteEditor {
         true
     }
 
-    /// Put `links` into the text at the next frame: at the char index `at` of the text, or at the cursor when none (EDIT-201, EDIT-208).
+    /// Put `links` into the text at the next frame: at the char index `at` of the text, or at the cursor when none (EDIT-210, EDIT-217).
     pub fn insert_links(&mut self, at: Option<usize>, links: String) {
         self.link_request = Some((at, links));
     }
 
-    /// The text char index under the pointer `p` in the text of the last frame; the end of the text below it (EDIT-201).
+    /// The text char index under the pointer `p` in the text of the last frame; the end of the text below it (EDIT-210).
     pub fn char_at(&self, p: Pos2) -> Option<usize> {
         let (galley, pos) = self.last_layout.as_ref()?;
         Some(galley.cursor_from_pos(p - *pos).index.0)
     }
 
-    /// Insert `links` at the char index `at` (the cursor when none) as one undo step, with the cursor behind them (EDIT-201, EDIT-205).
+    /// Insert `links` at the char index `at` (the cursor when none) as one undo step, with the cursor behind them (EDIT-210, EDIT-214).
     fn apply_links(&mut self, ui: &Ui, text: &mut String, at: Option<usize>, links: &str, hist: &mut crate::undo::History) -> bool {
         self.request_focus = true;
         let byte = at.map_or_else(|| self.selection_bytes(ui.ctx(), text).end, |c| markdown::char_to_byte(text, c));

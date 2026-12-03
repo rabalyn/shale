@@ -370,7 +370,7 @@ pub enum Action {
     ExportFolder(PathBuf),
     /// show a file or folder of the vault in the system's file manager; the empty path is the vault (VAULT-050)
     RevealInFileBrowser(PathBuf),
-    /// put the link of a file of the file list into the note being edited, at its cursor (EDIT-208)
+    /// put the link of a file of the file list into the note being edited, at its cursor (EDIT-217)
     InsertLink(PathBuf),
     /// attach a file of the file list to the mail being written (MAIL-249)
     AttachToMail(PathBuf),
