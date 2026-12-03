@@ -14,6 +14,7 @@ pub mod index;
 pub mod notify;
 pub mod propose;
 pub mod sign_in;
+pub mod tasks;
 
 #[cfg(test)]
 mod dispatch_tests;
