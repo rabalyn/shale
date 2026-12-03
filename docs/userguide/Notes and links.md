@@ -180,7 +180,7 @@ longer ([[File history]]).
 
 # Go back and forward
 
-Mouse side buttons or Alt+← / Alt+→ (macOS: Cmd+[ / Cmd+]). Sort the file list by name, date modified or date
+Mouse side buttons, the Back and Forward buttons in the header or Alt+← / Alt+→ (macOS: Cmd+[ / Cmd+]). They walk through notes and drawings alike: a drawing opened from a note is a step, and Back returns to the note. A link that switches to a tab where the target is already open, or that a pinned tab sends to a new tab, is a step too: Back there returns to the tab you came from, and Forward goes there again (clicking a tab yourself is not a step). Sort the file list by name, date modified or date
 created (the sort icon above the list).
 
 Next: [[Editor]], [[Tabs]], [[Search and pickers]].

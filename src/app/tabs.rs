@@ -38,6 +38,7 @@ impl TabBar {
             title_for: None,
             title_shown: String::new(),
             thesis_bar: false,
+            jumps: Default::default(),
         });
         self.active = self.tabs.len() - 1;
     }
