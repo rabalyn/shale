@@ -122,6 +122,12 @@ impl Index {
         self.collections.get(&(account.to_string(), collection.to_string()))?.items.get(id)
     }
 
+    /// The item `id` of an account in whichever collection holds it, with that collection's id (a notification names
+    /// the account and the item only). When two collections hold the id, the one that sorts first.
+    pub fn find(&self, account: &str, id: &str) -> Option<(&str, &Item)> {
+        self.collections.iter().filter(|((a, _), _)| a == account).filter_map(|((_, c), coll)| coll.items.get(id).map(|i| (c.as_str(), i))).min_by_key(|(c, _)| *c)
+    }
+
     /// How many items the index holds.
     pub fn len(&self) -> usize {
         self.collections.values().map(|c| c.items.len()).sum()
@@ -241,6 +247,8 @@ mod tests {
         ix.apply(&Changes { account: "a".into(), collection: "inbox".into(), reset: true, upserts: vec![item("9", "Nine", 9)], ..Changes::default() });
         assert_eq!((ix.len(), ix.token("a", "inbox")), (1, None));
         assert!(ix.get("a", "other", "9").is_none() && ix.get("b", "inbox", "9").is_none());
+        assert_eq!(ix.find("a", "9").map(|(c, i)| (c, i.id.as_str())), Some(("inbox", "9")));
+        assert!(ix.find("b", "9").is_none() && ix.find("a", "8").is_none());
     }
 
     // spec: EXT-021
