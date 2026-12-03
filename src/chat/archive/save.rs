@@ -366,7 +366,7 @@ pub(crate) mod tests {
         assert!(t.contains(&format!("date: {}\n", crate::import::local_stamp(demo_event("Release plan").ts, false))), "{t}");
     }
 
-    // spec: CHAT-407
+    // spec: CHAT-407, ADDON-014
     #[test]
     fn an_attachment_is_kept_in_the_files_folder_of_its_note_and_linked_and_the_same_file_twice_gets_a_number() {
         let (mut v, d) = vault("chat-save-media");

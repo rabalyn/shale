@@ -304,6 +304,10 @@ fn is_zero(n: &i64) -> bool {
     *n == 0
 }
 
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
+}
+
 impl ZammadVault {
     pub fn is_default(&self) -> bool {
         *self == ZammadVault::default()
@@ -344,6 +348,11 @@ pub struct VaultSettings {
     /// of the file while it is the default.
     #[serde(skip_serializing_if = "crate::addons::is_default_folder")]
     pub addons_folder: String,
+    /// The version of the one-time move of the source folders into the addons folder that ran in this vault (ADDON-027,
+    /// ADR-0058 §5.6); 0: it has not. It travels with the vault, so a second device finds the files moved. Left out of
+    /// the file while 0.
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub addons_moved: u32,
     pub sync: SyncSettings,
     /// The vault's own callout types (EDIT-162): a name, a colour, an icon and aliases each; left
     /// out of the file while the list is empty.
@@ -420,6 +429,7 @@ impl Default for VaultSettings {
             print_font_sans: String::new(),
             print_font_mono: String::new(),
             addons_folder: crate::addons::DEFAULT_FOLDER.into(),
+            addons_moved: 0,
             sync: SyncSettings::default(),
             callout_types: Vec::new(),
             property_types: Default::default(),

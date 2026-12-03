@@ -361,6 +361,10 @@ impl ShaleApp {
     /// Like [`start_sync`](Self::start_sync) with this git (the wizard's test sync trusts a new SSH
     /// host once, SYNC-058). False: nothing started (another job runs, or there is no vault).
     pub(crate) fn start_sync_with(&mut self, git: Git) -> bool {
+        // the syncs of a vault wait for the move of its source folders, an interrupted one included (ADDON-023)
+        if self.addons_move.running() || self.vault.as_ref().is_some_and(|v| crate::addons::migrate::journal::interrupted(&v.root)) {
+            return false;
+        }
         // a snapshot and the sync never run on the repository at once (SYNC-035)
         if self.sync.running() || self.sync.lfs_job.is_some() || self.history.busy() || self.sync.repo_ask.is_some() || self.sync.purge.running() {
             return false;

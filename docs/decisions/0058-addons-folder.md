@@ -128,9 +128,9 @@ outside the addons folder and moves them into the layout:
    uses. A source folder outside `addons/` today (`Archiv/Chat`, a clip folder at the root) is moved to `addons/<its last folder name>`; **its setting and the links to it are rewritten** too.
 4. **A file that cannot be moved** (locked, no permission, a name that the target cannot hold, a clash
    that the person's own file causes) **stays, is named in the result, and is tried again at the next
-   start**; Settings → Vault also has a **Move now** button that runs the job again at once. A clash never overwrites (DATA-013): the second file gets a number. A move is a copy, a
-   check of the size and hash, a removal of the original, per file, so a crash loses nothing (ADR-0003);
-   a journal in the vault's device-local state (`.shale/`-free, ADR-0005) lets the next start resume. **An interrupted move resumes before any sync of the vault runs**; the syncs of a vault wait for the move.
+   start**; Settings → Vault also has a **Move now** button that runs the job again at once. A clash never overwrites (DATA-013): the second file gets a number. A move is a rename that never replaces
+   where the file system allows it, and otherwise (across a mount inside the vault) a copy, a check of the bytes and a removal of the original, per file, so a crash loses nothing (ADR-0003). *Changed 2026-12-02 by the owner's decision on #890: rename where the file system allows it, copy-check-remove otherwise.*
+   A journal in the vault's device-local state (`.shale/`-free, ADR-0005) lets the next start resume. **An interrupted move resumes before any sync of the vault runs**; the syncs of a vault wait for the move.
 5. **One commit** in the vault's history (the vault has git: one commit "Move source folders into
    addons/", containing only the move; a vault without git gets the same via the file history
    snapshot, HIST). Sync is paused while the move runs and the commit is made before the next sync, so

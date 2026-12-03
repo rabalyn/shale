@@ -113,7 +113,7 @@ fn addon_013_a_free_subfolder_comes_before_the_date_levels_and_a_taken_name_gets
     assert!(notes.is_empty() && errors.len() == 1 && errors[0].contains("Mail import folder"), "{notes:?} {errors:?}");
 }
 
-// spec: ADDON-006, IMP-006
+// spec: ADDON-006, IMP-006, IMP-003
 #[test]
 fn addon_006_a_path_that_fails_on_use_stops_that_item_names_the_setting_and_writes_nothing() {
     let (mut v, d) = vault("refuse");
@@ -159,7 +159,7 @@ fn soc_012_a_saved_post_goes_below_the_social_folder_by_its_date_and_its_picture
     assert!(!v.root.join("z_media").exists());
 }
 
-// spec: ADDON-026
+// spec: ADDON-026, IMP-003
 #[test]
 fn addon_026_on_windows_only_the_title_part_of_the_note_name_is_shortened() {
     let (v, _d) = vault("limit");
@@ -205,7 +205,7 @@ fn imp_006_the_dialog_folder_is_the_part_below_the_source_folder_without_the_dat
     assert_eq!(of_items(&[]), None);
 }
 
-// spec: ADDON-011, ADDON-013
+// spec: ADDON-011, ADDON-013, IMP-004
 #[test]
 fn addon_011_a_saved_file_is_never_a_note_or_a_name_clash_and_stays_below_its_folder() {
     let d = test_dir::TestDir::new("import-addon-save");

@@ -645,6 +645,52 @@ pub(crate) fn identity(git: &Git, vault: &Path) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// The one commit of the move of the source folders into the addons folder (ADDON-023): every path of `paths` (the old places and the new
+/// ones, vault-relative, data files included) that git tracks or may track is added and committed with the subject of the move, and nothing
+/// else (other staged changes stay as they are). What the ignore rules keep out of git (the addons folder is one rule, ZAM-011) is not in it. Returns
+/// the commit, None when the paths change nothing in git. The caller holds the tree lock; nothing is fetched or pushed.
+pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -> Result<Option<String>, String> {
+    if !is_repo(vault) || !known::is_trusted(vault) {
+        return Err("The vault is no trusted git repository".into());
+    }
+    ensure_idle(git, vault)?;
+    let ident = identity(git, vault)?;
+    let all_specs = |keep: &dyn Fn(&Path) -> bool| -> Vec<OsString> {
+        paths.iter().filter(|p| !p.as_os_str().is_empty() && !p.starts_with(".shale") && keep(p)).map(|p| OsString::from(format!(":(literal){}", crate::vault::rel_to_string(p)))).collect()
+    };
+    // a path that is gone and that git never knew would make `git add` fail as a whole: only what is there or tracked is named
+    let mut ls: Vec<OsString> = ["ls-files", "-z", "--"].iter().map(OsString::from).collect();
+    ls.extend(all_specs(&|_| true));
+    let ls: Vec<&OsStr> = ls.iter().map(OsString::as_os_str).collect();
+    let tracked: Vec<String> = if ls.len() > 3 { git.ok(vault, &ls)?.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect() } else { vec![] };
+    let specs = all_specs(&|p| vault.join(p).symlink_metadata().is_ok() || tracked.contains(&crate::vault::rel_to_string(p)));
+    if specs.is_empty() {
+        return Ok(None);
+    }
+    // an ignored path makes `git add` refuse that path; the others are added all the same
+    let mut add: Vec<OsString> = ["add", "-A", "--ignore-errors", "--"].iter().map(OsString::from).collect();
+    add.extend(specs.iter().cloned());
+    let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
+    git.run(vault, &add)?;
+    let mut diff: Vec<OsString> = ["diff", "--cached", "--name-only", "-z", "--no-renames", "--"].iter().map(OsString::from).collect();
+    diff.extend(specs.iter().cloned());
+    let diff: Vec<&OsStr> = diff.iter().map(OsString::as_os_str).collect();
+    let staged = git.ok(vault, &diff)?;
+    let names: Vec<OsString> = staged.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| OsString::from(format!(":(literal){}", String::from_utf8_lossy(s)))).collect();
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let msg = opts.message(crate::addons::migrate::COMMIT_SUBJECT, history::Reason::Move);
+    let mut args: Vec<OsString> = ident.iter().map(OsString::from).collect();
+    args.extend(["commit", "--quiet", "-m"].iter().map(OsString::from));
+    args.push(OsString::from(msg));
+    args.push(OsString::from("--"));
+    args.extend(names);
+    let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
+    git.ok(vault, &args)?;
+    rev(git, vault, "HEAD")
+}
+
 fn commit(git: &Git, vault: &Path, ident: &[String], args: &[&str]) -> Result<Out, String> {
     let all: Vec<&OsStr> = ident.iter().map(OsStr::new).chain(args.iter().map(OsStr::new)).collect();
     git.ok(vault, &all)

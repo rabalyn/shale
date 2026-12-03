@@ -2,7 +2,7 @@ use super::*;
 use crate::vault_state::{AddressBook, VaultData};
 use std::fs;
 
-// spec: ADDON-001
+// spec: ADDON-001, CFG-006
 #[test]
 fn addon_001_the_addons_folder_is_a_vault_setting_that_defaults_to_addons_and_is_kept_in_the_vault() {
     let dir = test_dir::TestDir::new("addons-setting");

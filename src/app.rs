@@ -178,6 +178,9 @@ pub enum RightPanel {
     FocusTimer,
 }
 
+mod addons_move;
+#[cfg(test)]
+mod addons_move_tests;
 pub(crate) mod bib;
 mod boards;
 #[cfg(test)]
@@ -659,6 +662,8 @@ pub struct ShaleApp {
     pub vault_check: crate::vault_check::VaultCheck,
     /// the field of the addons folder on the Settings → Vault page (ADDON-008)
     pub addons_field: crate::addons::setting::FolderField,
+    /// the one-time move of the source folders into the addons folder (ADDON-020)
+    pub addons_move: addons_move::MoveState,
     /// Settings → Publishing: the publish of the vault as a site and its page (SITE-065).
     pub publishing: crate::site_export::job::PublishState,
     /// the LaTeX page of the settings: the TeX found, the managed TeX Live and its jobs (TEX-001)
@@ -1049,6 +1054,7 @@ impl ShaleApp {
             busy: Default::default(),
             vault_check: Default::default(),
             addons_field: Default::default(),
+            addons_move: Default::default(),
             publishing: Default::default(),
             tex: crate::pdf::tex::settings_ui::TexState::new(persist, &tag),
             notify: crate::notify::Notifier::new(if persist { crate::notify::default_path() } else { None }).0,
@@ -3915,6 +3921,8 @@ impl ShaleApp {
         self.focus_tick(&ctx);
         self.take_handover(&ctx);
         self.remote_tick(&ctx);
+        // the move of the source folders runs before any sync of the vault (ADDON-023)
+        self.addons_move_tick(&ctx);
         self.sync_tick(&ctx);
         self.publish_tick(&ctx);
         self.vault_leave_tick();

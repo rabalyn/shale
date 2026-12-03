@@ -31,7 +31,7 @@ fn refusal(r: Result<impl std::fmt::Debug, AddonPathError>) -> Refusal {
     r.unwrap_err().why
 }
 
-// spec: ADDON-003
+// spec: ADDON-003, ADDON-007, VAULT-018
 #[test]
 fn addon_003_a_name_that_leaves_the_folder_is_refused() {
     assert_eq!(check_relative(""), Err(Refusal::Empty));
