@@ -120,3 +120,28 @@ fn sec_060_the_roots_cannot_be_changed_in_a_release_build_by_an_env_var_a_settin
     let sandbox = include_str!("../sandbox.rs");
     assert!(!sandbox.contains("hide_in_tests"), "sandbox.rs does not use the hook");
 }
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_namespace_whose_maps_cannot_be_written_is_not_used() {
+    if !hiding_works() {
+        eprintln!("skipping: user namespaces are off here, so the probe is false anyway");
+        return;
+    }
+    // a child of its own: `unshare` of a user namespace needs a process with one thread, and it changes the process
+    let in_child = |write: fn(&[u8], &[u8]) -> bool| -> bool {
+        // SAFETY: the child only makes system calls (the id maps are plain byte strings made before) and ends with `_exit`; the parent waits for it
+        unsafe {
+            let pid = libc::fork();
+            assert!(pid >= 0);
+            if pid == 0 {
+                libc::_exit(i32::from(!namespaces_work(write)));
+            }
+            let mut status = 0;
+            assert_eq!(libc::waitpid(pid, &mut status, 0), pid);
+            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0
+        }
+    };
+    assert!(!in_child(|_, _| false), "the probe says no when the id maps cannot be written");
+    assert!(in_child(write_maps), "and yes when they can");
+}

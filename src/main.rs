@@ -418,6 +418,16 @@ fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Optio
 }
 
 fn main() -> eframe::Result {
+    // the image that confines a program on Linux (SEC-060, `sandbox/confine_exec.rs`): the very first thing, before the process
+    // is made undumpable (it must be dumpable to write the id maps of its user namespace), before logging, configuration, the
+    // keyring, a vault or a window: it holds no secret, confines itself and executes the program
+    #[cfg(target_os = "linux")]
+    {
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        if sandbox::confine_exec::requested(&args) {
+            std::process::exit(sandbox::confine_exec::run(&args));
+        }
+    }
     // first of all: nothing below prints before the streams point at the terminal (BUILD-042)
     #[cfg(windows)]
     console::attach_parent();
