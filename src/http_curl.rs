@@ -12,7 +12,10 @@
 //!
 //! It lived in `calendar/dav.rs` until #868 and moved here unchanged.
 
+use crate::connect::Grant;
+use crate::http_redirect::{self, HttpError, Pin};
 use std::io::Write;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::process::Stdio;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -68,20 +71,29 @@ impl Origin {
             if h.is_empty() || !h.chars().all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.') {
                 return Err(format!("bad server name in {url}"));
             }
-            (format!("[{}]", h.to_ascii_lowercase()), tail)
+            (normalize_host(&format!("[{h}]")).map_err(|_| format!("bad server name in {url}"))?, tail)
         } else {
             let (h, tail) = match authority.rfind(':') {
                 Some(p) => (&authority[..p], &authority[p..]),
                 None => (authority, ""),
             };
-            let h = h.trim_end_matches('.').to_lowercase();
             if h.is_empty() || !h.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '.' || c == '_') {
                 return Err(format!("bad server name in {url}"));
             }
-            (h, tail)
+            (normalize_host(h).map_err(|_| format!("bad server name in {url}"))?, tail)
         };
         let port = if port.is_empty() || port == ":" { default_port } else { port.strip_prefix(':').and_then(|p| p.parse().ok()).ok_or_else(|| format!("bad port in {url}"))? };
         Ok(Origin { scheme, host, port })
+    }
+
+    /// The server as a person reads it in a message: `host`, with `:port` when the port is not the scheme's own.
+    pub fn label(&self) -> String {
+        let default = if self.scheme == "https" { 443 } else { 80 };
+        if self.port == default {
+            self.host.clone()
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
     }
 
     /// A server on this computer.
@@ -89,6 +101,37 @@ impl Origin {
         let h = self.host.as_str();
         h == "localhost" || h.ends_with(".localhost") || h == "[::1]" || h.parse::<std::net::Ipv4Addr>().map(|a| a.is_loopback()).unwrap_or(false)
     }
+}
+
+/// A host in its one canonical form, for [`Origin`] and for the grants of `connect::Grant` (SEC-065): lower case, a name
+/// in its IDNA punycode form (`bücher.example` is `xn--bcher-kva.example`), one trailing dot removed, an IPv4 address in
+/// dotted decimal and an IPv6 address in its shortest form in brackets (also when it came without them). Text that is no
+/// host (an empty name, `a..b`, a number such as `0x7f.1` or `2130706433` that a resolver would read as an address, a
+/// name IDNA refuses) is an error.
+pub fn normalize_host(host: &str) -> Result<String, String> {
+    let h = host.trim();
+    let bad = || format!("bad server name {host:?}");
+    if let Some(inner) = h.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+        return inner.parse::<Ipv6Addr>().map(|a| format!("[{a}]")).map_err(|_| bad());
+    }
+    if let Ok(a) = h.parse::<Ipv6Addr>() {
+        return Ok(format!("[{a}]"));
+    }
+    let h = h.strip_suffix('.').unwrap_or(h);
+    if h.is_empty() || h.chars().any(|c| c.is_whitespace() || c.is_control() || "/\\?#@:%*[]".contains(c)) {
+        return Err(bad());
+    }
+    if let Ok(a) = h.parse::<Ipv4Addr>() {
+        return Ok(a.to_string());
+    }
+    if h.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | 'x' | 'X')) {
+        return Err(bad());
+    }
+    let ascii = idna::domain_to_ascii(h).map_err(|_| bad())?.to_ascii_lowercase();
+    if ascii.is_empty() || ascii.starts_with('.') || ascii.ends_with('.') || ascii.contains("..") {
+        return Err(bad());
+    }
+    Ok(ascii)
 }
 
 /// An address Shale may send credentials to: https, or http for this computer only.
@@ -208,7 +251,8 @@ pub fn request_with(method: &str, url: &str, headers: &[&str], body: &str, acct:
 /// Like [`request_with`]; `follow` = false never follows a redirect (the OAuth2 token endpoint:
 /// its form holds secrets and must go only where it was addressed).
 pub fn request_opts(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, follow: bool) -> Result<Response, String> {
-    let mut r = request_bytes_opts(method, url, headers, body, acct, MAX_BYTES, How { follow, upload: None, public_only: false })?;
+    let grant = own_grant(url)?;
+    let mut r = request_bytes_opts(method, url, headers, body, acct, MAX_BYTES, How { follow, upload: None }, &grant)?;
     let text = String::from_utf8_lossy(&r.body).into_owned();
     r.body.zeroize();
     Ok(Response { status: r.status, body: text, url: r.url, etag: r.etag })
@@ -231,11 +275,30 @@ pub struct BytesResponse {
 }
 
 /// One HTTP request with any headers and a binary answer of at most `max_bytes` (bigger answers
-/// are an error). All the security rules of this file apply; a header `Authorization: …` is only
-/// accepted when the answer finally comes from the same server (curl itself drops it on a
-/// redirect to another server).
+/// are an error). All the security rules of this file apply. The server of `url` is the account's own and the
+/// only one that gets the login (`acct`, an `Authorization`, `Cookie` or `Proxy-Authorization` header): a redirect to
+/// another host drops them and is refused unless that host is granted (use [`request_bytes_granted`] for a grant
+/// with more hosts), SEC-066.
 pub fn request_bytes(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64) -> Result<BytesResponse, String> {
-    request_bytes_opts(method, url, headers, body, acct, max_bytes, How { follow: true, upload: None, public_only: false })
+    let grant = own_grant(url)?;
+    Ok(request_bytes_granted(method, url, headers, body, acct, max_bytes, &grant)?)
+}
+
+/// Like [`request_bytes`] with the hosts of `grant` (the account's own server and the hosts a redirect may go to) and a
+/// structured error: a redirect to a host that is not granted is [`HttpError::NeedsApproval`].
+pub fn request_bytes_granted(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, grant: &Grant) -> Result<BytesResponse, HttpError> {
+    request_bytes_opts(method, url, headers, body, acct, max_bytes, How { follow: true, upload: None }, grant)
+}
+
+/// The grant of a request that names no other server: `url` is the account's own server.
+fn own_grant(url: &str) -> Result<Grant, String> {
+    Grant::new().own_url(url)
+}
+
+/// Whether a header line carries a login (`Authorization`, `Cookie`, `Proxy-Authorization`): it goes only to the own server.
+fn is_login_header(line: &str) -> bool {
+    let name = line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+    matches!(name.as_str(), "authorization" | "cookie" | "proxy-authorization")
 }
 
 /// Like [`request_bytes`] for an address that another person supplied (a picture of a post, the host of a `did:web`
@@ -243,7 +306,7 @@ pub fn request_bytes(method: &str, url: &str, headers: &[&str], body: &str, acct
 /// public, and curl is pinned to the one that was checked, also for each redirect (SEC-050).
 pub fn request_bytes_public(method: &str, url: &str, headers: &[&str], max_bytes: u64) -> Result<BytesResponse, String> {
     let none = Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() };
-    request_bytes_opts(method, url, headers, "", &none, max_bytes, How { follow: true, upload: None, public_only: true })
+    Ok(request_bytes_opts(method, url, headers, "", &none, max_bytes, How { follow: true, upload: None }, &Grant::any())?)
 }
 
 /// A file that curl sends as the body of a request (read by curl itself, so the bytes never pass
@@ -262,8 +325,6 @@ struct How<'a> {
     /// follow redirects
     follow: bool,
     upload: Option<Upload<'a>>,
-    /// the server is named by a stranger: only addresses of the public internet (SEC-050)
-    public_only: bool,
 }
 
 /// Whether a file path or type can stand in curl's `form` and `data-binary` values unchanged: no
@@ -285,34 +346,8 @@ pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload,
     if !curl_plain(p) || !curl_plain(mime) {
         return Err("the file cannot be sent (its name or type has special characters)".into());
     }
-    request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow: true, upload: Some(upload), public_only: false })
-}
-
-/// The `--resolve` argument that pins `host` and `port` (the server, or the proxy that curl connects to) to `addr`.
-fn pin_arg(host: &str, port: u16, addr: std::net::SocketAddr) -> String {
-    let ip = if addr.is_ipv6() { format!("[{}]", addr.ip()) } else { addr.ip().to_string() };
-    format!("{host}:{port}:{ip}")
-}
-
-/// For a request that is not for a stranger's public address (the person's own CalDAV or CardDAV server): on Windows
-/// (`windows`) the address that `resolve` gives the server's name is what curl is pinned to, and its kind (public,
-/// private, loopback) is what the AppContainer's network permission is chosen by (SEC-060, SEC-B14); the kind of the pinned address,
-/// never of the URL's text, so a name that resolves to a private address is private only for that address and curl cannot
-/// connect to another one. Behind a proxy (`proxy`: the host and port that curl connects to, from [`crate::sandbox::curl::proxy_for`])
-/// the address curl connects to is the proxy's, so the proxy is what is pinned and classified (a proxy on this computer is
-/// loopback, on the local network private), not the server behind it. Elsewhere, and when the name has no address, nothing
-/// is pinned and the kind is the default (public): Linux and macOS ignore it, and nothing changes there.
-/// A name with several addresses is pinned to the first one that `resolve` gives (Windows only).
-fn local_pin(origin: &Origin, windows: bool, proxy: Option<(String, u16)>, resolve: &dyn Fn(&str, u16) -> Vec<std::net::SocketAddr>) -> (Option<String>, crate::sandbox::Target) {
-    use crate::sandbox::Target;
-    if !windows {
-        return (None, Target::Public);
-    }
-    let (host, port) = proxy.unwrap_or_else(|| (origin.host.clone(), origin.port));
-    match crate::netguard::pinned_target(&host, port, &|h, p| resolve(h, p).iter().map(std::net::SocketAddr::ip).collect()) {
-        Some((addr, target)) => (Some(pin_arg(&host, port, addr)), target),
-        None => (None, Target::Public),
-    }
+    let grant = own_grant(url)?;
+    Ok(request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow: true, upload: Some(upload) }, &grant)?)
 }
 
 /// The curl command of a request: its arguments hold no user name, password, header or body (they
@@ -346,63 +381,26 @@ fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url:
     curl
 }
 
-/// The most redirects one request follows.
-const MAX_REDIRECTS: usize = 5;
-
-/// One request, and the redirects of its answer when `how.follow`: each hop is a request of its own to an address that
-/// passed `check_url`, so nothing is fetched from an address that is not allowed (SEC-051). A redirect to another
-/// server drops the user name and password and is refused when the request carries an `Authorization` header; a
-/// `301`, `302` or `303` after a `POST` goes on as a `GET` without a body, like curl does.
-fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, how: How) -> Result<BytesResponse, String> {
-    let with_auth = headers.iter().any(|h| h.trim_start().to_ascii_lowercase().starts_with("authorization:"));
-    let (mut at, mut method, mut body, mut upload) = (url.to_string(), method, body, how.upload);
-    let mut login: Option<Account> = None;
-    let mut hops = 0;
-    loop {
-        let (mut r, location) = request_hop(method, &at, headers, body, login.as_ref().unwrap_or(acct), max_bytes, How { upload, ..how })?;
-        let Some(next) = location.filter(|_| how.follow && matches!(r.status, 301 | 302 | 303 | 307 | 308)) else {
-            r.url = at;
-            return Ok(r);
-        };
-        if hops == MAX_REDIRECTS {
-            return Err("the server sent the request on too many times (a redirect loop) — check the address".into());
-        }
-        hops += 1;
-        let next = without_user_info(&resolve(&at, &next));
-        check_url(&next).map_err(|e| format!("the server redirected to an address that is not allowed: {e}"))?;
-        if !same_server(&next, &at) {
-            if with_auth {
-                return Err(format!("the server sent the request on to {}; Shale does not send your access token to another server", host_of(&next)));
-            }
-            login = Some(Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() });
-        }
-        if r.status == 303 || (matches!(r.status, 301 | 302) && method == "POST") {
-            method = "GET";
-            body = "";
-            upload = None;
-        }
-        at = next;
-    }
-}
-
-/// One request with no redirect followed, for a caller that checks each hop itself (the host-opened connections,
-/// `connect::http`, EXT-042): the answer and the address its `Location` header names. `public_only`: the server is not the
-/// person's own, so it is resolved here, every address must be public, and curl is pinned to the one that was checked
-/// (SEC-050).
-pub(crate) fn request_once(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, public_only: bool) -> Result<(BytesResponse, Option<String>), String> {
-    request_hop(method, url, headers, body, acct, max_bytes, How { follow: false, upload: None, public_only })
-}
-
-/// One request to `url`, no redirect followed; the answer and the address its `Location` header names.
-fn request_hop(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, how: How) -> Result<(BytesResponse, Option<String>), String> {
-    let (upload, public_only) = (how.upload, how.public_only);
-    let origin = check_url(url)?;
-    let (pin, target) = if public_only && crate::netguard::enforced() {
-        let a = crate::netguard::pin(&origin.host, origin.port)?;
-        (Some(pin_arg(&origin.host, origin.port, a)), crate::sandbox::Target::Public)
-    } else {
-        local_pin(&origin, cfg!(windows), crate::sandbox::curl::proxy_for(&|n| std::env::var(n).ok(), origin.scheme == "https", &origin.host), &|h, p| crate::netguard::pinned_target_system(h, p).map(|(a, _)| a).into_iter().collect())
+/// One request, and the redirects of its answer when `how.follow`: the core `http_redirect::follow` makes each hop a
+/// request of its own to an address that passed `check_url` and the `grant`, pinned to the addresses that were resolved
+/// and checked, so nothing is fetched from an address that is not allowed (SEC-051, SEC-065, SEC-066). A redirect to
+/// another host drops the user name and password and the `Authorization`, `Cookie` and `Proxy-Authorization` headers
+/// and goes on when the host is granted and the request has no body; a `301`, `302` or `303` after a `POST` goes on as a
+/// `GET` without a body, like curl does.
+fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, how: How, grant: &Grant) -> Result<BytesResponse, HttpError> {
+    let plan = http_redirect::Plan { method, url, body, upload: how.upload, grant, follow: how.follow };
+    let nobody = Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() };
+    let kept: Vec<&str> = headers.iter().copied().filter(|h| !is_login_header(h)).collect();
+    let mut send = |hop: &http_redirect::Hop| -> Result<http_redirect::Sent, HttpError> {
+        let (login, lines) = if hop.credentials { (acct, headers) } else { (&nobody, kept.as_slice()) };
+        Ok(request_hop(hop.method, hop.url, lines, hop.body, login, max_bytes, hop.upload, hop.pin)?)
     };
+    http_redirect::follow(&plan, &http_redirect::SYSTEM, &mut send).map(|(r, _)| r)
+}
+
+/// One request to `url`, no redirect followed, curl pinned to `pin`; the answer and the address its `Location` header names.
+pub(crate) fn request_hop(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, upload: Option<Upload>, pin: &Pin) -> Result<(BytesResponse, Option<String>), String> {
+    let origin = check_url(url)?;
     if !method.chars().all(|c| c.is_ascii_uppercase()) || method.is_empty() {
         return Err(format!("bad request method {method:?}"));
     }
@@ -458,7 +456,7 @@ fn request_hop(method: &str, url: &str, headers: &[&str], body: &str, acct: &Acc
     let upload_file = upload.map(|u| match u {
         Upload::Raw { path } | Upload::Form { path, .. } => path,
     });
-    let mut curl = curl_command(protos, max_time, max_bytes, method, url, (pin.as_deref(), target), upload_file);
+    let mut curl = curl_command(protos, max_time, max_bytes, method, url, (pin.resolve_arg.as_deref(), pin.target), upload_file);
     let mut child = curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
     child.stdin.take().unwrap().write_all(cfg.as_bytes()).map_err(|e| e.to_string())?;
     drop(cfg);
@@ -517,7 +515,7 @@ fn curl_failure(code: i32, max_bytes: u64) -> String {
 }
 
 /// The address without a `user:password@` part in its authority.
-fn without_user_info(url: &str) -> String {
+pub(crate) fn without_user_info(url: &str) -> String {
     let Some(start) = url.find("://").map(|i| i + 3) else { return url.to_string() };
     let end = url[start..].find(['/', '?', '#']).map_or(url.len(), |i| start + i);
     match url[start..end].rfind('@') {
@@ -577,63 +575,44 @@ pub(crate) mod tests {
         assert!(curl_failure(63, 20_000_000).contains("20 MB"));
     }
 
-    // spec: SEC-060
+    // spec: SEC-060, SEC-066
     #[test]
-    fn sec_060_a_local_server_is_pinned_and_classified_by_its_address_on_windows_only() {
+    fn sec_060_the_pin_and_the_kind_of_address_reach_the_curl_command() {
         use crate::sandbox::Target;
-        let at = |url: &str| Origin::parse(url).unwrap();
-        let names = |h: &str, p: u16| -> Vec<std::net::SocketAddr> {
-            match h {
-                "nas.lan" => vec![std::net::SocketAddr::new("192.168.1.20".parse().unwrap(), p)],
-                "dav.example.com" => vec![std::net::SocketAddr::new("93.184.216.34".parse().unwrap(), p)],
-                "sneaky.example.com" => vec![std::net::SocketAddr::new("127.0.0.1".parse().unwrap(), p)],
-                "proxy.lan" => vec![std::net::SocketAddr::new("10.0.0.9".parse().unwrap(), p)],
-                "proxy.example.com" => vec![std::net::SocketAddr::new("93.184.216.34".parse().unwrap(), p)],
-                _ => vec![],
-            }
-        };
-        // Windows: the pin is the address that was classified
-        assert_eq!(local_pin(&at("https://nas.lan:5232/"), true, None, &names), (Some("nas.lan:5232:192.168.1.20".into()), Target::Private));
-        assert_eq!(local_pin(&at("https://dav.example.com/"), true, None, &names), (Some("dav.example.com:443:93.184.216.34".into()), Target::Public));
-        assert_eq!(local_pin(&at("http://sneaky.example.com:5232/"), true, None, &names).1, Target::Loopback, "a name that resolves to this computer is loopback whatever it is called");
-        assert_eq!(local_pin(&at("http://127.0.0.1:5232/"), true, None, &names), (Some("127.0.0.1:5232:127.0.0.1".into()), Target::Loopback));
-        assert_eq!(local_pin(&at("http://[fd00::5]:5232/"), true, None, &names).1, Target::Private);
-        assert_eq!(local_pin(&at("https://192.168.0.10/"), true, None, &names).0.as_deref(), Some("192.168.0.10:443:192.168.0.10"));
-        // no address: not pinned, public (as before)
-        assert_eq!(local_pin(&at("https://gone.example/"), true, None, &names), (None, Target::Public));
-        // a name with several addresses is pinned to the first one
-        let two = |_: &str, p: u16| vec![std::net::SocketAddr::new("192.168.1.20".parse().unwrap(), p), std::net::SocketAddr::new("93.184.216.34".parse().unwrap(), p)];
-        assert_eq!(local_pin(&at("https://multi.lan/"), true, None, &two), (Some("multi.lan:443:192.168.1.20".into()), Target::Private));
-        // behind a proxy the address curl connects to is the proxy's: it is pinned and classified, not the server
-        let via = |proxy: &str, nas: bool| {
-            let env = |n: &str| (n == "https_proxy").then(|| proxy.to_string());
-            let host = if nas { "nas.lan" } else { "dav.example.com" };
-            let o = at(&format!("https://{host}/"));
-            local_pin(&o, true, crate::sandbox::curl::proxy_for(&env, true, &o.host), &names)
-        };
-        assert_eq!(via("http://proxy.lan:3128", false), (Some("proxy.lan:3128:10.0.0.9".into()), Target::Private), "a public server behind a proxy on the local network needs the local network capability");
-        assert_eq!(via("http://proxy.example.com:3128", true), (Some("proxy.example.com:3128:93.184.216.34".into()), Target::Public), "a server on the local network behind a public proxy needs the internet one");
-        assert_eq!(via("http://sneaky.example.com:3128", true).1, Target::Loopback, "a proxy on this computer keeps the low integrity level");
-        assert_eq!(via("http://127.0.0.1:3128", false), (Some("127.0.0.1:3128:127.0.0.1".into()), Target::Loopback));
-        assert_eq!(via("", true), (Some("nas.lan:443:192.168.1.20".into()), Target::Private), "no proxy: the server");
-        assert_eq!(via("http://gone.example:3128", true), (None, Target::Public), "a proxy with no address is not pinned");
-        // NO_PROXY names the server: the proxy is not used, the server is classified
-        let env = |n: &str| match n {
-            "https_proxy" => Some("http://proxy.example.com:3128".to_string()),
-            "NO_PROXY" => Some(".lan".to_string()),
-            _ => None,
-        };
-        let o = at("https://nas.lan/");
-        assert_eq!(local_pin(&o, true, crate::sandbox::curl::proxy_for(&env, true, &o.host), &names), (Some("nas.lan:443:192.168.1.20".into()), Target::Private));
-        assert_eq!(local_pin(&o, false, Some(("proxy.lan".into(), 3128)), &names), (None, Target::Public), "Linux and macOS ignore the proxy too");
-        // Linux and macOS: nothing pinned, nothing changes whatever the address is
-        for url in ["https://nas.lan/", "http://127.0.0.1:5232/", "https://dav.example.com/"] {
-            assert_eq!(local_pin(&at(url), false, None, &names), (None, Target::Public), "{url}");
-        }
-        // the policy of a request carries the kind
         let args = |c: &std::process::Command| c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
-        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://nas.lan:5232/", (Some("nas.lan:5232:192.168.1.20"), Target::Private), None);
-        assert!(args(&cmd).windows(2).any(|w| w == ["--resolve", "nas.lan:5232:192.168.1.20"]) || cfg!(windows), "{:?}", args(&cmd));
+        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://nas.lan:5232/", (Some("nas.lan:5232:192.168.1.20,[fd00::5]"), Target::Private), None);
+        assert!(args(&cmd).windows(2).any(|w| w == ["--resolve", "nas.lan:5232:192.168.1.20,[fd00::5]"]), "{:?}", args(&cmd));
+        let cmd = curl_command("=https", "30", 1000, "GET", "http://127.0.0.1:1/", (None, Target::Loopback), None);
+        assert!(!args(&cmd).iter().any(|a| a == "--resolve"), "an address in the URL is not pinned: {:?}", args(&cmd));
+    }
+
+    // spec: SEC-065
+    #[test]
+    fn sec_065_a_host_has_one_canonical_form() {
+        for (typed, canonical) in [
+            ("Dav.Example.COM", "dav.example.com"),
+            ("dav.example.com.", "dav.example.com"),
+            ("B\u{fc}cher.example", "xn--bcher-kva.example"),
+            ("xn--bcher-kva.example", "xn--bcher-kva.example"),
+            ("127.0.0.1", "127.0.0.1"),
+            ("[::1]", "[::1]"),
+            ("[0:0:0:0:0:0:0:1]", "[::1]"),
+            ("[FD00:0:0:0:0:0:0:5]", "[fd00::5]"),
+            ("2001:DB8::1", "[2001:db8::1]"),
+            ("my_host.lan", "my_host.lan"),
+        ] {
+            assert_eq!(normalize_host(typed).as_deref(), Ok(canonical), "{typed}");
+        }
+        for bad in ["", ".", "a..b", "0x7f.1", "2130706433", "127.1", "[::1", "[zz]", "exa mple.org"] {
+            assert!(normalize_host(bad).is_err(), "{bad:?}");
+        }
+        // the origin uses it: the same server written differently is one origin
+        let o = Origin::parse("HTTPS://B\u{fc}cher.Example.:443/x").unwrap();
+        assert_eq!((o.host.as_str(), o.port), ("xn--bcher-kva.example", 443));
+        assert_eq!(Origin::parse("http://[0:0:0:0:0:0:0:1]:80/").unwrap().host, "[::1]");
+        assert!(same_server("https://H.example./a", "https://h.example:443/b"));
+        assert_eq!(Origin::parse("https://h.example:8443/").unwrap().label(), "h.example:8443");
+        assert_eq!(Origin::parse("https://h.example/").unwrap().label(), "h.example");
     }
 
     // spec: CAL-019
@@ -1007,9 +986,15 @@ pub(crate) mod tests {
         assert_eq!(r.body, "<x>HTTP/1.1 200 OK\r\n\r\nnot a header</x>");
     }
 
-    // spec: SEC-051
+    /// Another server of this computer (another port) as a grant host.
+    fn granted(first: &str, second: &str) -> Grant {
+        let (a, b) = (Origin::parse(first).unwrap(), Origin::parse(second).unwrap());
+        Grant::new().own(&a.host, &[a.port]).extra(&b.host, &[b.port])
+    }
+
+    // spec: SEC-051, SEC-066
     #[test]
-    fn a_redirect_is_checked_before_it_is_followed_and_never_takes_the_password_to_another_server() {
+    fn sec_051_a_redirect_is_checked_before_it_is_followed_and_never_takes_the_password_to_another_server() {
         if !has_curl() {
             return;
         }
@@ -1019,7 +1004,12 @@ pub(crate) mod tests {
         let e = request("GET", &format!("{base}/a"), "0", "", &acct).unwrap_err();
         assert!(e.contains("not allowed"), "{e}");
         assert_eq!(h.join().unwrap().len(), 1);
-        // another server gets the request without the login
+        // another server that is not granted is a question, and is not asked
+        let (base, h) = mock_http_with(1, |_, _, _, _| (302, "Location: http://127.0.0.1:9/x\r\n".into(), String::new()));
+        let e = request_bytes_granted("GET", &format!("{base}/a"), &[], "", &acct, 1000, &Grant::new().own_url(&base).unwrap()).unwrap_err();
+        assert!(matches!(&e, HttpError::NeedsApproval { to, with_body: false, .. } if to.port == 9), "{e:?}");
+        h.join().unwrap();
+        // another server that is granted gets the request without the login: no password, no token, no cookie
         let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
         let log = seen.clone();
         let (second, h2) = mock_http_with(1, move |_, _, headers, _| {
@@ -1028,19 +1018,38 @@ pub(crate) mod tests {
         });
         let target = format!("{second}/x");
         let (first, h1) = mock_http_with(1, move |_, _, _, _| (302, format!("Location: {target}\r\n"), String::new()));
-        let r = request("GET", &format!("{first}/a"), "0", "", &acct).unwrap();
-        assert_eq!((r.status, r.body.as_str(), r.url.as_str()), (200, "ok", format!("{second}/x").as_str()));
-        assert!(!seen.lock().unwrap().contains("authorization"), "{}", seen.lock().unwrap());
+        let hs = ["Authorization: Bearer t", "Cookie: s=1", "Proxy-Authorization: Basic x", "Accept: text/plain"];
+        let r = request_bytes_granted("GET", &format!("{first}/a"), &hs, "", &acct, 1000, &granted(&first, &second)).unwrap();
+        assert_eq!((r.status, r.body.as_slice(), r.url.as_str()), (200, b"ok".as_slice(), format!("{second}/x").as_str()));
+        let got = seen.lock().unwrap().clone();
+        assert!(!got.contains("authorization") && !got.contains("cookie") && !got.contains("bearer"), "{got}");
+        assert!(got.contains("accept: text/plain"), "other headers stay: {got}");
         h1.join().unwrap();
         h2.join().unwrap();
-        // a token is not sent on to another server at all
-        let (second, _h) = mock_http_with(1, |_, _, _, _| (200, String::new(), "ok".into()));
+        // a redirect on the same server keeps the token
+        let (base, h) = mock_http_with(2, |_, path, headers, _| {
+            assert!(headers.to_ascii_lowercase().contains("authorization: bearer t"), "{path}: {headers}");
+            if path == "/a" {
+                (302, "Location: /b\r\n".into(), String::new())
+            } else {
+                (200, String::new(), "ok".into())
+            }
+        });
+        let r = request_bytes("GET", &format!("{base}/a"), &["Authorization: Bearer t"], "", &acct, 1000).unwrap();
+        assert_eq!(r.url, format!("{base}/b"));
+        h.join().unwrap();
+        // a 307 with a body to another granted server is never sent there
+        let (second, h2) = mock_http_with(1, |_, _, _, _| (200, String::new(), "must not be asked".into()));
         let target = format!("{second}/x");
-        let (first, _h) = mock_http_with(1, move |_, _, _, _| (302, format!("Location: {target}\r\n"), String::new()));
-        let e = request_bytes("GET", &format!("{first}/a"), &["Authorization: Bearer t"], "", &acct, 1000).unwrap_err();
-        assert!(e.contains("another server"), "{e}");
-        // a loop ends
-        let (base, _h) = mock_http_with(MAX_REDIRECTS + 1, |_, _, _, _| (302, "Location: /a\r\n".into(), String::new()));
+        let (first, h1) = mock_http_with(1, move |_, _, _, _| (307, format!("Location: {target}\r\n"), String::new()));
+        let e = request_bytes_granted("POST", &format!("{first}/a"), &[], "SECRET-BODY", &acct, 1000, &granted(&first, &second)).unwrap_err();
+        assert!(matches!(e, HttpError::NeedsApproval { with_body: true, .. }), "{e:?}");
+        h1.join().unwrap();
+        // the second server got nothing: connecting to it by hand now is its first connection
+        let _ = std::net::TcpStream::connect(second.trim_start_matches("http://")).and_then(|mut s| s.write_all(b"GET /mine HTTP/1.1\r\nHost: x\r\n\r\n"));
+        assert_eq!(h2.join().unwrap(), vec!["GET /mine".to_string()], "only the hand-made request reached the second server");
+        // a loop ends after 10 follow-ups
+        let (base, _h) = mock_http_with(11, |_, _, _, _| (302, "Location: /a\r\n".into(), String::new()));
         let e = request("GET", &format!("{base}/a"), "0", "", &acct).unwrap_err();
         assert!(e.contains("too many"), "{e}");
     }

@@ -117,27 +117,21 @@ fn discovery_follows_each_kind_of_redirect_on_the_same_server() {
     }
 }
 
-// spec: CAL-019, SEC-001
+// spec: CAL-019, SEC-001, SEC-066
 #[test]
-fn a_redirect_to_another_server_never_gets_the_password() {
+fn a_redirect_to_another_server_is_not_followed_and_never_gets_the_password() {
     if !has_curl() {
         return;
     }
     for status in [301, 302, 307, 308] {
-        let auth_seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<bool>::new()));
-        let a2 = auth_seen.clone();
-        // "another server" is the same computer on another port
-        let (other, ho) = mock_http_with(1, move |_, _, headers, _| {
-            a2.lock().unwrap().push(headers.to_ascii_lowercase().contains("authorization:"));
-            (401, "WWW-Authenticate: Basic realm=\"x\"\r\n".into(), String::new())
-        });
-        let target = format!("{other}/dav/");
+        // "another server" is the same computer on another port; it is not on the list of the account, so it is not asked
+        // (nothing listens there: a request would be "could not connect", not the question)
+        let other = closed_port();
+        let target = format!("http://127.0.0.1:{}/dav/", other.port);
         let (base, h) = mock_http_with(1, move |_, _, _, _| redirect(status, &target));
         let err = dav::discover(&acct(&format!("{base}/"))).unwrap_err();
-        assert!(err.contains("does not send your password to another server"), "{status}: {err}");
+        assert!(err.contains("approve") && err.contains(&format!("127.0.0.1:{}", other.port)), "{status}: {err}");
         assert_eq!(h.join().unwrap().len(), 1);
-        assert_eq!(ho.join().unwrap().len(), 1, "no second request: http is not retried");
-        assert_eq!(*auth_seen.lock().unwrap(), vec![false], "{status}: curl keeps the password away from the other server");
     }
 }
 
@@ -152,11 +146,11 @@ fn redirects_that_are_not_allowed_are_refused() {
     let err = http_curl::request_with("GET", &format!("{base}/x"), &[], "", &acct(&base)).unwrap_err();
     assert!(err.contains("redirected to an address that is not allowed"), "{err}");
     h.join().unwrap();
-    // a redirect that never ends stops after 5 follow-ups and is an error in words (CAL-030)
-    let (base, h) = mock_http_with(6, |_, path, _, _| redirect(302, &format!("{path}x")));
+    // a redirect that never ends stops after 10 follow-ups and is an error in words (CAL-030)
+    let (base, h) = mock_http_with(11, |_, path, _, _| redirect(302, &format!("{path}x")));
     let err = http_curl::request_with("GET", &format!("{base}/a"), &[], "", &acct(&base)).unwrap_err();
     assert!(err.contains("redirect loop"), "{err}");
-    assert_eq!(h.join().unwrap().len(), 6);
+    assert_eq!(h.join().unwrap().len(), 11);
 }
 
 // spec: CAL-019, SEC-001
@@ -169,12 +163,12 @@ fn a_redirect_is_not_followed_when_the_caller_says_so_and_an_access_token_stays_
     let r = http_curl::request_opts("POST", &format!("{base}/token"), &[], "a=b", &acct(&base), false).unwrap();
     assert_eq!((r.status, r.url), (307, format!("{base}/token")), "the answer is the redirect itself");
     assert_eq!(h.join().unwrap(), vec!["POST /token".to_string()]);
-    // a bearer token is never sent on to another server, even if curl would
-    // (the other server is not asked at all, SEC-051)
+    // a bearer token is never sent on to another server, even a granted one (SEC-066); this one is not granted: it is a
+    // question and the server is not asked at all (SEC-051)
     let target = "http://127.0.0.1:9/x".to_string();
     let (base, h) = mock_http_with(1, move |_, _, _, _| redirect(302, &target));
     let err = http_curl::request_with("GET", &format!("{base}/x"), &["Authorization: Bearer secret"], "", &acct("")).unwrap_err();
-    assert!(err.contains("does not send your access token to another server"), "{err}");
+    assert!(err.contains("approve") && err.contains("127.0.0.1:9"), "{err}");
     h.join().unwrap();
 }
 
@@ -356,13 +350,13 @@ fn a_redirect_loop_is_named_and_not_shown_as_its_last_status() {
     if !has_curl() {
         return;
     }
-    // five redirects are followed and the sixth answer ends it
-    let (base, h) = mock_http_with(6, |_, _, _, _| redirect(302, "/again"));
+    // ten redirects are followed and the eleventh answer ends it
+    let (base, h) = mock_http_with(11, |_, _, _, _| redirect(302, "/again"));
     let url = format!("{base}/loop");
     let err = http_curl::request_bytes("GET", &url, &[], "", &acct(&base), 10_000).unwrap_err();
     assert!(err.contains("redirect loop"), "{err}");
     h.join().unwrap();
-    let (base, h) = mock_http_with(6, |_, _, _, _| redirect(302, "/again"));
+    let (base, h) = mock_http_with(11, |_, _, _, _| redirect(302, "/again"));
     let err = dav::discover(&acct(&format!("{base}/"))).unwrap_err();
     assert!(err.contains("redirect loop") && !err.contains("302"), "{err}");
     h.join().unwrap();
