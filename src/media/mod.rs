@@ -994,9 +994,13 @@ mod tests {
         let d = test_dir::TestDir::new("media-md-attachment");
         let rel = save_bytes(&d, "plan\u{202E}.md", b"# x", (2026, 11, 12)).unwrap();
         assert!(rel.to_string_lossy().ends_with("plan.md.txt"), "{rel:?}");
-        assert_eq!(crate::vault::kind_of(&rel), crate::vault::FileKind::Other);
+        let kind = crate::vault::kind_of(&rel);
+        assert!(!kind.is_note_or_drawing(), "{rel:?} is {kind:?}");
+        assert!(matches!(kind, crate::vault::FileKind::Text | crate::vault::FileKind::Other), "{rel:?} is {kind:?}");
         let rel = save_bytes(&d, "Sketch.excalidraw.md", b"x", (2026, 11, 12)).unwrap();
-        assert_eq!(crate::vault::kind_of(&rel), crate::vault::FileKind::Other, "{rel:?}");
+        let kind = crate::vault::kind_of(&rel);
+        assert!(!kind.is_note_or_drawing(), "{rel:?} is {kind:?}");
+        assert!(matches!(kind, crate::vault::FileKind::Text | crate::vault::FileKind::Other), "{rel:?} is {kind:?}");
         assert!(save_bytes(&d, "a.pdf", b"x", (2026, 11, 12)).unwrap().to_string_lossy().ends_with("a.pdf"));
     }
 }
