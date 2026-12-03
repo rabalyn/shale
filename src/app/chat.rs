@@ -94,7 +94,7 @@ impl ShaleApp {
         }
         if changed {
             // the first account brings the Chat icon to the ribbon (CHAT-109)
-            if !self.cfg.chat_accounts.is_empty() && self.side.layout.restore(crate::sidebar::Item::Chat) {
+            if !self.cfg.chat_accounts.is_empty() && self.side.layout.restore(crate::sidebar::Item::CHAT) {
                 self.side.layout.store(&mut self.cfg);
             }
             self.save_config();
@@ -190,7 +190,7 @@ impl ShaleApp {
         self.chat.demo_incoming = view == "chat-incoming";
         self.cfg.chat_accounts = vec![fake::entry()];
         self.chat.sync_accounts(&self.cfg.chat_accounts);
-        self.side.layout.restore(crate::sidebar::Item::Chat);
+        self.side.layout.restore(crate::sidebar::Item::CHAT);
         let id = fake::entry().id;
         if view == "chat-verify" || view == "chat-recovery" {
             self.chat.open_room(&id, "!design:demo.test");
