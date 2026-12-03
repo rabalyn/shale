@@ -89,6 +89,17 @@ impl T {
     }
 }
 
+/// Wait until the push is at the server (the version and the first page were asked for), not still reading the vault.
+fn at_server(fake: &Fake) {
+    for _ in 0..600 {
+        if fake.requests() >= 2 {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("the push never reached the server");
+}
+
 fn xml(version: &str) -> String {
     format!("<xwiki xmlns=\"http://www.xwiki.org\"><version>{version}</version></xwiki>")
 }
@@ -281,6 +292,7 @@ fn xwiki_046_cancel_stops_the_push_between_two_pages_and_leaving_the_vault_stops
     fake.hold.store(true, std::sync::atomic::Ordering::SeqCst);
     t.click("Push to the XWiki");
     t.until_running(&XWIKI_PUSH);
+    at_server(&fake);
     assert!(t.shows("Pushing to the XWiki…"));
     // while it runs, neither button starts another task (JOB-005)
     t.click("Check the connection");
@@ -300,6 +312,7 @@ fn xwiki_046_cancel_stops_the_push_between_two_pages_and_leaving_the_vault_stops
     fake.hold.store(true, std::sync::atomic::Ordering::SeqCst);
     t.click("Push to the XWiki");
     t.until_running(&XWIKI_PUSH);
+    at_server(&fake);
     t.app.xwiki.stop();
     fake.hold.store(false, std::sync::atomic::Ordering::SeqCst);
     t.wait();

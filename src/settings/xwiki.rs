@@ -128,7 +128,7 @@ impl ShaleApp {
             Some(false) => "No password is stored for this server and user yet.".to_string(),
             None => "Set the address and the user name to store a password.".to_string(),
         };
-        theme::hint(ui, format!("{line} {} It is never written to the vault's settings, which travel with the vault.", crate::secrets::where_stored()));
+        theme::hint(ui, format!("{line} It goes into the system's keyring only, never into the vault's settings, which travel with the vault; without a keyring set SHALE_XWIKI_PASSWORD for a run of the command."));
     }
 
     /// Which notes: all notes, folders, tags, the private types, and what they choose (XWIKI-001, XWIKI-044).

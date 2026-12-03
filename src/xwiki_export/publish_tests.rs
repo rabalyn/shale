@@ -25,10 +25,10 @@ impl Fake {
         let me = self.clone();
         mock_http_with(200, move |method, path, _headers, _body| {
             let path = path.split('?').next().unwrap_or("").to_string();
+            me.log.lock().unwrap().push(format!("{method} {path}"));
             while path != "/rest/" && me.hold.load(std::sync::atomic::Ordering::SeqCst) {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            me.log.lock().unwrap().push(format!("{method} {path}"));
             let xml = |v: u32| format!("<page xmlns=\"http://www.xwiki.org\"><title>t</title><version>1.{v}</version><author>XWiki.ada</author><modified>2026-12-02T08:00:00Z</modified></page>");
             let mut pages = me.pages.lock().unwrap();
             if path == "/rest/" {
@@ -53,6 +53,11 @@ impl Fake {
                 _ => (405, String::new(), String::new()),
             }
         })
+    }
+
+    /// How many requests the server has seen.
+    pub(crate) fn requests(&self) -> usize {
+        self.log.lock().unwrap().len()
     }
 
     pub(crate) fn put_count(&self) -> usize {
