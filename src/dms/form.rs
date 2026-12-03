@@ -17,6 +17,10 @@ pub struct DmsState {
     pub form: Option<Form>,
     /// the downloads that run, each with the placeholder link that waits in a note (DMS-040)
     pub downloads: Vec<super::fetch::Running>,
+    /// the uploads that run (DMS-055)
+    pub uploads: Vec<super::upload_ui::Running>,
+    /// questions that came while another dialog was open: a file that the server has already (DMS-050); shown when none is
+    pub asks: Vec<super::upload_ui::Ask>,
 }
 
 /// The typed values of one vault's page.

@@ -4,6 +4,7 @@
 
 use super::client::{Body, Client, Error};
 use super::seam::Blob;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The biggest file downloaded or uploaded (DMS-016).
@@ -41,6 +42,17 @@ fn sniff(bytes: &[u8]) -> &'static str {
 }
 
 impl Client {
+    /// The folder of the private temporary files of a download and an upload (DMS-016, DMS-019): the client's own, else Shale's
+    /// private folder; made when it is not there.
+    pub(super) fn temp_dir(&self) -> Result<PathBuf, Error> {
+        let dir = match &self.temp {
+            Some(d) => d.clone(),
+            None => crate::fsutil::private_temp_root("shale-paperless").map_err(|e| Error::Refused(format!("the temporary folder cannot be made: {e}")))?,
+        };
+        std::fs::create_dir_all(&dir).map_err(|e| Error::Refused(format!("the temporary folder cannot be made: {e}")))?;
+        Ok(dir)
+    }
+
     /// The archived PDF/A of a document into a private temporary file (DMS-016): the answer is cut at `max_bytes` (curl
     /// refuses a longer one from its announced length and stops reading at the limit), must start with `%PDF-`, and is
     /// written to a name of our own. The original file is never asked for.
@@ -49,11 +61,7 @@ impl Client {
         if !r.body.starts_with(b"%PDF-") {
             return Err(Error::Parse(format!("the file is not a PDF but {}", sniff(&r.body))));
         }
-        let dir = match &self.temp {
-            Some(d) => d.clone(),
-            None => crate::fsutil::private_temp_root("shale-paperless").map_err(|e| Error::Refused(format!("the temporary folder cannot be made: {e}")))?,
-        };
-        std::fs::create_dir_all(&dir).map_err(|e| Error::Refused(format!("the temporary folder cannot be made: {e}")))?;
+        let dir = self.temp_dir()?;
         let path = dir.join(temp_name("download", "pdf"));
         crate::fsutil::create_new_private(&path, &r.body).map_err(|e| {
             let _ = std::fs::remove_file(&path);
