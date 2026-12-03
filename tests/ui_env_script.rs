@@ -151,6 +151,38 @@ fn dev_086_the_profile_is_fresh_and_in_memory_and_nothing_of_the_host_is_passed(
     assert!(l.iter().any(|x| x == "xvfb-run"), "{l:?}");
 }
 
+// spec: DEV-101
+#[test]
+fn dev_101_config_is_mounted_read_only_copied_into_the_profile_and_asks_the_run_to_keep_it() {
+    let dir = TestDir::new("ui-env-config");
+    let shale = fake_binary(&dir);
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let seed = dir.join("seed.toml");
+    std::fs::write(&seed, "toolbar_size = 120\n").unwrap();
+    let out = dry(&home, &shale, &["run", "--config", seed.to_str().unwrap(), "--", "--screenshot", "/out/a.png"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let l = lines(&out);
+    assert!(l.iter().any(|x| x == &format!("{}:/seed/config.toml:ro", seed.display())), "read-only, at a fixed place: {l:?}");
+    assert!(env_of(&l).iter().any(|e| e == "SHALE_KEEP_CONFIG=1"), "{:?}", env_of(&l));
+    // the copy into the profile is made by the container before the program starts, owner-only
+    let setup = l.iter().find(|x| x.contains("/seed/config.toml") && x.contains("exec")).expect("the setup script");
+    assert!(setup.contains("cp /seed/config.toml \"$XDG_CONFIG_HOME/shale/config.toml\"") && setup.contains("chmod 0600"), "{setup}");
+    // without --config nothing is mounted for it and the run does not keep a file
+    let plain = dry(&home, &shale, &["run", "--", "--screenshot", "/out/a.png"]);
+    let p = lines(&plain);
+    assert!(!p.iter().any(|x| x.contains("/seed/config.toml:ro")) && !env_of(&p).iter().any(|e| e.starts_with("SHALE_KEEP_CONFIG")), "{p:?}");
+    // a file that is not there and a home folder's dot file are refused
+    let missing = dry(&home, &shale, &["run", "--config", dir.join("nope.toml").to_str().unwrap(), "--", "--screenshot", "x"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(stderr(&missing).contains("is not a file"), "{}", stderr(&missing));
+    std::fs::create_dir_all(home.join(".config")).unwrap();
+    std::fs::write(home.join(".config/x.toml"), "").unwrap();
+    let dot = dry(&home, &shale, &["run", "--config", home.join(".config/x.toml").to_str().unwrap(), "--", "--screenshot", "x"]);
+    assert_eq!(dot.status.code(), Some(1));
+    assert!(stderr(&dot).contains("dot folder"), "{}", stderr(&dot));
+}
+
 // spec: DEV-086
 #[test]
 fn dev_086_no_mount_of_the_home_folder_its_dot_folders_or_system_folders() {
