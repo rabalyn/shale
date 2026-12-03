@@ -4,7 +4,8 @@
 //! connect without a socket, so `socket(AF_UNIX, …)` fails with `EPERM`. `socketpair` stays (both ends are inside the
 //! program, nothing outside is reached). `io_uring_setup` fails too: an io_uring can make a socket (`IORING_OP_SOCKET`)
 //! without the `socket` system call. The filter is made before the fork (it allocates) and installed between the fork
-//! and the exec with one `prctl` (no allocation).
+//! and the exec with one `prctl` (no allocation). The filter also refuses `ptrace`, `process_vm_readv`/`writev` and
+//! `pidfd_getfd` (EXT-031): a confined program cannot read or change another process of the same user.
 //!
 //! The rules are for the architecture Shale was built for (x86_64, aarch64). A system call of another architecture of
 //! the same kernel (32-bit code on x86_64 has `socketcall` and other numbers) fails with `EPERM`, and so does one with
@@ -60,6 +61,12 @@ pub fn filter() -> Option<Vec<libc::sock_filter>> {
     {
         f.push(jump(BPF_JMP_JSET_K, X32_BIT, 0, 1));
         f.push(stmt(BPF_RET_K, DENY));
+    }
+    // a program may not look into or take over another process of the person's (same user: Landlock does not
+    // govern these, and Yama is not on every system): no `ptrace`, no reading or writing another process's memory, no
+    // taking one of its descriptors
+    for nr in [libc::SYS_ptrace, libc::SYS_process_vm_readv, libc::SYS_process_vm_writev, libc::SYS_pidfd_getfd] {
+        f.extend([jump(BPF_JMP_JEQ_K, nr as u32, 0, 1), stmt(BPF_RET_K, DENY)]);
     }
     f.extend([
         jump(BPF_JMP_JEQ_K, libc::SYS_io_uring_setup as u32, 0, 1),

@@ -120,7 +120,6 @@ fn listing(dir: &Path) -> Vec<String> {
 #[test]
 fn the_checksums_are_the_standard_ones() {
     assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
-    assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 }
 
 // spec: TEX-006, TEX-025
@@ -265,7 +264,7 @@ fn an_archive_whose_files_add_up_to_more_than_the_total_limit_is_refused_and_not
     // the limits of a template archive are the ones the rule names
     assert_eq!((Limits::TEMPLATES.file, Limits::TEMPLATES.total), (64 << 20, 256 << 20));
     // small limits, so that a real archive can go over them: each file is under the limit for one file, together they are over
-    let lim = Limits { total: 10, file: 8 };
+    let lim = Limits { total: 10, file: 8, entries: MAX_ENTRIES };
     let d = temp("total");
     assert!(extract_with(&zip(&[z("a", b"123456")]), &d, lim).is_ok(), "one file of 6 bytes is within both limits");
     std::fs::remove_dir_all(&d).unwrap();
@@ -275,7 +274,7 @@ fn an_archive_whose_files_add_up_to_more_than_the_total_limit_is_refused_and_not
     // a tar is cut off while it is gunzipped, at the total, before any entry is read
     assert!(extract_with(&tar_gz(&[tar_entry("a", b'0', b"123456")]), &d, lim).is_err());
     let roomy = temp("total-roomy");
-    assert!(extract_with(&tar_gz(&[tar_entry("a", b'0', b"123456")]), &roomy, Limits { total: 4096, file: 8 }).is_ok(), "the same tar goes through with room");
+    assert!(extract_with(&tar_gz(&[tar_entry("a", b'0', b"123456")]), &roomy, Limits { total: 4096, file: 8, entries: MAX_ENTRIES }).is_ok(), "the same tar goes through with room");
     // one file over the limit for a file
     let refused = extract_with(&zip(&[z("a", b"123456789")]), &d, lim).unwrap_err();
     assert!(refused.contains("larger than"), "{refused}");
@@ -312,4 +311,22 @@ fn the_root_folder_of_an_archive_is_stepped_into_only_when_it_is_the_only_thing(
     let e = temp("root-tex");
     std::fs::create_dir_all(e.join("tex")).unwrap();
     assert_eq!(single_root(&e), e.to_path_buf(), "a folder named tex is the set's own folder, not a wrapper");
+}
+
+// spec: IMP-089
+#[test]
+fn a_plain_tar_is_unpacked_with_the_same_checks_as_a_tar_gz() {
+    let mut tar: Vec<u8> = [tar_entry("data/", b'5', b""), tar_entry("data/pages/a.txt", b'0', b"====== A ======\n")].concat();
+    tar.extend(vec![0u8; 1024]);
+    let d = temp("plain-tar");
+    extract(&tar, &d).unwrap();
+    assert_eq!(std::fs::read(d.join("data/pages/a.txt")).unwrap(), b"====== A ======\n");
+    // a name that climbs out is refused here too, and a link as well
+    for (name, kind) in [("../x.txt", b'0'), ("l", b'2')] {
+        let mut bad: Vec<u8> = tar_entry(name, kind, b"x");
+        bad.extend(vec![0u8; 1024]);
+        let e = temp("plain-tar-bad");
+        assert!(extract(&bad, &e).is_err(), "{name}");
+        assert!(listing(&e).is_empty(), "nothing is written for {name}");
+    }
 }

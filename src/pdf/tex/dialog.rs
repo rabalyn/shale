@@ -278,9 +278,12 @@ impl TexExport {
     }
 
     /// Where the setup starts when it opens by itself: the first of TeX and the sets that is
-    /// missing (a missing logo is only pointed out, it does not open anything).
+    /// missing (a missing logo is only pointed out, it does not open anything). While the window is
+    /// still looking for a TeX nothing is known: the setup waits (it is asked again every frame), so a
+    /// missing TeX is not mistaken for a ready one and the setup opens at step 1, not at the templates.
     pub fn auto_setup_step(&self) -> Option<Step> {
         match &self.status {
+            TexStatus::Checking => None,
             TexStatus::Missing(_) => Some(Step::Tex),
             _ if self.sets.is_empty() => Some(Step::Templates),
             _ => None,

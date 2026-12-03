@@ -11,8 +11,10 @@ pub mod mail;
 pub mod remote;
 mod status;
 pub mod sync;
+pub mod typst_template;
 pub mod update;
 mod vault;
+mod xwiki;
 
 use crate::busy::Cancel;
 use crate::cli::exit::Exit;
@@ -52,6 +54,9 @@ pub struct Env {
     pub tex_data: Option<PathBuf>,
     /// the `PATH` the system's `lualatex` is looked for in
     pub tex_path: Option<std::ffi::OsString>,
+    /// the catalogue, the package folder and the registry of `typst-template install` (CLI-038); none: the real ones
+    #[cfg(feature = "typst")]
+    pub typst: Option<typst_template::World>,
 }
 
 impl Env {
@@ -89,6 +94,8 @@ impl Env {
             mail: mail::MailWorld::real(),
             tex_data: crate::userdirs::data_dir(),
             tex_path: std::env::var_os("PATH"),
+            #[cfg(feature = "typst")]
+            typst: None,
         }
     }
 }
@@ -253,8 +260,12 @@ pub fn run(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         "publish.site" => export::publish(inv, ctx),
         "vault.check" => vault::check(inv, ctx),
         "import.files" => import::files(inv, ctx),
+        "export.xwiki" => xwiki::export(inv, ctx),
+        "publish.xwiki" => xwiki::publish(inv, ctx),
+        "import.dokuwiki" => import::dokuwiki(inv, ctx),
         "mail.fetch" => mail::fetch(inv, ctx),
         "completions" => completions(inv),
+        "typst-template.install" => typst_template::install(inv, ctx),
         "update.check" => update::check(ctx),
         "update.install" => update::install(ctx),
         "sync.now" => sync::now(ctx),
@@ -329,6 +340,8 @@ pub(crate) mod test_support {
             mail: mail::MailWorld { root: cwd.join("mail"), factory: crate::mail::imap_sync::real_factory(), store: None },
             tex_data: None,
             tex_path: None,
+            #[cfg(feature = "typst")]
+            typst: None,
         }
     }
 

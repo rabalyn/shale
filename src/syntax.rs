@@ -31,7 +31,7 @@ pub enum Kind {
 pub type Spans = Vec<(Range<usize>, Kind)>;
 
 /// Code longer than this many lines is shown plain (a pasted log must not stall the editor).
-const MAX_LINES: usize = 5000;
+pub(crate) const MAX_LINES: usize = 5000;
 /// Highlighted blocks kept; the cache starts over when it is full.
 const CACHE_MAX: usize = 256;
 

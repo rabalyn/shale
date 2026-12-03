@@ -203,7 +203,7 @@ fn the_sync_does_not_start_while_a_snapshot_runs() {
 fn restoring_a_version_into_an_open_note_is_one_undoable_change_with_snapshots_around_it() {
     // every save stamps `modified:` with the second it happens in; the text typed before the
     // restore is compared with the text the restore's own save stamped, so the second is pinned (#626)
-    let _clock = crate::calendar::time::pin_now(1_795_000_000);
+    let _clock = crate::time::pin_now(1_795_000_000);
     let mut t = setup("restore", false);
     t.start();
     t.app.open(Path::new("Note.md"), false);
@@ -616,6 +616,46 @@ fn a_rename_and_the_notes_whose_links_it_rewrote_are_one_snapshot_also_for_a_mov
     assert_eq!(t.repo().run_for_test(&["show", "HEAD:A.md"]), "see [[Renamed]]\n");
 }
 
+// spec: ADDON-012, IMP-005
+#[test]
+fn addon_012_a_re_import_keeps_the_text_it_replaces_in_the_history() {
+    let mut t = setup("reimport", false);
+    t.start();
+    let item = || {
+        let raw = crate::mail::tests::sample_eml();
+        let mut it = crate::import::eml_item(raw, None);
+        it.att_on.iter_mut().for_each(|a| *a = false);
+        it
+    };
+    let run = |t: &mut T| {
+        t.app.open_import(vec![item()], vec![], None);
+        let Some(crate::app::Modal::Import(mut d)) = t.app.modal.take() else { panic!("no dialog") };
+        d.items[0].include = true;
+        assert!(t.app.import_action(&mut d, crate::import::dialog::ImportAction::Import), "{:?}", d.error);
+        t.settle();
+    };
+    run(&mut t);
+    let rel = t.app.vault.as_ref().unwrap().notes.keys().find(|p| p.starts_with("addons/Mail")).cloned().expect("the imported note");
+    let name = rel.to_string_lossy().into_owned();
+    // the person writes into it; the save has no snapshot yet
+    t.at(1_010);
+    t.app.open(&rel, false);
+    let own = format!("{}\nmy own words\n", t.app.notes[&rel].text.trim_end());
+    t.type_into(&name, &own);
+    run(&mut t);
+    // the note is the import's again, and the text it had is in the history
+    let now = crate::fsutil::read_to_string(t.vault.join(&rel)).unwrap();
+    assert!(!now.contains("my own words"), "{now}");
+    let mut kept = false;
+    for v in t.versions(&name) {
+        t.app.history_view_version(&v);
+        t.settle();
+        kept |= t.app.history.changes.alone.clone().is_some_and(|(_, text)| text.contains("my own words"));
+    }
+    assert!(kept, "the replaced text is a version of the note");
+    assert_eq!(t.app.vault.as_ref().unwrap().notes.keys().filter(|p| p.starts_with("addons/Mail")).count(), 1, "no second note");
+}
+
 // spec: IMP-072
 #[test]
 fn an_import_that_rewrites_neighbours_is_one_snapshot_with_the_import_reason() {
@@ -652,7 +692,7 @@ fn clip_012_the_clips_of_the_open_vault_are_known_to_it_at_once_and_are_one_impo
             crate::clip::Message::Clip(c) => c,
             other => panic!("{other:?}"),
         };
-        written.push(crate::clip::import::write_clip(&t.vault, "Clips", &clip, 1_790_000_000 + i as i64).unwrap());
+        written.push(crate::clip::import::write_clip(&t.vault, "addons", "Clips", &clip, 1_790_000_000 + i as i64).unwrap());
     }
     assert!(written.iter().all(|w| !t.app.vault.as_ref().unwrap().notes.contains_key(&w.note)), "not indexed yet");
     // a clip that went to another vault is none of this window's business

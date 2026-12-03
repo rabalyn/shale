@@ -23,6 +23,17 @@ sequenceDiagram
     end
     opt sometimes
         sync->>git: integrate
+        rect rgba(127, 127, 127, 0.12)
+            opt sometimes
+                sync->>git: fast_forward
+            end
+            opt sometimes
+                sync->>git: merge
+            end
+            opt sometimes
+                sync->>git: resolve
+            end
+        end
     end
     sync->>remote: lfs_push
     sync->>remote: push

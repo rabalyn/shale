@@ -5,7 +5,7 @@
 use super::archive_tests::{z, zip};
 use super::ctan::fetch;
 use super::install::{Handle, MIRROR_TRIES};
-use crate::calendar::dav::tests::{closed_port, ClosedPort};
+use crate::http_curl::tests::{closed_port, ClosedPort};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicU32, Ordering};

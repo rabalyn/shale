@@ -24,7 +24,8 @@
 use crate::mail::db::{self, change_flags, has_flag, FolderRow, MessageSummary, Op, PendingRow, STATE_FULL};
 use crate::mail::imap_client::{Client, CopyUid, Fetched, ImapError, MailFlag, WriteCmd};
 use crate::mail::imap_sync::{kind_of, Connector, FolderKind};
-use crate::mail::store::{today_string, MailStore};
+use crate::mail::store::MailStore;
+use crate::today::today_string;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 

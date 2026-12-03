@@ -32,9 +32,9 @@ fn refresh_counts_again_and_a_changed_setting_prunes_that_cache_after_it_settled
     }
     assert!(matches!(app.usage.saved, Some(Ok(_))));
     // a changed retention setting: nothing at once, the prune when the value settled
-    assert!(!app.usage_ask(Ask::Changed(CacheId::DebugLog)), "the dialog stays open");
+    assert!(!app.usage_ask(Ask::Changed(CacheId::DEBUG_LOG)), "the dialog stays open");
     assert!(app.usage.due(Instant::now(), 0).is_empty(), "not while the value is still being changed");
-    assert_eq!(app.usage.due(Instant::now() + crate::data_usage::SETTLE, 0), [CacheId::DebugLog]);
+    assert_eq!(app.usage.due(Instant::now() + crate::data_usage::SETTLE, 0), [CacheId::DEBUG_LOG]);
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -67,7 +67,7 @@ fn a_finished_picture_cache_clear_or_prune_makes_the_window_forget_the_pictures_
     let ctx = egui::Context::default();
     let url = "http://example.invalid/x.png";
     for kind in [Kind::Clear, Kind::Prune] {
-        let images = crate::social::images::ImageCache::new(&ctx, d.join("pictures"));
+        let images = crate::image_cache::ImageCache::new(&ctx, d.join("pictures"));
         assert_eq!(images.get(url), None);
         let start = Instant::now();
         while !images.failed(url) {
@@ -75,7 +75,7 @@ fn a_finished_picture_cache_clear_or_prune_makes_the_window_forget_the_pictures_
             std::thread::sleep(Duration::from_millis(10));
         }
         app.social.images = Some(images);
-        app.usage_finished(ok(CacheId::SocialPictures, kind, 0));
+        app.usage_finished(ok(CacheId::SOCIAL_PICTURES, kind, 0));
         assert!(!app.social.images.as_ref().unwrap().failed(url), "{kind:?}: the picture is asked for again when it is shown");
     }
     let _ = std::fs::remove_dir_all(&d);
@@ -86,9 +86,9 @@ fn a_finished_picture_cache_clear_or_prune_makes_the_window_forget_the_pictures_
 fn only_a_clear_of_the_tag_words_makes_the_tag_learner_forget() {
     let (mut app, d) = test_app("usage-tags");
     app.tag_learner.generation = 0;
-    app.usage_finished(ok(CacheId::TagWords, Kind::Prune, 3));
+    app.usage_finished(ok(CacheId::TAG_WORDS, Kind::Prune, 3));
     assert_eq!(app.tag_learner.generation, 0, "a prune leaves what was learned");
-    app.usage_finished(ok(CacheId::TagWords, Kind::Clear, 3));
+    app.usage_finished(ok(CacheId::TAG_WORDS, Kind::Clear, 3));
     assert_eq!(app.tag_learner.generation, u64::MAX, "a clear: learning starts again");
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -108,7 +108,7 @@ fn a_finished_undo_prune_writes_again_the_histories_that_were_deleted_while_it_r
         std::fs::remove_file(e.path()).unwrap();
     }
     assert_eq!(crate::undo::stats_of_files(&d).entries, 0);
-    app.usage_finished(ok(CacheId::UndoHistories, Kind::Prune, 0));
+    app.usage_finished(ok(CacheId::UNDO_HISTORIES, Kind::Prune, 0));
     assert!(app.undo.has_pending(), "the history has to be written again");
     app.undo.flush_all();
     assert_eq!(crate::undo::stats_of_files(&d).entries, 1, "its file is back");
@@ -119,18 +119,18 @@ fn a_finished_undo_prune_writes_again_the_histories_that_were_deleted_while_it_r
 #[test]
 fn a_finished_job_says_so_always_for_a_clear_and_a_failure_and_for_a_prune_only_when_it_removed_something() {
     let (mut app, d) = test_app("usage-toasts");
-    app.usage_finished(ok(CacheId::DebugLog, Kind::Prune, 0));
+    app.usage_finished(ok(CacheId::DEBUG_LOG, Kind::Prune, 0));
     assert!(said(&app).is_empty(), "a prune that removed nothing is silent: {:?}", said(&app));
-    app.usage_finished(ok(CacheId::DebugLog, Kind::Prune, 2));
+    app.usage_finished(ok(CacheId::DEBUG_LOG, Kind::Prune, 2));
     assert_eq!(said(&app), ["Input debug log: cleanup removed 2 entries (20 bytes)."]);
     app.toasts.clear();
-    app.usage_finished(ok(CacheId::DebugLog, Kind::Clear, 0));
+    app.usage_finished(ok(CacheId::DEBUG_LOG, Kind::Clear, 0));
     assert_eq!(said(&app), ["Input debug log cleared: 0 bytes freed."], "a clear always says so");
     app.toasts.clear();
-    app.usage_finished(Finished { id: CacheId::DebugLog, kind: Kind::Prune, result: Err("busy".into()) });
+    app.usage_finished(Finished { id: CacheId::DEBUG_LOG, kind: Kind::Prune, result: Err("busy".into()) });
     assert_eq!(said(&app), ["Input debug log: the cleanup failed: busy"], "a failure always says so");
     app.toasts.clear();
-    app.usage_finished(Finished { id: CacheId::DebugLog, kind: Kind::Clear, result: Err("busy".into()) });
+    app.usage_finished(Finished { id: CacheId::DEBUG_LOG, kind: Kind::Clear, result: Err("busy".into()) });
     assert_eq!(said(&app), ["Input debug log: could not clear: busy"]);
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -197,7 +197,7 @@ fn job_016_the_rebuild_of_the_mail_index_is_a_task_that_cancel_stops_and_a_later
     assert_eq!(count(&store), 3);
     let wait_for_the_end = |app: &mut ShaleApp| {
         let start = Instant::now();
-        while app.usage.running(CacheId::MailIndex) {
+        while app.usage.running(CacheId::MAIL_INDEX) {
             app.usage_tick();
             assert!(start.elapsed() < Duration::from_secs(40), "the rebuild ends");
             std::thread::sleep(Duration::from_millis(10));
@@ -206,13 +206,13 @@ fn job_016_the_rebuild_of_the_mail_index_is_a_task_that_cancel_stops_and_a_later
     // the writer waits at a gate, so the rebuild is still queued while the registry is looked at
     assert!(app.busy.info(&MAIL_REBUILD).is_none());
     let gate = store.hold_writer();
-    app.usage_start(CacheId::MailIndex, Kind::Clear);
+    app.usage_start(CacheId::MAIL_INDEX, Kind::Clear);
     let task = app.busy.info(&MAIL_REBUILD).expect("the rebuild is listed while it runs");
     assert_eq!(task.label, "Rebuilding the mail index…");
     assert!(task.cancellable && !task.cancelling);
     assert!(app.busy.list().iter().any(|t| t.id == task.id), "the indicator lists it");
     // a second rebuild does not start: the task is the one already there
-    app.usage_start(CacheId::MailIndex, Kind::Clear);
+    app.usage_start(CacheId::MAIL_INDEX, Kind::Clear);
     assert_eq!(app.busy.list().len(), 1);
     // Cancel: the task stays until the job ends, then it is gone and the store is back
     assert!(app.busy.cancel(task.id));
@@ -225,7 +225,7 @@ fn job_016_the_rebuild_of_the_mail_index_is_a_task_that_cancel_stops_and_a_later
     assert_eq!(count(&store), 3, "stopped before any row went: the index is as it was");
     crate::mail::db::quick_check(&store.index_path()).expect("the index passes the integrity check");
     // a rebuild after Cancel is a new task with a fresh token and completes
-    app.usage_start(CacheId::MailIndex, Kind::Clear);
+    app.usage_start(CacheId::MAIL_INDEX, Kind::Clear);
     assert!(!app.busy.info(&MAIL_REBUILD).is_some_and(|t| t.cancelling));
     wait_for_the_end(&mut app);
     assert!(app.busy.info(&MAIL_REBUILD).is_none());

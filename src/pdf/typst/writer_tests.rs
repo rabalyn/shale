@@ -15,6 +15,14 @@ fn body(o: &Output) -> &str {
     o.source.split_once("\n)\n").map_or(o.source.as_str(), |(_, b)| b).trim_start_matches('\n')
 }
 
+// spec: EDIT-192
+#[test]
+fn edit_192_a_malformed_label_is_printed_as_written_and_a_warning() {
+    let o = typst("# T\n\n![[plot.png]]{#fig: A caption with spaces}\n", &template::THESIS, None);
+    assert!(o.warnings.iter().any(|w| w.contains("{#fig: A caption with spaces} is no label")), "{:?}", o.warnings);
+    assert!(typst("# T\n\n![[plot.png|A]]{#fig:a}\n", &template::THESIS, None).warnings.iter().all(|w| !w.contains("no label")));
+}
+
 // spec: TYP-001
 #[test]
 fn typ_001_the_first_heading_is_the_title_and_the_others_nest_from_it() {

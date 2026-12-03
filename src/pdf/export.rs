@@ -9,6 +9,7 @@
 use crate::busy::Cancel;
 use crate::drawing::{self, Element, Scene, View};
 use crate::markdown;
+use crate::pdf::diagram;
 use crate::pdf::export_fonts::{FontsAsk, Made};
 use crate::pdf::write::{restyle, Bookmark, Dest, Doc, FontKind, Image, Page, Rgba, TextStyle};
 use crate::theme;
@@ -798,6 +799,8 @@ pub(super) struct Writer<'a> {
     cancel: Option<Cancel>,
     /// the thesis syntax of the note: numbers, captions, citations and lists (PDF-032)
     thesis: Option<thesis::Thesis>,
+    /// what the layout has to tell the person: a diagram that is printed as its code (MERM-010)
+    pub(super) warnings: Vec<String>,
 }
 
 impl<'a> Writer<'a> {
@@ -827,6 +830,7 @@ impl<'a> Writer<'a> {
             inline_images: HashMap::new(),
             cancel: None,
             thesis: None,
+            warnings: Vec::new(),
         }
     }
     /// Whether Cancel was asked for: the layout stops before the next picture.
@@ -1294,6 +1298,10 @@ impl<'a> Writer<'a> {
                     i += 1;
                 }
                 i += 1;
+                if word == "mermaid" {
+                    self.diagram_block(rel, &code, base);
+                    continue;
+                }
                 self.code_block(&word, &code, base * 0.9);
                 self.y += base * 0.5;
                 continue;
@@ -1328,6 +1336,10 @@ impl<'a> Writer<'a> {
                     let ask = line_links[0].embed_ask();
                     let asked = ask.width;
                     let ref_w = opts.column();
+                    // a picture or PDF that is still an LFS pointer is not drawn (it cannot be read): the warning says so (SYNC-099)
+                    if crate::media::is_image(&t) || crate::pdf::view::is_pdf(&t) {
+                        self.warn_pointer(rel, &abs);
+                    }
                     if kind == FileKind::Drawing {
                         if let Ok(scene) = Scene::read_file(&abs) {
                             if let Some(b) = scene.bounds() {
@@ -1540,21 +1552,43 @@ impl<'a> Writer<'a> {
         places
     }
 
+    /// Say once that the file at `abs`, embedded in the note `rel`, is a Git LFS pointer that is not downloaded and so left out (SYNC-099).
+    fn warn_pointer(&mut self, rel: &Path, abs: &Path) {
+        if let Some(words) = crate::gitsync::lfs::not_downloaded_words(abs) {
+            let warning = format!("{}: {words}; it is left out", crate::vault::rel_to_string(rel));
+            if !self.warnings.contains(&warning) {
+                self.warnings.push(warning);
+            }
+        }
+    }
+
     /// The pictures of `text` that stand inside a line and can be read: each is made an image of
     /// the document once (PDF-030). The others stay their link text.
     fn inline_pictures(&mut self, vault: &Vault, rel: &Path, text: &str) -> HashMap<String, crate::reader::InlinePicture> {
         let links = Self::links_of(vault, rel, text);
+        let mut pointers: Vec<PathBuf> = Vec::new();
         let (doc, images) = (&mut self.doc, &mut self.inline_images);
-        crate::reader::pictures_in_lines(
+        let found = crate::reader::pictures_in_lines(
             text,
             &links,
             vault,
             |t| vault.resolve_media(t, Some(rel)),
             |abs| {
-                let known = images.entry(abs.to_path_buf()).or_insert_with(|| crate::limits::open_image(abs).map(|img| (doc.add_image(pdf_image(&img.to_rgba8())), Vec2::new(img.width() as f32, img.height() as f32))));
+                let known = images.entry(abs.to_path_buf()).or_insert_with(|| {
+                    let made = crate::limits::open_image(abs).map(|img| (doc.add_image(pdf_image(&img.to_rgba8())), Vec2::new(img.width() as f32, img.height() as f32)));
+                    if made.is_none() {
+                        pointers.push(abs.to_path_buf());
+                    }
+                    made
+                });
                 known.map(|(_, size)| (size, None))
             },
-        )
+        );
+        // a picture that cannot be read and is an LFS pointer is named in a warning (SYNC-099)
+        for abs in pointers {
+            self.warn_pointer(rel, &abs);
+        }
+        found
     }
 
     pub(super) fn line_size(&self, line: &[Piece]) -> f32 {
@@ -1806,6 +1840,35 @@ impl<'a> Writer<'a> {
                 self.code_block("", &lines, base * 0.9);
                 self.y += base * 0.5;
                 self.end_float();
+            }
+        }
+    }
+
+    /// A `mermaid` block (MERM-010): the diagram as vector paths and text in the light colours of the paper, at its size
+    /// on a screen and no wider than the text, or, when it cannot be drawn, the code block of PDF-007 with the line that
+    /// says why (as the reading view shows it) and a warning of the export.
+    fn diagram_block(&mut self, rel: &Path, code: &[&str], base: f32) {
+        match crate::mermaid::export::draw(&code.join("\n")) {
+            Ok(list) => {
+                let scale = diagram::scale(&list, self.cw(), (self.h - self.top - self.bottom) * 0.9);
+                let h = list.height * scale;
+                self.need(h + base * 0.8 + self.float_room());
+                self.begin_float();
+                let (x, y, fonts) = (self.left, self.y + base * 0.4, (self.opts.font, self.opts.code_font));
+                diagram::draw(self.p(), &list, x, y, scale, fonts.0, fonts.1);
+                self.y += h + base * 0.8;
+                self.end_float();
+            }
+            Err(why) => {
+                self.warnings.push(format!("{}: a diagram is printed as its code: {why}", crate::vault::rel_to_string(rel)));
+                self.code_block("mermaid", code, base * 0.9);
+                self.y += base * 0.2;
+                let font = self.opts.font;
+                let mut note = Piece::plain(&format!("Not drawn as a diagram: {why}."), base * 0.8, print_color(theme::Palette::shale().faint), false);
+                note.kind = font;
+                let (x, cw) = (self.left, self.cw());
+                self.paragraph(&[note], x, cw);
+                self.y += base * 0.5;
             }
         }
     }
@@ -2148,6 +2211,7 @@ fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpti
             w.doc.bookmarks.push(Bookmark { level: *level, title: label(*line, title), to: *to });
         }
     }
+    warnings.extend(std::mem::take(&mut w.warnings));
     tracing::info_span!("flow.pdf_export.write_pdf", peer = "pdf").in_scope(|| finish(w.doc, opts, warnings))
 }
 
@@ -2707,6 +2771,22 @@ pub(crate) mod tests {
         assert!(!c.contains(&hex("carousel")), "the callout word is not printed");
     }
 
+    // spec: PDF-047
+    #[test]
+    fn pdf_047_every_slide_of_a_carousel_is_printed_as_its_embed_is_alone() {
+        let (v, _d) = media_vault();
+        let slides = ["![[doc.pdf#page=2]]", "![[Notes and links]]", "![[clip.mp4]]", "![[Sketch.excalidraw]]", "![[tone.wav]]"];
+        let alone: Vec<(usize, String)> = slides.iter().map(|s| export_text(&v, &format!("{s}\n")).1).map(|c| (c.matches("/Im").count(), c)).collect();
+        assert!(alone[0].0 == 1 && alone[1].0 + alone[2].0 + alone[3].0 > 0, "the slides draw something: {:?}", alone.iter().map(|a| a.0).collect::<Vec<_>>());
+        let body: String = slides.iter().map(|s| format!("> {s}\n")).collect();
+        let (_, c) = export_text(&v, &format!("> [!carousel] Mixed\n{body}"));
+        assert_eq!(c.matches("/Im").count(), alone.iter().map(|a| a.0).sum::<usize>(), "the pictures of every slide, alone: {:?}", alone.iter().map(|a| a.0).collect::<Vec<_>>());
+        assert!(c.contains(&hex("Mixed")) && !c.contains(&hex("carousel")), "the title, never the callout word");
+        let (_, captioned) = export_text(&v, "> [!carousel] Mixed\n> ![[doc.pdf#page=2|Slidea]]\n> ![[Sketch.excalidraw|Slideb]]\n");
+        let at = |s: &str| captioned.find(&hex(s)).unwrap_or_else(|| panic!("{s:?} is not in the page"));
+        assert!(at("Mixed") < at("Slidea") && at("Slidea") < at("Slideb"), "title and captions in order");
+    }
+
     // spec: PDF-044
     #[test]
     fn pdf_044_a_callout_is_a_box_with_the_colours_of_its_type_the_title_and_the_body_and_a_folded_one_prints_open() {
@@ -2839,6 +2919,22 @@ pub(crate) mod tests {
         let line = |t: &str| image_sizes(&export_text(&v, t).0).len();
         assert_eq!(line("an icon ![[@Media/My Pics/wide.png]] here\n"), 1);
         assert_eq!(line("an icon ![[@Media/My Pics/gone.png]] here\n"), 0);
+    }
+
+    // spec: SYNC-099
+    #[test]
+    fn sync_099_pictures_and_pdfs_that_are_lfs_pointers_are_left_out_of_the_pdf_with_one_warning_each() {
+        let (mut v, d) = media_vault();
+        std::fs::write(d.join("photo.png"), crate::gitsync::lfs::test_pointer(4_000_000)).unwrap();
+        std::fs::write(d.join("plan.pdf"), crate::gitsync::lfs::test_pointer(2_000_000)).unwrap();
+        v.rescan();
+        let note = "![[photo.png]]\n\n![[plan.pdf]]\n\nan icon ![[photo.png]] in a line\n\n![[pic.png]]\n";
+        let made = export_note_until(&v, Path::new("Start here.md"), note, &ExportOptions::for_note(), None).unwrap();
+        assert_eq!(image_sizes(&made.bytes).len(), 1, "only the real picture is drawn");
+        let said = |name: &str| made.warnings.iter().filter(|w| w.contains(name) && w.contains("not downloaded")).count();
+        assert_eq!((said("photo.png"), said("plan.pdf")), (1, 1), "{:?}", made.warnings);
+        assert!(!made.warnings.iter().any(|w| w.contains("pic.png")), "{:?}", made.warnings);
+        assert!(!contents(&made.bytes).contains(&hex("oid sha256")), "the pointer's text is not in the PDF");
     }
 
     // spec: PDF-005
@@ -3301,6 +3397,56 @@ pub(crate) mod tests {
         let c = contents(&export_note(&v, rel, &long, &o).unwrap());
         assert!(c.contains(&format!("<{}> Tj", hex("    "))), "the tab is four spaces");
         assert!(c.matches(&rg(theme::Palette::shale().syntax(Kind::String))).count() >= 2, "the string goes on in its colour on the next row");
+    }
+
+    const FLOW: &str = "flowchart LR\n    A[Write] --> B{Link it?}\n    B -->|yes| C[Done]\n";
+
+    // spec: MERM-010
+    #[test]
+    fn merm_010_a_diagram_block_is_vector_paths_and_text_not_a_picture_and_not_its_code() {
+        let _in_process = crate::mermaid::export::InProcess::on();
+        let (v, _d) = vault();
+        let o = ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() };
+        let made = export_note_until(&v, Path::new("Notes and links.md"), &format!("Before\n\n```mermaid\n{FLOW}```\n\nAfter\n"), &o, None).unwrap();
+        let c = contents(&made.bytes);
+        assert!(c.contains(&hex("Write")) && c.contains(&hex("Link it?")) && c.contains(&hex("Done")), "the labels are text of the page");
+        assert!(c.contains(" m ") && c.contains(" l ") && c.contains("h B Q"), "the nodes are closed, filled and stroked paths");
+        assert!(!c.contains("/Im"), "no picture");
+        assert!(!c.contains(&hex("flowchart")), "the code is not printed");
+        assert!(c.contains(&hex("Before")) && c.contains(&hex("After")), "the text around it stays");
+        assert!(!made.warnings.iter().any(|w| w.contains("diagram")), "{:?}", made.warnings);
+        // in the light colours of the paper
+        let light = crate::mermaid::theme::Colors::light().node_fill.0;
+        let fill = format!("{:.3} {:.3} {:.3} rg", light[0] as f32 / 255.0, light[1] as f32 / 255.0, light[2] as f32 / 255.0);
+        assert!(c.contains(&fill), "{fill}");
+    }
+
+    // spec: MERM-010, MERM-003
+    #[test]
+    fn merm_010_a_diagram_that_cannot_be_drawn_is_its_code_block_with_a_line_and_a_warning() {
+        let _in_process = crate::mermaid::export::InProcess::on();
+        let (v, _d) = vault();
+        let o = ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() };
+        let made = export_note_until(&v, Path::new("Notes and links.md"), "```mermaid\nsequenceDiagram\nA-xB: hi\n```\n\nafter\n", &o, None).unwrap();
+        let c = contents(&made.bytes);
+        assert!(c.contains(&hex("sequenceDiagram")) && c.contains(&hex("A-xB: hi")), "the code is printed");
+        assert!(c.contains(&rg(theme::Palette::shale().code_bg)), "on the code background of PDF-007");
+        assert!(c.contains(&hex("Not")), "with the line that says why");
+        assert!(c.contains(&hex("after")));
+        assert_eq!(made.warnings.iter().filter(|w| w.contains("a diagram is printed as its code")).count(), 1, "{:?}", made.warnings);
+        assert!(made.warnings.iter().any(|w| w.starts_with("Notes and links.md: ")), "{:?}", made.warnings);
+    }
+
+    // spec: MERM-010
+    #[test]
+    fn merm_010_a_diagram_too_big_for_the_page_is_made_smaller_and_stays_on_one_page() {
+        let _in_process = crate::mermaid::export::InProcess::on();
+        let (v, _d) = vault();
+        let o = ExportOptions { title: false, page_numbers: false, ..ExportOptions::for_note() };
+        let chain: String = (0..40).map(|n| format!("    N{n}[Step {n}] --> N{}\n", n + 1)).collect();
+        let bytes = export_note(&v, Path::new("Notes and links.md"), &format!("```mermaid\nflowchart TD\n{chain}```\n"), &o).unwrap();
+        assert_eq!(render(&bytes).len(), 1, "one page");
+        assert!(contents(&bytes).contains(&hex("Step 39")));
     }
 
     // spec: EDIT-189

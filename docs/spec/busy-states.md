@@ -22,7 +22,7 @@ would leave a mess (JOB-006).
 |---|---|---|---|---|
 | Open a vault (`ShaleApp::open_vault_in_background`, `Vault::open`: read and index every note, NET-019) | thread (`app/vault_load.rs`); headless paths (screenshots, tests) read on the calling thread | yes: the result is ignored when it ends | the start screen: spinner, "Opening ‹folder›…" and Cancel | **IS NOW** (NET-019): task `vault-open` |
 | A close or switch of the vault that waits for a running sync (VAULT-036, VAULT-037) | none: a pending action that `vault_leave_tick` carries on each frame once the sync has ended (30 s at most, counted over frames) | yes: Cancel drops it and keeps the vault open | "Waiting for the sync to finish…" with Cancel in the indicator | **IS NOW**: task `vault-leave-wait` |
-| Rescan of the vault folder (every 3 s or longer, NET-013) | thread (`app/rescan.rs`) | no (the next scan is skipped while one runs) | nothing | **IS NOW** (JOB-022): task `vault-rescan`, "Reading the vault folder…", listed only when a scan takes longer than 2 s (a slow network share); no Cancel |
+| Rescan of the vault folder (when the file watcher reports a change, else every 30 s, or 3 s without a watcher, or longer, NET-013, NET-020, NET-021) | thread (`app/rescan.rs`) | no (the next scan is skipped while one runs) | nothing | **IS NOW** (JOB-022): task `vault-rescan`, "Reading the vault folder…", listed only when a scan takes longer than 2 s (a slow network share); no Cancel |
 | Vault check (names and outside links, VAULT-028, MEDIA-022) | thread | yes, between two folders | spinner and "Checking file names and links…" with Cancel, button off | **IS NOW** (JOB-012) |
 | Search in all notes (sidebar and picker, NAV-024, QUERY-014) | thread (`search_all/worker.rs`, one per window); a numbered query per queue, a newer one gives up the older (QUERY-017) | yes: Cancel in the indicator gives the running query up (the same flag the next keystroke sets); the last list stays | the last list stays, with a small spinner next to the source buttons (the list's own, QUERY-018) | **IS NOW** (JOB-038): task `search` per queue (picker, sidebar), "Searching…", listed only when a query runs longer than 2 s, with Cancel; the lanes of a board have none |
 | Reading dropped files, looking a mail up in Thunderbird's folders (`app/drops.rs`) | thread | no | the hint at the bottom of the window | **IS NOW** (JOB-023): one task per read, "Reading the dropped files…"; no Cancel |
@@ -44,7 +44,8 @@ would leave a mess (JOB-006).
 | Action | Runs today | Stop | Shows today | Registry |
 |---|---|---|---|---|
 | Git sync (`gitsync::sync`, every interval and "Sync now", SYNC-002) | thread | unsafe (between commit and push) | spinner and the text, "Sync now" off | **IS NOW** (JOB-011): "Syncing with git…" |
-| Store media with Git LFS (SYNC-017) | thread | unsafe | spinner and the text, button off | **IS NOW** (JOB-011): "Setting up Git LFS…" |
+| Store pictures, PDFs and media with Git LFS (SYNC-017) | thread | unsafe | spinner and the text, button off | **IS NOW** (JOB-011): "Setting up Git LFS…" |
+| Move existing pictures and PDFs to Git LFS: the count, then the one commit (SYNC-100) | thread | unsafe | spinner and the text, button off | **IS NOW** (JOB-011): "Counting the pictures and PDFs stored as plain files…", "Moving pictures and PDFs to Git LFS…" |
 | LFS download of a file or of the vault (SYNC-020) | thread, one at a time, a queue behind it | no (`git lfs pull` writes the files itself) | the player's busy card; spinner and text in Settings → Sync | **IS NOW** (JOB-026): "Downloading ‹file› from Git LFS…" |
 | File history: snapshot, thinning and queries (HIST) | thread (`app/history.rs`) | no (a snapshot waits for the tree lock) | the panel's "Reading the history…" with a spinner | **IS NOW** (JOB-025), listed in the indicator after 2 s (JOB-024) |
 | Turn-on wizard: detect, test sync, provider calls, move out, Advanced connect (SYNC-047…) | thread (`gitsync/wizard`) | dialog calls: yes, at the next safe point (before the token is kept, the key or repository made); the move out and Advanced connect: no | spinner and text on the wizard page and in Settings → Sync, Next off | **IS NOW** (JOB-027): closing the dialog stops its call (JOB-010) |
@@ -61,6 +62,8 @@ would leave a mess (JOB-006).
 | `shale export pdf` (BOOK-011) | the main thread, no window | no | the terminal | out of scope (no window) |
 | Publish the vault as a site (`site_export/publish.rs`, SITE-065) | thread (`site_export/job.rs`), git as child processes | yes: Cancel kills the running git; the remote's branch is changed only by the last push | spinner, "Publishing the site…", the step ("Writing the site…", "Uploading the media files…") and Cancel; the button is off | **IS NOW**: task `site-publish` |
 | Look at who published the target last (SITE-072) | thread | yes | spinner and "Looking at the publish target…" in Settings → Publishing; listed in the indicator after 2 s | **IS NOW** (JOB-022): task `site-publish-look` |
+| Push the vault to an XWiki (`xwiki_export/job.rs`, XWIKI-046) | thread, HTTP through `http_curl.rs` (curl) | yes: Cancel stops it between two pages; a page under way is done | spinner, "Pushing to the XWiki…" and the page that is under way in Settings → Publishing, with Cancel; listed in the indicator | **IS NOW** (JOB-003): task `xwiki-push` |
+| Check the connection to the XWiki (XWIKI-045) | thread | yes | spinner and "Checking the XWiki…" in Settings → Publishing, with Cancel | **IS NOW** (JOB-003): task `xwiki-check` |
 | `shale publish site` (SITE-066) | the main thread, no window | no | the terminal: the steps on stderr | out of scope (no window) |
 
 ## Import
@@ -105,7 +108,7 @@ would leave a mess (JOB-006).
 | Social accounts: opening the sign-in page, sign-in, new sign-in (`social/accounts_ui.rs`) | thread | yes: before each request and before the secret is stored; no partial token is kept; closing the dialog stops it | the task with its text and Cancel in the dialog's footer | **IS NOW** (JOB-037): "Opening the sign-in page of ‹server›…", "Signing in to ‹server›…" |
 | Social: list of feeds, a conversation, marking notifications read, reactions, votes, sending, scheduled posts (SOC) | thread | no | spinner in the card, box or list that asked | not tasks: they belong to their card or box (SOC-045, SOC-050, SOC-055, SOC-062, SOC-064) |
 | CalDAV: saving, moving or deleting an event (CAL-003) | thread (`calendar/store.rs`) | no | spinner in the event dialog | not a task: it belongs to the event dialog |
-| Social images (`social/images.rs`) | worker threads | no | a placeholder | not a task: it belongs to its picture |
+| Social images (`image_cache.rs`) | worker threads | no | a placeholder | not a task: it belongs to its picture |
 
 ## Chat: sending (built, #847, CHAT-529)
 

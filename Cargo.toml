@@ -6,6 +6,15 @@ license = "GPL-3.0-or-later"
 description = "A native Rust notes vault with wiki links, drawings, tasks and a graph"
 default-run = "shale"
 
+# The protocol crate (EXT-003, ADR-0056) is a member, and a default member, so a plain `cargo test`, `cargo nextest run`
+# and `cargo clippy` (scripts/land.sh, CI) build and test it too. `crates/test-dir` is a path dependency of the
+# tests; it stays out of the workspace (`exclude`), so `cargo fmt --check` keeps skipping it as before.
+# `tools/matrix-seed` has a workspace of its own.
+[workspace]
+members = ["crates/shale-source-protocol"]
+exclude = ["crates/test-dir"]
+default-members = [".", "crates/shale-source-protocol"]
+
 # the console launcher of Windows, shipped as `shale.com` (CLI-009); outside `src/` on purpose
 [[bin]]
 name = "shale-com"
@@ -46,6 +55,10 @@ two-face = { version = "0.5.2", default-features = false, features = ["syntect-f
 # the reader of `.base` files (QUERY-044), already built for hayagriva; used in `bases/read.rs` only, which is where a swap would go
 serde_yaml = "=0.9.34"
 toml = { version = "1", default-features = false, features = ["parse", "display", "serde"] }
+# the Mermaid parser and layout (MERM-001, ADR-0057): always built in, no cargo feature; `default-features = false` leaves out its CLI and PNG output. Pinned: 0.x, one maintainer
+mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
+# the PNG of a Mermaid diagram for the Word export (MERM-013): it draws the SVG file of the diagram; text only (the fonts are Shale's own), no raster images; already in the tree through typst-pdf
+resvg = { version = "0.47", default-features = false, features = ["text"] }
 fontdb = { version = "0.24", default-features = false, features = ["fs", "memmap", "fontconfig"] }
 # spans that mark the steps of a flow (DEV-026); no subscriber is installed outside tests, so they cost nothing
 tracing = { version = "0.1", default-features = false, features = ["std"] }
@@ -87,6 +100,8 @@ matrix-sdk-base = { version = "0.20", default-features = false, features = ["e2e
 mime = { version = "0.3", optional = true }
 # the streams of the room list and of the timelines (`StreamExt`)
 futures-util = { version = "0.3", default-features = false, optional = true }
+# the file watching of the vault (VAULT-005, DATA-002, #926): inotify, FSEvents, ReadDirectoryChangesW; CC0-1.0, no default feature is turned off (the macOS one is the FSEvents backend)
+notify = "9"
 
 [features]
 # The benchmark harness (BUILD-038): `shale --bench`, scenarios, a counting allocator, comparison and
@@ -105,6 +120,10 @@ matrix = ["dep:matrix-sdk", "dep:matrix-sdk-base", "dep:matrix-sdk-ui", "dep:fut
 [dev-dependencies]
 # unique temp folders for tests (DEV-052)
 test-dir = { path = "crates/test-dir" }
+# the host side of the extension API (src/extension, EXT-001, ADR-0056) is built for tests only until the first real
+# extension starts it (step 4, Zammad on the protocol); that change moves this to [dependencies] and drops the
+# `#[cfg(test)]` of `mod extension`
+shale-source-protocol = { path = "crates/shale-source-protocol" }
 # the time zone database that Windows builds bundle (below): the tests read it on every system
 jiff-tzdb = "1"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
@@ -171,8 +190,8 @@ libc = "0.2"
 jiff-tzdb = "1"
 # system notifications of Windows (NOTIF-158): the toast; without the D-Bus code, which only Linux needs
 notify-rust = { version = "4.19", default-features = false }
-# the few Win32 calls Shale needs: no-replace rename, VirtualLock, local time zone, opening files, the parent console, owner-only access lists
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# the few Win32 calls Shale needs: the keyboard layout (KEY-071), no-replace rename, VirtualLock, local time zone, opening files, the parent console, owner-only access lists
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_ErrorReporting", "Win32_System_JobObjects", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # drag and drop from other programs on Wayland (the window toolkit only does it on X11)

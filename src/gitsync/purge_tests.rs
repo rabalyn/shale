@@ -379,10 +379,22 @@ fn a_redaction_names_only_plain_notes_and_files_below_the_media_folder_or_the_tr
         assert!(note_path(bad).is_none(), "{bad:?}");
     }
     for ok in [PIC, ".trash/2026-11-28/z_media/a.png"] {
-        assert!(file_path(ok).is_some(), "{ok}");
+        assert!(file_path(ok, &crate::media::MediaFolder::default(), "addons").is_some(), "{ok}");
     }
     for bad in ["", "z_media", "z_media/../x", "../z_media/a.png", "Notes/a.png", "x.png", absolute.as_str(), ".git/HEAD"] {
-        assert!(file_path(bad).is_none(), "{bad:?}");
+        assert!(file_path(bad, &crate::media::MediaFolder::default(), "addons").is_none(), "{bad:?}");
+    }
+}
+
+// spec: VAULT-053, SEC-032
+#[test]
+fn a_redaction_may_remove_files_below_the_chosen_media_folder_and_the_old_default_but_not_the_folder_itself() {
+    let media = crate::media::MediaFolder { dir: "Pics/chat".into(), dated: false };
+    for ok in ["Pics/chat/a.png", "Pics/chat/2026/a.png", "z_media/2026/11/a.png", ".trash/x/a.png"] {
+        assert!(file_path(ok, &media, "addons").is_some(), "{ok}");
+    }
+    for bad in ["Pics/chat", "Pics", "Pics/other.png", "z_media", "Pics/chat/../x.png", "Other/Pics/chat/a.png"] {
+        assert!(file_path(bad, &media, "addons").is_none(), "{bad:?}");
     }
 }
 
@@ -433,4 +445,38 @@ fn a_marker_of_a_remote_that_was_not_rewritten_is_not_taken_in_and_deletes_nothi
     assert_eq!(read(&d.b, "z_media/mine.png"), "the device's own file");
     let applied = d.env.git.run(&d.b, &[OsStr::new("config"), OsStr::new("--get-all"), OsStr::new("shale.rewriteApplied")]).unwrap();
     assert!(!String::from_utf8_lossy(&applied.stdout).contains("feedfeed"), "the marker is not taken in");
+}
+
+// spec: SEC-032, CHAT-444, ADDON-019
+#[test]
+fn sec_032_chat_444_a_file_below_the_addons_folder_may_be_removed_by_a_redaction_and_one_outside_it_may_not() {
+    let media = crate::media::MediaFolder::default();
+    for ok in ["addons/Chat/data/2026/12/Day files/a.png", "addons/Mail/data/2026/12/x.pdf"] {
+        assert!(file_path(ok, &media, "addons").is_some(), "{ok}");
+    }
+    for bad in ["addons", "addons/../x.png", "Other/a.png", "addons-old/a.png", "Notes/a.png"] {
+        assert!(file_path(bad, &media, "addons").is_none(), "{bad:?}");
+    }
+    assert!(file_path("addons/Chat/data/a.png", &media, "").is_none(), "no usable addons folder: only z_media/ and the trash");
+    assert!(file_path("Quellen/Chat/data/a.png", &media, "Quellen").is_some(), "the setting names the folder");
+    // the vault's own setting is read, and the file is removed; a link below the folder is not followed
+    let d = test_dir::TestDir::new("purge-addons-file");
+    let vault = d.join("vault");
+    let file = "addons/Chat/data/2026/12/Day files/a.png";
+    fs::create_dir_all(vault.join("addons/Chat/data/2026/12/Day files")).unwrap();
+    fs::write(vault.join(file), "png").unwrap();
+    fs::write(vault.join("addons/Chat/data/2026/12/Day files/keep.png"), "png").unwrap();
+    assert_eq!(addons_of(&vault), "addons");
+    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![file.into()] };
+    scrub_tree(&vault, &[r]).unwrap();
+    assert!(!vault.join(file).exists() && vault.join("addons/Chat/data/2026/12/Day files/keep.png").exists());
+    // another addons folder from the vault's settings
+    fs::create_dir_all(vault.join(".shale")).unwrap();
+    fs::write(vault.join(".shale/settings.json"), "{\"version\": 1, \"addons_folder\": \"Quellen\"}").unwrap();
+    assert_eq!(addons_of(&vault), "Quellen");
+    fs::create_dir_all(vault.join("Quellen/Chat/data")).unwrap();
+    fs::write(vault.join("Quellen/Chat/data/b.png"), "png").unwrap();
+    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec!["Quellen/Chat/data/b.png".into(), file.into()] };
+    scrub_tree(&vault, &[r]).unwrap();
+    assert!(!vault.join("Quellen/Chat/data/b.png").exists());
 }

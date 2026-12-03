@@ -6,6 +6,7 @@
 //! then `keymap.poll(input, scope)` in the code of that scope already returns it. A sequence is
 //! a default like `"Space f f"`; a new scope is a variant of [`Scope`] plus its name.
 
+use crate::keymap_view::Layout;
 use eframe::egui::{Event, InputState, Key, Modifiers};
 use std::collections::{BTreeMap, HashMap};
 
@@ -318,6 +319,7 @@ actions! {
     NoteWebLink => "note.web_link", "Note: Web link button", NoteView, ["Alt+W"];
     NoteEmbed => "note.embed", "Note: Embed button (opens the file picker)", NoteView, ["Alt+M"];
     NoteCarousel => "note.carousel", "Note: Image carousel button (a carousel callout with a picture)", NoteView, [];
+    NoteCallout => "note.callout", "Note: Callout button (opens its menu of the callout types)", NoteView, [];
     NoteClear => "note.clear", "Note: Clear formatting button", NoteView, ["Alt+X"];
     // The buttons of the thesis bar (EDIT-130 to EDIT-132, EDIT-150): definable, with no default key
     NoteCite => "note.cite", "Note: Insert citation button (thesis bar; opens the picker of keys)", NoteView, [];
@@ -367,6 +369,7 @@ actions! {
     TreeNextFolder => "files.next_folder", "Next folder", FileList, ["Ctrl+J"];
     TreePrevFolder => "files.prev_folder", "Previous folder", FileList, ["Ctrl+K"];
     TreeToggleFolder => "files.toggle_folder", "Open or close the folder", FileList, ["Space"];
+    TreeInsertLink => "files.insert_link", "Insert a link to the file into the open note", FileList, ["L"];
     HitNext => "search.next_hit", "Next hit", SearchResults, ["J", "Down"];
     HitPrev => "search.prev_hit", "Previous hit", SearchResults, ["K", "Up"];
     HitNextFile => "search.next_file", "First hit of the next file or group", SearchResults, ["Ctrl+J"];
@@ -432,13 +435,31 @@ impl Action {
     }
 
     /// The default keys on Linux and Windows, or on macOS when `mac`; none on Windows (`windows`) for an action that
-    /// has no key there.
-    fn defaults_for(self, mac: bool, windows: bool) -> Vec<Binding> {
+    /// has no key there; on a `layout` that types the default key only with AltGr, the key of `altgr_default` (KEY-069).
+    fn defaults_for(self, mac: bool, windows: bool, layout: Option<Layout>) -> Vec<Binding> {
         if (mac && self.is_alt_key()) || (windows && self.is_unbound_on_windows()) {
             return vec![];
         }
-        let texts = if mac { self.mac_defaults().unwrap_or(self.def().defaults) } else { self.def().defaults };
+        let own = if mac { self.mac_defaults().unwrap_or(self.def().defaults) } else { self.def().defaults };
+        let texts = layout.and_then(|l| self.altgr_default(mac, l)).unwrap_or(own);
         texts.iter().map(|d| Binding::parse(d).expect("the defaults in DEFS are valid")).collect()
+    }
+
+    /// The default keys of a layout that types the key of the default (a bracket, the backslash) only with AltGr, which is
+    /// Ctrl+Alt on Windows and cannot be pressed with Ctrl or Alt there; the other layouts keep the default (KEY-069).
+    /// Every key here is typed with no modifier on the layouts it is for (a test checks it with the tables of the
+    /// layouts) and is free on every system.
+    pub fn altgr_default(self, mac: bool, layout: Layout) -> Option<&'static [&'static str]> {
+        use Layout::{French, German, Italian, Nordic, Spanish};
+        let on = |layouts: &[Layout]| layouts.contains(&layout);
+        match self {
+            Action::SplitRight if on(&[German, French, Spanish, Nordic]) => Some(&["Ctrl+F6"]),
+            Action::MailAttNext if on(&[German, French, Spanish, Italian, Nordic]) => Some(&["N"]),
+            // the brackets of macOS (KEY-019)
+            Action::Back if mac && on(&[German, French, Spanish, Italian, Nordic]) => Some(&["Ctrl+Alt+Z"]),
+            Action::Forward if mac && on(&[German, French, Spanish, Italian, Nordic]) => Some(&["Ctrl+Alt+X"]),
+            _ => None,
+        }
     }
 
     /// The defaults of macOS where they differ from the table, because the app menu or the system
@@ -532,6 +553,8 @@ pub struct Keymap {
     mac: bool,
     /// Windows: an action that has no default key there starts unbound (`Action::is_unbound_on_windows`).
     windows: bool,
+    /// The keyboard layout of the person, once known: it gives some actions another default (`Action::altgr_default`, KEY-069).
+    layout: Option<Layout>,
     /// The chords typed so far of an unfinished sequence, per scope, and the time (egui seconds)
     /// of the last one (KEY-009).
     pending: HashMap<Scope, (Vec<Chord>, f64)>,
@@ -559,7 +582,23 @@ impl Keymap {
     }
 
     fn on(mac: bool, windows: bool) -> Keymap {
-        Keymap { custom: BTreeMap::new(), mac, windows, pending: HashMap::new(), recording: false }
+        Keymap { custom: BTreeMap::new(), mac, windows, layout: None, pending: HashMap::new(), recording: false }
+    }
+
+    /// This keymap for a keyboard layout (KEY-069): the defaults that the layout types only with AltGr are the other ones.
+    pub fn with_layout(mut self, layout: Option<Layout>) -> Keymap {
+        self.layout = layout;
+        self
+    }
+
+    /// The layout the defaults are for, `None` when it is not known.
+    pub fn layout(&self) -> Option<Layout> {
+        self.layout
+    }
+
+    /// Use the defaults of `layout` from now on (KEY-069); what the person set stays as it is.
+    pub fn set_layout(&mut self, layout: Layout) {
+        self.layout = Some(layout);
     }
 
     /// The keymap for the saved changes (`"id" -> ["binding", …]`). What is unknown, unreadable
@@ -600,7 +639,18 @@ impl Keymap {
     }
 
     pub fn bindings(&self, a: Action) -> Vec<Binding> {
-        self.custom.get(&a).cloned().unwrap_or_else(|| a.defaults_for(self.mac, self.windows))
+        self.custom.get(&a).cloned().unwrap_or_else(|| self.defaults(a))
+    }
+
+    /// The defaults of `a` here: those of the layout (KEY-069), unless a key the person set is one of them, which
+    /// keeps its action.
+    fn defaults(&self, a: Action) -> Vec<Binding> {
+        let own = a.defaults_for(self.mac, self.windows, self.layout);
+        let plain = a.defaults_for(self.mac, self.windows, None);
+        if own != plain && self.custom.iter().any(|(other, bs)| *other != a && bs.iter().any(|b| own.contains(b))) {
+            return plain;
+        }
+        own
     }
 
     /// The single-chord Alt key of `a` (Alt without Ctrl or Shift), the one the badges and underlines show
@@ -777,7 +827,7 @@ impl Keymap {
 
     /// Keep these bindings of `a` as a change, or forget the change when they are the defaults.
     fn store(&mut self, a: Action, all: Vec<Binding>) {
-        if a.defaults_for(self.mac, self.windows) == all {
+        if self.defaults(a) == all {
             self.custom.remove(&a);
         } else {
             self.custom.insert(a, all);
@@ -881,8 +931,8 @@ mod tests {
         let mut ids = std::collections::HashSet::new();
         for d in DEFS {
             assert!(ids.insert(d.id), "double id {}", d.id);
-            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169) have no default key
-            assert!(!d.defaults.is_empty() || d.action.is_thesis_button() || d.action == Action::NoteCarousel, "{} has no default", d.id);
+            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169) and the callout button (EDIT-200) have no default key
+            assert!(!d.defaults.is_empty() || d.action.is_thesis_button() || matches!(d.action, Action::NoteCarousel | Action::NoteCallout), "{} has no default", d.id);
             for text in d.defaults.iter().chain(d.action.mac_defaults().unwrap_or(&[])) {
                 let bind = Binding::parse(text).unwrap_or_else(|e| panic!("{}: {e}", d.id));
                 assert_eq!(bind.to_text(), *text, "defaults are written the way they are stored");
@@ -910,9 +960,9 @@ mod tests {
             };
             assert_eq!(mac.display(d.action), on_mac, "{}", d.id);
         }
-        assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1);
+        assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1);
         assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::ChatBox).count(), 4);
-        assert_eq!(DEFS.len(), 39 + 37 + 7 + 12 + 7 + 27 + 5 + 8 + 4 + 2 + 3 + 1 + 1 + 4);
+        assert_eq!(DEFS.len(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1);
     }
 
     // spec: KEY-014
@@ -1272,7 +1322,7 @@ mod tests {
         let k2 = Keymap::from_overrides_for(&loaded.keybindings, false);
         assert_eq!(k2.bindings(Action::FocusSidebar), vec![b("Ctrl+Alt+B")]);
         assert_eq!(k2.bindings(Action::TreeToggleFolder), vec![b("Space f f")]);
-        assert_eq!(k2.bindings(Action::FocusEditor), Action::FocusEditor.defaults_for(false, false));
+        assert_eq!(k2.bindings(Action::FocusEditor), Action::FocusEditor.defaults_for(false, false, None));
         // a file without the field means all defaults
         cfg.keybindings.clear();
         assert!(Keymap::from_overrides_for(&cfg.keybindings, false).overrides().is_empty());

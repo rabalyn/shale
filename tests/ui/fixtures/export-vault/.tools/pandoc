@@ -1,0 +1,7 @@
+#!/bin/sh
+# a stand-in for pandoc (tests/ui/exports.conf): it knows its version and fails on everything else with a message
+case "$1" in
+  --version) echo "pandoc 3.1.0 (stand-in for the UI tests)"; exit 0 ;;
+esac
+echo "pandoc: the stand-in for the UI tests does not convert anything" >&2
+exit 1

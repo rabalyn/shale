@@ -33,12 +33,13 @@ wait_for() { # host port seconds
 }
 
 # no container started below may keep the lock's file descriptor (7): a daemon that outlived the script would hold the lock
-case "${1:-}" in up|down|reset) . ../env-lock.sh; shale_env_lock ;; esac
+case "${1:-}" in up|down|reset) . ../env-lock.sh; . ../env-up.sh; shale_env_lock ;; esac
 
 case "${1:-}" in
   up)
     ./setup-certs.sh
-    $COMPOSE -f compose.yaml up -d 7>&-
+    # shellcheck disable=SC2086 # COMPOSE is a command and its words
+    shale_env_limited "${COMPOSE%% *}" shale-caldav-env $COMPOSE -f compose.yaml up -d 7>&-
     wait_for 127.0.0.1 15232 90 || { echo "Radicale did not come up on 127.0.0.1:15232 (see: $0 logs)" >&2; exit 1; }
     echo "CalDAV test environment is up. See tests/caldav-env/README.md for the account."
     ;;

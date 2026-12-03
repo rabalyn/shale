@@ -1729,7 +1729,7 @@ mod tests {
         let entry = crate::social::demo::account();
         w.app.cfg.social_accounts = vec![entry.clone()];
         w.app.social.load_demo(&entry);
-        let mut p = crate::social::tests::post("b1", "bob", crate::calendar::time::now() - 600, None);
+        let mut p = crate::social::tests::post("b1", "bob", crate::time::now() - 600, None);
         p.text_markdown = "banana republic".into();
         w.app.social.index.add(&entry.account.id, "home", &[p]);
     }
@@ -2145,7 +2145,32 @@ mod tests {
         w.press(Key::Tab, Modifiers::NONE);
         assert_eq!(solo(&w), None, "the old key does nothing");
         w.press(Key::S, CTRL_ALT);
-        assert_eq!(solo(&w), Some(crate::search_sources::Kind::Notes));
+        assert_eq!(solo(&w), Some(crate::search_sources::Kind::NOTES));
+    }
+
+    // spec: NAV-055
+    #[test]
+    fn nav_055_a_scripted_tab_in_one_frame_solos_the_next_source_and_the_first_one_is_notes() {
+        let mut w = vim_note("tab-script");
+        with_post(&mut w);
+        space_f_g(&mut w);
+        search_for(&mut w, "banana");
+        // (the `--keys` script gives the press and the release of a key in one frame)
+        let tab = |w: &mut W| {
+            let (key, modifiers) = (Key::Tab, Modifiers::NONE);
+            w.frame(vec![Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers }, Event::Key { key, physical_key: Some(key), pressed: false, repeat: false, modifiers }]);
+            settle_until(w, "the picker lists the solo", |w| picker(w).listed_for() == Some(picker(w).query.as_str()));
+        };
+        // no mail store and no chat: the first Tab is Notes (the list keeps its note lines, as it had them
+        // all before: the first Tab changes the buttons, not the list), the second is Posts
+        tab(&mut w);
+        assert_eq!(picker(&w).filter.solo, Some(crate::search_sources::Kind::NOTES));
+        assert_eq!(groups_of(picker_rows(&w)), ["Notes"]);
+        tab(&mut w);
+        assert_eq!(picker(&w).filter.solo, Some(crate::search_sources::Kind::POSTS));
+        assert_eq!(groups_of(picker_rows(&w)), ["Posts"]);
+        tab(&mut w);
+        assert_eq!(picker(&w).filter.solo, None, "back to the default selection");
     }
 
     // spec: NAV-055

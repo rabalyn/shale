@@ -32,7 +32,7 @@ fn count(p: &Played) -> usize {
 
 /// The local minute of the day at `utc`, so that a window can be built around it in any time zone.
 fn minute_of(utc: i64) -> u32 {
-    (crate::calendar::time::utc_to_local(utc).1.rem_euclid(86_400) / 60) as u32
+    (crate::time::utc_to_local(utc).1.rem_euclid(86_400) / 60) as u32
 }
 
 fn clock_text(minute: u32) -> String {
@@ -53,8 +53,8 @@ fn notif_121_every_source_but_the_timer_has_a_sound_setting_and_only_calendar_ri
     for s in [&d.sounds.tasks, &d.sounds.feeds, &d.sounds.mail, &d.sounds.chat] {
         assert_eq!((s.sound, s.sound_file.as_ref(), s.gain()), (SoundChoice::None, None, 0.6));
     }
-    for s in Source::ALL {
-        assert_eq!(s.sound(&d.sounds).is_some(), s != Source::Timer, "{s:?}");
+    for s in Source::all() {
+        assert_eq!(s.sound(&d.sounds).is_some(), s != Source::TIMER, "{s:?}");
     }
     let (c, _) = crate::config::Config::parse_text("[notifications.sounds.mail]\nsound = \"file\"\nsound_file = \"ding.wav\"\nvolume = 0.25\n").unwrap();
     assert_eq!((c.notifications.sounds.mail.sound, c.notifications.sounds.mail.volume), (SoundChoice::File, 0.25));
@@ -133,12 +133,12 @@ fn notif_124_never_more_than_one_sound_within_three_seconds() {
 fn notif_125_the_timer_notification_never_plays_a_sound_of_its_own() {
     let (mut n, _, played) = ringing();
     let mut timer = inc("Pomodoro", "Focus ended", "t1");
-    timer.source = Source::Timer;
+    timer.source = Source::TIMER;
     timer.target = Target::Timer;
     n.post(timer, false);
-    assert_eq!((count(&played), n.banners.len(), n.sound_for(Source::Timer).is_none()), (0, 1, true), "its banner shows, its phase sound is the timer's own");
+    assert_eq!((count(&played), n.banners.len(), n.sound_for(Source::TIMER).is_none()), (0, 1, true), "its banner shows, its phase sound is the timer's own");
     n.policy.dnd.manual = true;
-    assert!(n.hushed(Source::Timer), "do not disturb holds the banner of the timer too");
+    assert!(n.hushed(Source::TIMER), "do not disturb holds the banner of the timer too");
 }
 
 // spec: NOTIF-131
@@ -170,7 +170,7 @@ fn notif_131_the_window_and_the_switch_make_do_not_disturb() {
     clock.fetch_add(3 * 3600, Ordering::SeqCst);
     assert!(!n.dnd_on());
     n.policy.dnd.manual = true;
-    assert!(n.dnd_on() && n.hushed(Source::Mail), "the switch needs no window");
+    assert!(n.dnd_on() && n.hushed(Source::MAIL), "the switch needs no window");
 }
 
 // spec: NOTIF-133, NOTIF-137
@@ -180,7 +180,7 @@ fn notif_133_while_do_not_disturb_is_on_a_notification_is_only_listed() {
     n.policy.dnd.manual = true;
     n.post(inc("Plan", "quiet", "q1"), false);
     assert_eq!((n.entries().count(), n.unread(), n.banners.len(), count(&played)), (1, 1, 0, 0), "listed and unread, no banner, no sound");
-    assert!(n.hushed(Source::Tasks) && n.sound_for(Source::Tasks).is_some(), "what an OS backend asks");
+    assert!(n.hushed(Source::TASKS) && n.sound_for(Source::TASKS).is_some(), "what an OS backend asks");
     // dedup works as before
     n.post(inc("Plan", "quiet", "q1"), false);
     assert_eq!(n.entries().count(), 1);
@@ -198,7 +198,7 @@ fn notif_135_calendar_reminders_can_break_through() {
     n.policy.sounds.calendar = SourceSound::new(SoundChoice::Chime);
     n.policy.dnd.manual = true;
     let mut reminder = inc("Work", "Standup", "c1");
-    reminder.source = Source::Calendar;
+    reminder.source = Source::CALENDAR;
     reminder.target = Target::Calendar;
     n.post(reminder.clone(), false);
     assert_eq!((n.banners.len(), count(&played)), (0, 0), "held back by default");
@@ -206,7 +206,7 @@ fn notif_135_calendar_reminders_can_break_through() {
     reminder.keys = vec!["c2".into()];
     n.post(reminder, false);
     assert_eq!((n.banners.len(), count(&played)), (1, 1), "the chime of the calendar and its banner");
-    assert!(n.hushed(Source::Tasks) && !n.hushed(Source::Calendar));
+    assert!(n.hushed(Source::TASKS) && !n.hushed(Source::CALENDAR));
 }
 
 // spec: NOTIF-132
@@ -276,7 +276,7 @@ fn notif_141_the_tab_has_a_sound_row_for_four_sources_and_the_dnd_section() {
     // a change applies at once
     app.cfg.notifications.sounds.tasks.sound = SoundChoice::Chime;
     hl.frames(&mut app, 1);
-    assert!(app.notify.sound_for(Source::Tasks).is_some());
+    assert!(app.notify.sound_for(Source::TASKS).is_some());
 }
 
 // spec: NOTIF-142

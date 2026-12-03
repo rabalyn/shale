@@ -1,0 +1,4 @@
+# KEY-007: a binding that differs from the default, one for an action that does not exist (ignored).
+[keybindings]
+"global.focus_sidebar" = ["Ctrl+Alt+B"]
+"no.such.action" = ["Ctrl+Alt+Q"]

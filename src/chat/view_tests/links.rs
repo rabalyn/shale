@@ -27,7 +27,7 @@ fn listed(h: &mut H) -> Vec<String> {
 
 /// What the editor's `[[` list shows for this query, all of it.
 fn editors(h: &H, q: &str) -> Vec<String> {
-    crate::link_assist::note_items(h.vault.as_ref().unwrap(), q, &|_| true).into_iter().map(|(label, _)| label).collect()
+    crate::link_assist::note_items(h.vault.as_ref().unwrap(), q, false, &|_| true).into_iter().map(|(label, _)| label).collect()
 }
 
 fn open(h: &mut H) -> bool {
@@ -49,7 +49,7 @@ fn chat_540_two_brackets_list_the_editors_notes_and_files_and_a_pick_writes_the_
     // a file is listed once the name has its extension begun, as in the editor
     let (mut h, _s) = typing("chat-540-file", NOTES, "see [[Report.p");
     assert_eq!(listed(&mut h), editors(&h, "Report.p"));
-    assert_eq!(listed(&mut h), ["Report.pdf"], "a file of the vault is listed");
+    assert_eq!(listed(&mut h), ["Report.pdf  ·  PDF"], "a file of the vault is listed");
     // Tab takes the entry: the link is written and the cursor goes behind it
     tap(&mut h, egui::Key::Tab, Modifiers::NONE);
     h.frame(vec![Event::Text(" ok".into())]);

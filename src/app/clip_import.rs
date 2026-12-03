@@ -82,6 +82,10 @@ impl ShaleApp {
         }
         let Some(spool) = self.clip_import.spool.clone() else { return };
         ctx.request_repaint_after(LOOK_EVERY);
+        // the clips stay in the spool while the clip folder is moved, or laid out by a newer Shale (ADDON-028)
+        if self.sources_blocked().is_some() {
+            return;
+        }
         if !self.clip_import.due(Instant::now()) {
             return;
         }
@@ -91,7 +95,7 @@ impl ShaleApp {
         let Some(task) = self.busy.begin(CLIP_IMPORT, "Importing saved web pages…") else { return };
         let repaint = ctx.clone();
         let config = crate::config::config_path();
-        let rx = crate::jobs::spawn(move || crate::clip::import::import_spool(&spool, &|| crate::clip::import_target(config.as_deref()), crate::calendar::time::now()), move || repaint.request_repaint());
+        let rx = crate::jobs::spawn(move || crate::clip::import::import_spool(&spool, &|| crate::clip::import_target(config.as_deref()), crate::time::now()), move || repaint.request_repaint());
         self.clip_import.job = Some((rx, task));
     }
 

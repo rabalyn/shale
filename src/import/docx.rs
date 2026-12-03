@@ -105,11 +105,13 @@ pub fn import_folder_name(stem: &str, taken: impl Fn(&str) -> bool) -> String {
 /// The words pandoc is started with (IMP-035): the Word file, the filter, where its folder will be
 /// (`media` is the vault path of the import folder, with `/`), and the note to write. It runs in the
 /// folder the pictures go to, so `--extract-media=.` puts them in `media/` there. `--sandbox`: the reader
-/// reads only the file it is given, and nothing a Word file names (IMP-035).
-pub fn args(docx: &Path, filter: &Path, media: &str, out: &Path) -> Vec<OsString> {
+/// reads only the file it is given, and nothing a Word file names (IMP-035). `text_width` is the width of the text of
+/// the Word page in inches, which the filter takes the share of a picture of (IMP-037).
+pub fn args(docx: &Path, filter: &Path, media: &str, text_width: f64, out: &Path) -> Vec<OsString> {
     let mut a: Vec<OsString> = vec![docx.into()];
     a.extend(["-f", "docx", "-t", "gfm", "--wrap=preserve", "--extract-media=.", "--sandbox", "-M"].map(OsString::from));
     a.push(format!("shale-media={media}").into());
+    a.extend(["-M".into(), format!("shale-text-width={text_width:.4}").into()]);
     let mut f = OsString::from("--lua-filter=");
     f.push(filter);
     a.push(f);
@@ -211,8 +213,7 @@ pub fn prepare(c: &Convert, reserved: &mut HashSet<String>) -> Result<Prepared, 
     let stem = c.docx.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // the dataflow of a Word import (DEV-030): the hidden folder, the look of the file, pandoc, the original
     let folder_step = tracing::info_span!("flow.import_docx.prepare_folder", peer = "vault").entered();
-    let (y, m, _) = c.date;
-    let month = PathBuf::from(crate::media::MEDIA_DIR).join(format!("{y:04}")).join(format!("{m:02}"));
+    let month = crate::media::MediaFolder::load(c.root).rel_dir(c.date);
     let month_abs = c.root.join(&month);
     let name = import_folder_name(&stem, |n| reserved.contains(n) || month_abs.join(n).exists());
     let folder = month.join(&name);
@@ -251,7 +252,7 @@ pub fn prepare(c: &Convert, reserved: &mut HashSet<String>) -> Result<Prepared, 
     for input in &inputs {
         let policy = crate::sandbox::policies::pandoc_import(c.pandoc, input, &filter, &dir, c.timeout);
         let setup = |cmd: &mut std::process::Command| {
-            cmd.args(args(input, &filter, &rel_to_string(&folder), &out)).current_dir(&files);
+            cmd.args(args(input, &filter, &rel_to_string(&folder), analysis.look.text_width_in(), &out)).current_dir(&files);
             crate::sandbox::policies::private_home(cmd, &home);
         };
         let go = |cmd| proc::run(cmd, c.timeout, Some(c.cancel), |_| {});
@@ -323,6 +324,13 @@ pub(crate) fn check_media(dir: &Path, max_bytes: u64, max_files: usize) -> Resul
 pub(crate) fn inert_text(text: &str, folder: &str) -> String {
     use crate::remote_text::neutralise;
     let own = |t: &str| t.strip_prefix(folder).and_then(|r| r.strip_prefix('/')).is_some_and(|r| !r.is_empty() && !r.contains([':', '\\', '|', '\n']) && r.split('/').all(|c| !c.is_empty() && c != ".." && c != "."));
+    // an embed `path|alt|width` (IMP-037): the path is one of the folder, the other parts are a width in points or words
+    let embed = |t: &str| -> Option<String> {
+        let mut parts = t.split('|');
+        let path = parts.next().filter(|p| own(p))?;
+        let rest: Vec<String> = parts.map(|p| if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) { p.to_string() } else { crate::remote_text::neutralise(&crate::remote_text::plain_name(p).replace(['[', ']'], " ")) }).collect();
+        Some(std::iter::once(path.to_string()).chain(rest).collect::<Vec<_>>().join("|"))
+    };
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(i) = rest.find("![[") {
@@ -331,8 +339,8 @@ pub(crate) fn inert_text(text: &str, folder: &str) -> String {
         match after.find("]]").filter(|j| !after[..*j].contains('\n')) {
             Some(j) => {
                 let target = &after[..j];
-                if own(target) {
-                    out.push_str(&format!("![[{target}]]"));
+                if let Some(kept) = embed(target) {
+                    out.push_str(&format!("![[{kept}]]"));
                 } else {
                     out.push_str(&neutralise(&format!("(picture left out: {target})")));
                 }

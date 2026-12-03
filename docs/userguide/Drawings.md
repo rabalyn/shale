@@ -14,7 +14,7 @@ Hand-drawn style sketches, saved as standard `.excalidraw` files. The drawing on
 - The style panel sets stroke and fill colours, fill style, stroke width, outline pattern,
   sloppiness, corners, label font, size, colour, background and alignment, opacity, and the
   order of shapes.
-- Double-click a shape to label it. Arrows snap to shapes and follow them when shapes move.
+- Double-click a shape or an arrow to label it (Enter does the same for the selected one); an arrow's label rides along in the middle of the arrow when it moves. Arrows snap to shapes and follow them when shapes move.
   Hold Shift to keep lines at 45 degree steps.
 - Select several shapes (Shift+click, or drag a frame around them) and drag a corner of the box
   around them: every shape, line, arrow, scribble and text in it scales from the opposite corner.
@@ -50,7 +50,7 @@ whether to convert it:
 **Convert** makes an editable `Name.excalidraw.md` next to it; **Open read-only** just shows
 it. Shale never edits a canvas, with one exception: when you rename or move a note that a
 canvas links to (and "update links" is on), the canvas's file cards and the `[[links]]` in its text
-cards follow, as in Obsidian, and the message counts the canvas among the files with new links. Only those
+cards and in the labels of its groups and arrows follow, as in Obsidian, and the message counts the canvas among the files with new links. Only those
 names change; every other byte of the canvas file stays as it was. Settings → Editor → Drawings ("Convert Obsidian
 canvases … instead of asking") skips the question. "Dark drawing canvas" is in Appearance.
 

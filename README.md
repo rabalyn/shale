@@ -33,11 +33,13 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   LaTeX (`$…$`) or Insert as SVG; opened on a formula SVG it rewrites that file in place and says where that file is used ("3 uses in 2 notes"), with
   Previous and Next through the uses in the peek. A right click on a
   formula copies it as text or as an image (PNG), or opens it in the builder.
+- **Diagrams**: a fenced `mermaid` block is drawn as a flowchart, state, pie, sequence, class or ER diagram in the reading view, by
+  Shale itself (a Rust crate, always built in; no Node.js, no browser) in the theme's colours; what it cannot draw stays code, with a line that says why.
 - **Comments**: `%%a remark%%` and `%%` blocks are hidden in the reading view, dimmed in the editor and left out of every export
   (PDF, LaTeX, Word, the Hugo site, a book), as in Obsidian.
 - **Callouts**: `> [!note] Title` and the other types are drawn as boxes in the reading view, with an icon, a colour per type and
   folding (`-`, `+`) that is saved in the note; the editor draws them too, with the same folding.
-- **Image carousel**: a quote `> [!carousel] Title` with one picture per line is a carousel in the reading view (one
+- **Carousel**: a quote `> [!carousel] Title` with one embed per line (picture, PDF page, video, note, ...; Enter adds the next slide) is a carousel in the reading view (one
   picture at a time in the reading view and the editor, buttons, dots, caption, ← and → under the pointer); in other editors it is a quote with all the
   pictures, and the exports show every picture in order.
 - **Query blocks**: a fenced block `shale-query` shows the notes a query finds as a list or a table (with `sort:`, `columns:`,
@@ -65,6 +67,7 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   thread by one author) as a note, with its pictures and a link back to the post; like, boost, reply,
   quote and write posts with pictures and alt text (a question comes before anything is posted).
 - **Zammad tickets as notes**: add a Zammad account in Settings (a token with `ticket.agent`, kept in the system keyring) and queries in the syntax of Zammad's search box; the tickets they find become notes with one section per article, their attachments and tags, synced in the background on the one computer the vault names (at start and every hour, resumable, asking before more than 2000 tickets). Shale only reads from Zammad and never deletes a note; your own text in them is kept. The folder is on the git sync's ignore list by default.
+- **Paperless-ngx** (first step): the vault's Paperless server in Settings: address, aliases, token in the system keyring, the `[[d` prefix and what a pick does, with a connection test; `[[d ` and a few letters of a title find a document and link it (a debounced search in the background, a short cache, errors as one muted line); links to Paperless documents in notes open in the browser, show a preview on hover, offer Download and Copy address in a right-click menu and can be rewritten after a server move; downloading and uploading documents follow.
 - **Chat** (read-only): a Matrix client with end-to-end encryption: a Chat view with a room list of spaces and direct messages, threads, replies, edits, reactions, pictures and files. Sign in to your Matrix account in Settings (OAuth 2.0 or single sign-on in the browser, several accounts), verify the device with another device or the recovery key to read the old encrypted history, and save messages, threads and files into the vault or archive a room month by month (after a typed consent, searchable). Nothing is sent to the server: sending messages is a later phase. Release builds have it; from source build with `cargo build --features matrix`. The guide walks through [Matrix at TU Darmstadt](docs/userguide/Matrix%20at%20TU%20Darmstadt.md).
 - **Linked notes**: backlinks, unlinked mentions, outgoing links, outline, a local graph per note
   and a graph of the whole vault. Headings can be numbered (1, 1.1, 1.2), a note's title line hides a `YYMMDD_` date prefix, links to a heading
@@ -165,7 +168,7 @@ What differs from Linux:
   For git, Settings → Sync can install one with a button (Windows: MinGit and git-lfs from the official releases into
   Shale's data folder; macOS: Apple's command line tools; Linux: it shows your distribution's install command), after
   you agree and with the SHA-256 checked; the system's git is used when there is one.
-- **Media files in git sync** (audio and video, stored with Git LFS) need `git-lfs` as well
+- **Media files in git sync** (audio, video, PDFs and pictures, stored with Git LFS) need `git-lfs` as well
   (<https://git-lfs.com>; `apt install git-lfs`, `brew install git-lfs`; Git for Windows brings it; Settings → Sync can
   also download it into Shale's data folder). Without it Shale
   says so in the settings and everything else works; a vault that already stores media with LFS is not synced on a
@@ -346,7 +349,7 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 | F6 / Shift+F6 | Focus the next / previous pane |
 | Ctrl+Shift+W | Close the pane with all its tabs (macOS: Cmd+Shift+W) |
 | Ctrl+Shift+M | Mail view (its keys are listed below) |
-| Ctrl+Shift+B | File list with the keyboard in it: j / k (or ↓ / ↑) next / previous file, Ctrl+J / Ctrl+K next / previous folder, Space opens or closes a folder, Enter opens, Esc back |
+| Ctrl+Shift+B | File list with the keyboard in it: j / k (or ↓ / ↑) next / previous file, Ctrl+J / Ctrl+K next / previous folder, Space opens or closes a folder, Enter opens, l inserts a link to the file into the open note, Esc back |
 | ↓ or Enter in the search box | Browse the results (notes, mail and posts): j / k (or ↓ / ↑) next / previous hit, Ctrl+J / Ctrl+K first hit of the next / previous file or group, Enter opens the hit, Esc back to the box |
 | Ctrl+J / Ctrl+K in the search box | Choose the next / previous hit one by one, as in the pickers, while the box keeps the keyboard (typing goes on); Enter opens the chosen hit. Inside the list the same keys go from file to file |
 | Tab / Shift+Tab | In the search over everything (the sidebar search, in its box and while you browse the results, and the picker of Space f g): list only the next / previous source (Notes, Mail, Posts), then the default sources again. Not while the query starts with a prefix (`f:`, `m:`, `s:`). Both can be changed in Settings → Keybindings ("Search results", "List windows") |
@@ -452,6 +455,8 @@ Its checks all run even after one failed, so a failed run reports every failed s
 at once (FORGE-024). `scripts/land.sh --check-only <branch>` is that check without landing (it merges
 like a landing but never pushes), it writes the failed tests to `<git dir>/land/failed-tests.txt`, and
 `scripts/land.sh --rerun-failed <branch>` runs only those tests and the podman suites that failed.
+Only the main orchestrator session runs `scripts/land.sh`; other sessions check their own work with fmt, clippy and targeted tests
+and report `ready: <branch> at <sha>` to it (FORGE-033).
 
 The tests also run against a real vault if there is one: put notes, drawings and files into
 `notes/` next to `Cargo.toml` (it is not committed), or point `SHALE_TEST_VAULT` at a folder.
@@ -465,7 +470,7 @@ demos of `tex_env`) copy its full `.log` into that folder before its work folder
 
 CI also measures line coverage (`cargo llvm-cov`; gaps and the ratchet in
 [docs/coverage.md](docs/coverage.md)) and runs the real-server CalDAV and mail suites in podman
-(`cargo test -- --ignored calendar::env_tests` / `mail_env` / `zammad::env_tests`, see [tests/caldav-env](tests/caldav-env/README.md) and [tests/zammad-env](tests/zammad-env/README.md)).
+(`cargo test -- --ignored calendar::env_tests` / `mail_env` / `zammad::env_tests` / `xwiki_env` / `dms::env_tests`, see [tests/caldav-env](tests/caldav-env/README.md), [tests/zammad-env](tests/zammad-env/README.md), [tests/xwiki-env](tests/xwiki-env/README.md) and [tests/paperless-env](tests/paperless-env/README.md)).
 
 The macOS and Windows code can be checked on Linux before pushing (DEV-015):
 

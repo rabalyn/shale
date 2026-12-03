@@ -1,4 +1,4 @@
-//! A carousel in the reading view (EDIT-143): one image at a time, the buttons "Previous image" and
+//! A carousel in the reading view (EDIT-143): one slide at a time, the buttons "Previous image" and
 //! "Next image", a dot per image, the caption and "2 / 6" below; the arrow keys go through the
 //! images while the pointer is over it, and they go round at the ends. Which image is shown is
 //! state of the screen (by carousel), not of the note.
@@ -33,13 +33,14 @@ pub fn step(shown: usize, len: usize, back: bool) -> usize {
 pub fn show(ui: &mut Ui, id: Id, c: &Carousel, mut draw: impl FnMut(&mut Ui, &Slide)) {
     let len = c.slides.len();
     let mut at = ui.data(|d| d.get_temp::<usize>(id)).unwrap_or(0).min(len - 1);
+    let mut slide = Rect::NOTHING;
     let frame = egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 4, top: 2, bottom: 2 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
         if let Some(t) = &c.title {
             ui.label(egui::RichText::new(t).strong().color(theme::palette().text_strong));
             ui.add_space(2.0);
         }
-        draw(ui, &c.slides[at]);
+        slide = ui.scope(|ui| draw(ui, &c.slides[at])).response.rect;
         if let Some(caption) = &c.slides[at].caption {
             ui.label(egui::RichText::new(caption).color(theme::palette().muted));
         }
@@ -47,7 +48,7 @@ pub fn show(ui: &mut Ui, id: Id, c: &Carousel, mut draw: impl FnMut(&mut Ui, &Sl
     });
     let r = frame.response.rect;
     ui.painter().line_segment([r.left_top() + Vec2::new(2.0, 0.0), r.left_bottom() + Vec2::new(2.0, 0.0)], Stroke::new(3.0, theme::palette().accent.gamma_multiply(0.7)));
-    at = arrow_keys(ui, r, at, len);
+    at = arrow_keys(ui, r, slide, at, len);
     if ui.data(|d| d.get_temp::<usize>(id)) != Some(at) {
         ui.data_mut(|d| d.insert_temp(id, at));
         ui.ctx().request_repaint();
@@ -78,9 +79,16 @@ pub fn bar(ui: &mut Ui, id: Id, shown: usize, len: usize) -> usize {
 /// The height of the `bar` row.
 pub const BAR_HEIGHT: f32 = BUTTON + 4.0;
 
-/// ← and → while the pointer is over `area`: the image shown after the keys of this frame.
-pub fn arrow_keys(ui: &Ui, area: Rect, shown: usize, len: usize) -> usize {
-    if !ui.rect_contains_pointer(area) {
+/// Whether a widget inside `slide` has the keyboard: the card of a video or a sound the user clicked
+/// (MEDIA-004). Its keys are its own then (EDIT-208).
+fn slide_has_keyboard(ctx: &egui::Context, slide: Rect) -> bool {
+    ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).is_some_and(|r| slide.contains_rect(r.rect))
+}
+
+/// ← and → while the pointer is over `area`, and no widget of the shown `slide` has the keyboard: the
+/// slide shown after the keys of this frame.
+pub fn arrow_keys(ui: &Ui, area: Rect, slide: Rect, shown: usize, len: usize) -> usize {
+    if !ui.rect_contains_pointer(area) || slide_has_keyboard(ui.ctx(), slide) {
         return shown;
     }
     let (left, right) = ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::ArrowLeft), i.consume_key(Modifiers::NONE, Key::ArrowRight)));

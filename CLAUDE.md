@@ -35,16 +35,28 @@ Shale is a native Rust notes app. These rules are binding; the full versions are
   naming the commit); comment on an issue when you make partial progress or the plan changes. A
   SHOULD BE row names its issue; flipping it to IS NOW closes the issue.
 - **Your final report** lists the issues you opened, commented on or closed.
-- **Landing changes** (FORGE-010, FORGE-011, [ADR-0016](docs/decisions/0016-local-landing.md)):
+- **Landing changes** (FORGE-010, FORGE-011, FORGE-033, [ADR-0016](docs/decisions/0016-local-landing.md)):
   `main` changes only through `scripts/land.sh <branch>…`, which merges each branch into the
   current `origin/main`, runs fmt, clippy (Linux, and macOS and Windows via `scripts/cross-check.sh`), `cargo nextest run` (and the podman suites when CalDAV or mail
-  code changed) and pushes `main` when all pass; one landing at a time. It then fast-forwards the
-  local `main` (when its checkout is clean), so new sessions start from the landed state. Push
-  your branch (or keep it local), then land it; there is no CI run to wait for. `land.sh` is the
-  only check before `main`, so never skip it. A conflict:
+  code changed) and pushes `main` when all pass; one landing at a time (its test runs hold the machine-wide test lock of FORGE-031: run your own tests as `scripts/test-lock.sh run -- cargo nextest run …` after compiling with `--no-run`, and never start a build slot while holding it). It then fast-forwards the
+  local `main` (when its checkout is clean), so new sessions start from the landed state.
+  **Only the main orchestrator** (one designated session, today the "Matrix lead / main
+  orchestrator") runs `land.sh`, landing and full `--check-only` alike (#974); every other session
+  or orchestrator checks its own work with `cargo fmt --check`, clippy and the tests of what it
+  touched (targeted nextest filters, script tests), **never `land.sh`**. When your branch or batch
+  is done, merge the current `origin/main` into it, resolve every conflict yourself (keep both
+  sides, renumber your own clashing spec IDs), re-check your targeted tests, then send the main orchestrator one message `ready: <branch> at <sha>, issues #…` (session
+  messaging) and idle; a ready branch is frozen, follow-ups go on a new branch. The main
+  orchestrator merges the ready branches into a local `dev/integration` (never pushed), merges
+  `origin/main` in when it moves, checks it as a whole (every failure at once), resolves no conflict and fixes
+  no failure of others: a branch that conflicts or fails goes back to its owner with the details, who
+  fixes it, merges `origin/main` again and sends a new `ready`; it lands it once with `scripts/land.sh dev/integration` when every
+  session is done and idle (standing go from the owner), then removes idle per-branch build
+  folders. After a landing, merge the new `origin/main` into your work before continuing. Why: a
+  landing runs the full podman stack; one integrated landing saves most of that cost. A conflict:
   merge `origin/main` into your branch, resolve it there (keep both sides; renumber a clashing
-  spec ID on your side) and land again. A change near `cfg!(debug_assertions)` or build profiles:
-  `land.sh --release`. A red `main` is fixed first. Pull requests are optional.
+  spec ID on your side). A change near `cfg!(debug_assertions)` or build profiles: `land.sh
+  --release` (main orchestrator). A red `main` is fixed first. Pull requests are optional.
 - **Tags and releases are made only by script, and only when the owner asks** (ADR-0018):
   - `scripts/make-tag.sh [patch|minor|major]` makes a **check tag** `vX.Y.Z-rc.N` for "done for
     now" (FORGE-013): it bumps `Cargo.toml`/`Cargo.lock`, merges `docs/changelog-pending/` into
@@ -77,11 +89,12 @@ This file is read by opencode and by Claude desktop alike; several sessions of b
   ask.
 - **Removing worktrees**: only one that is no process's working directory, has no uncommitted
   change, and whose branch is in `origin/main` (or whose issue was closed another way). Remove the
-  worktrees you made for subagents after landing; leave your own to the tool or the owner.
+  worktrees you made for subagents once their branches are in `origin/main`; leave your own to the tool or the owner.
 - **A batch of issues**: load the `lead` skill (`.claude/skills/lead/SKILL.md`) and orchestrate
   subagents from one session in batch mode, the rule for every orchestrator: lanes branch from and merge into one
-  local `dev/<name>`, `scripts/land.sh --check-only dev/<name>` checks the batch as a whole and reports every
-  failure at once, and `scripts/land.sh dev/<name>` lands it once after the owner's go (no landing per lane).
+  local `dev/<name>`, checked with fmt, clippy and targeted tests (never `land.sh`, #974); when the batch is done,
+  merge `origin/main` in, resolve conflicts yourself, re-check, then send the main orchestrator `ready: dev/<name> at <sha>, issues #…` and idle. No landing per lane, and only
+  the main orchestrator lands (`dev/integration`, FORGE-033).
 
 ## Specs first (ADR-0001)
 

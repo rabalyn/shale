@@ -130,7 +130,7 @@ impl MailPane {
             return None;
         }
         let mut clicked = None;
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         ui.spacing_mut().item_spacing.y = 0.0;
         let out = egui::ScrollArea::vertical().id_salt("mail-pane-list").auto_shrink([false, false]).show_rows(ui, ROW_H, self.total, |ui, range| {
             for page in range.start / PAGE..=(range.end.max(1) - 1) / PAGE {

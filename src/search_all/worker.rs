@@ -146,7 +146,7 @@ impl Request {
             note_lines: 0,
             limit: 0,
             prefixes: Prefixes::default(),
-            shown: Selection::ALL,
+            shown: Selection::all(),
             checked: Some(checked),
             mail: None,
             posts: Home::Memory("lane".into()),
@@ -163,7 +163,7 @@ impl Request {
     /// The question the lists of the filter form ask (QUERY-030): what the tags and the front matter
     /// of the notes of `snapshot` say.
     pub fn vocabulary(snapshot: Arc<Snapshot>) -> Request {
-        Request { snapshot, lane: false, vocab: true, text: String::new(), note_lines: 0, limit: 0, prefixes: Prefixes::default(), shown: Selection::ALL, checked: None, mail: None, posts: Home::Memory("vocabulary".into()), chat: None }
+        Request { snapshot, lane: false, vocab: true, text: String::new(), note_lines: 0, limit: 0, prefixes: Prefixes::default(), shown: Selection::all(), checked: None, mail: None, posts: Home::Memory("vocabulary".into()), chat: None }
     }
 
     fn query(&self) -> Query<'_> {
@@ -458,7 +458,7 @@ mod tests {
             note_lines: 3,
             limit: 20,
             prefixes: Prefixes::default(),
-            shown: Selection::ALL,
+            shown: Selection::all(),
             checked: None,
             mail: None,
             posts: Home::Memory("none".into()),
@@ -743,7 +743,7 @@ mod tests {
         let v = Vault::open(&d).unwrap();
         let mail = Connection::open(mail_file(&d)).unwrap();
         let mut posts = PostIndex::open(&d.join("posts.db")).unwrap();
-        let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
+        let mut p = post("p1", "ada", crate::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
         let ctx = Ctx { vault: &v, mail: Some(&mail), posts: &posts, chat: None };
@@ -766,11 +766,11 @@ mod tests {
         assert!(err.contains("readonly"), "{err}");
         let (home, reader) = conns.posts.as_mut().expect("kept for the next query");
         assert_eq!(home, &Home::File(d.join("posts.db")));
-        reader.add("acct", "home", &[post("p2", "bob", crate::calendar::time::now() - 60, None)]);
+        reader.add("acct", "home", &[post("p2", "bob", crate::time::now() - 60, None)]);
         assert_eq!(posts.count(None), 1, "a write through the reader of the worker changed nothing");
         // a query for another index file opens that one
         let again = run_search(&mut conns, &Request { mail: None, ..Request::new(&ctx, &Query::picker("banana")) }, &AtomicBool::new(false)).unwrap();
-        assert_eq!(again.counts.unwrap().get(crate::search_sources::Kind::Mail), 0, "no mail store: no mail searched");
+        assert_eq!(again.counts.unwrap().get(crate::search_sources::Kind::MAIL), 0, "no mail store: no mail searched");
     }
 
     // spec: CHAT-417, CHAT-400, QUERY-014
@@ -797,7 +797,7 @@ mod tests {
         drain(&mut w);
         let found = w.take(Slot::PICKER, id).unwrap();
         assert!(found.hits.iter().any(|h| h.group == "Chat" && h.title.starts_with("Release plan")), "{:?}", found.hits.iter().map(|h| &h.title).collect::<Vec<_>>());
-        assert!(found.counts.unwrap().get(crate::search_sources::Kind::Chat) >= 2);
+        assert!(found.counts.unwrap().get(crate::search_sources::Kind::CHAT) >= 2);
         // no chat state: nothing is copied, and the lane and vocabulary requests have none
         let bare_ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
         assert!(Request::new(&bare_ctx, &Query::picker("release")).chat.is_none() && bare("release").chat.is_none());
@@ -814,7 +814,7 @@ mod tests {
         assert!(conns.mail.is_none() && conns.posts.is_none(), "nothing is kept for a file that is not there");
         // an in-memory index is read through its shared name, and one that is gone has nothing
         let mut posts = PostIndex::in_memory();
-        let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
+        let mut p = post("p1", "ada", crate::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
         let live = Request { posts: posts.home().clone(), ..bare("banana") };

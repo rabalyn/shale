@@ -59,7 +59,7 @@ fn notif_095_new_mail_posts_without_the_mail_tab_and_the_old_inbox_posts_nothing
     let got: Vec<&Notification> = m.app.notify.entries().collect();
     assert_eq!(got.len(), 1, "{got:?}");
     let n = got[0];
-    assert_eq!(n.source, Source::Mail);
+    assert_eq!(n.source, Source::MAIL);
     assert_eq!((n.place.account.as_deref(), n.place.name.as_str()), (Some("Work"), "INBOX"), "NOTIF-093");
     assert_eq!((n.who.as_deref(), n.title.as_deref()), (Some("Meier, Anna"), Some("Lunch")));
     assert!(matches!(&n.target, Target::Mail { account, folder, .. } if account == "a" && folder == "INBOX"));

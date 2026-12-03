@@ -1,4 +1,4 @@
-//! CalDAV and mail account secrets in the system keyring instead of the settings file.
+//! Account secrets (CalDAV calendar passwords, mail, social, git, Zammad, XWiki and Matrix) in the system keyring instead of the settings file.
 //!
 //! On Linux the Secret Service (GNOME Keyring, KWallet, KeePassXC …) is used through the
 //! `secret-tool` program; the password goes to it on standard input, never on the command line.
@@ -13,28 +13,35 @@
 //! account id and kind (password, later an OAuth2 refresh token). They never go to the settings
 //! file: without a keyring the caller has to ask again.
 //!
-//! In memory, `SourceKind::Caldav::password` always holds the real password: `load_passwords`
-//! fills it in after reading the settings, `for_file` takes it out again before writing them.
+//! In memory, the password of a [`PasswordAccount`] (today the CalDAV calendars of `calendar/passwords.rs`)
+//! always holds the real password: `load_passwords` fills it in after reading the settings, `for_file`
+//! takes it out again before writing them. This module knows no calendar type (EXT-040).
 //!
 //! Every secret handed out here is a [`Secret`] (locked, zeroed on drop, SEC-016). The bytes that
 //! go to `secret-tool` and come back from it are zeroed after use (SEC-017); the pipes and the
 //! keyring process itself are out of reach (SEC-020).
 
-use crate::calendar::dav;
-use crate::calendar::store::{CalendarSource, SourceKind};
+use crate::http_curl;
 use crate::secret::Secret;
 use eframe::egui;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-/// The account a calendar belongs to: (server, user name). None without a user name.
-fn account_of(s: &CalendarSource) -> Option<(String, String)> {
-    let SourceKind::Caldav { url, username, .. } = &s.kind else { return None };
+/// An entry of a settings list that carries the password of a server account (the CalDAV calendars).
+/// Several entries of one account (same server, same user name) share one keyring entry.
+pub trait PasswordAccount: Clone {
+    /// The server address, the user name and the password of the entry, or `None` when it has no login
+    /// (a local file, say).
+    fn login(&mut self) -> Option<(&str, &str, &mut Secret)>;
+}
+
+/// The account an entry belongs to: (server, user name). None without a user name.
+fn account_of(url: &str, username: &str) -> Option<(String, String)> {
     if username.is_empty() {
         return None;
     }
-    let o = dav::Origin::parse(url).ok()?;
-    Some((format!("{}://{}:{}", o.scheme, o.host, o.port), username.clone()))
+    let o = http_curl::Origin::parse(url).ok()?;
+    Some((format!("{}://{}:{}", o.scheme, o.host, o.port), username.to_string()))
 }
 
 /// Keyring application name of CalDAV passwords.
@@ -47,6 +54,10 @@ const SOCIAL: &str = "shale-social";
 const GIT: &str = "shale-git";
 /// Keyring application name of Zammad tokens (`zammad/`, ZAM-003): their own entries too.
 const ZAMMAD: &str = "shale-zammad";
+/// Keyring application name of XWiki passwords (`xwiki_export/`, XWIKI-011): their own entries too.
+const XWIKI: &str = "shale-xwiki";
+/// Keyring application name of the Paperless-ngx token (`dms/`, DMS-011): its own entries too.
+const PAPERLESS: &str = "shale-paperless";
 /// Keyring application name of Matrix accounts (`matrix/`, CHAT-005, CHAT-230): their own entries too.
 #[cfg(feature = "matrix")]
 const MATRIX: &str = "shale-matrix";
@@ -154,6 +165,12 @@ per_run! {
     ZAMMAD_SESSION
 }
 
+per_run! {
+    /// Tokens of Paperless servers the keyring refused or that there is no keyring for: kept for this run only. The token is
+    /// never written to a settings file, which travels with the vault (DMS-011).
+    PAPERLESS_SESSION
+}
+
 /// Tests: every notice ever given, which app frames never take (headless app tests running at
 /// the same time empty `NOTICES` with `take_notices`, raba/shale#80).
 #[cfg(test)]
@@ -175,11 +192,11 @@ fn known() -> impl std::ops::DerefMut<Target = Accounts> {
 }
 
 /// Fill in the passwords of calendars whose settings entry has none (they are in the keyring).
-pub fn load_passwords(sources: &mut [CalendarSource]) {
+pub fn load_passwords<T: PasswordAccount>(sources: &mut [T]) {
     let mut cache: HashMap<(String, String), Option<Secret>> = HashMap::new();
     for s in sources.iter_mut() {
-        let Some(acct) = account_of(s) else { continue };
-        let SourceKind::Caldav { password, .. } = &mut s.kind else { continue };
+        let Some((url, user, password)) = s.login() else { continue };
+        let Some(acct) = account_of(url, user) else { continue };
         if !password.is_empty() {
             // from the file of an earlier version: it stays there until a keyring has taken it
             IN_FILE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(acct, password.clone());
@@ -207,15 +224,15 @@ pub fn load_passwords(sources: &mut [CalendarSource]) {
 ///
 /// A password is never dropped when it exists nowhere else: a refused password that was already
 /// in the file stays there; one that was never saved stays in memory for this run.
-pub fn for_file(sources: &[CalendarSource]) -> Vec<CalendarSource> {
+pub fn for_file<T: PasswordAccount>(sources: &[T]) -> Vec<T> {
     let mut out = sources.to_vec();
     let mut used = std::collections::HashSet::new();
     let mut k = known();
     let map = k.get_or_insert_with(HashMap::new);
     for s in out.iter_mut() {
-        let Some(acct) = account_of(s) else { continue };
+        let Some((url, user, password)) = s.login() else { continue };
+        let Some(acct) = account_of(url, user) else { continue };
         used.insert(acct.clone());
-        let SourceKind::Caldav { password, .. } = &mut s.kind else { continue };
         if password.is_empty() {
             continue;
         }
@@ -307,6 +324,18 @@ pub fn social_secret(server: &str, handle: &str, from_file: &Secret) -> Secret {
     social_lookup(server, handle).or_else(|| SOCIAL_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(server.to_string(), handle.to_string())).cloned())).unwrap_or_else(|| from_file.clone())
 }
 
+// ---------------------------------------------------------------- XWiki (XWIKI-011)
+
+/// The password of the user on an XWiki, from the keyring. `server` is the address of the XWiki.
+pub fn xwiki_lookup(server: &str, user: &str) -> Option<Secret> {
+    backend::lookup(XWIKI, server, user)
+}
+
+/// Put the password into the keyring. False when no keyring works.
+pub fn xwiki_store(server: &str, user: &str, secret: &str) -> bool {
+    backend::store(XWIKI, server, user, secret)
+}
+
 // ---------------------------------------------------------------- Zammad accounts (ZAM-003)
 
 /// The user token of a Zammad account, from the keyring. `server` is the instance address, `account` the account's name.
@@ -351,6 +380,42 @@ pub fn zammad_move_to_keyring(server: &str, account: &str, in_file: &mut Secret)
 /// The token of a Zammad account: from the keyring, else the one kept for this run, else the one in the settings file.
 pub fn zammad_secret(server: &str, account: &str, from_file: &Secret) -> Secret {
     zammad_lookup(server, account).or_else(|| ZAMMAD_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(server.to_string(), account.to_string())).cloned())).unwrap_or_else(|| from_file.clone())
+}
+
+// ---------------------------------------------------------------- Paperless-ngx (DMS-011)
+
+/// The API token of a Paperless server, from the keyring. `server` is the base address of the vault's server.
+pub fn paperless_lookup(server: &str) -> Option<Secret> {
+    backend::lookup(PAPERLESS, server, "token")
+}
+
+/// Put the token of a Paperless server into the keyring. False when no keyring works.
+pub fn paperless_store(server: &str, secret: &str) -> bool {
+    backend::store(PAPERLESS, server, "token", secret)
+}
+
+/// Remove the token of a Paperless server from the keyring and from this run's memory.
+pub fn paperless_clear(server: &str) {
+    backend::clear(PAPERLESS, server, "token");
+    if let Some(m) = PAPERLESS_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        m.remove(&(server.to_string(), "token".to_string()));
+    }
+}
+
+/// Keep a new token: in the keyring; when there is none, or it refuses, for this run only and the person is told. It never
+/// goes to a settings file (the vault's settings travel with the vault, DMS-011). True when the keyring has it.
+pub fn paperless_save(server: &str, secret: &Secret) -> bool {
+    if paperless_store(server, secret.expose()) {
+        return true;
+    }
+    PAPERLESS_SESSION.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert((server.to_string(), "token".to_string()), secret.clone());
+    notice("The token of the Paperless server could not be saved in the system keyring, so it was not saved at all. You will have to enter it again the next time Shale starts.".to_string());
+    false
+}
+
+/// The token of a Paperless server: from the keyring, else the one kept for this run.
+pub fn paperless_secret(server: &str) -> Option<Secret> {
+    paperless_lookup(server).or_else(|| PAPERLESS_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(server.to_string(), "token".to_string())).cloned()))
 }
 
 // ---------------------------------------------------------------- git tokens (the sync wizard)
@@ -575,6 +640,10 @@ mod backend {
                 "Shale git"
             } else if app == "shale-zammad" {
                 "Shale Zammad"
+            } else if app == "shale-xwiki" {
+                "Shale XWiki"
+            } else if app == "shale-paperless" {
+                "Shale Paperless"
             } else if app == "shale-matrix" {
                 // (the name of `MATRIX`, which only a build with the Matrix feature has)
                 "Shale Matrix"
@@ -727,6 +796,27 @@ mod tests {
         assert!(notices_now().iter().any(|t| t.contains("refuse-zam") && t.contains("enter it again")));
     }
 
+    // spec: DMS-011
+    #[test]
+    fn dms_011_the_paperless_token_has_its_own_keyring_entry_and_never_goes_to_a_file() {
+        let _serial = serial();
+        assert!(paperless_store("https://p.test", "tok-p"));
+        assert_eq!(paperless_lookup("https://p.test").as_ref().map(|s| s.expose()), Some("tok-p"));
+        assert_eq!(backend::lookup(ZAMMAD, "https://p.test", "token"), None, "not mixed up with Zammad");
+        assert_eq!(backend::lookup(GIT, "https://p.test", "token"), None, "not mixed up with git tokens");
+        assert!(paperless_save("https://p.test", &Secret::new("tok-2")), "the keyring has it");
+        assert_eq!(paperless_secret("https://p.test").as_ref().map(|s| s.expose()), Some("tok-2"));
+        paperless_clear("https://p.test");
+        assert!(paperless_secret("https://p.test").is_none());
+        pretend_no_keyring(true);
+        assert!(!paperless_save("https://nokr.test", &Secret::new("tok-3")), "no keyring: kept for this run only");
+        pretend_no_keyring(false);
+        assert_eq!(paperless_secret("https://nokr.test").as_ref().map(|s| s.expose()), Some("tok-3"));
+        assert!(notices_now().iter().any(|t| t.contains("Paperless") && t.contains("enter it again")));
+        paperless_clear("https://nokr.test");
+        assert!(paperless_secret("https://nokr.test").is_none());
+    }
+
     // spec: SYNC-053
     #[test]
     fn git_tokens_have_their_own_keyring_entries_and_without_a_keyring_nothing_is_kept() {
@@ -743,8 +833,23 @@ mod tests {
         pretend_no_keyring(false);
     }
 
-    fn dav(id: &str, url: &str, user: &str, pw: &str) -> CalendarSource {
-        CalendarSource { id: id.into(), name: id.into(), color: "#000000".into(), enabled: true, sync_minutes: 15, kind: SourceKind::Caldav { url: url.into(), username: user.into(), password: pw.into() } }
+    /// A settings entry with a login, as the CalDAV calendars are.
+    #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+    struct Dav {
+        id: String,
+        url: String,
+        user: String,
+        pw: Secret,
+    }
+
+    impl PasswordAccount for Dav {
+        fn login(&mut self) -> Option<(&str, &str, &mut Secret)> {
+            Some((&self.url, &self.user, &mut self.pw))
+        }
+    }
+
+    fn dav(id: &str, url: &str, user: &str, pw: &str) -> Dav {
+        Dav { id: id.into(), url: url.into(), user: user.into(), pw: pw.into() }
     }
 
     // spec: SEC-003, MAIL-021, SEC-016
@@ -758,7 +863,7 @@ mod tests {
         assert!(!json.contains("s3cret"), "no password in the settings file: {json}");
         assert_eq!(backend::lookup(CALDAV, "https://sec003.example.com:443", "ada").as_ref().map(|s| s.expose()), Some("s3cret"), "one entry for the account");
         // reading the settings back
-        let mut loaded: Vec<CalendarSource> = serde_json::from_str(&json).unwrap();
+        let mut loaded: Vec<Dav> = serde_json::from_str(&json).unwrap();
         load_passwords(&mut loaded);
         assert_eq!(loaded, sources);
         // the account is removed: its keyring entry goes too
@@ -784,7 +889,7 @@ mod tests {
         let _ = for_file(&user);
         assert_eq!(backend::lookup(CALDAV, acct, "ada-edit2").as_ref().map(|s| s.expose()), Some("new-pw"));
         assert_eq!(backend::lookup(CALDAV, acct, "ada-edit"), None);
-        let _ = for_file(&[]);
+        let _ = for_file::<Dav>(&[]);
     }
 
     // spec: MAIL-021, SEC-016
@@ -818,7 +923,7 @@ mod tests {
         let file = for_file(&sources);
         let json = serde_json::to_string(&file).unwrap();
         assert!(!json.contains("typed-this-run"), "nothing in the file: {json}");
-        assert!(matches!(&sources[0].kind, SourceKind::Caldav { password, .. } if password == "typed-this-run"), "still in memory for this run");
+        assert!(sources[0].pw == "typed-this-run", "still in memory for this run");
         let told: Vec<_> = notices_now().into_iter().filter(|t| t.contains("ada-refused")).collect();
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(told[0].contains("could not be saved") && told[0].contains("again"), "{told:?}");

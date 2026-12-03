@@ -797,7 +797,7 @@ fn chat_413_the_search_lists_loaded_messages_and_a_hit_opens_its_room() {
 
 // spec: CHAT-435
 #[test]
-fn chat_429_the_search_of_a_room_lists_loaded_and_archived_messages_and_a_click_opens_each() {
+fn chat_435_the_search_of_a_room_lists_loaded_and_archived_messages_and_a_click_opens_each() {
     use super::archive::search::NoteHit;
     let mut h = H::demo("chat-room-search", Some(DEV));
     h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));

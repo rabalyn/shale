@@ -1,8 +1,9 @@
 //! A push that would send personal data is blocked until the person has checked it (#836, SYNC-092, SYNC-095, ZAM-082).
 //!
-//! What counts as personal data: the files in the folders of Shale's default ignore rules (the address books, the
-//! Zammad folders, the saved chats and their attachments) and the notes of a type that SITE-056 calls private (`email`,
-//! `person`, `post`, …; not the chats, which the chat folder covers). A file the person turned the rule off for, or that was committed before the rule, would reach
+//! What counts as personal data: the files in the folders of Shale's default ignore rules (everything below the addons
+//! folder, the address books, and the old source folders of a vault not moved yet, ADDON-019) and the notes of a type that
+//! SITE-056 calls private (`email`, `person`, `post`, `zammad-ticket`, …; not the chats, which the addons folder covers).
+//! A note dragged out of the addons folder is held by its type (ADDON-025). A file the person turned the rule off for, or that was committed before the rule, would reach
 //! the remote with the next push; the sync holds it back (it does not commit it) or, when it is committed already,
 //! does not push, and lists it. The person chooses **exclude** (an ignore rule, SYNC-088) or **push anyway (I
 //! checked)**; the second is remembered for this version of the file (its git blob id) in `.shale/push-checked.json`,
@@ -84,13 +85,14 @@ pub fn approve(vault: &Path, findings: &[Finding]) -> Result<(), String> {
 
 /// Whether `path` lies in `folder` (a vault-relative folder without slashes at the ends).
 fn in_folder(path: &str, folder: &str) -> bool {
-    path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
+    // (a folder of the private list may name one file: the record of the downloaded Paperless documents, DMS-063)
+    path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// The note types the push check knows by their type: SITE-056's private types without the chats. A saved chat is
 /// known by its folder (the chat archive, SYNC-089): a person who turned that rule off syncs chats on purpose (CHAT-443,
 /// CHAT-448), and a chat note changes with every message, so asking for each version would never end.
-const KINDS: [&str; 5] = ["email", "event", "post", "social-post", "person"];
+const KINDS: [&str; 6] = ["email", "event", "post", "social-post", "person", "zammad-ticket"];
 
 /// How much of a note is read to find its type.
 const HEAD: usize = 4096;

@@ -188,19 +188,20 @@ mod tests {
     #[test]
     fn dev_057_the_report_counts_what_the_parser_does_not_draw_most_used_first() {
         let notes = [
-            note("a.md", "Inline $\\boldsymbol{x} + \\frac{1}{2}$ and $$\\begin{align} a &= \\boldsymbol y \\\\ b &= \\cancel{c} \\end{align}$$\n"),
-            note("b/c.md", "$\\boldsymbol z \\overbrace{a}$ and `$\\ignored$` and $\\frac{1}{x$\n```math\n\\mathsf{A} \\cancel{b}\n```\n"),
+            note("a.md", "Inline $\\cancel{x} + \\frac{1}{2}$ and $$\\begin{align} a &= \\cancel y \\\\ b &= \\bcancel{c} \\end{align}$$\n"),
+            note("b/c.md", "$\\cancel z \\sideset{}{}{a}$ and `$\\ignored$` and $\\frac{1}{x$\n```math\n\\smash{A} \\bcancel{b}\n```\n"),
         ];
         let r = report(&notes);
         assert_eq!((r.notes, r.formulas), (2, 5), "{r:?}");
         let counts: Vec<(&str, usize, usize)> = r.unsupported.iter().map(|(k, u)| (k.as_str(), u.count, u.notes.len())).collect();
-        assert_eq!(counts, [("\\boldsymbol", 3, 2), ("\\cancel", 2, 2), ("\\mathsf", 1, 1), ("\\overbrace", 1, 1)], "{r:?}");
+        // the map is by name; the ranking by uses is the table of the Markdown
+        assert_eq!(counts, [("\\bcancel", 2, 2), ("\\cancel", 3, 2), ("\\sideset", 1, 1), ("\\smash", 1, 1)], "{r:?}");
         assert!(!r.unsupported.contains_key("\\begin{align}"), "align is drawn (EDIT-177)");
-        assert_eq!(r.unsupported["\\boldsymbol"].example, "\\boldsymbol{x} + \\frac{1}{2}");
+        assert_eq!(r.unsupported["\\cancel"].example, "\\cancel{x} + \\frac{1}{2}");
         assert_eq!(r.failed, 5, "every formula but none: {r:?}");
         assert_eq!(r.other.len(), 1, "one other reason: the brace that is not closed: {:?}", r.other);
         let md = r.markdown();
-        assert!(md.contains("2 notes, 5 formulas") && md.find("`\\boldsymbol`").unwrap() < md.find("`\\cancel`").unwrap(), "{md}");
+        assert!(md.contains("2 notes, 5 formulas") && md.find("`\\cancel`").unwrap() < md.find("`\\bcancel`").unwrap(), "{md}");
     }
 
     // spec: DEV-057

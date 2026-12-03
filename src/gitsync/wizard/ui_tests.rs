@@ -407,7 +407,7 @@ fn sync_080_a_failed_test_sync_says_the_diagnosis_and_links_the_guide_section() 
 
 /// A pretend Forgejo: the API of SYNC-055 and 404 for anything else (git's own requests).
 fn pretend_forgejo(n: usize) -> (String, std::thread::JoinHandle<Vec<String>>) {
-    crate::calendar::dav::tests::mock_http(n, |m, p, h, b| match (m, p) {
+    crate::http_curl::tests::mock_http(n, |m, p, h, b| match (m, p) {
         ("GET", "/api/v1/user") => {
             assert!(h.to_ascii_lowercase().contains("authorization: token tok-secret-1"), "{h}");
             (200, r#"{"login":"ada"}"#.into())
@@ -488,7 +488,7 @@ fn sync_053_a_token_is_checked_kept_in_the_keyring_and_never_in_a_file_and_the_r
 #[test]
 fn sync_052_a_wrong_token_says_so_and_nothing_is_kept() {
     let mut t = T::new("wrong-token");
-    let (base, seen) = crate::calendar::dav::tests::mock_http(1, |_, _, _, _| (401, "{\"message\":\"no\"}".into()));
+    let (base, seen) = crate::http_curl::tests::mock_http(1, |_, _, _, _| (401, "{\"message\":\"no\"}".into()));
     t.open_wizard();
     t.click("Sync with a server");
     t.click("Next");
@@ -910,7 +910,7 @@ fn job_027_a_call_of_the_wizard_is_a_task_with_its_text_that_stops_at_a_safe_poi
     let gate = Arc::new(AtomicBool::new(false));
     let g = gate.clone();
     // the server answers when the test says so
-    let (base, seen) = crate::calendar::dav::tests::mock_http(2, move |_, p, _, _| {
+    let (base, seen) = crate::http_curl::tests::mock_http(2, move |_, p, _, _| {
         while !g.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -1038,7 +1038,7 @@ fn job_010_closing_the_wizard_stops_its_call_at_the_next_safe_point_and_keeps_no
     let mut t = T::new("job010-close");
     let gate = Arc::new(AtomicBool::new(false));
     let g = gate.clone();
-    let (base, seen) = crate::calendar::dav::tests::mock_http(2, move |_, p, _, _| {
+    let (base, seen) = crate::http_curl::tests::mock_http(2, move |_, p, _, _| {
         while !g.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(10));
         }

@@ -8,9 +8,9 @@
 //! `APPEND` (phase 3, the Sent copy) stores the message and answers with `APPENDUID`. Other things it
 //! should never see (`DELETE` …) are answered `NO`.
 
-use crate::calendar::time::{civil_from_days, days_from_civil};
 use crate::config::MailSecurity;
 use crate::mail::imap_client::{ConnectSettings, Limits};
+use crate::time::{civil_from_days, days_from_civil};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -123,7 +123,7 @@ pub fn server_cert() -> CertificateDer<'static> {
 }
 
 /// A loopback port that nothing listens on (a refused connection), held while the value lives (DEV-016).
-pub(crate) use crate::calendar::dav::tests::closed_port;
+pub(crate) use crate::http_curl::tests::closed_port;
 
 pub(crate) fn server_config() -> Arc<ServerConfig> {
     let (cert, key) = certified();
@@ -548,7 +548,7 @@ fn session<S: Read + Write + ReadTimeout>(r: &mut BufReader<S>, st: &Arc<Mutex<F
                     }
                 };
                 let out = r.get_mut();
-                let data = crate::mail::base64_decode(b64.as_bytes());
+                let data = crate::encoding::base64_decode(b64.as_bytes());
                 if mech == "XOAUTH2" || mech == "OAUTHBEARER" {
                     // the token is the text after "auth=Bearer " up to the next ^A
                     let text = String::from_utf8_lossy(&data).into_owned();
@@ -562,11 +562,11 @@ fn session<S: Read + Write + ReadTimeout>(r: &mut BufReader<S>, st: &Arc<Mutex<F
                         write!(out, "{tag} OK authenticated\r\n")?;
                     } else {
                         // the specifications: the reason as a challenge, the client answers, then NO
-                        write!(out, "+ {}\r\n", crate::mail::imap_client::base64_encode(b"{\"status\":\"401\",\"schemes\":\"Bearer\",\"scope\":\"mail\"}"))?;
+                        write!(out, "+ {}\r\n", crate::encoding::base64_encode(b"{\"status\":\"401\",\"schemes\":\"Bearer\",\"scope\":\"mail\"}"))?;
                         out.flush()?;
                         let mut l = String::new();
                         r.read_line(&mut l)?;
-                        st.lock().unwrap().oauth_error_answers.push(crate::mail::base64_decode(l.trim().as_bytes()));
+                        st.lock().unwrap().oauth_error_answers.push(crate::encoding::base64_decode(l.trim().as_bytes()));
                         let out = r.get_mut();
                         write!(out, "{tag} NO [AUTHENTICATIONFAILED] invalid token\r\n")?;
                     }
@@ -1182,6 +1182,39 @@ mod tests {
         let err = Client::connect_test(&settings, server_cert(), &mut auth).err().expect("must fail");
         assert!(started.elapsed() < Duration::from_secs(2), "took {:?}", started.elapsed());
         assert!(matches!(err, ImapError::Connection(_) | ImapError::Tls(_)), "{err}");
+    }
+
+    // spec: MAIL-026
+    #[test]
+    fn a_starttls_account_on_a_port_that_speaks_tls_at_once_is_told_so_quickly() {
+        let server = seeded(MailSecurity::ImplicitTls);
+        let mut settings = server.settings();
+        settings.security = MailSecurity::StartTls;
+        settings.limits.io_timeout = Duration::from_secs(1);
+        let started = std::time::Instant::now();
+        let err = Client::connect_test(&settings, server_cert(), &mut account(&server)).err().expect("must fail");
+        assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
+        assert!(matches!(&err, ImapError::Tls(m) if m == "the server speaks TLS at once on this port: choose SSL/TLS"), "{err}");
+        assert!(server.state().verbs().is_empty(), "nothing was sent to it that is a command");
+    }
+
+    // spec: MAIL-026
+    #[test]
+    fn a_slow_plain_server_is_still_waited_for_and_a_silent_one_is_given_up_on() {
+        // greets after the first wait: no TLS alert comes, the greeting is read as usual
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let t = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            std::thread::sleep(Duration::from_millis(1500));
+            s.write_all(b"* OK late\r\n").unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+        });
+        let mut settings = ConnectSettings { host: "127.0.0.1".into(), port, security: MailSecurity::StartTls, limits: Limits::default() };
+        settings.limits.io_timeout = Duration::from_secs(1);
+        let err = Client::connect_test(&settings, server_cert(), &mut PlainAuth::new("a", "b")).err().expect("must fail");
+        assert!(!matches!(&err, ImapError::Tls(m) if m.contains("speaks TLS")), "a plain server is not called a TLS one: {err}");
+        t.join().unwrap();
     }
 
     fn oauth_server(mechs: &[&'static str]) -> (FakeServer, Arc<Mutex<std::collections::HashSet<String>>>) {

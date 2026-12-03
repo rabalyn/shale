@@ -8,8 +8,9 @@ use crate::known_vaults::KnownVaults;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// The folder in the clip vault when the settings name none (CLIP-057).
-pub const DEFAULT_FOLDER: &str = "webclipper";
+/// The clip folder, below the addons folder of the clip vault, when the settings name none (CLIP-057): the default
+/// folder of the web clipper's source (ADDON-016).
+pub const DEFAULT_FOLDER: &str = "Clips";
 
 /// The `[clipper]` table of `config.toml` (CLIP-057). Missing fields take their defaults, so older files load.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -19,7 +20,7 @@ pub struct ClipperConfig {
     /// last, the first of the known vaults. It stays when the vault leaves the known vaults (CLIP-057).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vault: Option<PathBuf>,
-    /// The clip folder inside the vault.
+    /// The clip folder, relative to the addons folder of the clip vault (CLIP-057, ADDON-002).
     pub folder: String,
     /// Raised by one with every change of the target (CLIP-058).
     pub rev: u64,
@@ -72,15 +73,18 @@ impl std::fmt::Display for Dropped {
     }
 }
 
-/// A clip folder as the vault path rules take it (VAULT-018), in the form that is stored: `/` between the parts.
-/// An empty folder (or one that names the vault's top folder, `/` or `.`) is the default folder: a clip never
-/// lands in the top folder of a vault (CLIP-057).
+/// A clip folder as the addons rules take it (ADDON-003, built on VAULT-018), in the form that is stored: `/`
+/// between the parts. It is relative to the addons folder. An empty folder (or one that names the addons folder
+/// itself, `/` or `.`) is the default folder: a clip never lands in the top level of the addons folder (CLIP-057).
 pub fn check_folder(typed: &str) -> Result<String, String> {
-    let path = crate::vault_path::VaultPath::parse(typed).map_err(|e| e.to_string())?;
-    if path.as_path().as_os_str().is_empty() {
+    if typed.chars().all(|c| c.is_whitespace() || c == '/' || c == '\\' || c == '.') && !typed.contains("..") {
         return Ok(DEFAULT_FOLDER.into());
     }
-    Ok(crate::vault::rel_to_string(path.as_path()))
+    let path = crate::addons::path::check_relative(typed).map_err(|e| e.to_string())?;
+    let stored = crate::vault::rel_to_string(path.as_path());
+    // the vault path rules have the last word (VAULT-018)
+    crate::vault_path::VaultPath::parse(&stored).map_err(|e| e.to_string())?;
+    Ok(stored)
 }
 
 impl ClipperConfig {

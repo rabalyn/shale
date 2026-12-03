@@ -47,6 +47,35 @@ pub fn is_shape(e: &Element) -> bool {
     matches!(e.kind.as_str(), "rectangle" | "diamond" | "ellipse")
 }
 
+/// Elements that can hold a bound label: shapes and arrows (not plain lines, as in Excalidraw).
+pub fn is_labelable(e: &Element) -> bool {
+    is_shape(e) || e.kind == "arrow"
+}
+
+/// The point at half the length of a polyline (where an arrow's label sits); `None` for no points.
+/// A polyline of zero length gives its first point.
+pub fn path_midpoint(abs: &[Pos2]) -> Option<Pos2> {
+    let total: f32 = abs.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+    if total <= 0.0 {
+        return abs.first().copied();
+    }
+    let mut left = total / 2.0;
+    for w in abs.windows(2) {
+        let len = (w[1] - w[0]).length();
+        if left <= len {
+            return Some(if len > 0.0 { w[0] + (w[1] - w[0]) * (left / len) } else { w[0] });
+        }
+        left -= len;
+    }
+    abs.last().copied()
+}
+
+/// Where an arrow's label is centred: the middle of its path.
+fn arrow_label_center(e: &Element) -> Pos2 {
+    let abs: Vec<Pos2> = e.points.iter().map(|p| Pos2::new((e.x + p[0]) as f32, (e.y + p[1]) as f32)).collect();
+    path_midpoint(&abs).unwrap_or_else(|| e.bounds().center())
+}
+
 /// Elements connections can attach to: shapes and free-standing text.
 pub fn is_bindable(e: &Element) -> bool {
     is_shape(e) || (e.kind == "text" && container_of(e).is_none())
@@ -181,24 +210,36 @@ impl DrawingDoc {
         self.scene.live().find(|e| e.kind == "text" && container_of(e).as_deref() == Some(container)).map(|e| e.id.clone())
     }
 
-    /// Keep labels centred in their shapes (and remove labels whose shape is gone).
+    /// Keep labels centred in their shapes and on the middle of their arrows (and remove labels
+    /// whose container is gone). A shape's label wraps inside the shape, an arrow's does not.
     pub(super) fn sync_labels(&mut self, ctx: &egui::Context) {
-        let shapes: HashMap<String, Rect> = self.scene.live().filter(|e| is_shape(e)).map(|e| (e.id.clone(), e.bounds())).collect();
+        let shapes: HashMap<String, (Pos2, Option<f32>)> = self
+            .scene
+            .live()
+            .filter(|e| is_labelable(e))
+            .map(|e| {
+                if is_shape(e) {
+                    let r = e.bounds();
+                    (e.id.clone(), (r.center(), Some((r.width() - 16.0).max(20.0))))
+                } else {
+                    (e.id.clone(), (arrow_label_center(e), None))
+                }
+            })
+            .collect();
         let editing = self.editing_text.clone();
         for e in self.scene.elements.iter_mut().filter(|e| !e.is_deleted && e.kind == "text") {
             let Some(cid) = container_of(e) else { continue };
-            let Some(r) = shapes.get(&cid) else {
+            let Some((center, wrap)) = shapes.get(&cid) else {
                 if editing.as_deref() != Some(e.id.as_str()) {
                     e.is_deleted = true;
                 }
                 continue;
             };
-            let wrap = (r.width() - 16.0).max(20.0);
-            let job = text_job(e, 1.0, Color32::WHITE, Some(wrap));
+            let job = text_job(e, 1.0, Color32::WHITE, *wrap);
             let size = ctx.fonts_mut(|f| f.layout_job(job)).size();
             let (w, h) = (size.x as f64, size.y as f64);
-            let x = r.center().x as f64 - w / 2.0;
-            let y = r.center().y as f64 - h / 2.0;
+            let x = center.x as f64 - w / 2.0;
+            let y = center.y as f64 - h / 2.0;
             if (e.x - x).abs() > 0.01 || (e.y - y).abs() > 0.01 || (e.width - w).abs() > 0.01 || (e.height - h).abs() > 0.01 {
                 e.x = x;
                 e.y = y;
@@ -208,13 +249,13 @@ impl DrawingDoc {
         }
     }
 
-    /// Start editing the label of a shape (creating it if needed).
+    /// Start editing the label of a shape or arrow (creating it if needed).
     pub(super) fn edit_label(&mut self, shape_id: &str) {
         self.snapshot();
         let id = match self.label_of(shape_id) {
             Some(id) => id,
             None => {
-                let c = self.scene.elements.iter().find(|e| e.id == shape_id).map(|e| e.bounds().center()).unwrap_or(Pos2::ZERO);
+                let c = self.scene.elements.iter().find(|e| e.id == shape_id).map(|e| if e.kind == "arrow" { arrow_label_center(e) } else { e.bounds().center() }).unwrap_or(Pos2::ZERO);
                 let mut t = self.new_element("text", c);
                 t.text = Some(String::new());
                 t.stroke_color = self.style.text_color.clone();
@@ -507,6 +548,7 @@ impl DrawingDoc {
         let shape = matches!(kind.as_str(), "rectangle" | "diamond" | "ellipse");
         let linear = matches!(kind.as_str(), "line" | "arrow");
         let text_el = kind == "text";
+        let labelable = shape || kind == "arrow";
         let label: Option<Element> = match &first {
             Some(e) if text_el => Some(e.clone()),
             Some(e) => self.label_of(&e.id).and_then(|id| self.scene.elements.iter().find(|x| x.id == id).cloned()),
@@ -652,11 +694,11 @@ impl DrawingDoc {
                         ui.label(egui::RichText::new("Attached to shapes: moves with them. Drag an end to re-attach it.").size(11.0).color(fg));
                     }
                 }
-                if shape || text_el {
+                if labelable || text_el {
                     ui.separator();
                     label_ui(ui, if text_el { "Text" } else { "Label" });
-                    if shape && label.is_none() && first.is_some() {
-                        ui.label(egui::RichText::new("Double-click the shape (or press Enter) to type a label").size(11.0).color(fg));
+                    if labelable && label.is_none() && first.is_some() {
+                        ui.label(egui::RichText::new("Double-click it (or press Enter) to type a label").size(11.0).color(fg));
                     }
                     label_ui(ui, "Font");
                     ui.horizontal(|ui| {
@@ -713,7 +755,7 @@ impl DrawingDoc {
                         if rec("action:Remove".into(), ui.small_button("Remove")).on_hover_text("Delete key").clicked() {
                             action = Some("del");
                         }
-                        if shape && first.is_some() && rec("action:Edit label".into(), ui.small_button("Edit label")).on_hover_text("Double-click the shape").clicked() {
+                        if labelable && first.is_some() && rec("action:Edit label".into(), ui.small_button("Edit label")).on_hover_text("Double-click the shape or arrow").clicked() {
                             action = Some("label");
                         }
                     });
@@ -946,6 +988,109 @@ mod tests {
         d.scene.elements.iter_mut().find(|e| e.id == a).unwrap().is_deleted = true;
         d.sync_labels(&ctx);
         assert!(d.scene.elements.iter().find(|e| e.id == id).unwrap().is_deleted);
+    }
+
+    // spec: DRAW-021
+    #[test]
+    fn the_middle_of_a_path_is_at_half_its_length() {
+        let p = Pos2::new;
+        assert_eq!(path_midpoint(&[]), None);
+        assert_eq!(path_midpoint(&[p(5.0, 6.0)]), Some(p(5.0, 6.0)));
+        assert_eq!(path_midpoint(&[p(0.0, 0.0), p(100.0, 0.0)]), Some(p(50.0, 0.0)));
+        // a bent arrow: 200 along, then 100 down: half of 300 is 150, on the first leg
+        assert_eq!(path_midpoint(&[p(0.0, 0.0), p(200.0, 0.0), p(200.0, 100.0)]), Some(p(150.0, 0.0)));
+        // 100 along, then 300 down: half of 400 is 200, 100 down the second leg
+        let m = path_midpoint(&[p(0.0, 0.0), p(100.0, 0.0), p(100.0, 300.0)]).unwrap();
+        assert!((m - p(100.0, 100.0)).length() < 0.01, "{m:?}");
+        // zero length: the point itself
+        assert_eq!(path_midpoint(&[p(7.0, 8.0), p(7.0, 8.0)]), Some(p(7.0, 8.0)));
+    }
+
+    fn font_ctx() -> egui::Context {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut out = ctx.run_ui(Default::default(), |_| {});
+        out.textures_delta.clear();
+        ctx
+    }
+
+    /// The two boxes with a bent arrow (200 right, 100 down: its middle is at (250, 30)) and a label "flows" on it.
+    fn doc_with_a_labelled_arrow() -> (DrawingDoc, String, String) {
+        let (mut d, _, _, l) = doc_with_two_boxes();
+        let arrow = d.scene.elements.iter_mut().find(|e| e.id == l).unwrap();
+        set_abs_points(arrow, &[Pos2::new(100.0, 30.0), Pos2::new(300.0, 30.0), Pos2::new(300.0, 130.0)]);
+        d.edit_label(&l);
+        let id = d.editing_text.take().unwrap();
+        d.text_buf.clear();
+        d.scene.elements.iter_mut().find(|e| e.id == id).unwrap().text = Some("flows".into());
+        (d, l, id)
+    }
+
+    fn centre_of(d: &DrawingDoc, id: &str) -> Pos2 {
+        d.scene.elements.iter().find(|e| e.id == id).unwrap().bounds().center()
+    }
+
+    // spec: DRAW-021
+    #[test]
+    fn an_arrow_label_sits_on_the_middle_of_the_arrow_and_follows_it() {
+        let (mut d, l, id) = doc_with_a_labelled_arrow();
+        let ctx = font_ctx();
+        let t = d.scene.elements.iter().find(|e| e.id == id).unwrap();
+        assert_eq!(container_of(t).as_deref(), Some(l.as_str()));
+        let arrow = d.scene.elements.iter().find(|e| e.id == l).unwrap();
+        assert!(arrow.extra["boundElements"].as_array().unwrap().iter().any(|b| b["id"] == id.as_str() && b["type"] == "text"));
+        d.sync_labels(&ctx);
+        let c = centre_of(&d, &id);
+        assert!((c - Pos2::new(250.0, 30.0)).length() < 0.5, "centred on the middle of the path: {c:?}");
+        // the arrow moves: the label goes along
+        d.scene.elements.iter_mut().find(|e| e.id == l).unwrap().y += 50.0;
+        d.sync_labels(&ctx);
+        let c = centre_of(&d, &id);
+        assert!((c - Pos2::new(250.0, 80.0)).length() < 0.5, "{c:?}");
+        // the arrow is deleted: so is its label
+        d.scene.elements.iter_mut().find(|e| e.id == l).unwrap().is_deleted = true;
+        d.sync_labels(&ctx);
+        assert!(d.scene.elements.iter().find(|e| e.id == id).unwrap().is_deleted);
+        // a plain line takes no label: a label on one is removed, as before
+        let (mut d, l, id) = doc_with_a_labelled_arrow();
+        d.scene.elements.iter_mut().find(|e| e.id == l).unwrap().kind = "line".into();
+        d.sync_labels(&ctx);
+        assert!(d.scene.elements.iter().find(|e| e.id == id).unwrap().is_deleted);
+    }
+
+    // spec: DRAW-021, DRAW-009
+    #[test]
+    fn an_arrow_label_is_saved_and_loaded_as_bound_and_syncing_changes_nothing() {
+        let (d, l, id) = doc_with_a_labelled_arrow();
+        let json = d.scene.to_json();
+        let mut back = DrawingDoc::new(PathBuf::from("t.excalidraw"), &json);
+        let ctx = font_ctx();
+        back.sync_labels(&ctx);
+        assert!(!back.dirty, "opening marks nothing as changed");
+        let t = back.scene.elements.iter().find(|e| e.id == id).unwrap();
+        assert!(!t.is_deleted, "the label of an arrow is kept when the file is loaded");
+        assert_eq!(container_of(t).as_deref(), Some(l.as_str()));
+        let arrow = back.scene.elements.iter().find(|e| e.id == l).unwrap();
+        assert!(arrow.extra["boundElements"].as_array().unwrap().iter().any(|b| b["id"] == id.as_str()));
+        let c = centre_of(&back, &id);
+        assert!((c - Pos2::new(250.0, 30.0)).length() < 0.5, "{c:?}");
+    }
+
+    // spec: DRAW-021
+    #[test]
+    fn a_duplicated_arrow_gets_its_own_bound_label() {
+        let (mut d, l, id) = doc_with_a_labelled_arrow();
+        d.selection = vec![l.clone()];
+        d.duplicate_selection();
+        let copy = d.selection[0].clone();
+        assert_ne!(copy, l);
+        let copy_label = d.label_of(&copy).expect("the copy has a label");
+        assert_ne!(copy_label, id);
+        let t = d.scene.elements.iter().find(|e| e.id == copy_label).unwrap();
+        assert_eq!(t.text.as_deref(), Some("flows"));
+        let arrow = d.scene.elements.iter().find(|e| e.id == copy).unwrap();
+        assert!(arrow.extra["boundElements"].as_array().unwrap().iter().any(|b| b["id"] == copy_label.as_str()));
+        assert_eq!(d.label_of(&l).as_deref(), Some(id.as_str()), "the original keeps its label");
     }
 
     // spec: DRAW-004

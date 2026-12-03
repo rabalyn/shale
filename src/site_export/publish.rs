@@ -207,7 +207,7 @@ fn confirmed_file(base: &Path, id: &str) -> PathBuf {
 
 /// What the confirmation of an address and branch is stored as: a digest, one line.
 fn target_line(url: &str, branch: &str) -> String {
-    crate::pdf::tex::archive::sha256_hex(format!("{}\n{branch}", url.trim()).as_bytes())
+    crate::digest::sha256_hex(format!("{}\n{branch}", url.trim()).as_bytes())
 }
 
 /// The address and branch of the vault's publish settings when this computer has not confirmed
@@ -382,11 +382,11 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
         return Err(Failure::Error(format!("The site has media files that go to Git LFS, but Git LFS is not installed on this computer. {}", lfs::INSTALL_HINT)));
     }
     if lfs_installed {
-        lfs::prepare_new(git, &dir)?;
+        lfs::prepare_new(git, &dir, lfs::Routes::Site)?;
     }
 
     step("Making the snapshot…");
-    let meta = Meta { device: Some(req.device.to_string()), time: Some(crate::calendar::time::now()), vault_id: Some(id.clone()), vault_name: Some(name) };
+    let meta = Meta { device: Some(req.device.to_string()), time: Some(crate::time::now()), vault_id: Some(id.clone()), vault_name: Some(name) };
     let commit = snapshot(git, &dir, &branch, &message::compose(export.notes.len(), &meta), cancel)?;
 
     step("Looking at the target…");

@@ -21,6 +21,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
+mod addons;
 #[cfg(test)]
 mod align_ui_tests;
 mod app;
@@ -49,8 +50,11 @@ mod code_box;
 mod colour_tags;
 mod config;
 mod conflict;
+mod connect;
 #[cfg(windows)]
 mod console;
+#[cfg(test)]
+mod core_services_tests;
 mod cursor_style;
 #[cfg(test)]
 mod cursor_ui_tests;
@@ -61,7 +65,10 @@ mod dataflow;
 mod dataflow_tests;
 mod device_local;
 mod dialog;
+mod digest;
+mod dms;
 mod docx_export;
+mod dokuwiki_import;
 mod download;
 mod drawing;
 mod editor;
@@ -70,9 +77,14 @@ mod editor_cache;
 mod editor_keys_ui_tests;
 mod editor_preview;
 mod embed_size;
+mod encoding;
 mod env_lock;
 #[cfg(all(test, unix))]
 mod env_lock_tests;
+mod file_drag;
+// the host of the extension API (EXT-001, ADR-0056): nothing starts an extension yet, so only the tests build it
+#[cfg(test)]
+mod extension;
 mod file_picker;
 mod find;
 mod find_bar;
@@ -106,6 +118,9 @@ mod heading_levels;
 #[cfg(test)]
 mod heading_levels_ui_tests;
 mod history;
+mod html_markdown;
+mod http_curl;
+mod image_cache;
 mod import;
 #[cfg(test)]
 mod inline_picture_ui_tests;
@@ -120,6 +135,7 @@ mod known_vaults;
 mod layout;
 mod limits;
 mod link_assist;
+mod link_list;
 mod link_preview;
 #[cfg(test)]
 mod link_preview_ui_tests;
@@ -135,6 +151,10 @@ mod math_ui_tests;
 #[cfg(feature = "matrix")]
 mod matrix;
 mod media;
+mod media_download;
+mod mermaid;
+#[cfg(test)]
+mod mermaid_editor_ui_tests;
 #[cfg(test)]
 mod modal_keys_ui_tests;
 mod netguard;
@@ -144,6 +164,7 @@ mod note_props;
 #[cfg(test)]
 mod notes_vault_tests;
 mod notify;
+mod oauth_loopback;
 mod opener;
 mod overlay;
 #[cfg(test)]
@@ -172,12 +193,14 @@ mod query_block_ui_tests;
 mod quote_levels;
 #[cfg(test)]
 mod quote_levels_ui_tests;
+mod random;
 mod reader;
 mod reader_find;
 #[cfg(test)]
 mod reader_find_ui_tests;
 mod recorder;
 mod recovery;
+mod registry;
 mod remote_text;
 mod sandbox;
 #[cfg(test)]
@@ -185,6 +208,7 @@ mod sandbox_profile_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod sandbox_tests;
 mod script;
+mod script_live;
 mod search_all;
 mod search_form;
 #[cfg(test)]
@@ -199,6 +223,9 @@ mod settings_file;
 #[cfg(test)]
 mod settings_file_ui_tests;
 mod sidebar;
+mod sidebar_sources;
+#[cfg(test)]
+mod sidebar_sources_tests;
 #[cfg(test)]
 mod sidebar_tests;
 mod sidebar_ui;
@@ -207,6 +234,9 @@ mod social;
 mod source_folders;
 #[cfg(test)]
 mod start_dialog_tests;
+mod stitch;
+#[cfg(test)]
+mod stitch_tests;
 mod syntax;
 #[cfg(test)]
 mod tab_keys_ui_tests;
@@ -223,6 +253,9 @@ mod task_box;
 mod test_exec;
 #[cfg(all(test, unix))]
 mod test_exec_tests;
+#[cfg(test)]
+mod test_links;
+mod text_view;
 mod theme;
 #[cfg(test)]
 mod theme_switch_ui_tests;
@@ -234,6 +267,9 @@ mod thread;
 mod thread_tests;
 #[cfg(test)]
 mod thread_ui_tests;
+mod time;
+mod today;
+mod trash;
 mod tree_rows;
 #[cfg(test)]
 mod ui_test_support;
@@ -258,12 +294,16 @@ mod vault_path;
 #[cfg(test)]
 mod vault_path_tests;
 mod vault_state;
+mod vault_watch;
 mod vim;
 mod virtual_list;
 mod web_images;
 mod xml_limits;
 #[cfg(test)]
 mod xml_limits_tests;
+#[cfg(test)]
+mod xwiki_env_tests;
+mod xwiki_export;
 mod zammad;
 
 use eframe::egui;
@@ -389,6 +429,15 @@ fn main() -> eframe::Result {
             std::process::exit(clip::run(&args));
         }
     }
+    // the layout helper of the Mermaid diagrams (MERM-019, SEC-064): started confined by the app, reads one request on its
+    // standard input and writes the paint list on its standard output; before anything of the app, so no window, vault or
+    // instance lock is touched
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if mermaid::helper::requested(&args) {
+            std::process::exit(mermaid::helper::run_stdio());
+        }
+    }
     // the trampoline of the Windows sandbox (SEC-060, ADR-0055): lowers its own token, starts the program and ends with its
     // exit code; before anything of the app, so no window, vault or instance lock is touched
     #[cfg(windows)]
@@ -472,9 +521,10 @@ fn main() -> eframe::Result {
     }
     let screenshot = screenshot.or(record);
 
-    // Not for screenshots: they use their own temporary folders and may run beside the real app.
+    // Not for screenshots: they use their own temporary folders and may run beside the real app. A script run of the UI
+    // tests that asks for it (SHALE_SCRIPT_INSTANCE=1, in the fence's profile of its own) is the one exception (DEV-103).
     let mut handover = None;
-    let _instance_lock = if screenshot.is_none() {
+    let _instance_lock = if screenshot.is_none() || script_live::keeps_instance(true, keys.is_some()) {
         let dir = instance::default_dir();
         match instance::claim(&dir, if restarted { instance::RESTART_WAIT } else { instance::GRACE }) {
             instance::Claim::Owner(lock) => {

@@ -295,7 +295,10 @@ fn key_065_an_action_on_a_bracket_is_marked_on_qwertz_and_cannot_be_typed_with_c
     let how = e.how_to_type(System::Linux, Layout::German).unwrap();
     assert!(how.contains("[ needs AltGr on German QWERTZ: hold AltGr and press 8"), "{how}");
     // the mac names it Option
-    assert!(on(Layout::German, System::MacOs).at(Layer::CTRL, Key::Num8).iter().any(|e| e.action == Some(Action::Back) && e.how_to_type(System::MacOs, Layout::German).unwrap().contains("needs Option")));
+    // (a key of the user: the default of Back on a German keyboard is another one, KEY-069)
+    let mut german_mac = mac().with_layout(Some(Layout::German));
+    german_mac.set(Action::Back, Binding::parse("Ctrl+[").unwrap()).unwrap();
+    assert!(Model::with_layout(&german_mac, System::MacOs, Layout::German).at(Layer::CTRL, Key::Num5).iter().any(|e| e.action == Some(Action::Back) && e.how_to_type(System::MacOs, Layout::German).unwrap().contains("needs Option")));
     // Windows: AltGr is Ctrl+Alt, so Ctrl+AltGr cannot be typed
     let win = Model::with_layout(&bracket(Keymap::for_windows()), System::Windows, Layout::German);
     let e = win.at(Layer::CTRL, Key::Num8).into_iter().find(|e| e.action == Some(Action::Back)).expect("Back on Windows");
@@ -331,10 +334,145 @@ fn key_065_the_us_layout_changes_nothing_for_the_plain_keys_and_a_sign_the_layou
     for l in Layout::ALL {
         let m = on(l, System::Linux);
         for e in m.entries().iter().filter(|e| !e.typed) {
-            assert!(l.place(e.logical).is_none());
+            assert!(l.place(false, e.logical).is_none());
         }
     }
     // a sign no key of the layout types (the curly brace on the UK keyboard is Shift+[, so it is typed; the pipe on AZERTY is AltGr+6)
-    assert!(Layout::French.place(Key::Pipe).is_some_and(|p| p.reach == Reach::AltGr));
-    assert!(Layout::Uk.place(Key::OpenCurlyBracket).is_some());
+    assert!(Layout::French.place(false, Key::Pipe).is_some_and(|p| p.reach == Reach::AltGr));
+    assert!(Layout::Uk.place(false, Key::OpenCurlyBracket).is_some());
+}
+
+fn plain_defaults(mac: bool, windows: bool) -> Keymap {
+    Keymap::from_overrides_on(&std::collections::BTreeMap::new(), mac, windows)
+}
+
+// spec: KEY-069
+#[test]
+fn key_069_no_default_needs_altgr_on_any_layout_and_each_other_default_is_typed_plainly_and_free() {
+    let mut changed = 0;
+    for layout in Layout::ALL {
+        for (mac_os, windows, system) in [(false, false, System::Linux), (false, true, System::Windows), (true, false, System::MacOs)] {
+            let k = plain_defaults(mac_os, windows).with_layout(Some(layout));
+            let base = plain_defaults(mac_os, windows);
+            let model = Model::with_layout(&k, system, layout);
+            for d in DEFS {
+                let now = k.bindings(d.action);
+                for b in &now {
+                    for c in &b.0 {
+                        let p = layout.place(system.is_mac(), c.key);
+                        assert!(p.is_none_or(|p| !matches!(p.reach, Reach::AltGr | Reach::AltGrShift)), "{} on {} {:?}: {} needs AltGr", d.id, layout.name(), system, b.to_text());
+                    }
+                }
+                if now == base.bindings(d.action) {
+                    continue;
+                }
+                // a default of this layout: the other key is typed with no modifier but its own, is no dead key, is allowed for the action,
+                // free of every other action and not one that the system keeps
+                changed += 1;
+                for b in &now {
+                    for c in &b.0 {
+                        let p = layout.place(system.is_mac(), c.key).expect("the layout has a key for it");
+                        assert!(p.reach == Reach::Plain && !p.dead, "{} {}", d.id, b.to_text());
+                    }
+                    assert_eq!(k.check_rules(d.action, b), Ok(()), "{} on {}", d.id, layout.name());
+                    assert!(k.clashes_of(d.action, b).is_empty(), "{} {} clashes on {}", d.id, b.to_text(), layout.name());
+                }
+                let e = model.entries().iter().find(|e| e.action == Some(d.action) && e.kind == Kind::Default).expect("the default is on the keyboard");
+                assert_eq!(model.reserved(e.layer, e.key), None, "{} is on a key {:?} keeps on {}", d.id, system, layout.name());
+            }
+        }
+    }
+    assert!(changed > 0);
+}
+
+// spec: KEY-069
+#[test]
+fn key_069_a_layout_with_the_key_on_altgr_gets_another_default_and_the_others_keep_theirs() {
+    let bind = |k: &Keymap, a: Action| k.bindings(a).iter().map(Binding::to_text).collect::<Vec<_>>();
+    let layout_keymap = |l: Layout| plain_defaults(false, false).with_layout(Some(l));
+    // split right is Ctrl+\ (AltGr+ß on QWERTZ, AltGr+8 on AZERTY, AltGr+º on Spanish, AltGr on Nordic)
+    for l in [Layout::German, Layout::French, Layout::Spanish, Layout::Nordic] {
+        assert_eq!(bind(&layout_keymap(l), Action::SplitRight), ["Ctrl+F6"], "{}", l.name());
+    }
+    for l in [Layout::Us, Layout::Uk, Layout::Italian, Layout::UsIntl] {
+        assert_eq!(bind(&layout_keymap(l), Action::SplitRight), ["Ctrl+Backslash"], "{}", l.name());
+    }
+    assert_eq!(bind(&plain_defaults(false, false), Action::SplitRight), ["Ctrl+Backslash"], "no layout known: the defaults of the table");
+    // the next attachment of the mail view: the closing bracket, N on the layouts that need AltGr for it
+    assert_eq!(bind(&layout_keymap(Layout::Italian), Action::MailAttNext), ["N"]);
+    assert_eq!(bind(&layout_keymap(Layout::Uk), Action::MailAttNext), ["CloseBracket"]);
+    // Back and Forward are brackets on a Mac only (KEY-019)
+    let mac_de = plain_defaults(true, false).with_layout(Some(Layout::German));
+    assert_eq!(bind(&mac_de, Action::Back), ["Ctrl+Alt+Z"]);
+    assert_eq!(bind(&mac_de, Action::Forward), ["Ctrl+Alt+X"]);
+    assert_eq!(bind(&layout_keymap(Layout::German), Action::Back), ["Alt+Left"], "Linux and Windows have no bracket there");
+    // a key the person set is never changed, whatever the layout
+    let mut de = layout_keymap(Layout::German);
+    de.set(Action::SplitRight, Binding::parse("Ctrl+Backslash").unwrap()).unwrap();
+    assert_eq!(bind(&de, Action::SplitRight), ["Ctrl+Backslash"]);
+    assert!(!de.is_default(Action::SplitRight));
+    assert_eq!(de.overrides().get("global.split_right"), Some(&vec!["Ctrl+Backslash".to_string()]));
+    de.set_layout(Layout::Us);
+    assert_eq!(bind(&de, Action::SplitRight), ["Ctrl+Backslash"], "it stays when the layout changes");
+    // the key of the layout is the default again when the person sets it
+    let mut de = layout_keymap(Layout::German);
+    de.set(Action::SplitRight, Binding::parse("Ctrl+F6").unwrap()).unwrap();
+    assert!(de.is_default(Action::SplitRight) && de.overrides().is_empty());
+    // a key of the person that is the other default of the layout keeps its action: the default of the layout is not used then
+    let mut k = plain_defaults(false, false);
+    k.set(Action::Back, Binding::parse("Ctrl+F6").unwrap()).unwrap();
+    k.set_layout(Layout::German);
+    assert_eq!(bind(&k, Action::Back), ["Ctrl+F6"]);
+    assert_eq!(bind(&k, Action::SplitRight), ["Ctrl+Backslash"]);
+    assert_eq!(k.layout(), Some(Layout::German));
+}
+
+// spec: KEY-069
+#[test]
+fn key_069_the_keyboard_shows_the_default_of_the_chosen_layout() {
+    let split = |l: Layout, system: System| {
+        let m = Model::with_layout(&plain_defaults(false, false), system, l);
+        m.entries().iter().find(|e| e.action == Some(Action::SplitRight)).map(|e| (e.layer, e.key, e.reach, e.kind, e.unusable(System::Windows)))
+    };
+    // the US keyboard has it on the backslash key, the German one on the F6 key, typed plainly (Windows can press it)
+    assert_eq!(split(Layout::Us, System::Linux), Some((Layer::CTRL, Key::Backslash, Reach::Plain, Kind::Default, false)));
+    assert_eq!(split(Layout::German, System::Linux), Some((Layer::CTRL, Key::F6, Reach::Plain, Kind::Default, false)));
+    assert_eq!(split(Layout::German, System::Windows), Some((Layer::CTRL, Key::F6, Reach::Plain, Kind::Default, false)));
+    // the layout of the keymap in use is the one the view starts with: no rebuild is needed for it
+    let live = plain_defaults(false, false).with_layout(Some(Layout::French));
+    let m = Model::with_layout(&live, System::Linux, Layout::French);
+    assert!(m.entries().iter().any(|e| e.action == Some(Action::SplitRight) && e.key == Key::F6 && e.layer == Layer::CTRL));
+    // a key of the person stays and is marked as the layout types it (KEY-065)
+    let mut own = plain_defaults(false, false).with_layout(Some(Layout::German));
+    own.set(Action::SplitRight, Binding::parse("Ctrl+Backslash").unwrap()).unwrap();
+    let m = Model::with_layout(&own, System::Windows, Layout::German);
+    let e = m.entries().iter().find(|e| e.action == Some(Action::SplitRight)).unwrap();
+    assert_eq!((e.kind, e.reach, e.unusable(System::Windows)), (Kind::Changed, Reach::AltGr, true));
+}
+
+// spec: KEY-070
+#[test]
+fn key_070_a_mac_shows_a_shortcut_on_the_key_the_mac_layout_types_it_with_and_a_pc_keeps_the_pc_table() {
+    // Back on Ctrl+[ (a key of the user on a German or French Mac: the default there is another one, KEY-069)
+    let bracket = |layout: Layout, system: System| {
+        let mut k = if system.is_mac() { mac() } else { linux() }.with_layout(Some(layout));
+        k.set(Action::Back, Binding::parse("Ctrl+[").unwrap()).unwrap();
+        Model::with_layout(&k, system, layout)
+    };
+    let back = |m: &Model, layer: Layer, key: Key| m.at(layer, key).into_iter().find(|e| e.action == Some(Action::Back)).map(|e| (e.reach, e.how_to_type(m.system, m.layout)));
+    // German: Option+5 on a Mac, AltGr+8 on a PC
+    let (reach, how) = back(&bracket(Layout::German, System::MacOs), Layer::CTRL, Key::Num5).expect("on the 5 key of a Mac");
+    assert_eq!(reach, Reach::AltGr);
+    assert!(how.unwrap().contains("[ needs Option on German QWERTZ: hold Option and press 5"));
+    assert!(back(&bracket(Layout::German, System::Linux), Layer::CTRL, Key::Num8).is_some_and(|(r, _)| r == Reach::AltGr));
+    // French: Option+Shift+(, so the chord has Shift added like on a key that needs Shift
+    let (reach, how) = back(&bracket(Layout::French, System::MacOs), Layer::CTRL_SHIFT, Key::Num5).expect("on the 5 key of a French Mac, with Shift");
+    assert_eq!(reach, Reach::AltGrShift);
+    assert!(how.unwrap().contains("[ needs Option and Shift on French AZERTY: hold Option and Shift and press ("), "the 5 key is the ( key");
+    // the UK Mac types the bracket plainly
+    assert!(back(&bracket(Layout::Uk, System::MacOs), Layer::CTRL, Key::OpenBracket).is_some_and(|(r, h)| r == Reach::Plain && h.is_none()));
+    // a Mac of a layout with no table of its own uses the PC one (Italian: the bracket is AltGr on the key right of P)
+    assert!(back(&bracket(Layout::Italian, System::MacOs), Layer::CTRL, Key::OpenBracket).is_some_and(|(r, _)| r == Reach::AltGr));
+    // the keys of the system are put where the Mac types them: the Mac's hide-the-app Cmd+H is on the key of H on every layout
+    assert!(on(Layout::French, System::MacOs).reserved(Layer::CTRL, Key::H).is_some());
 }

@@ -243,7 +243,7 @@ fn archive_section(ui: &mut Ui, entries: &[ChatAccountEntry], st: &mut ChatState
     }
     let check = ui.checkbox(&mut archive.attachments, "Also save attachments of automatically archived rooms");
     rects.push(("archive-attachments".into(), check.rect));
-    theme::hint(ui, "Pictures and files go into z_media/ in the background and are linked in their message. Only rooms that are archived automatically, and only with the consent above.");
+    theme::hint(ui, "Pictures and files go into the media folder of the vault (Settings → Vault) in the background and are linked in their message. Only rooms that are archived automatically, and only with the consent above.");
     if archive.attachments {
         ui.horizontal(|ui| {
             ui.label("Largest file saved by itself");
@@ -444,7 +444,7 @@ pub fn apply(entries: &mut Vec<ChatAccountEntry>, st: &mut ChatState, action: Ac
             }
             false
         }
-        Action::Allow { id, typed } => entries.iter_mut().find(|e| e.id == id).is_some_and(|e| consent::give(e, &typed, crate::calendar::time::now())),
+        Action::Allow { id, typed } => entries.iter_mut().find(|e| e.id == id).is_some_and(|e| consent::give(e, &typed, crate::time::now())),
         Action::Withdraw(id) => entries.iter_mut().find(|e| e.id == id).is_some_and(|e| {
             let was = consent::given(e);
             consent::withdraw(e);

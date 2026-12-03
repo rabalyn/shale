@@ -37,12 +37,12 @@ fn chat_111_a_chat_tab_is_saved_with_its_room_and_comes_back_only_while_its_acco
     assert!(serde_json::from_str::<SavedTab>("{\"file\":\"a.md\"}").unwrap().chat.is_none(), "old files load");
     // restored into a window that has the account
     let before = app.tabbar.tabs.len();
-    app.restore_pane_tabs(&SavedPane { tabs: vec![back.clone()], ..Default::default() });
+    app.restore_pane_tabs(&SavedPane { tabs: vec![back.clone()], ..Default::default() }, 0);
     assert_eq!(app.tabbar.tabs.len(), before + 1);
     assert_eq!(app.tabbar.tabs[app.tabbar.active].view, View::Chat(Some(chat)));
     // the account is gone: the tab is not brought back
     app.cfg.chat_accounts.clear();
-    app.restore_pane_tabs(&SavedPane { tabs: vec![back], ..Default::default() });
+    app.restore_pane_tabs(&SavedPane { tabs: vec![back], ..Default::default() }, 0);
     assert_eq!(app.tabbar.tabs.len(), before + 1);
 }
 
@@ -126,8 +126,8 @@ fn chat_105_the_demo_views_show_the_made_up_account() {
 fn chat_104_the_first_demo_account_brings_the_chat_icon_and_the_settings_list_it() {
     use crate::sidebar::Item;
     let (mut app, _d) = test_app("chat-icon");
-    assert!(!app.side.layout.on_left(Item::Chat), "no icon before an account");
-    assert!(app.side.layout.hidden.contains(&Item::Chat));
+    assert!(!app.side.layout.on_left(Item::CHAT), "no icon before an account");
+    assert!(app.side.layout.hidden.contains(&Item::CHAT));
     let ctx = Context::default();
     let size = Vec2::new(900.0, 600.0);
     let run = |events: Vec<Event>, app: &mut ShaleApp| {
@@ -144,7 +144,7 @@ fn chat_104_the_first_demo_account_brings_the_chat_icon_and_the_settings_list_it
     run(vec![click(true)], &mut app);
     assert!(run(vec![click(false)], &mut app), "the account was added");
     assert_eq!(app.cfg.chat_accounts, vec![fake::entry()]);
-    assert!(app.side.layout.on_left(Item::Chat) && !app.side.layout.hidden.contains(&Item::Chat));
+    assert!(app.side.layout.on_left(Item::CHAT) && !app.side.layout.hidden.contains(&Item::CHAT));
     assert!(app.cfg.sidebars.ribbon.iter().any(|i| i == "chat"), "stored with the layout");
 }
 
@@ -197,7 +197,7 @@ fn chat_151_the_settings_sign_in_sends_what_is_typed_follows_the_clients_answers
     fake.push(AccountEvent::SignedIn { account: row.clone(), restored: false });
     app.chat_tick(&ctx);
     assert_eq!(app.cfg.chat_accounts, vec![row.entry()], "the account is in the settings");
-    assert!(app.side.layout.on_left(Item::Chat), "the first account brings the Chat icon");
+    assert!(app.side.layout.on_left(Item::CHAT), "the first account brings the Chat icon");
     assert_eq!(fake.connected.lock().unwrap().as_slice(), ["id-ada"], "its chat was started once");
     assert!(!app.chat.signin.running());
     // Sign out is asked from the list; the settings change when the client says it is done

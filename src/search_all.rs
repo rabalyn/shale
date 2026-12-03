@@ -20,7 +20,7 @@ use crate::app::Action;
 use crate::chat::archive::search::Snapshot as ChatSnapshot;
 use crate::markdown;
 use crate::picker::Hit;
-use crate::search_sources::{Counts, Kind, Prefixes, Selection};
+use crate::search_sources::{Counts, Kind, Prefixes, Searches, Selection};
 use crate::social::post_index::PostIndex;
 use crate::vault::Vault;
 use rusqlite::Connection;
@@ -82,12 +82,12 @@ pub struct Query<'a> {
 impl<'a> Query<'a> {
     /// What the picker asks: three lines per note, 20 hits per group.
     pub fn picker(text: &'a str) -> Query<'a> {
-        Query { text, note_lines: PICKER_NOTE_LINES, limit: GROUP_LIMIT, prefixes: Prefixes::default(), shown: Selection::ALL, checked: None }
+        Query { text, note_lines: PICKER_NOTE_LINES, limit: GROUP_LIMIT, prefixes: Prefixes::default(), shown: Selection::all(), checked: None }
     }
 
     /// What the sidebar asks: 20 lines per note, up to 200 hits per group.
     pub fn sidebar(text: &'a str) -> Query<'a> {
-        Query { text, note_lines: SIDEBAR_NOTE_LINES, limit: SIDEBAR_GROUP_LIMIT, prefixes: Prefixes::default(), shown: Selection::ALL, checked: None }
+        Query { text, note_lines: SIDEBAR_NOTE_LINES, limit: SIDEBAR_GROUP_LIMIT, prefixes: Prefixes::default(), shown: Selection::all(), checked: None }
     }
 
     /// The same with the letters of the prefixes and the sources to list.
@@ -123,6 +123,44 @@ pub const CHAT: &str = "Chat";
 
 /// A line is only looked at up to this many characters (a minified file is one huge line).
 const MAX_LINE_CHARS: usize = 2000;
+
+/// The stores the sources besides the notes read from; a closed one is none.
+pub struct Stores<'a> {
+    /// the mail index, when the mail store is open
+    pub mail: Option<&'a Connection>,
+    pub posts: Option<&'a PostIndex>,
+    pub chat: Option<&'a ChatSnapshot>,
+}
+
+impl Stores<'_> {
+    /// Is the store of the source open? (Notes always are; a source of an extension is asked.)
+    fn is_open(&self, kind: Kind) -> bool {
+        match kind {
+            Kind::MAIL => self.mail.is_some(),
+            Kind::POSTS => self.posts.is_some(),
+            Kind::CHAT => self.chat.is_some(),
+            _ => true,
+        }
+    }
+}
+
+/// How mail is searched (the `run` of its [`SearchSource`](crate::search_sources::SearchSource)): none while the store is closed.
+pub fn mail_run(stores: &Stores, query: &Query) -> Option<Vec<Hit>> {
+    let db = stores.mail?;
+    Some(tracing::info_span!("flow.vault_search.search_mail", peer = "mail_index").in_scope(|| mail_hits(db, query)))
+}
+
+/// How posts are searched.
+pub fn posts_run(stores: &Stores, query: &Query) -> Option<Vec<Hit>> {
+    let index = stores.posts?;
+    Some(tracing::info_span!("flow.vault_search.search_posts", peer = "post_index").in_scope(|| post_hits(index, query)))
+}
+
+/// How chat is searched.
+pub fn chat_run(stores: &Stores, query: &Query) -> Option<Vec<Hit>> {
+    let chat = stores.chat?;
+    Some(tracing::info_span!("flow.vault_search.search_chat", peer = "chat_state").in_scope(|| chat_hits(chat, query)))
+}
 
 /// What the sources of the picker read from.
 pub struct Ctx<'a> {
@@ -327,7 +365,7 @@ pub type MatchLines = std::collections::HashMap<std::path::PathBuf, Vec<MatchLin
 pub fn match_lines(snapshot: &Snapshot, expr: &Expr, found: &[std::path::PathBuf], per_note: usize, run: &mut Run) -> MatchLines {
     let index: std::collections::HashMap<&std::path::PathBuf, usize> = snapshot.notes.iter().enumerate().map(|(i, n)| (&n.file.rel, i)).collect();
     let texts = expr.needles();
-    let query = Query { text: "", note_lines: per_note, limit: usize::MAX, prefixes: Prefixes::default(), shown: Selection::ALL, checked: None };
+    let query = Query { text: "", note_lines: per_note, limit: usize::MAX, prefixes: Prefixes::default(), shown: Selection::all(), checked: None };
     let mut out = MatchLines::new();
     if texts.is_empty() {
         return out;
@@ -409,7 +447,7 @@ pub fn mail_hits(db: &Connection, query: &Query) -> Vec<Hit> {
 }
 
 pub fn post_hits(index: &PostIndex, query: &Query) -> Vec<Hit> {
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     index
         .search_wild(query.text, query.limit)
         .into_iter()
@@ -425,7 +463,7 @@ pub fn post_hits(index: &PostIndex, query: &Query) -> Vec<Hit> {
 /// must be in the message or its sender, `from:` and `in:` limit the sender and the room. A hit
 /// opens the room scrolled to the message (CHAT-419).
 pub fn chat_hits(chat: &ChatSnapshot, query: &Query) -> Vec<Hit> {
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     chat.search(query.text, query.limit)
         .into_iter()
         .map(|h| {
@@ -517,45 +555,25 @@ pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<
     let mut run = Run::new(notes, cancel, budget);
     let mut hits = tracing::info_span!("flow.vault_search.search_notes", peer = "vault").in_scope(|| scan_notes(notes, query, expr, &mut run));
     let mut counts = Counts::default();
-    counts.0[0] = hits.len();
+    counts.set(Kind::NOTES, hits.len());
     let mut skipped = Vec::new();
-    if let Some(db) = mail {
+    let stores = Stores { mail, posts, chat };
+    // (the other sources, in the order of the registry: each takes the query as text when it has no term that its fields lack)
+    for kind in Kind::all() {
+        let Searches::Text { fields, run } = kind.source().how else { continue };
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        match foreign_text(checked, expr, &crate::mail::db::FIELDS) {
+        match foreign_text(checked, expr, fields) {
             Ok(text) => {
-                let mail = tracing::info_span!("flow.vault_search.search_mail", peer = "mail_index").in_scope(|| mail_hits(db, &Query { text: &text, ..*query }));
-                counts.0[1] = mail.len();
-                hits.extend(mail);
+                if let Some(found) = run(&stores, &Query { text: &text, ..*query }) {
+                    counts.set(kind, found.len());
+                    hits.extend(found);
+                }
             }
-            Err(what) => skipped.push(Skipped { kind: Kind::Mail, what }),
-        }
-    }
-    if let Some(index) = posts {
-        if cancel.load(Ordering::Relaxed) {
-            return None;
-        }
-        match foreign_text(checked, expr, &crate::social::post_index::FIELDS) {
-            Ok(text) => {
-                let posts = tracing::info_span!("flow.vault_search.search_posts", peer = "post_index").in_scope(|| post_hits(index, &Query { text: &text, ..*query }));
-                counts.0[2] = posts.len();
-                hits.extend(posts);
-            }
-            Err(what) => skipped.push(Skipped { kind: Kind::Posts, what }),
-        }
-    }
-    if let Some(chat) = chat {
-        if cancel.load(Ordering::Relaxed) {
-            return None;
-        }
-        match foreign_text(checked, expr, &crate::chat::archive::search::FIELDS) {
-            Ok(text) => {
-                let chat = tracing::info_span!("flow.vault_search.search_chat", peer = "chat_state").in_scope(|| chat_hits(chat, &Query { text: &text, ..*query }));
-                counts.0[3] = chat.len();
-                hits.extend(chat);
-            }
-            Err(what) => skipped.push(Skipped { kind: Kind::Chat, what }),
+            // (a source whose store is closed is not asked, so it does not skip either)
+            Err(what) if stores.is_open(kind) => skipped.push(Skipped { kind, what }),
+            Err(_) => {}
         }
     }
     (!cancel.load(Ordering::Relaxed)).then_some(Found { hits, counts: Some(counts), stopped_early: run.stopped == Some(Stop::Budget), lane: Vec::new(), lines: MatchLines::new(), skipped, vocab: None })
@@ -748,7 +766,7 @@ impl Results {
         if relisted {
             let mut all = std::mem::take(&mut self.hits);
             all.append(&mut self.unlisted);
-            all.sort_by_key(|h| Kind::of_group(h.group).map_or(0, |k| k as usize));
+            all.sort_by_key(|h| Kind::of_group(h.group).map_or(0, |k| k.index()));
             (self.hits, self.unlisted) = all.into_iter().partition(|h| is_listed(h, listed));
             self.listed = Some(listed);
         }
@@ -985,7 +1003,7 @@ mod tests {
 
     // spec: CHAT-436, QUERY-002, QUERY-006
     #[test]
-    fn chat_430_in_and_room_id_limit_the_notes_to_the_archive_of_one_room() {
+    fn chat_436_in_and_room_id_limit_the_notes_to_the_archive_of_one_room() {
         let dir = test_dir::TestDir::new("chat-in-room-search");
         let note = |room: &str, id: &str, kind: &str| {
             format!("---\ntype: {kind}\nnetwork: matrix\naccount: \"@ada:x\"\nroom: \"{room}\"\nroom-id: \"{id}\"\n---\n\n# {room}\n\n**09:00** Ada · @ada:x ^m-0000000000000001\n\nbanana split in {room}\n")
@@ -1075,11 +1093,44 @@ mod tests {
         assert_eq!(titles(&v, "orphan").len(), 7, "without the settings every note is an orphan but the marked mail and event");
         let mut vdata = crate::vault_state::VaultData::load(&dir).0;
         vdata.state.last_import_folder = "Mail".into();
-        v.set_source_folders(&crate::source_folders::source_folders(&vdata, &crate::config::Config::default()));
+        v.set_source_folders(&crate::source_folders::unlinked_folders(&vdata, &crate::config::Config::default()));
         let left = ["Ada", "Old event", "Old mail", "Own", "Own in the import folder"];
         assert_eq!(titles(&v, "orphan"), left, "the import folder is no source folder; only the marked mail and event leave; older unmarked ones stay");
         assert_eq!(titles(&v, "no-backlinks"), left);
         assert_eq!(titles(&v, "orphan AND NOT no-backlinks"), Vec::<String>::new());
+    }
+
+    // spec: QUERY-031, NAV-072, ADDON-019
+    #[test]
+    fn query_031_the_source_folders_are_everything_below_the_addons_folder_and_the_old_folders_not_moved_yet() {
+        let dir = test_dir::TestDir::new("orphan-addons");
+        for (name, text) in [
+            ("Own.md", "mine\n"),
+            ("Adressbuch/Ada.md", "ada\n"),
+            ("addons/Chat/a/room/2026-11-03.md", "chat\n"),
+            ("addons/Zammad-Tickets/2026/12/T1.md", "ticket\n"),
+            ("addons/Clips/2026/12/Clip.md", "a clip\n"),
+            ("addons/Mail/2026/12/Plain.md", "a note with no mark in a source folder\n"),
+            ("Chat/b/room/2026-11-04.md", "an old chat, not moved yet\n"),
+        ] {
+            let f = dir.join(name);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, text).unwrap();
+        }
+        let mut v = Vault::open(&dir).unwrap();
+        let vdata = crate::vault_state::VaultData::load(&dir).0;
+        let config = crate::config::Config::default();
+        v.set_source_folders(&crate::source_folders::unlinked_folders(&vdata, &config));
+        let mut t: Vec<String> = note_hits(&v, &Query::sidebar("orphan")).into_iter().map(|h| h.title).collect();
+        t.sort();
+        assert_eq!(t, ["Ada", "Own"], "below the addons folder and the old chat folder leave; the people folder's note stays");
+        // another addons folder from the setting is the one that counts
+        let mut vdata = vdata;
+        vdata.settings.addons_folder = "Sources".into();
+        v.set_source_folders(&crate::source_folders::unlinked_folders(&vdata, &config));
+        let mut t: Vec<String> = note_hits(&v, &Query::sidebar("orphan")).into_iter().map(|h| h.title).collect();
+        t.sort();
+        assert_eq!(t.len(), 6, "{t:?}: with `Sources` as the addons folder, `addons/` is the person's own folder; the old chat folder still leaves");
     }
 
     // spec: QUERY-005
@@ -1090,7 +1141,7 @@ mod tests {
         let posts = PostIndex::in_memory();
         let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
         let q = Query::picker("f:status:doing banana");
-        assert_eq!(q.listed(), Selection::only(Kind::Notes));
+        assert_eq!(q.listed(), Selection::only(Kind::NOTES));
         let hits = all_hits(&ctx, &q);
         assert_eq!(hits.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["banana task", "more banana"]);
         assert_eq!(all_hits(&ctx, &Query::picker("m: subject:banana")).iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["Banana order"], "a prefix, then a field of mail");
@@ -1102,14 +1153,14 @@ mod tests {
         let (v, _dir) = properties_fixture();
         let db = mail_db_with(&[("Banana order".into(), 10)]);
         let mut posts = PostIndex::in_memory();
-        let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
+        let mut p = post("p1", "ada", crate::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
         let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
         let skipped = |q: &str| search(&ctx, &Query::picker(q)).skipped.iter().map(Skipped::message).collect::<Vec<_>>();
         assert_eq!(skipped("status:doing banana"), ["Mail: `status:` not supported", "Posts: `status:` not supported"]);
         let found = search(&ctx, &Query::picker("status:doing banana"));
-        assert_eq!(found.counts.map(|c| (c.get(Kind::Notes), c.get(Kind::Mail), c.get(Kind::Posts))), Some((2, 0, 0)), "skipped, not an empty result: nothing of them is counted or listed");
+        assert_eq!(found.counts.map(|c| (c.get(Kind::NOTES), c.get(Kind::MAIL), c.get(Kind::POSTS))), Some((2, 0, 0)), "skipped, not an empty result: nothing of them is counted or listed");
         assert!(found.hits.iter().all(|h| h.group == NOTES));
         assert_eq!(skipped("#todo"), ["Mail: `#` not supported", "Posts: `#` not supported"]);
         assert_eq!(skipped("path:Fruit/ x"), ["Mail: `path:` not supported", "Posts: `path:` not supported"]);
@@ -1130,10 +1181,10 @@ mod tests {
         // the views name only the sources they list
         let mut r = Results::default();
         let mut w = SearchWorker::default();
-        let found = Found { skipped: vec![Skipped { kind: Kind::Mail, what: "status:".into() }, Skipped { kind: Kind::Posts, what: "status:".into() }], ..Default::default() };
-        r.refresh(&mut w, &ask("x", (1, 1), false, false, Selection::ALL), here(|| found));
-        assert_eq!(r.skipped(Selection::only(Kind::Mail)).map(Skipped::message).collect::<Vec<_>>(), ["Mail: `status:` not supported"]);
-        assert_eq!(r.skipped(Selection::only(Kind::Notes)).count(), 0);
+        let found = Found { skipped: vec![Skipped { kind: Kind::MAIL, what: "status:".into() }, Skipped { kind: Kind::POSTS, what: "status:".into() }], ..Default::default() };
+        r.refresh(&mut w, &ask("x", (1, 1), false, false, Selection::all()), here(|| found));
+        assert_eq!(r.skipped(Selection::only(Kind::MAIL)).map(Skipped::message).collect::<Vec<_>>(), ["Mail: `status:` not supported"]);
+        assert_eq!(r.skipped(Selection::only(Kind::NOTES)).count(), 0);
     }
 
     // spec: QUERY-010
@@ -1155,9 +1206,9 @@ mod tests {
         // the partial list is what the view lists, with the mark
         let mut r = Results::default();
         let mut w = SearchWorker::default();
-        r.refresh(&mut w, &ask("x", (1, 1), false, false, Selection::ALL), here(|| found));
+        r.refresh(&mut w, &ask("x", (1, 1), false, false, Selection::all()), here(|| found));
         assert!(r.stopped_early());
-        r.refresh(&mut w, &ask("y", (1, 1), false, false, Selection::ALL), here(|| partial));
+        r.refresh(&mut w, &ask("y", (1, 1), false, false, Selection::all()), here(|| partial));
         assert!(!r.stopped_early(), "a new list is complete again");
     }
 
@@ -1167,8 +1218,8 @@ mod tests {
         let mut r = Results::default();
         let mut w = SearchWorker::default();
         let hits = || Found { hits: vec![hit(NOTES, "a")], ..Default::default() };
-        assert_eq!(r.refresh(&mut w, &ask("a", (1, 1), false, false, Selection::ALL), here(hits)), Refreshed::Made);
-        let invalid = Ask { invalid: true, ..ask("a AND", (1, 1), false, true, Selection::ALL) };
+        assert_eq!(r.refresh(&mut w, &ask("a", (1, 1), false, false, Selection::all()), here(hits)), Refreshed::Made);
+        let invalid = Ask { invalid: true, ..ask("a AND", (1, 1), false, true, Selection::all()) };
         let never = |_: &mut SearchWorker| -> Start { panic!("nothing is asked for a query that is refused") };
         assert_eq!(r.refresh(&mut w, &invalid, never), Refreshed::Unchanged, "even when Enter asks for it");
         assert_eq!(r.hits().len(), 1, "the last valid list stays");
@@ -1178,7 +1229,7 @@ mod tests {
         let posts = PostIndex::in_memory();
         let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
         let queue = |w: &mut SearchWorker| Start::Queued(w.submit(Slot::PICKER, Request::new(&ctx, &Query::picker("b"))));
-        assert_eq!(r.refresh(&mut w, &ask("b", (1, 1), false, true, Selection::ALL), queue), Refreshed::Waits);
+        assert_eq!(r.refresh(&mut w, &ask("b", (1, 1), false, true, Selection::all()), queue), Refreshed::Waits);
         assert!(r.is_pending());
         assert_eq!(r.refresh(&mut w, &invalid, never), Refreshed::Waits, "it is still on its way");
     }
@@ -1197,7 +1248,7 @@ mod tests {
         let mut w = SearchWorker::with_runner(hold).with_busy(&busy);
         let mut r = Results::default();
         let hits = || Found { hits: vec![hit(NOTES, "a")], ..Default::default() };
-        r.refresh(&mut w, &ask("a", (1, 1), false, false, Selection::ALL), here(hits));
+        r.refresh(&mut w, &ask("a", (1, 1), false, false, Selection::all()), here(hits));
         let (v, _dir) = fixture();
         let posts = PostIndex::in_memory();
         let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
@@ -1206,7 +1257,7 @@ mod tests {
             asked.set(asked.get() + 1);
             Start::Queued(w.submit(Slot::PICKER, Request::new(&ctx, &Query::picker("b"))))
         };
-        assert_eq!(r.refresh(&mut w, &ask("b", (1, 1), false, false, Selection::ALL), queue), Refreshed::Waits);
+        assert_eq!(r.refresh(&mut w, &ask("b", (1, 1), false, false, Selection::all()), queue), Refreshed::Waits);
         assert!(r.is_pending());
         let task = busy.info(&worker::SEARCH.with("picker")).expect("the query is a task");
         assert!(busy.cancel(task.id));
@@ -1214,15 +1265,15 @@ mod tests {
         while r.is_pending() {
             assert!(Instant::now() < end, "Cancel did not end the query");
             std::thread::sleep(Duration::from_millis(1));
-            r.refresh(&mut w, &ask("b", (1, 1), false, false, Selection::ALL), queue);
+            r.refresh(&mut w, &ask("b", (1, 1), false, false, Selection::all()), queue);
         }
         assert_eq!(asked.get(), 1, "the stopped query is not asked again");
         assert_eq!(r.hits().len(), 1, "the last valid list stays");
         assert!(!busy.is_running(&worker::SEARCH.with("picker")));
-        assert_eq!(r.refresh(&mut w, &ask("b", (1, 1), false, false, Selection::ALL), queue), Refreshed::Unchanged);
+        assert_eq!(r.refresh(&mut w, &ask("b", (1, 1), false, false, Selection::all()), queue), Refreshed::Unchanged);
         assert_eq!(asked.get(), 1);
         // Enter asks again
-        r.refresh(&mut w, &ask("b", (1, 1), false, true, Selection::ALL), queue);
+        r.refresh(&mut w, &ask("b", (1, 1), false, true, Selection::all()), queue);
         assert_eq!(asked.get(), 2);
         assert!(r.is_pending());
         w.cancel(Slot::PICKER);
@@ -1243,7 +1294,7 @@ mod tests {
         let (v, _dir) = fixture();
         let db = mail_db_with(&[("Banana order".into(), 10), ("Bananas again".into(), 20), ("Unrelated".into(), 30)]);
         let mut posts = PostIndex::in_memory();
-        let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
+        let mut p = post("p1", "ada", crate::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
         let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
@@ -1313,20 +1364,20 @@ mod tests {
         assert!(titles("c:joined").is_empty() && titles("c:deleted").is_empty(), "a state line and a deleted message are not searched");
         // listed with the others when the selection has it, counted when it has not, and each source on its own
         let all = search(&ctx, &Query::picker("release"));
-        assert!(all.hits.iter().any(|h| h.group == CHAT) && all.counts.unwrap().get(Kind::Chat) >= 2);
+        assert!(all.hits.iter().any(|h| h.group == CHAT) && all.counts.unwrap().get(Kind::CHAT) >= 2);
         let notes_only = Query::picker("f:release");
         assert!(all_hits(&ctx, &notes_only).iter().all(|h| h.group != CHAT), "the prefix of notes does not list chat");
-        assert!(search(&ctx, &notes_only).counts.unwrap().get(Kind::Chat) >= 2, "but it is counted");
-        let default_without = Query::picker("release").with_sources(Prefixes::default(), Selection::only(Kind::Notes));
+        assert!(search(&ctx, &notes_only).counts.unwrap().get(Kind::CHAT) >= 2, "but it is counted");
+        let default_without = Query::picker("release").with_sources(Prefixes::default(), Selection::only(Kind::NOTES));
         assert!(all_hits(&ctx, &default_without).iter().all(|h| h.group != CHAT));
         // a field chat lacks: skipped with a notice, not counted
         let skipped = search(&ctx, &Query::picker("status:doing release"));
         assert!(skipped.skipped.iter().any(|s| s.message() == "Chat: `status:` not supported"), "{:?}", skipped.skipped.iter().map(Skipped::message).collect::<Vec<_>>());
-        assert_eq!(skipped.counts.unwrap().get(Kind::Chat), 0);
+        assert_eq!(skipped.counts.unwrap().get(Kind::CHAT), 0);
         // no chat state or no account: no chat source at all, and nothing to skip
         let none = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
         let found = search(&none, &Query::picker("status:doing release"));
-        assert!(!none.chat_open() && found.skipped.iter().all(|s| s.kind != Kind::Chat) && found.counts.unwrap().get(Kind::Chat) == 0);
+        assert!(!none.chat_open() && found.skipped.iter().all(|s| s.kind != Kind::CHAT) && found.counts.unwrap().get(Kind::CHAT) == 0);
         let empty = crate::chat::state::ChatState::new();
         assert!(!Ctx { chat: Some(&empty), ..none }.chat_open() && Ctx { chat: Some(&empty), ..none }.chat_snapshot().is_none());
     }
@@ -1337,7 +1388,7 @@ mod tests {
         let (v, _dir) = fixture();
         let db = mail_db_with(&[("Banana order".into(), 10), ("Banana again".into(), 20)]);
         let mut posts = PostIndex::in_memory();
-        let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
+        let mut p = post("p1", "ada", crate::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
         let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
@@ -1348,27 +1399,27 @@ mod tests {
             g.dedup();
             g
         };
-        assert_eq!(groups("banana", Selection::ALL), [NOTES, MAIL, POSTS]);
-        assert_eq!(groups("banana", Selection::only(Kind::Mail)), [MAIL], "a solo lists one source");
-        assert_eq!(groups("banana", sel(&[Kind::Notes, Kind::Posts])), [NOTES, POSTS], "the default selection lists its sources");
+        assert_eq!(groups("banana", Selection::all()), [NOTES, MAIL, POSTS]);
+        assert_eq!(groups("banana", Selection::only(Kind::MAIL)), [MAIL], "a solo lists one source");
+        assert_eq!(groups("banana", sel(&[Kind::NOTES, Kind::POSTS])), [NOTES, POSTS], "the default selection lists its sources");
         // a prefix wins over the buttons, and the prefix is not searched for
-        assert_eq!(groups("s:banana", Selection::only(Kind::Mail)), [POSTS]);
-        assert_eq!(groups("f: banana", Selection::ALL), [NOTES]);
-        assert_eq!(groups("fm:banana", Selection::only(Kind::Posts)), [NOTES, MAIL]);
-        assert_eq!(groups("m:", Selection::ALL), Vec::<&str>::new(), "a prefix alone: nothing to look for");
-        assert_eq!(groups("from:ann banana", Selection::only(Kind::Posts)), [] as [&str; 0], "a field prefix is text: no post of ann here");
+        assert_eq!(groups("s:banana", Selection::only(Kind::MAIL)), [POSTS]);
+        assert_eq!(groups("f: banana", Selection::all()), [NOTES]);
+        assert_eq!(groups("fm:banana", Selection::only(Kind::POSTS)), [NOTES, MAIL]);
+        assert_eq!(groups("m:", Selection::all()), Vec::<&str>::new(), "a prefix alone: nothing to look for");
+        assert_eq!(groups("from:ann banana", Selection::only(Kind::POSTS)), [] as [&str; 0], "a field prefix is text: no post of ann here");
         // every source is counted, whatever is listed
         let q = Query::picker("s:banana");
         let found = search(&ctx, &q);
         let counts = found.counts.unwrap();
-        assert_eq!((counts.get(Kind::Notes), counts.get(Kind::Mail), counts.get(Kind::Posts)), (3 + 1, 2, 1), "notes: three lines of Fruit and the name; mail 2; posts 1");
+        assert_eq!((counts.get(Kind::NOTES), counts.get(Kind::MAIL), counts.get(Kind::POSTS)), (3 + 1, 2, 1), "notes: three lines of Fruit and the name; mail 2; posts 1");
         assert_eq!(all_hits(&ctx, &q).len(), 1, "but only posts are listed");
         let none = search(&ctx, &Query::picker("zzzz")).counts.unwrap();
-        assert_eq!((none.get(Kind::Notes), none.get(Kind::Mail), none.get(Kind::Posts)), (0, 0, 0), "a source with no hit is counted: 0");
+        assert_eq!((none.get(Kind::NOTES), none.get(Kind::MAIL), none.get(Kind::POSTS)), (0, 0, 0), "a source with no hit is counted: 0");
         assert!(search(&ctx, &Query::picker("  ")).counts.is_none(), "nothing typed: no counts");
         // no mail store: no mail count, and a mail prefix lists nothing
         let ctx2 = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
-        assert_eq!(search(&ctx2, &Query::picker("banana")).counts.unwrap().get(Kind::Mail), 0);
+        assert_eq!(search(&ctx2, &Query::picker("banana")).counts.unwrap().get(Kind::MAIL), 0);
         assert!(all_hits(&ctx2, &Query::picker("m:banana")).is_empty());
     }
 
@@ -1387,20 +1438,20 @@ mod tests {
     fn another_selection_lists_the_kept_hits_without_a_new_search() {
         let mut r = Results::default();
         let mut w = SearchWorker::default();
-        let hits = || Found { hits: vec![hit(NOTES, "a"), hit(NOTES, "b"), hit(MAIL, ""), hit(POSTS, "")], counts: Some(Counts([2, 1, 1, 0])), ..Default::default() };
+        let hits = || Found { hits: vec![hit(NOTES, "a"), hit(NOTES, "b"), hit(MAIL, ""), hit(POSTS, "")], counts: Some(Counts::of(&[2, 1, 1, 0])), ..Default::default() };
         let groups = |r: &Results| r.hits().iter().map(|h| h.group).collect::<Vec<_>>();
-        assert_eq!(r.refresh(&mut w, &ask("x", (1, 1), false, false, Selection::only(Kind::Mail)), here(hits)), Refreshed::Made);
+        assert_eq!(r.refresh(&mut w, &ask("x", (1, 1), false, false, Selection::only(Kind::MAIL)), here(hits)), Refreshed::Made);
         assert_eq!(groups(&r), [MAIL]);
-        assert_eq!(r.counts(), Some(&Counts([2, 1, 1, 0])), "the others are counted");
-        assert_eq!(r.refresh(&mut w, &ask("x", (1, 1), false, false, Selection::ALL), |_| panic!("no new search")), Refreshed::Relisted);
+        assert_eq!(r.counts(), Some(&Counts::of(&[2, 1, 1, 0])), "the others are counted");
+        assert_eq!(r.refresh(&mut w, &ask("x", (1, 1), false, false, Selection::all()), |_| panic!("no new search")), Refreshed::Relisted);
         assert_eq!(groups(&r), [NOTES, NOTES, MAIL, POSTS], "back in the order of the sources");
-        let two = Selection::only(Kind::Posts).toggled(Kind::Notes).unwrap();
+        let two = Selection::only(Kind::POSTS).toggled(Kind::NOTES).unwrap();
         assert_eq!(r.refresh(&mut w, &ask("x", (1, 1), false, false, two), |_| panic!("no new search")), Refreshed::Relisted);
         assert_eq!(groups(&r), [NOTES, NOTES, POSTS]);
         assert_eq!(r.refresh(&mut w, &ask("x", (1, 1), false, false, two), |_| panic!("no new search")), Refreshed::Unchanged);
         // a list without sources is always listed
         let mut names = Results::default();
-        names.refresh(&mut w, &ask("", (1, 1), false, false, Selection::only(Kind::Posts)), here(|| Found { hits: vec![hit("", "")], ..Default::default() }));
+        names.refresh(&mut w, &ask("", (1, 1), false, false, Selection::only(Kind::POSTS)), here(|| Found { hits: vec![hit("", "")], ..Default::default() }));
         assert_eq!(names.hits().len(), 1);
     }
 
@@ -1410,7 +1461,7 @@ mod tests {
         let (v, _dir) = fixture();
         let db = mail_db_with(&[("Banana order".into(), 10)]);
         let mut posts = PostIndex::in_memory();
-        let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
+        let mut p = post("p1", "ada", crate::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
         let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
@@ -1495,7 +1546,7 @@ mod tests {
         let mut r = Results::default();
         let mut w = SearchWorker::default();
         let make = || here(|| found(vec![hit(NOTES, "a")]));
-        let all = Selection::ALL;
+        let all = Selection::all();
         assert_eq!(r.refresh(&mut w, &ask("", (1, 1), false, false, all), make()), Refreshed::Made);
         assert!(r.is_made());
         assert_eq!(r.refresh(&mut w, &ask("", (1, 1), false, false, all), |_| panic!("the same query and state")), Refreshed::Unchanged);
@@ -1577,7 +1628,7 @@ mod tests {
         let posts = PostIndex::in_memory();
         let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
         let found = search(&ctx, &Query::picker("alpha"));
-        assert_eq!(found.counts.map(|c| c.get(Kind::Notes)), Some(3));
+        assert_eq!(found.counts.map(|c| c.get(Kind::NOTES)), Some(3));
         assert_eq!(group_headers(&found.hits, GROUP_LIMIT), [(NOTES, "Notes  3".to_string())]);
         let _ = std::fs::remove_dir_all(&dir);
     }

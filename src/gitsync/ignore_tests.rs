@@ -8,19 +8,53 @@ use std::collections::BTreeSet;
 
 fn sources() -> ignore::Sources {
     let settings = VaultSettings { people_dir: "Adressbuch".into(), ..VaultSettings::default() };
-    ignore::Sources { address_books: ignore::address_book_folders(&settings), chat_archive: "Chat".into(), zammad_folders: vec![] }
+    ignore::Sources { address_books: ignore::address_book_folders(&settings), addons: "addons".into(), old: old(&["Zammad-Kontakte", "Zammad-Tickets", "Chat"]) }
 }
 
-// spec: SYNC-089, ZAM-011
+fn old(folders: &[&str]) -> Vec<ignore::OldFolder> {
+    folders.iter().map(|f| ignore::OldFolder { folder: (*f).into(), what: "old" }).collect()
+}
+
+// spec: SYNC-089, ZAM-011, DMS-063
 #[test]
-fn the_default_rules_cover_the_address_books_the_zammad_folders_and_the_chats() {
+fn the_default_rules_cover_the_addons_folder_the_address_books_and_the_old_source_folders() {
     let rules = sources().rules();
     let patterns: Vec<&str> = rules.iter().map(|r| r.pattern.as_str()).collect();
-    assert_eq!(patterns, vec!["/Adressbuch/", "/Zammad-Kontakte/", "/Zammad-Tickets/", "/Chat/"]);
-    assert_eq!(sources().folders(), vec!["Adressbuch", "Chat", "Zammad-Kontakte", "Zammad-Tickets"]);
+    assert_eq!(patterns, vec!["/addons/", "/Adressbuch/", "/Zammad-Kontakte/", "/Zammad-Tickets/", "/Chat/", "/.shale/paperless.json"]);
+    assert_eq!(sources().folders(), vec![".shale/paperless.json", "Adressbuch", "Chat", "Zammad-Kontakte", "Zammad-Tickets", "addons"]);
     // a folder twice is one rule; an unusable folder is none
-    let s = ignore::Sources { address_books: vec!["Adressbuch".into(), "/Adressbuch/".into(), "../x".into(), String::new()], chat_archive: "Chat".into(), zammad_folders: vec![] };
+    let s = ignore::Sources { address_books: vec!["Adressbuch".into(), "/Adressbuch/".into(), "../x".into(), String::new()], addons: "addons".into(), old: old(&["Chat", "Chat/", ".."]) };
     assert_eq!(s.rules().len(), 4);
+}
+
+// spec: SYNC-089, ZAM-011, ADDON-019
+#[test]
+fn addon_019_one_rule_names_the_addons_folder_and_the_old_folders_count_only_while_they_exist() {
+    let dir = test_dir::TestDir::new("ignore-addons-rule");
+    let data = |settings: VaultSettings| {
+        let mut d = crate::vault_state::VaultData::load(&dir).0;
+        d.settings = settings;
+        d
+    };
+    let settings = VaultSettings::default();
+    let config = crate::config::Config::default();
+    // a vault with no old folder: the addons folder and the people folder, nothing else
+    let patterns = |s: &ignore::Sources| s.rules().into_iter().map(|r| r.pattern).collect::<Vec<_>>();
+    let fresh = ignore::Sources::of(&data(settings.clone()), &config);
+    assert_eq!(patterns(&fresh), vec!["/addons/", "/Adressbuch/", "/.shale/paperless.json"]);
+    assert_eq!(fresh.folders(), vec![".shale/paperless.json", "Adressbuch", "addons"]);
+    // a vault not moved yet: the old folders that are there are read as before
+    for f in ["Zammad-Tickets", "Chat"] {
+        std::fs::create_dir_all(dir.join(f)).unwrap();
+    }
+    let old = ignore::Sources::of(&data(settings.clone()), &config);
+    assert_eq!(patterns(&old), vec!["/addons/", "/Adressbuch/", "/Chat/", "/Zammad-Tickets/", "/.shale/paperless.json"]);
+    assert_eq!(old.folders(), vec![".shale/paperless.json", "Adressbuch", "Chat", "Zammad-Tickets", "addons"]);
+    // the setting names the folder; one that is no folder name makes no rule
+    let named = ignore::Sources::of(&data(VaultSettings { addons_folder: "Quellen/Import".into(), ..settings.clone() }), &config);
+    assert_eq!(named.rules()[0].pattern, "/Quellen/Import/");
+    let bad = ignore::Sources::of(&data(VaultSettings { addons_folder: "../out".into(), ..settings }), &config);
+    assert!(!patterns(&bad).iter().any(|p| p.contains("out")), "{:?}", patterns(&bad));
 }
 
 // spec: SYNC-088
@@ -130,9 +164,15 @@ fn every_address_book_gets_a_rule_and_a_file_in_the_second_book_is_held_by_the_p
         address_books: vec![AddressBook { name: "Mine".into(), folder: "Kontakte".into(), kind: BookKind::Own }, AddressBook { name: "Work".into(), folder: "Firma/Leute/".into(), kind: BookKind::Zammad }],
         ..VaultSettings::default()
     };
-    let s = ignore::Sources::of(&settings, &crate::config::Config { chat_archive_folder: "Chat".into(), ..Default::default() });
+    let old_dirs = test_dir::TestDir::new("ignore-books-old");
+    for f in ["Zammad-Kontakte", "Zammad-Tickets", "Chat"] {
+        std::fs::create_dir_all(old_dirs.join(f)).unwrap();
+    }
+    let mut vdata = crate::vault_state::VaultData::load(&old_dirs).0;
+    vdata.settings = settings;
+    let s = ignore::Sources::of(&vdata, &crate::config::Config { chat_archive_folder: "Chat".into(), ..Default::default() });
     let patterns: Vec<String> = s.rules().into_iter().map(|r| r.pattern).collect();
-    assert_eq!(patterns, vec!["/Kontakte/", "/Firma/Leute/", "/Zammad-Kontakte/", "/Zammad-Tickets/", "/Chat/"]);
+    assert_eq!(patterns, vec!["/addons/", "/Kontakte/", "/Firma/Leute/", "/Chat/", "/Zammad-Tickets/", "/Zammad-Kontakte/", "/.shale/paperless.json"]);
     assert!(s.folders().contains(&"Firma/Leute".to_string()));
     // the push check holds a file of the second book
     let env = Env::new("ignore-books");
@@ -150,10 +190,10 @@ fn every_address_book_gets_a_rule_and_a_file_in_the_second_book_is_held_by_the_p
 #[test]
 fn a_new_default_rule_is_added_to_a_block_and_a_rule_turned_off_stays_off() {
     let mut d = ignore::Doc::default();
-    d.ensure_block(&sources().rules()[..2]);
+    d.ensure_block(&sources().rules()[..3]);
     d.set_on("/Adressbuch/", false);
     let missing = ignore::missing(&d, &sources().rules());
-    assert_eq!(missing.iter().map(|r| r.pattern.as_str()).collect::<Vec<_>>(), vec!["/Zammad-Tickets/", "/Chat/"]);
+    assert_eq!(missing.iter().map(|r| r.pattern.as_str()).collect::<Vec<_>>(), vec!["/Zammad-Tickets/", "/Chat/", "/.shale/paperless.json"]);
     assert!(d.ensure_block(&sources().rules()));
     assert!(!d.ensure_block(&sources().rules()), "nothing is left to add");
     assert!(d.block().unwrap().iter().any(|e| e.pattern == "/Adressbuch/" && !e.on), "the rule turned off is still off");

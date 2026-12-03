@@ -31,6 +31,8 @@ pub(crate) struct CiteMark {
     /// drawn as a link that resolves; else as a broken link
     pub ok: bool,
     pub peek: Peek,
+    /// the one-click fix of a malformed label (EDIT-199): the bytes it replaces and the text it writes
+    pub fix: Option<(Range<usize>, String)>,
 }
 
 /// The marks of `text` for the document `view` describes, in the order of the text (an abbreviation or a term is fine when a block defines it, TEX-050). Nothing is
@@ -46,20 +48,20 @@ pub(crate) fn marks(text: &str, view: &View) -> Vec<CiteMark> {
                 for item in group.items {
                     match item.target {
                         Target::Citation(key) => match item.known {
-                            Some(true) => out.push(CiteMark { range: item.range, ok: true, peek: Peek::Citation(key) }),
-                            Some(false) => out.push(CiteMark { range: item.range, ok: false, peek: Peek::Problem(format!("“{key}” is not in the bibliography")) }),
+                            Some(true) => out.push(CiteMark { fix: None, range: item.range, ok: true, peek: Peek::Citation(key) }),
+                            Some(false) => out.push(CiteMark { fix: None, range: item.range, ok: false, peek: Peek::Problem(format!("“{key}” is not in the bibliography")) }),
                             None => {}
                         },
                         Target::Reference { kind, id } if kind.is_labelled() => {
                             if view.labels.get(kind, &id).is_some() {
-                                out.push(CiteMark { range: item.range, ok: true, peek: Peek::Reference(kind, id) });
+                                out.push(CiteMark { fix: None, range: item.range, ok: true, peek: Peek::Reference(kind, id) });
                             } else {
-                                out.push(CiteMark { range: item.range, ok: false, peek: Peek::Problem(format!("There is no label {{#{}:{id}}} in the document", kind.prefix())) });
+                                out.push(CiteMark { fix: None, range: item.range, ok: false, peek: Peek::Problem(format!("There is no label {{#{}:{id}}} in the document", kind.prefix())) });
                             }
                         }
                         Target::Reference { kind, id } => match view.glossary.get(kind, &id) {
-                            Some(term) => out.push(CiteMark { range: item.range, ok: true, peek: Peek::Term { name: term.name.clone(), text: term.text.clone() } }),
-                            None => out.push(CiteMark { range: item.range, ok: false, peek: Peek::Problem(format!("There is no entry {}:{id} in the abbreviations and glossary blocks", kind.prefix())) }),
+                            Some(term) => out.push(CiteMark { fix: None, range: item.range, ok: true, peek: Peek::Term { name: term.name.clone(), text: term.text.clone() } }),
+                            None => out.push(CiteMark { fix: None, range: item.range, ok: false, peek: Peek::Problem(format!("There is no entry {}:{id} in the abbreviations and glossary blocks", kind.prefix())) }),
                         },
                     }
                 }
@@ -68,11 +70,14 @@ pub(crate) fn marks(text: &str, view: &View) -> Vec<CiteMark> {
                 // the first label of a kind and id wins: a second in this note, or one in an earlier note of the book, is the duplicate
                 let earlier = view.labels.entries.iter().any(|e| e.kind == label.kind && e.id == label.id && e.source < view.index);
                 if !seen.insert((label.kind, label.id.clone())) || earlier {
-                    out.push(CiteMark { range: label.range, ok: false, peek: Peek::Problem(format!("The label {{#{}:{}}} is already used: the first one counts", label.kind.prefix(), label.id)) });
+                    out.push(CiteMark { fix: None, range: label.range, ok: false, peek: Peek::Problem(format!("The label {{#{}:{}}} is already used: the first one counts", label.kind.prefix(), label.id)) });
                 }
             }
         }
     }
+    // text that looks like a label and is none (EDIT-192, #876)
+    out.extend(citations::malformed_labels(text).into_iter().map(|m| CiteMark { fix: m.fix.clone(), peek: Peek::Problem(m.peek(text)), range: m.range, ok: false }));
+    out.sort_by_key(|m| (m.range.start, m.range.end));
     out
 }
 
@@ -119,8 +124,10 @@ pub(crate) fn at(marks: &[CiteMark], at: usize) -> Option<&CiteMark> {
 }
 
 /// The content of the peek of a mark (EDIT-125): the entry of a citation (authors, year, title,
-/// venue), the number and caption of a reference, or what is wrong.
-pub(crate) fn peek_ui(ui: &mut Ui, mark: &CiteMark, view: &View) {
+/// venue), the number and caption of a reference, or what is wrong. A mark with a fix (EDIT-199) has the button
+/// of the fix when `actions` (the pinned peek; a tooltip goes when the pointer does): true when it was clicked.
+pub(crate) fn peek_ui(ui: &mut Ui, mark: &CiteMark, view: &View, actions: bool) -> bool {
+    let mut fix = false;
     let palette = crate::theme::palette();
     match &mark.peek {
         Peek::Citation(key) => {
@@ -146,6 +153,13 @@ pub(crate) fn peek_ui(ui: &mut Ui, mark: &CiteMark, view: &View) {
         }
         Peek::Problem(why) => {
             ui.label(egui::RichText::new(why).color(palette.link_missing));
+            if actions && mark.fix.is_some() {
+                fix = crate::clickable::pointer(ui.button(FIX_LABEL)).clicked();
+            }
         }
     }
+    fix
 }
+
+/// The button of the fix of a malformed label (EDIT-199).
+pub(crate) const FIX_LABEL: &str = "Move the caption into the link";

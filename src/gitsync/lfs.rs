@@ -49,15 +49,44 @@ pub fn configured(git: &Git, vault: &Path) -> bool {
     git.run(vault, args!["config", "--get", "filter.lfs.clean"]).is_ok_and(|o| o.ok && !o.text().is_empty())
 }
 
-/// The patterns Shale routes to LFS, one per extension of the media list (`media::media_extensions`, #206): `*.mp3`, `*.MP3`, ….
-pub fn patterns() -> Vec<String> {
-    crate::media::media_extensions().flat_map(|e| [format!("*.{e}"), format!("*.{}", e.to_ascii_uppercase())]).collect()
+/// What a repository sends to LFS (ADR-0015, ADR-0059).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Routes {
+    /// A vault: sounds and videos, PDFs and pictures (SYNC-017, SYNC-096).
+    Vault,
+    /// The repository of a published site: sounds and videos only (SITE-069). A server that builds the site from
+    /// the branch has no LFS smudge, so a picture or PDF there would be a pointer file on the web page.
+    Site,
+}
+
+/// The extensions of the files, besides sounds and videos, that a vault sends to LFS (SYNC-096): PDFs and the
+/// pictures Shale shows (`media::IMAGE_EXTS`). SVG is text and stays plain git (VAULT-049).
+pub fn document_extensions() -> impl Iterator<Item = &'static str> {
+    std::iter::once("pdf").chain(crate::media::IMAGE_EXTS)
+}
+
+fn both_cases(extensions: impl Iterator<Item = &'static str>) -> Vec<String> {
+    extensions.flat_map(|e| [format!("*.{e}"), format!("*.{}", e.to_ascii_uppercase())]).collect()
+}
+
+/// The patterns of the sounds and videos, one per extension of the media list (`media::media_extensions`, #206): `*.mp3`, `*.MP3`, ….
+pub fn media_patterns() -> Vec<String> {
+    both_cases(crate::media::media_extensions())
+}
+
+/// The patterns Shale routes to LFS in a repository of this kind: [`media_patterns`], for a vault the
+/// extensions of [`document_extensions`] too.
+pub fn patterns(routes: Routes) -> Vec<String> {
+    match routes {
+        Routes::Site => media_patterns(),
+        Routes::Vault => both_cases(crate::media::media_extensions().chain(document_extensions())),
+    }
 }
 
 /// Shale's block, ready to write.
-fn block() -> String {
+fn block(routes: Routes) -> String {
     let mut b = format!("{BEGIN}\n");
-    for p in patterns() {
+    for p in patterns(routes) {
         b.push_str(&format!("{p} filter=lfs diff=lfs merge=lfs -text\n"));
     }
     b.push_str(END);
@@ -81,13 +110,14 @@ pub(super) fn has_block(attributes: &str) -> bool {
 
 /// The text of `.gitattributes` with Shale's block in it: replaced where it is, appended when it
 /// is not there; every line outside it stays as it is.
-pub(super) fn with_block(existing: &str) -> Result<String, String> {
+pub(super) fn with_block(existing: &str, routes: Routes) -> Result<String, String> {
     let lines: Vec<&str> = existing.split_inclusive('\n').collect();
+    let block = block(routes);
     Ok(match block_lines(&lines)? {
-        Some((b, e)) => format!("{}{}{}", lines[..b].concat(), block(), lines[e + 1..].concat()),
-        None if existing.is_empty() => block(),
-        None if existing.ends_with('\n') => format!("{existing}\n{}", block()),
-        None => format!("{existing}\n\n{}", block()),
+        Some((b, e)) => format!("{}{block}{}", lines[..b].concat(), lines[e + 1..].concat()),
+        None if existing.is_empty() => block,
+        None if existing.ends_with('\n') => format!("{existing}\n{block}"),
+        None => format!("{existing}\n\n{block}"),
     })
 }
 
@@ -120,18 +150,18 @@ fn install_local(git: &Git, vault: &Path) -> Result<(), String> {
 
 /// A new repository: filter and `.gitattributes`, nothing to convert and nothing to commit (the
 /// first sync commits the file). Nothing happens without git-lfs (SYNC-017).
-pub(crate) fn prepare_new(git: &Git, vault: &Path) -> Result<(), String> {
+pub(crate) fn prepare_new(git: &Git, vault: &Path, routes: Routes) -> Result<(), String> {
     if git.lfs_version().is_none() {
         return Ok(());
     }
     install_local(git, vault)?;
-    write_block(vault)
+    write_block(vault, routes)
 }
 
-fn write_block(vault: &Path) -> Result<(), String> {
+fn write_block(vault: &Path, routes: Routes) -> Result<(), String> {
     // `.gitattributes` as a link would send the write (and the read above) out of the vault (SEC-047)
     let path = crate::vault::write_path(vault, &vault.join(ATTRIBUTES)).map_err(|e| format!("{ATTRIBUTES} could not be written: {e}"))?;
-    let text = with_block(&read_attributes(vault)?)?;
+    let text = with_block(&read_attributes(vault)?, routes)?;
     crate::fsutil::write_atomic_in(vault, &path, text.as_bytes()).map_err(|e| format!("{ATTRIBUTES} could not be written: {e}"))
 }
 
@@ -141,34 +171,132 @@ pub fn setup(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result
     if !uses_repo(vault) {
         return Err("The vault is not a git repository".into());
     }
+    let _flow = tracing::info_span!("flow.git_lfs_setup", peer = "sync").entered();
     let _tree = tree.hold();
     ensure_idle(git, vault)?;
     if git.lfs_version().is_none() {
         return Err(missing());
     }
     let ident = identity(git, vault)?;
-    install_local(git, vault)?;
-    write_block(vault)?;
+    tracing::info_span!("flow.git_lfs_setup.install", peer = "git").in_scope(|| install_local(git, vault))?;
+    tracing::info_span!("flow.git_lfs_setup.attributes", peer = "vault").in_scope(|| write_block(vault, Routes::Vault))?;
     git.ok(vault, args!["add", "--", ATTRIBUTES])?;
     // only tracked files can be converted (a pattern without a match would make `git add` fail);
-    // files not tracked yet are cleaned by the next sync's `git add`
-    let pats = patterns();
+    // files not tracked yet are cleaned by the next sync's `git add`. Pictures and PDFs that are
+    // already in the history as plain files are left as they are (SYNC-097): only sounds and videos are converted.
+    let tracked = tracked_matching(git, vault, &media_patterns())?;
+    renormalize(git, vault, &tracked)?;
+    let staged = staged_count(git, vault)?;
+    if staged > 0 {
+        let msg = opts.message("Store media files with Git LFS", super::history::Reason::Sync);
+        tracing::info_span!("flow.git_lfs_setup.commit", peer = "git").in_scope(|| commit(git, vault, &ident, &["commit", "--quiet", "-m", &msg]))?;
+    }
+    Ok(staged)
+}
+
+/// The tracked files whose names match `patterns` (`git ls-files`).
+fn tracked_matching(git: &Git, vault: &Path, patterns: &[String]) -> Result<Vec<String>, String> {
     let mut ls: Vec<&OsStr> = vec![OsStr::new("ls-files"), OsStr::new("-z"), OsStr::new("--")];
-    ls.extend(pats.iter().map(OsStr::new));
+    ls.extend(patterns.iter().map(OsStr::new));
     let listing = git.ok(vault, &ls)?;
-    let tracked: Vec<String> = listing.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect();
+    Ok(listing.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
+}
+
+/// `git add --renormalize` of tracked files, so the clean filter turns them into pointers (staged, not committed).
+fn renormalize(git: &Git, vault: &Path, tracked: &[String]) -> Result<(), String> {
     for chunk in tracked.chunks(100) {
         let specs: Vec<String> = chunk.iter().map(|p| format!(":(literal){p}")).collect();
         let mut a: Vec<&OsStr> = vec![OsStr::new("add"), OsStr::new("--renormalize"), OsStr::new("--")];
         a.extend(specs.iter().map(OsStr::new));
-        git.ok(vault, &a)?;
+        tracing::info_span!("flow.git_lfs_setup.convert", peer = "git").in_scope(|| git.ok(vault, &a))?;
     }
-    let staged = git.ok(vault, args!["diff", "--cached", "--name-only", "-z"])?.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).count();
-    if staged > 0 {
-        let msg = opts.message("Store media files with Git LFS", super::history::Reason::Sync);
+    Ok(())
+}
+
+/// The files staged for the next commit, with their names.
+fn staged_names(git: &Git, vault: &Path) -> Result<Vec<String>, String> {
+    Ok(git.ok(vault, args!["diff", "--cached", "--name-only", "-z"])?.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
+}
+
+fn staged_count(git: &Git, vault: &Path) -> Result<usize, String> {
+    staged_names(git, vault).map(|n| n.len())
+}
+
+/// The pictures and PDFs that a repository holds as plain files (SYNC-100), with their size in the work tree.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Plain {
+    pub files: Vec<String>,
+    pub bytes: u64,
+}
+
+/// The tracked pictures and PDFs (`document_extensions`) that are not stored in LFS and are in the work tree as real files
+/// (SYNC-100): what the convert button would move. Runs git, so on a worker.
+pub fn plain_documents(git: &Git, vault: &Path) -> Result<Plain, String> {
+    if !uses_repo(vault) {
+        return Err("The vault is not a git repository".into());
+    }
+    if git.lfs_version().is_none() {
+        return Err(missing());
+    }
+    plain_documents_in(git, vault)
+}
+
+fn plain_documents_in(git: &Git, vault: &Path) -> Result<Plain, String> {
+    let tracked = tracked_matching(git, vault, &both_cases(document_extensions()))?;
+    if tracked.is_empty() {
+        return Ok(Plain::default());
+    }
+    // what LFS already holds (HEAD and the index) is not plain; the names are the repository's own, so they compare as they are
+    let stored = git.ok(vault, args!["lfs", "ls-files", "--name-only"])?;
+    let stored: std::collections::HashSet<String> = String::from_utf8_lossy(&stored.stdout).lines().map(str::to_string).collect();
+    let mut plain = Plain::default();
+    for file in tracked.into_iter().filter(|f| !stored.contains(f)) {
+        // gone from the work tree, or a pointer already (not downloaded): nothing to convert
+        let abs = vault.join(&file);
+        let Ok(meta) = std::fs::metadata(&abs) else { continue };
+        if !meta.is_file() || pointer_of(&abs).is_some() {
+            continue;
+        }
+        plain.bytes += meta.len();
+        plain.files.push(file);
+    }
+    Ok(plain)
+}
+
+/// Move the plain pictures and PDFs of the repository into LFS in one commit (SYNC-100): the filter and Shale's block are
+/// made current, then `git add --renormalize` of exactly the files of [`plain_documents`] and one commit. History is
+/// never rewritten (SYNC-012). Returns how many files the commit moved (0: nothing to do, nothing committed).
+pub fn convert_documents(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<usize, String> {
+    if !uses_repo(vault) {
+        return Err("The vault is not a git repository".into());
+    }
+    let _tree = tree.hold();
+    ensure_idle(git, vault)?;
+    if git.lfs_version().is_none() {
+        return Err(missing());
+    }
+    let attributes = read_attributes(vault)?;
+    if !uses_lfs(&attributes) {
+        return Err("This vault does not store files with Git LFS yet: use “Store pictures, PDFs and media with Git LFS” in the settings first".into());
+    }
+    let ident = identity(git, vault)?;
+    install_local(git, vault)?;
+    // an older Shale's block has no line for the pictures and PDFs: without it the filter would not turn them into pointers
+    refresh_block(vault)?;
+    let current = read_attributes(vault)?;
+    if let Some(p) = both_cases(document_extensions()).into_iter().find(|p| !current.lines().any(|l| l.split_whitespace().next() == Some(p.as_str()) && l.contains("filter=lfs"))) {
+        return Err(format!("{ATTRIBUTES} does not send “{p}” to Git LFS (a line `{p} filter=lfs diff=lfs merge=lfs -text`), so the pictures and PDFs cannot be moved"));
+    }
+    git.ok(vault, args!["add", "--", ATTRIBUTES])?;
+    let found = plain_documents_in(git, vault)?;
+    renormalize(git, vault, &found.files)?;
+    let staged = staged_names(git, vault)?;
+    let moved = staged.iter().filter(|n| *n != ATTRIBUTES).count();
+    if !staged.is_empty() {
+        let msg = opts.message("Move pictures and PDFs to Git LFS", super::history::Reason::Sync);
         commit(git, vault, &ident, &["commit", "--quiet", "-m", &msg])?;
     }
-    Ok(staged)
+    Ok(moved)
 }
 
 /// The guard of every sync (SYNC-019): when `.gitattributes` sends paths to LFS, the repository
@@ -187,6 +315,18 @@ pub(super) fn guard(git: &Git, vault: &Path) -> Result<(), String> {
         install_local(git, vault)?;
     }
     Ok(())
+}
+
+/// Brings Shale's block of a vault up to date before a sync commits (SYNC-098): a vault set up by an
+/// older Shale has only the sounds and videos in it, so its new pictures and PDFs would go into the history
+/// as plain files. Only the lines between Shale's markers change; a vault without the block, or with a
+/// block that is already current, is left alone. Needs the filter (the guard sets it up first).
+pub(super) fn refresh_block(vault: &Path) -> Result<(), String> {
+    let current = read_attributes(vault)?;
+    if !has_block(&current) || with_block(&current, Routes::Vault)? == current {
+        return Ok(());
+    }
+    write_block(vault, Routes::Vault)
 }
 
 /// This repository sends files to LFS, so the sync uploads them before it pushes (SYNC-021).
@@ -269,6 +409,28 @@ pub fn parse_pointer(bytes: &[u8]) -> Option<Pointer> {
     Some(Pointer { oid: oid?, size: size? })
 }
 
+/// The pointer a file at `path` holds, if it is one (SYNC-099). The one check of every reader of media files: the reading
+/// view's look-up (`media::look::Facts::of`), the exports, a mail attachment and the import all ask it. A file over 1 kB is
+/// never read. Blocking: for workers and jobs, not for a frame.
+pub fn pointer_of(path: &Path) -> Option<Pointer> {
+    std::fs::metadata(path).ok().filter(|m| m.is_file() && m.len() <= 1024)?;
+    parse_pointer(&crate::fsutil::read(path).ok()?)
+}
+
+/// The text of the pointer file of a real file of `size` bytes, as a clone without the download holds it (tests).
+#[cfg(test)]
+pub fn test_pointer(size: u64) -> String {
+    format!("{POINTER_VERSION}\noid sha256:{}\nsize {size}\n", "c".repeat(64))
+}
+
+/// What a job says of a file at `path` that is still a pointer, `None` for a real file (SYNC-099): "“x.png” is not
+/// downloaded (4 MB): download it in Shale first". Never the pointer's own text.
+pub fn not_downloaded_words(path: &Path) -> Option<String> {
+    let p = pointer_of(path)?;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Some(format!("“{name}” is not downloaded ({}): download it in Shale first", crate::media::download::size_text(p.size)))
+}
+
 /// The arguments of `git lfs pull` for one file of the vault (SYNC-020): `lfs pull
 /// --include=<path> --exclude=` (an empty exclude, so the repository's own `lfs.fetchexclude` does
 /// not keep the file back). The path is checked to stay in the vault (VAULT-018); the characters
@@ -309,12 +471,13 @@ pub fn download(git: &Git, vault: &Path, rel: &Path, tree: &TreeLock) -> Result<
 
 /// `git lfs pull` for the whole repository, the setting `always` after a sync (SYNC-020).
 pub fn pull_all(git: &Git, vault: &Path, tree: &TreeLock) -> Result<(), String> {
+    let _flow = tracing::info_span!("flow.git_lfs_pull_all", peer = "sync").entered();
     let _tree = tree.hold();
     if git.lfs_version().is_none() {
         return Err(missing());
     }
     check_config(git, vault)?;
-    git.ok(vault, args!["lfs", "pull"]).map(|_| ())
+    tracing::info_span!("flow.git_lfs_pull_all.pull", peer = "remote").in_scope(|| git.ok(vault, args!["lfs", "pull"])).map(|_| ())
 }
 
 /// Whether a finished sync is followed by `git lfs pull`: the vault's setting says `always` and
@@ -347,7 +510,7 @@ mod link_tests {
         let outside = test_dir::TestDir::new("lfs-attributes-link-outside");
         std::fs::write(outside.join("target"), "keep\n").unwrap();
         std::os::unix::fs::symlink(outside.join("target"), vault.join(super::ATTRIBUTES)).unwrap();
-        assert!(super::write_block(&vault).is_err());
+        assert!(super::write_block(&vault, super::Routes::Vault).is_err());
         assert_eq!(std::fs::read_to_string(outside.join("target")).unwrap(), "keep\n", "the file behind the link is as it was");
     }
 }

@@ -21,7 +21,7 @@
 //! scratch ticket (its title starts with `env-scratch`) and delete it again, and the next run first
 //! deletes what a failed one left.
 
-use crate::calendar::dav;
+use crate::http_curl;
 use crate::secret::Secret;
 use crate::zammad::client::{iso_utc, parse_iso_utc, Client, Error, Ticket};
 use crate::zammad::query;
@@ -157,9 +157,9 @@ struct Scratch<'a> {
 /// One request as the administrator: the status and the JSON answer (`Null` when it is none).
 fn admin_call(token: &str, method: &str, path: &str, body: Option<Value>) -> Result<(u16, Value), String> {
     let auth = format!("Authorization: Token token={token}");
-    let acct = dav::Account { url: server(), username: String::new(), password: Secret::default() };
+    let acct = http_curl::Account { url: server(), username: String::new(), password: Secret::default() };
     let text = body.map(|b| b.to_string()).unwrap_or_default();
-    let r = dav::request_bytes(method, &format!("{}{path}", server()), &[&auth, "Content-Type: application/json", "Accept: application/json"], &text, &acct, 50_000_000)?;
+    let r = http_curl::request_bytes(method, &format!("{}{path}", server()), &[&auth, "Content-Type: application/json", "Accept: application/json"], &text, &acct, 50_000_000)?;
     Ok((r.status, serde_json::from_slice(&r.body).unwrap_or(Value::Null)))
 }
 

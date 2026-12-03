@@ -327,3 +327,207 @@ fn net_013_the_task_of_a_scan_ends_when_the_vault_is_dropped_and_the_new_vault_c
     gates.deliver();
     frames_until(&mut app, "the scan did not end", |a| !a.rescan.in_flight());
 }
+
+// The file watching (NET-020, NET-021): a fake watcher whose events the test sends itself.
+
+use super::rescan_watch::{Source, WatchState, QUIET, QUIET_MAX, RESCAN_SLOW};
+use crate::vault_watch::{Signal, Sink, StartError};
+
+/// A watcher source for a test: the sink the app gave the watcher, and how often one was started.
+struct Fake {
+    sink: Arc<Mutex<Option<Sink>>>,
+    starts: Arc<AtomicUsize>,
+}
+
+impl Fake {
+    /// `network`: the reason the folder is a share; `fails`: the watcher cannot start.
+    fn install(app: &mut ShaleApp, network: Option<&'static str>, fails: bool) -> Fake {
+        let (sink, starts) = (Arc::new(Mutex::new(None)), Arc::new(AtomicUsize::new(0)));
+        let (s, n) = (sink.clone(), starts.clone());
+        app.rescan.watch.with_source(Source::with(
+            move |_| network.map(String::from),
+            move |_, got| {
+                n.fetch_add(1, Ordering::SeqCst);
+                if fails {
+                    return Err(StartError { reason: "no more watches".into(), hint: Some("raise fs.inotify.max_user_watches".into()) });
+                }
+                *s.lock().unwrap() = Some(got);
+                Ok(Box::new(()))
+            },
+        ));
+        Fake { sink, starts }
+    }
+
+    fn send(&self, signal: Signal) {
+        let sink = self.sink.lock().unwrap().clone().expect("a watcher was started");
+        sink(signal);
+    }
+}
+
+/// A vault with an open note and a watcher in the state `mode`, with the scan that follows the start of a watcher done.
+fn watched(tag: &str, network: Option<&'static str>, fails: bool, mode: &'static str) -> (ShaleApp, test_dir::TestDir, Fake, egui::Context) {
+    let (mut app, d) = app_in(tag, &[("N.md", b"one\n")]);
+    app.open(Path::new("N.md"), false);
+    let fake = Fake::install(&mut app, network, fails);
+    frames_until(&mut app, "the watcher did not reach its state", |a| a.rescan.watch.mode_name() == mode);
+    frames_until(&mut app, "the scan at the start did not end", |a| !a.rescan.in_flight() && !a.rescan.watch.is_pending());
+    (app, d, fake, egui::Context::default())
+}
+
+// spec: NET-020, DATA-002
+#[test]
+fn net_020_an_event_starts_a_scan_after_the_quiet_time_not_before() {
+    let (mut app, d, fake, ctx) = watched("quiet", None, false, "watching");
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 1);
+    let gates = Gates::new(&mut app);
+    app.rescan.postpone();
+    write(&d, "New.md", "fresh\n");
+    fake.send(Signal::Changed(d.join("New.md")));
+    frame(&mut app, &ctx);
+    // the quiet time is checked against a clock that is passed in, not waited for
+    let (first, last) = app.rescan.watch.burst().expect("the event is taken in");
+    assert!(!app.rescan.watch.is_due_at(last + QUIET - Duration::from_millis(1)));
+    assert!(app.rescan.watch.is_due_at(last + QUIET));
+    // a burst that never stops is scanned after 2 s all the same
+    let almost = first + QUIET_MAX - Duration::from_millis(1);
+    app.rescan.watch.set_burst(first, almost);
+    assert!(!app.rescan.watch.is_due_at(almost), "an event a moment ago and the burst not yet 2 s old");
+    assert!(app.rescan.watch.is_due_at(first + QUIET_MAX), "the burst is 2 s old");
+    app.rescan.watch.set_burst(first, last);
+    // the quiet time is over: the scan starts, and it is the scan of NET-013
+    app.rescan.watch.settle();
+    frame(&mut app, &ctx);
+    assert!(app.rescan.in_flight());
+    gates.scan_now();
+    gates.deliver();
+    frames_until(&mut app, "the new note did not arrive", |a| a.vault.as_ref().unwrap().notes.contains_key(Path::new("New.md")));
+    assert!(!app.rescan.watch.is_pending(), "the scan took the events in");
+    assert_eq!(gates.calls.load(Ordering::SeqCst), 1);
+}
+
+// spec: NET-021, NET-020, VAULT-005
+#[test]
+fn net_021_with_a_watcher_the_poll_waits_30_seconds_and_without_one_3() {
+    assert_eq!(RESCAN_SLOW, Duration::from_secs(30));
+    let (mut app, _d, _fake, ctx) = watched("slow", None, false, "watching");
+    assert_eq!(app.rescan.interval(), Duration::from_secs(30));
+    let gates = Gates::new(&mut app);
+    app.rescan.age(Duration::from_secs(10));
+    frame(&mut app, &ctx);
+    assert!(!app.rescan.in_flight(), "10 s are no reason to scan while the watcher runs");
+    app.rescan.age(Duration::from_secs(31));
+    frame(&mut app, &ctx);
+    assert!(app.rescan.in_flight(), "the slow poll catches what the watcher missed");
+    gates.scan_now();
+    gates.deliver();
+    frames_until(&mut app, "the scan did not end", |a| !a.rescan.in_flight());
+    assert_eq!(gates.calls.load(Ordering::SeqCst), 1);
+}
+
+// spec: NET-021
+#[test]
+fn net_021_an_overflow_starts_a_scan_at_once() {
+    let (mut app, d, fake, ctx) = watched("overflow", None, false, "watching");
+    let gates = Gates::new(&mut app);
+    app.rescan.postpone();
+    write(&d, "Lost.md", "no event came\n");
+    fake.send(Signal::Rescan);
+    frame(&mut app, &ctx);
+    assert!(app.rescan.in_flight(), "no quiet time after an overflow");
+    gates.scan_now();
+    gates.deliver();
+    frames_until(&mut app, "the note was not found", |a| a.vault.as_ref().unwrap().notes.contains_key(Path::new("Lost.md")));
+    assert_eq!(app.rescan.watch.mode_name(), "watching", "the watcher goes on");
+}
+
+// spec: NET-021
+#[test]
+fn net_021_a_network_share_is_polled_every_3_seconds_and_no_watcher_starts() {
+    let (mut app, d, fake, _ctx) = watched("share", Some("the vault is on a network folder (nfs4)"), false, "polling");
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 0, "no watcher on a share");
+    assert_eq!(app.rescan.interval(), Duration::from_secs(3));
+    write(&d, "Remote.md", "from another machine\n");
+    app.rescan.age(Duration::from_secs(4));
+    frames_until(&mut app, "the 3 s poll did not find the note", |a| a.vault.as_ref().unwrap().notes.contains_key(Path::new("Remote.md")));
+}
+
+// spec: NET-021
+#[test]
+fn net_021_a_watcher_that_cannot_start_leaves_the_3_second_poll() {
+    let (mut app, d, fake, _ctx) = watched("cannot-start", None, true, "polling");
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 1, "it was tried");
+    assert_eq!(app.rescan.interval(), Duration::from_secs(3));
+    write(&d, "Poll.md", "found by the poll\n");
+    app.rescan.age(Duration::from_secs(4));
+    frames_until(&mut app, "the 3 s poll did not find the note", |a| a.vault.as_ref().unwrap().notes.contains_key(Path::new("Poll.md")));
+}
+
+// spec: NET-021
+#[test]
+fn net_021_a_watcher_error_falls_back_to_the_3_second_poll() {
+    let (mut app, d, fake, _ctx) = watched("error", None, false, "watching");
+    write(&d, "Before.md", "written before the error\n");
+    fake.send(Signal::Failed("the watch was removed".into()));
+    frames_until(&mut app, "the scan after the error did not find the note", |a| a.vault.as_ref().unwrap().notes.contains_key(Path::new("Before.md")));
+    assert_eq!(app.rescan.watch.mode_name(), "polling");
+    assert_eq!(app.rescan.interval(), Duration::from_secs(3));
+}
+
+// spec: NET-022
+#[test]
+fn net_022_a_running_watcher_is_reported_as_watched() {
+    let (app, _d, _fake, _ctx) = watched("state-watched", None, false, "watching");
+    assert_eq!(app.vault_watch_state(), WatchState::Watched);
+    assert!(ShaleApp::watching_text(&app.vault_watch_state()).contains("30 seconds"));
+}
+
+// spec: NET-022
+#[test]
+fn net_022_a_share_is_reported_as_polled_with_its_reason_and_no_hint() {
+    let (app, _d, _fake, _ctx) = watched("state-share", Some("the vault is on a network folder (nfs4)"), false, "polling");
+    assert_eq!(app.vault_watch_state(), WatchState::Polled { reason: "the vault is on a network folder (nfs4)".into(), hint: None });
+    assert!(ShaleApp::watching_text(&app.vault_watch_state()).contains("3 seconds"));
+}
+
+// spec: NET-022
+#[test]
+fn net_022_a_watcher_that_cannot_start_is_reported_with_the_system_s_reason_and_hint() {
+    let (app, _d, _fake, _ctx) = watched("state-cannot", None, true, "polling");
+    assert_eq!(app.vault_watch_state(), WatchState::Polled { reason: "no more watches".into(), hint: Some("raise fs.inotify.max_user_watches".into()) });
+}
+
+// spec: NET-022
+#[test]
+fn net_022_a_watcher_error_is_reported_as_the_reason_of_the_poll() {
+    let (mut app, _d, fake, _ctx) = watched("state-error", None, false, "watching");
+    fake.send(Signal::Failed("the watch was removed".into()));
+    frames_until(&mut app, "the error did not switch to the poll", |a| a.rescan.watch.mode_name() == "polling");
+    match app.vault_watch_state() {
+        WatchState::Polled { reason, hint } => {
+            assert!(reason.contains("the watch was removed"), "{reason}");
+            assert_eq!(hint, None);
+        }
+        other => panic!("expected the poll, got {other:?}"),
+    }
+}
+
+// spec: NET-020, DATA-003
+#[test]
+fn net_020_shales_own_save_is_not_an_outside_change() {
+    let (mut app, d, fake, ctx) = watched("echo", None, false, "watching");
+    type_text(&mut app, "N.md", "my text\n");
+    app.autosave();
+    assert!(!app.notes[Path::new("N.md")].dirty, "saved");
+    // the system reports Shale's own write like any other
+    fake.send(Signal::Changed(d.join("N.md")));
+    frame(&mut app, &ctx);
+    app.rescan.watch.settle();
+    frames_until(&mut app, "the scan after the event did not run", |a| !a.rescan.in_flight() && !a.rescan.watch.is_pending());
+    let doc = &app.notes[Path::new("N.md")];
+    assert!(!doc.dirty);
+    assert_eq!(crate::note_props::unstamped(&doc.text), "my text\n", "the buffer is not reloaded from its own file");
+    let mut files: Vec<String> = std::fs::read_dir(&*d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect();
+    files.sort();
+    assert_eq!(files, ["N.md"], "no conflict copy of an echo");
+    assert!(!app.toasts.iter().any(|(t, _)| t.contains("onflict")), "nothing is said about a conflict");
+}

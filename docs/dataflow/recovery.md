@@ -9,7 +9,9 @@ To regenerate it after a change: `SHALE_UPDATE_DATAFLOW=1 cargo test dataflow_re
 sequenceDiagram
     participant app
     participant disk
-    app->>disk: write_copy
+    loop repeated
+        app->>disk: write_copy
+    end
 ```
 <!-- dataflow:end recovery_rescue -->
 

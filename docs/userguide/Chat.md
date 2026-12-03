@@ -306,7 +306,7 @@ already written stay. Nothing is written before the consent.
 - **Right-click a message** (anywhere on it, also on its text): **Copy text**, **Save to vault** (the message; on a message of a selection
   it reads **Save N selected messages to vault** and saves the whole selection, on one outside the selection
   **Save only this message to vault**), **Save thread to vault** (on a thread's
-  root or a reply), **Save *file* to vault** (the file goes into `z_media/`, linked in the note).
+  root or a reply), **Save *file* to vault** (the file goes into the chat folder's `data/` folder, below the year and month, in a folder named like the note, linked in the note).
 - **Copy link to message** (in the same menu) copies a link like `[[Development 2026-11-27#^m-0f3a91c2d4b86e01]]`
   to paste into a note. A message that is not saved yet says **Save to vault and copy link**: it is saved first
   (with the consent above) and the link names the note it went to. The link opens the day's note; it will jump to
@@ -328,7 +328,7 @@ already written stay. Nothing is written before the consent.
 ![[chat-archive-note.png]]
 
 - **Archive this room automatically** (the **⋯** menu of the room): **one note per room and day**, in a folder
-  per month: `Chat/<account>/<room>/2026-11/<room> 2026-11-27.md`, written as messages arrive, starting with
+  per month: `addons/Chat/<account>/<room>/2026/11/<room> 2026-11-27.md`, written as messages arrive, starting with
   this month. A later edit, deletion or reaction changes the message in its note. **Stop** in Settings →
   Matrix ends it.
   - **The archive follows the server.** An edit or a deletion of an archived message reaches its note **whatever
@@ -355,7 +355,7 @@ already written stay. Nothing is written before the consent.
     on the server.
 - **Attachments of an automatically archived room** are saved too, by themselves and in the background
   (Settings → Matrix → **Also save attachments of automatically archived rooms**, on by default): a picture or
-  file goes into `z_media/` like one you save by hand and is linked in its message; until then, and for good
+  file goes into the chat folder's `data/` folder like one you save by hand and is linked in its message; until then, and for good
   when it failed, the message says `Attachment not saved`. A file larger than **Largest file saved by itself**
   (250 MB by default), or one whose size the message does not give, is left alone; save it by hand from its
   message, whatever its size. The room's header and Settings → Matrix say how many files are still being
@@ -391,7 +391,7 @@ back with the sync, not at your click.
 
 - Its note says *Message deleted* (the open note changes in its tab). A reply that quotes it, in any note of the vault, keeps its link
   to it, but not the preview of its text; a copy of the message saved by hand loses it too.
-- The picture or file that Shale saved for that message into `z_media/` is deleted, and only that one (never a file the text of a message names, and not when any note of yours, a board or a link in another message names it).
+- The picture or file that Shale saved for that message (in the chat folder's `data/` folder, or in `z_media/` for one saved by an older Shale) is deleted, and only that one (never a file the text of a message names, and not when any note of yours, a board or a link in another message names it).
 - The undo steps of that note are dropped, so no **Undo** brings the text back. The copies of the note and of the
   file in `.trash/` lose it too. If the clipboard holds the text, it is emptied.
 - **The file history and git history on your computer.** The older versions of the note are rewritten without the

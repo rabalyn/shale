@@ -9,7 +9,7 @@ use super::tests::post;
 use super::ui_tests::{home, W};
 use super::{demo, Account, Author, Client, Feed, FeedRef, Network, Page, Post, Since};
 use crate::app::View;
-use crate::calendar::dav::tests::mock_http;
+use crate::http_curl::tests::mock_http;
 use serde_json::{json, Value};
 
 fn person(id: &str) -> Author {
@@ -297,7 +297,7 @@ fn soc_078_the_names_of_an_entry_and_what_groups() {
 
 /// The entries of the window tests: a reply to a post of the account, a favourite, a follow.
 fn feed_entries() -> Vec<Post> {
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let mut own = post("own1", "ada", now - 100, None);
     own.reply_count = 1;
     let mut reply = post("rep1", "bob", now - 200, Some("own1"));
@@ -406,7 +406,7 @@ fn soc_073_the_posts_of_notifications_are_searchable_as_posts_and_a_follow_is_no
 fn soc_074_your_posts_is_a_feed_like_the_others_and_a_post_sent_from_shale_waits_in_it() {
     let mut w = W::new("own-feed");
     let account = home().account;
-    let mut mine = post("m1", "ada", crate::calendar::time::now() - 500, None);
+    let mut mine = post("m1", "ada", crate::time::now() - 500, None);
     mine.author.handle = "ada@demo.social".into();
     *w.script.first_page.lock().unwrap() = Some(Page { posts: vec![mine], ..Default::default() });
     w.click("feed-combo");
@@ -418,7 +418,7 @@ fn soc_074_your_posts_is_a_feed_like_the_others_and_a_post_sent_from_shale_waits
     assert!(w.rects_has("save:0") && !w.rects_has("notice:0"), "plain cards");
     assert!(w.app.social.index.contains(&account, &post_key(&post("m1", "ada", 0, None))), "indexed like the posts of other feeds");
     // a new post from Shale waits in Home and in Your posts, behind the button
-    let mut sent = post("sent1", "ada", crate::calendar::time::now(), None);
+    let mut sent = post("sent1", "ada", crate::time::now(), None);
     sent.author.handle = "ada@demo.social".into();
     w.app.social.sent(&account, "home", Ok(Sent::Posted(Box::new(sent))));
     assert_eq!(w.app.social.waiting_count(&account, OWN), 1);
@@ -475,7 +475,7 @@ fn soc_079_unread_waiting_entries_are_counted_and_the_marker_is_sent_again_after
 
 /// Entries for the posts of `own1`: one like per person, as raws are numbered.
 fn likes(ids: &[(i64, &str)]) -> Vec<Post> {
-    let own = post("own1", "ada", crate::calendar::time::now() - 100, None);
+    let own = post("own1", "ada", crate::time::now() - 100, None);
     entries(Network::Mastodon, ids.iter().map(|(id, who)| raw(*id, Kind::Like, who, Some(own.clone()), true)).collect())
 }
 

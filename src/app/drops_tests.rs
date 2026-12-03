@@ -88,15 +88,24 @@ impl W {
         matches!(self.app.modal, Some(Modal::Import(_)))
     }
 
-    /// Another program drops `paths` at `at` (what `wl_drop` sends for a file list).
+    /// Another program drops `paths` at `at` (what `wl_drop` sends for a file list). Returns when the drop has been taken
+    /// and its background read has ended, so a drop onto an open Import dialog is already in it (#918).
     pub(super) fn drop_files(&mut self, at: Pos2, paths: &[PathBuf]) {
         let list: String = paths.iter().map(|p| format!("{}\r\n", crate::import::file_uri(p))).collect();
-        self.app.drag.fake_drops.push(DropEvent::Drop { x: at.x, y: at.y, parts: vec![("text/uri-list".into(), list.into_bytes())], offered: vec!["text/uri-list".into()], report: vec![] });
+        self.drop_event(DropEvent::Drop { x: at.x, y: at.y, parts: vec![("text/uri-list".into(), list.into_bytes())], offered: vec!["text/uri-list".into()], report: vec![] });
     }
 
+    /// The same for one piece of data of a MIME type, which also waits for the Import dialog to be open.
     pub(super) fn drop_data(&mut self, at: Pos2, mime: &str, data: &[u8]) {
-        self.app.drag.fake_drops.push(DropEvent::Drop { x: at.x, y: at.y, parts: vec![(mime.into(), data.to_vec())], offered: vec![mime.into()], report: vec![] });
+        self.drop_event(DropEvent::Drop { x: at.x, y: at.y, parts: vec![(mime.into(), data.to_vec())], offered: vec![mime.into()], report: vec![] });
         self.until("the Import dialog", |a| matches!(a.modal, Some(Modal::Import(_))));
+    }
+
+    /// Feed a drop to the window and step frames (bounded by `until`) until it is taken and the job that reads it has
+    /// ended, whose result `handle_drops` adds to the dialog in the same frame.
+    fn drop_event(&mut self, e: DropEvent) {
+        self.app.drag.fake_drops.push(e);
+        self.until("the drop taken and read", |a| a.drag.fake_drops.is_empty() && a.drag.pending_drops.is_empty());
     }
 
     pub(super) fn close_dialog(&mut self) {
@@ -138,7 +147,7 @@ fn imp_002_a_drop_on_a_folder_a_note_the_editor_or_nowhere_picks_the_folder() {
     w.close_dialog();
     // nowhere in particular: the folder used last, nothing linked
     let nowhere = (0..90).flat_map(|y| (0..150).map(move |x| Pos2::new(x as f32 * 10.0 + 3.0, y as f32 * 10.0 + 3.0))).find(|p| !w.app.drag.drop_zones.iter().any(|z| z.rect.contains(*p))).expect("a place outside every zone");
-    w.app.vdata.state.last_import_folder = "Sub".into();
+    w.app.vdata.state.last_own_folder = "Sub".into();
     w.drop_files(nowhere, &[first]);
     w.until("the Import dialog", |a| matches!(a.modal, Some(Modal::Import(_))));
     let d = w.dialog();
@@ -157,6 +166,20 @@ fn imp_002_a_drop_into_an_open_import_dialog_adds_to_it() {
     w.drop_files(sub, &[w.file("second.md")]);
     w.until("the second file", |a| matches!(&a.modal, Some(Modal::Import(d)) if d.items.len() == 2));
     assert_eq!(w.dialog().folder, "Sub");
+}
+
+// spec: IMP-002
+#[test]
+fn imp_002_the_drop_helpers_return_when_the_drop_is_in_the_open_dialog() {
+    let mut w = W::new("helpers");
+    let at = w.zone("", Some("Welcome.md"), true).center();
+    w.drop_files(at, &[w.file("first drop.md")]);
+    assert_eq!(w.dialog().items.len(), 1);
+    // no waiting by the caller: the read of the second drop is a background job (#918)
+    w.drop_files(at, &[w.file("second.md")]);
+    assert_eq!(w.dialog().items.len(), 2, "a drop onto an open dialog is added when the helper returns");
+    w.drop_data(at, "text/plain", b"dropped text");
+    assert_eq!(w.dialog().items.len(), 3, "the same for data");
 }
 
 // spec: IMP-015
@@ -334,7 +357,8 @@ fn imp_002_an_event_dragged_onto_a_folder_or_a_note_opens_the_import_dialog_ther
     w.hl.release(&mut w.app, sub);
     assert!(!w.dragging() && w.dialog_open());
     let d = w.dialog();
-    assert_eq!((d.folder.as_str(), d.link_on, d.link_into.is_none()), ("Sub", false, true));
+    // an event goes below the mail folder, so a folder outside it is no subfolder to start in (IMP-006, ADDON-013)
+    assert_eq!((d.folder.as_str(), d.link_on, d.link_into.is_none()), ("", false, true));
     // the stored event: the one dragged, its calendar and the .ics kept with the note
     let (ev, calendar, original) = w.dialog_event();
     assert_eq!((ev.uid.as_str(), ev.summary.as_str(), ev.start, ev.end, ev.recurrence_id), ("drag-1", "Team/Plan", 1_800_000_000, 1_800_003_600, Some(1_800_000_000)));
@@ -392,19 +416,17 @@ fn imp_076_notes_made_from_a_dropped_file_and_dropped_text_stay_orphans_in_their
     w.drop_files(sub, &[md, txt]);
     w.until("the Import dialog", |a| matches!(a.modal, Some(Modal::Import(_))));
     w.drop_data(sub, "text/plain", "Beamer tauschen\nim Hoersaal".as_bytes());
-    // the dialog is open from the first drop, so the second one is read in a job and added when the job is done
-    w.until("the dropped text in the open dialog", |a| matches!(&a.modal, Some(Modal::Import(d)) if d.items.len() == 3));
     assert_eq!(w.dialog().items.len(), 3);
     let Some(Modal::Import(mut d)) = w.app.modal.take() else { panic!("no dialog") };
     assert!(w.app.import_action(&mut d, crate::import::dialog::ImportAction::Import));
-    assert_eq!(w.app.vdata.state.last_import_folder, "Sub");
+    assert_eq!(w.app.vdata.state.last_own_folder, "Sub");
     w.frames(4);
     let vault = w.app.vault.as_mut().unwrap();
     let rels: Vec<String> = std::fs::read_dir(vault.root.join("Sub")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     assert_eq!(rels.len(), 4, "Inner and three new notes: {rels:?}");
     let text_note = rels.iter().find(|r| r.contains("Beamer")).expect("the note of the dropped text");
     assert!(!std::fs::read_to_string(vault.root.join("Sub").join(text_note)).unwrap().contains("imported:"), "dropped text is the person's own");
-    vault.set_source_folders(&crate::source_folders::source_folders(&w.app.vdata, &w.app.cfg));
+    vault.set_source_folders(&crate::source_folders::unlinked_folders(&w.app.vdata, &w.app.cfg));
     let found = crate::unlinked::without_backlinks(vault);
     let listed: Vec<String> = found.entries.iter().filter(|e| e.rel.starts_with("Sub")).map(|e| e.name.clone()).collect();
     assert_eq!(listed.len(), 4, "every note of the import folder is in the Unlinked notes view: {listed:?}");
@@ -454,9 +476,10 @@ fn imp_002_a_second_event_goes_into_the_open_dialog_and_importing_makes_the_note
     let Some(Modal::Import(mut d)) = w.app.modal.take() else { panic!("no dialog") };
     assert!(w.app.import_action(&mut d, crate::import::dialog::ImportAction::Import));
     let root = w.app.vault.as_ref().unwrap().root.clone();
-    let mut notes: Vec<String> = std::fs::read_dir(&root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with("First.md") || n.ends_with("Second.md")).collect();
+    let mut notes: Vec<String> = w.app.vault.as_ref().unwrap().notes.keys().map(|p| p.to_string_lossy().replace('\\', "/")).filter(|n| n.ends_with("First.md") || n.ends_with("Second.md")).collect();
     notes.sort();
     assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes.iter().all(|n| n.starts_with("addons/Mail/")), "below the mail folder: {notes:?}");
     let first = std::fs::read_to_string(root.join(&notes[0])).unwrap();
     assert!(first.contains("drag-1") && first.contains("Room 4"), "{first}");
     // the note is open: the links are in its text (saved by the autosave later)
@@ -508,6 +531,27 @@ fn imp_031_pictures_and_pdfs_dropped_on_a_note_are_saved_as_files_and_linked_fro
     assert!(text.contains(&format!("- ![[z_media/{y:04}/{m:02}/{stamp}_cat.png]]\n")) && text.contains(&format!("- [[z_media/{y:04}/{m:02}/{stamp}_plan.pdf]]\n")), "{text}");
     assert!(w.app.toasts.iter().any(|(t, _)| t == "Saved 2 files to the media folder"), "{:?}", w.app.toasts);
     assert!(!root.join("cat.md").exists() && std::fs::read_dir(&root).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().contains("Files")));
+}
+
+// spec: VAULT-053, IMP-031
+#[test]
+fn vault_053_files_dropped_on_a_note_go_to_the_media_folder_of_the_vault_and_it_is_no_folder_to_import_into() {
+    let mut w = W::with_files("media-setting", &[(".shale/settings.json", r#"{"version": 1, "media": {"folder": "Attachments/Pics", "dated": false}}"#), ("Attachments/Pics/keep.md", "# k\n")]);
+    std::fs::write(w.file("cat.png"), b"meow").unwrap();
+    let at = w.zone("", Some("Welcome.md"), true).center();
+    w.drop_files(at, &[w.file("cat.png")]);
+    w.until("the Import dialog", |a| matches!(a.modal, Some(Modal::Import(_))));
+    let Some(Modal::Import(mut d)) = w.app.modal.take() else { panic!("no dialog") };
+    assert!(w.app.import_action(&mut d, crate::import::dialog::ImportAction::Import));
+    let root = w.app.vault.as_ref().unwrap().root.clone();
+    let (y, m, day) = crate::media::local_date();
+    let stamp = format!("{:02}{m:02}{day:02}", y.rem_euclid(100));
+    assert_eq!(std::fs::read(root.join("Attachments").join("Pics").join(format!("{stamp}_cat.png"))).unwrap(), b"meow");
+    let text = w.app.notes.get(Path::new("Welcome.md")).expect("the open note").text.clone();
+    assert!(text.contains(&format!("- ![[Attachments/Pics/{stamp}_cat.png]]\n")), "{text}");
+    assert!(!root.join("z_media").exists(), "the default folder was not made");
+    let folders = w.app.import_folders();
+    assert!(!folders.iter().any(|f| f.starts_with("Attachments/Pics")) && folders.iter().any(|f| f == "Sub"), "{folders:?}");
 }
 
 /// Drop these files on the open note and take the Import dialog, which the drop opened.
@@ -671,7 +715,7 @@ fn imp_052_the_dialog_starts_with_the_setting_and_a_ticked_box_writes_the_list()
     d.folder = "Sub".into();
     assert!(w.app.import_action(&mut d, crate::import::dialog::ImportAction::Import));
     let root = w.app.vault.as_ref().unwrap().root.clone();
-    let name = "Sub/2026-11-13 Neubau Hörsaal B – Pläne Stand 3.md";
+    let name = "addons/Mail/Sub/2026/11/2026-11-13 Neubau Hörsaal B – Pläne Stand 3.md";
     let plain = std::fs::read_to_string(root.join(name)).unwrap();
     assert!(plain.contains("from: ") && !plain.contains("**From:**"), "{plain}");
     std::fs::remove_file(root.join(name)).unwrap();
@@ -844,7 +888,7 @@ fn dialog_state(w: &W) -> String {
 #[test]
 fn cal_034_import_from_the_calendar_opens_the_same_dialog_as_a_drop_of_every_occurrence() {
     // the dialog of each way holds the event's .ics written at that moment (DTSTAMP): pin the second (#626)
-    let _clock = crate::calendar::time::pin_now(1_795_000_000);
+    let _clock = crate::time::pin_now(1_795_000_000);
     let mut w = W::new("cal-import");
     let occs = calendar_with_series(&mut w);
     assert_eq!(occs.len(), 4);
@@ -886,8 +930,7 @@ fn cal_034_importing_from_the_calendar_makes_the_note_a_drop_makes_and_an_open_d
     assert_eq!(w.dialog().items.len(), 2, "a second event goes into the open dialog, as with a drop");
     let Some(Modal::Import(mut d)) = w.app.modal.take() else { panic!("no dialog") };
     assert!(w.app.import_action(&mut d, crate::import::dialog::ImportAction::Import));
-    let root = w.app.vault.as_ref().unwrap().root.clone();
-    let notes = std::fs::read_dir(&root).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains("Stand")).count();
+    let notes = w.app.vault.as_ref().unwrap().notes.keys().filter(|p| p.starts_with("addons/Mail") && p.to_string_lossy().contains("Stand")).count();
     assert_eq!(notes, 2);
 }
 
@@ -964,4 +1007,46 @@ fn imp_075_add_files_asks_the_picker_and_adds_what_it_answers() {
     let kinds = crate::import::pick_filters();
     assert_eq!(kinds[0].name, "All files");
     assert!(kinds.iter().any(|k| k.exts == ["eml"]) && kinds.iter().any(|k| k.exts == ["ics"]) && kinds.iter().any(|k| k.exts.contains(&"docx".to_string())));
+}
+
+// spec: IMP-006, ADDON-013, ADDON-006
+#[test]
+fn imp_006_the_folder_box_of_an_event_is_a_subfolder_of_the_mail_folder_and_a_mix_makes_it_a_vault_folder() {
+    let mut w = W::new("addon-box");
+    let nowhere = w.nowhere();
+    // an event dropped on a folder of the vault that is no source folder: the box starts empty, below addons/Mail
+    let folder = w.zone("Sub", None, true).center();
+    w.drag_event(dragged_event("Review"), nowhere, folder);
+    w.hl.release(&mut w.app, folder);
+    let d = w.dialog();
+    assert_eq!((d.mode, d.folder.as_str(), d.source_dir()), (Some(crate::source_folders::Source::MailImport), "", "addons/Mail"));
+    // a free subfolder that leaves the source folder is refused with the setting's name, nothing is written
+    let Some(Modal::Import(mut d)) = w.app.modal.take() else { panic!("no dialog") };
+    d.folder = "../Elsewhere".into();
+    assert!(!w.app.import_action(&mut d, crate::import::dialog::ImportAction::Import));
+    assert!(d.error.as_deref().is_some_and(|e| e.contains("Mail import folder")), "{:?}", d.error);
+    assert!(!w.app.vault.as_ref().unwrap().root.join("addons").exists());
+    // a subfolder: the note is below it in the folders of its year and month, and the dialog remembers the subfolder
+    d.folder = "Projekt A".into();
+    d.error = None;
+    assert!(w.app.import_action(&mut d, crate::import::dialog::ImportAction::Import));
+    assert_eq!(w.app.vdata.state.last_import_folder, "Projekt A");
+    assert!(w.app.vdata.state.last_own_folder.is_empty(), "the own folder is for the person's own files");
+    let (y, m) = crate::addons::layout::month_of(1_800_000_000);
+    let note = w.app.vault.as_ref().unwrap().root.join(format!("addons/Mail/Projekt A/{y:04}/{m:02}"));
+    assert_eq!(std::fs::read_dir(&note).unwrap().count(), 1, "{note:?}");
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Imported 1 note into “addons/Mail/Projekt A”")), "{:?}", w.app.toasts);
+    // the next event starts in the folder used last
+    let mut next = dragged_event("Next");
+    next.uid = "drag-2".into();
+    w.drag_event(next, nowhere, nowhere);
+    w.hl.release(&mut w.app, nowhere);
+    assert_eq!(w.dialog().folder, "Projekt A");
+    // a file of the person's own in the same dialog: the box is a vault folder again, here the folder it was dropped on
+    let first = w.file("first drop.md");
+    let at = w.zone("Sub", None, true).center();
+    w.drop_files(at, &[first]);
+    w.until("the file in the open dialog", |a| matches!(&a.modal, Some(Modal::Import(d)) if d.items.len() == 2));
+    w.frames(2);
+    assert_eq!((w.dialog().mode, w.dialog().folder.as_str()), (None, "Sub"));
 }

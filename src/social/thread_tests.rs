@@ -16,7 +16,7 @@ use eframe::egui::{Event, Modifiers, PointerButton, Rect};
 fn fixture(root: &Post) -> ThreadView {
     let root = Post { reply_count: 2, ..root.clone() };
     // recent, as the index keeps no old posts (SOC-032)
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let kid = |id: &str, who: &str, at: i64, parent: &str, replies: u32| Post { reply_count: replies, ..post(id, who, at, Some(parent)) };
     let mut below: Vec<Post> = (0..8).map(|i| kid(&format!("c{i}"), "carol", now - 3000 + i, &if i == 0 { "h0".to_string() } else { format!("c{}", i - 1) }, u32::from(i < 7))).collect();
     below.push(kid("r3", "dave", now - 2000, "h0", 0));
@@ -31,7 +31,7 @@ fn window(tag: &str) -> W {
     let t = w.app.social.timelines.get_mut(&key).unwrap();
     t.posts[0].reply_to = Some("up2".into());
     t.posts[0].reply_count = 2;
-    t.posts[0].created_at = crate::calendar::time::now() - 4000;
+    t.posts[0].created_at = crate::time::now() - 4000;
     let view = fixture(&t.posts[0]);
     w.script.threads.lock().unwrap().insert("h0".into(), vec![Ok(view)]);
     w.frames(3);

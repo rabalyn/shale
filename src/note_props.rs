@@ -10,8 +10,8 @@
 
 use std::path::Path;
 
-use crate::calendar::time::{civil_from_days, days_from_civil, days_in_month, local_offset, local_to_utc};
 use crate::markdown;
+use crate::time::{civil_from_days, days_from_civil, days_in_month, local_offset, local_to_utc};
 
 /// The priority of a note, the five levels of Obsidian Tasks. The order is by importance:
 /// `Lowest < Low < Medium < High < Highest`.

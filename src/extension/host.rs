@@ -1,0 +1,594 @@
+//! The [`Host`]: runs one extension over a [`Launcher`], supervises it (EXT-002) and checks every message it sends
+//! (EXT-005). The UI thread holds the `Host` and only ever sends a command on a channel or reads a shared value; one
+//! supervisor thread owns the link, a reader thread per link reads the extension's lines, and a writer thread per link
+//! writes ours, so a slow or hung extension blocks none of them but its own two. The waker (as in `chat/`) is called
+//! when there is something to read.
+
+use super::check::{admit_features, check, check_hello, Checked, Incoming};
+use super::launch::{Launcher, Link};
+use super::supervise::{idle_expired, Next, Restarts, Timing};
+use crate::chat::Waker;
+use serde_json::Value;
+use shale_source_protocol::framing::{write_message, FrameError, Id, Message, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND};
+use shale_source_protocol::transport::Endpoint;
+use shale_source_protocol::{methods, negotiate, Hello, Negotiated, ProtocolVersion};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io;
+use std::process::Child;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+/// The most checked notifications that wait to be read; more are dropped and counted (a flood is not trusted).
+const MAX_INCOMING: usize = 10_000;
+/// The messages between the threads that wait: a flooding extension waits for the supervisor, not the other way.
+const INBOX: usize = 1024;
+
+pub struct Config {
+    /// The extension's id; its `hello` must say the same.
+    pub id: String,
+    /// The features the host offers. An experimental one (`x-`) is offered only when `allow_experimental` (EXT-007).
+    pub features: Vec<String>,
+    /// Whether `x-` features are admitted. `Config::new` sets it to false (the installed-package case); the caller
+    /// sets it to true only for a development build. The first real caller of the host is migration step 4 (#1020),
+    /// which decides how a development build is recognised.
+    pub allow_experimental: bool,
+    pub timing: Timing,
+    pub waker: Waker,
+}
+
+impl Config {
+    pub fn new(id: &str, waker: Waker) -> Config {
+        Config { id: id.to_string(), features: Vec::new(), allow_experimental: false, timing: Timing::default(), waker }
+    }
+}
+
+/// Where the extension is, for the UI (the banner of a crash loop, EXT-002).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    /// Not started yet, or stopped for being idle; the next request starts it.
+    Stopped,
+    /// Started, the `hello` is not answered yet.
+    Starting,
+    Running,
+    /// It died; it is started again after a backoff. `attempt` counts the failures of the window.
+    Restarting {
+        attempt: usize,
+    },
+    /// Too many failures in the window: it stays stopped until [`Host::retry`]. The UI shows a banner.
+    CrashLoop,
+    /// It was started but is not what was expected (another id, no common protocol major); it is not started again.
+    Refused(String),
+}
+
+/// The answer to a request. The UI thread does not wait for it: a worker thread does, and the waker says when the
+/// notifications are there to drain.
+pub struct Pending(Receiver<Result<Value, RpcError>>);
+
+fn stopped() -> RpcError {
+    RpcError::new(INTERNAL_ERROR, "the extension stopped")
+}
+
+impl Pending {
+    /// Waits for the answer (for a worker thread or a test, not for the UI).
+    pub fn wait(&self, timeout: Duration) -> Option<Result<Value, RpcError>> {
+        match self.0.recv_timeout(timeout) {
+            Ok(r) => Some(r),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => Some(Err(stopped())),
+        }
+    }
+}
+
+struct Shared {
+    status: Mutex<Status>,
+    negotiated: Mutex<Option<Negotiated>>,
+    accounts: Mutex<HashSet<String>>,
+    incoming: Mutex<VecDeque<Incoming>>,
+    dropped: AtomicU64,
+    starts: AtomicU64,
+    wake: Waker,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A handle to one extension. Dropping it stops the extension.
+pub struct Host {
+    shared: Arc<Shared>,
+    tx: SyncSender<Input>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Host {
+    /// Nothing is started: the extension starts with [`Host::ensure_started`] or the first [`Host::request`]
+    /// (EXT-002, lazy).
+    pub fn new(config: Config, launcher: Box<dyn Launcher>) -> io::Result<Host> {
+        let shared = Arc::new(Shared {
+            status: Mutex::new(Status::Stopped),
+            negotiated: Mutex::new(None),
+            accounts: Mutex::new(HashSet::new()),
+            incoming: Mutex::new(VecDeque::new()),
+            dropped: AtomicU64::new(0),
+            starts: AtomicU64::new(0),
+            wake: config.waker.clone(),
+        });
+        let (tx, rx) = sync_channel(INBOX);
+        let ours = Hello::new(vec![ProtocolVersion::CURRENT], &[]);
+        let ours = Hello { features: admit_features(config.features.clone(), config.allow_experimental), ..ours };
+        let supervisor = Supervisor {
+            cfg: config,
+            ours,
+            launcher,
+            shared: Arc::clone(&shared),
+            rx,
+            tx: tx.clone(),
+            link: None,
+            gen: 0,
+            phase: Phase::Stopped,
+            restarts: Restarts::default(),
+            next_id: 1,
+            pending: HashMap::new(),
+            queued: Vec::new(),
+            last_activity: Instant::now(),
+            ping: None,
+            next_ping: Instant::now(),
+            long_lived: false,
+        };
+        let thread = std::thread::Builder::new().name("extension-host".into()).spawn(move || supervisor.run())?;
+        Ok(Host { shared, tx, thread: Some(thread) })
+    }
+
+    /// Starts the extension if it is not running (EXT-002); it does not wait for it.
+    pub fn ensure_started(&self) {
+        let _ = self.tx.send(Input::Start);
+    }
+
+    /// Sends a request; the extension is started first when it is not running. The answer is in the [`Pending`].
+    pub fn request(&self, method: &str, params: Value) -> Pending {
+        let (reply, answer) = channel();
+        let _ = self.tx.send(Input::Request { method: method.to_string(), params, reply });
+        Pending(answer)
+    }
+
+    pub fn status(&self) -> Status {
+        lock(&self.shared.status).clone()
+    }
+
+    /// How many incoming messages were dropped (EXT-005): a line that was not a message, a message that failed the
+    /// checks, an answer to nothing.
+    pub fn dropped(&self) -> u64 {
+        self.shared.dropped.load(Ordering::Relaxed)
+    }
+
+    /// How many times the extension was started; the restarts are one less.
+    pub fn starts(&self) -> u64 {
+        self.shared.starts.load(Ordering::Relaxed)
+    }
+
+    /// What the last `hello` agreed on (the experimental features only in a development build, EXT-007); `None`
+    /// while the extension is not running.
+    pub fn negotiated(&self) -> Option<Negotiated> {
+        lock(&self.shared.negotiated).clone()
+    }
+
+    /// An account the extension owns, as the host knows it (it listed it, or the person added it): messages that
+    /// name another account are dropped (EXT-005).
+    pub fn allow_account(&self, id: &str) {
+        lock(&self.shared.accounts).insert(id.to_string());
+    }
+
+    /// The notifications that passed the checks since the last call, in order.
+    pub fn drain(&self) -> Vec<Incoming> {
+        lock(&self.shared.incoming).drain(..).collect()
+    }
+
+    /// An extension that holds a long-lived connection (a chat sync) is not stopped for being idle.
+    pub fn set_long_lived(&self, on: bool) {
+        let _ = self.tx.send(Input::LongLived(on));
+    }
+
+    /// The person retries after a crash loop: the failures are forgotten and the extension starts again.
+    pub fn retry(&self) {
+        let _ = self.tx.send(Input::Retry);
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Input::Shutdown);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+enum Input {
+    Start,
+    Request {
+        method: String,
+        params: Value,
+        reply: Sender<Result<Value, RpcError>>,
+    },
+    LongLived(bool),
+    Retry,
+    Shutdown,
+    /// A line of the link `.0`, read or not.
+    Line(u64, Result<Message, FrameError>),
+    /// The link `.0` ended.
+    Closed(u64),
+}
+
+enum Phase {
+    Stopped,
+    Handshaking { id: i64, deadline: Instant },
+    Running,
+    Waiting { until: Instant },
+    CrashLoop,
+    Refused,
+}
+
+struct Live {
+    gen: u64,
+    out: Sender<Message>,
+    process: Option<Child>,
+}
+
+type Reply = Sender<Result<Value, RpcError>>;
+
+struct Supervisor {
+    cfg: Config,
+    ours: Hello,
+    launcher: Box<dyn Launcher>,
+    shared: Arc<Shared>,
+    rx: Receiver<Input>,
+    tx: SyncSender<Input>,
+    link: Option<Live>,
+    gen: u64,
+    phase: Phase,
+    restarts: Restarts,
+    next_id: i64,
+    pending: HashMap<i64, Reply>,
+    /// Requests that wait for the handshake.
+    queued: Vec<(String, Value, Reply)>,
+    last_activity: Instant,
+    /// The outstanding ping: its id and the time by which it must be answered.
+    ping: Option<(i64, Instant)>,
+    next_ping: Instant,
+    long_lived: bool,
+}
+
+impl Supervisor {
+    fn run(mut self) {
+        loop {
+            let input = match self.deadline() {
+                Some(at) => match self.rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                    Ok(i) => Some(i),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => break,
+                },
+                None => match self.rx.recv() {
+                    Ok(i) => Some(i),
+                    Err(_) => break,
+                },
+            };
+            if let Some(i) = input {
+                if matches!(i, Input::Shutdown) {
+                    break;
+                }
+                self.handle(i, Instant::now());
+            }
+            self.tick(Instant::now());
+        }
+        self.stop_link();
+        self.set_status(Status::Stopped);
+    }
+
+    fn busy(&self) -> bool {
+        self.long_lived || !self.pending.is_empty()
+    }
+
+    /// The next time something is due.
+    fn deadline(&self) -> Option<Instant> {
+        match &self.phase {
+            Phase::Stopped | Phase::CrashLoop | Phase::Refused => None,
+            Phase::Handshaking { deadline, .. } => Some(*deadline),
+            Phase::Waiting { until } => Some(*until),
+            Phase::Running => {
+                let ping = self.ping.map_or(self.next_ping, |(_, by)| by);
+                let idle = (!self.busy()).then(|| self.last_activity + self.cfg.timing.idle_timeout);
+                Some(idle.map_or(ping, |i| i.min(ping)))
+            }
+        }
+    }
+
+    fn tick(&mut self, now: Instant) {
+        match self.phase {
+            Phase::Handshaking { deadline, .. } if now >= deadline => self.failed(now, "no answer to hello"),
+            Phase::Waiting { until } if now >= until => self.start_link(now),
+            Phase::Running => {
+                match self.ping {
+                    Some((_, by)) if now >= by => return self.failed(now, "no answer to a ping"),
+                    None if now >= self.next_ping => {
+                        let id = self.take_id();
+                        if self.send(Message::request(id, methods::PING, Value::Null)) {
+                            self.ping = Some((id, now + self.cfg.timing.heartbeat_timeout));
+                        }
+                    }
+                    _ => {}
+                }
+                if idle_expired(self.last_activity, now, self.busy(), &self.cfg.timing) {
+                    self.stop_link();
+                    self.phase = Phase::Stopped;
+                    self.set_status(Status::Stopped);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle(&mut self, input: Input, now: Instant) {
+        match input {
+            Input::Start => {
+                if matches!(self.phase, Phase::Stopped) {
+                    self.start_link(now);
+                }
+            }
+            Input::Request { method, params, reply } => self.on_request(method, params, reply, now),
+            Input::LongLived(on) => self.long_lived = on,
+            Input::Retry => {
+                if matches!(self.phase, Phase::CrashLoop) {
+                    self.restarts.clear();
+                    self.start_link(now);
+                }
+            }
+            Input::Shutdown => {}
+            Input::Line(gen, line) => {
+                if self.link.as_ref().is_some_and(|l| l.gen == gen) {
+                    self.on_line(line, now);
+                }
+            }
+            Input::Closed(gen) => {
+                if self.link.as_ref().is_some_and(|l| l.gen == gen) {
+                    self.failed(now, "the extension closed its output");
+                }
+            }
+        }
+    }
+
+    fn on_request(&mut self, method: String, params: Value, reply: Reply, now: Instant) {
+        let refusal = |why: &str| RpcError::new(INTERNAL_ERROR, why);
+        self.last_activity = now;
+        match self.phase {
+            Phase::CrashLoop => drop(reply.send(Err(refusal("the extension keeps crashing")))),
+            Phase::Refused => drop(reply.send(Err(refusal("the extension was refused")))),
+            Phase::Waiting { .. } => drop(reply.send(Err(refusal("the extension is restarting")))),
+            Phase::Running => self.send_request(method, params, reply),
+            Phase::Handshaking { .. } => self.queued.push((method, params, reply)),
+            Phase::Stopped => {
+                self.queued.push((method, params, reply));
+                self.start_link(now);
+            }
+        }
+    }
+
+    fn take_id(&mut self) -> i64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    fn send(&self, message: Message) -> bool {
+        self.link.as_ref().is_some_and(|l| l.out.send(message).is_ok())
+    }
+
+    fn send_request(&mut self, method: String, params: Value, reply: Reply) {
+        let id = self.take_id();
+        if self.send(Message::request(id, &method, params)) {
+            self.pending.insert(id, reply);
+        } else {
+            let _ = reply.send(Err(stopped()));
+        }
+    }
+
+    fn set_status(&self, status: Status) {
+        let changed = {
+            let mut s = lock(&self.shared.status);
+            let changed = *s != status;
+            *s = status;
+            changed
+        };
+        if changed {
+            (self.shared.wake)();
+        }
+    }
+
+    /// EXT-002: starts the process (or the in-process source) and its two threads, and sends the `hello`.
+    fn start_link(&mut self, now: Instant) {
+        self.shared.starts.fetch_add(1, Ordering::Relaxed);
+        self.set_status(Status::Starting);
+        let Link { reader, writer, process } = match self.launcher.launch() {
+            Ok(l) => l,
+            // the system cannot confine the helper (EXT-031): not a crash to retry, the extension stays off
+            Err(e) if e.kind() == io::ErrorKind::Unsupported => return self.refuse(e.to_string()),
+            Err(e) => return self.failed(now, &format!("could not start: {e}")),
+        };
+        self.gen += 1;
+        let gen = self.gen;
+        let (out, out_rx) = channel::<Message>();
+        // from here on the process, if any, belongs to `self.link`, so a failure below kills it
+        self.link = Some(Live { gen, out, process });
+        let tx = self.tx.clone();
+        let reading = std::thread::Builder::new().name("extension-reader".into()).spawn(move || {
+            let mut endpoint = Endpoint::new(reader, io::sink());
+            loop {
+                let input = match endpoint.recv() {
+                    Ok(Some(m)) => Input::Line(gen, Ok(m)),
+                    Ok(None) | Err(FrameError::Io(_)) => {
+                        let _ = tx.send(Input::Closed(gen));
+                        return;
+                    }
+                    Err(e) => Input::Line(gen, Err(e)),
+                };
+                if tx.send(input).is_err() {
+                    return;
+                }
+            }
+        });
+        let writing = std::thread::Builder::new().name("extension-writer".into()).spawn(move || {
+            let mut writer = writer;
+            for message in out_rx {
+                if write_message(&mut writer, &message).is_err() {
+                    return;
+                }
+            }
+        });
+        if let Err(e) = reading.and(writing) {
+            return self.failed(now, &format!("could not start threads: {e}"));
+        }
+        let id = self.take_id();
+        let hello = Message::request(id, methods::HELLO, &self.ours);
+        self.send(hello);
+        self.phase = Phase::Handshaking { id, deadline: now + self.cfg.timing.handshake_timeout };
+    }
+
+    /// Closes the extension's input, gives it the grace to end, kills it if it does not, and forgets the link.
+    /// Requests in flight get an error value.
+    fn stop_link(&mut self) {
+        if let Some(live) = self.link.take() {
+            drop(live.out);
+            if let Some(mut child) = live.process {
+                let end = Instant::now() + self.cfg.timing.stop_grace;
+                loop {
+                    match child.try_wait() {
+                        Ok(Some(_)) => break,
+                        Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
+                        _ => {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        self.ping = None;
+        *lock(&self.shared.negotiated) = None;
+        for (_, reply) in self.pending.drain() {
+            let _ = reply.send(Err(stopped()));
+        }
+        for (_, _, reply) in self.queued.drain(..) {
+            let _ = reply.send(Err(stopped()));
+        }
+    }
+
+    /// EXT-002: the extension died, hung or did not answer; it starts again after a backoff, or is in a crash loop.
+    fn failed(&mut self, now: Instant, why: &str) {
+        tracing::warn!(extension = %self.cfg.id, "{why}");
+        self.stop_link();
+        match self.restarts.record_failure(now, &self.cfg.timing) {
+            Next::RetryAt { at, attempt } => {
+                self.phase = Phase::Waiting { until: at };
+                self.set_status(Status::Restarting { attempt });
+            }
+            Next::CrashLoop => {
+                self.phase = Phase::CrashLoop;
+                self.set_status(Status::CrashLoop);
+            }
+        }
+    }
+
+    fn refuse(&mut self, why: String) {
+        tracing::warn!(extension = %self.cfg.id, "refused: {why}");
+        self.stop_link();
+        self.phase = Phase::Refused;
+        self.set_status(Status::Refused(why));
+    }
+
+    /// EXT-005: a message that is not acted on.
+    fn drop_message(&self, why: &str) {
+        tracing::debug!(extension = %self.cfg.id, "dropped a message: {why}");
+        self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn on_line(&mut self, line: Result<Message, FrameError>, now: Instant) {
+        let message = match line {
+            Ok(m) => m,
+            Err(e) => return self.drop_message(&e.to_string()),
+        };
+        match self.phase {
+            Phase::Handshaking { id, .. } => self.on_hello(message, id, now),
+            Phase::Running => self.on_message(message, now),
+            _ => {}
+        }
+    }
+
+    /// The handshake: the extension's `hello` must be the answer to ours, valid, from the expected id, with a
+    /// protocol major in common (EXT-004); the experimental features are dropped unless allowed (EXT-007).
+    fn on_hello(&mut self, message: Message, id: i64, now: Instant) {
+        let Message::Response(r) = message else { return self.drop_message("a message before the hello") };
+        if r.id != Id::Number(id) {
+            return self.drop_message("an answer to a request nobody made");
+        }
+        let theirs = match r.outcome {
+            Ok(v) => match serde_json::from_value::<Hello>(v) {
+                Ok(h) => h,
+                Err(e) => return self.refuse(format!("the hello is not a hello: {e}")),
+            },
+            Err(e) => return self.refuse(format!("the extension refused the hello: {e}")),
+        };
+        if let Err(why) = check_hello(&theirs, &self.cfg.id) {
+            return self.refuse(why);
+        }
+        let mut agreed = match negotiate(&self.ours, &theirs) {
+            Ok(n) => n,
+            Err(e) => return self.refuse(e.to_string()),
+        };
+        agreed.features = admit_features(agreed.features, self.cfg.allow_experimental);
+        *lock(&self.shared.negotiated) = Some(agreed);
+        self.phase = Phase::Running;
+        self.last_activity = now;
+        self.next_ping = now + self.cfg.timing.heartbeat;
+        self.set_status(Status::Running);
+        for (method, params, reply) in std::mem::take(&mut self.queued) {
+            self.send_request(method, params, reply);
+        }
+    }
+
+    fn on_message(&mut self, message: Message, now: Instant) {
+        let checked = check(message, &lock(&self.shared.accounts));
+        match checked {
+            Err(e) => self.drop_message(&e.to_string()),
+            Ok(Checked::Response(r)) => {
+                let Id::Number(n) = r.id else { return self.drop_message("an answer with a text id") };
+                if self.ping.is_some_and(|(id, _)| id == n) {
+                    self.ping = None;
+                    self.next_ping = now + self.cfg.timing.heartbeat;
+                } else if let Some(reply) = self.pending.remove(&n) {
+                    self.last_activity = now;
+                    let _ = reply.send(r.outcome);
+                    (self.shared.wake)();
+                } else {
+                    self.drop_message("an answer to a request nobody made");
+                }
+            }
+            Ok(Checked::Incoming(i)) => {
+                self.last_activity = now;
+                let mut queue = lock(&self.shared.incoming);
+                if queue.len() >= MAX_INCOMING {
+                    drop(queue);
+                    return self.drop_message("too many notifications wait to be read");
+                }
+                queue.push_back(i);
+                drop(queue);
+                (self.shared.wake)();
+            }
+            // the services of the host (OAuth, vault, network) are not there yet: an error value, so the extension goes on
+            Ok(Checked::ServiceRequest(r)) => {
+                self.send(Message::err(r.id, RpcError::new(METHOD_NOT_FOUND, "the host does not offer this service yet")));
+            }
+        }
+    }
+}

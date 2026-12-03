@@ -35,6 +35,8 @@ pub struct State {
     pub outside_media: BTreeMap<String, PathBuf>,
     /// the drawings that pages embed (SITE-037): the drawing in the vault and its SVG picture
     pub drawings: BTreeMap<PathBuf, (String, (u32, u32))>,
+    /// the diagrams that pages hold (MERM-014): the name of the SVG file below `media/diagrams/`, its text and its size
+    pub diagrams: BTreeMap<String, (String, (u32, u32))>,
     pub warnings: Vec<String>,
     /// links written as links, and links written as plain text
     pub links: usize,
@@ -54,6 +56,12 @@ pub fn vault_media_path(rel: &Path) -> String {
 /// Where the picture of a drawing is written, below `static/` (SITE-037): the drawing's name and `.svg`.
 pub fn drawing_path(rel: &Path) -> String {
     format!("media/drawings/{}.svg", crate::vault::rel_to_string(rel))
+}
+
+/// Where the picture of a diagram is written, below `static/` (MERM-014): a name from a hash of its text, so it is the same in
+/// every export.
+pub fn diagram_path(name: &str) -> String {
+    format!("media/diagrams/{name}")
 }
 
 /// Where an off-vault file is copied to: below a folder named by a hash of the link, so the path
@@ -137,7 +145,7 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
             // a name that two notes share is not a link the site can be sure of (SITE-017)
             Some(FileKind::Note) if env.vault.ambiguity(&l.target, Some(from)).is_some() => Target::Plain,
             Some(FileKind::Note) => env.layout.notes.get(&rel).map_or(Target::Plain, |p| Target::Page { note: rel, url: p.url.clone() }),
-            Some(FileKind::Other) if file_allowed(&rel) => {
+            Some(FileKind::Text | FileKind::Other) if file_allowed(&rel) => {
                 let url = format!("/{}", encode_url(&vault_media_path(&rel)));
                 let kind = media_kind(&rel);
                 let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -412,6 +420,36 @@ fn neutralize_shortcodes(text: &str) -> String {
     out
 }
 
+/// The `mermaid` blocks of `body` that Shale can draw, as edits (MERM-014): the block becomes an image of its SVG file
+/// (written below `media/diagrams/`) with the code as its alt text, so the page needs no script. A block that cannot be
+/// drawn stays the code block and the summary says why. The ranges of the blocks that are drawn are given back, so no other
+/// edit touches them.
+fn diagram_edits(st: &mut State, from: &Path, lines: &[(usize, &str)], edits: &mut Vec<(Range<usize>, String)>) -> Vec<Range<usize>> {
+    let texts: Vec<&str> = lines.iter().map(|l| l.1).collect();
+    let mut drawn = Vec::new();
+    for fence in crate::syntax::fences(&texts).into_iter().filter(|f| f.lang == "mermaid" && f.closed) {
+        let code: Vec<&str> = texts[fence.open + 1..fence.end - 1].to_vec();
+        let text = code.join("\n");
+        let list = match crate::mermaid::export::draw(&text) {
+            Ok(list) => list,
+            Err(why) => {
+                st.warnings.push(format!("{}: a diagram is published as its code: {why}", crate::vault::rel_to_string(from)));
+                continue;
+            }
+        };
+        let name = crate::mermaid::export::file_name(&text);
+        let size = (list.width.ceil().max(1.0) as u32, list.height.ceil().max(1.0) as u32);
+        st.diagrams.entry(name.clone()).or_insert_with(|| (crate::mermaid::svg::write(&list), size));
+        // the alt text is the code, a line break written as a character reference so no line of it can start a block
+        let alt = code.iter().filter(|l| !l.trim().is_empty()).map(|l| l.trim_end()).collect::<Vec<_>>().join("&#10;");
+        let range = lines[fence.open].0..lines[fence.end - 1].0 + lines[fence.end - 1].1.len();
+        let url = format!("/{}", encode_url(&diagram_path(&name)));
+        edits.push((range.clone(), embed(&alt, &url, &[format!("diagram={}x{}", size.0, size.1)])));
+        drawn.push(range);
+    }
+    drawn
+}
+
 /// The Markdown Hugo builds for the text `body` of the note `from` (without its front matter).
 pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
     let expanded = super::callout::expand(body, st.lang);
@@ -420,6 +458,7 @@ pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
     let lines = markdown::lines_with_offsets(body);
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     let mut keep: Vec<Range<usize>> = math.iter().map(|m| m.range.clone()).collect();
+    keep.extend(diagram_edits(st, from, &lines, &mut edits));
     for l in markdown::find_links(body) {
         if math.iter().any(|m| overlaps(&m.range, &l.range)) {
             continue;
