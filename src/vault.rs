@@ -2374,7 +2374,7 @@ mod tests {
         assert_eq!(gone, Path::new(".trash").join(crate::mail::store::today_string()).join("Reading list.md"));
     }
 
-    // spec: VAULT-002
+    // spec: VAULT-002, VAULT-061
     #[test]
     fn vault_002_drawings_notes_and_attachments_are_told_apart_by_the_name() {
         for (name, kind) in [

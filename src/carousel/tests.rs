@@ -111,7 +111,7 @@ fn pdf_040_a_carousel_between_lines_of_text_is_set_apart_by_blank_lines() {
     assert_eq!(flatten(text), text);
 }
 
-// spec: EDIT-208
+// spec: EDIT-208, EDIT-142
 #[test]
 fn edit_208_a_slide_can_be_any_embed_and_asks_for_what_the_embed_asks() {
     let c = &find("> [!carousel]\n> ![[doc.pdf#page=3|Third page]]\n> ![[clip.mp4]]\n> ![[Some note]]\n> ![[page.html|Page]]\n> ![[pic.png|Sea|300x200]]\n")[0];

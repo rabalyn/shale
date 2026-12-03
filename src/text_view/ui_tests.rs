@@ -156,7 +156,7 @@ fn edit_205_the_editor_draws_the_embed_in_its_rendered_state_and_shows_the_link_
     assert!(gutter("4") - gutter("3") > block - gutter("3") + 40.0, "the line after the embed is below the block and its caption: {} {} {block}", gutter("3"), gutter("4"));
 }
 
-// spec: EDIT-205, VAULT-061
+// spec: EDIT-205, VAULT-061, LINK-027
 #[test]
 fn edit_205_an_embedded_html_file_shows_its_highlighted_source_and_an_open_button() {
     let mut w = W::new("html", "![[page.html]]\n\nafter\n");

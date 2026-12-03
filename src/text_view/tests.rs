@@ -110,7 +110,7 @@ fn vault_062_a_file_is_checked_by_its_start_and_a_missing_or_binary_file_is_no_t
     assert_eq!(file::read(&d.join("b.txt")), Loaded::NotText);
 }
 
-// spec: EDIT-204
+// spec: EDIT-204, SEC-069
 #[test]
 fn edit_204_a_file_over_the_limit_shows_its_start_up_to_a_whole_line_and_says_so() {
     let d = test_dir::TestDir::new("text-limit");
