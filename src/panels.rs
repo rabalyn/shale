@@ -228,6 +228,9 @@ impl ShaleApp {
         } else if enter {
             self.actions.push(Action::Open { rel: path, new_tab: false });
             self.focus_editor();
+        } else if is(KeyAction::TreeInsertLink) {
+            // the link of the selected file goes into the open note (EDIT-208)
+            self.actions.push(Action::InsertLink(path));
         } else if esc {
             self.focus_editor();
         }
@@ -376,6 +379,7 @@ impl ShaleApp {
                     ui.ctx().copy_text(link);
                     ui.close();
                 }
+                self.file_list_menu(ui, &rel);
                 if ui.button("Open in file browser").clicked() {
                     self.actions.push(Action::RevealInFileBrowser(rel.clone()));
                     ui.close();
