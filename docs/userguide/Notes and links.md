@@ -48,7 +48,9 @@ Back to [[Start here]].
 
 ![[link-completion.webm]]
 
-- Type `[[` to get matching notes; the last entry creates a new note. Esc closes the list. With
+- Type `[[` to get matching notes (notes first, then every other file of the vault: pictures, PDFs, videos, audio, drawings and
+  the rest, each with its kind, and its folder when two listed files share a name); after `![[` the list offers every file a preview
+  exists for, best match first. Typing `post`, `Post` or `pqr` finds `261202_Post-quantum readiness - status report.pdf`. The last entry creates a new note. Esc closes the list. With
   "Date prefix for new notes" on, the new note is named `YYMMDD_<name>` and the link you followed is
   rewritten to `[[261117_Plan|Plan]]` so it still reaches the note.
 - Type `[!` to pick a file (at the start of a quote it lists the callout types instead, see [[Editor]]): `/` starts at the vault, `~/` at your home folder, and Tab
@@ -82,6 +84,8 @@ this guide are embedded exactly like this. Switch it off in Settings → Appeara
 ("Show embedded images inside the editor").
 
 **Notes.** `![[Note]]` on a line of its own shows the other note in the reading view, framed, with its name above it as a link to the source. `![[Note#Heading]]` shows that heading's section and `![[Note#^id]]` one block (see Block links above). A note that embeds itself, or embeds notes more than three levels deep, shows a short message instead, as does a note, heading or block that is not there. The PDF (also of a book), Word, LaTeX and site exports write the embedded text out where the line stands, with the same rules and a line in italics for what is not there; the figures, tables and equations in it are numbered with the note that embeds it.
+
+**Text and code files.** `![[tool.rs]]` on a line of its own shows the file as a code block with line numbers, `![[tool.rs#L10-L40]]` lines 10 to 40 (`#L10` one line); the name above it opens the file in a tab ([[Text and code files]]). The PDF, Word and site exports draw it as a code block of its language.
 
 **Captions.** Every embed that is shown has its link as a small caption below it: the file's
 link (`z_media/photo.png`), or the words you give it after a `|`: `![[photo.png|Sea at dusk]]`

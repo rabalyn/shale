@@ -160,7 +160,7 @@ impl ShaleApp {
     /// Open `view` in a new tab of a new pane right of the focused one and focus it (NAV-033).
     pub fn open_in_split_right(&mut self, view: View) {
         self.in_split_right(|app| match view {
-            View::Note(rel) | View::Drawing(rel) | View::Base(rel) => app.open(&rel, true),
+            View::Note(rel) | View::Drawing(rel) | View::Base(rel) | View::Text(rel) => app.open(&rel, true),
             other => app.show_view(other, true),
         });
     }

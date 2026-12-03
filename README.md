@@ -39,7 +39,7 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   (PDF, LaTeX, Word, the Hugo site, a book), as in Obsidian.
 - **Callouts**: `> [!note] Title` and the other types are drawn as boxes in the reading view, with an icon, a colour per type and
   folding (`-`, `+`) that is saved in the note; the editor draws them too, with the same folding.
-- **Image carousel**: a quote `> [!carousel] Title` with one picture per line is a carousel in the reading view (one
+- **Carousel**: a quote `> [!carousel] Title` with one embed per line (picture, PDF page, video, note, ...; Enter adds the next slide) is a carousel in the reading view (one
   picture at a time in the reading view and the editor, buttons, dots, caption, ← and → under the pointer); in other editors it is a quote with all the
   pictures, and the exports show every picture in order.
 - **Query blocks**: a fenced block `shale-query` shows the notes a query finds as a list or a table (with `sort:`, `columns:`,

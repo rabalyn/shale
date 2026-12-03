@@ -123,6 +123,7 @@ mod known_vaults;
 mod layout;
 mod limits;
 mod link_assist;
+mod link_list;
 mod link_preview;
 #[cfg(test)]
 mod link_preview_ui_tests;
@@ -232,6 +233,7 @@ mod task_box;
 mod test_exec;
 #[cfg(all(test, unix))]
 mod test_exec_tests;
+mod text_view;
 mod theme;
 #[cfg(test)]
 mod theme_switch_ui_tests;

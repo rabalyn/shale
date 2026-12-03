@@ -1,31 +1,36 @@
-//! An image carousel (EDIT-142, EDIT-143): a quote whose first line is `> [!carousel] Title` and
-//! whose other lines are each one image embed, `> ![[a.png|Caption]]` or `> ![alt](a.png)`. Other
-//! editors show it as a quote with all the images; the reading view shows one image at a time
-//! (`view`), the exports show every image in order with its caption (`flatten`, PDF-040). The
-//! markdown stays as written. Any other callout (`[!note]`, EDIT-158) is not a carousel.
+//! A carousel (EDIT-142, EDIT-143): a quote whose first line is `> [!carousel] Title` and whose
+//! other lines are each one embed (a picture, a PDF page, a video, a note, ...), `> ![[a.png|Caption]]`
+//! or `> ![alt](a.png)`. Other editors show it as a quote with all the embeds; the reading view
+//! shows one slide at a time (`view`), the exports show every slide in order with its caption
+//! (`flatten`, PDF-040). `typing` continues it as Enter continues a list (EDIT-206). The markdown
+//! stays as written. Any other callout (`[!note]`, EDIT-158) is not a carousel.
 
 use crate::callout;
 use crate::markdown::{self, LinkSpan};
 use std::ops::Range;
 
+mod typing;
 mod view;
+pub use typing::continue_slide;
 pub use view::{arrow_keys, bar, show, BAR_HEIGHT};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod ui_tests;
 
-/// One image of a carousel.
+/// One slide of a carousel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Slide {
     /// the line number (from 0) of the slide in the note
     pub line: usize,
     /// the link target (`a.png`)
     pub target: String,
+    /// the embed as the link parser read it (its range is in the text of the quote line): what the reading view hands to the code that draws that embed alone
+    pub link: LinkSpan,
     /// the text under the image: the alias of a wiki embed without its size, the alt text of a `![alt](a.png)`
     pub caption: Option<String>,
-    /// the width the embed asks for (`|300`)
-    pub width: Option<f32>,
+    /// what the embed asks for: the width (`|300`), the height, and for a PDF the page (`#page=3`)
+    pub ask: markdown::EmbedAsk,
     /// the embed alone, without the caption (`![[a.png|300]]`, `![](a.png)`): what an export draws
     pub bare: String,
 }
@@ -52,15 +57,15 @@ fn head(content: &str) -> Option<&str> {
     (kind == callout::Kind::Carousel).then_some(title)
 }
 
-/// The slide a quote line is: one image embed and nothing else.
+/// The slide a quote line is: one embed and nothing else.
 fn slide(content: &str, line: usize) -> Option<Slide> {
     let links = markdown::find_links(content);
     let [l] = links.as_slice() else { return None };
     if !l.embed || l.range != (0..content.len()) || l.target.is_empty() {
         return None;
     }
-    let (caption, width, bare) = parts(l, content);
-    Some(Slide { line, target: l.target.clone(), caption, width, bare })
+    let (caption, _, bare) = parts(l, content);
+    Some(Slide { line, target: l.target.clone(), link: l.clone(), caption, ask: l.embed_ask(), bare })
 }
 
 /// The caption, the asked width and the bare embed of the link `source` (the text of `l`).

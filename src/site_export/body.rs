@@ -145,7 +145,7 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
             // a name that two notes share is not a link the site can be sure of (SITE-017)
             Some(FileKind::Note) if env.vault.ambiguity(&l.target, Some(from)).is_some() => Target::Plain,
             Some(FileKind::Note) => env.layout.notes.get(&rel).map_or(Target::Plain, |p| Target::Page { note: rel, url: p.url.clone() }),
-            Some(FileKind::Other) if file_allowed(&rel) => {
+            Some(FileKind::Text | FileKind::Other) if file_allowed(&rel) => {
                 let url = format!("/{}", encode_url(&vault_media_path(&rel)));
                 let kind = media_kind(&rel);
                 let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

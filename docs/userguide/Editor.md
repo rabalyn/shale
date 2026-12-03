@@ -6,7 +6,7 @@ How you write in Shale. Back to [[Start here]]; the links and embeds are in [[No
 
 # Lists and lines
 
-- **Enter** continues a list (also numbered lists and to-dos `- [ ]`).
+- **Enter** continues a list (also numbered lists and to-dos `- [ ]`), and a carousel: at the end of a slide line it starts the next slide (`> ![[` and the list of files opens), on an empty slide line it ends the carousel; in vim-style editing **o** does the same on those lines (see [[Reading view]]).
 - **Tab / Shift+Tab** indent list items, or change heading levels.
 - **Alt+↑ / Alt+↓** move the current line.
 - A gutter on the left shows **line numbers** (Settings → Editor, on by default);

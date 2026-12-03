@@ -780,6 +780,8 @@ enum Art {
     Web(egui::TextureHandle),
     /// an image from the web that waits for a click: its address and the words of the box
     WebClick(String, String),
+    /// the lines of a text file, as a code block with line numbers (EDIT-205)
+    Code(crate::text_view::embed::Code),
 }
 
 /// The name of a file, for the strip that stands in for it.
@@ -2275,7 +2277,7 @@ impl NoteEditor {
             self.refresh_links(text, vault, rel);
         }
 
-        // Smart lists and headings: Enter continues a list, Tab / Shift+Tab indent or change levels,
+        // Smart lists and headings: Enter continues a list or a carousel (EDIT-206), Tab / Shift+Tab indent or change levels,
         // Alt+Up / Alt+Down move lines.
         if !media_handled && !keys.picker_open && !keys.picking && ui.ctx().memory(|m| m.has_focus(self.id)) {
             if let Some(range) = egui::text_edit::TextEditState::load(ui.ctx(), self.id).and_then(|st| st.cursor.char_range()) {
@@ -2294,7 +2296,7 @@ impl NoteEditor {
                 if alt_up || alt_down {
                     result = crate::lists::move_lines(text, sel.clone(), alt_up);
                 } else if enter && sel.is_empty() {
-                    if let Some((t, c)) = crate::lists::continue_list(text, sel.start) {
+                    if let Some((t, c)) = crate::lists::continue_list(text, sel.start).or_else(|| crate::carousel::continue_slide(text, sel.start)) {
                         ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
                         result = Some((t, c..c));
                     }
@@ -2570,6 +2572,18 @@ impl NoteEditor {
                         crate::pdf::view::PdfState::Loading => ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
                         _ => {}
                     }
+                } else if let Some(embed) = (slide_of.is_some() || !crate::reader::embed_is_in_a_line(text, &l.range)).then(|| crate::text_view::embed::prepare(vault, rel, &l.target, l.heading.as_deref())).flatten() {
+                    // the lines of a text file, alone on their line (EDIT-205)
+                    match embed {
+                        crate::text_view::embed::Embed::Code(code) => {
+                            let h = crate::text_view::paint::block_height(ui.ctx(), &code, base_size * 0.9);
+                            images.push((l.range.clone(), h + 6.0 + caption_h, Art::Code(code), Vec2::new(max_w, h)));
+                        }
+                        crate::text_view::embed::Embed::Notice(words) => {
+                            let size = crate::embed_size::not_downloaded(max_w);
+                            images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(words), size));
+                        }
+                    }
                 }
             }
             // images from the web alone in their line (#741, EDIT-176): a box to click, or the picture
@@ -2606,6 +2620,17 @@ impl NoteEditor {
                 images.push((w.range.clone(), size.y + 6.0, art, size));
             }
         }
+        // a shown slide with nothing to draw (a note, a file the editor has no preview of, a PDF still rendering) is a strip that names
+        // the file, so its buttons stay (EDIT-208)
+        for (c, shown) in cars.iter().zip(&car_shown) {
+            let Some(slide) = shown.map(|n| &c.slides[n]) else { continue };
+            let found = self.cache.links.iter().find(|(l, _)| l.embed && crate::editor_preview::line_of(text, l.range.start) == slide.line);
+            if let Some((l, _)) = found.filter(|(l, _)| car_links.iter().any(|(r, _)| *r == l.range) && !images.iter().any(|i| i.0 == l.range)) {
+                let size = crate::embed_size::not_downloaded(max_w);
+                images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(format!("{} can't be shown here", slide.target)), size));
+            }
+        }
+        images.sort_by_key(|i| i.0.start);
         // the image shown of a carousel has the row of its buttons below it: (the embed's number, the carousel's)
         let mut bars: Vec<(usize, usize)> = Vec::new();
         for (range, k) in &car_links {
@@ -2887,6 +2912,11 @@ impl NoteEditor {
                         }
                         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::media::widget::show_loading(ui, name));
                     }
+                    Art::Code(code) => {
+                        painter.rect_filled(rect, egui::CornerRadius::same(4), theme::palette().bg_secondary);
+                        painter.rect_stroke(rect, egui::CornerRadius::same(4), Stroke::new(1.0, theme::palette().border), egui::StrokeKind::Inside);
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(8.0, 0.0))), |ui| crate::text_view::paint::code_block(ui, code, base_size * 0.9, id.with("code")));
+                    }
                     Art::Pdf(tex, total) => {
                         painter.image(tex.id(), rect, uv, Color32::WHITE);
                         painter.rect_stroke(rect, 0.0, Stroke::new(1.0, theme::palette().border), egui::StrokeKind::Outside);
@@ -2914,7 +2944,7 @@ impl NoteEditor {
                     let bar_id = id.with("carousel-bar");
                     let mut at = ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| crate::carousel::bar(ui, bar_id, shown, len)).inner;
                     if !ui.ctx().memory(|m| m.has_focus(self.id)) {
-                        at = crate::carousel::arrow_keys(ui, rect.union(bar), at, len);
+                        at = crate::carousel::arrow_keys(ui, rect.union(bar), rect, at, len);
                     }
                     if at != shown {
                         self.embeds.carousel.insert(k, at);
