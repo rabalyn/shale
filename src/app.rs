@@ -370,6 +370,10 @@ pub enum Action {
     ExportFolder(PathBuf),
     /// show a file or folder of the vault in the system's file manager; the empty path is the vault (VAULT-050)
     RevealInFileBrowser(PathBuf),
+    /// put the link of a file of the file list into the note being edited, at its cursor (EDIT-208)
+    InsertLink(PathBuf),
+    /// attach a file of the file list to the mail being written (MAIL-249)
+    AttachToMail(PathBuf),
     Open {
         rel: PathBuf,
         new_tab: bool,
@@ -3269,6 +3273,8 @@ impl ShaleApp {
                 Action::ExportDocx(rel) => self.open_docx_export_dialog(&rel),
                 Action::ExportFolder(dir) => self.open_export_folder_dialog(&dir),
                 Action::RevealInFileBrowser(rel) => self.reveal_in_file_browser(&rel),
+                Action::InsertLink(rel) => self.insert_link_from_list(&rel),
+                Action::AttachToMail(rel) => self.attach_from_list(&rel),
                 Action::Rescan => self.rescan(),
                 Action::Toast(m) => self.toast(m),
                 Action::OpenUrl(url) => {

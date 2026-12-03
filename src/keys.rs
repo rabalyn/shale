@@ -367,6 +367,7 @@ actions! {
     TreeNextFolder => "files.next_folder", "Next folder", FileList, ["Ctrl+J"];
     TreePrevFolder => "files.prev_folder", "Previous folder", FileList, ["Ctrl+K"];
     TreeToggleFolder => "files.toggle_folder", "Open or close the folder", FileList, ["Space"];
+    TreeInsertLink => "files.insert_link", "Insert a link to the file into the open note", FileList, ["L"];
     HitNext => "search.next_hit", "Next hit", SearchResults, ["J", "Down"];
     HitPrev => "search.prev_hit", "Previous hit", SearchResults, ["K", "Up"];
     HitNextFile => "search.next_file", "First hit of the next file or group", SearchResults, ["Ctrl+J"];
@@ -912,7 +913,7 @@ mod tests {
         }
         assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1);
         assert_eq!(DEFS.iter().filter(|d| d.scope == Scope::ChatBox).count(), 4);
-        assert_eq!(DEFS.len(), 39 + 37 + 7 + 12 + 7 + 27 + 5 + 8 + 4 + 2 + 3 + 1 + 1 + 4);
+        assert_eq!(DEFS.len(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4);
     }
 
     // spec: KEY-014

@@ -101,6 +101,15 @@ Right-click an item in the file list (or the empty space below it, for the vault
 drawing or other file the folder that holds it is opened with the file selected (on Linux when your
 file manager supports it, otherwise the folder alone). If it cannot be shown, a message says why.
 
+**Linking a file by dragging it.** Drag a note, drawing, picture, PDF or other file from the file list onto the text of a
+note you are editing: its link is put in where you let go, in the form the `[[` completion writes (`[[Note]]`; a picture,
+drawing, PDF, sound or video as an embed `![[pic.png]]`; another file as `[[data.csv]]`), and nothing is copied or moved.
+While you drag, the text is outlined and a small label says what the drop does ("Insert link", "Insert embed"); **Esc**
+cancels. One Ctrl+Z takes the link out again. A folder cannot be linked: dropping it inserts nothing and a message says so.
+Without the mouse, right-click the file and choose **Insert link into the open note** (it is there while a note is open in
+the editor), or select it with Ctrl+Shift+B and press **L** (a definable key, Keyboard shortcuts): the link goes in at the
+cursor.
+
 Drag notes, drawings, files and folders in the file list into another folder. Rename a note from
 its menu, or by typing a new name in its title line. In every case links in other notes (and in
 drawings) are updated, so nothing breaks: `[[Note]]`, `[[Note|alias]]`, `[[Note#Heading]]`,

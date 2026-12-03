@@ -111,6 +111,8 @@ pub struct Compose {
     /// What a lookup is waiting to start for (debounce) and since when; and whether one is running.
     pub keys_wanted: Option<(String, Instant)>,
     pub keys_running: bool,
+    /// Where the window and the text of the body were drawn last: what a file dragged from the file list lands on (MAIL-246)
+    pub drop_areas: Option<crate::file_drag::ComposeAreas>,
 }
 
 impl Compose {
@@ -138,6 +140,7 @@ impl Compose {
             keys_for: None,
             keys_wanted: None,
             keys_running: false,
+            drop_areas: None,
         }
     }
 
@@ -246,7 +249,7 @@ fn rec(rects: &mut Vec<(String, Rect)>, key: impl Into<String>, r: &egui::Respon
     rects.push((key.into(), r.rect));
 }
 
-fn field_id(f: Field) -> egui::Id {
+pub(crate) fn field_id(f: Field) -> egui::Id {
     egui::Id::unique(("mail-compose", f.key()))
 }
 
@@ -361,6 +364,8 @@ impl MailView {
         let ctx = ui.ctx().clone();
         // keys first, so a text field does not see Ctrl+Enter or Esc (MAIL-150)
         let (send_key, esc) = ui.input_mut(|i| (i.consume_key(Modifiers::COMMAND, Key::Enter), i.consume_key(Modifiers::NONE, Key::Escape)));
+        // Esc while a file of the file list is dragged over the window cancels the drag, not the window (EDIT-207)
+        let esc = esc && !crate::file_drag::cancel_drag(&ctx);
         let crypting = self.compose.as_ref().is_some_and(|c| c.crypting.is_some());
         let asking = self.compose.as_ref().is_some_and(|c| c.ask.is_some()) || crypting;
         if send_key && !asking {
@@ -579,7 +584,15 @@ impl MailView {
                     });
                     ui.add_space(4.0);
                     let h = ui.available_height().max(240.0);
-                    let r = ui.add_sized([ui.available_width(), h], egui::TextEdit::multiline(&mut c.draft.body).id(field_id(Field::Body)).desired_width(f32::INFINITY).lock_focus(true));
+                    // (as `add_sized` does it, but with the text box's output: its text and where it was laid out)
+                    let size = Vec2::new(ui.available_width(), h);
+                    let shown = ui
+                        .allocate_ui_with_layout(size, egui::Layout::centered_and_justified(ui.layout().main_dir()), |ui| {
+                            egui::TextEdit::multiline(&mut c.draft.body).id(field_id(Field::Body)).desired_width(f32::INFINITY).lock_focus(true).show(ui)
+                        })
+                        .inner;
+                    let r = shown.response;
+                    c.drop_areas = Some(crate::file_drag::ComposeAreas { frame: ctx.cumulative_frame_nr(), window: body, body: r.rect, text: (shown.galley, shown.galley_pos) });
                     rec(rects, "mail:compose:body", &r);
                     if c.focus == Some(Field::Body) {
                         r.request_focus();

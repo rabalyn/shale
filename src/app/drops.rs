@@ -552,7 +552,8 @@ impl ShaleApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         // a file or folder dragged in the file list (over the board it is the board's, BOARD-035)
-        let over_board = self.boards.view.claims_tree_drag(&ctx);
+        // over the text of a note or a mail being written the drop is the one of `file_drag` (#998)
+        let over_board = self.boards.view.claims_tree_drag(&ctx) || self.file_drag_tick(&ctx);
         if let (Some(drag), Some(p), false) = (egui::DragAndDrop::payload::<crate::panels::TreeDrag>(&ctx), pointer_now(&ctx), over_board) {
             let target = self.drag.tree_targets.iter().filter(|(r, _, _)| r.contains(p)).min_by(|a, b| a.0.area().total_cmp(&b.0.area())).cloned();
             let from = drag.0.clone();
@@ -663,7 +664,7 @@ impl ShaleApp {
         self.paint_hint_text(ctx, p, &format!("{what}\n{target}"));
     }
 
-    fn paint_hint_text(&self, ctx: &egui::Context, p: Pos2, text: &str) {
+    pub(crate) fn paint_hint_text(&self, ctx: &egui::Context, p: Pos2, text: &str) {
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("drop-hint")));
         let text = text.to_string();
         let galley = painter.layout_no_wrap(text, FontId::proportional(13.0), theme::palette().text_strong);

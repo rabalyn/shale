@@ -83,6 +83,12 @@ that folder or account is gone), without asking for anything. See [[Tabs]].
   (a file, a file of the vault or a note). To, Cc and Bcc complete from your people notes
   ([[Tags and people]]) and from the people you wrote to (the mail in your Sent folder), not from
   everybody who wrote to you. **Ctrl+Enter** sends.
+- **Drag a file from the file list into the mail you are writing** to attach it: a drop anywhere on the window except the
+  text of the body attaches it (a note as "Attach note", its markdown as `text/markdown`). A note dropped **on the text of
+  the body** puts a link to it there instead (`[[Note]]`, where you let go); a file that is no note is attached wherever
+  you drop it. A folder is refused with a message. While you drag, the place is outlined and a label says what happens
+  ("Attach", "Insert link"); **Esc** cancels the drag and keeps the window open. Without the mouse, right-click the file
+  in the file list and choose **Attach to the mail being written**.
 - Set up sending in the account settings ("Sending (SMTP)": TLS 465 or STARTTLS 587, your name,
   address and signature). The wait before sending ("Undo send", 10 seconds) is set there too.
 - **Never lost, never twice.** Drafts are saved as you type. **Send** puts the mail into the
