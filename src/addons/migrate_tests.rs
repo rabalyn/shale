@@ -248,7 +248,7 @@ fn addon_027_the_marker_is_a_version_and_a_newer_one_than_this_shale_knows_asks_
     assert_eq!(crate::vault_state::VaultData::load(&d).0.settings.addons_moved, migrate::MOVE_VERSION);
 }
 
-// spec: ADDON-024, ZAM-036
+// spec: ADDON-024, ZAM-036, ZAM-122, ADDON-034
 #[test]
 fn addon_024_no_other_code_of_a_source_moves_or_trashes_a_note() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -260,7 +260,12 @@ fn addon_024_no_other_code_of_a_source_moves_or_trashes_a_note() {
             continue;
         }
         let name = p.file_name().unwrap().to_string_lossy().into_owned();
-        if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name == "fake_server.rs" || name == "retention.rs" {
+        if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name == "fake_server.rs" {
+            continue;
+        }
+        // the cleanup the person switched on is the one other code that trashes or moves a file, and only for a file another note still
+        // links to: `zammad/retention.rs` (with `addons/shared.rs`, outside the scanned folders; ZAM-122, ADDON-034)
+        if p.ends_with("zammad/retention.rs") {
             continue;
         }
         // two renames that are no move of a note of the vault: the clip spool quarantines a refused file (outside the vault, CLIP-010) and the

@@ -169,9 +169,9 @@ fn zam_048_a_link_to_a_person_becomes_plain_text_with_and_without_an_alias_and_o
 #[test]
 fn zam_048_a_link_into_the_files_folder_of_the_ticket_is_dropped_and_another_link_stays() {
     let line = "![[Zammad-Tickets/data/2024/01/100 files/1-2-plan.png]] and [[Zammad-Tickets/data/2024/01/100 files/1-3-a.pdf]] and [[Other note]] and [[Zammad-Tickets/2024/01/101 Other.md]]";
-    assert_eq!(drop_file_links(line), "(file removed) and (file removed) and [[Other note]] and [[Zammad-Tickets/2024/01/101 Other.md]]");
-    assert_eq!(drop_file_links("no links at all"), "no links at all");
-    assert_eq!(drop_file_links("broken [[Zammad-Tickets/data/x files/a"), "broken [[Zammad-Tickets/data/x files/a");
+    assert_eq!(drop_file_links(line, &BTreeSet::new()), "(file removed) and (file removed) and [[Other note]] and [[Zammad-Tickets/2024/01/101 Other.md]]");
+    assert_eq!(drop_file_links("no links at all", &BTreeSet::new()), "no links at all");
+    assert_eq!(drop_file_links("broken [[Zammad-Tickets/data/x files/a", &BTreeSet::new()), "broken [[Zammad-Tickets/data/x files/a");
 }
 
 // spec: ZAM-048
@@ -217,4 +217,114 @@ fn zam_045_the_places_are_below_the_addons_folder_and_an_account_whose_folder_is
     let accounts = [entry("A", ""), entry("B", "Tickets/B"), entry("C", "../out")];
     let got = places(&v.root(), &crate::vault_state::VaultSettings::default(), &accounts);
     assert_eq!(got, [Place { account: "A".into(), folder: "addons/Zammad-Tickets".into() }, Place { account: "B".into(), folder: "addons/Tickets/B".into() }]);
+}
+
+const PNG: &str = "Zammad-Tickets/data/2024/01/100 files/1-2-plan.png";
+const ONLY: &str = "Zammad-Tickets/data/2024/01/100 files/1-3-only.pdf";
+
+impl Vault {
+    /// The old ticket, a second file that only it links, a mail and a person's note that link the ticket's picture too (ZAM-119).
+    fn seed_shared(&self) {
+        self.seed();
+        let note = format!("{}\n[[{ONLY}]]\n", note_text(1, "100", "2024-01-06T10:00:00.000Z"));
+        self.write("Zammad-Tickets/2024/01/100 Drucker.md", note.as_bytes());
+        self.write(ONLY, &[2; 30]);
+        self.write("Mail/Hello.md", format!("---\ntype: email\n---\n\n![[{PNG}]]\n").as_bytes());
+        self.write("Max.md", format!("# Max\n\nThe [[{PNG}|plan of the printer]] again.\n").as_bytes());
+    }
+
+    fn shared_png(&self) -> PathBuf {
+        let name = format!("{}.png", crate::digest::sha256_hex(&[1; 50]));
+        crate::addons::shared::shared_dir(Path::new(crate::addons::DEFAULT_FOLDER), crate::addons::layout::current_month()).join(name)
+    }
+
+    fn assert_png_is_shared(&self) {
+        let shared = self.shared_png();
+        assert_eq!(std::fs::read(self.root().join(&shared)).unwrap(), vec![1; 50], "the picture is kept in the shared folder");
+        let rel = crate::vault::rel_to_string(&shared);
+        let (mail, max) = (std::fs::read_to_string(self.root().join("Mail/Hello.md")).unwrap(), std::fs::read_to_string(self.root().join("Max.md")).unwrap());
+        assert!(mail.contains(&format!("![[{rel}]]")) && !mail.contains(PNG), "{mail}");
+        assert!(max.contains(&format!("[[{rel}|plan of the printer]]")) && !max.contains(PNG), "the display text stays: {max}");
+        assert!(!self.root().join(PNG).exists());
+        let vault = crate::vault::Vault::open(&self.root()).unwrap();
+        assert!(vault.notes.values().all(|n| n.resolved.iter().all(Option::is_some)), "a link was left red");
+    }
+}
+
+// spec: ZAM-119
+#[test]
+fn zam_119_delete_keeps_a_file_that_another_note_links_in_shared_and_trashes_the_rest() {
+    let v = Vault::new();
+    v.seed_shared();
+    let freed = run(&v.root(), &place(), &v.state(), &on(ZammadAction::Delete), NOW).unwrap();
+    assert_eq!(freed.entries, 1);
+    assert!(!v.root().join("Zammad-Tickets/2024/01/100 Drucker.md").exists() && !v.root().join("Zammad-Tickets/data/2024/01/100 files").exists());
+    v.assert_png_is_shared();
+    let trashed = walk(&v.root().join(".trash"));
+    assert!(trashed.iter().any(|p| p.ends_with("100 Drucker.md")) && trashed.iter().any(|p| p.ends_with("1-3-only.pdf")), "{trashed:?}");
+    assert!(!trashed.iter().any(|p| p.ends_with("1-2-plan.png")), "the shared picture is not in the trash: {trashed:?}");
+    let retired = Retired::load(&retired_path(&state::path_of(&v.state(), "Work", &v.root())));
+    assert_eq!(retired.ids.into_iter().collect::<Vec<_>>(), vec![1]);
+}
+
+// spec: ZAM-119
+#[test]
+fn zam_119_a_file_that_only_the_ticket_links_is_trashed_as_before_and_nothing_is_made_in_shared() {
+    let v = Vault::new();
+    v.seed();
+    run(&v.root(), &place(), &v.state(), &on(ZammadAction::Delete), NOW).unwrap();
+    assert!(walk(&v.root().join(".trash")).iter().any(|p| p.ends_with("1-2-plan.png")));
+    assert!(!v.root().join(crate::addons::DEFAULT_FOLDER).join(crate::addons::shared::SHARED_DIR).exists());
+}
+
+// spec: ZAM-119
+#[test]
+fn zam_119_two_old_tickets_that_link_the_same_file_keep_it_once_in_shared() {
+    let v = Vault::new();
+    v.seed_shared();
+    // a second old ticket links the picture of the first (a reused attachment)
+    let other = note_text(4, "101", "2024-01-07T10:00:00.000Z").replace("Zammad-Tickets/data/2024/01/101 files/1-2-plan.png", PNG);
+    v.write("Zammad-Tickets/2024/01/101 Zweit.md", other.as_bytes());
+    assert_eq!(run(&v.root(), &place(), &v.state(), &on(ZammadAction::Delete), NOW).unwrap().entries, 2);
+    v.assert_png_is_shared();
+    assert!(!v.root().join("Zammad-Tickets/2024/01/101 Zweit.md").exists());
+}
+
+// spec: ZAM-120
+#[test]
+fn zam_120_anonymize_keeps_a_shared_attachment_in_shared_removes_the_tickets_link_and_trashes_a_file_only_it_linked() {
+    let v = Vault::new();
+    v.seed_shared();
+    let freed = run(&v.root(), &place(), &v.state(), &on(ZammadAction::Anonymize), NOW).unwrap();
+    assert_eq!(freed.entries, 1);
+    v.assert_png_is_shared();
+    let text = std::fs::read_to_string(v.root().join("Zammad-Tickets/2024/01/100 Drucker.md")).unwrap();
+    let rel = crate::vault::rel_to_string(&v.shared_png());
+    assert!(!text.contains(&rel) && !text.contains("1-2-plan.png") && !text.contains("only.pdf") && !text.contains("plan.pdf"), "the ticket's links and the names are gone:\n{text}");
+    assert!(text.contains("(file removed)") && text.contains("zammad-anonymized: 2026-11-"), "{text}");
+    assert!(!v.root().join("Zammad-Tickets/data/2024/01/100 files").exists());
+    assert!(walk(&v.root().join(".trash")).iter().any(|p| p.ends_with("1-3-only.pdf")), "the file only the ticket linked is in the trash");
+    assert!(!walk(&v.root().join(".trash")).iter().any(|p| p.ends_with("1-2-plan.png")));
+}
+
+// spec: ZAM-120, ADDON-033
+#[test]
+fn zam_120_a_crash_after_the_copy_leaves_the_files_and_the_next_run_finishes() {
+    let v = Vault::new();
+    v.seed_shared();
+    // the copy was made and named, the links and the original are as they were
+    v.write(&crate::vault::rel_to_string(&v.shared_png()), &[1; 50]);
+    run(&v.root(), &place(), &v.state(), &on(ZammadAction::Anonymize), NOW).unwrap();
+    v.assert_png_is_shared();
+}
+
+// spec: ZAM-120
+#[test]
+fn zam_120_the_ticket_s_links_to_shared_and_to_a_reused_file_by_an_attachment_name_are_dropped_and_other_links_stay() {
+    let names: BTreeSet<String> = ["Bericht Q4.pdf".to_string()].into();
+    let line = "![[addons/shared/data/2026/12/abc.png]] [[z_media/2026/11/report.pdf|Bericht Q4.pdf]] [[z_media/2026/11/report.pdf|My own name]] [[Other note]]";
+    assert_eq!(drop_file_links(line, &names), "(file removed) (file removed) [[z_media/2026/11/report.pdf|My own name]] [[Other note]]");
+    let text = "---\ntype: zammad-ticket\n---\n\n```zammad-article\nid: 1\nattachments: [Bericht Q4.pdf, \"b.png\"]\n```\n";
+    assert_eq!(attachment_names(text), ["Bericht Q4.pdf".to_string(), "b.png".to_string()].into());
+    assert!(attachment_names("attachments: [outside a block.pdf]\n").is_empty());
 }

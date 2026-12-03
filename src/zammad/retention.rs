@@ -2,7 +2,10 @@
 //! `caches` settings like every other cache (USE-020) and run by the scheduled cleanup (USE-023). **The only code of
 //! the Zammad module that removes or rewrites a note** (ZAM-036): a ticket note older than the limit goes to the
 //! vault's trash with its files (delete, ZAM-047) or stays as a skeleton without the people (anonymize, ZAM-048);
-//! the sync leaves both alone (ZAM-049: a ticket older than the horizon is not fetched).
+//! the sync leaves both alone (ZAM-049: a ticket older than the horizon is not fetched). A file of the ticket that
+//! another note still links to is never trashed: it moves to `addons/shared/` ([`crate::addons::shared`], ZAM-119,
+//! ZAM-120, ADR-0063 §6 and §7), and this file and `addons/shared.rs` are the only code of a source that moves or trashes
+//! a file (ZAM-122, ADDON-034).
 //!
 //! The ticket's age is its `updated` date. The ids of deleted tickets are kept on this computer (`<state>.retired.json`
 //! next to the sync state of the account) so that no run fetches them again.
@@ -235,6 +238,8 @@ pub fn run(root: &Path, places: &[Place], state_dir: &Path, r: &CacheRetention, 
     let mut fail = |e: String| {
         first_error.get_or_insert(e);
     };
+    // the vault with its link index, opened when the first ticket with files needs it (ZAM-119, ZAM-120)
+    let mut shared = Shared::new(root);
     for place in places {
         let due: Vec<TicketNote> = notes(root, place).into_iter().filter(|n| n.due(cutoff, action)).collect();
         if due.is_empty() {
@@ -245,11 +250,12 @@ pub fn run(root: &Path, places: &[Place], state_dir: &Path, r: &CacheRetention, 
         for n in due {
             let size = n.bytes + n.file_dirs(root, place).iter().map(|d| crate::data_usage::files::tree_stats(d).bytes).sum::<u64>();
             let done = match action {
-                ZammadAction::Delete => delete(root, place, &n).map(|()| {
+                ZammadAction::Delete => delete(root, place, &n, &mut shared).map(|()| {
                     retired.ids.insert(n.id);
                 }),
-                ZammadAction::Anonymize => salt(root).and_then(|s| anonymize_note(root, place, &n, &s, &date)),
+                ZammadAction::Anonymize => salt(root).and_then(|s| anonymize_note(root, place, &n, &s, &date, &mut shared)),
             };
+            shared.refresh();
             match done {
                 Ok(()) => {
                     freed.entries += 1;
@@ -270,16 +276,95 @@ fn to_trash(root: &Path, path: &Path) -> Result<(), String> {
     crate::vault::move_to_trash(root, rel).map(|_| ()).map_err(|e| format!("could not move {} to the trash: {e}", rel.display()))
 }
 
-/// Delete (ZAM-047): the files of the ticket first, then its note, both to the vault's trash.
-fn delete(root: &Path, place: &Place, n: &TicketNote) -> Result<(), String> {
+/// The vault of a run of the retention, for the files that another note still links to (ZAM-119, ZAM-120): opened when the
+/// first ticket with files needs its link index, and brought up to date after each ticket.
+struct Shared {
+    root: PathBuf,
+    vault: Option<crate::vault::Vault>,
+    /// the addons folder of the vault (vault-relative), whose `shared/` folder takes the files
+    addons: PathBuf,
+}
+
+impl Shared {
+    fn new(root: &Path) -> Shared {
+        let settings = crate::vault_state::VaultData::load(root).0.settings;
+        let addons = crate::addons::path::check_addons_name(&settings.addons_folder).map(|p| p.as_path().to_path_buf()).unwrap_or_else(|_| PathBuf::from(crate::addons::DEFAULT_FOLDER));
+        Shared { root: root.to_path_buf(), vault: None, addons }
+    }
+
+    /// The files below the folders `dirs` (vault-relative), each of them one that a note other than `note` links to.
+    fn linked_by_others(&mut self, dirs: &[PathBuf], note: &Path) -> Result<Vec<PathBuf>, String> {
+        if dirs.is_empty() {
+            return Ok(vec![]);
+        }
+        if self.vault.is_none() {
+            self.vault = Some(crate::vault::Vault::open(&self.root).map_err(|e| format!("could not read the vault's links: {e}"))?);
+        }
+        let Some(vault) = self.vault.as_ref() else { return Ok(vec![]) };
+        let mut found = vec![];
+        for dir in dirs {
+            for file in files_below(&self.root.join(dir)) {
+                let Ok(rel) = file.strip_prefix(&self.root) else { continue };
+                if crate::addons::shared::linked_by_others(vault, rel, note) {
+                    found.push(rel.to_path_buf());
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Move every file of the ticket's folders that another note links to into the shared folder (ZAM-119, ZAM-120, ADDON-032):
+    /// the links to it, the ticket's own included, now name the new place. What is left in the folders is only the ticket's.
+    fn keep(&mut self, root: &Path, place: &Place, n: &TicketNote) -> Result<(), String> {
+        let dirs: Vec<PathBuf> = n.file_dirs(root, place).iter().filter_map(|d| d.strip_prefix(root).ok().map(Path::to_path_buf)).collect();
+        let note = n.path.strip_prefix(root).map_err(|_| format!("{} is not in the vault", n.path.display()))?.to_path_buf();
+        let files = self.linked_by_others(&dirs, &note)?;
+        let month = crate::addons::layout::current_month();
+        for file in files {
+            if let Some(vault) = self.vault.as_mut() {
+                crate::addons::shared::move_to_shared(vault, &file, &self.addons, month)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Let the index see what the retention did to the files.
+    fn refresh(&mut self) {
+        if let Some(vault) = self.vault.as_mut() {
+            vault.rescan();
+        }
+    }
+}
+
+/// Every file below `dir`, in folders and files of any depth.
+fn files_below(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(kind) = e.file_type() else { continue };
+        if kind.is_dir() {
+            out.extend(files_below(&e.path()));
+        } else if kind.is_file() {
+            out.push(e.path());
+        }
+    }
+    out
+}
+
+/// Delete (ZAM-047, ZAM-119): the files of the ticket that another note links to move to the shared folder, the rest of the
+/// files go to the trash, then the note, all to the vault's trash.
+fn delete(root: &Path, place: &Place, n: &TicketNote, shared: &mut Shared) -> Result<(), String> {
+    shared.keep(root, place, n)?;
     for d in n.file_dirs(root, place) {
         to_trash(root, &d)?;
     }
     to_trash(root, &n.path)
 }
 
-/// Anonymize (ZAM-048): the note is written anew without the people, its files go to the trash.
-fn anonymize_note(root: &Path, place: &Place, n: &TicketNote, salt: &str, date: &str) -> Result<(), String> {
+/// Anonymize (ZAM-048, ZAM-120): a file another note links to stays in the vault (the shared folder), the note is written
+/// anew without the people and without its own links to files, and the files only the ticket linked go to the trash.
+fn anonymize_note(root: &Path, place: &Place, n: &TicketNote, salt: &str, date: &str, shared: &mut Shared) -> Result<(), String> {
+    shared.keep(root, place, n)?;
+    // (read after the move: the rewrite of the links changed the note)
     let text = crate::fsutil::read_to_string(&n.path).map_err(|e| format!("could not read {}: {e}", n.path.display()))?;
     let text = anonymize(&text, salt, date);
     crate::fsutil::write_atomic(&n.path, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", n.path.display()))?;
@@ -419,16 +504,18 @@ fn unlink_people(text: &str) -> String {
     out
 }
 
-/// A link or embed of a file of the ticket (`![[Zammad-Tickets/data/2026/11/2026 files/x.png]]`): the folder goes to the
-/// trash, so the note says that the file is gone.
-fn drop_file_links(line: &str) -> String {
+/// A link or embed of a file of the ticket (`![[Zammad-Tickets/data/2026/11/2026 files/x.png]]`, or of a file that moved to
+/// the shared folder, `![[addons/shared/data/2026/12/<hash>.png]]`, or one that carries the name of one of the ticket's
+/// `names` of attachments as its text): the ticket's own link goes (ZAM-120), so the note says that the file is gone.
+fn drop_file_links(line: &str, names: &BTreeSet<String>) -> String {
     let mut out = String::new();
     let mut rest = line;
     while let Some(at) = rest.find("[[") {
         let after = &rest[at + 2..];
         let Some(end) = after.find("]]") else { break };
         let target = &after[..end];
-        if target.contains("/data/") && target.contains(" files/") {
+        let (path, alias) = target.split_once('|').map_or((target, None), |(p, a)| (p, Some(a.trim())));
+        if (path.contains("/data/") && path.contains(" files/")) || path.contains("shared/data/") || alias.is_some_and(|a| names.contains(a)) {
             let from = if rest[..at].ends_with('!') { at - 1 } else { at };
             out.push_str(&rest[..from]);
             out.push_str("(file removed)");
@@ -439,6 +526,22 @@ fn drop_file_links(line: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// The names of the attachments that the article blocks of a note list (`attachments: [a.pdf, b.png]`).
+fn attachment_names(text: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut in_block = false;
+    for line in text.lines() {
+        if line.starts_with(FENCE) {
+            in_block = true;
+        } else if in_block && line.starts_with("```") {
+            in_block = false;
+        } else if let (true, Some(list)) = (in_block, line.strip_prefix("attachments:")) {
+            names.extend(list.trim().trim_start_matches('[').trim_end_matches(']').split(',').map(|n| unquote(n).to_string()).filter(|n| !n.is_empty()));
+        }
+    }
+    names
 }
 
 /// The note of a ticket without the people (ZAM-048): names, addresses and phone numbers become stable pseudonyms,
@@ -456,6 +559,7 @@ pub(crate) fn anonymize(text: &str, salt: &str, date: &str) -> String {
     for n in &names {
         work = work.replace(n.as_str(), &pseudonym(salt, n));
     }
+    let files = attachment_names(&work);
     let lines: Vec<&str> = work.split('\n').collect();
     let mut out: Vec<String> = Vec::with_capacity(lines.len() + 1);
     let mut in_block = false;
@@ -483,7 +587,7 @@ pub(crate) fn anonymize(text: &str, salt: &str, date: &str) -> String {
             }
             continue;
         }
-        out.push(replace_phones(&drop_file_links(line), salt));
+        out.push(replace_phones(&drop_file_links(line, &files), salt));
     }
     unlink_people(&out.join("\n"))
 }
