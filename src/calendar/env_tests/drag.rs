@@ -8,7 +8,12 @@ use crate::calendar::store::{Occ, Scope};
 /// The occurrence of the event `uid` that starts at `start`, as the loaded store shows it.
 fn occurrence(store: &CalendarStore, uid: &str, start: i64) -> Occ {
     let day = start.div_euclid(86_400);
-    store.occurrences(day - 1, day + 1).into_iter().find(|o| o.start == start && store.event(o).is_some_and(|e| e.uid == uid)).unwrap_or_else(|| panic!("no occurrence of {uid} at {start}"))
+    store.occurrences(day - 1, day + 1).into_iter().find(|o| o.start == start && store.event(o).is_some_and(|e| e.uid == uid)).unwrap_or_else(|| {
+        // what the store holds, so a failure in a full run says whether the load missed the event or moved it
+        let stored: Vec<_> = store.events.values().flatten().filter(|e| e.uid == uid).map(|e| (e.start, e.end, e.summary.clone(), e.etag.clone())).collect();
+        let starts: Vec<i64> = store.occurrences(day - 1, day + 1).iter().map(|o| o.start).collect();
+        panic!("no occurrence of {uid} at {start}: stored {stored:?}, occurrences that day {starts:?}, loading {}, status {:?}", store.is_loading(), store.status)
+    })
 }
 
 /// A move or resize of the calendar views, written to the server, ended and loaded again (as the window does). The step can be undone when it worked.
