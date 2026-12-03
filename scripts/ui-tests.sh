@@ -85,7 +85,7 @@ shopt -u nullglob
 
 # ---- the scenarios (DEV-088) -------------------------------------------------------------------------------------------------
 # one entry per scenario, in the order of the files (by name) and of the sections
-S_AREA=() S_NAME=() S_STEPS=() S_VIEW=() S_SIZE=() S_VAULT=() S_ENV=() S_STACKS=() S_SPEC=() S_RESET=() S_CONFIG=() S_SERVER=()
+S_AREA=() S_NAME=() S_STEPS=() S_VIEW=() S_SIZE=() S_VAULT=() S_ENV=() S_STACKS=() S_SPEC=() S_RESET=() S_CONFIG=() S_SERVER=() S_REMOTE=()
 declare -A seen_name=() # name -> "file:line"
 errors=()
 err() { errors+=("$1:$2: $3"); }
@@ -113,7 +113,7 @@ parse_file() {
             # a section in error is still read, so the mistakes inside it are listed too
             cur=${#S_NAME[@]}
             S_AREA+=("$area") S_NAME+=("$name") S_STEPS+=("") S_VIEW+=("") S_SIZE+=("1360x840") S_VAULT+=("") S_ENV+=("")
-            S_STACKS+=("") S_SPEC+=("") S_RESET+=("no") S_CONFIG+=("") S_SERVER+=("")
+            S_STACKS+=("") S_SPEC+=("") S_RESET+=("no") S_CONFIG+=("") S_SERVER+=("") S_REMOTE+=("")
             S_LINE[$cur]="$rel:$n"
             continue
         fi
@@ -153,6 +153,15 @@ parse_file() {
                     err "$rel" "$n" "config '$val': there is no file tests/ui/fixtures/$val"
                 else
                     S_CONFIG[$cur]=$val
+                fi
+                ;;
+            remote)
+                if [[ -z $val || $val == /* || $val == *..* || $val == *\\* ]]; then
+                    err "$rel" "$n" "remote '$val' is not a folder below tests/ui/fixtures/"
+                elif [ ! -d "$scenario_dir/fixtures/$val" ]; then
+                    err "$rel" "$n" "remote '$val': there is no folder tests/ui/fixtures/$val"
+                else
+                    S_REMOTE[$cur]=$val
                 fi
                 ;;
             env)
@@ -488,6 +497,14 @@ run_one() {
         args+=(--vault "$vdir")
         vault_arg=(--vault /vault)
     fi
+    # a bare repository as a file remote: a fresh copy of the fixture at /remote (DEV-110)
+    if [ -n "${S_REMOTE[$i]}" ]; then
+        local rdir="$work/remote-$stem"
+        rm -rf "$rdir"
+        mkdir -p "$rdir"
+        cp -R "$scenario_dir/fixtures/${S_REMOTE[$i]}/." "$rdir/"
+        args+=(--mount "$rdir:/remote")
+    fi
     # a settings file for the fresh profile: the run keeps it (DEV-101)
     [ -z "${S_CONFIG[$i]}" ] || args+=(--config "$scenario_dir/fixtures/${S_CONFIG[$i]}")
     # a folder for the window's requests to the runner, the only thing of the runner it can write to besides /out (DEV-106)
@@ -522,7 +539,7 @@ run_one() {
         watcher=""
         rm -rf "$sdir" "$work/answer-$stem"
     fi
-    rm -rf "$work/vault-$stem"
+    rm -rf "$work/vault-$stem" "$work/remote-$stem"
     [ "${S_RESET[$i]}" != yes ] || for s in ${S_STACKS[$i]}; do dirty[$s]=1; done
 
     local ok=no reason="" step="" msg="" result="$out/$stem.json" json_ok="" have=no

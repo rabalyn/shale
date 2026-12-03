@@ -10,7 +10,8 @@
 #       --vault DIR              mount DIR read-write at /vault
 #       --out DIR                mount DIR read-write at /out
 #       --mount SRC:DST[:ro]     one more mount (never the home folder, a dot folder of it, or a system folder)
-#       --env NAME=VALUE         one more environment variable
+#       --env NAME=VALUE         one more environment variable; `SHALE_UI_NO_GIT=1` is no variable: it runs on a computer without git
+#                                (an empty file that cannot be run is mounted over /usr/bin/git and /usr/bin/git-lfs, DEV-108)
 #       --config FILE            put FILE as the settings file (config.toml) of the fresh profile, and tell the run to keep it (DEV-101)
 #       --shale FILE             the binary (default: $SHALE, else target/release/shale, else target/debug/shale)
 #       --no-display             run the command as it is, without the virtual X display (the self-check uses it)
@@ -30,7 +31,7 @@ PROBE_IMAGE=docker.io/library/alpine:3.24.2
 dry=${SHALE_UI_ENV_DRY_RUN:-}
 
 die() { echo "ui-env: $*" >&2; exit 1; }
-usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # the base image for the CPU of the host: the Containerfile pins one per CPU by digest
 base_arg() {
@@ -40,10 +41,10 @@ base_arg() {
     esac
 }
 
-# the image's tag is made from the Containerfile and the base, so a change of either builds a new image
+# the image's tag is made from the Containerfile, the files it copies and the base, so a change of either builds a new image
 image_tag() {
     local sum
-    sum=$( (cat "$here/Containerfile"; base_arg) | sha256sum | cut -c1-12)
+    sum=$( (cat "$here/Containerfile" "$here/secret-tool"; base_arg) | sha256sum | cut -c1-12)
     echo "localhost/shale-ui-env:$sum"
 }
 
@@ -205,14 +206,20 @@ run_container() {
 
 # ---- run -------------------------------------------------------------------------------------------------------------------
 do_run() {
-    local stacks="" vault="" out="" shale="" config="" display=yes mounts=() envs=() s
+    local stacks="" vault="" out="" shale="" config="" display=yes no_git=no mounts=() envs=() s
     while [ $# -gt 0 ]; do
         case $1 in
             --stacks) stacks=${2:?--stacks needs a value}; shift 2 ;;
             --vault) vault=${2:?--vault needs a folder}; shift 2 ;;
             --out) out=${2:?--out needs a folder}; shift 2 ;;
             --mount) mounts+=(-v "${2:?--mount needs SRC:DST}"); shift 2 ;;
-            --env) envs+=(-e "${2:?--env needs NAME=VALUE}"); shift 2 ;;
+            --env)
+                case ${2:?--env needs NAME=VALUE} in
+                    SHALE_UI_NO_GIT=1) no_git=yes ;;
+                    *) envs+=(-e "$2") ;;
+                esac
+                shift 2
+                ;;
             --config) config=${2:?--config needs a file}; shift 2 ;;
             --shale) shale=${2:?--shale needs a file}; shift 2 ;;
             --no-display) display=no; shift ;;
@@ -236,6 +243,10 @@ do_run() {
         # read-only at a fixed place; run_container copies it into the profile, where the program may change its own copy
         mounts+=(-v "$(realpath -- "$config"):/seed/config.toml:ro")
         envs+=(-e SHALE_KEEP_CONFIG=1)
+    fi
+    if [ "$no_git" = yes ]; then
+        # the file is there, so the program finds a `git` on PATH, and it cannot be run: "git: not found" (the image has git since #962)
+        mounts+=(-v "$here/no-exec:/usr/bin/git:ro" -v "$here/no-exec:/usr/bin/git-lfs:ro")
     fi
     for s in $stacks; do
         stack_info "$s" >/dev/null || die "unknown stack '$s' (known: mail caldav forgejo)"
