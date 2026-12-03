@@ -224,11 +224,11 @@ pub fn to_scene(text: &str) -> Result<Scene, String> {
             push_bound(&mut shapes[ti], &id, "arrow");
         }
         if let Some(label) = text_of(edge, "label").filter(|l| !l.trim().is_empty()) {
-            // a free text in the middle of the edge (on a white patch so the line doesn't cross it)
+            // a bound label of the arrow, in the middle of the edge (on a white patch so the line doesn't cross it)
+            let lid = format!("{id}-label");
             let (tw, th) = text_size(label);
-            let mut t = text_element(&format!("{id}-label"), label, start[0] + dx / 2.0 - tw / 2.0, start[1] + dy / 2.0 - th / 2.0, None, "#ffffff");
-            t.insert("textAlign".into(), json!("center"));
-            texts.push(t);
+            texts.push(text_element(&lid, label, start[0] + dx / 2.0 - tw / 2.0, start[1] + dy / 2.0 - th / 2.0, Some(&id), "#ffffff"));
+            push_bound(&mut a, &lid, "text");
         }
         arrows.push(a);
     }
@@ -426,7 +426,7 @@ mod tests {
         assert!(el(&s, "g5-label").y < -650.0);
     }
 
-    // spec: DRAW-011, EDIT-184
+    // spec: DRAW-011, DRAW-021, EDIT-184
     #[test]
     fn canvas_edges_attach_to_the_named_sides() {
         let s = to_scene(SAMPLE).unwrap();
@@ -446,6 +446,9 @@ mod tests {
         assert_eq!(e2.extra["endArrowhead"], Value::Null);
         assert_eq!(e2.stroke_color, "#e03131");
         assert_eq!(el(&s, "e2-label").text.as_deref(), Some("getter / setter"));
+        // spec: DRAW-021 (the edge label is a bound label of its arrow)
+        assert_eq!(el(&s, "e2-label").extra["containerId"], json!("e2"));
+        assert!(e2.extra["boundElements"].as_array().unwrap().iter().any(|b| b["id"] == "e2-label" && b["type"] == "text"));
         // an edge to a card that isn't there is left out
         assert!(!s.elements.iter().any(|e| e.id == "e3"));
         // the shapes list their connections (so moving them in a converted copy keeps them)
