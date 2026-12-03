@@ -16,6 +16,11 @@ use std::time::Duration;
 /// A host over a scripted extension called `id`. `on_invoke` is what the extension sends when the test calls
 /// `invoke`; the receiver gets what the host answers to the extension's requests.
 pub fn host(id: &str, services: Option<Arc<dyn ServiceHandler>>, on_invoke: Vec<Message>) -> (Host, Receiver<Message>) {
+    host_answering(id, services, on_invoke, json!("done"))
+}
+
+/// [`host`] where `invoke` is answered with `result`.
+pub fn host_answering(id: &str, services: Option<Arc<dyn ServiceHandler>>, on_invoke: Vec<Message>, result: Value) -> (Host, Receiver<Message>) {
     let (tx, rx) = channel::<Message>();
     let tx = Mutex::new(tx);
     let mut hello = Hello::new(vec![ProtocolVersion::CURRENT], &[]);
@@ -30,7 +35,7 @@ pub fn host(id: &str, services: Option<Arc<dyn ServiceHandler>>, on_invoke: Vec<
                         for m in &on_invoke {
                             let _ = end.send(m);
                         }
-                        Message::ok(r.id, json!("done"))
+                        Message::ok(r.id, &result)
                     }
                     other => Message::err(r.id, RpcError::new(METHOD_NOT_FOUND, format!("no method {other}"))),
                 };
@@ -53,7 +58,12 @@ pub fn host(id: &str, services: Option<Arc<dyn ServiceHandler>>, on_invoke: Vec<
 
 /// Calls `invoke` and waits for the answer, so everything the extension sent before it has been handled.
 pub fn invoke(host: &Host) -> Value {
-    host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).expect("an answer in time").expect("an answer that is not an error")
+    invoke_with(host, Value::Null)
+}
+
+/// [`invoke`] with params.
+pub fn invoke_with(host: &Host, params: Value) -> Value {
+    host.request(methods::INVOKE, params).wait(Duration::from_secs(60)).expect("an answer in time").expect("an answer that is not an error")
 }
 
 /// The next answer the host gave the extension.

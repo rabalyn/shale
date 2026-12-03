@@ -12,6 +12,7 @@ use shale_source_protocol::framing::{Request, RpcError, METHOD_NOT_FOUND};
 
 pub mod index;
 pub mod propose;
+pub mod sign_in;
 
 #[cfg(test)]
 mod dispatch_tests;
