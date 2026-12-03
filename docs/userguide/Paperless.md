@@ -8,7 +8,7 @@ Shale can work with the documents of a [Paperless-ngx](https://docs.paperless-ng
 type a note, link to it, keep a copy of its PDF in the vault, and put a file of the vault into Paperless. Back to [[Start here]];
 every setting is in [[Settings reference]].
 
-**What works today:** setting up the server of a vault, testing the connection, finding a document while you type a note, the download of a picked document, and what a link to a Paperless document does in a note (a preview, opening it, downloading it, and moving it when the server moves). Uploads come in the next steps and will be described here when they arrive.
+**What works today:** setting up the server of a vault, testing the connection, finding a document while you type a note, the download of a picked document, the upload of a file of the vault, and what a link to a Paperless document does in a note (a preview, opening it, downloading it, and moving it when the server moves).
 
 # Set it up
 
@@ -76,6 +76,29 @@ recognised: a link to another address, even one that only looks like your server
   first changes; **Rewrite** turns them into links on the new address, each note as a normal change you can undo. Code (inline or in a fenced block)
   and other servers' links are left alone, and a note you changed while the dialog was open is skipped and named.
 - A Paperless link is an ordinary link in the reading view, in the site export and in the PDF export, so it works there as anywhere.
+
+# Upload a file of the vault
+
+A PDF, a picture, a text file or an Office file of the vault can be put into Paperless. The file **stays in the vault**; Shale adds a
+link to the new document next to the local one and records it in `.shale/paperless.json`.
+
+- **From the file tree:** right-click the file, **Upload to Paperless** (the file's name, without its type, is the title and the server's own
+  settings decide the rest) or **Upload to Paperless with details…**. Both entries are there only in a vault with a server, and only for a type
+  Paperless takes.
+- **From a note:** put the cursor on a link to the file (or select its name) and choose **Upload the linked file to Paperless** in the
+  note's **⋯** menu. When it is done, the link in the note becomes `[the scan](Scan.pdf) ([the scan in Paperless](https://paperless.example/documents/77/details))`.
+- **With details** asks for the title, the date (`YYYY-MM-DD`), the correspondent, the document type, the tags and, when the token may list
+  users, the owner. What you leave empty is what the server decides. Rights to view and change are the server's own for now.
+- **The first upload in a vault asks** whether files may leave the computer for the server (the answer is the same one the download asks, kept
+  for that vault on this computer); **Not now** sends nothing.
+- **Has the server this file already?** Shale asks the server by the file's checksum first. If it has, you see the document (with a link to open it)
+  and choose **Upload anyway** or **Cancel**.
+- **It runs in the background**, listed in the corner indicator, where **Cancel** stops it before the file is sent; after that the server may
+  still finish what it began. A message says how it ended and gives the address of the document.
+- **Office files** (Word, Excel, PowerPoint, OpenDocument) are converted by Paperless only if Tika and Gotenberg are set up on the server.
+  If the server refuses one, Shale says so; it never converts files itself (export a PDF and upload that).
+- **Only a file of the vault is sent.** A link to a file outside the vault is refused: copy it into the vault first. A file bigger than
+  100 MB is not sent.
 
 # One server per vault
 

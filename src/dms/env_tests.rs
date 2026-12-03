@@ -204,6 +204,29 @@ fn dms_019_an_upload_is_consumed_found_as_a_duplicate_and_can_be_forced_on_the_r
     assert!(std::fs::read_dir(dir.path().join("spool")).map(|d| d.count()).unwrap_or(0) == 0, "no copy is left in the spool");
 }
 
+// spec: DMS-049, DMS-052, DMS-055
+#[test]
+#[ignore = "needs tests/paperless-env/paperless-env.sh up"]
+fn dms_049_the_upload_job_sends_the_title_and_the_owner_and_the_users_are_listed_on_the_real_server() {
+    crate::env_lock::hold();
+    let dir = test_dir::TestDir::new("dms-env-job");
+    let c = client(&dir);
+    let users = c.names(Names::Users).unwrap();
+    let admin = *users.iter().find(|(_, n)| *n == "admin").unwrap_or_else(|| panic!("{users:?}")).0;
+    let file = dir.path().join("env job.pdf");
+    std::fs::write(&file, unique_pdf("Shale env job")).unwrap();
+    let meta = UploadMeta { title: Some("Shale env job".into()), owner: Some(admin), ..UploadMeta::default() };
+    let busy = crate::busy::Busy::default();
+    let job = super::upload_ui::start(&busy, &server(), Secret::new(&token()), file, meta, || {}).expect("the task starts");
+    let (uploaded, sha256) = job.recv_timeout(std::time::Duration::from_secs(180)).expect("an answer in time").expect("no panic").expect("the upload works");
+    let Uploaded::Done { id } = uploaded else { panic!("{uploaded:?}") };
+    let (status, detail) = api_get(&format!("/api/documents/{id}/?fields=title,owner"));
+    delete_document(id);
+    assert_eq!(status, 200, "{detail}");
+    assert_eq!((detail["title"].as_str(), detail["owner"].as_u64()), (Some("Shale env job"), Some(admin)), "{detail}");
+    assert_eq!(sha256.len(), 64);
+}
+
 // spec: DMS-034, DMS-036
 #[test]
 #[ignore = "needs tests/paperless-env/paperless-env.sh up"]

@@ -118,7 +118,6 @@ pub(crate) fn encode(s: &str) -> String {
 pub(crate) enum Body {
     None,
     /// a multipart form with the file of the upload and these text fields
-    #[cfg(test)]
     Form {
         path: std::path::PathBuf,
         mime: String,
@@ -137,6 +136,8 @@ pub(crate) enum Names {
     Correspondents,
     DocumentTypes,
     Tags,
+    /// the users of the server, for the owner of an upload (DMS-049)
+    Users,
 }
 
 impl Names {
@@ -145,6 +146,15 @@ impl Names {
             Names::Correspondents => "correspondents",
             Names::DocumentTypes => "document_types",
             Names::Tags => "tags",
+            Names::Users => "users",
+        }
+    }
+
+    /// The field that holds the name: a user has a `username`.
+    fn field(self) -> &'static str {
+        match self {
+            Names::Users => "username",
+            Names::Correspondents | Names::DocumentTypes | Names::Tags => "name",
         }
     }
 }
@@ -217,7 +227,6 @@ impl Client {
         loop {
             let answer = match body {
                 Body::None => dav::request_bytes(method, &url, &headers, "", &acct, max_bytes),
-                #[cfg(test)]
                 Body::Form { path, mime, fields } => {
                     let refs: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
                     dav::request_upload(method, &url, &headers, dav::Upload::Form { field: "document", path, mime, fields: &refs }, &acct, max_bytes)
@@ -291,12 +300,12 @@ impl Client {
 
     /// The names of correspondents, document types or tags by id (the first page of 1000; `fields=id,name`).
     pub(crate) fn names(&self, kind: Names) -> Result<BTreeMap<u64, String>, Error> {
-        let v = self.get_json(&format!("/api/{}/?page_size=1000&fields=id,name", kind.path()))?;
+        let field = kind.field();
+        let v = self.get_json(&format!("/api/{}/?page_size=1000&fields=id,{field}", kind.path()))?;
         let results = v["results"].as_array().ok_or_else(|| Error::Parse("no result list".into()))?;
-        Ok(results.iter().filter_map(|r| Some((id_of(&r["id"])?, crate::remote_text::plain_name(r["name"].as_str()?)))).collect())
+        Ok(results.iter().filter_map(|r| Some((id_of(&r["id"])?, crate::remote_text::plain_name(r[field].as_str()?)))).collect())
     }
 
-    #[cfg(test)]
     /// The document with this checksum, if the server has one (DMS-020). The checksum must be 64 hex digits.
     pub(crate) fn find_by_checksum(&self, sha256: &str) -> Result<Option<(u64, String)>, Error> {
         if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {

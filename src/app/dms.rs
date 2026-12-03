@@ -62,6 +62,7 @@ impl ShaleApp {
         self.dms.previews.follow(&self.vdata.settings.paperless);
         links::publish(ctx, Recogniser::of(&self.vdata.settings.paperless), &self.dms.previews.shared);
         self.dms.previews.pump(&self.busy, ctx);
+        self.dms_upload_tick(ctx);
         let mut waiting = Vec::new();
         for r in std::mem::take(&mut self.dms.downloads) {
             match r.job.try_recv() {

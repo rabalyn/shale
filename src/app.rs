@@ -204,6 +204,7 @@ mod dms;
 mod dms_links;
 #[cfg(test)]
 mod dms_links_tests;
+mod dms_upload;
 mod docx_export;
 mod drops;
 #[cfg(all(test, target_os = "linux"))]
@@ -358,6 +359,8 @@ pub enum Modal {
         /// the text of the link in the note that the file replaces, when the download started from a link already there (DMS-058)
         link: Option<String>,
     },
+    /// a file is to be sent to Paperless: may it leave the computer, which details, or what to do about a duplicate (DMS-049, DMS-050, DMS-054)
+    PaperlessUpload(Box<crate::dms::upload_ui::Ask>),
     /// an Obsidian canvas is being opened: convert it or open it read-only?
     ConvertCanvas {
         rel: PathBuf,
@@ -408,6 +411,18 @@ pub enum Action {
         title: String,
         note: PathBuf,
         flip: bool,
+    },
+    /// send a file of the vault to Paperless (DMS-048): `details` opens the dialog first; `local` is the note and the text in it that
+    /// the upload started from, which gets the Paperless link next to it
+    PaperlessUpload {
+        rel: PathBuf,
+        details: bool,
+        local: Option<(PathBuf, String)>,
+    },
+    /// send the file that the link under the cursor of the note, or its selection, names to Paperless (DMS-048)
+    PaperlessUploadAtCursor {
+        note: PathBuf,
+        details: bool,
     },
     /// "Copy into the vault": copy the files that the outside links of the note `rel` name (only the
     /// link with this target, or all of them) and point the links at the copies (MEDIA-021)
@@ -3338,6 +3353,16 @@ impl ShaleApp {
                 Action::PaperlessPick { id, title, note, flip } => {
                     if let Some(ctx) = self.ctx.clone() {
                         self.dms_pick(id, &title, &note, flip, &ctx);
+                    }
+                }
+                Action::PaperlessUpload { rel, details, local } => {
+                    if let Some(ctx) = self.ctx.clone() {
+                        self.dms_upload(&rel, details, local, &ctx);
+                    }
+                }
+                Action::PaperlessUploadAtCursor { note, details } => {
+                    if let Some(ctx) = self.ctx.clone() {
+                        self.dms_upload_at_cursor(&note, details, &ctx);
                     }
                 }
                 Action::CopyOutside { rel, target } => self.copy_outside(&rel, target),

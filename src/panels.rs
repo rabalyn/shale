@@ -413,6 +413,18 @@ impl ShaleApp {
                     self.actions.push(Action::RevealInFileBrowser(rel.clone()));
                     ui.close();
                 }
+                // only with a Paperless server in this vault, and for a type it takes (DMS-030, DMS-048)
+                if self.vdata.settings.paperless.is_configured() && crate::dms::upload_ui::offered(&rel) {
+                    ui.separator();
+                    if ui.button("Upload to Paperless").on_hover_text("Sends this file to your Paperless server with its name as the title; the file stays here").clicked() {
+                        self.actions.push(Action::PaperlessUpload { rel: rel.clone(), details: false, local: None });
+                        ui.close();
+                    }
+                    if ui.button("Upload to Paperless with details…").on_hover_text("Choose the title, date, correspondent, type, tags and owner first").clicked() {
+                        self.actions.push(Action::PaperlessUpload { rel: rel.clone(), details: true, local: None });
+                        ui.close();
+                    }
+                }
                 ui.separator();
                 if ui.button("Move to trash").clicked() {
                     self.actions.push(Action::Trash(rel.clone()));
@@ -1071,6 +1083,7 @@ impl ShaleApp {
             | Modal::ImportSummary(_)
             | Modal::MailAccounts(_)
             | Modal::Social(_)
+            | Modal::PaperlessUpload(_)
             | Modal::DataUsage
             | Modal::History
             | Modal::Changes
@@ -1289,6 +1302,9 @@ impl ShaleApp {
             if close_asked && !d.busy() {
                 keep = false;
             }
+        }
+        if let Modal::PaperlessUpload(d) = &mut modal {
+            keep = self.paperless_upload_dialog(&ctx, d);
         }
         if let Modal::Vaults(m) = &mut modal {
             keep = self.vault_modal(&ctx, m);
