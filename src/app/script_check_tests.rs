@@ -117,6 +117,35 @@ fn dev_081_a_file_check_looks_into_the_vault() {
     assert!(w.app.script.steps.is_empty() && w.app.script.report.failure().is_none());
 }
 
+// spec: DEV-099
+#[test]
+fn dev_099_write_config_is_refused_in_a_run_that_does_not_keep_its_file() {
+    let t = crate::config::testing::TestConfig::new("script-write-config");
+    // an ordinary script run keeps nothing: the step fails the run and the file is not written
+    let mut w = W::new("write-config-refused");
+    w.run("timeout:0|write-config:toolbar_size = 77|text:never");
+    assert_eq!(w.app.script.report.failed_step().map(|s| s.index), Some(2));
+    assert!(w.app.script.report.failure().is_some_and(|m| m.contains("SHALE_KEEP_CONFIG=1")), "{:?}", w.app.script.report.failure());
+    assert!(!t.file().exists() && w.app.script.steps.is_empty());
+    // a run that keeps its file writes it, and the check after it sees the text
+    let mut w = W::new("write-config-kept");
+    w.app.config_kept = true;
+    w.run("timeout:0|write-config:toolbar_size = 77\\n|expect-config:toolbar_size = 77|absent-config:toolbar_size = 78");
+    assert_eq!(w.app.script.report.failure(), None);
+    assert_eq!(std::fs::read_to_string(t.file()).unwrap(), "toolbar_size = 77\n");
+}
+
+// spec: DEV-101
+#[test]
+fn dev_101_spawn_mcp_is_refused_in_a_run_that_does_not_listen() {
+    // no hand-over socket in this window (it is the SHALE_SCRIPT_INSTANCE=1 run that has one): nothing is started
+    let mut w = W::new("spawn-refused");
+    assert!(w.app.handover.is_none());
+    w.run("timeout:0|spawn-mcp:{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}|text:never");
+    assert_eq!(w.app.script.report.failed_step().map(|s| s.index), Some(2));
+    assert!(w.app.script.report.failure().is_some_and(|m| m.contains("SHALE_SCRIPT_INSTANCE=1")), "{:?}", w.app.script.report.failure());
+}
+
 // spec: DEV-083
 #[test]
 fn dev_083_the_report_is_written_to_the_result_file_also_after_a_failure() {

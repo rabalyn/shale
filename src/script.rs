@@ -21,6 +21,9 @@
 //! | `absent:@label` | the check: passes when the label is not drawn (it waits up to the timeout for it to go), else fails the run (DEV-080) |
 //! | `expect-file:path~text` | the check: the file (vault-relative, `/`) exists and holds the text; `expect-file:path` alone: it exists (DEV-081) |
 //! | `absent-file:path` | the check: the file does not exist (DEV-081) |
+//! | `expect-config:text` `absent-config:text` | the check: the settings file of the profile holds the text / does not (`\n` is a line break; DEV-099) |
+//! | `write-config:text` | what another program does: replaces the settings file with the text (`\n` is a line break; DEV-099) |
+//! | `spawn-mcp:{json}` | starts `shale mcp` of this program in this profile and sends it the JSON-RPC request (DEV-101) |
 //! | `absent-file:path~text` | the check: the file exists and does not hold the text (a missing file fails: a mistyped path must not pass) (DEV-081) |
 //! | `timeout:N` | the timeout of the waits and checks that follow, in seconds (default 20; 0: look once) |
 //! | `drop:/path` | a file dropped through the window system |
@@ -88,6 +91,14 @@ pub enum Step {
     AbsentFile(String, Option<String>),
     /// the timeout of the waits and checks that follow, in seconds (DEV-080)
     Timeout(u32),
+    /// the check: the settings file holds the text (DEV-099)
+    ExpectConfig(String),
+    /// the check: the settings file does not hold the text (DEV-099)
+    AbsentConfig(String),
+    /// another program replaces the settings file (DEV-099)
+    WriteConfig(String),
+    /// a second process, `shale mcp`, is started with the request (DEV-101)
+    SpawnMcp(String),
 }
 
 /// How long a wait or check waits when no `timeout:N` step says otherwise.
@@ -177,6 +188,11 @@ fn step(raw: &str) -> Result<Step, String> {
             Some((path, text)) => Step::ExpectFile(vault_rel(path)?, Some(text.to_string())),
             None => Step::ExpectFile(vault_rel(arg)?, None),
         },
+        "expect-config" | "absent-config" | "write-config" | "spawn-mcp" if arg.is_empty() => return Err(format!("`{raw}`: no text after the colon")),
+        "expect-config" => Step::ExpectConfig(crate::script_live::unescape(arg)),
+        "absent-config" => Step::AbsentConfig(crate::script_live::unescape(arg)),
+        "write-config" => Step::WriteConfig(crate::script_live::unescape(arg)),
+        "spawn-mcp" => Step::SpawnMcp(arg.to_string()),
         "absent-file" => match arg.split_once('~') {
             Some((_, "")) => return Err(format!("`{raw}`: no text after ~")),
             Some((path, text)) => Step::AbsentFile(vault_rel(path)?, Some(text.to_string())),
@@ -248,6 +264,8 @@ pub struct ScriptRun {
     pub texts: Vec<(String, egui::Rect)>,
     /// the frame of the last script step: the picture waits a moment after it
     pub last_frame: u32,
+    /// the second processes the script started (DEV-101)
+    pub children: crate::script_live::Children,
 }
 
 impl ScriptRun {
@@ -255,7 +273,7 @@ impl ScriptRun {
     pub fn new(steps: std::collections::VecDeque<Step>, raw: &str) -> Self {
         let raw = split_steps(raw);
         let report = Report::new(raw.len());
-        Self { steps, raw, taken: 0, injected: 0, waiting_since: None, timeout: std::time::Duration::from_secs(u64::from(DEFAULT_TIMEOUT_SECS)), report, texts: vec![], last_frame: 0 }
+        Self { steps, raw, taken: 0, injected: 0, waiting_since: None, timeout: std::time::Duration::from_secs(u64::from(DEFAULT_TIMEOUT_SECS)), report, texts: vec![], last_frame: 0, children: Default::default() }
     }
 
     /// The next step to do. A step of the script starts its entry in the report (and ends the one
@@ -387,6 +405,8 @@ pub fn judge(step: &Step, texts: &[(String, egui::Rect)], vault: Option<&std::pa
             Some(v) if v.join(rel).exists() => Err(format!("expected the file {rel} not to exist; seen: it does")),
             Some(_) => Ok(()),
         },
+        Step::ExpectConfig(text) => crate::script_live::config_holds(text, true),
+        Step::AbsentConfig(text) => crate::script_live::config_holds(text, false),
         Step::AbsentFile(rel, Some(t)) => match vault {
             None => Err(format!("expected the file {rel} not to contain {t:?}; seen: no vault is open")),
             Some(v) => match crate::fsutil::read(v.join(rel)) {
@@ -614,6 +634,28 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad} should not parse");
         }
+    }
+
+    // spec: DEV-099, DEV-101
+    #[test]
+    fn dev_099_the_config_steps_parse_and_a_check_is_judged_against_the_file() {
+        assert_eq!(
+            parse("expect-config:a = 1\\nb|absent-config:c|write-config:x = 2\\n|spawn-mcp:{\"id\":1}").unwrap(),
+            vec![Step::ExpectConfig("a = 1\nb".into()), Step::AbsentConfig("c".into()), Step::WriteConfig("x = 2\n".into()), Step::SpawnMcp("{\"id\":1}".into())]
+        );
+        for bad in ["expect-config:", "absent-config:", "write-config:", "spawn-mcp:"] {
+            assert!(parse(bad).is_err(), "{bad} should not parse");
+        }
+        let t = crate::config::testing::TestConfig::new("script-judge-config");
+        crate::config::write_private(&t.file(), b"toolbar_size = 120\n").unwrap();
+        let limit = std::time::Duration::from_secs(1);
+        let judged = |s: &str, waited: u64| judge(&parse(s).unwrap()[0], &[], None, std::time::Duration::from_secs(waited), limit);
+        assert_eq!((judged("expect-config:size = 120", 0), judged("absent-config:size = 99", 0)), (Some(Verdict::Pass), Some(Verdict::Pass)));
+        assert_eq!(judged("expect-config:size = 99", 0), Some(Verdict::Pending), "it waits for the file within the timeout");
+        assert!(matches!(judged("expect-config:size = 99", 1), Some(Verdict::Fail(m)) if m.contains("size = 99")));
+        assert!(matches!(judged("absent-config:size = 120", 1), Some(Verdict::Fail(m)) if m.contains("not to contain")));
+        // a step that writes or starts something is no check
+        assert_eq!(judged("write-config:a", 5), None);
     }
 
     fn drawn(labels: &[&str]) -> Vec<(String, egui::Rect)> {

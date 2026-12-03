@@ -53,7 +53,10 @@ tmpfs made for the container and gone with it, so every run starts empty and lea
 Nothing of the host's session is passed on: no D-Bus session or Secret Service, no Wayland or X display,
 no ssh-agent. The home folder, a dot folder of it and system folders cannot be mounted (`--mount` and
 `--vault` refuse them). `--env NAME=VALUE` adds a variable (for example `SHALE_FAKE_NOW`), `--shale FILE`
-or `SHALE=FILE` picks the binary. `SHALE_UI_ENV_DRY_RUN=1` prints the engine command instead of running it.
+or `SHALE=FILE` picks the binary. `--config FILE` seeds the profile with a settings file (DEV-098): the file is mounted
+read-only at `/seed/config.toml`, the container copies it to `$XDG_CONFIG_HOME/shale/config.toml` (mode `0600`) before the
+program starts, and `SHALE_KEEP_CONFIG=1` tells the program (a `--keys` script run only) to read and write that file; without
+`--config` a script run keeps no settings file. `SHALE_UI_ENV_DRY_RUN=1` prints the engine command instead of running it.
 
 ## The image
 

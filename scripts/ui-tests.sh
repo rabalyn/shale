@@ -80,7 +80,7 @@ shopt -u nullglob
 
 # ---- the scenarios (DEV-088) -------------------------------------------------------------------------------------------------
 # one entry per scenario, in the order of the files (by name) and of the sections
-S_AREA=() S_NAME=() S_STEPS=() S_VIEW=() S_SIZE=() S_VAULT=() S_ENV=() S_STACKS=() S_SPEC=() S_RESET=()
+S_AREA=() S_NAME=() S_STEPS=() S_VIEW=() S_SIZE=() S_VAULT=() S_ENV=() S_STACKS=() S_SPEC=() S_RESET=() S_CONFIG=()
 declare -A seen_name=() # name -> "file:line"
 errors=()
 err() { errors+=("$1:$2: $3"); }
@@ -108,7 +108,7 @@ parse_file() {
             # a section in error is still read, so the mistakes inside it are listed too
             cur=${#S_NAME[@]}
             S_AREA+=("$area") S_NAME+=("$name") S_STEPS+=("") S_VIEW+=("") S_SIZE+=("1360x840") S_VAULT+=("") S_ENV+=("")
-            S_STACKS+=("") S_SPEC+=("") S_RESET+=("no")
+            S_STACKS+=("") S_SPEC+=("") S_RESET+=("no") S_CONFIG+=("")
             S_LINE[$cur]="$rel:$n"
             continue
         fi
@@ -139,6 +139,15 @@ parse_file() {
                     err "$rel" "$n" "vault '$val': there is no folder tests/ui/fixtures/$val"
                 else
                     S_VAULT[$cur]=$val
+                fi
+                ;;
+            config)
+                if [[ -z $val || $val == /* || $val == *..* || $val == *\\* ]]; then
+                    err "$rel" "$n" "config '$val' is not a file below tests/ui/fixtures/"
+                elif [ ! -f "$scenario_dir/fixtures/$val" ]; then
+                    err "$rel" "$n" "config '$val': there is no file tests/ui/fixtures/$val"
+                else
+                    S_CONFIG[$cur]=$val
                 fi
                 ;;
             env)
@@ -378,6 +387,8 @@ run_one() {
         args+=(--vault "$vdir")
         vault_arg=(--vault /vault)
     fi
+    # a settings file for the fresh profile: the run keeps it (DEV-098)
+    [ -z "${S_CONFIG[$i]}" ] || args+=(--config "$scenario_dir/fixtures/${S_CONFIG[$i]}")
     args+=(--out "$out" --shale "$shale" --env TZ=UTC --env "SHALE_FAKE_NOW=$FAKE_NOW")
     local w
     for w in ${S_ENV[$i]}; do

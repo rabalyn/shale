@@ -11,6 +11,7 @@
 #       --out DIR                mount DIR read-write at /out
 #       --mount SRC:DST[:ro]     one more mount (never the home folder, a dot folder of it, or a system folder)
 #       --env NAME=VALUE         one more environment variable
+#       --config FILE            put FILE as the settings file (config.toml) of the fresh profile, and tell the run to keep it (DEV-098)
 #       --shale FILE             the binary (default: $SHALE, else target/release/shale, else target/debug/shale)
 #       --no-display             run the command as it is, without the virtual X display (the self-check uses it)
 #   ui-env.sh check                 prove the fence and the fresh profile in a throw-away container
@@ -188,7 +189,7 @@ run_container() {
         -e TMPDIR=/profile/tmp -e TZ=UTC -e USER=shale -e LOGNAME=shale
         "${mounts[@]}" "${envs[@]}")
     # shellcheck disable=SC2016 # expanded by the shell inside the container
-    local setup='mkdir -p -m 0700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"; exec "$@"'
+    local setup='mkdir -p -m 0700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"; if [ -f /seed/config.toml ]; then mkdir -p -m 0700 "$XDG_CONFIG_HOME/shale" && cp /seed/config.toml "$XDG_CONFIG_HOME/shale/config.toml" && chmod 0600 "$XDG_CONFIG_HOME/shale/config.toml" || exit 125; fi; exec "$@"'
     local inner=("${cmd[@]}")
     if [ "$display" = yes ]; then
         inner=(xvfb-run -a -s "-screen 0 1920x1200x24" "${cmd[@]}")
@@ -204,7 +205,7 @@ run_container() {
 
 # ---- run -------------------------------------------------------------------------------------------------------------------
 do_run() {
-    local stacks="" vault="" out="" shale="" display=yes mounts=() envs=() s
+    local stacks="" vault="" out="" shale="" config="" display=yes mounts=() envs=() s
     while [ $# -gt 0 ]; do
         case $1 in
             --stacks) stacks=${2:?--stacks needs a value}; shift 2 ;;
@@ -212,6 +213,7 @@ do_run() {
             --out) out=${2:?--out needs a folder}; shift 2 ;;
             --mount) mounts+=(-v "${2:?--mount needs SRC:DST}"); shift 2 ;;
             --env) envs+=(-e "${2:?--env needs NAME=VALUE}"); shift 2 ;;
+            --config) config=${2:?--config needs a file}; shift 2 ;;
             --shale) shale=${2:?--shale needs a file}; shift 2 ;;
             --no-display) display=no; shift ;;
             --) shift; break ;;
@@ -228,6 +230,13 @@ do_run() {
     done
     if [ -n "$vault" ]; then deny_mount_source "$vault"; mounts+=(-v "$(realpath -m -- "$vault"):/vault:rw"); fi
     if [ -n "$out" ]; then deny_mount_source "$out"; mounts+=(-v "$(realpath -m -- "$out"):/out:rw"); fi
+    if [ -n "$config" ]; then
+        [ -f "$config" ] || die "run: --config $config is not a file"
+        deny_mount_source "$config"
+        # read-only at a fixed place; run_container copies it into the profile, where the program may change its own copy
+        mounts+=(-v "$(realpath -- "$config"):/seed/config.toml:ro")
+        envs+=(-e SHALE_KEEP_CONFIG=1)
+    fi
     for s in $stacks; do
         stack_info "$s" >/dev/null || die "unknown stack '$s' (known: mail caldav forgejo)"
         local ca

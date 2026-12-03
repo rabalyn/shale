@@ -374,6 +374,60 @@ fn dev_090_a_run_goes_through_the_fence_with_a_fixed_clock_and_a_picture_and_a_r
     assert_eq!(calls[0], want);
 }
 
+// spec: DEV-098
+#[test]
+fn dev_098_a_config_file_is_seeded_into_the_profile_and_a_wrong_one_is_exit_2() {
+    let rig = Rig::new("config");
+    std::fs::create_dir_all(rig.dir.join("ui/fixtures/config")).unwrap();
+    std::fs::write(rig.dir.join("ui/fixtures/config/a.toml"), "toolbar_size = 120\n").unwrap();
+    rig.conf("one", "[alpha]\nsteps = expect-config:toolbar_size = 120\nspec = AAA-001\nconfig = config/a.toml\n\n[plain]\nsteps = expect:@A\nspec = AAA-002\n");
+    let shale = rig.dir.join("shale");
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let calls = rig.fence_calls();
+    assert_eq!(calls.len(), 2);
+    let seed = rig.dir.join("ui/fixtures/config/a.toml");
+    let want = format!(
+        "ui-env run --config {} --out {} --shale {} --env TZ=UTC --env SHALE_FAKE_NOW=2026-11-15T10:00:00 -- --screenshot /out/alpha.png --result /out/alpha.json --size 1360x840 --keys expect-config:toolbar_size = 120",
+        seed.display(),
+        rig.out().display(),
+        shale.display()
+    );
+    assert_eq!(calls[0], want);
+    assert!(!calls[1].contains("--config"), "a scenario without `config` seeds nothing: {}", calls[1]);
+    // a file that is not there, one outside the fixtures, an absolute one and an empty one are errors before anything runs
+    let cases = [
+        ("config = config/missing.toml", "bad.conf:4: config 'config/missing.toml': there is no file"),
+        ("config = ../outside.toml", "bad.conf:4: config '../outside.toml' is not a file below tests/ui/fixtures/"),
+        ("config = /etc/passwd", "bad.conf:4: config '/etc/passwd' is not a file below"),
+        ("config = config", "bad.conf:4: config 'config': there is no file"),
+        ("config =", "bad.conf:4: config '' is not a file below"),
+    ];
+    for (line, want) in cases {
+        let rig = Rig::new("config-bad");
+        std::fs::create_dir_all(rig.dir.join("ui/fixtures/config")).unwrap();
+        rig.conf("bad", &format!("[a]\nsteps = x\nspec = AAA-001\n{line}\n"));
+        let out = rig.run(&["--list"]);
+        assert_eq!(out.status.code(), Some(2), "{line}: {}", stderr(&out));
+        assert!(stderr(&out).contains(want), "{line}: {want} missing in {}", stderr(&out));
+        assert!(rig.fence_calls().is_empty(), "{line}: nothing runs");
+    }
+}
+
+// spec: DEV-100, DEV-101
+#[test]
+fn dev_100_a_scenario_that_starts_a_second_process_asks_for_the_instance_in_its_env() {
+    let rig = Rig::new("instance");
+    let request = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export.site","arguments":{"out":"/tmp/x"}}}"#;
+    rig.conf("one", &format!("[alpha]\nsteps = waitfor:@A|spawn-mcp:{request}|waitfor:@Allow\nspec = AAA-001\nenv = SHALE_SCRIPT_INSTANCE=1\n"));
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let calls = rig.fence_calls();
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].contains("--env SHALE_SCRIPT_INSTANCE=1 "), "{}", calls[0]);
+    assert!(calls[0].ends_with(&format!("--keys waitfor:@A|spawn-mcp:{request}|waitfor:@Allow")), "the request reaches the program as it is written: {}", calls[0]);
+}
+
 // spec: DEV-090
 #[test]
 fn dev_090_the_image_and_the_network_are_made_once_before_the_first_run_and_outside_the_time_limit() {
