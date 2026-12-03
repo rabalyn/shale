@@ -426,17 +426,7 @@ fn zam_045_a_folder_that_leaves_the_addons_folder_is_refused_and_a_name_that_is_
     assert!(dir.join("10001 Ticket 1 about printers 2.md").exists(), "the number of DATA-013");
 }
 
-/// A link (a junction on Windows) at `link` to the folder `target`; false, with a reason printed, where the system denies it (DEV-049).
-fn link_dir(target: &Path, link: &Path) -> bool {
-    #[cfg(unix)]
-    let made = std::os::unix::fs::symlink(target, link).is_ok();
-    #[cfg(windows)]
-    let made = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(target).output().is_ok_and(|o| o.status.success());
-    if !made {
-        println!("skipped: this system does not let the test make a link from {} to {}", link.display(), target.display());
-    }
-    made
-}
+use crate::test_links::link_dir;
 
 // spec: ZAM-045, ADDON-001, ADDON-002, ADDON-006
 #[test]

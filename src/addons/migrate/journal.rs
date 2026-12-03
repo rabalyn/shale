@@ -54,7 +54,7 @@ impl Journal {
     pub fn open(root: &Path) -> io::Result<(Journal, Left)> {
         let path = journal_path(root);
         let mut left = Left::default();
-        if let Ok(text) = fs::read_to_string(&path) {
+        if let Ok(text) = crate::fsutil::read_to_string(&path) {
             for line in text.lines() {
                 if let Some(rel) = line.strip_prefix("tmp ") {
                     let abs = root.join(rel);
@@ -69,10 +69,7 @@ impl Journal {
                 }
             }
         }
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let file = fs::OpenOptions::new().create(true).write(true).truncate(true).open(&path)?;
+        let file = crate::fsutil::open_private_log(&path, false)?;
         Ok((Journal { path, file: Some(file) }, left))
     }
 

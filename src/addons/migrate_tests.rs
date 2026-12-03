@@ -205,12 +205,8 @@ fn addon_006_an_addons_folder_that_leaves_the_vault_stops_the_move_and_names_the
     let d = old_vault("addons-move-escape");
     let out = test_dir::TestDir::new("addons-move-escape-out");
     let link = d.join("addons");
-    #[cfg(unix)]
-    let made = std::os::unix::fs::symlink(&*out, &link).is_ok();
-    #[cfg(windows)]
-    let made = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(&link).arg(&*out).output().is_ok_and(|o| o.status.success());
+    let made = crate::test_links::link_dir(&out, &link);
     if !made {
-        println!("skipped: this system does not let the test make a link");
         return;
     }
     let r = go(&d, &inputs());
