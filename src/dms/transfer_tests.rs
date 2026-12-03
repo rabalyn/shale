@@ -204,7 +204,7 @@ fn dms_021_the_task_poll_waits_longer_each_time_reads_the_new_id_and_names_a_fai
     assert!(matches!(client_for(&fake, &dir).0.poll_task("abc-1", &no_cancel()), Err(Error::Parse(_))));
 }
 
-// spec: DMS-021
+// spec: DMS-021, DMS-055
 #[test]
 fn dms_021_a_cancel_stops_the_poll_before_the_next_ask_and_says_the_server_may_still_finish() {
     let fake = upload_server(false, vec![json!({"status": "PENDING"})]);

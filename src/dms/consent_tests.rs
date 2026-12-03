@@ -2,7 +2,7 @@
 
 use super::*;
 
-// spec: DMS-043
+// spec: DMS-043, DMS-054
 #[test]
 fn dms_043_the_answer_is_kept_for_the_vault_it_was_given_for_and_for_no_other() {
     let dir = test_dir::TestDir::new("dms-consent");
