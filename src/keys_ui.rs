@@ -1556,7 +1556,7 @@ mod tests {
         let entry = crate::social::demo::account();
         w.app.cfg.social_accounts = vec![entry.clone()];
         w.app.social.load_demo(&entry);
-        let mut p = crate::social::tests::post("b1", "bob", crate::calendar::time::now() - 600, None);
+        let mut p = crate::social::tests::post("b1", "bob", crate::time::now() - 600, None);
         p.text_markdown = "banana republic".into();
         w.app.social.index.add(&entry.account.id, "home", &[p]);
     }
@@ -1972,7 +1972,7 @@ mod tests {
         w.press(Key::Tab, Modifiers::NONE);
         assert_eq!(solo(&w), None, "the old key does nothing");
         w.press(Key::S, CTRL_ALT);
-        assert_eq!(solo(&w), Some(crate::search_sources::Kind::Notes));
+        assert_eq!(solo(&w), Some(crate::search_sources::Kind::NOTES));
     }
 
     // spec: NAV-055
@@ -1991,10 +1991,10 @@ mod tests {
         // no mail store and no chat: the first Tab is Notes (the list keeps its note lines, as it had them
         // all before: the first Tab changes the buttons, not the list), the second is Posts
         tab(&mut w);
-        assert_eq!(picker(&w).filter.solo, Some(crate::search_sources::Kind::Notes));
+        assert_eq!(picker(&w).filter.solo, Some(crate::search_sources::Kind::NOTES));
         assert_eq!(groups_of(picker_rows(&w)), ["Notes"]);
         tab(&mut w);
-        assert_eq!(picker(&w).filter.solo, Some(crate::search_sources::Kind::Posts));
+        assert_eq!(picker(&w).filter.solo, Some(crate::search_sources::Kind::POSTS));
         assert_eq!(groups_of(picker_rows(&w)), ["Posts"]);
         tab(&mut w);
         assert_eq!(picker(&w).filter.solo, None, "back to the default selection");

@@ -71,7 +71,7 @@ mod tests {
     mod with_typst {
         use super::super::*;
         use crate::actions::test_support::{cli, env};
-        use crate::pdf::tex::archive::sha256_hex;
+        use crate::digest::sha256_hex;
         use crate::pdf::typst::packages::Store;
         use crate::pdf::typst::packages_tests::{fixture_archive, fixture_entry, Fake};
         use std::sync::Arc;

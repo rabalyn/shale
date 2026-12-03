@@ -192,7 +192,7 @@ fn dms_055_the_upload_is_a_task_that_gives_the_checksum_and_ends_when_the_server
     let job = start(&busy, &fake.address(), Secret::new(crate::dms::fake_server::TOKEN), file.clone(), meta.clone(), || {}).expect("the task starts");
     let (done, sha256) = wait(&job).unwrap();
     assert_eq!(done, Uploaded::Done { id: 77 });
-    assert_eq!(sha256, crate::pdf::tex::archive::sha256_hex(b"%PDF-1.4 a scan"));
+    assert_eq!(sha256, crate::digest::sha256_hex(b"%PDF-1.4 a scan"));
     assert!(fake.requests().iter().any(|r| r.method == "POST"));
     assert_eq!(std::fs::read(&file).unwrap(), b"%PDF-1.4 a scan", "the file stays");
     // a second upload of the same file at the same time is refused while the first runs

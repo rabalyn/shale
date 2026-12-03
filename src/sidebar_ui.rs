@@ -211,15 +211,12 @@ impl ShaleApp {
                 Item::Search => self.cfg.show_left && self.side.left == LeftPanel::Search,
                 Item::Tags => self.cfg.show_left && self.side.left == LeftPanel::Tags,
                 Item::Graph => cur == Some(View::Graph),
-                Item::Calendar => cur == Some(View::Calendar),
-                Item::Mail => cur == Some(View::Mail),
                 Item::Tasks => cur == Some(View::Tasks),
                 Item::Boards => cur == Some(View::Boards),
                 Item::Keymap => cur == Some(View::Keymap),
                 Item::Unlinked => cur == Some(View::Unlinked),
                 Item::Trash => cur == Some(View::Trash),
-                Item::Social => matches!(cur, Some(View::Social(_))),
-                Item::Chat => matches!(cur, Some(View::Chat(_))),
+                Item::Source(s) => s.shows(cur.as_ref()),
                 Item::Import => matches!(self.modal, Some(Modal::Import(_))),
                 Item::Panel(p) => self.cfg.show_right && self.side.peek == Some(p),
                 Item::Switcher | Item::Drawing | Item::NewNote => false,
@@ -243,13 +240,10 @@ impl ShaleApp {
 
     /// A middle click on the Mail, Feeds or Calendar icon opens that view in a new tab (LAY-017).
     fn ribbon_middle_click(&mut self, item: Item) {
-        let view = match item {
-            Item::Mail => View::Mail,
-            Item::Calendar => View::Calendar,
-            Item::Social => View::Social(None),
-            Item::Chat => View::Chat(None),
-            _ => return,
+        let Item::Source(source) = item else {
+            return;
         };
+        let view = source.view();
         self.actions.push(Action::ShowViewInNewTab(view));
     }
 

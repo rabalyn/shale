@@ -45,7 +45,7 @@ fn vault(d: &TestDir) -> PathBuf {
 }
 
 fn today_media_dir(v: &Path) -> String {
-    let today = crate::calendar::time::civil_from_days(crate::calendar::time::today());
+    let today = crate::time::civil_from_days(crate::time::today());
     rel_to_string(&crate::media::MediaFolder::load(v).rel_dir(today))
 }
 

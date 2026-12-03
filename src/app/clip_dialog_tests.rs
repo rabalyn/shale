@@ -209,7 +209,7 @@ fn addon_018_a_picture_of_a_clip_from_the_dialog_goes_to_the_files_folder_of_the
     w.show_dialog(Some(true));
     let mut png = Vec::new();
     image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 4, image::Rgb([7, 9, 9]))).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
-    let data = crate::mail::imap_client::base64_encode(&png);
+    let data = crate::encoding::base64_encode(&png);
     let text = format!(r#"{{"version":1,"scope":"page","url":"https://e.org/p","title":"Pic","html":"<p><img src=\"https://e.org/1.png\"></p>","images":[{{"src":"https://e.org/1.png","mime":"image/png","data":"{data}"}}]}}"#);
     receive(&w.spool, text.as_bytes()).unwrap();
     w.app.clip_import.look_now();

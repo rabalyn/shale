@@ -87,7 +87,7 @@ impl ShaleApp {
             blob.discard();
             return;
         };
-        let saved = match fetch::save(&root, blob, &r.base, r.id, crate::calendar::time::now(), crate::media::local_date()) {
+        let saved = match fetch::save(&root, blob, &r.base, r.id, crate::time::now(), crate::media::local_date()) {
             Ok(s) => s,
             Err(e) => {
                 self.toast(format!("Paperless: the file could not be saved ({e}). The note keeps the link."));

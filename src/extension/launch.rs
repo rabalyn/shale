@@ -1,0 +1,168 @@
+//! How a link to an extension is made: a child process (EXT-001, EXT-022) or a source inside the binary (EXT-008).
+//! Both give the host a reader and a writer of the same lines; the host does not know which it has.
+
+use shale_source_protocol::transport::{pipe, Endpoint, PipeEndpoint};
+use shale_source_protocol::Capabilities;
+use std::ffi::OsString;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+
+/// The variables of Shale's environment that a helper gets, and no others: the language and the clock, and what
+/// Windows needs to start any program. Not `PATH` (a helper starts no programs of its own: the host does, EXT-018 and
+/// the `programs` capability) and nothing that could carry a token or a key of Shale's environment.
+const KEEP_ENV: [&str; 7] = ["LANG", "LC_ALL", "LC_CTYPE", "TZ", "SystemRoot", "TEMP", "TMP"];
+
+/// One connection to a started extension.
+pub struct Link {
+    /// What the extension writes (its stdout).
+    pub reader: Box<dyn Read + Send>,
+    /// What the extension reads (its stdin). Dropping it is the end of the stream for the extension.
+    pub writer: Box<dyn Write + Send>,
+    /// The child process, when there is one; the host stops and reaps it.
+    pub process: Option<Child>,
+}
+
+/// Makes a [`Link`], again and again: the host calls it for each (re)start.
+pub trait Launcher: Send {
+    fn launch(&mut self) -> io::Result<Link>;
+}
+
+/// `<data>/shale/addons/<id>/`: the extension's own device-local store and its working folder (EXT-022).
+pub fn work_dir(data_root: &Path, id: &str) -> PathBuf {
+    data_root.join("shale").join("addons").join(id)
+}
+
+/// A helper executable `shale-source-<id>`, started with stdio pipes (EXT-001).
+pub struct ProcessLauncher {
+    id: String,
+    exe: PathBuf,
+    args: Vec<OsString>,
+    env: Vec<(OsString, OsString)>,
+    data_root: PathBuf,
+    caps: Capabilities,
+    /// What the system can confine, when a test says (else [`crate::sandbox::support`]).
+    #[cfg(test)]
+    support: Option<crate::sandbox::Support>,
+}
+
+impl ProcessLauncher {
+    /// `exe` is the helper's file (where it lives is the caller's business: next to Shale, or in the extension's
+    /// folder); `data_root` is the data folder (`userdirs::data_dir()`, as `device_local` uses it). The id becomes a folder name, so only
+    /// `a-z`, `0-9`, `-` and `_` are accepted.
+    pub fn new(id: &str, exe: PathBuf, data_root: PathBuf) -> io::Result<ProcessLauncher> {
+        let plain = !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
+        if !plain {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{id:?} is not an extension id (a-z, 0-9, - and _)")));
+        }
+        Ok(ProcessLauncher {
+            id: id.to_string(),
+            exe,
+            args: Vec::new(),
+            env: Vec::new(),
+            data_root,
+            caps: Capabilities::default(),
+            #[cfg(test)]
+            support: None,
+        })
+    }
+
+    /// Arguments after the program name.
+    pub fn args(mut self, args: impl IntoIterator<Item = impl Into<OsString>>) -> ProcessLauncher {
+        self.args.extend(args.into_iter().map(Into::into));
+        self
+    }
+
+    /// A variable the helper gets besides the kept ones of [`KEEP_ENV`] (a setting that is its own, never a copy of
+    /// Shale's environment).
+    pub fn env(mut self, name: impl Into<OsString>, value: impl Into<OsString>) -> ProcessLauncher {
+        self.env.push((name.into(), value.into()));
+        self
+    }
+
+    /// What the manifest asks for (EXT-009); the network of the helper's sandbox is `capabilities.network`, off by default.
+    pub fn capabilities(mut self, caps: Capabilities) -> ProcessLauncher {
+        self.caps = caps;
+        self
+    }
+
+    /// Pretend the system can confine only as much as `support` says (tests of the refusal).
+    #[cfg(test)]
+    pub fn with_support(mut self, support: crate::sandbox::Support) -> ProcessLauncher {
+        self.support = Some(support);
+        self
+    }
+
+    fn support(&self) -> crate::sandbox::Support {
+        #[cfg(test)]
+        if let Some(s) = &self.support {
+            return s.clone();
+        }
+        crate::sandbox::support()
+    }
+
+    /// The command that starts the helper: its folder made if it is missing as the working directory (EXT-022), a
+    /// cleaned environment (the kept variables and the added ones), stdio piped and stderr discarded until there is a
+    /// log for it, all inside the sandbox of its policy (EXT-031). This is the one place the program is started. A
+    /// system that cannot confine the helper gets an error of kind `Unsupported` (the host then refuses the extension
+    /// and does not start it again), never a helper that runs as it is.
+    ///
+    /// The sandbox leaves the pieces alone that the helper needs: the pipes and the working directory are inherited
+    /// across the Landlock rules, `sandbox-exec` and the Windows trampoline (which passes the standard handles, the
+    /// working directory and its own environment on), and the environment set here reaches the helper.
+    pub fn command(&self) -> io::Result<Command> {
+        let dir = work_dir(&self.data_root, &self.id);
+        std::fs::create_dir_all(&dir)?;
+        let policy = super::sandbox::policy(&self.exe, &dir, &self.caps);
+        if let Some(why) = super::sandbox::refusal(&self.support(), &policy, super::sandbox::start_refusal(&self.exe, &policy)) {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, why));
+        }
+        let mut cmd = crate::program::confined(&self.exe, &policy);
+        cmd.args(&self.args).env_clear().current_dir(dir);
+        for name in KEEP_ENV {
+            if let Some(value) = std::env::var_os(name) {
+                cmd.env(name, value);
+            }
+        }
+        cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        Ok(cmd)
+    }
+}
+
+impl Launcher for ProcessLauncher {
+    fn launch(&mut self) -> io::Result<Link> {
+        let mut child = crate::program::spawn(&mut self.command()?)?;
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::other("the helper has no stdio pipes"));
+        };
+        Ok(Link { reader: Box::new(stdout), writer: Box::new(stdin), process: Some(child) })
+    }
+}
+
+/// A source that runs inside the binary on a thread of its own, over the in-process transport (EXT-008): the same
+/// lines as a helper's stdio, so the host code is the same. `run` is called for each (re)start with the source's end;
+/// when it returns, the source has "died".
+pub struct InProcessLauncher {
+    run: Arc<dyn Fn(PipeEndpoint) + Send + Sync>,
+}
+
+impl InProcessLauncher {
+    pub fn new(run: impl Fn(PipeEndpoint) + Send + Sync + 'static) -> InProcessLauncher {
+        InProcessLauncher { run: Arc::new(run) }
+    }
+}
+
+impl Launcher for InProcessLauncher {
+    fn launch(&mut self) -> io::Result<Link> {
+        let (host_writer, source_reader) = pipe();
+        let (source_writer, host_reader) = pipe();
+        let source_end = Endpoint::new(source_reader, source_writer);
+        let run = Arc::clone(&self.run);
+        std::thread::Builder::new().name("extension-in-process".into()).spawn(move || run(source_end))?;
+        Ok(Link { reader: Box::new(host_reader), writer: Box::new(host_writer), process: None })
+    }
+}

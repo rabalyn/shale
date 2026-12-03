@@ -102,10 +102,10 @@ fn vault_053_the_pictures_of_a_pasted_web_page_go_to_the_folder_of_the_setting()
         let d = vault(&format!("media-clip-{tag}"), choice);
         let mut png = Vec::new();
         image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 4, image::Rgb([3, 9, 9]))).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
-        let html = format!("<p><img src=\"data:image/png;base64,{}\" alt=\"a\"></p>", crate::mail::imap_client::base64_encode(&png));
+        let html = format!("<p><img src=\"data:image/png;base64,{}\" alt=\"a\"></p>", crate::encoding::base64_encode(&png));
         let now = 1_790_000_000;
         let body = crate::clip::paste_markdown(&html, &d, now).unwrap();
-        let day = crate::calendar::time::civil_from_days(crate::calendar::time::utc_to_local(now).0);
+        let day = crate::time::civil_from_days(crate::time::utc_to_local(now).0);
         let folder = MediaFolder::load(&d).rel_dir(day);
         let link = body.strip_prefix("![[").and_then(|b| b.split("]]").next()).unwrap_or_else(|| panic!("{tag}: a picture link in {body:?}"));
         let link = std::path::Path::new(link.split('|').next().unwrap_or(""));

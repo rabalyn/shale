@@ -804,7 +804,7 @@ pub enum EditorAction {
     },
     /// A web link: open it in the default browser.
     OpenUrl(String),
-    /// A date of the front matter's card: show this day (a day number, `calendar::time`) in the calendar (EDIT-081)
+    /// A date of the front matter's card: show this day (a day number, `time`) in the calendar (EDIT-081)
     OpenDay(i64),
     /// The folded front matter's edited card (EDIT-187): a change of a property or of a type, which the window applies
     /// as the reading view's card does (EDIT-180)
@@ -1676,7 +1676,7 @@ impl NoteEditor {
         let Some(html) = clipboard_html().filter(|h| !h.trim().is_empty()) else {
             return Some(EditorAction::Pasted("The clipboard has no web page text to paste as Markdown".into()));
         };
-        match crate::clip::paste_markdown(&html, &vault.root, crate::calendar::time::now()) {
+        match crate::clip::paste_markdown(&html, &vault.root, crate::time::now()) {
             Ok(md) if md.is_empty() => Some(EditorAction::Pasted("The clipboard's web page has no text to paste".into())),
             Ok(md) => {
                 ui.input_mut(|i| i.events.push(egui::Event::Paste(md)));

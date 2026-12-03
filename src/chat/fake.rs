@@ -4,7 +4,7 @@
 
 use super::trust::{BackupStatus, DeviceRow, Emoji, Recover, TrustCmd, TrustUpdate, Verify};
 use super::*;
-use crate::calendar::time as t;
+use crate::time as t;
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender as Tx};
 use std::time::{Duration, Instant};
@@ -312,7 +312,7 @@ impl FakeData {
 
 /// A picture made of a gradient, as PNG bytes: the same bytes for the same key.
 pub fn picture(key: &str) -> Vec<u8> {
-    let hue = (crate::social::images::fnv(key) % 100) as f32 / 10.0;
+    let hue = (crate::digest::fnv(key) % 100) as f32 / 10.0;
     let (w, h) = if key.ends_with("thumb") { (240, 150) } else { (640, 400) };
     let img = image::RgbaImage::from_fn(w, h, |x, y| {
         let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);

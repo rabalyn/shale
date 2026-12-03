@@ -74,7 +74,7 @@ pub struct ScanFile {
 
 impl ScanFile {
     pub fn text(path: &str, text: String) -> ScanFile {
-        let stamp = crate::social::images::fnv(&text);
+        let stamp = crate::digest::fnv(&text);
         ScanFile { path: path.to_string(), text: Some(text), stamp }
     }
 
@@ -110,7 +110,7 @@ impl Finding {
 /// A hash of a text, as hex: a finding is known by this and never by the value, so that nothing that is
 /// remembered about a finding (the decisions, SITE-093) holds an address, an IBAN or a number.
 pub(crate) fn digest(text: &str) -> String {
-    crate::mail::oauth::sha256(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    crate::digest::sha256(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Keys of a note's front matter that hold contact details.

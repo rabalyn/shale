@@ -7,6 +7,7 @@
 //! where phase 4 signs and encrypts.
 
 use crate::mail::{Attachment as MailAttachment, Mail};
+use crate::random::random_hex;
 use lettre::message::header::ContentType;
 use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
 use lettre::{Address, Message};
@@ -155,22 +156,6 @@ pub fn sender(name: &str, addr: &str) -> Result<Mailbox, ComposeError> {
 }
 
 // ---------------------------------------------------------------- ids
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-pub(crate) fn random_hex(n: usize) -> String {
-    match crate::mail::oauth::random_bytes(n) {
-        Ok(b) => hex(&b),
-        // the system has no random numbers: time and a counter keep ids apart (they are not secret)
-        Err(_) => {
-            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-            format!("{:0width$x}", t ^ ((N.fetch_add(1, std::sync::atomic::Ordering::SeqCst) as u128) << 100), width = n * 2).chars().rev().take(n * 2).collect()
-        }
-    }
-}
 
 /// An id for a draft or an outbox entry: sortable by time, unique, safe as a file name.
 pub fn new_id() -> String {

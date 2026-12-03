@@ -385,6 +385,14 @@ fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acc
     }
 }
 
+/// One request with no redirect followed, for a caller that checks each hop itself (the host-opened connections,
+/// `connect::http`, EXT-042): the answer and the address its `Location` header names. `public_only`: the server is not the
+/// person's own, so it is resolved here, every address must be public, and curl is pinned to the one that was checked
+/// (SEC-050).
+pub(crate) fn request_once(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, public_only: bool) -> Result<(BytesResponse, Option<String>), String> {
+    request_hop(method, url, headers, body, acct, max_bytes, How { follow: false, upload: None, public_only })
+}
+
 /// One request to `url`, no redirect followed; the answer and the address its `Location` header names.
 fn request_hop(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, how: How) -> Result<(BytesResponse, Option<String>), String> {
     let (upload, public_only) = (how.upload, how.public_only);

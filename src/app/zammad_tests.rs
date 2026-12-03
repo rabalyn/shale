@@ -297,8 +297,8 @@ fn zam_049_a_sync_does_not_start_while_the_retention_of_the_tickets_runs_and_the
     app.vdata.settings.zammad.sync_device = crate::gitsync::host_name();
     let ctx = Context::default();
     // the retention job of the tickets runs (it is listed until its result is taken in)
-    app.usage_start(crate::data_usage::CacheId::ZammadTickets, crate::data_usage::Kind::Prune);
-    assert!(app.usage.running(crate::data_usage::CacheId::ZammadTickets));
+    app.usage_start(crate::data_usage::CacheId::ZAMMAD_TICKETS, crate::data_usage::Kind::Prune);
+    assert!(app.usage.running(crate::data_usage::CacheId::ZAMMAD_TICKETS));
     // by hand: no sync, and a message says why
     app.zammad_start(&ctx, "Work", false);
     assert!(!app.zammad.any_running());
@@ -319,16 +319,16 @@ fn zam_049_the_retention_of_the_tickets_does_not_start_while_a_sync_runs_a_clear
     let ctx = Context::default();
     app.zammad_start(&ctx, "Work", false);
     assert!(app.zammad.any_running(), "the sync runs until its result is taken in");
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     // the scheduled prune: nothing recorded, nothing said
     let toasts = app.toasts.len();
-    app.usage_start(CacheId::ZammadTickets, Kind::Prune);
-    assert!(!app.usage.running(CacheId::ZammadTickets));
-    assert_eq!(app.usage.record.text(CacheId::ZammadTickets, now), "never cleaned");
+    app.usage_start(CacheId::ZAMMAD_TICKETS, Kind::Prune);
+    assert!(!app.usage.running(CacheId::ZAMMAD_TICKETS));
+    assert_eq!(app.usage.record.text(CacheId::ZAMMAD_TICKETS, now), "never cleaned");
     assert_eq!(app.toasts.len(), toasts);
     // the button: recorded as "not now" and told
-    app.usage_start(CacheId::ZammadTickets, Kind::Clear);
-    assert!(!app.usage.running(CacheId::ZammadTickets));
-    assert!(app.usage.record.text(CacheId::ZammadTickets, now).contains("not now: a Zammad sync is running"));
+    app.usage_start(CacheId::ZAMMAD_TICKETS, Kind::Clear);
+    assert!(!app.usage.running(CacheId::ZAMMAD_TICKETS));
+    assert!(app.usage.record.text(CacheId::ZAMMAD_TICKETS, now).contains("not now: a Zammad sync is running"));
     assert!(app.toasts.iter().any(|(m, _)| m.contains("not now: a Zammad sync is running")), "{:?}", app.toasts);
 }

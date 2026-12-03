@@ -678,15 +678,12 @@ impl ShaleApp {
             }
             Item::Switcher => self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 }),
             Item::Graph => self.actions.push(Action::ShowView(View::Graph)),
-            Item::Calendar => self.actions.push(Action::ShowView(View::Calendar)),
-            Item::Mail => self.actions.push(Action::ShowView(View::Mail)),
             Item::Tasks => self.actions.push(Action::ShowView(View::Tasks)),
             Item::Boards => self.actions.push(Action::ShowView(View::Boards)),
             Item::Keymap => self.actions.push(Action::ShowView(View::Keymap)),
             Item::Unlinked => self.actions.push(Action::ShowView(View::Unlinked)),
             Item::Trash => self.actions.push(Action::ShowView(View::Trash)),
-            Item::Social => self.actions.push(Action::ShowView(View::Social(None))),
-            Item::Chat => self.actions.push(Action::ShowView(View::Chat(None))),
+            Item::Source(s) => self.actions.push(Action::ShowView(s.view())),
             Item::Import => self.open_import(vec![], vec![], None),
             Item::Drawing => {
                 let f = self.current_folder();

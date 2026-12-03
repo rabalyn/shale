@@ -14,11 +14,11 @@
 //! `UIDNEXT` of a folder is stored only when its sync completed without errors, so an
 //! interrupted or partly failed sync starts again from what is already in the index.
 
-use crate::calendar::time;
 use crate::config::{MailAccount, MailAuth};
 use crate::mail::db::{FolderRow, MailError, MessageSummary, Op};
 use crate::mail::imap_client::{decode_mutf7, Authenticator, Body, Client, ConnectSettings, Fetched, FolderEntry, ImapError, Limits, Part, PlainAuth, SearchKey, Selected};
 use crate::mail::store::MailStore;
+use crate::time;
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};

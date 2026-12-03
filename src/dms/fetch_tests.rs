@@ -31,7 +31,7 @@ fn dms_041_the_host_writes_the_file_into_the_media_folder_records_its_origin_and
     let record = origin::load(&vault);
     assert_eq!(record.len(), 1);
     assert_eq!((record[0].file.as_str(), record[0].id, record[0].base.as_str(), record[0].downloaded), (rel.as_str(), 12, BASE, 1_795_000_000));
-    assert_eq!(record[0].sha256, crate::pdf::tex::archive::sha256_hex(b"%PDF-1.4 the first"));
+    assert_eq!(record[0].sha256, crate::digest::sha256_hex(b"%PDF-1.4 the first"));
 }
 
 // spec: DMS-044

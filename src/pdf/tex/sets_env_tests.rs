@@ -261,7 +261,7 @@ fn tex_import_the_pinned_preset_is_downloaded_from_github_checked_by_its_sha_and
     // the same files as the archive of the test stack gives
     let cached = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tex-env/cache/tuda-ci.tar.gz")).ok();
     if let Some(c) = cached {
-        assert_eq!(super::archive::sha256_hex(&c), tuda().upstream.sha256.clone().unwrap());
+        assert_eq!(crate::digest::sha256_hex(&c), tuda().upstream.sha256.clone().unwrap());
     }
 }
 

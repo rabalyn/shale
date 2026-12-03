@@ -7,11 +7,11 @@
 //! that signed in before with `read` only keeps reading and is asked to sign in again to write.
 
 use super::actions::{iso_at, prepare, write_error, ActionError, Draft, DraftPicture, InstanceInfo, Reacted, Reaction, Sent, TempFile, MAX_PICTURES};
-use super::markup::html_to_markdown;
 use super::poll::{Poll, PollLimits};
 use super::schedule::Scheduled;
 use super::video::{self, DraftVideo};
 use super::*;
+use crate::html_markdown::html_to_markdown;
 use serde_json::json;
 
 const REDIRECT: &str = "urn:ietf:wg:oauth:2.0:oob";

@@ -8,9 +8,9 @@ use super::image::{reencode, Skip};
 use super::{check_spool_file, Action, Clip, Message, SetTarget};
 use crate::addons::layout::{self, Month};
 use crate::addons::path::addon_path;
-use crate::calendar::time as t;
 use crate::import::{front, safe_title, yaml};
 use crate::source_folders::Source;
+use crate::time as t;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -74,7 +74,7 @@ fn caption(alt: &str) -> String {
 fn image_link(src: &str, alt: &str) -> String {
     let alt = escape(alt.split_whitespace().collect::<Vec<_>>().join(" ").as_str());
     let text = if alt.is_empty() { "image".to_string() } else { alt };
-    match crate::social::markup::md_url(src) {
+    match crate::html_markdown::md_url(src) {
         Some(url) => format!("[{text}]({url})"),
         None => text,
     }

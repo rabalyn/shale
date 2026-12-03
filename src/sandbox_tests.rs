@@ -40,6 +40,19 @@ fn sec_037_child_of_the_sandbox_tests() {
             std::os::unix::net::SocketAddr::from_abstract_name(arg).and_then(|a| std::os::unix::net::UnixStream::connect_addr(&a)).is_ok()
         }
         "socketpair" => std::os::unix::net::UnixStream::pair().is_ok(),
+        // SAFETY: `ptrace(PTRACE_PEEKDATA)` on a process that is not ours to trace fails with `ESRCH` (or `EIO`); the filter's answer is `EPERM`
+        "ptrace" => unsafe {
+            *libc::__errno_location() = 0;
+            libc::ptrace(libc::PTRACE_PEEKDATA, libc::getpid(), 0, 0);
+            *libc::__errno_location() != libc::EPERM
+        },
+        // SAFETY: `process_vm_readv` of one byte of our own memory from our own pid: a system call that the filter refuses whoever the target is
+        "vmread" => unsafe {
+            let mut byte = 0u8;
+            let local = libc::iovec { iov_base: std::ptr::from_mut(&mut byte).cast(), iov_len: 1 };
+            let remote = libc::iovec { iov_base: std::ptr::from_ref(&byte).cast_mut().cast(), iov_len: 1 };
+            libc::process_vm_readv(libc::getpid(), &local, 1, &remote, 1, 0) == 1
+        },
         // SAFETY: `io_uring_setup` with 1 entry and a zeroed parameter block (120 bytes, more than the kernel's); a ring it makes is closed
         "uring" => unsafe {
             let mut params = [0u8; 120];
@@ -284,6 +297,23 @@ fn sec_060_socketpair_still_works_and_io_uring_setup_is_refused() {
     }
     assert!(!attempt(&Policy::default(), "uring").0, "io_uring_setup is refused (an io_uring can make a socket)");
     assert!(attempt(&Policy { unix_sockets: vec!["/dev/null".into()], ..Policy::default() }, "uring").0, "a policy with an allowed socket is not filtered");
+}
+
+// spec: EXT-031
+#[test]
+fn ext_031_ptrace_and_reading_another_process_are_refused() {
+    if !available() {
+        eprintln!("skipping: this kernel has no Landlock");
+        return;
+    }
+    // the control: without the filter the call works (a kernel or a Yama setting that refuses it anyway skips)
+    if !free("vmread") {
+        eprintln!("skipping: process_vm_readv does not work here at all");
+        return;
+    }
+    assert!(free("ptrace"), "the control: without the filter ptrace is not answered with EPERM");
+    assert!(!attempt(&Policy::default(), "vmread").0, "process_vm_readv is refused");
+    assert!(!attempt(&Policy::default(), "ptrace").0, "ptrace is refused");
 }
 
 // ---------------------------------------------------------------- hidden roots (SEC-060, SEC-B13 I-14)

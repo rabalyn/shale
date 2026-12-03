@@ -7,7 +7,7 @@
 //! something in Markdown are escaped, a `>` the author typed at the start of a line is escaped too
 //! (it must not become a quote level), code is fenced with a fence longer than any backtick run in it.
 
-use crate::social::markup::{decode_entities, md_url, read_tag, Tag};
+use crate::html_markdown::{decode_entities, md_url, read_tag, Tag};
 
 /// The deepest quote level written; deeper quotes stay on this level.
 const MAX_DEPTH: usize = 20;

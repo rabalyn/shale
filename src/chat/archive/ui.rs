@@ -293,7 +293,7 @@ pub const SEARCH_KEY: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui:
 
 /// "2026-11-20 14:05" as a person reads a time in a list: the day and the time, or only the time for today.
 fn when_text(stamp: &str) -> String {
-    let today = crate::import::local_stamp(crate::calendar::time::now(), true);
+    let today = crate::import::local_stamp(crate::time::now(), true);
     match stamp.split_once(' ') {
         Some((day, time)) if day == today => time.to_string(),
         _ => stamp.to_string(),
@@ -492,7 +492,7 @@ mod tests {
     // spec: CHAT-435
     #[test]
     fn a_hit_of_today_shows_its_time_and_an_older_one_its_day_too() {
-        let now = crate::import::local_stamp(crate::calendar::time::now(), false);
+        let now = crate::import::local_stamp(crate::time::now(), false);
         let (day, time) = now.split_once(' ').unwrap();
         assert_eq!(when_text(&now), time);
         assert_eq!(when_text("2001-01-01 09:30"), "2001-01-01 09:30");

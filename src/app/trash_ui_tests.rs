@@ -3,7 +3,7 @@
 
 use super::drops_tests::W;
 use super::View;
-use crate::calendar::time;
+use crate::time;
 use crate::trash::{day_name, Confirm};
 use std::path::{Path, PathBuf};
 
@@ -98,7 +98,7 @@ fn vault_058_a_changed_number_of_days_empties_by_that_number() {
 #[test]
 fn vault_056_the_trash_tab_is_reached_from_the_sidebar_and_reread_each_time_it_is_shown() {
     let mut w = window("trash-sidebar", &[(".shale/settings.json", "{\"trash_empty_days\":0}\n")]);
-    assert!(crate::sidebar::Item::ALL.contains(&crate::sidebar::Item::Trash) && w.app.side.layout.ribbon.contains(&crate::sidebar::Item::Trash), "an icon in the ribbon, like Unlinked notes");
+    assert!(crate::sidebar::Item::all().contains(&crate::sidebar::Item::Trash) && w.app.side.layout.ribbon.contains(&crate::sidebar::Item::Trash), "an icon in the ribbon, like Unlinked notes");
     w.app.actions.push(super::Action::ShowView(View::Trash));
     w.frames(4);
     assert_eq!(w.app.tab_title(&View::Trash), "Trash");

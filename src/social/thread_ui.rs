@@ -4,10 +4,10 @@
 //! tab's `FeedRef` names a post; the tab's history makes Back return to the feed.
 
 use super::feed_ui::{column, column_width, do_act, inset, keep_still, list_card, open_web, show_viewer, spinner_button, Anchor, Ask, CardAct, Cx, Look, TabCtx};
-use super::images::ImageCache;
 use super::state::{post_key, SocialState};
 use super::thread::ThreadStatus;
 use super::{FeedRef, Post, SocialAccountEntry};
+use crate::image_cache::ImageCache;
 use crate::theme;
 use eframe::egui::{self, Rect, RichText, Ui};
 
@@ -90,7 +90,7 @@ pub fn show(ui: &mut Ui, st: &mut SocialState, entry: &SocialAccountEntry, tab: 
     let out = {
         let SocialState { images, revealed, saving, rects, viewer, threads, writes, polls, .. } = st;
         let Some(images) = images.as_ref() else { return asks };
-        let mut cx = Cx { images, revealed, saving, rects, now: crate::calendar::time::now(), tab: tab.id, viewer, media: &tab.media, account: &aid, busy: &writes.busy, polls };
+        let mut cx = Cx { images, revealed, saving, rects, now: crate::time::now(), tab: tab.id, viewer, media: &tab.media, account: &aid, busy: &writes.busy, polls };
         let heights = &mut threads.heights;
         if heights.len() > 50_000 {
             heights.clear();

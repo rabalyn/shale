@@ -137,7 +137,7 @@ impl ShaleApp {
             self.toast(format!("Paperless: “{}” is uploaded as document {id}: {url}", r.title));
             return;
         };
-        let recorded = origin::record(&root, upload_ui::origin_of(&r.request.rel, &r.base, id, crate::calendar::time::now(), sha256));
+        let recorded = origin::record(&root, upload_ui::origin_of(&r.request.rel, &r.base, id, crate::time::now(), sha256));
         let mut linked = false;
         if let Some((note, local)) = &r.request.local {
             let replacement = upload_ui::linked_text(local, &r.base, id, &r.title);

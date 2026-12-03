@@ -20,7 +20,7 @@ impl ShaleApp {
         });
         anchor(ui, "data.retention", |ui| {
             egui::CollapsingHeader::new("How long caches are kept").id_salt("settings-retention").show_pointer(ui, |ui| {
-                for id in crate::data_usage::CacheId::ALL.into_iter().filter(|id| !id.kept_current()) {
+                for id in crate::data_usage::CacheId::all().into_iter().filter(|id| !id.kept_current()) {
                     ui.label(id.name());
                     ui.indent(("retention", id), |ui| {
                         if crate::data_usage::dialog::retention_ui(ui, id, &mut self.cfg.caches) {

@@ -31,7 +31,7 @@ impl ShaleApp {
         let mut ch = std::mem::take(&mut self.history.changes);
         let versions = std::mem::take(&mut self.history.panel.versions);
         ch.rects.clear();
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         let this_device = crate::gitsync::host_name();
         let dark = self.cfg.dark_canvas;
         let title = title_of(&ch, &versions, now);

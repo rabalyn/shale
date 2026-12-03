@@ -24,7 +24,7 @@ fn notes_of(folder: &str) -> PathBuf {
 fn png(seed: u8) -> String {
     let mut out = Vec::new();
     image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 4, image::Rgb([seed, 9, 9]))).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
-    crate::mail::imap_client::base64_encode(&out)
+    crate::encoding::base64_encode(&out)
 }
 
 fn message(title: &str, html: &str, extra: serde_json::Value) -> Vec<u8> {
@@ -131,7 +131,7 @@ fn clip_046_47_48_a_picture_is_a_file_named_by_its_hash_and_a_failed_one_is_a_li
         html,
         json!({"images": [
             {"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)},
-            {"src": "https://e.org/vec.svg", "mime": "image/svg+xml", "data": crate::mail::imap_client::base64_encode(b"<svg><script>1</script></svg>")},
+            {"src": "https://e.org/vec.svg", "mime": "image/svg+xml", "data": crate::encoding::base64_encode(b"<svg><script>1</script></svg>")},
             {"src": "https://e.org/bad.png", "mime": "image/png", "data": "AAAA"},
         ]}),
     );
@@ -425,7 +425,7 @@ fn addon_017_the_note_goes_to_the_month_of_the_capture_time_below_the_clip_folde
     let vault = TestDir::new("clip-month");
     let written = write_clip(vault.path(), ADDONS, "Clips", &clip("A page", "<p>t</p>", json!({})), NOW).unwrap();
     assert_eq!(written.note.parent().unwrap(), notes_of("Clips"));
-    let (y, m, d) = crate::calendar::time::civil_from_days(crate::calendar::time::utc_to_local(NOW).0);
+    let (y, m, d) = crate::time::civil_from_days(crate::time::utc_to_local(NOW).0);
     assert_eq!(written.note.file_name().unwrap().to_string_lossy(), format!("{y:04}-{m:02}-{d:02} A page.md"));
     // another capture time is another month, in the same clip folder
     let later = NOW + 60 * 86_400;
@@ -523,7 +523,7 @@ fn addon_026_a_path_over_the_limit_shortens_only_the_title_part_of_the_note_name
     let c = clip(title, "<img src=\"https://e.org/1.png\">", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)}]}));
     let short = write_clip_limited(vault.path(), ADDONS, "Clips", &c, NOW, Some(limit)).unwrap();
     let name = short.note.file_name().unwrap().to_string_lossy().into_owned();
-    let (y, m, d) = crate::calendar::time::civil_from_days(crate::calendar::time::utc_to_local(NOW).0);
+    let (y, m, d) = crate::time::civil_from_days(crate::time::utc_to_local(NOW).0);
     assert!(name.starts_with(&format!("{y:04}-{m:02}-{d:02} A very")) && name.len() < full.note.file_name().unwrap().len(), "{name}");
     assert!(fits(&short, limit), "{short:?}");
     // the full title stays inside the note

@@ -53,7 +53,7 @@ fn addon_013_a_taken_name_gets_a_number() {
 // spec: ADDON-010
 #[test]
 fn addon_010_the_month_is_the_items_own_in_local_time() {
-    use crate::calendar::time::{days_from_civil, local_to_utc};
+    use crate::time::{days_from_civil, local_to_utc};
     // 00:30 on the 1st and 23:30 on the last day, local time, whatever the zone of this computer is
     let first = local_to_utc(days_from_civil(2026, 3, 1), 30 * 60);
     let last = local_to_utc(days_from_civil(2026, 2, 28), 23 * 3600 + 30 * 60);
@@ -67,7 +67,7 @@ fn addon_010_the_month_is_the_items_own_in_local_time() {
 // spec: ADDON-010
 #[test]
 fn addon_010_an_item_without_a_date_keeps_the_month_it_was_first_written() {
-    use crate::calendar::time::{days_from_civil, local_to_utc};
+    use crate::time::{days_from_civil, local_to_utc};
     let march = local_to_utc(days_from_civil(2026, 3, 15), 12 * 3600);
     let june = local_to_utc(days_from_civil(2026, 6, 15), 12 * 3600);
     // first time: the month of now, which the source stores

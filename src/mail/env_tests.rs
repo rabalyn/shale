@@ -66,7 +66,7 @@ fn ca_cert() -> CertificateDer<'static> {
     let path = env_dir().join("certs").join("ca.crt");
     let pem = crate::fsutil::read_to_string(&path).unwrap_or_else(|e| panic!("no {}: {e}. Start the environment first: tests/mail-env/mail-env.sh up", path.display()));
     let body: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
-    CertificateDer::from(crate::mail::base64_decode(body.as_bytes()))
+    CertificateDer::from(crate::encoding::base64_decode(body.as_bytes()))
 }
 
 fn settings() -> ConnectSettings {
@@ -474,7 +474,7 @@ fn mail_env_flag_unflag_move_delete_and_delete_forever_change_dovecot_as_asked_a
             store.reader().unwrap().folders(Some("alice")).unwrap()
         }
         let _ = rows;
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         let flags = |add: &[MailFlag], remove: &[MailFlag]| Action::SetFlags { add: add.to_vec(), remove: remove.to_vec() };
 
         // read, flagged, and back
@@ -665,7 +665,7 @@ fn clean_sent(user: &str, tag: &str) {
 /// sink, the Sent copy by APPEND, and what arrived checked byte for byte.
 fn send_end_to_end(acct: &MailAccount, smtp: EnvSmtp, imap: EnvConnector, tag: &str) {
     let (dir, store) = temp_store(&format!("send-{tag}"));
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let subject = format!("Shale send test ✓ Grüße {tag}");
     clean_sent(&acct.user, "Shale send test");
     clear_sink();
@@ -686,7 +686,7 @@ fn send_end_to_end(acct: &MailAccount, smtp: EnvSmtp, imap: EnvConnector, tag: &
     d.body = "Hallo Bob,\n\nanbei der Plan. Schöne Grüße aus Köln — ÄÖÜ ß € 日本語\n".into();
     d.attachments.push(crate::mail::compose::Att { name: "Plan Größe.pdf".into(), mime: "application/pdf".into(), data: Arc::new(bin.clone()), ..Default::default() });
     let ob = crate::mail::outbox::Outbox::new(&dir);
-    let item = crate::mail::send::queue_draft(&ob, acct, &d, 0, now, &crate::mail::store::today_string()).expect("queued");
+    let item = crate::mail::send::queue_draft(&ob, acct, &d, 0, now, &crate::today::today_string()).expect("queued");
     let eml = ob.read_eml(&acct.id, &item.id).unwrap();
 
     // sent exactly once
@@ -853,7 +853,7 @@ fn crypto_end_to_end(std: crate::config::CryptoStandard, tag: &str) {
     let smtp = EnvSmtp { port: SUBMISSION_PORT, security: MailSecurity::StartTls, auth: auth.clone() };
     let imap = EnvConnector { auth: auth.clone() };
     let (dir, store) = temp_store(&format!("crypto-{tag}"));
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let subject = format!("Shale crypto test ✓ {tag}");
     clean_sent(&acct.user, "Shale crypto test");
     clear_sink();
@@ -874,7 +874,7 @@ fn crypto_end_to_end(std: crate::config::CryptoStandard, tag: &str) {
     d.body = format!("{secret}\n");
     (d.sign, d.encrypt, d.standard) = (true, true, std);
     let ob = crate::mail::outbox::Outbox::new(&dir);
-    let item = crate::mail::send::queue_with(&ob, &alice.g, &acct, &d, crate::mail::send::SendTiming { undo_secs: 0, now, date: &crate::mail::store::today_string() }, &no_cancel()).expect("signed and encrypted");
+    let item = crate::mail::send::queue_with(&ob, &alice.g, &acct, &d, crate::mail::send::SendTiming { undo_secs: 0, now, date: &crate::today::today_string() }, &no_cancel()).expect("signed and encrypted");
     let eml = ob.read_eml(&acct.id, &item.id).unwrap();
     assert!(!String::from_utf8_lossy(&eml).contains(&marker), "nothing readable in the outbox");
     let r = crate::mail::send::send_due(&ob, &store, &acct, &smtp, now, &std::sync::atomic::AtomicBool::new(false));
@@ -926,7 +926,7 @@ fn crypto_end_to_end(std: crate::config::CryptoStandard, tag: &str) {
     assert_eq!(o.security.encryption, Encryption::Decrypted(std), "{:?}", o.security);
     assert_eq!(crate::mail::parse(o.display.as_ref().expect("the Sent copy decrypts")).text, secret);
     // and storing it: the decrypted copy lands beside the original, searchable
-    store.save_decrypted(&mine[0], o.display.as_ref().unwrap(), &o.security, &crate::mail::store::today_string()).unwrap();
+    store.save_decrypted(&mine[0], o.display.as_ref().unwrap(), &o.security, &crate::today::today_string()).unwrap();
     assert_eq!(store.reader().unwrap().search(&marker, None, 5, 0).unwrap().len(), 1, "the text of the encrypted Sent mail is found by search");
 
     clean_sent(&acct.user, "Shale crypto test");
@@ -1174,7 +1174,7 @@ fn mail_env_job_031_a_send_to_the_stack_is_a_task_and_cancel_leaves_the_rest_que
     let auth: Arc<dyn AuthFactory> = Arc::new(PasswordAuth { user: acct.user.clone(), password: "shale-test-pw".into() });
     let imap = EnvConnector { auth: auth.clone() };
     let (dir, store) = temp_store("job031");
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let tag = format!("Shale job031 test {}", std::process::id());
     clean_sent(&acct.user, "Shale job031 test");
     clear_sink();
@@ -1187,7 +1187,7 @@ fn mail_env_job_031_a_send_to_the_stack_is_a_task_and_cancel_leaves_the_rest_que
         d.to = "Bob <bob@example.org>".into();
         d.subject = format!("{tag} {n}");
         d.body = format!("mail {n}\n");
-        crate::mail::send::queue_draft(&ob, &acct, &d, 0, now, &crate::mail::store::today_string()).expect("queued");
+        crate::mail::send::queue_draft(&ob, &acct, &d, 0, now, &crate::today::today_string()).expect("queued");
     }
     let busy = crate::busy::Busy::default();
     let key = MAIL_SEND.with(&acct.id);

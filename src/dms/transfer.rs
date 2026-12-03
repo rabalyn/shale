@@ -67,6 +67,6 @@ impl Client {
             let _ = std::fs::remove_file(&path);
             Error::Refused(format!("the file cannot be saved: {e}"))
         })?;
-        Ok(Blob { path, name: vault_name(title), len: r.body.len() as u64, sha256: crate::pdf::tex::archive::sha256_hex(&r.body) })
+        Ok(Blob { path, name: vault_name(title), len: r.body.len() as u64, sha256: crate::digest::sha256_hex(&r.body) })
     }
 }

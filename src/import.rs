@@ -5,10 +5,10 @@
 
 use crate::calendar::ics::{self, Event};
 use crate::calendar::store::Occ;
-use crate::calendar::time as t;
 use crate::mail::{self, Mail};
 use crate::media;
 use crate::thread;
+use crate::time as t;
 use crate::vault::{rel_to_string, Vault};
 use std::path::{Path, PathBuf};
 
@@ -358,7 +358,7 @@ impl Item {
             #[cfg(target_os = "linux")]
             Source::Text(t) => t.clone(),
             Source::Social { saved, .. } => {
-                saved.thread.iter().map(|p| format!("{}\n{}", crate::social::markup::plain_text(&p.text_markdown), p.media.iter().map(|m| m.alt.as_str()).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>().join("\n")
+                saved.thread.iter().map(|p| format!("{}\n{}", crate::html_markdown::plain_text(&p.text_markdown), p.media.iter().map(|m| m.alt.as_str()).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>().join("\n")
             }
         }
     }
@@ -577,7 +577,7 @@ pub fn markdown_item(name: String, text: String) -> Item {
 
 /// An item for a web page of the spool (CLIP-073): its name is the one the importer would give the note.
 pub fn clip_item(file: PathBuf, clip: crate::clip::Clip, place: crate::clip::import::Place) -> Item {
-    let title = crate::clip::import::stem(&clip, crate::calendar::time::now());
+    let title = crate::clip::import::stem(&clip, crate::time::now());
     Item { source: Source::Clip { clip: Box::new(clip), file, place }, include: true, title, att_on: vec![], already: None, people: vec![], continues: None }
 }
 
@@ -1206,7 +1206,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                 // the pictures go to the note's own files folder below the clip folder (ADDON-018), checked again now (ADDON-006)
                 Source::Clip { clip, place, .. } => {
                     let files = place.files_rel(&root, &format!("{title}.md")).map_err(|e| e.to_string())?;
-                    crate::clip::import::prepare(&root, clip, crate::calendar::time::now(), &o.tags, &files).map_err(|e| e.to_string())?.0
+                    crate::clip::import::prepare(&root, clip, crate::time::now(), &o.tags, &files).map_err(|e| e.to_string())?.0
                 }
                 Source::Social { saved, replies, .. } => {
                     // only the ticked files are saved; the others stay links to their web address

@@ -144,9 +144,9 @@ fn save_as<T: Serialize>(path: &Path, value: &T, writable: bool, private: bool) 
 
 /// `name.broken-YYYY-MM-DD-HHMMSS` next to the file (a number is added if that is taken).
 pub fn broken_name(path: &Path) -> PathBuf {
-    let secs = crate::calendar::time::now();
-    let (days, sod) = crate::calendar::time::utc_to_local(secs);
-    let (y, m, d) = crate::calendar::time::civil_from_days(days);
+    let secs = crate::time::now();
+    let (days, sod) = crate::time::utc_to_local(secs);
+    let (y, m, d) = crate::time::civil_from_days(days);
     let stamp = format!("{y:04}-{m:02}-{d:02}-{:02}{:02}{:02}", sod / 3600, sod % 3600 / 60, sod % 60);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut out = path.with_file_name(format!("{name}.broken-{stamp}"));
@@ -663,7 +663,8 @@ pub struct SavedTab {
     pub reading: bool,
     /// The kind of a tab that is neither a note, a drawing nor a Feeds tab (NAV-044): one of
     /// [`SavedTab::MAIL`], [`SavedTab::CALENDAR`], [`SavedTab::TASKS`], [`SavedTab::GRAPH`], [`SavedTab::BOARDS`],
-    /// [`SavedTab::SETTINGS_FILE`]. A value this version does not know is skipped on restore.
+    /// [`SavedTab::SETTINGS_FILE`], or the key of a source's view (EXT-046). A value this version does not know
+    /// is not brought back, and it is kept as it is and saved again (the source may be an extension that is not installed).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<String>,
     /// Where the mail view was left (NAV-045), on a `mail` tab.
@@ -698,6 +699,23 @@ impl SavedTab {
     pub const UNLINKED: &'static str = "unlinked";
     pub const TRASH: &'static str = "trash";
     pub const SETTINGS_FILE: &'static str = "settings_file";
+
+    /// A tab of the main view of a source, stored by the registry key of the source (EXT-046): the
+    /// bare name for a built-in source (`"mail"`, as before the registry), the whole key for another.
+    pub fn of_source(key: &crate::registry::Key) -> SavedTab {
+        SavedTab { view: Some(crate::sidebar_sources::stored_id(key).into()), ..SavedTab::default() }
+    }
+
+    /// The registry key of the view of this tab (a bare name is a built-in one), or None for a tab
+    /// that is a note or a Feeds or Chat tab, or whose `view` is no key at all.
+    pub fn view_key(&self) -> Option<crate::registry::Key> {
+        let view = self.view.as_deref()?;
+        if view.contains('/') {
+            crate::registry::Key::parse(view).ok()
+        } else {
+            crate::registry::Key::core(view).ok()
+        }
+    }
 }
 
 /// The place of the mail view: the folder of an account and the open message (NAV-045).
@@ -1189,6 +1207,46 @@ mod tests {
         assert_eq!(odd.tabs[0].view.as_deref(), Some("kanban"));
         let again = String::from_utf8(to_bytes(&odd)).unwrap();
         assert!(again.contains("\"zoom\"") && again.contains("\"star\""), "{again}");
+    }
+
+    // spec: EXT-046
+    #[test]
+    fn ext_046_a_saved_tab_of_a_source_view_is_stored_by_its_key_and_the_old_strings_still_load() {
+        use crate::registry::Key;
+        let key = |t: &str| Key::parse(t).unwrap();
+        // a built-in source is stored by its bare name, as before the registry; any other by its whole key
+        assert_eq!(SavedTab::of_source(&key("shale/mail")).view.as_deref(), Some(SavedTab::MAIL));
+        assert_eq!(SavedTab::of_source(&key("shale/calendar")).view.as_deref(), Some(SavedTab::CALENDAR));
+        assert_eq!(SavedTab::of_source(&key("mail-extra/inbox")).view.as_deref(), Some("mail-extra/inbox"));
+        // the strings of before the registry read as the keys of the built-in views
+        let (old, _) = parse::<VaultState>(br#"{"version": 2, "tabs": [{"view": "mail"}, {"view": "settings_file"}, {"view": "mail-extra/inbox"}, {"file": "a.md"}, {"view": "Not A Key"}]}"#).unwrap();
+        let keys: Vec<Option<String>> = old.tabs.iter().map(|t| t.view_key().map(|k| k.to_string())).collect();
+        assert_eq!(keys, vec![Some("shale/mail".into()), Some("shale/settings_file".into()), Some("mail-extra/inbox".into()), None, None]);
+        // what is written is what an older Shale reads
+        let text = String::from_utf8(to_bytes(&VaultState { tabs: vec![SavedTab::of_source(&key("shale/mail"))], ..VaultState::default() })).unwrap();
+        assert!(text.contains("\"view\": \"mail\""), "{text}");
+    }
+
+    // spec: EXT-046
+    #[test]
+    fn ext_046_a_saved_tab_of_a_source_that_is_not_registered_survives_load_and_save_unchanged() {
+        let json = br#"{"version": 2, "tabs": [
+            {"file": "a.md"},
+            {"view": "mail-extra/inbox", "pinned": true, "mail-extra": {"folder": "INBOX", "uid": 7}, "zoom": 2},
+            {"view": "kanban"}
+        ], "panes": [{"tabs": [{"view": "mail-extra/inbox", "mail-extra": {"folder": "INBOX"}}], "active": 0, "weight": 1.0}]}"#;
+        let (s, newer) = parse::<VaultState>(json).unwrap();
+        assert!(!newer);
+        assert!(!crate::sidebar_sources::sources().contains(&s.tabs[1].view_key().unwrap()), "the source is not registered");
+        assert_eq!(s.tabs.len(), 3, "no tab is dropped and the file does not fail");
+        let written: Value = serde_json::from_slice(&to_bytes(&s)).unwrap();
+        let before: Value = serde_json::from_slice(json).unwrap();
+        for (path, ix) in [("tabs", 1), ("tabs", 2)] {
+            assert_eq!(written[path][ix], before[path][ix]);
+        }
+        assert_eq!(written["panes"][0]["tabs"][0], before["panes"][0]["tabs"][0]);
+        let (again, _) = parse::<VaultState>(&to_bytes(&s)).unwrap();
+        assert_eq!(again, s);
     }
 
     // spec: NAV-040

@@ -106,7 +106,7 @@ would leave a mess (JOB-006).
 | Social accounts: opening the sign-in page, sign-in, new sign-in (`social/accounts_ui.rs`) | thread | yes: before each request and before the secret is stored; no partial token is kept; closing the dialog stops it | the task with its text and Cancel in the dialog's footer | **IS NOW** (JOB-037): "Opening the sign-in page of ‹server›…", "Signing in to ‹server›…" |
 | Social: list of feeds, a conversation, marking notifications read, reactions, votes, sending, scheduled posts (SOC) | thread | no | spinner in the card, box or list that asked | not tasks: they belong to their card or box (SOC-045, SOC-050, SOC-055, SOC-062, SOC-064) |
 | CalDAV: saving, moving or deleting an event (CAL-003) | thread (`calendar/store.rs`) | no | spinner in the event dialog | not a task: it belongs to the event dialog |
-| Social images (`social/images.rs`) | worker threads | no | a placeholder | not a task: it belongs to its picture |
+| Social images (`image_cache.rs`) | worker threads | no | a placeholder | not a task: it belongs to its picture |
 
 ## Chat: sending (built, #847, CHAT-529)
 

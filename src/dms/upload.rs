@@ -84,7 +84,7 @@ impl Client {
         }
         let bytes = crate::limits::read_capped(&file.path, MAX_FILE_BYTES).map_err(|e| Error::Refused(format!("the file cannot be read: {e}")))?;
         if !meta.allow_duplicate {
-            if let Some((id, title)) = self.find_by_checksum(&crate::pdf::tex::archive::sha256_hex(&bytes))? {
+            if let Some((id, title)) = self.find_by_checksum(&crate::digest::sha256_hex(&bytes))? {
                 return Ok(Uploaded::Duplicate { id, title });
             }
         }

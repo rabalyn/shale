@@ -367,8 +367,8 @@ fn dialogs_event_the_end_follows_a_typed_start_date_and_time_and_is_saved_so() {
     until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
     let evs = stored(&src);
     assert_eq!(evs.len(), 1);
-    let day = |y, m, d| crate::calendar::time::days_from_civil(y, m, d);
-    assert_eq!((evs[0].start, evs[0].end), (crate::calendar::time::local_to_utc(day(2030, 6, 1), 36_000), crate::calendar::time::local_to_utc(day(2030, 6, 2), 39_600)));
+    let day = |y, m, d| crate::time::days_from_civil(y, m, d);
+    assert_eq!((evs[0].start, evs[0].end), (crate::time::local_to_utc(day(2030, 6, 1), 36_000), crate::time::local_to_utc(day(2030, 6, 2), 39_600)));
 }
 
 // spec: CAL-031
@@ -386,7 +386,7 @@ fn dialogs_event_an_all_day_event_keeps_its_days_when_the_start_moves() {
     until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
     let evs = stored(&src);
     assert_eq!(evs.len(), 1);
-    let day = crate::calendar::time::days_from_civil(2030, 5, 20);
+    let day = crate::time::days_from_civil(2030, 5, 20);
     assert!(evs[0].all_day);
     assert_eq!((evs[0].start, evs[0].end), (day * 86_400, (day + 3) * 86_400));
 }
@@ -741,10 +741,10 @@ fn nav_028_import_keeps_import_and_cancel_in_view_in_a_short_window() {
 fn nav_028_data_usage_keeps_refresh_and_the_clear_question_in_view_in_a_short_window() {
     let mut p = P::new("footer-usage", &[]);
     p.app.open_data_usage();
-    let id = crate::data_usage::CacheId::MailIndex;
+    let id = crate::data_usage::CacheId::MAIL_INDEX;
     p.app.usage.confirm = Some(id);
     let yes = format!("Yes, {}", id.clear_label().to_lowercase());
-    let last = crate::data_usage::CacheId::ALL.last().expect("caches").name();
+    let last = crate::data_usage::CacheId::all().last().expect("caches").name();
     footer_in_a_short_window(&mut p, 420.0, "data-usage", last, &["Refresh", &yes, "Cancel"]);
     // the answer works from the footer: Cancel drops the question, the dialog stays
     p.click(Show::Modals, "Cancel");
@@ -794,9 +794,9 @@ fn nav_028_event_dialog_saves_with_ctrl_enter_and_a_date_picker_in_a_short_windo
     let evs = stored(&src);
     assert_eq!(evs.len(), 1);
     assert_eq!(evs[0].summary, "Moves");
-    let day = crate::calendar::time::days_from_civil(month[..4].parse().unwrap(), month[5..].parse().unwrap(), 20);
+    let day = crate::time::days_from_civil(month[..4].parse().unwrap(), month[5..].parse().unwrap(), 20);
     let (hh, mm): (i64, i64) = (start_time[..2].parse().unwrap(), start_time[3..].parse().unwrap());
-    assert_eq!(evs[0].start, crate::calendar::time::local_to_utc(day, hh * 3600 + mm * 60), "saved on the day that was picked");
+    assert_eq!(evs[0].start, crate::time::local_to_utc(day, hh * 3600 + mm * 60), "saved on the day that was picked");
 }
 
 // spec: NAV-028

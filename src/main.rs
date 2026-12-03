@@ -50,8 +50,11 @@ mod code_box;
 mod colour_tags;
 mod config;
 mod conflict;
+mod connect;
 #[cfg(windows)]
 mod console;
+#[cfg(test)]
+mod core_services_tests;
 mod cursor_style;
 #[cfg(test)]
 mod cursor_ui_tests;
@@ -62,6 +65,7 @@ mod dataflow;
 mod dataflow_tests;
 mod device_local;
 mod dialog;
+mod digest;
 mod dms;
 mod docx_export;
 mod dokuwiki_import;
@@ -73,10 +77,14 @@ mod editor_cache;
 mod editor_keys_ui_tests;
 mod editor_preview;
 mod embed_size;
+mod encoding;
 mod env_lock;
 #[cfg(all(test, unix))]
 mod env_lock_tests;
 mod file_drag;
+// the host of the extension API (EXT-001, ADR-0056): nothing starts an extension yet, so only the tests build it
+#[cfg(test)]
+mod extension;
 mod file_picker;
 mod find;
 mod find_bar;
@@ -110,7 +118,9 @@ mod heading_levels;
 #[cfg(test)]
 mod heading_levels_ui_tests;
 mod history;
+mod html_markdown;
 mod http_curl;
+mod image_cache;
 mod import;
 #[cfg(test)]
 mod inline_picture_ui_tests;
@@ -141,6 +151,7 @@ mod math_ui_tests;
 #[cfg(feature = "matrix")]
 mod matrix;
 mod media;
+mod media_download;
 mod mermaid;
 #[cfg(test)]
 mod mermaid_editor_ui_tests;
@@ -153,6 +164,7 @@ mod note_props;
 #[cfg(test)]
 mod notes_vault_tests;
 mod notify;
+mod oauth_loopback;
 mod opener;
 mod overlay;
 #[cfg(test)]
@@ -181,12 +193,14 @@ mod query_block_ui_tests;
 mod quote_levels;
 #[cfg(test)]
 mod quote_levels_ui_tests;
+mod random;
 mod reader;
 mod reader_find;
 #[cfg(test)]
 mod reader_find_ui_tests;
 mod recorder;
 mod recovery;
+mod registry;
 mod remote_text;
 mod sandbox;
 #[cfg(test)]
@@ -208,6 +222,9 @@ mod settings_file;
 #[cfg(test)]
 mod settings_file_ui_tests;
 mod sidebar;
+mod sidebar_sources;
+#[cfg(test)]
+mod sidebar_sources_tests;
 #[cfg(test)]
 mod sidebar_tests;
 mod sidebar_ui;
@@ -249,6 +266,8 @@ mod thread;
 mod thread_tests;
 #[cfg(test)]
 mod thread_ui_tests;
+mod time;
+mod today;
 mod trash;
 mod tree_rows;
 #[cfg(test)]

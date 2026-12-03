@@ -103,7 +103,7 @@ fn png(width: u32, height: u32) -> Vec<u8> {
 }
 
 fn image(bytes: &[u8]) -> Image {
-    Image { src: "https://e.org/i".into(), mime: "image/png".into(), data: crate::mail::imap_client::base64_encode(bytes) }
+    Image { src: "https://e.org/i".into(), mime: "image/png".into(), data: crate::encoding::base64_encode(bytes) }
 }
 
 // spec: CLIP-044
@@ -115,7 +115,7 @@ fn clip_044_an_image_is_decoded_and_written_again_under_a_name_made_of_its_hash(
     let name = stored.name.strip_suffix(".png").unwrap();
     assert_eq!(name.len(), 64);
     assert!(name.chars().all(|c| c.is_ascii_hexdigit()));
-    assert_eq!(name, crate::mail::oauth::sha256(&stored.bytes).iter().map(|b| format!("{b:02x}")).collect::<String>());
+    assert_eq!(name, crate::digest::sha256(&stored.bytes).iter().map(|b| format!("{b:02x}")).collect::<String>());
     // the same picture twice is the same name (CLIP-046)
     assert_eq!(reencode(&image(&png(3, 2)), &mut used).unwrap().name, stored.name);
     assert_ne!(reencode(&image(&png(4, 2)), &mut used).unwrap().name, stored.name);

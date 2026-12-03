@@ -85,7 +85,7 @@ impl ShaleApp {
             return;
         }
         self.history.panel.want = Some(rel.clone());
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         let this_device = crate::gitsync::host_name();
         let mut asked: Option<Do> = None;
         let mut deleted = false;

@@ -1,0 +1,72 @@
+//! The method names of protocol 1 (EXT-003). There is no `secret/get`: an extension never gets a password
+//! (ADR-0056, decisions 3 and 5).
+
+/// Both sides, first: protocol versions, features, the extension's identity (EXT-004).
+pub const HELLO: &str = "ssp/hello";
+/// The host's heartbeat (EXT-002): a request with no params that the extension answers with any result.
+pub const PING: &str = "ssp/ping";
+
+// host to extension, requests
+pub const SYNC: &str = "sync";
+pub const FETCH: &str = "fetch";
+pub const INVOKE: &str = "invoke";
+pub const SEARCH: &str = "search";
+pub const REMOTE_SEARCH: &str = "remote_search";
+pub const TASKS_CANCEL: &str = "tasks/cancel";
+pub const USAGE: &str = "usage";
+pub const USAGE_CLEAR: &str = "usage/clear";
+
+// extension to host, notifications
+pub const CHANGES: &str = "changes";
+pub const PROGRESS: &str = "progress";
+pub const NOTIFY: &str = "notify";
+
+// extension to host, requests for host services
+pub const OAUTH_START: &str = "oauth/start";
+pub const VAULT_PROPOSE: &str = "vault/propose";
+pub const BLOB_PUT: &str = "blob/put";
+pub const NET_CONNECT: &str = "net/connect";
+pub const HTTP_REQUEST: &str = "http/request";
+
+/// Every method of the protocol, for the host's check of what an extension sends.
+pub const ALL: [&str; 18] = [HELLO, PING, SYNC, FETCH, INVOKE, SEARCH, REMOTE_SEARCH, TASKS_CANCEL, USAGE, USAGE_CLEAR, CHANGES, PROGRESS, NOTIFY, OAUTH_START, VAULT_PROPOSE, BLOB_PUT, NET_CONNECT, HTTP_REQUEST];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ext_003_the_method_names_are_the_agreed_ones() {
+        assert_eq!(ALL.len(), 18);
+        for (m, name) in ALL.iter().zip([
+            "ssp/hello",
+            "ssp/ping",
+            "sync",
+            "fetch",
+            "invoke",
+            "search",
+            "remote_search",
+            "tasks/cancel",
+            "usage",
+            "usage/clear",
+            "changes",
+            "progress",
+            "notify",
+            "oauth/start",
+            "vault/propose",
+            "blob/put",
+            "net/connect",
+            "http/request",
+        ]) {
+            assert_eq!(*m, name);
+        }
+    }
+
+    #[test]
+    fn ext_003_there_is_no_secret_get_method() {
+        for m in ALL {
+            assert!(!m.starts_with("secret"), "{m}: an extension never gets a password (ADR-0056)");
+        }
+        assert!(!ALL.contains(&"secret/get"));
+    }
+}

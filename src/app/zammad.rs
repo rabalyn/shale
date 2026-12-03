@@ -54,11 +54,11 @@ impl ShaleApp {
             return;
         }
         // the retention of the tickets rewrites notes: a sync waits until it has ended (ZAM-049)
-        if self.usage.running(crate::data_usage::CacheId::ZammadTickets) {
+        if self.usage.running(crate::data_usage::CacheId::ZAMMAD_TICKETS) {
             return;
         }
         let now = std::time::Instant::now();
-        let horizon = crate::zammad::retention::horizon(&self.cfg.caches, crate::calendar::time::now());
+        let horizon = crate::zammad::retention::horizon(&self.cfg.caches, crate::time::now());
         for i in 0..self.cfg.zammad_accounts.len() {
             let account = &self.cfg.zammad_accounts[i].account;
             // an account without a query has nothing to run; one that waits for a yes is not started again
@@ -85,7 +85,7 @@ impl ShaleApp {
                     self.toast(format!("Zammad “{name}”: the first sync is big and waits for your yes in Settings → Zammad"));
                 }
                 if r.clean && !r.cancelled && self.vault_root().as_deref() == Some(d.root.as_path()) && self.zammad_here() {
-                    self.vdata.settings.zammad.last_sync = crate::calendar::time::now();
+                    self.vdata.settings.zammad.last_sync = crate::time::now();
                     self.save_config();
                 }
                 if r.failed_run() {
@@ -208,11 +208,11 @@ impl ShaleApp {
     pub(super) fn zammad_start(&mut self, ctx: &Context, name: &str, confirmed: bool) {
         let (Some(root), Some(e)) = (self.vault_root(), self.cfg.zammad_accounts.iter().find(|e| e.account.name == name).cloned()) else { return };
         let c = ctx.clone();
-        if self.usage.running(crate::data_usage::CacheId::ZammadTickets) {
+        if self.usage.running(crate::data_usage::CacheId::ZAMMAD_TICKETS) {
             self.toast("The retention of the Zammad tickets is running: try again in a moment".to_string());
             return;
         }
-        let horizon = crate::zammad::retention::horizon(&self.cfg.caches, crate::calendar::time::now());
+        let horizon = crate::zammad::retention::horizon(&self.cfg.caches, crate::time::now());
         if !self.zammad.start(&self.busy, &e, Target { root: &root, settings: &self.vdata.settings, confirmed, horizon }, move || c.request_repaint()) {
             self.toast(format!("The sync of “{name}” is running already"));
         }
@@ -232,7 +232,7 @@ impl ShaleApp {
     /// `--view zammad-settings` (a screenshot run only): Settings → Zammad with a made-up account, its last result, the
     /// one computer that syncs and the form of the account with a check and a preview that came back.
     pub(crate) fn show_zammad_demo(&mut self) {
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         let queries = vec![Query { name: "VPN".into(), text: "tags:vpn".into(), paused: false }, Query { name: "Open at 2nd level".into(), text: "group.name:\"2nd Level\" AND state.name:open".into(), paused: false }];
         let account = ZammadAccount { name: "Support".into(), url: "https://helpdesk.example.com".into(), queries, ..ZammadAccount::default() };
         let entry = ZammadAccountEntry { account, secret: crate::secret::Secret::new("demo") };

@@ -43,7 +43,7 @@ pub fn of_items(items: &[Item]) -> Option<Addon> {
 /// an item with no date goes into the month of now, which its note then keeps.
 pub fn month_of_item(source: &Source) -> Month {
     // no date of its own: the month it is first written in (kept by its note from then on, ADDON-010)
-    let undated = || layout::kept_month(None, crate::calendar::time::now());
+    let undated = || layout::kept_month(None, crate::time::now());
     match source {
         Source::Email { mail, .. } => mail.date.map(layout::month_of).unwrap_or_else(undated),
         Source::Event { event, .. } => {

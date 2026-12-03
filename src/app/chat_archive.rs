@@ -179,7 +179,7 @@ impl ShaleApp {
 
     /// The consent was typed in the prompt (CHAT-400): keep it and go on with what asked for it.
     pub fn archive_consent(&mut self, account: &str, typed: &str, then: Option<Then>) {
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         let Some(entry) = self.cfg.chat_accounts.iter_mut().find(|e| e.id == account) else { return };
         if !consent::give(entry, typed, now) {
             self.toast("That is not the sentence: nothing is saved");
@@ -195,7 +195,7 @@ impl ShaleApp {
 
     /// Switch the automatic archive of a room on or off (CHAT-409). On needs the consent.
     pub fn archive_auto(&mut self, chat: &ChatRef, on: bool) {
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         let Some(entry) = self.cfg.chat_accounts.iter_mut().find(|e| e.id == chat.account) else { return };
         if on && !consent::given(entry) {
             self.chat.archive.prompt = Some(Prompt { account: chat.account.clone(), typed: String::new(), then: Some(Then::Auto(chat.clone())) });

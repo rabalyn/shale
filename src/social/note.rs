@@ -6,11 +6,11 @@
 //! `SavedPost::media` file with `media::save_bytes(vault, &m.file_name, &m.data, date)`, collects the
 //! returned paths in the same order, and passes them to `post_note`.
 
-use super::markup::{md_link, md_url, plain_text};
 use super::*;
-use crate::calendar::time as t;
+use crate::html_markdown::{md_link, md_url, plain_text};
 use crate::import::{front, header_item, list, local_stamp, safe_title, yaml};
 use crate::media;
+use crate::time as t;
 use std::path::{Path, PathBuf};
 
 /// One downloaded media file.
@@ -117,7 +117,7 @@ fn media_file_name(p: &Post, m: &Media, n: usize, content_type: Option<&str>, da
                 .into()
             })
         });
-    let ext = ext.or_else(|| super::images::sniff(data).map(String::from));
+    let ext = ext.or_else(|| crate::image_cache::sniff(data).map(String::from));
     // a program inside is never given a name that says picture or video
     let is_program = matches!(crate::opener::judge_attachment("x.png", data), crate::opener::Opening::Refused(_));
     format!("{}-{n}.{}", stem.trim_matches('.'), if is_program { "bin".into() } else { ext.unwrap_or_else(|| "bin".into()) })

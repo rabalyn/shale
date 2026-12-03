@@ -88,7 +88,7 @@ pub(crate) fn dir_of(root: &Path, folder: &str, month: Month, number: &str, note
 }
 
 fn hash_of(bytes: &[u8]) -> String {
-    crate::pdf::tex::archive::sha256_hex(bytes)
+    crate::digest::sha256_hex(bytes)
 }
 
 /// The hashes of the small images the ticket's folder holds already: the logos an earlier article brought.

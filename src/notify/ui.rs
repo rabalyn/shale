@@ -251,7 +251,7 @@ impl ShaleApp {
 
 /// "12:05" for today, the date for another day, in the local time.
 fn when(time: i64) -> String {
-    use crate::calendar::time;
+    use crate::time;
     let (day, secs) = time::utc_to_local(time);
     if day == time::today() {
         format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60)

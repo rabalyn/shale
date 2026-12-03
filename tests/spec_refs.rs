@@ -240,13 +240,15 @@ fn is_now_rows(text: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// The `.rs` files of `src/`, `tests/` and `examples/` and the `.sh` scripts of the repo as `(path from the
+/// The `.rs` files of `src/`, `tests/`, `examples/` and `crates/` and the `.sh` scripts of the repo as `(path from the
 /// repo root, text)`.
 fn source_tree(root: &Path) -> Vec<(String, String)> {
     let mut paths = Vec::new();
     files(&root.join("src"), "rs", &mut paths);
     files(&root.join("tests"), "rs", &mut paths);
     files(&root.join("examples"), "rs", &mut paths);
+    // the crates of the workspace (the protocol crate, EXT-003): their tests are named by rows too
+    files(&root.join("crates"), "rs", &mut paths);
     for dir in ["scripts", ".forgejo", ".github", "docs"] {
         files(&root.join(dir), "sh", &mut paths);
     }
@@ -586,6 +588,7 @@ fn fixture_tree() -> Vec<(String, String)> {
         ("src/pdf/tex/mod.rs", "#[path = \"../extra_tests.rs\"]\nmod extra_tests;\n"),
         ("src/pdf/tex/book.rs", "fn books_are_bound() {}\n"),
         ("src/pdf/extra_tests.rs", "fn pulled_in_by_path() {}\n"),
+        ("crates/proto/src/framing.rs", "#[cfg(test)]\nmod tests {\n    #[test]\n    fn ext_999_a_crate_test() {}\n}\n"),
         ("scripts/test-y.sh", "echo\n"),
         ("tests/spec_x.rs", "fn dev_999_first_case() {}\nfn dev_999_second_case() {}\n"),
     ]
@@ -625,6 +628,7 @@ fn dev_033_a_path_resolves_in_its_file_its_child_files_and_a_path_attribute() {
     assert_eq!(resolve(&tree, &file("pdf/tex/mod.rs", "pulled_in_by_path")), Ok(()), "a file named by #[path]");
     assert_eq!(resolve(&tree, &file("tex/book.rs", "books_are_bound")), Ok(()), "a path matched by its end");
     assert_eq!(resolve(&tree, &file("tests/spec_x.rs", "dev_999_second_case")), Ok(()));
+    assert_eq!(resolve(&tree, &file("crates/proto/src/framing.rs", "ext_999_a_crate_test")), Ok(()), "a test of a crate under crates/");
     assert_eq!(resolve(&tree, &file("engine.rs", "plays_a_clip")), Err("no fn or mod plays_a_clip in src/media/engine.rs".to_string()));
     assert_eq!(resolve(&tree, &file("media.rs", "plays_a_clip_typo")), Err("no fn or mod plays_a_clip_typo in src/media.rs".to_string()));
     assert_eq!(resolve(&tree, &file("gone.rs", "plays_a_clip")), Err("file missing".to_string()));

@@ -186,7 +186,7 @@ fn person(ui: &mut Ui, p: &Person, strong: bool, vault: &Vault, rel: &Path, out:
 /// A date of a card (EDIT-108): `text` is drawn as a link that shows the day of `stamp`
 /// (`2026-11-12 14:30`) in the calendar; a stamp that is no date is plain text.
 fn date(ui: &mut Ui, text: &str, stamp: &str, strong: bool, out: &mut Option<ReaderAction>) {
-    let Some(day) = crate::calendar::time::parse_ymd(properties::date_part(stamp)) else {
+    let Some(day) = crate::time::parse_ymd(properties::date_part(stamp)) else {
         let t = RichText::new(text);
         ui.label(if strong { t.strong().color(theme::palette().text_strong) } else { t.color(theme::palette().muted) });
         return;

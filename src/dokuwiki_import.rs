@@ -99,7 +99,7 @@ pub fn plan(source: &Path, vault_root: &Path, folder: &Path) -> Result<Plan, Str
         return Err(format!("the folder “{}” is in the vault already: choose a folder that is not there, so that nothing is replaced", rel_to_string(folder)));
     }
     let loaded = source::load(source)?;
-    let today = crate::calendar::time::civil_from_days(crate::calendar::time::today());
+    let today = crate::time::civil_from_days(crate::time::today());
     let folder_rel = rel_to_string(folder);
     let root_name = folder.file_name().and_then(|n| n.to_str()).unwrap_or("DokuWiki").to_string();
     let ids: Vec<String> = loaded.pages.iter().map(|p| p.id.clone()).collect();
@@ -160,7 +160,7 @@ pub fn plan(source: &Path, vault_root: &Path, folder: &Path) -> Result<Plan, Str
 
 /// The date of seconds since 1970 as `YYYY-MM-DD`.
 fn date_of(secs: i64) -> String {
-    let (y, m, d) = crate::calendar::time::civil_from_days(secs.div_euclid(86_400));
+    let (y, m, d) = crate::time::civil_from_days(secs.div_euclid(86_400));
     format!("{y:04}-{m:02}-{d:02}")
 }
 

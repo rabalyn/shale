@@ -8,10 +8,11 @@
 //! backend of the system (D-Bus, macOS, Windows) hooks in at `deliver` later and gets the same
 //! [`Notification`], which never holds message text (NOTIF-011).
 //!
-//! To add a source: a variant of [`Source`] (with its `label`, `plural`, `bundle_target`
-//! and `policy`), a field of [`NotifyConfig`] (its default policy), a row in the Settings tab, the
-//! registry and the descriptions of the settings file, a `showing` arm in [`showing`], and a
-//! poster that calls `notify_post`.
+//! To add a source: register a `NotifySource` (its key `<addon-id>/<name>`, `label`, `plural`,
+//! `bundle_target`, `policy` and `sound`, EXT-044; the built-in ones are in `sources::builtin`), with a
+//! field of [`NotifyConfig`] for its policy, a row in the Settings tab, the registry and the descriptions
+//! of the settings file, a `showing` arm in [`showing`], and a poster that calls `notify_post`. No
+//! enum lists the sources.
 
 pub(crate) mod calendar;
 #[cfg(test)]
@@ -28,6 +29,9 @@ mod mail_tests;
 mod sound;
 #[cfg(test)]
 mod sound_tests;
+mod sources;
+#[cfg(test)]
+mod sources_tests;
 mod store;
 mod system;
 #[cfg(target_os = "linux")]
@@ -45,6 +49,7 @@ use crate::app::{ShaleApp, View};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 pub use sound::{parse_clock, DndConfig, NotifySounds, SourceSound};
+pub use sources::Source;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -59,79 +64,6 @@ pub const MAX_ENTRIES: usize = 200;
 pub const BANNER_SECS: i64 = 8;
 /// The longest title, sender or place name shown (NOTIF-012).
 pub const MAX_TEXT: usize = 80;
-
-/// Where a notification comes from. One variant per source that is built and posts.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[serde(rename_all = "lowercase")]
-pub enum Source {
-    Tasks,
-    Calendar,
-    Feeds,
-    /// the end of a phase of the focus timer (FOCUS-016)
-    Timer,
-    Mail,
-    /// a new message of a Matrix room (CHAT-176)
-    Chat,
-}
-
-impl Source {
-    /// Every source, in the order of the Settings tab.
-    pub const ALL: [Source; 6] = [Source::Tasks, Source::Calendar, Source::Feeds, Source::Mail, Source::Chat, Source::Timer];
-
-    /// The name shown to the person.
-    pub fn label(self) -> &'static str {
-        match self {
-            Source::Tasks => "Tasks due",
-            Source::Calendar => "Calendar reminders",
-            Source::Feeds => "Feeds",
-            Source::Timer => "Focus timer",
-            Source::Mail => "New mail",
-            Source::Chat => "Chat messages",
-        }
-    }
-
-    /// What a bundle of this source's items is called: "5 <plural> in <place>".
-    fn plural(self) -> &'static str {
-        match self {
-            Source::Tasks => "tasks due",
-            Source::Calendar => "reminders",
-            Source::Feeds => "new posts",
-            Source::Timer => "phase ends",
-            Source::Mail => "new mails",
-            Source::Chat => "new messages",
-        }
-    }
-
-    /// What a click on a bundle of this source's items in `place` opens.
-    fn bundle_target(self, _place: &Place, items: &[Incoming]) -> Target {
-        match self {
-            Source::Tasks => Target::Tasks,
-            Source::Calendar => Target::Calendar,
-            Source::Feeds => feeds::bundle_target(&items[0].target),
-            Source::Mail => match items.first().map(|i| &i.target) {
-                Some(Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }) => Target::MailFolder { account: account.clone(), folder: folder.clone() },
-                _ => Target::Tasks,
-            },
-            Source::Chat => match items.first().map(|i| &i.target) {
-                Some(Target::Chat { account, room, .. }) => Target::Chat { account: account.clone(), room: room.clone(), event: None, thread: None },
-                _ => Target::Tasks,
-            },
-            Source::Timer => Target::Timer,
-        }
-    }
-
-    /// The source's policy in the settings.
-    pub fn policy(self, cfg: &NotifyConfig) -> SourcePolicy {
-        match self {
-            Source::Tasks => cfg.tasks,
-            Source::Calendar => cfg.calendar,
-            Source::Feeds => cfg.feeds,
-            Source::Timer => cfg.timer,
-            Source::Mail => cfg.mail,
-            Source::Chat => cfg.chat,
-        }
-    }
-}
 
 /// The rules of one source (NOTIF-004, NOTIF-005).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -377,7 +309,7 @@ impl Notifier {
             tasks_seen: Default::default(),
             calendar_seen: Default::default(),
             feeds_seen: Default::default(),
-            clock: Box::new(crate::calendar::time::now),
+            clock: Box::new(crate::time::now),
             player,
             last_sound: None,
             system: system(click_tx, wake.clone()),
@@ -456,7 +388,7 @@ impl Notifier {
     pub fn tick(&mut self) -> Option<Duration> {
         let now = self.now();
         let mut wait: Option<i64> = None;
-        for source in Source::ALL {
+        for source in Source::all() {
             let policy = source.policy(&self.policy);
             let Some(quiet) = self.quiet.get_mut(&source).filter(|q| !q.held.is_empty()) else { continue };
             if !policy.enabled {
@@ -648,12 +580,12 @@ impl ShaleApp {
             target,
             keys: Vec::new(),
         };
-        let task = |place: &str, title: &str, target: Target| item(Source::Tasks, None, place, title, target);
+        let task = |place: &str, title: &str, target: Target| item(Source::TASKS, None, place, title, target);
         let demo = [
             task("Garden plan", "Order the seeds", Target::NoteLine { rel: "Projects/Garden plan.md".into(), line: 4 }),
             task("Rust", "Write about ownership", Target::NoteLine { rel: "Rust.md".into(), line: 2 }),
-            item(Source::Calendar, None, "Work", "Team meeting", Target::Calendar),
-            Incoming { count: 5, ..item(Source::Mail, Some("Work"), "INBOX", "5 new mails in INBOX (Work)", Target::MailFolder { account: "work".into(), folder: "INBOX".into() }) },
+            item(Source::CALENDAR, None, "Work", "Team meeting", Target::Calendar),
+            Incoming { count: 5, ..item(Source::MAIL, Some("Work"), "INBOX", "5 new mails in INBOX (Work)", Target::MailFolder { account: "work".into(), folder: "INBOX".into() }) },
             Incoming { count: 3, ..task("Tasks", "3 tasks due today, 1 overdue", Target::Tasks) },
         ];
         for d in demo {
@@ -664,8 +596,8 @@ impl ShaleApp {
         }
         // the banner of a view of a single source is its newest entry, else the very newest
         let banner_source = match view {
-            "notification-calendar" => Some(Source::Calendar),
-            "notification-mail" => Some(Source::Mail),
+            "notification-calendar" => Some(Source::CALENDAR),
+            "notification-mail" => Some(Source::MAIL),
             _ => None,
         };
         if view == "notifications" || view == "notification-dnd" {

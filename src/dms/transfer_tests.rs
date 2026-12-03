@@ -51,7 +51,7 @@ fn dms_016_a_download_is_the_archived_pdf_into_a_private_temporary_file_and_neve
     let blob = c.download(12, "Mietvertrag 2026", MAX_FILE_BYTES).unwrap();
     assert_eq!(fake.requests()[0].target, "/api/documents/12/download/", "the archived file: no `original` parameter");
     assert_eq!(blob.len, PDF.len() as u64);
-    assert_eq!(blob.sha256, crate::pdf::tex::archive::sha256_hex(PDF));
+    assert_eq!(blob.sha256, crate::digest::sha256_hex(PDF));
     assert!(blob.path.starts_with(dir.path().join("spool")), "in the private folder");
     assert_eq!(std::fs::read(&blob.path).unwrap(), PDF);
     #[cfg(unix)]
@@ -161,7 +161,7 @@ fn dms_020_the_checksum_is_asked_first_and_a_duplicate_sends_nothing_unless_the_
     let dir = test_dir::TestDir::new("dms-020");
     let (c, _) = client_for(&fake, &dir);
     let file = scan(&dir, "a.pdf");
-    let sha = crate::pdf::tex::archive::sha256_hex(b"%PDF-1.4 a scanned letter");
+    let sha = crate::digest::sha256_hex(b"%PDF-1.4 a scanned letter");
     assert_eq!(c.upload_file(&file, &UploadMeta::default(), &no_cancel()).unwrap(), Uploaded::Duplicate { id: 9, title: "Already there".into() });
     let seen = fake.requests();
     assert_eq!(seen.len(), 1, "only the lookup: {seen:?}");

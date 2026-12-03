@@ -135,7 +135,7 @@ pub fn start(busy: &Busy, base: &str, token: Secret, abs: PathBuf, meta: UploadM
             }
             let client = Client::new(&base, token)?;
             let bytes = crate::limits::read_capped(&abs, MAX_FILE_BYTES).map_err(|e| Error::Refused(format!("the file cannot be read: {e}")))?;
-            let sha256 = crate::pdf::tex::archive::sha256_hex(&bytes);
+            let sha256 = crate::digest::sha256_hex(&bytes);
             drop(bytes);
             client.upload_file(&BlobHandle { path: abs }, &meta, &cancel.flag()).map(|u| (u, sha256))
         },

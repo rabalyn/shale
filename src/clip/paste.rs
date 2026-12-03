@@ -29,7 +29,7 @@ pub fn paste_markdown(html: &str, root: &Path, now: i64) -> Result<String, Canno
     });
     let clip = Clip { version: VERSION, action: Action::Save, scope: Scope::Selection, url: String::new(), title: String::new(), html: html.to_string(), skipped: false, images: found };
     // the pasted pictures are the person's own files: the media folder of the vault (EDIT-003, VAULT-053), not an addon
-    let date = crate::calendar::time::civil_from_days(crate::calendar::time::utc_to_local(now).0);
+    let date = crate::time::civil_from_days(crate::time::utc_to_local(now).0);
     let media_dir = crate::media::MediaFolder::load(root).rel_dir(date);
     let (body, _images) = render_body(root, &clip, &media_dir)?;
     Ok(body.trim().to_string())

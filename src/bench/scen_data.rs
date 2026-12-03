@@ -161,7 +161,7 @@ fn calendar_load(fx: &mut Fixtures) -> Body {
 fn calendar_occurrences(fx: &mut Fixtures) -> Body {
     let dir = fx.scratch("calendar-occ");
     let store = CalendarStore::new(vec![calendar_source(&dir, fx.scale.events)], dir);
-    let from = crate::calendar::time::days_from_civil(2026, 1, 1);
+    let from = crate::time::days_from_civil(2026, 1, 1);
     // a year that shifts by a day each time: the store keeps the ranges it made, this measures making one
     let mut shift = 0;
     Box::new(move || {
@@ -197,7 +197,7 @@ fn social_markup(fx: &mut Fixtures) -> Body {
     let html: Vec<String> = (0..fx.scale.posts).map(gen::post_html).collect();
     Box::new(move || {
         for h in &html {
-            black_box(crate::social::markup::html_to_markdown(h));
+            black_box(crate::html_markdown::html_to_markdown(h));
         }
     })
 }

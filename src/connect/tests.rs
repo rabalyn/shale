@@ -1,0 +1,234 @@
+//! The host-opened connections (EXT-018, EXT-042): grants, host-added credentials, refused credential headers,
+//! credentials never in what comes back, and an IMAP stream that is logged in.
+
+use super::http::{request, HttpRequest};
+use super::*;
+use crate::http_curl::tests::{closed_port, has_curl, mock_http, mock_http_with};
+
+/// A password that must never show up anywhere an extension can see.
+const MARKER: &str = "pw-MARKER-4711";
+
+fn basic() -> Credentials {
+    Credentials::Basic { user: "ada".into(), password: MARKER.into() }
+}
+
+fn account(base: &str, credentials: Credentials) -> ConnectAccount {
+    ConnectAccount { grant: Grant::new().own_url(base).unwrap(), credentials }
+}
+
+// spec: EXT-042
+#[test]
+fn ext_042_a_grant_allows_its_hosts_and_ports_only() {
+    let g = Grant::new().own("Dav.Example.com.", &[443, 8443]).extra("cdn.example.net", &[443]);
+    assert!(g.check("dav.example.com", 443).is_ok() && g.check("DAV.example.com", 8443).is_ok(), "case and a trailing dot do not matter");
+    assert!(g.check("cdn.example.net", 443).is_ok());
+    let other = g.check("evil.example.org", 443).unwrap_err();
+    assert!(other.contains("evil.example.org") && other.contains("may not connect"), "{other}");
+    let port = g.check("dav.example.com", 80).unwrap_err();
+    assert!(port.contains("port 80") && port.contains("not granted"), "{port}");
+    assert!(g.check("example.com", 443).is_err() && g.check("sub.dav.example.com", 443).is_err(), "a name is matched whole");
+    assert!(g.is_own("dav.example.com", 443) && !g.is_own("cdn.example.net", 443) && !g.is_own("evil.example.org", 443));
+    assert_eq!(Grant::new().own_url("https://h.example:8443/x").unwrap(), Grant::new().own("h.example", &[8443]));
+    assert_eq!(Grant::new().own_url("http://[::1]:5232/").unwrap(), Grant::new().own("[::1]", &[5232]));
+    assert!(Grant::new().own_url("ftp://h/").is_err());
+}
+
+// spec: EXT-042
+#[test]
+fn ext_042_a_request_for_another_host_or_port_is_refused_before_anything_is_opened() {
+    let acct = ConnectAccount { grant: Grant::new().own("dav.example.com", &[443]), credentials: basic() };
+    for url in ["https://evil.example.org/", "https://dav.example.com:8443/", "https://sub.dav.example.com/"] {
+        let e = request(&acct, &HttpRequest::new("GET", url)).unwrap_err();
+        assert!(e.contains("may not connect"), "{url}: {e}");
+        assert!(!e.contains(MARKER) && !e.contains("ada"), "{e}");
+    }
+    // the address rules of the HTTP client hold as well: no plain http to another computer
+    let e = request(&acct, &HttpRequest::new("GET", "http://dav.example.com/")).unwrap_err();
+    assert!(e.contains("https"), "{e}");
+}
+
+// spec: EXT-042, SEC-070
+#[test]
+fn ext_042_a_credential_header_of_the_caller_is_refused_in_any_case() {
+    let acct = account("http://127.0.0.1:1/", Credentials::bearer("tok"));
+    for name in ["Authorization", "authorization", "AUTHORIZATION", "Cookie", "Proxy-Authorization", " Authorization "] {
+        let e = request(&acct, &HttpRequest::new("GET", "http://127.0.0.1:1/").header(name, "Bearer stolen")).unwrap_err();
+        assert!(e.contains("carries a login"), "{name}: {e}");
+        assert!(!e.contains("stolen"), "{e}");
+    }
+    for name in ["", "Bad Name", "X:Y", "X\r\nY"] {
+        let e = request(&acct, &HttpRequest::new("GET", "http://127.0.0.1:1/").header(name, "v")).unwrap_err();
+        assert!(e.contains("not a header name"), "{name:?}: {e}");
+    }
+    let e = request(&acct, &HttpRequest::new("GET", "http://127.0.0.1:1/").header("X-A", "a\r\nAuthorization: x")).unwrap_err();
+    assert!(e.contains("line break"), "{e}");
+}
+
+// spec: EXT-042
+#[test]
+fn ext_042_basic_credentials_are_added_by_the_host_and_never_come_back() {
+    if !has_curl() {
+        return;
+    }
+    let want = format!("Authorization: Basic {}", crate::encoding::base64_encode(format!("ada:{MARKER}").as_bytes()));
+    let (base, h) = mock_http(1, move |m, p, headers, body| {
+        assert!(headers.contains(&want), "{headers}");
+        assert!(headers.contains("Depth: 1") && body == "<q/>" && m == "PROPFIND" && p == "/cal", "{m} {p} {headers} {body}");
+        (207, "<multistatus/>".into())
+    });
+    let r = request(&account(&base, basic()), &HttpRequest::new("PROPFIND", &format!("{base}/cal")).header("Depth", "1").body("<q/>")).unwrap();
+    assert_eq!((r.status, r.body.as_slice()), (207, b"<multistatus/>".as_slice()));
+    assert!(r.headers.iter().any(|(k, v)| k == "Content-Type" && v == "application/xml"), "{:?}", r.headers);
+    h.join().unwrap();
+    let shown = format!("{r:?}");
+    assert!(!shown.contains(MARKER) && !shown.to_lowercase().contains("authorization"), "{shown}");
+}
+
+// spec: EXT-042
+#[test]
+fn ext_042_a_bearer_token_is_asked_for_at_each_request_and_added() {
+    if !has_curl() {
+        return;
+    }
+    let (base, h) = mock_http(2, |_, path, headers, _| {
+        let low = headers.to_ascii_lowercase();
+        let want = if path == "/one" { "authorization: bearer token-1" } else { "authorization: bearer token-2" };
+        assert!(low.contains(want), "{path}: {headers}");
+        (200, "{}".into())
+    });
+    let n = std::sync::atomic::AtomicUsize::new(0);
+    let n = Arc::new(n);
+    let counter = n.clone();
+    let acct = account(&base, Credentials::Bearer(Arc::new(move || Ok(Zeroizing::new(format!("token-{}", counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1))))));
+    assert_eq!(request(&acct, &HttpRequest::new("GET", &format!("{base}/one"))).unwrap().status, 200);
+    assert_eq!(request(&acct, &HttpRequest::new("GET", &format!("{base}/two"))).unwrap().status, 200);
+    h.join().unwrap();
+    // a token that cannot be fetched, or holds a line break, is an error in words
+    let broken = account(&base, Credentials::Bearer(Arc::new(|| Err("sign in again".into()))));
+    assert_eq!(request(&broken, &HttpRequest::new("GET", &format!("{base}/x"))).unwrap_err(), "sign in again");
+    let e = request(&account(&base, Credentials::bearer("a\r\nX: y")), &HttpRequest::new("GET", &format!("{base}/x"))).unwrap_err();
+    assert!(e.contains("line breaks") && !e.contains("X: y"), "{e}");
+}
+
+// spec: EXT-042, SEC-070
+#[test]
+fn ext_042_a_failed_request_and_the_debug_text_of_everything_hold_no_credential() {
+    let closed = closed_port();
+    let base = format!("http://127.0.0.1:{}", closed.port);
+    for credentials in [basic(), Credentials::bearer(MARKER)] {
+        let acct = account(&base, credentials);
+        let e = request(&acct, &HttpRequest::new("POST", &format!("{base}/x")).body(&format!("client_secret={MARKER}"))).unwrap_err();
+        assert!(!e.contains(MARKER), "{e}");
+        let shown = format!("{acct:?} {:?}", HttpRequest::new("POST", &base).body(MARKER));
+        assert!(!shown.contains(MARKER), "{shown}");
+    }
+}
+
+// spec: EXT-042
+#[test]
+fn ext_042_a_redirect_is_followed_on_the_same_server_and_refused_off_the_grant() {
+    if !has_curl() {
+        return;
+    }
+    // inside the grant: followed, and the login goes along on the same server
+    let (base, h) = mock_http_with(2, |_, path, headers, _| {
+        assert!(headers.to_ascii_lowercase().contains("authorization: bearer tok"), "{path}: {headers}");
+        if path == "/a" {
+            (302, "Location: /b\r\n".into(), String::new())
+        } else {
+            (200, String::new(), "arrived".into())
+        }
+    });
+    let r = request(&account(&base, Credentials::bearer("tok")), &HttpRequest::new("GET", &format!("{base}/a"))).unwrap();
+    assert_eq!((r.status, r.body.as_slice(), r.url.as_str()), (200, b"arrived".as_slice(), format!("{base}/b").as_str()));
+    h.join().unwrap();
+    // off the grant (another port of this computer): refused, nothing is sent there
+    let closed = closed_port();
+    let off = format!("http://127.0.0.1:{}/steal", closed.port);
+    let (base, h) = mock_http_with(1, move |_, _, _, _| (302, format!("Location: {off}\r\n"), String::new()));
+    let e = request(&account(&base, Credentials::bearer("tok")), &HttpRequest::new("GET", &format!("{base}/a"))).unwrap_err();
+    assert!(e.contains("may not connect") && e.contains("not granted"), "{e}");
+    h.join().unwrap();
+    // inside the grant but another server of the account: the login is not sent along
+    let closed = closed_port();
+    let second = format!("http://127.0.0.1:{}", closed.port);
+    let (base, h) = mock_http_with(1, {
+        let second = second.clone();
+        move |_, _, _, _| (302, format!("Location: {second}/next\r\n"), String::new())
+    });
+    let acct = ConnectAccount { grant: Grant::new().own_url(&base).unwrap().own_url(&second).unwrap(), credentials: Credentials::bearer("tok") };
+    let e = request(&acct, &HttpRequest::new("GET", &format!("{base}/a"))).unwrap_err();
+    assert!(e.contains("does not send your login to another server"), "{e}");
+    h.join().unwrap();
+    // not following: the redirect comes back as it is, with its address
+    let (base, h) = mock_http_with(1, |_, _, _, _| (302, "Location: /b\r\n".into(), String::new()));
+    let mut req = HttpRequest::new("GET", &format!("{base}/a"));
+    req.follow = false;
+    let r = request(&account(&base, Credentials::None), &req).unwrap();
+    assert_eq!(r.status, 302);
+    assert!(r.headers.contains(&("Location".to_string(), "/b".to_string())), "{:?}", r.headers);
+    h.join().unwrap();
+}
+
+// spec: EXT-042
+#[test]
+fn ext_042_a_host_that_is_not_the_accounts_own_gets_no_login_and_no_body() {
+    if !has_curl() {
+        return;
+    }
+    let (base, h) = mock_http(1, |_, _, headers, _| {
+        assert!(!headers.to_ascii_lowercase().contains("authorization"), "{headers}");
+        (200, "{}".into())
+    });
+    let o = crate::http_curl::Origin::parse(&base).unwrap();
+    let acct = ConnectAccount { grant: Grant::new().extra(&o.host, &[o.port]), credentials: Credentials::bearer("tok") };
+    assert_eq!(request(&acct, &HttpRequest::new("GET", &format!("{base}/x"))).unwrap().status, 200);
+    h.join().unwrap();
+    let e = request(&acct, &HttpRequest::new("POST", &format!("{base}/x")).body("data")).unwrap_err();
+    assert!(e.contains("only to the account's own server"), "{e}");
+}
+
+// spec: EXT-018, EXT-042, SEC-070
+#[test]
+fn ext_018_an_imap_stream_comes_back_logged_in_and_the_extension_can_select() {
+    use crate::config::MailSecurity;
+    use crate::connect::stream::{self, Kind, StreamAccount};
+    use crate::mail::host_connect::ImapLogin;
+    use crate::mail::imap_fake_tests::{server_cert, FakeServer};
+    use crate::mail::imap_sync::{AuthFactory, PasswordAuth};
+    use std::io::{Read, Write};
+
+    let server = FakeServer::start(MailSecurity::ImplicitTls);
+    server.state().password = MARKER.into();
+    server.state().add_folder("INBOX", &[]);
+    let port = server.settings().port;
+    let factory = |password: &'static str| -> crate::mail::host_connect::Factory { Arc::new(move |_, _| Ok(Arc::new(PasswordAuth { user: "ada".into(), password: password.into() }) as Arc<dyn AuthFactory>)) };
+    let acct = |password: &'static str| StreamAccount { grant: Grant::new().own("localhost", &[port]), login: Arc::new(ImapLogin::with(MailSecurity::ImplicitTls, factory(password), server_cert())) };
+
+    let mut s = stream::open(&acct(MARKER), Kind::Imap, "localhost", port).unwrap();
+    s.write_all(b"a1 SELECT INBOX\r\n").unwrap();
+    s.flush().unwrap();
+    let mut seen = String::new();
+    let mut buf = [0u8; 512];
+    while !seen.contains("a1 OK") {
+        let n = s.read(&mut buf).unwrap();
+        assert!(n > 0, "the server closed the stream: {seen}");
+        seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+    }
+    assert!(seen.contains("EXISTS") && seen.contains("READ-WRITE"), "{seen}");
+    drop(s);
+    let verbs = server.state().verbs();
+    assert!(verbs.iter().any(|v| v.starts_with("AUTHENTICATE") || v.starts_with("LOGIN")), "the host signed in: {verbs:?}");
+
+    // refused before any connection is made
+    let before = server.state().connections;
+    let e = stream::open(&acct(MARKER), Kind::Imap, "evil.example", port).err().unwrap();
+    assert!(e.contains("may not connect"), "{e}");
+    let e = stream::open(&acct(MARKER), Kind::Imap, "localhost", port.wrapping_add(1)).err().unwrap();
+    assert!(e.contains("not granted"), "{e}");
+    assert_eq!(server.state().connections, before, "nothing was opened");
+
+    // a wrong password is an error in words that does not repeat it
+    let e = stream::open(&acct("WRONG-MARKER"), Kind::Imap, "localhost", port).err().unwrap();
+    assert!(e.contains("sign-in failed") && !e.contains("WRONG-MARKER") && !e.contains(MARKER), "{e}");
+}

@@ -19,12 +19,12 @@ struct Setup {
     _dir: test_dir::TestDir,
     ctx: Context,
     chat: ChatRef,
-    _pin: crate::calendar::time::PinGuard,
+    _pin: crate::time::PinGuard,
 }
 
 /// A window with a vault, the demo account, and the Development room loaded.
 fn setup(tag: &str) -> Setup {
-    let pin = crate::calendar::time::pin_now(NOW);
+    let pin = crate::time::pin_now(NOW);
     let (mut app, dir) = test_app(tag);
     let ctx = Context::default();
     crate::theme::install_fonts(&ctx);

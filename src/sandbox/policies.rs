@@ -272,6 +272,26 @@ pub fn mermaid_layout(exe: &Path, cache_home: &Path) -> Policy {
     p
 }
 
+// ---------------------------------------------------------------- extension helpers (EXT-031)
+
+/// An extension's helper process `shale-source-<id>` (EXT-001, EXT-031): reads the system and its own install folder
+/// (`exe`'s), reads and writes only its data folder `data` (`<data>/shale/addons/<id>/`, EXT-022); no vault, no note,
+/// no configuration or key of Shale, no unix socket, no other process (the seccomp filter), an empty environment (the
+/// caller adds the few variables a helper gets). The network is the manifest's `capabilities.network` (EXT-009):
+/// `network` allows it, `ports` narrows it to those TCP ports where the system can name ports (none: any port).
+// built for tests only, like `crate::extension`, until the first extension starts a helper
+#[cfg(test)]
+pub fn extension_helper(exe: &Path, data: &Path, network: bool, ports: &[u16]) -> Policy {
+    let mut p = base(exe);
+    let data = std::path::absolute(data).unwrap_or_else(|_| data.to_path_buf());
+    p.read.push(data.clone());
+    p.write.push(data);
+    p.network = network;
+    p.ports = if network { ports.to_vec() } else { Vec::new() };
+    p.env = Env::Clean(Vec::new());
+    p
+}
+
 // ---------------------------------------------------------------- GnuPG (SEC-060, SEC-043, SEC-053)
 
 /// What `gpgconf --list-dirs` says about the GnuPG of a home: the folders that a confined `gpg` or `gpgsm` needs

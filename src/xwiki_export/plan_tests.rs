@@ -111,7 +111,7 @@ fn xwiki_023_the_media_of_a_chosen_note_are_its_attachments_and_the_title_comes_
     let names: Vec<&str> = one.attachments.iter().map(|a| a.name.as_str()).collect();
     assert_eq!(names, ["pic.png", "doc.pdf"], "each file once, only what the note names");
     assert_eq!(std::fs::read(&one.attachments[0].file).unwrap(), b"PNG");
-    assert_eq!(one.attachments[0].hash, crate::pdf::tex::archive::sha256_hex(b"PNG"));
+    assert_eq!(one.attachments[0].hash, crate::digest::sha256_hex(b"PNG"));
     assert!(one.content.contains("[[image:pic.png]]") && one.content.contains("[[image:pic.png||width=\"120\"]]") && one.content.contains("[[doc.pdf>>attach:doc.pdf]]"), "{}", one.content);
     let two = p.pages.iter().find(|p| p.page.reference() == "vault.N.Two.WebHome").unwrap();
     assert_eq!((two.title.as_str(), two.attachments.len()), ("Two", 0), "the file name is the title of a note that has none");

@@ -23,14 +23,14 @@ pub const DATA_DIR: &str = "data";
 /// The month of the UTC instant `utc` (seconds since 1970) in this computer's time zone
 /// (ADDON-010): 00:30 on the 1st at local time is that month, whatever the zone is.
 pub fn month_of(utc: i64) -> Month {
-    let (days, _) = crate::calendar::time::utc_to_local(utc);
-    let (y, m, _) = crate::calendar::time::civil_from_days(days);
+    let (days, _) = crate::time::utc_to_local(utc);
+    let (y, m, _) = crate::time::civil_from_days(days);
     (y, m)
 }
 
 /// The month of now, in this computer's time zone.
 pub fn current_month() -> Month {
-    month_of(crate::calendar::time::now())
+    month_of(crate::time::now())
 }
 
 /// The month an item with no date of its own goes to (ADDON-010): the one it was first written

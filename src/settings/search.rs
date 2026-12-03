@@ -15,7 +15,7 @@ impl ShaleApp {
         crate::theme::hint(ui, "A search without a prefix looks in and lists these sources. The buttons above the results change what is listed for a moment (a click) or this selection (Shift+click).");
         let selection = self.cfg.search.selection();
         anchor(ui, "search.sources", |ui| {
-            for kind in Kind::ALL {
+            for kind in Kind::all() {
                 let mut on = selection.contains(kind);
                 // the last source stays: a search with no source finds nothing
                 let r = crate::clickable::pointer(ui.add_enabled(!on || selection.toggled(kind).is_some(), egui::Checkbox::new(&mut on, kind.group())));
@@ -45,25 +45,24 @@ impl ShaleApp {
         );
         let id = Id::unique("settings-search-prefixes");
         let cfg = &self.cfg.search;
-        let (mut letters, mut error): ([String; 4], Option<String>) = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_else(|| ([cfg.prefix_notes.clone(), cfg.prefix_mail.clone(), cfg.prefix_posts.clone(), cfg.prefix_chat.clone()], None));
+        let (mut letters, mut error): (Vec<String>, Option<String>) = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_else(|| (cfg.prefix_letters(), None));
         if error.is_none() {
             // follows the settings file when it is edited there
-            letters = [cfg.prefix_notes.clone(), cfg.prefix_mail.clone(), cfg.prefix_posts.clone(), cfg.prefix_chat.clone()];
+            letters = cfg.prefix_letters();
         }
         let mut edited = false;
         anchor(ui, "search.prefixes", |ui| {
             ui.horizontal(|ui| {
-                for (label, letter) in ["Notes", "Mail", "Posts", "Chat"].into_iter().zip(letters.iter_mut()) {
-                    ui.label(label);
+                for (kind, letter) in Kind::all().zip(letters.iter_mut()) {
+                    ui.label(kind.group());
                     edited |= ui.add(egui::TextEdit::singleline(letter).desired_width(24.0)).changed();
                 }
             });
         });
         if edited {
-            match check_prefixes(&letters[0], &letters[1], &letters[2], &letters[3]) {
+            match check_prefixes(&letters.iter().map(String::as_str).collect::<Vec<_>>()) {
                 Ok(_) => {
-                    let c = &mut self.cfg.search;
-                    [c.prefix_notes, c.prefix_mail, c.prefix_posts, c.prefix_chat] = letters.clone().map(|l| l.trim().to_string());
+                    self.cfg.search.set_prefix_letters(&letters);
                     error = None;
                     changed = true;
                 }

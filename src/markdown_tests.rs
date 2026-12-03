@@ -878,7 +878,7 @@ fn edit_164_a_footnote_continues_on_lines_indented_by_two_spaces_or_more() {
 // spec: TASK-007
 #[test]
 fn task_007_a_tick_keeps_a_custom_mark_and_stamps_it_done_and_an_untick_takes_the_stamp_away() {
-    let _pin = crate::calendar::time::pin_now(1_795_694_400); // 2026-11-26
+    let _pin = crate::time::pin_now(1_795_694_400); // 2026-11-26
     let text = "- [?] ask\n- [!] urgent  \r\n- [-] dropped 📅 2026-12-01\n- [/] half\n- [x] done\n- [ ] open\n- [?] last";
     let tasks = find_tasks(text);
     let state: Vec<_> = tasks.iter().map(|t| (t.done, t.kind, t.open())).collect();

@@ -276,7 +276,7 @@ fn list(dir: &Path) -> Result<Vec<(String, bool)>, String> {
 /// downloaded (possibly days ago): a file that changed since is refused (UPD-027).
 fn read_verified(staged: &Staged) -> Result<Vec<u8>, String> {
     let bytes = crate::fsutil::read(&staged.archive).map_err(|e| io_err("could not read", &staged.archive, e))?;
-    if crate::pdf::tex::archive::sha256_hex(&bytes) != staged.sha256 {
+    if crate::digest::sha256_hex(&bytes) != staged.sha256 {
         return Err(format!("{} changed after it was checked, so it is not installed. Download the update again.", staged.archive.display()));
     }
     Ok(bytes)

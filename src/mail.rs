@@ -2,7 +2,8 @@
 //! encoded words, multipart bodies, base64 / quoted-printable, charsets, attachment names
 //! (also RFC 2231), and turning HTML-only mails into plain text.
 
-use crate::calendar::time as t;
+use crate::encoding::base64_decode;
+use crate::time as t;
 
 pub(crate) mod agent_cache;
 pub(crate) mod compose;
@@ -14,6 +15,9 @@ pub(crate) mod dialog;
 #[cfg(test)]
 mod env_tests;
 pub(crate) mod gpg;
+// the IMAP sign-in for `connect::stream` (EXT-042): nothing opens a stream for an extension yet, so only the tests build it
+#[cfg(test)]
+pub(crate) mod host_connect;
 pub(crate) mod imap_client;
 #[cfg(test)]
 pub(crate) mod imap_fake_tests;
@@ -92,35 +96,6 @@ pub struct Mail {
 }
 
 // ---------------------------------------------------------------- small decoders
-
-pub fn base64_decode(s: &[u8]) -> Vec<u8> {
-    let val = |c: u8| -> Option<u32> {
-        Some(match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            _ => return None,
-        } as u32)
-    };
-    let mut out = Vec::with_capacity(s.len() * 3 / 4);
-    let (mut acc, mut bits) = (0u32, 0u32);
-    for &c in s {
-        if c == b'=' {
-            break;
-        }
-        let Some(v) = val(c) else { continue };
-        acc = (acc << 6) | v;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    out
-}
 
 fn hex(c: u8) -> Option<u8> {
     (c as char).to_digit(16).map(|v| v as u8)
@@ -1226,7 +1201,7 @@ Text\r\n\
     #[test]
     fn decoded_header_words_hold_no_line_breaks_or_invisible_characters() {
         // base64 of "Eve\r\nBcc: x\u{202E}y\u{200B}"
-        let word = format!("=?utf-8?B?{}?=", crate::mail::imap_client::base64_encode("Eve\r\nBcc: x\u{202E}y\u{200B}".as_bytes()));
+        let word = format!("=?utf-8?B?{}?=", crate::encoding::base64_encode("Eve\r\nBcc: x\u{202E}y\u{200B}".as_bytes()));
         assert_eq!(decode_words(&word), "Eve  Bcc: xy");
     }
 }

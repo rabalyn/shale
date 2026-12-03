@@ -110,7 +110,7 @@ impl Resolver for PlanResolver<'_> {
             }
             _ => crate::fsutil::read(&abs).ok()?,
         };
-        let hash = crate::pdf::tex::archive::sha256_hex(&bytes);
+        let hash = crate::digest::sha256_hex(&bytes);
         let mut name = names::attachment_name(&rel.file_name()?.to_string_lossy());
         // two files of one name on one page: the second one gets a short piece of its hash
         if let Some(other) = self.attachments.iter().find(|a| a.name == name) {

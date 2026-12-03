@@ -143,8 +143,8 @@ fn iso_seconds(s: &str) -> String {
 /// The time in this computer's zone for the heading of an article.
 fn local_time(s: &str) -> String {
     let Some(secs) = parse_iso_utc(s) else { return s.trim().to_string() };
-    let (days, sod) = crate::calendar::time::utc_to_local(secs);
-    let (y, m, d) = crate::calendar::time::civil_from_days(days);
+    let (days, sod) = crate::time::utc_to_local(secs);
+    let (y, m, d) = crate::time::civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", sod / 3600, sod % 3600 / 60)
 }
 
@@ -491,7 +491,7 @@ fn without_inline_files(text: &str) -> String {
 }
 
 fn fingerprint(owned: &str) -> String {
-    let h = crate::pdf::tex::archive::sha256_hex(owned.as_bytes());
+    let h = crate::digest::sha256_hex(owned.as_bytes());
     h[..32].to_string()
 }
 

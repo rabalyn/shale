@@ -65,12 +65,12 @@ Consequences:
 
 ### 2.2 The core depends on the sources, not only the other way round
 
-Generic services live inside source modules today and must move to the core before any source can leave:
+Generic services live inside source modules today and must move to the core before any source can leave (the HTTP client moved in #868; the OAuth listener and PKCE, the small helpers, the secrets layer, HTML to Markdown and the image cache moved in #984, EXT-040; the clock follows in #985):
 
 | Service | Where it lives now | Other users |
 |---|---|---|
 | HTTP client (system `curl`, URL and redirect policy, size caps) | `calendar::dav::request_*`, `check_url`, `Origin` | social, gitsync wizard, link preview, mail OAuth, opener |
-| Clock and time zones, frozen test clock | `calendar::time` | ~30 files |
+| Clock and time zones, frozen test clock | `time` (moved in #985, EXT-041; was `calendar::time`) | ~30 files |
 | OAuth loopback listener, PKCE, `sha256` | `mail::oauth::Loopback` | Matrix sign-in, clipper |
 | `random_hex`, `base64_*`, `today_string`, `display_name` | `mail::*` | gitsync, clipper, update/sshsig, vault trash, import |
 | Calendar types inside the secrets layer | `secrets.rs:23` | config |

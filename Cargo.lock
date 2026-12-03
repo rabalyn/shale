@@ -7270,6 +7270,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "shale-source-protocol",
  "skrifa 0.49.0",
  "symphonia",
  "syntect",
@@ -7291,6 +7292,14 @@ dependencies = [
  "winit",
  "zbus",
  "zeroize",
+]
+
+[[package]]
+name = "shale-source-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

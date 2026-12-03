@@ -132,8 +132,8 @@ pub struct View<'a> {
 
 /// "2026-11-28 17:28" in this computer's time zone.
 pub fn when(secs: i64) -> String {
-    let (days, sod) = crate::calendar::time::utc_to_local(secs);
-    let (y, m, d) = crate::calendar::time::civil_from_days(days);
+    let (days, sod) = crate::time::utc_to_local(secs);
+    let (y, m, d) = crate::time::civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", sod / 3600, sod % 3600 / 60)
 }
 

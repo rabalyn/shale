@@ -628,7 +628,7 @@ fn sync_fills_the_folders_the_list_and_the_reading_pane_and_attachments_are_save
 
 /// A mail with one attachment of `data` called `name`, written with the content type `mime`.
 fn with_sound(subject: &str, name: &str, mime: &str, data: &[u8]) -> Vec<u8> {
-    let b64 = crate::mail::imap_client::base64_encode(data);
+    let b64 = crate::encoding::base64_encode(data);
     format!("From: Carol <carol@x.de>\r\nTo: ada@example.com\r\nSubject: {subject}\r\nDate: 12 Nov 2026 09:00:00 +0100\r\nMessage-ID: <{}@fake>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b1\"\r\n\r\n--b1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nListen to this.\r\n--b1\r\nContent-Type: {mime}; name=\"{name}\"\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{b64}\r\n--b1--\r\n", subject.replace(' ', "-")).into_bytes()
 }
 
@@ -3531,7 +3531,7 @@ impl W {
     /// The same with the text of the mail and the words of the server (or of the connection) given.
     fn put_in_outbox_with(&mut self, subject: &str, kind: u8, body: &str, error: &str) {
         let ob = Outbox::new(&self.app.mail.root);
-        let real = crate::calendar::time::now();
+        let real = crate::time::now();
         let d = crate::mail::outbox::tests::draft(&self.account.id, subject, body);
         let b = crate::mail::compose::build(&d, &crate::mail::compose::BuildOptions { now: real, ..Default::default() }).unwrap();
         ob.queue(&d, &b, real, real + 3600, "2026-11-14").unwrap();

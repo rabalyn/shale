@@ -13,10 +13,10 @@ use super::client::{iso_utc, parse_iso_utc};
 use super::note;
 use super::state;
 use super::sync::{notes_below, HEADER_BYTES, MY_EDIT};
-use crate::calendar::time;
 use crate::config::{CacheRetention, ZammadAction};
 use crate::data_usage::Freed;
 use crate::source_folders::Source;
+use crate::time;
 use crate::vault_state::{VaultSettings, Versioned};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -215,7 +215,7 @@ fn salt(root: &Path) -> Result<String, String> {
             return Ok(s.trim().to_string());
         }
     }
-    let fresh = crate::mail::compose::random_hex(16);
+    let fresh = crate::random::random_hex(16);
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
     }
@@ -294,7 +294,7 @@ fn anonymize_note(root: &Path, place: &Place, n: &TicketNote, salt: &str, date: 
 /// The pseudonym of a name, an address or a number: `Person-` and six hex digits of a hash with the vault's salt, the same
 /// everywhere in the vault for the same value (ZAM-048).
 pub(crate) fn pseudonym(salt: &str, value: &str) -> String {
-    format!("Person-{}", &crate::pdf::tex::archive::sha256_hex(format!("{salt}\0{}", value.trim().to_lowercase()).as_bytes())[..6])
+    format!("Person-{}", &crate::digest::sha256_hex(format!("{salt}\0{}", value.trim().to_lowercase()).as_bytes())[..6])
 }
 
 fn unquote(v: &str) -> &str {

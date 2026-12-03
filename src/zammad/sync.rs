@@ -351,7 +351,7 @@ impl Ctx<'_> {
     /// The month of the ticket's creation, which dates its note and its files (ZAM-050, ADDON-010); a ticket
     /// without a readable creation time (Zammad always gives one) has no date of its own: the month it is first written in (`kept_month`).
     fn month(t: &Ticket) -> Month {
-        note::month_of_created(t.raw["created_at"].as_str().unwrap_or("")).unwrap_or_else(|| layout::kept_month(None, crate::calendar::time::now()))
+        note::month_of_created(t.raw["created_at"].as_str().unwrap_or("")).unwrap_or_else(|| layout::kept_month(None, crate::time::now()))
     }
 
     /// The path of the note of a ticket that has none: `<folder>/<YYYY>/<MM>/<number> <title>.md` of its creation
@@ -417,7 +417,7 @@ pub(crate) fn run(run: &Run, mut progress: impl FnMut(usize, usize)) -> RunResul
         let text = if qs.seeded { query::since(&q.text, qs.last_ok - account.margin_secs()) } else { q.text.clone() };
         match run.client.search_all(&text, PER_PAGE) {
             Ok(s) => {
-                starts.insert(q.name.clone(), s.server_time.unwrap_or_else(crate::calendar::time::now));
+                starts.insert(q.name.clone(), s.server_time.unwrap_or_else(crate::time::now));
                 let tickets = if qs.seeded { s.tickets } else { s.tickets.into_iter().filter(|t| t.id > qs.last_id).collect() };
                 found.push((q.name.as_str(), tickets));
             }

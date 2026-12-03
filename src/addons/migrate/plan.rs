@@ -107,7 +107,7 @@ fn month_of_note(root: &Path, rel: &Path, fm: &[(String, Vec<String>)]) -> Month
     let named = || rel.file_name().and_then(|n| n.to_str()).and_then(month_in);
     let written = || {
         let secs = std::fs::metadata(root.join(rel)).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
-        layout::kept_month(None, secs.unwrap_or_else(crate::calendar::time::now))
+        layout::kept_month(None, secs.unwrap_or_else(crate::time::now))
     };
     own.or_else(named).unwrap_or_else(written)
 }

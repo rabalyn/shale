@@ -156,7 +156,7 @@ impl Picker {
         let prefixes = cfg.prefixes();
         let query = Query::picker(&self.query).with_sources(prefixes, self.filter.shown(cfg.selection()));
         let query = if source == Source::Everything { query.with_checked(self.check.get(&self.query, prefixes)) } else { query };
-        let listed = if source == Source::Everything { query.listed() } else { Selection::ALL };
+        let listed = if source == Source::Everything { query.listed() } else { Selection::all() };
         let blank = source == Source::Everything && query.is_blank();
         let invalid = query.checked.is_some_and(|c| c.error().is_some());
         let ask = Ask { slot: Slot::PICKER, text: query.text, stamp: ctx.stamp(), debounced: source.debounced(), now, listed, blank, invalid };

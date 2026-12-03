@@ -589,10 +589,10 @@ fn use_001_the_button_in_settings_opens_the_data_usage_dialog_and_the_total_of_t
     p.app.open_settings(SettingsTab::Data);
     assert!(shown_labels(&mut p).iter().any(|s| s == "caches: not counted yet"), "nothing counted yet");
     // what was counted last: the total of all caches
-    for id in CacheId::ALL {
+    for id in CacheId::all() {
         p.app.usage.stats.insert(id, Ok(CacheStats { bytes: 1024, entries: 1, oldest: None, due: 0 }));
     }
-    let total = format!("caches: {}", crate::data_usage::human_bytes(1024 * CacheId::ALL.len() as u64));
+    let total = format!("caches: {}", crate::data_usage::human_bytes(1024 * CacheId::all().len() as u64));
     let shown = shown_labels(&mut p);
     assert!(shown.contains(&total), "{total:?} in {shown:?}");
     p.click(Show::Modals, "Data usage…");
@@ -2049,7 +2049,7 @@ fn dms_048_the_link_under_the_cursor_is_uploaded_after_the_consent_and_the_paper
     assert!(after.contains(&format!("[Scan](Scan.pdf) ([Scan in Paperless]({}/documents/77/details))", fake.address())), "{after}");
     assert_eq!(std::fs::read(root.join("Scan.pdf")).unwrap(), b"%PDF-1.4 a scan");
     let record = crate::dms::origin::load(&root);
-    assert_eq!((record.len(), record[0].file.as_str(), record[0].id, record[0].sha256.clone()), (1, "Scan.pdf", 77, crate::pdf::tex::archive::sha256_hex(b"%PDF-1.4 a scan")));
+    assert_eq!((record.len(), record[0].file.as_str(), record[0].id, record[0].sha256.clone()), (1, "Scan.pdf", 77, crate::digest::sha256_hex(b"%PDF-1.4 a scan")));
     // how it ended is told with the address of the document (DMS-053)
     assert!(said(&p, &format!("“Scan” is uploaded as document 77: {}/documents/77/details", fake.address())));
     let sent = posts(&fake);

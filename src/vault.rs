@@ -444,7 +444,7 @@ pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
     if checked.as_path().as_os_str().is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "that is the vault itself"));
     }
-    let day = Path::new(TRASH_DIR).join(crate::mail::store::today_string());
+    let day = Path::new(TRASH_DIR).join(crate::today::today_string());
     write_path(root, &root.join(&day))?;
     write_path(root, root.join(rel).parent().unwrap_or(root))?;
     let is_dir = fs::symlink_metadata(root.join(rel)).map(|m| m.is_dir()).unwrap_or(false);
@@ -1099,7 +1099,7 @@ impl Vault {
     /// Put `text` into today's trash as a file next to where `rel` was, named `Name (label).md` (a
     /// number after it when taken): the way to keep a text that is about to be replaced (NET-015).
     pub fn trash_text(&self, rel: &Path, label: &str, text: &str) -> io::Result<PathBuf> {
-        let day = Path::new(TRASH_DIR).join(crate::mail::store::today_string());
+        let day = Path::new(TRASH_DIR).join(crate::today::today_string());
         let want = day.join(rel);
         write_path(&self.root, &self.abs(&day))?;
         write_path(&self.root, self.abs(&want).parent().unwrap_or(&self.root))?;
@@ -1695,7 +1695,7 @@ impl Vault {
         }
         // a note gets `created:` once and `modified:` when its body changed (VAULT-045, VAULT-046)
         let disk_text = disk.as_deref().and_then(|b| std::str::from_utf8(b).ok());
-        let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(text, disk_text, crate::calendar::time::now())).flatten();
+        let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(text, disk_text, crate::time::now())).flatten();
         let text = stamped.as_deref().unwrap_or(text);
         if disk.as_deref() != Some(text.as_bytes()) {
             if let Some(p) = abs.parent() {
@@ -2448,7 +2448,7 @@ mod tests {
         let gone = v.trash(Path::new("Reading list.md")).unwrap();
         assert!(!v.exists("Reading list", None));
         assert!(d.join(&gone).exists());
-        assert_eq!(gone, Path::new(".trash").join(crate::mail::store::today_string()).join("Reading list.md"));
+        assert_eq!(gone, Path::new(".trash").join(crate::today::today_string()).join("Reading list.md"));
     }
 
     // spec: VAULT-002, VAULT-061
@@ -3389,7 +3389,7 @@ mod tests {
     }
 
     fn day() -> PathBuf {
-        Path::new(".trash").join(crate::mail::store::today_string())
+        Path::new(".trash").join(crate::today::today_string())
     }
 
     fn put(d: &Path, rel: &str, text: &str) {
