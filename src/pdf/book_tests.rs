@@ -1063,7 +1063,10 @@ fn edit_186_a_book_prints_the_web_images_of_the_cache_with_the_box_ticked_and_a_
 fn dms_062_a_paperless_link_is_an_ordinary_web_link_in_the_pdf() {
     let (v, _d) = vault_with(
         "paperless-links",
-        &[("Handbook/index.md", "Start with [[Getting started]].\n"), ("Handbook/Getting started.md", "# Getting started\n\nOpen [Rechnung](https://paperless.example/documents/7/details) or [Brief](https://paperless.lan/documents/8/details).\n")],
+        &[
+            ("Handbook/index.md", "Start with [[Getting started]].\n"),
+            ("Handbook/Getting started.md", "# Getting started\n\nOpen [Rechnung](https://paperless.example/documents/7/details) or [Brief](https://paperless.lan/documents/8/details).\n"),
+        ],
     );
     let bytes = export_book(&v, Path::new("Handbook"), &opts(), None).unwrap();
     let raw = String::from_utf8_lossy(&bytes);

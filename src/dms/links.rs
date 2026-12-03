@@ -307,11 +307,11 @@ impl Previews {
 // What the views ask through the egui context
 
 fn known_id() -> egui::Id {
-    egui::Id::new("dms-links-known")
+    egui::Id::unique("dms-links-known")
 }
 
 fn shared_id() -> egui::Id {
-    egui::Id::new("dms-links-shared")
+    egui::Id::unique("dms-links-shared")
 }
 
 /// The window says what recognises a link and where the previews are kept (every frame, before the views are drawn).
@@ -381,7 +381,6 @@ pub(crate) struct Pick {
     pub(crate) choice: Choice,
     pub(crate) rel: PathBuf,
     pub(crate) url: String,
-    pub(crate) doc: Doc,
 }
 
 pub(crate) const OPEN: &str = "Open in your browser";
@@ -393,19 +392,18 @@ struct Open {
     pos: Pos2,
     rel: PathBuf,
     url: String,
-    doc: Doc,
     /// the pass it was opened in: the click that opened it does not close it
     pass: u64,
 }
 
 fn menu_id() -> egui::Id {
-    egui::Id::new("dms-link-menu")
+    egui::Id::unique("dms-link-menu")
 }
 
 /// Open the menu at `pos` on the recognised link `url` of the note `rel` (a right click in the editor or the reading view).
-pub(crate) fn open_menu(ctx: &egui::Context, pos: Pos2, rel: &Path, url: &str, doc: Doc) {
+pub(crate) fn open_menu(ctx: &egui::Context, pos: Pos2, rel: &Path, url: &str) {
     let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| d.insert_temp(menu_id(), Some(Open { pos, rel: rel.to_path_buf(), url: url.to_string(), doc, pass })));
+    ctx.data_mut(|d| d.insert_temp(menu_id(), Some(Open { pos, rel: rel.to_path_buf(), url: url.to_string(), pass })));
     ctx.request_repaint();
 }
 
@@ -444,7 +442,7 @@ pub(crate) fn show_menu(ctx: &egui::Context) -> Option<Pick> {
     if choice.is_some() || escape || (pressed_outside && ctx.cumulative_pass_nr() != open.pass) {
         close_menu(ctx);
     }
-    choice.map(|choice| Pick { choice, rel: open.rel, url: open.url, doc: open.doc })
+    choice.map(|choice| Pick { choice, rel: open.rel, url: open.url })
 }
 
 #[cfg(test)]

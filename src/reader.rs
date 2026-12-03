@@ -900,8 +900,8 @@ fn follow_span(ui: &Ui, resp: &egui::Response, (byte, row): (usize, Rect), spans
             ui.label(egui::RichText::new(&l.target).color(theme::palette().link));
             ui.label(egui::RichText::new("Opens in your browser").small().color(theme::palette().muted));
         });
-        if let (Some(doc), true, Some(p)) = (paperless, resp.secondary_clicked(), ui.input(|i| i.pointer.interact_pos())) {
-            crate::dms::links::open_menu(ui.ctx(), p, links.from, &l.target, doc);
+        if let (true, true, Some(p)) = (paperless.is_some(), resp.secondary_clicked(), ui.input(|i| i.pointer.interact_pos())) {
+            crate::dms::links::open_menu(ui.ctx(), p, links.from, &l.target);
         }
         if resp.clicked() || resp.middle_clicked() {
             *out = Some(ReaderAction::OpenUrl(l.target.clone()));

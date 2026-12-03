@@ -1005,11 +1005,7 @@ fn site_056_every_address_book_folder_is_private_not_only_the_people_folder() {
 // spec: DMS-062
 #[test]
 fn dms_062_a_paperless_link_is_published_as_the_ordinary_web_link_it_is() {
-    let f = Fixture::with(
-        "dms062",
-        "\"all_notes\": true",
-        &[("Start.md", "See [Rechnung](https://paperless.example/documents/7/details) and [Brief](https://paperless.lan/documents/8) and [x](https://example.org/documents/7/details).\n")],
-    );
+    let f = Fixture::with("dms062", "\"all_notes\": true", &[("Start.md", "See [Rechnung](https://paperless.example/documents/7/details) and [Brief](https://paperless.lan/documents/8) and [x](https://example.org/documents/7/details).\n")]);
     let e = f.export();
     let b = body(&page(&e, "start.md"));
     assert!(b.contains("[Rechnung](https://paperless.example/documents/7/details) and [Brief](https://paperless.lan/documents/8) and [x](https://example.org/documents/7/details)"), "{b}");

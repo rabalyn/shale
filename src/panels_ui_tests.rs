@@ -1866,8 +1866,8 @@ fn dms_058_the_menu_items_open_copy_and_download_with_the_link_in_the_note_as_th
     let seen = p.app.notes.get(note).unwrap().text.clone();
     p.app.edit_note_text(note, &seen, |t| Some(format!("{t}Read {link} now.\n")));
     let pick = |app: &ShaleApp, choice: Choice| {
-        let doc = Recogniser::of(&app.vdata.settings.paperless).unwrap().recognise(&url).expect("an alias is a Paperless link");
-        Pick { choice, rel: note.to_path_buf(), url: url.clone(), doc }
+        assert!(Recogniser::of(&app.vdata.settings.paperless).unwrap().recognise(&url).is_some(), "an alias is a Paperless link");
+        Pick { choice, rel: note.to_path_buf(), url: url.clone() }
     };
     // Open: the system browser, with the address as it is written, never a request of Shale's own
     let open = pick(&p.app, Choice::Open);

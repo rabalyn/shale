@@ -75,7 +75,11 @@ fn dms_059_a_preview_is_one_read_of_the_document_with_the_search_fields_and_the_
     let (c, _) = client_for(&fake, &dir);
     let names = NameLists::default();
     let p = preview_of(&c, &names, 7).unwrap();
-    assert_eq!(p, Preview { title: "Rechnung März".into(), created: "2026-03-01".into(), correspondent: "Müller & Söhne".into(), document_type: "Rechnung".into(), tags: vec!["finanzen".into()] }, "a tag the server does not list is left out");
+    assert_eq!(
+        p,
+        Preview { title: "Rechnung März".into(), created: "2026-03-01".into(), correspondent: "Müller & Söhne".into(), document_type: "Rechnung".into(), tags: vec!["finanzen".into()] },
+        "a tag the server does not list is left out"
+    );
     assert_eq!(p.detail(), "2026-03-01 · Müller & Söhne · Rechnung");
     let on = |path: &str| fake.requests().into_iter().filter(|r| r.path() == path).collect::<Vec<Request>>();
     let document = on("/api/documents/7/");
@@ -180,14 +184,14 @@ fn dms_061_the_views_ask_the_context_and_an_address_that_is_not_the_servers_is_n
 fn dms_058_the_menu_stays_open_until_an_item_is_chosen_or_escape_closes_it() {
     let ctx = egui::Context::default();
     let url = "https://paperless.example/documents/7/details";
-    let doc = recogniser().recognise(url).unwrap();
     assert!(!menu_is_open(&ctx));
-    open_menu(&ctx, Pos2::new(40.0, 40.0), Path::new("A.md"), url, doc);
+    open_menu(&ctx, Pos2::new(40.0, 40.0), Path::new("A.md"), url);
     assert!(menu_is_open(&ctx));
     let frame = |events: Vec<egui::Event>| {
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))), events, ..Default::default() };
         let mut picked = None;
-        let _ = ctx.run_ui(raw, |ui| picked = show_menu(ui.ctx()));
+        let mut out = ctx.run_ui(raw, |ui| picked = show_menu(ui.ctx()));
+        out.textures_delta.clear();
         picked
     };
     assert!(frame(vec![]).is_none(), "nothing chosen");

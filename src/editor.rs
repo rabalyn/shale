@@ -3181,8 +3181,8 @@ impl NoteEditor {
                         ui.label(egui::RichText::new(&w.url).color(theme::palette().link));
                         ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
                     });
-                    if let (Some(doc), true) = (paperless, resp.secondary_clicked()) {
-                        crate::dms::links::open_menu(ui.ctx(), hp, rel, &w.url, doc);
+                    if paperless.is_some() && resp.secondary_clicked() {
+                        crate::dms::links::open_menu(ui.ctx(), hp, rel, &w.url);
                     }
                 }
                 if let Some((l, exists)) = &link {

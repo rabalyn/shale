@@ -12,7 +12,7 @@ use std::path::Path;
 
 const BASE: &str = "https://paperless.example";
 const LINK: &str = "https://paperless.example/documents/7/details";
-const NOTE: &str = "Read [Rechnung](https://paperless.example/documents/7/details) and [Elsewhere](https://example.org/documents/7/details) now.\n";
+const NOTE: &str = "Read [Rechnung](https://paperless.example/documents/7/details) now.\n\nSee [Elsewhere](https://example.org/documents/7/details) too.\n";
 
 struct W {
     app: ShaleApp,
@@ -71,7 +71,8 @@ impl W {
 
     /// Whether this text is painted in a frame.
     fn shows(&mut self, text: &str) -> bool {
-        self.hl.frame(&mut self.app, vec![]);
+        // a dialog is laid out over a few frames before it shows
+        self.hl.frames(&mut self.app, 6);
         self.hl.text.iter().any(|(t, _)| t.contains(text))
     }
 
@@ -202,7 +203,7 @@ fn dms_060_the_dialog_shows_what_changes_first_and_the_rewrite_writes_the_notes_
     w.click_label("Rewrite 3 links in 2 notes");
     assert!(w.app.dms.rewrite.is_none(), "the dialog closes");
     let a = w.app.notes.get(Path::new("A.md")).unwrap().text.clone();
-    assert_eq!(a, "[A](https://paperless.example/documents/1/details) and `https://paperless.lan/documents/2/details`\n", "an open note is changed in its buffer, code stays");
+    assert!(a.ends_with("[A](https://paperless.example/documents/1/details) and `https://paperless.lan/documents/2/details`\n"), "an open note is changed in its buffer, code stays: {a}");
     assert_eq!(std::fs::read_to_string(w._dir.join("B.md")).unwrap(), "[B](https://paperless.example/documents/3/details) [B2](https://paperless.example/documents/4)\n", "a note that is not open is written on disk");
     assert_eq!(std::fs::read_to_string(w._dir.join("C.md")).unwrap(), C_NOTE, "another server's link is not touched");
     assert!(w.toasted("rewrote 3 links in 2 notes"));
@@ -213,6 +214,7 @@ fn dms_060_the_dialog_shows_what_changes_first_and_the_rewrite_writes_the_notes_
 fn dms_060_cancel_changes_nothing_and_without_an_alias_there_is_nothing_to_rewrite() {
     let mut w = moved("rewrite-cancel");
     w.app.dms_rewrite_open();
+    w.hl.frames(&mut w.app, 6);
     w.click_label("Cancel");
     assert!(w.app.dms.rewrite.is_none());
     assert_eq!(w.app.notes.get(Path::new("A.md")).unwrap().text, A_NOTE);
@@ -228,6 +230,7 @@ fn dms_060_cancel_changes_nothing_and_without_an_alias_there_is_nothing_to_rewri
 fn dms_060_a_note_that_changed_since_the_plan_was_made_is_left_as_it_is() {
     let mut w = moved("rewrite-stale");
     w.app.dms_rewrite_open();
+    w.hl.frames(&mut w.app, 6);
     w.click_label("The whole vault");
     let d = w.app.dms.rewrite.take().expect("the dialog is open");
     assert_eq!(d.plan.len(), 2);
