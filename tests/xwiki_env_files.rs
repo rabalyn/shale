@@ -19,7 +19,7 @@ fn dev_100_the_stack_is_the_pinned_office_version_listens_on_loopback_only_and_t
     assert!(compose.contains("image: docker.io/library/postgres:17.12-alpine"), "PostgreSQL is pinned");
     assert!(!compose.contains(":latest") && !compose.contains("lts-"), "no moving tag");
     // the web port is published on 127.0.0.1 only and the database publishes nothing
-    assert!(compose.contains("\"127.0.0.1:18080:8080\""), "XWiki on loopback");
+    assert!(compose.contains("\"127.0.0.1:18190:8080\""), "XWiki on loopback");
     assert_eq!(compose.matches("ports:").count(), 1, "only XWiki publishes a port");
     // the commands of the helper
     for command in ["up)", "down)", "reset)", "status)", "logs)"] {

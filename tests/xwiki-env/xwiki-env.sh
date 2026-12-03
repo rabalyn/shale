@@ -1,6 +1,6 @@
 #!/bin/sh
 # Helper for Shale's XWiki test environment (DEV-100, #867): a stock XWiki Standard (the version of the office's
-# XWiki, pinned in compose.yaml, no extension) on PostgreSQL, on 127.0.0.1:18080 only, with made-up pages. It is what the XWiki export
+# XWiki, pinned in compose.yaml, no extension) on PostgreSQL, on 127.0.0.1:18190 only, with made-up pages. It is what the XWiki export
 # (#869) is tested against. Usage: ./xwiki-env.sh up | down | reset | status | logs
 #   up      write .work/xwiki.cfg (the image's own xwiki.cfg plus the password of `superadmin`), start the containers,
 #           wait until XWiki answers on /rest/ (the first start builds the database and takes minutes), seed the pages
@@ -19,7 +19,7 @@ set -eu
 cd "$(dirname "$0")"
 HERE=$(pwd)
 WORK="$HERE/.work"
-PORT=18080
+PORT=18190
 URL="http://127.0.0.1:$PORT"
 ADMIN=superadmin
 ADMIN_PASSWORD=shale-xwiki-env-admin-1

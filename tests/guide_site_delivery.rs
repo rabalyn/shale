@@ -86,10 +86,9 @@ mod check {
     use std::path::Path;
     use std::process::Command;
 
-    fn run() -> std::process::Output {
+    fn run(dir: &Path) -> std::process::Output {
         // the program just built by cargo, so no second build is started
         // the settings and data of this computer are not read
-        let dir = test_dir::TestDir::new("guide-site-check");
         std::fs::create_dir_all(dir.join("tmp")).unwrap();
         Command::new("sh")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/userguide-site.sh"))
@@ -99,18 +98,23 @@ mod check {
             .env_remove("WAYLAND_DISPLAY")
             .env("XDG_CONFIG_HOME", dir.join("config"))
             .env("XDG_DATA_HOME", dir.join("data"))
+            .env("XDG_CACHE_HOME", dir.join("cache"))
             .env("HOME", dir.join("home"))
             .env("TMPDIR", dir.join("tmp"))
             .output()
             .unwrap()
     }
 
-    // spec: DEV-062, DEV-018
+    // spec: DEV-062, DEV-018, DEV-047
     #[test]
     fn dev_062_the_guide_builds_as_a_site_with_its_own_settings() {
-        let out = run();
+        let dir = test_dir::TestDir::new("guide-site-check");
+        let out = run(&dir);
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success(), "{said}");
+        // the export drew the guide's diagrams, whose helper keeps fonts in its cache (MERM-021): that is the script's own,
+        // so the caller's cache (the person's, or the landing's sandbox) has no `shale` folder afterwards (DEV-047)
+        assert!(!dir.join("cache").join("shale").exists(), "the guide check wrote into the caller's cache");
         // without Hugo the check says so and passes (BUILD-018)
         if said.contains("hugo is not installed") {
             println!("skipping: hugo is not installed");
