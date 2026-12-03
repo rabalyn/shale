@@ -261,6 +261,8 @@ Thunderbird hands over; when that is only a link to the message, Shale finds the
 Thunderbird's local copy (IMAP accounts need "Keep messages for this account on this
 computer").
 
+**The same file once.** Shale remembers the checksum of the files in `z_media/` and the addons folder (a cache, read in the background: "Reading the media of the vault…"). When a mail attachment, a file you import, a web clip's picture or a Zammad attachment has the same bytes as a file that is already there, Shale does not save it again: the note links the existing file and shows the file's own name as the text of the link, for example `[[z_media/2026/11/report.pdf|Bericht Q4.pdf]]`. Files below 4 KiB (icons, tracking pixels) and files in your other folders are never linked this way, and files already in the vault are not touched.
+
 **Size limits.** Shale refuses an input that is far bigger than any real one, and says so instead of using all the memory: a Word or PDF file over 256 MB, an iCalendar file over 32 MB (or with more than 100 000 events), a chat file that is longer than its message said. A mailbox of Thunderbird is searched up to 16 GB and a search keeps at most 1 000 messages.
 
 #userguide #import

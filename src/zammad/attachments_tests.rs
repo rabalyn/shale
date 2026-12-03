@@ -143,3 +143,24 @@ fn zam_053_the_longest_file_name_of_the_articles_is_what_the_windows_limit_count
     assert_eq!(longest_file(&[a, b]), "11-3-a-much-longer-name.log".len());
     assert_eq!(longest_file(&[]), 0);
 }
+
+// spec: ZAM-121, IMP-102, IMP-103
+#[test]
+fn zam_121_an_attachment_whose_bytes_the_vault_holds_is_linked_with_its_name_and_a_second_run_finds_the_same_link() {
+    let (fake, client, vault) = setup();
+    let data: Vec<u8> = (0..6000u32).map(|i| (i % 251) as u8).collect();
+    fake.state.lock().unwrap().attachments.insert((5, 11, 2), data.clone());
+    let old = std::path::Path::new("z_media/2026/11/261101_old.pdf");
+    std::fs::create_dir_all(vault.path().join("z_media/2026/11")).unwrap();
+    std::fs::write(vault.path().join(old), &data).unwrap();
+    crate::media::dedup::record(vault.path(), old);
+    let dir = "Zammad-Tickets/data/2026/11/20260005 Hello files";
+    let files = Files { client: &client, root: vault.path(), dir, max_bytes: 100_000 };
+    let a = article(11, vec![att(2, "report.pdf", data.len() as u64, false)]);
+    let first = files.article(5, &a, &mut HashSet::new()).unwrap();
+    assert_eq!(first.files, 0, "nothing is written");
+    assert_eq!(first.atts, [Att::Shared { id: 2, name: "report.pdf".into(), link: "[[z_media/2026/11/261101_old.pdf|report.pdf]]".into() }]);
+    assert!(!vault.path().join(dir).exists(), "no files folder for it");
+    let second = files.article(5, &a, &mut HashSet::new()).unwrap();
+    assert_eq!((second.files, second.atts), (0, first.atts));
+}
