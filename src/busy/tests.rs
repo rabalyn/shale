@@ -267,7 +267,7 @@ fn job_008_work_started_before_its_view_exists_is_shown_by_the_view_through_the_
 fn job_015_the_mail_view_shows_the_check_of_the_index_with_a_spinner_while_its_task_runs() {
     use crate::mail::ui::{StoreState, MAIL_INDEX as CHECK};
     let (mut app, mut h, _dir) = window("mail-index");
-    app.show_view(crate::app::View::Mail, false);
+    app.show_view(crate::app::View::mail(), false);
     app.mail.store = StoreState::Opening;
     let task = app.busy.begin(CHECK, "Checking the mail index…").expect("the registry of the window is the mail view's");
     h.frames(&mut app, 3);
@@ -288,7 +288,7 @@ fn job_015_the_store_opens_at_start_when_there_is_an_account_though_the_mail_vie
     // the window opens the first note of the vault; these tests start on the start note of the guide
     app.open(std::path::Path::new("Start here.md"), false);
     app.cfg.mail_accounts = vec![crate::config::MailAccount { id: "a".into(), ..Default::default() }];
-    assert!(!app.tabbar.tabs.iter().any(|t| t.view == crate::app::View::Mail));
+    assert!(!app.tabbar.tabs.iter().any(|t| t.view == crate::app::View::mail()));
     let mut h = Headless::new();
     h.frames(&mut app, 1);
     assert!(!matches!(app.mail.store, crate::mail::ui::StoreState::Closed), "the first frame starts the open");
@@ -299,7 +299,7 @@ fn job_015_the_store_opens_at_start_when_there_is_an_account_though_the_mail_vie
 fn job_016_the_mail_view_shows_the_rebuild_of_the_index_with_a_spinner_and_cancel_while_its_task_runs() {
     use crate::mail::ui::{StoreState, MAIL_REBUILD};
     let (mut app, mut h, dir) = window("mail-rebuild");
-    app.show_view(crate::app::View::Mail, false);
+    app.show_view(crate::app::View::mail(), false);
     let store = std::sync::Arc::new(crate::mail::store::MailStore::open(&dir.join("mail-test")).unwrap());
     app.mail.store = StoreState::Rebuilding(store);
     let mut task = app.busy.begin(MAIL_REBUILD, "Rebuilding the mail index…").expect("the registry of the window is the mail view's");
@@ -412,7 +412,7 @@ fn job_021_the_mail_view_lists_each_running_sync_with_its_own_cancel_and_says_a_
     use crate::mail::ui::{StoreState, SyncRun, MAIL_SYNC};
     use std::sync::atomic::AtomicBool;
     let (mut app, mut h, dir) = window("mail-sync");
-    app.show_view(crate::app::View::Mail, false);
+    app.show_view(crate::app::View::mail(), false);
     let store = std::sync::Arc::new(crate::mail::store::MailStore::open(&dir.join("mail-test")).unwrap());
     app.mail.store = StoreState::Ready(store);
     app.cfg.mail_accounts = vec![crate::config::MailAccount { id: "a".into(), name: "Work".into(), ..Default::default() }, crate::config::MailAccount { id: "b".into(), name: "Home".into(), ..Default::default() }];

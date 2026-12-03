@@ -583,13 +583,13 @@ fn showing(app: &ShaleApp, inc: &Incoming) -> bool {
     match (&inc.target, &tab.view) {
         (Target::Tasks, View::Tasks) => true,
         // the Calendar view in the active tab shows every reminder (NOTIF-086)
-        (Target::Calendar | Target::CalendarEvent { .. }, View::Calendar) => true,
+        (Target::Calendar | Target::CalendarEvent { .. }, v) if v.is_calendar() => true,
         (Target::NoteLine { rel, .. }, View::Note(open)) => crate::vault::rel_to_string(open) == *rel,
         // the Feeds tab of that feed in the active tab shows its new posts (NOTIF-044)
-        (Target::Feed { account, feed } | Target::FeedPost { account, feed, .. }, View::Social(Some(f))) => f.account == *account && f.feed == *feed,
-        (Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }, View::Mail) => app.mail.shows_folder(account, folder),
+        (Target::Feed { account, feed } | Target::FeedPost { account, feed, .. }, v) => v.feed().is_some_and(|f| f.account == *account && f.feed == *feed),
+        (Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }, v) if v.is_mail() => app.mail.shows_folder(account, folder),
         // the room in the active chat tab shows its new messages (CHAT-176)
-        (Target::Chat { account, room, .. }, View::Chat(Some(c))) => c.account == *account && c.room == *room,
+        (Target::Chat { account, room, .. }, v) => v.chat_ref().is_some_and(|c| c.account == *account && c.room == *room),
         // the timer is never "showing" in a tab: the break overlay and the status bar item are no
         // reason to keep the end of a phase from being told (FOCUS-016)
         _ => false,

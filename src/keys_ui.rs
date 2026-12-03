@@ -732,8 +732,8 @@ mod tests {
             .iter()
             .map(|t| match &t.view {
                 View::Note(p) => p.to_string_lossy().replace('\\', "/"),
-                View::Calendar => "calendar".into(),
-                View::Mail => "mail".into(),
+                v if v.is_calendar() => "calendar".into(),
+                v if v.is_mail() => "mail".into(),
                 _ => "other".into(),
             })
             .collect()
@@ -748,7 +748,7 @@ mod tests {
         w.press(Key::PageUp, CTRL);
         assert_eq!((w.app.tabbar.tabs.len(), w.app.tabbar.active), (1, 0));
         w.app.open(Path::new("B.md"), true);
-        w.app.show_view(View::Calendar, true);
+        w.app.show_view(View::calendar(), true);
         assert_eq!((views(&w), w.app.tabbar.active), (vec!["A.md".into(), "B.md".into(), "calendar".into()], 2));
         // Next from the last tab wraps to the first, Previous from the first to the last
         w.press(Key::PageDown, CTRL);
@@ -855,7 +855,7 @@ mod tests {
         typed(&mut w, Key::Space, " ");
         typed(&mut w, Key::Tab, "");
         assert_eq!(views(&w), ["A.md"]);
-        w.app.show_view(View::Calendar, false);
+        w.app.show_view(View::calendar(), false);
         settle(&mut w);
         assert_eq!(views(&w), ["calendar"]);
         // calendar -> note, note -> calendar, and again
@@ -920,14 +920,14 @@ mod tests {
         // with Vim-style editing off the scope is not read at all
         w.press(Key::Escape, Modifiers::NONE);
         w.app.cfg.vim_mode = false;
-        w.app.show_view(View::Calendar, false);
+        w.app.show_view(View::calendar(), false);
         settle(&mut w);
         typed(&mut w, Key::Space, " ");
         typed(&mut w, Key::Tab, "");
         assert_eq!(views(&w), ["calendar"]);
         // and the mail view keeps Space and f for itself
         w.app.cfg.vim_mode = true;
-        w.app.show_view(View::Mail, false);
+        w.app.show_view(View::mail(), false);
         settle(&mut w);
         assert!(!w.app.normal_keys_active(&w.ctx));
     }
@@ -1035,7 +1035,7 @@ mod tests {
         // a note in the reading view, then the other views
         w.app.toggle_reading_view();
         settle(&mut w);
-        let views = [None, Some(View::Calendar), Some(View::Mail), Some(View::Social(None)), Some(View::Graph), Some(View::Tasks), Some(View::Empty)];
+        let views = [None, Some(View::calendar()), Some(View::mail()), Some(View::social(None)), Some(View::Graph), Some(View::Tasks), Some(View::Empty)];
         for view in views {
             if let Some(v) = view.clone() {
                 w.app.show_view(v, false);
@@ -1065,7 +1065,7 @@ mod tests {
     #[test]
     fn key_042_not_while_a_text_field_has_the_keyboard_and_not_under_a_dialog() {
         let mut w = W::new("main-views-blocked");
-        w.app.show_view(View::Mail, false);
+        w.app.show_view(View::mail(), false);
         settle(&mut w);
         // the search field of the mail view has the keyboard: the keys are typed
         let search = egui::Id::unique("mail-search");
@@ -1084,7 +1084,7 @@ mod tests {
         assert!(note_text(&w).contains(" fg"), "the keys were typed: {:?}", note_text(&w));
         // under a modal dialog nothing fires, a half typed sequence is forgotten
         let mut w = W::new("main-views-modal");
-        w.app.show_view(View::Calendar, false);
+        w.app.show_view(View::calendar(), false);
         settle(&mut w);
         typed(&mut w, Key::Space, " ");
         w.app.open_settings(SettingsTab::Vault);
@@ -1106,7 +1106,7 @@ mod tests {
     #[test]
     fn key_043_in_the_mail_view_space_is_a_leader_and_its_single_keys_still_work() {
         let mut w = W::new("main-views-mail");
-        w.app.show_view(View::Mail, false);
+        w.app.show_view(View::mail(), false);
         settle(&mut w);
         space_f(&mut w, (Key::G, "g"));
         assert_eq!(open_source(&w), Some(crate::picker::Source::Everything));
@@ -1120,7 +1120,7 @@ mod tests {
         assert_eq!(w.app.keymap.pending_text(w.t), None);
         // Space then another key: the sequence ends, the key works as a mail key afterwards
         let mut w = W::new("main-views-mail2");
-        w.app.show_view(View::Mail, false);
+        w.app.show_view(View::mail(), false);
         settle(&mut w);
         typed(&mut w, Key::Space, " ");
         assert!(w.app.keymap.pending_text(w.t).is_some(), "Space started a sequence");
@@ -1244,7 +1244,7 @@ mod tests {
     fn kind(w: &W) -> &'static str {
         match w.app.tabbar.tabs[w.app.tabbar.active].view {
             View::Note(_) => "note",
-            View::Mail => "mail",
+            ref v if v.is_mail() => "mail",
             View::Drawing(_) => "drawing",
             _ => "other",
         }
@@ -1398,11 +1398,11 @@ mod tests {
         let second = w.app.current_path().expect("the link opened a note");
         assert_ne!(second, first);
         // a second tab has a history of its own: it is empty, so back does nothing there
-        w.app.tabbar.new_tab(View::Calendar);
+        w.app.tabbar.new_tab(View::calendar());
         settle(&mut w);
         let alt = Modifiers { alt: true, ..Modifiers::NONE };
         w.press(Key::ArrowLeft, alt);
-        assert_eq!(w.app.tabbar.tabs[1].view, View::Calendar, "the history of the first tab is not the second tab's");
+        assert_eq!(w.app.tabbar.tabs[1].view, View::calendar(), "the history of the first tab is not the second tab's");
         assert_eq!(w.app.tabbar.tabs[0].view, View::Note(second.clone()));
         // back and forward in the first tab, by the keys
         w.app.tabbar.active = 0;
@@ -1537,7 +1537,7 @@ mod tests {
         w.app.cfg.mail_sync_minutes = 0;
         w.app.cfg.mail_accounts = vec![crate::config::MailAccount { id: "acct".into(), name: "Acct".into(), host: "localhost".into(), user: "u".into(), ..Default::default() }];
         w.app.mail.root = root;
-        w.app.show_view(View::Mail, false);
+        w.app.show_view(View::mail(), false);
         for _ in 0..200 {
             w.frame(vec![]);
             if w.app.mail.index().is_some() {
@@ -1659,7 +1659,7 @@ mod tests {
         assert!(w.app.modal.is_none());
         assert_eq!(w.app.tabbar.tabs.len(), tabs + 1, "a new tab");
         let feed = crate::social::FeedRef::new(crate::social::demo::account().account.id, "home");
-        assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::Social(Some(feed)));
+        assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::social(Some(feed)));
         assert_eq!(w.app.notes[Path::new("A.md")].text, "# A\n");
     }
 
@@ -1707,7 +1707,7 @@ mod tests {
         assert!(shows(&w, RENDERED_HIT), "{:?}", w.texts);
         // a view that is not a note is not a reading view
         w.app.tabbar.tabs[0].reading = false;
-        w.app.show_view(View::Calendar, false);
+        w.app.show_view(View::calendar(), false);
         w.app.tabbar.tabs[w.app.tabbar.active].reading = true;
         assert!(!w.app.search_rendered());
     }
@@ -1786,7 +1786,7 @@ mod tests {
         settle(&mut w);
         assert_eq!(w.app.tabbar.tabs.len(), tabs + 1);
         let feed = crate::social::FeedRef::new(crate::social::demo::account().account.id, "home");
-        assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::Social(Some(feed)));
+        assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::social(Some(feed)));
         // Enter on a note line puts the cursor on the found text
         browse_sidebar(&mut w, "ban*");
         let (crate::app::Action::GotoMatch { rel, .. } | crate::app::Action::Open { rel, .. }) = &w.app.search.listed()[0].action else { panic!("the first hit is a note") };

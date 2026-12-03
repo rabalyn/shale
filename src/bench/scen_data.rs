@@ -115,7 +115,7 @@ pub fn mail_rig(fx: &mut Fixtures) -> Result<Rig, String> {
     rig.app.cfg.mail_accounts = vec![crate::config::MailAccount { id: crate::mail::demo::ACCOUNT.into(), name: "Bench mail".into(), host: "imap.example.com".into(), user: "ada@example.com".into(), ..Default::default() }];
     rig.app.cfg.mail_sync_minutes = 0;
     rig.app.mail.root = root;
-    rig.show(View::Mail);
+    rig.show(View::mail());
     // the store opens and the folder and message lists load in jobs of their own
     rig.wait("opening the mail store", |app| app.mail.ready_store().is_some())?;
     rig.wait("the list of the inbox", |app| app.mail.total > 0)?;
@@ -178,7 +178,7 @@ pub fn calendar_rig(fx: &mut Fixtures) -> Rig {
     let mut rig = Rig::new(&g);
     rig.app.cfg.calendars = vec![src];
     rig.app.calendar.set_sources(rig.app.cfg.calendars.clone());
-    rig.show(View::Calendar);
+    rig.show(View::calendar());
     rig.run_for(100);
     rig
 }
@@ -250,7 +250,7 @@ pub fn social_rig(fx: &mut Fixtures) -> Rig {
     if let Some(t) = rig.app.social.timelines.get_mut(&(id, "home".into())) {
         t.posts = posts(fx.scale.posts);
     }
-    rig.show(View::Social(None));
+    rig.show(View::social(None));
     rig.run_for(100);
     rig
 }

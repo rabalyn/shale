@@ -162,7 +162,7 @@ fn notif_102_new_posts_waiting_in_a_feed_open_in_a_tab_are_one_bundle_unless_tha
     assert_eq!(e.target, Target::Feed { account: account_id(), feed: "home".into() });
     assert!(e.title.as_ref().unwrap().len() < 20 && !format!("{e:?}").contains("text of"));
     // the Home tab is in front and the window has the focus: nothing is posted for what it shows
-    w.app.tabbar.active = w.app.tabbar.tabs.iter().position(|t| matches!(t.view, View::Social(_))).unwrap();
+    w.app.tabbar.active = w.app.tabbar.tabs.iter().position(|t| t.view.is_social()).unwrap();
     w.frames(2);
     check(&mut w, &["n5", "n4"]);
     assert_eq!(w.app.notify.entries().count(), 1);
@@ -183,13 +183,13 @@ fn notif_044_a_feed_notification_opens_its_post_and_a_bundle_opens_the_feed_in_i
     let one = Target::FeedPost { account: account.clone(), feed: NOTIFICATIONS.into(), post: "p30".into() };
     // the post is looked up in the feed when the notification is opened
     let opens = w.app.notify_open_actions(&one);
-    assert!(matches!(opens.as_slice(), [Action::OpenFeedPost { feed, post }] if *feed == FeedRef::new(account.clone(), NOTIFICATIONS) && post.id == "p30"), "{}", opens.len());
+    assert!(matches!(opens.as_slice(), [a] if a.as_open_feed_post().is_some_and(|o| o.feed == FeedRef::new(account.clone(), NOTIFICATIONS) && o.post.id == "p30")), "{}", opens.len());
     // a post that the feed does not hold any more opens the feed
     let gone = Target::FeedPost { account: account.clone(), feed: NOTIFICATIONS.into(), post: "gone".into() };
-    assert!(matches!(w.app.notify_open_actions(&gone).as_slice(), [Action::OpenFeed(f)] if f.feed == NOTIFICATIONS));
+    assert!(matches!(w.app.notify_open_actions(&gone).as_slice(), [a] if a.as_open_feed().is_some_and(|f| f.feed == NOTIFICATIONS)));
     // a bundle of the Home feed shows the tab that has the feed; no second tab opens
     let tabs = w.app.tabbar.tabs.len();
-    let home_at = w.app.tabbar.tabs.iter().position(|t| matches!(&t.view, View::Social(Some(f)) if f.feed == "home")).expect("the Home tab");
+    let home_at = w.app.tabbar.tabs.iter().position(|t| t.view.feed().is_some_and(|f| f.feed == "home")).expect("the Home tab");
     assert_ne!(w.app.tabbar.active, home_at);
     let bundle =
         Incoming { source: Source::FEEDS, place: Place { account: None, name: "Home".into() }, who: None, title: Some("2 new posts".into()), count: 2, target: Target::Feed { account: account.clone(), feed: "home".into() }, keys: vec![] };
@@ -202,14 +202,14 @@ fn notif_044_a_feed_notification_opens_its_post_and_a_bundle_opens_the_feed_in_i
     w.app.notify_open_actions(&Target::Feed { account, feed: "list:1".into() }).into_iter().for_each(|a| w.app.actions.push(a));
     w.frames(3);
     assert_eq!(w.app.tabbar.tabs.len(), tabs + 1);
-    assert!(matches!(&w.app.tabbar.tabs[w.app.tabbar.active].view, View::Social(Some(f)) if f.feed == "list:1"));
+    assert!(w.app.tabbar.tabs[w.app.tabbar.active].view.feed().is_some_and(|f| f.feed == "list:1"));
 }
 
 // spec: NOTIF-044
 #[test]
 fn notif_044_the_feeds_tab_of_that_feed_in_the_active_tab_counts_as_showing_it() {
     let mut w = window("044-showing");
-    let home_at = w.app.tabbar.tabs.iter().position(|t| matches!(t.view, View::Social(_))).unwrap();
+    let home_at = w.app.tabbar.tabs.iter().position(|t| t.view.is_social()).unwrap();
     let bundle = |feed: &str| Incoming { source: Source::FEEDS, place: Place { account: None, name: "x".into() }, who: None, title: None, count: 1, target: Target::Feed { account: account_id(), feed: feed.into() }, keys: vec![] };
     // the Tasks tab is in front: not showing
     w.app.notify_post(bundle("home"));

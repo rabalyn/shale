@@ -14,6 +14,10 @@
 use std::collections::HashMap;
 use std::fmt;
 
+pub mod payload;
+
+pub use payload::Payload;
+
 /// The addon id of everything that is built into Shale.
 pub const CORE: &str = "shale";
 

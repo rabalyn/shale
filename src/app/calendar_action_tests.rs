@@ -56,7 +56,7 @@ fn occ(c: &Cal, start: i64) -> Occ {
 
 /// The event the open event dialog edits (its id, its changed date, its title).
 fn editing(c: &Cal) -> (String, Option<i64>, String) {
-    let Some(Modal::Event(d)) = &c.app.modal else { panic!("no event dialog: {:?}", c.app.toasts) };
+    let Some(d) = c.app.modal.as_ref().and_then(Modal::as_event) else { panic!("no event dialog: {:?}", c.app.toasts) };
     let (cal, ev) = d.original.clone().expect("it edits an event");
     assert_eq!(cal, c.src.id);
     assert_eq!(d.title, ev.summary);
@@ -84,7 +84,7 @@ fn calendar_action_edit_opens_the_series_and_a_changed_date_asks_for_the_series_
     let o = occ(&c, PLAIN);
     c.app.calendar_action(CalAction::Edit(o));
     assert_eq!(editing(&c), ("standup".into(), None, "Standup".into()));
-    let Some(Modal::Event(d)) = &c.app.modal else { unreachable!() };
+    let Some(d) = c.app.modal.as_ref().and_then(Modal::as_event) else { unreachable!() };
     assert_eq!(d.calendar, c.src.id);
     assert!(matches!(d.repeat, crate::calendar::dialog::RepeatMode::Every(_)), "the repeat is in the dialog");
     // "all repeats" on the changed date: still the series, not the changed copy
@@ -103,7 +103,7 @@ fn calendar_action_edit_one_edits_a_changed_date_as_it_is_and_copies_the_series_
     let o = occ(&c, MOVED_TO);
     c.app.calendar_action(CalAction::EditOne(o));
     assert_eq!(editing(&c), ("standup".into(), Some(MOVED_FROM), "Standup (moved)".into()));
-    let Some(Modal::Event(d)) = &c.app.modal else { unreachable!() };
+    let Some(d) = c.app.modal.as_ref().and_then(Modal::as_event) else { unreachable!() };
     let (_, ev) = d.original.as_ref().unwrap();
     assert_eq!((ev.start, ev.end), (MOVED_TO, MOVED_TO + 1800));
     // a plain date: a copy of the series for that date, without the repeat
@@ -111,7 +111,7 @@ fn calendar_action_edit_one_edits_a_changed_date_as_it_is_and_copies_the_series_
     let o = occ(&c, PLAIN);
     c.app.calendar_action(CalAction::EditOne(o));
     assert_eq!(editing(&c), ("standup".into(), Some(PLAIN), "Standup".into()));
-    let Some(Modal::Event(d)) = &c.app.modal else { unreachable!() };
+    let Some(d) = c.app.modal.as_ref().and_then(Modal::as_event) else { unreachable!() };
     let (_, ev) = d.original.as_ref().unwrap();
     assert_eq!((ev.start, ev.end, ev.rrule.as_deref()), (PLAIN, PLAIN + 1800, None));
     assert!(matches!(d.repeat, crate::calendar::dialog::RepeatMode::Never));

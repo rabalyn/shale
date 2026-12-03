@@ -142,7 +142,7 @@ impl W {
             app.cfg.mail_accounts = vec![account.clone()];
             assert!(secrets::set_mail_secret(&account.id, MailSecret::Password, PASSWORD));
         }
-        app.show_view(View::Mail, false);
+        app.show_view(View::mail(), false);
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
         let mut w = W { app, ctx, t: 0.0, server, dir, account, offline, texts: vec![], underlined: vec![], text_rects: vec![], fills: vec![], size: Vec2::new(1500.0, 900.0) };
@@ -215,14 +215,20 @@ impl W {
 
     fn rect(&self, key: &str) -> Rect {
         let found = match &self.app.modal {
-            Some(Modal::MailAccounts(d)) => d.rects.iter().find(|r| r.0 == key).map(|r| r.1),
+            Some(modal_) if modal_.as_mail_accounts().is_some() => {
+                let d = modal_.as_mail_accounts().unwrap();
+                d.rects.iter().find(|r| r.0 == key).map(|r| r.1)
+            }
             Some(Modal::Import(d)) => d.rects.iter().find(|r| r.0 == key).map(|r| r.1),
             _ => None,
         };
         found.or_else(|| self.app.mail.rects.iter().rev().find(|r| r.0 == key).map(|r| r.1)).unwrap_or_else(|| {
             let have: Vec<&String> = self.app.mail.rects.iter().map(|r| &r.0).collect();
             let dlg: Vec<String> = match &self.app.modal {
-                Some(Modal::MailAccounts(d)) => d.rects.iter().map(|r| r.0.clone()).collect(),
+                Some(modal_) if modal_.as_mail_accounts().is_some() => {
+                    let d = modal_.as_mail_accounts().unwrap();
+                    d.rects.iter().map(|r| r.0.clone()).collect()
+                }
                 _ => vec![],
             };
             panic!("no control called {key:?} on screen; mail controls: {have:?}; dialog: {dlg:?}; modal open: {}", self.app.modal.is_some())
@@ -230,7 +236,7 @@ impl W {
     }
 
     fn has(&self, key: &str) -> bool {
-        self.app.mail.rects.iter().any(|r| r.0 == key) || matches!(&self.app.modal, Some(Modal::MailAccounts(d)) if d.rects.iter().any(|r| r.0 == key))
+        self.app.mail.rects.iter().any(|r| r.0 == key) || self.app.modal.as_ref().and_then(Modal::as_mail_accounts).is_some_and(|d| d.rects.iter().any(|r| r.0 == key))
     }
 
     fn click_at(&mut self, p: Pos2, modifiers: Modifiers) {
@@ -413,7 +419,7 @@ fn the_folder_and_the_open_message_come_back_after_a_restart_and_a_gone_folder_f
     w.open_mail("Re: Invoice 2026");
     let (sent, uid) = (w.folder_id("Sent"), w.app.mail.open.as_ref().unwrap().msg.uid);
     w.restart(|_| {});
-    assert_eq!(w.app.tabbar.tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>(), vec![View::Mail], "the mail tab is back");
+    assert_eq!(w.app.tabbar.tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>(), vec![View::mail()], "the mail tab is back");
     w.until("the place is found", |a| a.mail.open.is_some());
     assert_eq!(w.app.mail.folder, Some(sent));
     assert_eq!(w.app.mail.open.as_ref().map(|o| (o.msg.uid, o.msg.subject.clone())), Some((uid, "Re: Invoice 2026".to_string())));
@@ -440,7 +446,7 @@ fn an_account_is_added_in_the_dialog_tested_and_saved_with_its_password_in_the_k
     let mut w = W::new("dialog", false);
     w.until("the empty view", |a| a.mail.rects.iter().any(|r| r.0 == "mail:add-account"));
     w.click("mail:add-account");
-    assert!(matches!(w.app.modal, Some(Modal::MailAccounts(_))), "the button opens the account settings");
+    assert!(w.app.modal.as_ref().is_some_and(Modal::is_mail_accounts), "the button opens the account settings");
     w.settle();
     w.click("md:add");
     w.typ("md:name", "Work mail");
@@ -449,7 +455,10 @@ fn an_account_is_added_in_the_dialog_tested_and_saved_with_its_password_in_the_k
     w.typ("md:password", PASSWORD);
     // the port follows the security mode while it is still the usual one; the mode cannot be plain text
     let port = |w: &W| match &w.app.modal {
-        Some(Modal::MailAccounts(d)) => d.ports[0].clone(),
+        Some(modal_) if modal_.as_mail_accounts().is_some() => {
+            let d = modal_.as_mail_accounts().unwrap();
+            d.ports[0].clone()
+        }
         _ => panic!("no dialog"),
     };
     assert_eq!(port(&w), "993");
@@ -459,7 +468,7 @@ fn an_account_is_added_in_the_dialog_tested_and_saved_with_its_password_in_the_k
     assert_eq!(port(&w), "993");
     assert!(!w.shows("Plain"), "there is no plain-text choice");
     w.typ("md:port", &w.server.port.to_string());
-    if let Some(Modal::MailAccounts(d)) = &w.app.modal {
+    if let Some(d) = w.app.modal.as_ref().and_then(Modal::as_mail_accounts) {
         assert_eq!(d.accounts[0].auth, crate::config::MailAuth::Password, "a new account signs in with a password until OAuth2 is chosen");
     }
     w.frame(vec![]);
@@ -468,7 +477,10 @@ fn an_account_is_added_in_the_dialog_tested_and_saved_with_its_password_in_the_k
     // "Test connection" runs as a job, says what it found and records the folders
     w.click("md:test");
     let id = match &w.app.modal {
-        Some(Modal::MailAccounts(d)) => d.accounts[0].id.clone(),
+        Some(modal_) if modal_.as_mail_accounts().is_some() => {
+            let d = modal_.as_mail_accounts().unwrap();
+            d.accounts[0].id.clone()
+        }
         _ => unreachable!(),
     };
     let id2 = id.clone();
@@ -496,7 +508,10 @@ fn an_account_is_added_in_the_dialog_tested_and_saved_with_its_password_in_the_k
 
     // NOTIF-098: the Notify box of each folder; the Inbox is ticked while the list is empty
     let notify_list = |w: &W| match &w.app.modal {
-        Some(Modal::MailAccounts(d)) => d.accounts[0].notify_folders.clone(),
+        Some(modal_) if modal_.as_mail_accounts().is_some() => {
+            let d = modal_.as_mail_accounts().unwrap();
+            d.accounts[0].notify_folders.clone()
+        }
         _ => panic!("no dialog"),
     };
     let inbox = by_name(&w, "INBOX").id;
@@ -533,7 +548,7 @@ fn without_a_keyring_the_password_stays_in_memory_and_the_dialog_says_so() {
     let mut w = W::new("nokeyring", false);
     let mut acct = w.account.clone();
     acct.id = secrets::NO_KEYRING_ACCOUNT.into();
-    w.app.modal = Some(Modal::MailAccounts(Box::new(crate::mail::dialog::MailDialog::new(vec![acct.clone()], 0, false))));
+    w.app.modal = Some(Modal::mail_accounts(crate::mail::dialog::MailDialog::new(vec![acct.clone()], 0, false)));
     w.settle();
     assert!(w.shows("No system keyring was found"), "the dialog says there is no keyring");
     assert!(w.app.input_is_secret(), "the key recording writes nothing while the dialog is open");
@@ -964,7 +979,7 @@ fn mail_238_delete_local_copy_asks_first_works_on_several_marked_mails_and_touch
     w.settle();
     w.click("import");
     w.settle();
-    w.app.show_view(View::Mail, false);
+    w.app.show_view(View::mail(), false);
     w.settle();
     let vault_before = w.vault_files();
     assert!(vault_before.iter().any(|f| f.ends_with("Invoice 2026.md")), "{vault_before:?}");
@@ -1382,8 +1397,8 @@ fn import_hands_the_stored_mail_to_the_import_dialog_and_writes_nothing_until_im
     assert!(after.iter().any(|f| f.ends_with(".eml")), "{after:?}");
     // the same mail again is recognised as imported (IMP-005)
     // the import opened the new note; go back to the mail
-    assert!(!matches!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::Mail), "the new note is shown");
-    w.app.show_view(View::Mail, false);
+    assert!(!w.app.tabbar.tabs[w.app.tabbar.active].view.is_mail(), "the new note is shown");
+    w.app.show_view(View::mail(), false);
     w.settle();
     w.press(Key::I, Modifiers::NONE);
     w.until("the dialog opens again", |a| matches!(a.modal, Some(Modal::Import(_))));
@@ -1466,7 +1481,7 @@ fn fifty_thousand_messages_draw_quickly_and_a_steady_frame_runs_no_query() {
     app.cfg.mail_sync_minutes = 0;
     app.cfg.mail_accounts = vec![MailAccount { id: "perf".into(), name: "Perf".into(), host: "localhost".into(), user: "u".into(), ..MailAccount::default() }];
     app.mail.root = root.to_path_buf();
-    app.show_view(View::Mail, false);
+    app.show_view(View::mail(), false);
     let server = FakeServer::start(MailSecurity::ImplicitTls);
     let mut w = W {
         app,
@@ -1606,7 +1621,7 @@ fn an_oauth2_account_signs_in_through_the_dialog_syncs_renews_its_token_and_asks
     w.typ("md:user", "ada");
     w.click("md:auth-oauth2");
     // the Google preset also fills the SMTP server; this test is about reading, and must never reach a real server
-    if let Some(Modal::MailAccounts(d)) = &mut w.app.modal {
+    if let Some(d) = w.app.modal.as_mut().and_then(Modal::as_mail_accounts_mut) {
         assert_eq!(d.accounts[0].smtp_host, "smtp.gmail.com", "the preset fills the SMTP server (MAIL-120)");
         assert!(d.accounts[0].server_stores_sent);
         d.accounts[0].smtp_host.clear();
@@ -1616,7 +1631,10 @@ fn an_oauth2_account_signs_in_through_the_dialog_syncs_renews_its_token_and_asks
     // nothing typed yet: the sign-in is refused with a clear message
     w.click("md:signin");
     let id = match &w.app.modal {
-        Some(Modal::MailAccounts(d)) => d.accounts[0].id.clone(),
+        Some(modal_) if modal_.as_mail_accounts().is_some() => {
+            let d = modal_.as_mail_accounts().unwrap();
+            d.accounts[0].id.clone()
+        }
         _ => unreachable!(),
     };
     let id1 = id.clone();
@@ -2020,7 +2038,7 @@ fn the_account_settings_have_the_mark_as_read_setting_and_its_delay() {
     assert!(w.has("md:mark-read") && w.has("md:mark-read-secs"));
     w.typ("md:mark-read-secs", "x");
     w.click("md:done");
-    assert!(matches!(w.app.modal, Some(Modal::MailAccounts(_))), "a bad number keeps the dialog open");
+    assert!(w.app.modal.as_ref().is_some_and(Modal::is_mail_accounts), "a bad number keeps the dialog open");
     w.typ("md:mark-read-secs", "5");
     w.click("md:mark-read");
     w.click("md:done");
@@ -2862,7 +2880,7 @@ fn encrypted_mail_needs_the_typed_consent_then_is_decrypted_stored_and_searchabl
     assert!(store_files(&w).iter().all(|f| !f.contains(".decrypted.")), "{:?}", store_files(&w));
     // 2. the button leads to the settings; the red banner and the field are there
     w.click("mail:sec:settings");
-    assert!(matches!(w.app.modal, Some(Modal::MailAccounts(_))));
+    assert!(w.app.modal.as_ref().is_some_and(Modal::is_mail_accounts));
     w.settle();
     w.click("md:enc-header");
     w.settle();
@@ -2885,7 +2903,10 @@ fn encrypted_mail_needs_the_typed_consent_then_is_decrypted_stored_and_searchabl
     }
     assert!(w.shows("gpg --import") && w.shows("Thunderbird") && w.shows("gpgsm --import") && w.shows("gpg --locate-keys"));
     let consent = |w: &W| match &w.app.modal {
-        Some(Modal::MailAccounts(d)) => d.consent.clone(),
+        Some(modal_) if modal_.as_mail_accounts().is_some() => {
+            let d = modal_.as_mail_accounts().unwrap();
+            d.consent.clone()
+        }
         _ => panic!("no dialog"),
     };
     // 3. anything but the exact sentence leaves the button dead
@@ -2980,7 +3001,10 @@ fn the_account_settings_pick_a_key_and_a_certificate_sign_by_default_and_the_sta
     w.click("md:sign-default");
     w.click("md:std:Smime");
     let acct = |w: &W| match &w.app.modal {
-        Some(Modal::MailAccounts(d)) => d.accounts[0].clone(),
+        Some(modal_) if modal_.as_mail_accounts().is_some() => {
+            let d = modal_.as_mail_accounts().unwrap();
+            d.accounts[0].clone()
+        }
         _ => panic!("no dialog"),
     };
     let a = acct(&w);
@@ -3145,7 +3169,7 @@ fn slow_gnupg_script(dir: &Path, name: &str, real: &str, gate: &Path) -> String 
 /// Where the controls of the open settings dialog are: the Encryption section's, the footer's, and the dialog's own frame.
 #[cfg(unix)]
 fn settings_layout(w: &W) -> Vec<(String, Rect)> {
-    let Some(Modal::MailAccounts(d)) = &w.app.modal else { panic!("no dialog") };
+    let Some(d) = w.app.modal.as_ref().and_then(Modal::as_mail_accounts) else { panic!("no dialog") };
     let mut v: Vec<(String, Rect)> = d.rects.iter().filter(|r| r.0.starts_with("md:enc-") || r.0 == "md:done" || r.0 == "md:cancel").cloned().collect();
     v.push(("dialog frame".into(), w.ctx.memory(|m| m.area_rect(egui::Id::unique(("dialog", "mail-accounts")))).expect("the dialog is shown")));
     v
@@ -3508,7 +3532,7 @@ fn sync_load_attachments_search_scope_and_the_password_field_work_from_the_keybo
     // `a` opens the account settings
     w.press(Key::A, Modifiers::NONE);
     w.frame(vec![]);
-    assert!(matches!(w.app.modal, Some(Modal::MailAccounts(_))));
+    assert!(w.app.modal.as_ref().is_some_and(Modal::is_mail_accounts));
 }
 
 // ------------------------------------------------------------ the keyboard of drafts, outbox, the menu and the unsent window

@@ -440,7 +440,7 @@ fn imp_076_notes_made_from_a_dropped_file_and_dropped_text_stay_orphans_in_their
 #[test]
 fn imp_002_an_event_dropped_back_on_the_calendar_is_not_imported() {
     let mut w = W::new("cal-back");
-    w.app.show_view(crate::app::View::Calendar, false);
+    w.app.show_view(crate::app::View::calendar(), false);
     w.frames(4);
     let area = *w.app.drag.calendar_areas.first().expect("the calendar draws its area");
     let inside = area.center();

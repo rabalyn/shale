@@ -407,9 +407,9 @@ fn ext_051_a_click_on_an_extension_target_opens_the_view_of_its_source_and_nothi
     let (mut app, _hl, _d, _) = window("ext-target", &[("Ideas.md", "# Ideas\n")]);
     let target = |addon: &str, name: &str| Target::Extension { source: crate::registry::Key::new(addon, name).unwrap(), data: serde_json::json!({"id": 3}) };
     let calendar = target("shale", "calendar");
-    assert!(matches!(app.notify_open_actions(&calendar).as_slice(), [crate::app::Action::ShowViewInNewTab(crate::app::View::Calendar)]), "no tab shows the view yet: a new one");
-    app.show_view(crate::app::View::Calendar, true);
-    assert!(matches!(app.notify_open_actions(&calendar).as_slice(), [crate::app::Action::ShowView(crate::app::View::Calendar)]), "the tab that shows it is reused");
+    assert!(matches!(app.notify_open_actions(&calendar).as_slice(), [crate::app::Action::ShowViewInNewTab(v)] if v.is_calendar()), "no tab shows the view yet: a new one");
+    app.show_view(crate::app::View::calendar(), true);
+    assert!(matches!(app.notify_open_actions(&calendar).as_slice(), [crate::app::Action::ShowView(v)] if v.is_calendar()), "the tab that shows it is reused");
     assert!(app.notify_open_actions(&target("not-installed", "inbox")).is_empty(), "a source that is not registered opens nothing");
 }
 

@@ -329,7 +329,7 @@ impl ShaleApp {
                             ui.add(egui::Label::new(egui::RichText::new(&h.detail).size(12.0).color(theme::palette().muted)).truncate());
                         })
                     }
-                    Action::OpenMail(_) => row(ui, |ui| {
+                    a if a.is_open_source(crate::open_sources::OpenOp::MAIL_MESSAGE) => row(ui, |ui| {
                         ui.add(egui::Label::new(h.job(Look { rendered: false, size: 12.5, raw_colour: theme::palette().text_strong })).truncate());
                         ui.add(egui::Label::new(egui::RichText::new(&h.detail).size(12.0).color(theme::palette().muted)).truncate());
                     }),

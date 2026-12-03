@@ -131,6 +131,8 @@ mod jobs;
 mod key_badges;
 mod keymap_view;
 mod keys;
+#[cfg(test)]
+mod keys_sources_tests;
 mod keys_ui;
 mod known_vaults;
 mod layout;
@@ -158,6 +160,9 @@ mod mermaid;
 mod mermaid_editor_ui_tests;
 #[cfg(test)]
 mod modal_keys_ui_tests;
+mod modal_sources;
+#[cfg(test)]
+mod modal_sources_tests;
 mod netguard;
 #[cfg(test)]
 mod netshare_env_tests;
@@ -166,6 +171,9 @@ mod note_props;
 mod notes_vault_tests;
 mod notify;
 mod oauth_loopback;
+mod open_sources;
+#[cfg(test)]
+mod open_sources_tests;
 mod opener;
 mod overlay;
 #[cfg(test)]
@@ -173,6 +181,9 @@ mod page_break_ui_tests;
 mod pandoc_limit;
 #[cfg(test)]
 mod pandoc_limit_tests;
+mod panel_sources;
+#[cfg(test)]
+mod panel_sources_tests;
 mod panels;
 #[cfg(test)]
 mod panes_ui_tests;
@@ -296,6 +307,9 @@ mod vault_path;
 mod vault_path_tests;
 mod vault_state;
 mod vault_watch;
+mod view_sources;
+#[cfg(test)]
+mod view_sources_tests;
 mod vim;
 mod virtual_list;
 mod web_images;

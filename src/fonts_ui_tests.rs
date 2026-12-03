@@ -132,7 +132,7 @@ fn cfg_031_the_checkbox_shares_one_size_or_gives_every_area_its_own() {
 // spec: CFG-033
 #[test]
 fn cfg_033_mail_calendar_and_feeds_have_their_own_size() {
-    for (area, view) in [(Area::Mail, View::Mail), (Area::Calendar, View::Calendar), (Area::Social, View::Social(None))] {
+    for (area, view) in [(Area::Mail, View::mail()), (Area::Calendar, View::calendar()), (Area::Social, View::social(None))] {
         let mut f = F::new(&format!("area-{}", area.label()));
         f.app.show_view(view, false);
         f.frames(4);
