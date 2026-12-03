@@ -573,7 +573,8 @@ fn pointer_an_arrow_label_stays_in_the_middle_of_its_arrow() {
     assert_eq!(d.selection, ["s3"]);
     let end = el(&d, "s3");
     let tip = Pos2::new((end.x + end.points[1][0]) as f32, (end.y + end.points[1][1]) as f32);
-    h.drag_w(&mut d, (tip.x, tip.y), (700.0, 400.0));
+    // to open canvas, so that the middle of the arrow is on no shape
+    h.drag_w(&mut d, (tip.x, tip.y), (900.0, 100.0));
     let moved = on_middle(&d);
     assert!((moved - after).length() > 20.0, "the middle moved again");
     // the arrow itself moves (let go of its shapes first, so that nothing pulls it back)
