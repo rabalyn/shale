@@ -35,6 +35,7 @@ impl ShaleApp {
             ("the search", self.search_worker.busy()),
             ("the opening of the mail index", matches!(self.mail.store, crate::mail::ui::StoreState::Opening)),
             ("the loading of the calendars", self.calendar.is_loading()),
+            ("a move or save of a calendar event", !self.cal.jobs.is_empty()),
             ("the Paperless search", self.all_tabs().any(|t| t.editor.assist.dms_busy())),
             ("the reading of Paperless documents for previews", self.dms.previews.busy()),
             (

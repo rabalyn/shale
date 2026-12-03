@@ -136,7 +136,7 @@ fn wait<T>(job: &crate::busy::Job<T>) -> T {
     job.recv_timeout(std::time::Duration::from_secs(60)).expect("an answer in time").expect("no panic")
 }
 
-// spec: DMS-049
+// spec: DMS-049, DMS-024
 #[test]
 fn dms_049_the_lists_of_the_form_come_from_the_server_as_a_task_and_a_token_that_may_not_list_users_still_works() {
     let fake = server();
@@ -180,7 +180,7 @@ fn dms_049_the_lists_of_the_form_come_from_the_server_as_a_task_and_a_token_that
     assert!(h.meta().is_ok());
 }
 
-// spec: DMS-055, DMS-056
+// spec: DMS-055, DMS-056, DMS-021, DMS-024, DMS-050
 #[test]
 fn dms_055_the_upload_is_a_task_that_gives_the_checksum_and_ends_when_the_server_has_the_file() {
     let fake = server();

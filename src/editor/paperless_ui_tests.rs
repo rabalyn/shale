@@ -112,7 +112,7 @@ fn dms_034_esc_closes_the_list_and_enter_then_is_a_new_line() {
     assert_eq!(text, "[[d rechx\n", "Enter is a new line, nothing was picked");
 }
 
-// spec: DMS-031
+// spec: DMS-031, DMS-030
 // spec: DMS-005
 #[test]
 fn dms_031_the_plain_list_asks_nothing_and_a_vault_without_a_server_has_no_paperless_list() {

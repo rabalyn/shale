@@ -1740,7 +1740,7 @@ fn dms_025_the_paperless_tab_saves_the_server_in_the_vault_and_the_token_in_the_
     assert!(crate::settings::registry::ENTRIES.iter().any(|e| e.id == "paperless.server" && e.tab == SettingsTab::Paperless));
 }
 
-// spec: DMS-037, DMS-039, DMS-040, DMS-041, DMS-042, DMS-043, DMS-044, DMS-045, DMS-046, DMS-047
+// spec: DMS-037, DMS-039, DMS-040, DMS-041, DMS-042, DMS-043, DMS-044, DMS-045, DMS-046, DMS-047, DMS-024
 #[test]
 fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_person_allowed_it() {
     use crate::dms::fake_server::{FakePaperless, Response};
@@ -2000,7 +2000,7 @@ fn details_form(p: &mut P) -> &mut crate::dms::upload_ui::Form {
     f
 }
 
-// spec: DMS-030, DMS-048, DMS-052, DMS-053, DMS-054, DMS-055, DMS-056
+// spec: DMS-030, DMS-048, DMS-052, DMS-053, DMS-054, DMS-055, DMS-056, DMS-005, DMS-024
 #[test]
 fn dms_048_the_link_under_the_cursor_is_uploaded_after_the_consent_and_the_paperless_link_comes_next_to_it() {
     use crate::dms::settings::PaperlessVault;
@@ -2089,7 +2089,7 @@ fn dms_050_a_file_the_server_has_already_is_shown_with_its_document_and_goes_up_
     assert_eq!(crate::dms::origin::load(&root).len(), 1);
 }
 
-// spec: DMS-049
+// spec: DMS-049, DMS-053
 #[test]
 fn dms_049_the_details_dialog_fills_its_lists_from_the_server_and_sends_what_was_chosen() {
     use crate::dms::settings::PaperlessVault;
