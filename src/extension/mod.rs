@@ -20,4 +20,4 @@ pub mod sandbox;
 pub mod supervise;
 
 #[cfg(test)]
-mod tests;
+mod host_tests;

@@ -510,7 +510,7 @@ fn helper(dir: &test_dir::TestDir, mode: &str) -> ProcessLauncher {
     // a test machine that cannot confine (no Landlock) still runs the protocol tests: the helper then runs as it is, and
     // the confinement tests skip themselves there
     let launcher = if crate::sandbox::support().files { launcher } else { launcher.with_support(crate::sandbox::Support { files: true, network: true, how: "test".into(), missing: None }) };
-    launcher.args(["--exact", "extension::tests::ext_001_child_source_of_the_host_tests", "--nocapture", "--test-threads=1"]).env(CHILD_MODE, mode).env(CHILD_ID, "mail")
+    launcher.args(["--exact", "extension::host_tests::ext_001_child_source_of_the_host_tests", "--nocapture", "--test-threads=1"]).env(CHILD_MODE, mode).env(CHILD_ID, "mail")
 }
 
 #[test]
