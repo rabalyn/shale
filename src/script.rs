@@ -24,6 +24,7 @@
 //! | `expect-config:text` `absent-config:text` | the check: the settings file of the profile holds the text / does not (`\n` is a line break; DEV-102) |
 //! | `write-config:text` | what another program does: replaces the settings file with the text (`\n` is a line break; DEV-102) |
 //! | `spawn-mcp:{json}` | starts `shale mcp` of this program in this profile and sends it the JSON-RPC request (DEV-104) |
+//! | `server:name` | asks the test runner to run its prepared command `name` (a change in a test server) and waits for its answer (the next steps only then run; fails the run when the command failed or the timeout passes; DEV-105) |
 //! | `absent-file:path~text` | the check: the file exists and does not hold the text (a missing file fails: a mistyped path must not pass) (DEV-081) |
 //! | `timeout:N` | the timeout of the waits and checks that follow, in seconds (default 20; 0: look once) |
 //! | `drop:/path` | a file dropped through the window system |
@@ -99,6 +100,10 @@ pub enum Step {
     WriteConfig(String),
     /// a second process, `shale mcp`, is started with the request (DEV-104)
     SpawnMcp(String),
+    /// the test runner is asked to run its prepared command of this name (DEV-105)
+    Server(String),
+    /// what `Server` leaves at the front of the script until the runner has answered: the file of the answer, and the name (DEV-105); no step text makes it
+    ServerWait(PathBuf, String),
 }
 
 /// How long a wait or check waits when no `timeout:N` step says otherwise.
@@ -186,6 +191,8 @@ fn step(raw: &str) -> Result<Step, String> {
         "absent-config" => Step::AbsentConfig(crate::script_live::unescape(arg)),
         "write-config" => Step::WriteConfig(crate::script_live::unescape(arg)),
         "spawn-mcp" => Step::SpawnMcp(arg.to_string()),
+        "server" if crate::script_live::valid_server_name(arg) => Step::Server(arg.to_string()),
+        "server" => return Err(format!("`{raw}`: server needs the name of a command the scenario prepared (lower-case letters, digits and -)")),
         "absent-file" => match arg.split_once('~') {
             Some((_, "")) => return Err(format!("`{raw}`: no text after ~")),
             Some((path, text)) => Step::AbsentFile(vault_rel(path)?, Some(text.to_string())),
@@ -286,6 +293,8 @@ pub struct ScriptRun {
     pub last_frame: u32,
     /// the second processes the script started (DEV-104)
     pub children: crate::script_live::Children,
+    /// the requests to the test runner (DEV-105)
+    pub server: crate::script_live::ServerCalls,
 }
 
 impl ScriptRun {
@@ -293,7 +302,19 @@ impl ScriptRun {
     pub fn new(steps: std::collections::VecDeque<Step>, raw: &str) -> Self {
         let raw = split_steps(raw);
         let report = Report::new(raw.len());
-        Self { steps, raw, taken: 0, injected: 0, waiting_since: None, timeout: std::time::Duration::from_secs(u64::from(DEFAULT_TIMEOUT_SECS)), report, texts: vec![], last_frame: 0, children: Default::default() }
+        Self {
+            steps,
+            raw,
+            taken: 0,
+            injected: 0,
+            waiting_since: None,
+            timeout: std::time::Duration::from_secs(u64::from(DEFAULT_TIMEOUT_SECS)),
+            report,
+            texts: vec![],
+            last_frame: 0,
+            children: Default::default(),
+            server: Default::default(),
+        }
     }
 
     /// The next step to do. A step of the script starts its entry in the report (and ends the one
@@ -424,6 +445,12 @@ pub fn judge(step: &Step, texts: &[(String, egui::Rect)], vault: Option<&std::pa
             None => Err(format!("expected no file {rel} in the vault; seen: no vault is open")),
             Some(v) if v.join(rel).exists() => Err(format!("expected the file {rel} not to exist; seen: it does")),
             Some(_) => Ok(()),
+        },
+        Step::ServerWait(done, name) => match crate::script_live::server_answer(done) {
+            Some(Ok(())) => Ok(()),
+            // a command that failed ends the run at once: waiting longer cannot change it
+            Some(Err(message)) => return Some(Verdict::Fail(format!("the server command {name} failed: {message}"))),
+            None => Err(format!("expected the runner to answer the server command {name}; seen: no answer yet")),
         },
         Step::ExpectConfig(text) => crate::script_live::config_holds(text, true),
         Step::AbsentConfig(text) => crate::script_live::config_holds(text, false),
@@ -708,6 +735,28 @@ mod tests {
         assert!(matches!(judged("absent-config:size = 120", 1), Some(Verdict::Fail(m)) if m.contains("not to contain")));
         // a step that writes or starts something is no check
         assert_eq!(judged("write-config:a", 5), None);
+    }
+
+    // spec: DEV-105
+    #[test]
+    fn dev_105_the_server_step_parses_only_a_name_and_its_wait_judges_the_answer() {
+        assert_eq!(parse("server:change-one|server:x2").unwrap(), vec![Step::Server("change-one".into()), Step::Server("x2".into())]);
+        for bad in ["server:", "server:Change", "server:a b", "server:a/b", "server:change one --now", "server:../x"] {
+            assert!(parse(bad).is_err(), "{bad} should not parse");
+        }
+        let d = test_dir::TestDir::new("script-judge-server");
+        let wait = Step::ServerWait(d.join("1.done"), "change-one".into());
+        let limit = std::time::Duration::from_secs(1);
+        let judged = |waited: u64| judge(&wait, &[], None, std::time::Duration::from_secs(waited), limit);
+        assert_eq!(judged(0), Some(Verdict::Pending));
+        assert!(matches!(judged(1), Some(Verdict::Fail(m)) if m.contains("answer the server command change-one")));
+        std::fs::write(d.join("1.done"), "ok\n").unwrap();
+        assert_eq!(judged(0), Some(Verdict::Pass));
+        // a failure ends the run at once, with the runner's text
+        std::fs::write(d.join("1.done"), "failed (exit 1)\nno event titled Lunch\n").unwrap();
+        assert!(matches!(judged(0), Some(Verdict::Fail(m)) if m.contains("change-one failed") && m.contains("no event titled Lunch")));
+        // the step that asks is no check
+        assert_eq!(judge(&Step::Server("change-one".into()), &[], None, limit, limit), None);
     }
 
     fn drawn(labels: &[&str]) -> Vec<(String, egui::Rect)> {
