@@ -44,11 +44,13 @@ mod flow;
 mod hello;
 pub mod methods;
 mod model;
+mod net;
 mod services;
 mod sync;
 
 pub use flow::*;
 pub use hello::*;
 pub use model::*;
+pub use net::*;
 pub use services::*;
 pub use sync::*;

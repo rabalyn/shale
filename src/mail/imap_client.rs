@@ -1280,6 +1280,16 @@ impl Client {
         Ok(())
     }
 
+    /// The connection as it is after sign-in, to hand to a caller that speaks IMAP itself (an extension: it gets the
+    /// stream and never the password, EXT-042). Refused when answers are still waiting in the buffer.
+    #[cfg(test)]
+    pub(crate) fn into_stream(self) -> Result<Io> {
+        if self.wire.has_buffered() {
+            return Err(ImapError::Protocol("the server sent data after the sign-in that nobody read".into()));
+        }
+        Ok(self.wire.io)
+    }
+
     pub fn has_capability(&self, name: &str) -> bool {
         self.caps.contains(&name.to_ascii_uppercase())
     }

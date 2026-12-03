@@ -439,28 +439,29 @@ pub(crate) fn api(method: &str, url: &str, token: Option<&str>, body: Option<&Va
 
 /// A GET of JSON from an address another person supplied (the host of a `did:web` account): only servers on the public internet (SEC-050).
 pub(crate) fn api_public(url: &str) -> Result<Value, ApiError> {
-    answer_of(http_curl::request_bytes_public("GET", url, &["Accept: application/json"], MAX_JSON).map_err(ApiError::plain)?)
+    let r = http_curl::request_bytes_public("GET", url, &["Accept: application/json"], MAX_JSON).map_err(ApiError::plain)?;
+    answer_of(r.status, r.body)
 }
 
-/// Like `api` with more headers (`Idempotency-Key: …`, SOC-057): nothing secret may be in them.
+/// Like `api` with more headers (`Idempotency-Key: …`, SOC-057): nothing secret may be in them. The request goes
+/// through the host's connection service (`connect::http`, EXT-042): the token is added there as `Authorization: Bearer …`
+/// for this one server only, and a redirect to another server is refused.
 pub(crate) fn api_with(method: &str, url: &str, token: Option<&str>, body: Option<&Value>, extra: &[&str]) -> Result<Value, ApiError> {
-    let mut hs = vec!["Accept: application/json"];
-    hs.extend_from_slice(extra);
-    // the body can hold a password or client secret, the header holds the token: both are wiped
+    let mut req = crate::connect::http::HttpRequest::new(method, url).header("Accept", "application/json").max_bytes(MAX_JSON);
+    for line in extra {
+        let (name, value) = line.split_once(':').ok_or_else(|| ApiError::plain("a header has no name"))?;
+        req = req.header(name, value.trim());
+    }
+    // the body can hold a password or client secret: the request keeps it in a `Zeroizing`, wiped with the request
     let text = body.map(json_text).unwrap_or_default();
     if body.is_some() {
-        hs.push("Content-Type: application/json");
+        req = req.header("Content-Type", "application/json").body(&text);
     }
-    let auth;
-    if let Some(tok) = token {
-        if tok.chars().any(char::is_control) {
-            return Err(ApiError::plain("the access token contains line breaks or control characters"));
-        }
-        auth = crate::secret::concat(&["Authorization: Bearer ", tok]);
-        hs.push(&auth);
-    }
-    let r = http_curl::request_bytes(method, url, &hs, &text, &no_login(), MAX_JSON).map_err(ApiError::plain)?;
-    answer_of(r)
+    let credentials = token.map_or(crate::connect::Credentials::None, crate::connect::Credentials::bearer);
+    let grant = crate::connect::Grant::new().own_url(url).map_err(ApiError::plain)?;
+    let account = crate::connect::ConnectAccount { grant, credentials };
+    let r = crate::connect::http::request(&account, &req).map_err(ApiError::plain)?;
+    answer_of(r.status, r.body)
 }
 
 /// One request whose body is a file (a picture, SOC-053): `Upload::Raw` (Bluesky: the bytes;
@@ -477,12 +478,12 @@ pub(crate) fn api_upload(method: &str, url: &str, token: &str, content_type: Opt
         hs.push(c);
     }
     let r = http_curl::request_upload(method, url, &hs, upload, &no_login(), MAX_JSON).map_err(ApiError::plain)?;
-    answer_of(r)
+    answer_of(r.status, r.body)
 }
 
 /// The JSON answer of a server, or its error in words.
-fn answer_of(r: http_curl::BytesResponse) -> Result<Value, ApiError> {
-    let (status, answer) = (r.status, Zeroizing::new(r.body));
+fn answer_of(status: u16, body: Vec<u8>) -> Result<Value, ApiError> {
+    let answer = Zeroizing::new(body);
     let json: Value = serde_json::from_slice(&answer).unwrap_or(Value::Null);
     if (200..300).contains(&status) {
         return if json.is_null() && !answer.iter().all(|b| b.is_ascii_whitespace()) { Err(ApiError::plain("the server's answer could not be read")) } else { Ok(json) };
