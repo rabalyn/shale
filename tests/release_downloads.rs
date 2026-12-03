@@ -112,6 +112,11 @@ fn build_024_the_app_bundle_has_the_layout_and_the_info_plist_of_a_mac_app() {
         assert!(plist.contains(&format!("<key>{key}</key>\n\t{value}")), "{key} is not {value}:\n{plist}");
     }
     assert!(plist.contains("<key>NSHighResolutionCapable</key>\n\t<true/>"));
+    // spec: SEC-068 (macOS 15 and newer ask before a connection to the local network, in these words)
+    assert!(
+        plist.contains("<key>NSLocalNetworkUsageDescription</key>\n\t<string>Shale connects to servers on your local network that you set up, such as your calendar, ticket or chat server.</string>"),
+        "{plist}"
+    );
     // without an icon file and without iconutil (not on macOS): a warning, no icon, no icon key
     if Command::new("iconutil").arg("-h").output().is_err() && cfg!(not(target_os = "macos")) {
         let bare = run(&[]);
