@@ -34,7 +34,10 @@ pub(crate) fn is_office(ext: &str) -> bool {
 
 /// The words of an Office file the server did not take (DMS-051): what is missing, and that Shale does not convert.
 fn office_words() -> Error {
-    Error::Refused("Paperless-ngx did not take this Office file. It converts Office files only with Tika and Gotenberg, and one of them seems to be missing on this server. Shale never converts a file itself: export it as a PDF and upload that.".into())
+    Error::Refused(
+        "Paperless-ngx did not take this Office file. It converts Office files only with Tika and Gotenberg, and one of them seems to be missing on this server. Shale never converts a file itself: export it as a PDF and upload that."
+            .into(),
+    )
 }
 
 /// The type an upload names to the server, from the file's extension; the server decides by the bytes anyway.
