@@ -28,8 +28,6 @@ path = "src/main.rs"
 eframe = "0.37"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# the host side of the extension API speaks this (EXT-003, ADR-0056)
-shale-source-protocol = { path = "crates/shale-source-protocol" }
 dirs = "6"
 # the match engine of find and replace (EDIT-133): linear-time search, Unicode case folding
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
@@ -122,6 +120,10 @@ matrix = ["dep:matrix-sdk", "dep:matrix-sdk-base", "dep:matrix-sdk-ui", "dep:fut
 [dev-dependencies]
 # unique temp folders for tests (DEV-052)
 test-dir = { path = "crates/test-dir" }
+# the host side of the extension API (src/extension, EXT-001, ADR-0056) is built for tests only until the first real
+# extension starts it (step 4, Zammad on the protocol); that change moves this to [dependencies] and drops the
+# `#[cfg(test)]` of `mod extension`
+shale-source-protocol = { path = "crates/shale-source-protocol" }
 # the time zone database that Windows builds bundle (below): the tests read it on every system
 jiff-tzdb = "1"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }

@@ -420,6 +420,7 @@ mod tests {
         assert_eq!(i.payload, Some(Payload::Unknown));
     }
 
+    // spec: EXT-004, EXT-010
     #[test]
     fn ext_010_unknown_fields_are_ignored() {
         let i: Item = serde_json::from_value(json!({"id": "1", "collection": "c", "family": "post", "envelope": {"title": "t", "mood": "x"}, "new_field": {"a": 1}})).unwrap();
