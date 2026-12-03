@@ -235,7 +235,7 @@ section of Settings → Keybindings that holds them.
 
 ![Moving a note into a folder](userguide/z_media/screenshots/tree-drag.png)
 
-- Back and forward with the mouse side buttons, the header buttons or Alt+←/→ (macOS: Cmd+[ / Cmd+]), also from a drawing opened out of a note. You can sort the file list by name,
+- Back and forward with the mouse side buttons, the header buttons or Alt+←/→ (macOS: Cmd+[ / Cmd+]), also from a drawing opened out of a note, and across a switch to another tab that a link made (an already open target, or a pinned tab's new tab). You can sort the file list by name,
   date modified or date created.
 
 ![Suggestions while typing](userguide/z_media/screenshots/link-suggestions.png)
