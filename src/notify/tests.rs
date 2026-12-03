@@ -37,7 +37,7 @@ fn place(name: &str) -> Place {
 
 pub(super) fn inc(place_name: &str, title: &str, key: &str) -> Incoming {
     Incoming {
-        source: Source::Tasks,
+        source: Source::TASKS,
         place: place(place_name),
         who: None,
         title: Some(title.into()),
@@ -63,7 +63,7 @@ fn notif_001_a_posted_item_is_delivered_to_the_list_and_the_banner_with_its_fiel
     item.who = Some("Ann".into());
     n.post(item, false);
     let e = n.entries().next().expect("one entry");
-    assert_eq!((e.source, e.place.name.as_str(), e.who.as_deref(), e.title.as_deref(), e.read), (Source::Tasks, "Plan", Some("Ann"), Some("Pay rent"), false));
+    assert_eq!((e.source, e.place.name.as_str(), e.who.as_deref(), e.title.as_deref(), e.read), (Source::TASKS, "Plan", Some("Ann"), Some("Pay rent"), false));
     assert_eq!(e.target, Target::NoteLine { rel: "Plan.md".into(), line: 3 });
     assert_eq!(n.banners.len(), 1, "the in-app banner is the other half of the one delivery step");
     assert_eq!(n.banners[0].id, e.id);
@@ -276,10 +276,10 @@ fn notif_063_the_settings_are_notifications_source_enabled_and_min_minutes_with_
 fn notif_062_every_source_is_on_by_default_with_its_own_quiet_time() {
     let d = crate::config::Config::default().notifications;
     let by = |s: Source| s.policy(&d);
-    assert_eq!(Source::ALL.len(), 6);
-    assert_eq!((by(Source::Calendar), by(Source::Tasks), by(Source::Mail), by(Source::Feeds), by(Source::Timer)), (SourcePolicy::on(0), SourcePolicy::on(0), SourcePolicy::on(15), SourcePolicy::on(60), SourcePolicy::on(0)));
-    assert_eq!(by(Source::Chat), SourcePolicy::on(5));
-    assert!(Source::ALL.iter().all(|s| by(*s).enabled));
+    assert_eq!(Source::all().count(), 6);
+    assert_eq!((by(Source::CALENDAR), by(Source::TASKS), by(Source::MAIL), by(Source::FEEDS), by(Source::TIMER)), (SourcePolicy::on(0), SourcePolicy::on(0), SourcePolicy::on(15), SourcePolicy::on(60), SourcePolicy::on(0)));
+    assert_eq!(by(Source::CHAT), SourcePolicy::on(5));
+    assert!(Source::all().all(|s| by(s).enabled));
 }
 
 // spec: NOTIF-046, NOTIF-074, NOTIF-075
@@ -366,7 +366,7 @@ fn notif_061_the_notifications_tab_lists_every_source_and_a_change_applies_at_on
     app.open_settings(SettingsTab::Notifications);
     hl.frames(&mut app, 3);
     assert!(matches!(&app.modal, Some(Modal::Settings { tab, .. }) if *tab == SettingsTab::Notifications));
-    for s in Source::ALL {
+    for s in Source::all() {
         assert!(shown(&hl, s.label()), "{} is listed: {:?}", s.label(), hl.text);
     }
     assert!(shown(&hl, "at most every") && shown(&hl, "minutes"));
@@ -494,9 +494,9 @@ fn notif_demo_views_list_every_source_and_keep_one_banner() {
     let (mut app, _hl, _d, _c) = window("demo-list", &[]);
     app.notify_demo("notifications");
     let sources: Vec<Source> = app.notify.entries().map(|e| e.source).collect();
-    assert!(sources.contains(&Source::Calendar) && sources.contains(&Source::Mail) && sources.contains(&Source::Tasks));
+    assert!(sources.contains(&Source::CALENDAR) && sources.contains(&Source::MAIL) && sources.contains(&Source::TASKS));
     assert!(app.notify.popup_open && app.notify.banners.is_empty());
-    for (view, source, headline) in [("notification-calendar", Source::Calendar, "Team meeting"), ("notification-mail", Source::Mail, "5 new mails in INBOX (Work)"), ("notification-banner", Source::Tasks, "3 tasks due today, 1 overdue")] {
+    for (view, source, headline) in [("notification-calendar", Source::CALENDAR, "Team meeting"), ("notification-mail", Source::MAIL, "5 new mails in INBOX (Work)"), ("notification-banner", Source::TASKS, "3 tasks due today, 1 overdue")] {
         let (mut app, _hl, _d, _c) = window("demo-banner", &[]);
         app.notify_demo(view);
         assert_eq!(app.notify.banners.len(), 1, "{view}");

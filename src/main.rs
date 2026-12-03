@@ -183,6 +183,7 @@ mod reader_find;
 mod reader_find_ui_tests;
 mod recorder;
 mod recovery;
+mod registry;
 mod remote_text;
 mod sandbox;
 #[cfg(test)]

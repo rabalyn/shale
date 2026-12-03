@@ -55,7 +55,7 @@ pub fn notification_of(end: &PhaseEnd) -> Incoming {
         None => format!("{} done", end.preset),
     };
     Incoming {
-        source: Source::Timer,
+        source: Source::TIMER,
         place: Place { account: None, name: end.preset.clone() },
         who: None,
         title: Some(title),

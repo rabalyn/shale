@@ -99,7 +99,7 @@ fn notif_084_the_title_is_the_summary_the_place_the_calendar_and_nothing_else_is
     let s = store(&d, vec![e, event("u2", "", START, &[0])]);
     let found = reminders(&s, START, |_| true).due;
     let dentist = found.iter().find(|i| i.title.as_deref() == Some("Dentist")).unwrap();
-    assert_eq!((dentist.source, dentist.place.name.as_str(), dentist.place.account.clone(), dentist.who.clone(), dentist.count), (Source::Calendar, "Home", None, None, 1));
+    assert_eq!((dentist.source, dentist.place.name.as_str(), dentist.place.account.clone(), dentist.who.clone(), dentist.count), (Source::CALENDAR, "Home", None, None, 1));
     let shown = format!("{dentist:?}");
     assert!(!shown.contains("x-rays") && !shown.contains("ann@") && !shown.contains("Main street"), "{shown}");
     assert!(found.iter().any(|i| i.title.is_none()), "an event without a summary has no title");
@@ -162,7 +162,7 @@ fn notif_086_reminders_ring_while_the_calendar_view_is_closed_and_wake_at_the_ex
     hl.frames(&mut app, 2);
     let n: Vec<_> = app.notify.entries().collect();
     assert_eq!(n.len(), 1);
-    assert_eq!((n[0].source, n[0].title.as_deref(), n[0].place.name.as_str()), (Source::Calendar, Some("Dentist"), "Home"));
+    assert_eq!((n[0].source, n[0].title.as_deref(), n[0].place.name.as_str()), (Source::CALENDAR, Some("Dentist"), "Home"));
     // only once, however often it looks
     hl.frames(&mut app, 3);
     clock.fetch_add(120, Ordering::SeqCst);
@@ -241,14 +241,14 @@ fn notif_007_the_quiet_time_of_tasks_never_holds_back_a_calendar_reminder() {
     n.set_clock(|| START);
     n.policy.tasks = SourcePolicy::on(30);
     n.policy.calendar = SourcePolicy::on(0);
-    let task = |t: &str, k: &str| Incoming { source: Source::Tasks, place: Place { account: None, name: "Plan".into() }, who: None, title: Some(t.into()), count: 1, target: Target::Tasks, keys: vec![k.into()] };
-    let cal = |t: &str, k: &str| Incoming { source: Source::Calendar, place: Place { account: None, name: "Home".into() }, who: None, title: Some(t.into()), count: 1, target: Target::Calendar, keys: vec![k.into()] };
+    let task = |t: &str, k: &str| Incoming { source: Source::TASKS, place: Place { account: None, name: "Plan".into() }, who: None, title: Some(t.into()), count: 1, target: Target::Tasks, keys: vec![k.into()] };
+    let cal = |t: &str, k: &str| Incoming { source: Source::CALENDAR, place: Place { account: None, name: "Home".into() }, who: None, title: Some(t.into()), count: 1, target: Target::Calendar, keys: vec![k.into()] };
     n.post(task("t1", "k1"), false);
     n.post(task("t2", "k2"), false);
     assert_eq!(n.entries().count(), 1, "the second task is held");
     n.post(cal("Dentist", "c1"), false);
     n.post(cal("Lunch", "c2"), false);
-    assert_eq!(n.entries().filter(|e| e.source == Source::Calendar).count(), 2, "both reminders at once, the tasks' quiet time does not touch them");
+    assert_eq!(n.entries().filter(|e| e.source == Source::CALENDAR).count(), 2, "both reminders at once, the tasks' quiet time does not touch them");
     // and the other way round: a calendar quiet time does not hold a task
     let (mut m, _) = Notifier::new_silent(None);
     m.set_clock(|| START);
@@ -256,6 +256,6 @@ fn notif_007_the_quiet_time_of_tasks_never_holds_back_a_calendar_reminder() {
     m.post(cal("Dentist", "c1"), false);
     m.post(cal("Lunch", "c2"), false);
     m.post(task("t1", "k1"), false);
-    assert_eq!(m.entries().filter(|e| e.source == Source::Calendar).count(), 1, "the second reminder is held");
-    assert_eq!(m.entries().filter(|e| e.source == Source::Tasks).count(), 1);
+    assert_eq!(m.entries().filter(|e| e.source == Source::CALENDAR).count(), 1, "the second reminder is held");
+    assert_eq!(m.entries().filter(|e| e.source == Source::TASKS).count(), 1);
 }
