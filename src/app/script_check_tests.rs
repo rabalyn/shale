@@ -146,6 +146,45 @@ fn dev_104_spawn_mcp_is_refused_in_a_run_that_does_not_listen() {
     assert!(w.app.script.report.failure().is_some_and(|m| m.contains("SHALE_SCRIPT_INSTANCE=1")), "{:?}", w.app.script.report.failure());
 }
 
+// spec: DEV-105
+#[test]
+fn dev_105_a_server_step_asks_the_runner_and_holds_the_script_until_it_answers() {
+    // a window that no runner serves: the step fails the run, naming the variable, and nothing after it runs
+    let mut w = W::new("server-refused");
+    w.run("timeout:0|server:go|text:never");
+    assert_eq!(w.app.script.report.failed_step().map(|s| s.index), Some(2));
+    assert!(w.app.script.report.failure().is_some_and(|m| m.contains("SHALE_UI_SERVER_DIR")), "{:?}", w.app.script.report.failure());
+    // with a folder: the request is written, the script waits, and goes on when the runner has written its answer
+    let mut w = W::new("server-answered");
+    let dir = w.base.join("server");
+    std::fs::create_dir_all(&dir).unwrap();
+    w.app.script.server.dir = Some(dir.clone());
+    w.load("timeout:30|server:go|text:after");
+    let mut frames = 30;
+    for _ in 0..4 {
+        w.step(frames);
+        frames += 6;
+    }
+    assert_eq!(std::fs::read_to_string(dir.join("1.req")).unwrap(), "go\n");
+    assert_eq!(w.app.script.steps.len(), 2, "the wait is at the front, the text step behind it");
+    std::fs::write(dir.join("1.done"), "ok\n").unwrap();
+    while !w.app.script.steps.is_empty() {
+        assert!(frames < 200, "the script did not go on: {:?}", w.app.script.steps);
+        w.step(frames);
+        frames += 6;
+    }
+    assert_eq!(w.app.script.report.failure(), None);
+    // a failure of the command ends the run with the runner's text, and the next step does not run
+    let mut w = W::new("server-failed");
+    let dir = w.base.join("server");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("1.done"), "failed (exit 1)\nno event titled x\n").unwrap();
+    w.app.script.server.dir = Some(dir);
+    w.run("timeout:30|server:go|text:never");
+    assert!(w.app.script.report.failure().is_some_and(|m| m.contains("server command go failed") && m.contains("no event titled x")), "{:?}", w.app.script.report.failure());
+    assert_eq!(w.app.script.report.failed_step().map(|s| s.index), Some(2));
+}
+
 // spec: DEV-083
 #[test]
 fn dev_083_the_report_is_written_to_the_result_file_also_after_a_failure() {

@@ -61,6 +61,7 @@ spec  = DEV-080 DEV-081
 | `env` | `NAME=value` words; `_` is a space. `TZ=UTC` and `SHALE_FAKE_NOW=2026-11-15T10:00:00` are always set, a scenario may override them |
 | `config` | a file below `tests/ui/fixtures/` (for example `config/keybinding.toml`) that is the `config.toml` of the fresh profile, and the run keeps its settings file (DEV-101): bad TOML, an edit from outside and keybindings of the file can be tested. Without it a script run keeps no settings file |
 | `stacks` | the test stacks it talks to: `mail`, `caldav`, `forgejo` (reached by name inside the fence, DEV-085) |
+| `server` | `<name> <stack> <verb> [word…]`, repeatable: a command the runner may run for the step `server:<name>` (DEV-105, DEV-106); see below. Needs `reset = yes` and the stack in `stacks` |
 | `reset` | `yes` when it changes the data of its stacks: they are reset to their seeded data before the next scenario that needs them, or at the end of the run when none does (also after Ctrl+C), so no later run or other suite starts from the changed data |
 
 The checks of a script (DEV-080, DEV-081) are what make a scenario a test:
@@ -77,6 +78,23 @@ A scenario may start a second process (DEV-103, DEV-104): `env = SHALE_SCRIPT_IN
 profile and fence) and sends it that request, a line of JSON without `|`; it stays connected until the run ends. `shale mcp` runs only when the settings file has `mcp_enabled = true`
 (`config`). The window then asks "Let an AI tool run this?" for a tool that changes things (CLI-029); the next steps answer it (`waitfor:@Allow`, `click:@Deny`). What `shale mcp` answers is not read: the
 scenario checks what the window shows. See `settings.conf` for the examples.
+
+A scenario may change the data of a test server while the window runs, for a conflict (an event changed on the server and in Shale, CAL-004). The window is in the fence and cannot run
+the stack scripts, so it asks the runner: the scenario prepares a command with a key, and the step `server:<name>` asks for it and holds the script until the runner has run it.
+
+```ini
+server = rename-lunch caldav change-event work Server_lunch Server_lunch_by_others   # a _ in a word is a space
+steps  = …|timeout:60|server:rename-lunch|timeout:20|click:@10:00 Server lunch|…
+```
+
+- The runner runs `tests/<stack>-env/<stack>-env.sh <verb> <words>` (under the stacks' lock, DEV-034). Only the commands in the table `SERVER_VERBS` of `scripts/ui-tests.sh` can be prepared
+  (now `caldav:change-event <calendar> <title> <new title>`, DEV-107); a key never holds a command of its own. To offer another (for example a git change for the Forgejo stack), add the verb to
+  the stack script with its tests, then to the table.
+- The step carries only the name. The window writes `<n>.req` into a folder of its own (`SHALE_UI_SERVER_DIR`, mounted at `/server`), the runner compares the name with the scenario's keys,
+  runs the command and writes `<n>.done` (`ok`, or `failed (exit N)` and the end of its output, which fails the run). At most 20 requests per run. What a command printed is in `<name>.server.log` of the report.
+- The step waits up to `timeout:N` (default 20 s) for the answer; the stack script may wait for the lock, so use `timeout:60` for the step and put the usual timeout back after it.
+- The command changes the stack, so the scenario needs `reset = yes` and the stack in `stacks`; a mistake in the key or a step without a key is exit 2 before anything runs.
+- A step `server:` outside a run of this runner fails the run (there is no runner to answer), so the step is harmless in a person's own window.
 
 A run passes when shale exits with 0 and the result file says `"ok":true`; otherwise the report shows the failed step, what was
 expected and what was seen, the picture of the window when it failed and the log. A scenario that passes only sometimes is a bug
