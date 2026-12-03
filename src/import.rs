@@ -1110,7 +1110,13 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                     Source::Social { saved, .. } => saved.media.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(m, _)| m.file_name.as_str()).collect(),
                     _ => vec![],
                 };
-                match addon::target(vault, o, kind, addon::month_of_item(&it.source), &title, addon::longest(names)) {
+                // imported before and ticked again: the same note is written again (ADDON-012)
+                let existing = it.already.as_ref().filter(|p| vault.abs(p).is_file());
+                let placed = match existing {
+                    Some(p) => addon::target_over(vault, o, kind, addon::month_of_item(&it.source), p),
+                    None => addon::target(vault, o, kind, addon::month_of_item(&it.source), &title, addon::longest(names)),
+                };
+                match placed {
                     Ok(t) => Some(t),
                     Err(e) => {
                         errors.push(format!("“{title}”: {e}"));
@@ -1121,7 +1127,8 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
             None => None,
         };
         // only a mail, an event and a post save files this way, and each has a target
-        let put = |name: &str, data: &[u8]| addon::save(&root, &target.as_ref().expect("a mail, event or post has a target").files, name, data);
+        let replacing = it.already.as_ref().is_some_and(|p| target.as_ref().is_some_and(|t| t.note == *p));
+        let put = |name: &str, data: &[u8]| addon::save(&root, &target.as_ref().expect("a mail, event or post has a target").files, name, data, replacing);
         // contact notes (made when needed) and links to them
         let mut people: Vec<String> = Vec::new();
         for p in it.people.iter().filter(|p| p.on) {
@@ -1212,10 +1219,16 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                     Some(t) => t.note.clone(),
                     None => vault.new_note_path_max(&o.folder, &title, crate::fsutil::MADE_NAME_MAX),
                 };
+                // the note of an item imported before is replaced through the vault's own write (ADDON-012);
+                // the caller saved unsaved edits of an open buffer first and reloads it from `touched`
+                let write = |vault: &mut Vault| if replacing { vault.edit_note(&rel, |_| Some(text.clone())).map(|_| rel.clone()) } else { vault.create_file(&rel, &text) };
                 let written = match &flow {
-                    Some(_) => tracing::info_span!("flow.import_mail_text.write_note", peer = "vault").in_scope(|| vault.create_file(&rel, &text)),
-                    None => vault.create_file(&rel, &text),
+                    Some(_) => tracing::info_span!("flow.import_mail_text.write_note", peer = "vault").in_scope(|| write(vault)),
+                    None => write(vault),
                 };
+                if replacing && written.is_ok() {
+                    touched.push(rel.clone());
+                }
                 match written {
                     Ok(r) => {
                         // the neighbours get the link to the new note, and only that line (IMP-070)

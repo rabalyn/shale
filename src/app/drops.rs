@@ -343,7 +343,9 @@ impl ShaleApp {
                 };
                 // a mail in a thread rewrites the line of its neighbours: unsaved edits are saved first,
                 // as for a rename (IMP-071, VAULT-042)
-                let chains = d.items.iter().any(|i| i.include && i.continues.as_ref().is_some_and(|c| c.on));
+                // an item imported before and ticked again replaces its note: an open buffer of it is saved first, then reloaded (ADDON-012)
+                let replaces = d.items.iter().any(|i| i.include && i.already.is_some() && import::addon::of_source(&i.source).is_some());
+                let chains = replaces || d.items.iter().any(|i| i.include && i.continues.as_ref().is_some_and(|c| c.on));
                 let _tree = if chains {
                     let Some(g) = self.hold_sync_tree() else {
                         d.error = Some("The sync is still changing files in the vault; try again in a moment.".into());
@@ -354,6 +356,11 @@ impl ShaleApp {
                 } else {
                     None
                 };
+                // the text a re-import replaces is kept in the history first (ADDON-012)
+                let replaced: Vec<PathBuf> = d.items.iter().filter(|i| i.include && i.already.is_some() && import::addon::of_source(&i.source).is_some()).filter_map(|i| i.already.clone()).collect();
+                for p in &replaced {
+                    self.history_before_overwrite(p);
+                }
                 let Some(v) = &mut self.vault else { return true };
                 // pandoc takes its time: the Word files are converted in a job first (IMP-035), and
                 // the dialog calls this again when it is done
