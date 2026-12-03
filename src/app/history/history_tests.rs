@@ -770,3 +770,20 @@ fn job_025_work_that_finds_its_task_still_listed_waits_for_the_next_frame() {
     assert!(t.app.history.queue.is_empty() && t.app.history.queries.is_empty());
     assert!(t.app.busy.list().is_empty());
 }
+
+// spec: DEV-055
+#[test]
+fn dev_055_the_history_read_is_a_busy_job_until_its_answer_is_taken() {
+    let mut t = setup("dev055-read", true);
+    t.start();
+    assert!(t.app.busy_jobs().iter().all(|j| !j.starts_with("the file history")), "nothing of the history runs yet");
+    t.app.history.queries.push_back(Query::Deleted);
+    t.app.history_tick(&t.ctx);
+    // the read stays in `query` until a later frame takes its answer, so this holds however fast the thread is
+    assert!(t.app.history.query.is_some());
+    assert!(t.app.busy_jobs().contains(&"the file history read"), "{:?}", t.app.busy_jobs());
+    let mut hl = crate::ui_test_support::Headless::new();
+    hl.settle(&mut t.app);
+    assert!(t.app.history.query.is_none());
+    assert!(t.app.busy_jobs().is_empty(), "{:?}", t.app.busy_jobs());
+}
