@@ -509,6 +509,68 @@ fn ext_046_a_tab_of_a_view_that_is_not_registered_is_saved_again_where_it_was() 
     assert_eq!((saved[0].active, saved[1].active), (2, 0), "the open tab is still the open one");
 }
 
+/// A vault state of three panes with a tab of a view that is not registered in each of them (EXT-052).
+fn three_panes_with_a_parked_tab_each() -> (W, Vec<crate::vault_state::SavedPane>) {
+    let w = W::new("views-parked-panes");
+    let tab = |v: &str| crate::vault_state::SavedTab { view: Some(v.into()), ..Default::default() };
+    let ext = |name: &str| {
+        let mut t = tab(&format!("mail-extra/{name}"));
+        t.other.insert("mail-extra".into(), serde_json::json!({"folder": name}));
+        t
+    };
+    let panes = vec![
+        crate::vault_state::SavedPane { tabs: vec![tab("calendar"), ext("zero")], active: 0, ..Default::default() },
+        crate::vault_state::SavedPane { tabs: vec![tab("tasks"), ext("one")], active: 0, ..Default::default() },
+        crate::vault_state::SavedPane { tabs: vec![tab("graph"), ext("two")], active: 0, ..Default::default() },
+    ];
+    (w, panes)
+}
+
+fn folders(p: &crate::vault_state::SavedPane) -> Vec<String> {
+    p.tabs.iter().map(|t| t.other.get("mail-extra").map_or_else(|| t.view.clone().unwrap_or_default(), |v| v["folder"].as_str().unwrap_or_default().to_string())).collect()
+}
+
+// spec: EXT-052
+#[test]
+fn ext_052_a_parked_tab_of_a_closed_pane_goes_to_the_pane_that_took_its_width_and_the_others_follow_their_pane() {
+    let (mut w, panes) = three_panes_with_a_parked_tab_each();
+    w.app.vdata.state.panes = panes.clone();
+    w.app.vdata.save().unwrap();
+    let mut again = reopen(&w);
+    let mut hl = Headless::new();
+    hl.frames(&mut again, 4);
+    assert_eq!(again.panes.len(), 3);
+    assert_eq!(again.saved_panes().iter().map(folders).collect::<Vec<_>>(), [["calendar", "zero"], ["tasks", "one"], ["graph", "two"]]);
+
+    // the middle pane closes: its tab goes to the pane on its left, after that pane's tabs; the third pane keeps its own
+    again.close_pane(1);
+    let saved = again.saved_panes();
+    assert_eq!(saved.iter().map(folders).collect::<Vec<_>>(), [vec!["calendar", "zero", "one"], vec!["graph", "two"]]);
+    assert_eq!(saved[0].tabs[2], panes[1].tabs[1], "the tab is saved unchanged, with its fields");
+
+    // the first pane closes: its tabs (its own and the one it took) go to the pane that is first now
+    again.close_pane(0);
+    let saved = again.saved_panes();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(folders(&saved[0]), ["graph", "two", "zero", "one"], "in their order, after the tabs of the pane");
+}
+
+// spec: EXT-052
+#[test]
+fn ext_052_a_pane_that_opens_before_a_parked_tab_does_not_move_it_to_another_pane() {
+    let (mut w, panes) = three_panes_with_a_parked_tab_each();
+    w.app.vdata.state.panes = panes;
+    w.app.vdata.save().unwrap();
+    let mut again = reopen(&w);
+    let mut hl = Headless::new();
+    hl.frames(&mut again, 4);
+    again.focus_pane(0);
+    again.add_pane_right();
+    let saved = again.saved_panes();
+    assert_eq!(saved.len(), 4);
+    assert_eq!(saved.iter().map(folders).collect::<Vec<_>>(), [vec!["calendar", "zero"], vec![], vec!["tasks", "one"], vec!["graph", "two"]]);
+}
+
 // spec: NAV-038
 #[test]
 fn a_selection_behind_the_end_of_a_note_that_shrank_on_disk_is_kept_inside_it() {

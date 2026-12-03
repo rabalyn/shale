@@ -48,6 +48,15 @@ impl ShaleApp {
                     None => Action::OpenChat { chat, new_tab: false },
                 }]
             }
+            // the view of the source's sidebar entry (EXT-047); a source that is not installed opens nothing (EXT-029 says why)
+            Target::Extension { source, .. } => match crate::sidebar_sources::SidebarSource::of_key(source) {
+                Some(entry) => {
+                    let view = entry.view();
+                    let shown = self.tabbar.tabs.iter().any(|t| t.view == view);
+                    vec![if shown { Action::ShowView(view) } else { Action::ShowViewInNewTab(view) }]
+                }
+                None => Vec::new(),
+            },
             Target::MailFolder { account, folder } => self.in_mail_tab(Action::OpenMailFolder { account: account.clone(), folder: folder.clone() }),
             Target::NoteLine { rel, line } => {
                 let rel = PathBuf::from(rel);

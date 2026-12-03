@@ -401,6 +401,18 @@ fn notif_025_the_bell_counts_the_unread_and_its_popup_opens_the_item_and_reads_i
     assert_eq!(app.tabbar.tabs.len(), tabs + 1);
 }
 
+// spec: EXT-051
+#[test]
+fn ext_051_a_click_on_an_extension_target_opens_the_view_of_its_source_and_nothing_when_it_is_not_installed() {
+    let (mut app, _hl, _d, _) = window("ext-target", &[("Ideas.md", "# Ideas\n")]);
+    let target = |addon: &str, name: &str| Target::Extension { source: crate::registry::Key::new(addon, name).unwrap(), data: serde_json::json!({"id": 3}) };
+    let calendar = target("shale", "calendar");
+    assert!(matches!(app.notify_open_actions(&calendar).as_slice(), [crate::app::Action::ShowViewInNewTab(crate::app::View::Calendar)]), "no tab shows the view yet: a new one");
+    app.show_view(crate::app::View::Calendar, true);
+    assert!(matches!(app.notify_open_actions(&calendar).as_slice(), [crate::app::Action::ShowView(crate::app::View::Calendar)]), "the tab that shows it is reused");
+    assert!(app.notify_open_actions(&target("not-installed", "inbox")).is_empty(), "a source that is not registered opens nothing");
+}
+
 // spec: NOTIF-041, NOTIF-042, NOTIF-045
 #[test]
 fn notif_042_an_open_tab_of_the_target_is_reused_and_else_a_new_one_opens() {

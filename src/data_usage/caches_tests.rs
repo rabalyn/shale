@@ -111,3 +111,39 @@ fn ext_045_a_cache_is_stored_as_its_bare_name_and_both_forms_are_read() {
     let back = serde_json::to_value(&record).unwrap();
     assert_eq!(back["caches"]["undo_histories"]["kind"], "clear");
 }
+
+// spec: EXT-050
+#[test]
+fn ext_050_the_record_keeps_the_cache_of_an_extension_that_is_not_installed_and_writes_it_back_unchanged() {
+    use super::{cleanup, Finished, Kind};
+    let dir = test_dir::TestDir::new("usage-kept");
+    let file = dir.join("cache-cleanup.json");
+    let ghost = serde_json::json!({"kind": "prune", "at": 11, "freed": {"bytes": 5, "entries": 1}, "extra_field": [1, 2]});
+    let odd = serde_json::json!("not a record of a clear or a prune");
+    let before = serde_json::json!({"version": 1, "last_run": 5, "future": {"a": 1},
+        "caches": {"photo-sync/thumbs": ghost, "mail_backups": {"kind": "prune", "at": 9}, "shale/odd_one": odd}});
+    crate::fsutil::write_atomic(&file, serde_json::to_string(&before).unwrap().as_bytes()).unwrap();
+
+    let loaded = cleanup::load(&file);
+    assert!(loaded.problem.is_none() && loaded.writable, "the cache of an extension that is not installed does not break the record: {:?}", loaded.problem);
+    let mut record = loaded.value;
+    assert_eq!(record.caches.keys().copied().collect::<Vec<_>>(), [CacheId::MAIL_BACKUPS], "the known cache is read");
+    assert_eq!(record.last_run, Some(5));
+
+    // a clear of a known cache is noted; the entries of the others are written back as they were
+    record.note(&Finished { id: CacheId::DEBUG_LOG, kind: Kind::Clear, result: Ok(Freed { bytes: 3, entries: 1 }) }, 20);
+    record.save(&file).unwrap();
+    let after: serde_json::Value = serde_json::from_slice(&crate::fsutil::read(&file).unwrap()).unwrap();
+    assert_eq!(after["caches"]["photo-sync/thumbs"], before["caches"]["photo-sync/thumbs"]);
+    assert_eq!(after["caches"]["shale/odd_one"], before["caches"]["shale/odd_one"]);
+    assert_eq!(after["caches"]["mail_backups"], before["caches"]["mail_backups"]);
+    assert_eq!(after["caches"]["debug_log"]["at"], 20);
+    assert_eq!(after["future"], before["future"], "fields of a newer Shale stay as before");
+    assert_eq!(after["last_run"], 5);
+    assert_eq!(after["caches"].as_object().unwrap().len(), 4);
+
+    // read again: the same two are kept
+    let again = cleanup::load(&file).value;
+    assert_eq!(again.caches.len(), 2);
+    assert_eq!(serde_json::to_value(&again).unwrap()["caches"], after["caches"]);
+}

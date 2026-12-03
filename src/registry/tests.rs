@@ -43,3 +43,29 @@ fn a_registry_keeps_the_order_and_refuses_a_key_twice() {
     assert!(r.contains(&Key::core("a").unwrap()) && !r.contains(&Key::new("x", "a").unwrap()));
     assert_eq!(Error::Refused("no".into()).to_string(), "no");
 }
+
+// spec: EXT-050
+#[test]
+fn ext_050_a_registry_grows_without_a_limit_and_finds_each_entry_by_key() {
+    let mut r = Registry::new();
+    for i in 0..1000 {
+        assert_eq!(r.register(Key::new("x", &format!("n{i}")).unwrap(), i), Ok(i));
+    }
+    assert_eq!(r.len(), 1000);
+    assert_eq!(r.position(&Key::new("x", "n999").unwrap()), Some(999));
+    assert_eq!(r.position(&Key::new("x", "n0").unwrap()), Some(0));
+    assert_eq!(r.at(500).map(|(k, v)| (k.as_str(), *v)), Some(("x/n500", 500)));
+    assert_eq!(r.register(Key::new("x", "n7").unwrap(), 0), Err(Error::Duplicate(Key::new("x", "n7").unwrap())), "a refused key leaves the lookup as it was");
+    assert_eq!(r.position(&Key::new("x", "n7").unwrap()), Some(7));
+}
+
+// spec: EXT-050
+#[test]
+fn ext_050_a_key_is_stored_as_its_text_and_a_bad_text_is_refused_when_read() {
+    let k = Key::new("mail-extra", "inbox").unwrap();
+    assert_eq!(serde_json::to_string(&k).unwrap(), "\"mail-extra/inbox\"");
+    assert_eq!(serde_json::from_str::<Key>("\"mail-extra/inbox\"").unwrap(), k);
+    for bad in ["\"inbox\"", "\"A/b\"", "\"a/\"", "7"] {
+        assert!(serde_json::from_str::<Key>(bad).is_err(), "{bad}");
+    }
+}
