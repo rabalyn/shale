@@ -245,6 +245,8 @@ section of Settings → Keybindings that holds them.
 
 ![Moving a note into a folder](userguide/z_media/screenshots/tree-drag.png)
 
+- **Shared files ask first** (VAULT-063 to VAULT-066, #999): saving a drawing that more than one note links to lists those notes and asks "Change it for all these notes" or "Make a copy for this note" (a new file next to this note's files, only this note's link follows); Cancel keeps the file as it was. Moving a file that other notes link to to the trash names them first. A batch edit asks per file, with "The same for the rest of this batch".
+
 - Back and forward with the mouse side buttons or Alt+←/→ (macOS: Cmd+[ / Cmd+]). You can sort the file list by name,
   date modified or date created.
 

@@ -2049,6 +2049,30 @@ impl Vault {
         Ok(true)
     }
 
+    /// The text of the note `note` as the index has it and the same text with every link that
+    /// resolves to `from` pointing at `to` instead (VAULT-064): only the link's target changes, the
+    /// display text, alias, size and heading stay. `to` must be in the index (a rescan after it was
+    /// written). None when no link of the note resolves to `from`.
+    pub fn retargeted_note_text(&self, note: &Path, from: &Path, to: &Path) -> Option<(String, String)> {
+        let n = self.notes.get(note)?;
+        let text = n.text.clone();
+        let edits: Vec<_> = n
+            .links
+            .iter()
+            .zip(&n.resolved)
+            .filter(|(_, r)| r.as_deref() == Some(from))
+            .map(|(l, _)| {
+                let written = self.link_text_for(&markdown::written_target(&text, l), to, note);
+                (l.target_range.clone(), markdown::replace_target(&text, l, &written))
+            })
+            .collect();
+        if edits.is_empty() {
+            return None;
+        }
+        let new = apply_edits(&text, edits);
+        (new != text).then_some((text, new))
+    }
+
     /// Fix the red path links of the note `rel` whose file name exists exactly once in the vault
     /// (LINK-012): each is rewritten to point at that file. Returns how many were fixed.
     pub fn auto_fix_links(&mut self, rel: &Path) -> io::Result<usize> {
