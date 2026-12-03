@@ -8,6 +8,7 @@
 //! 3. [`LinkAssist::after`] with the text box's output (popups, picking, safety net).
 
 use crate::editor::EditorAction;
+use crate::link_list;
 use crate::markdown;
 use crate::media::intake::{Choice, OutsideFiles};
 use crate::theme;
@@ -656,7 +657,8 @@ impl LinkAssist {
                 labels.push(format!("＋ New contact “{}” in {}", markdown::link_safe_name(qt), self.people_dir.trim().trim_matches('/')));
             }
         } else {
-            let items = note_items(vault, q, &|_| true);
+            let embed = self.ac_start.is_some_and(|st| st >= 3 && open.get(..st - 2).is_some_and(|t| t.ends_with('!')));
+            let items = note_items(vault, q, embed, &|_| true);
             labels = items.iter().map(|i| i.0.clone()).collect();
             list = items.into_iter().map(|i| (i.1, true)).collect();
             let qt = q.trim();
@@ -853,29 +855,36 @@ impl LinkAssist {
     }
 }
 
+/// A candidate of the `[[` list: (group, score, name to sort by, label, link text, the file).
+type Item<'a> = (u8, i32, String, String, String, Option<&'a crate::vault::FileEntry>);
+
 /// The most entries the `[[` list of notes shows.
 const MAX_NOTES: usize = 8;
 
-/// The `[[` list of notes and drawings for the query `q` (files too once it has a `.`), as the editor shows it: each entry is
+/// The `[[` list for the query `q` (`embed`: after `![[`), as the editor shows it: every file of the vault, matched
+/// fuzzily on its name; after `[[` notes and drawings rank before other files (EDIT-001, EDIT-201). Each entry is
 /// (what the list shows, the text between the brackets that a pick writes), the best match first, aliases as
 /// `Alias → Note` written `Note|Alias` (LINK-020). `keep` is asked for the link text of each entry in that order and drops
 /// the ones it refuses **before** the list is cut to eight, so the list is full when enough pass. The chat box asks the same
 /// list with its own `keep` (CHAT-540); the editor keeps all.
-pub(crate) fn note_items(vault: &Vault, q: &str, keep: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
-    let mut items: Vec<(i32, String, String, String)> =
-        vault.files.iter().filter(|f| f.kind.is_note_or_drawing() || q.contains('.')).filter_map(|f| markdown::fuzzy_score(q, &f.link_name).map(|s| (s, f.link_name.clone(), f.link_name.clone(), f.link_name.clone()))).collect();
+pub(crate) fn note_items(vault: &Vault, q: &str, embed: bool, keep: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
+    // (group, score, name to sort by, label, link text, the file)
+    let mut items: Vec<Item<'_>> =
+        vault.files.iter().filter_map(|f| markdown::fuzzy_score(q, &f.link_name).map(|s| (link_list::group(f, embed), s, f.link_name.clone(), f.link_name.clone(), link_list::link_text(vault, f), Some(f)))).collect();
     // the aliases of the notes (LINK-020): `Alias → Note`, written `[[Note|Alias]]`
     // the title lines and `title:` properties (VAULT-052) are named the same way
     let titles = vault.all_titles();
     for (alias, rel) in vault.all_aliases().into_iter().chain(titles.iter().map(|(t, p)| (t.as_str(), *p))) {
         if let (Some(s), Some(f)) = (markdown::fuzzy_score(q, alias), vault.file(rel)) {
             let note = if vault.resolve(&f.link_name, None).as_deref() == Some(rel) { f.link_name.clone() } else { markdown::strip_md_ext(&crate::vault::rel_to_string(rel)).to_string() };
-            items.push((s, alias.to_string(), format!("{alias} → {}", f.link_name), format!("{note}|{alias}")));
+            items.push((0, s, alias.to_string(), format!("{alias} → {}", f.link_name), format!("{note}|{alias}"), None));
         }
     }
-    items.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    items.dedup_by(|a, b| a.3 == b.3);
-    items.into_iter().filter(|i| keep(&i.3)).take(MAX_NOTES).map(|i| (i.2, i.3)).collect()
+    items.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+    items.dedup_by(|a, b| a.4 == b.4);
+    let items: Vec<_> = items.into_iter().filter(|i| keep(&i.4)).take(MAX_NOTES).collect();
+    let clash = |f: &crate::vault::FileEntry| items.iter().filter(|i| i.5.is_some_and(|g| crate::vault::name_key(&g.link_name) == crate::vault::name_key(&f.link_name))).count() > 1;
+    items.iter().map(|i| (i.5.map_or_else(|| i.3.clone(), |f| link_list::label(f, &i.3, clash(f))), i.4.clone())).collect()
 }
 
 /// ↓ or Ctrl+J in an open list: take the key, say whether it was pressed (EDIT-001, EDIT-002).
@@ -969,5 +978,71 @@ mod tests {
         // a bare `[[Title]]` does not resolve by title: links stay portable
         assert_eq!(vault.resolve("Printer is on fire", None), None);
         assert_eq!(vault.resolve("Roadmap", None), None);
+    }
+
+    fn files_vault(tag: &str) -> (test_dir::TestDir, Vault) {
+        let dir = test_dir::TestDir::new(tag);
+        let media = Path::new("z_media").join("2026").join("12");
+        std::fs::create_dir_all(dir.join(&media)).unwrap();
+        std::fs::write(dir.join(media.join("261202_Post-quantum readiness - status report.pdf")), "").unwrap();
+        std::fs::write(dir.join(media.join("Postcard.png")), "").unwrap();
+        std::fs::write(dir.join("Post office.md"), "").unwrap();
+        let vault = Vault::open(&dir).unwrap();
+        (dir, vault)
+    }
+
+    // spec: EDIT-001
+    #[test]
+    fn edit_001_an_embed_lists_a_pdf_and_a_picture_without_a_dot_in_the_query() {
+        let (_dir, vault) = files_vault("test-embed-files");
+        let mut assist = LinkAssist::new(egui::Id::unique("embed"));
+        let text = "![[post";
+        assist.ac_start = Some(text.len() - 4);
+        assist.fill_suggestions(&vault, "post", text);
+        assert!(assist.ac_labels.iter().any(|l| l == "261202_Post-quantum readiness - status report.pdf  ·  PDF"), "{:?}", assist.ac_labels);
+        assert!(assist.ac_labels.iter().any(|l| l == "Postcard.png  ·  Picture"), "{:?}", assist.ac_labels);
+    }
+
+    // spec: EDIT-001
+    #[test]
+    fn edit_001_a_mixed_case_name_and_a_subsequence_find_the_pdf() {
+        let (_dir, vault) = files_vault("test-embed-fuzzy");
+        for q in ["Post", "pqr"] {
+            let found = note_items(&vault, q, true, &|_| true);
+            assert!(found.iter().any(|(_, l)| l == "261202_Post-quantum readiness - status report.pdf"), "{q}: {found:?}");
+        }
+    }
+
+    // spec: EDIT-001
+    #[test]
+    fn edit_001_after_two_brackets_notes_rank_before_other_files() {
+        let (_dir, vault) = files_vault("test-link-rank");
+        let found = note_items(&vault, "Post", false, &|_| true);
+        assert_eq!(found[0].1, "Post office", "{found:?}");
+        assert_eq!(found.len(), 3, "{found:?}");
+        let embed = note_items(&vault, "Postcard", true, &|_| true);
+        assert_eq!(embed[0].1, "Postcard.png", "after ![[ the best match leads whatever its kind: {embed:?}");
+    }
+
+    // spec: EDIT-201
+    #[test]
+    fn edit_201_an_entry_shows_its_kind_and_two_files_of_one_name_show_their_folders() {
+        let dir = test_dir::TestDir::new("test-link-kinds");
+        for d in ["a", "b"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+            std::fs::write(dir.join(d).join("scan.pdf"), "").unwrap();
+        }
+        std::fs::write(dir.join("clip.mp4"), "").unwrap();
+        std::fs::write(dir.join("data.xyz"), "").unwrap();
+        std::fs::write(dir.join("Note.md"), "").unwrap();
+        let vault = Vault::open(&dir).unwrap();
+        let labels: Vec<String> = note_items(&vault, "", true, &|_| true).into_iter().map(|(l, _)| l).collect();
+        let pdfs: Vec<&String> = labels.iter().filter(|l| l.starts_with("scan.pdf")).collect();
+        assert_eq!(pdfs.len(), 2, "{labels:?}");
+        assert!(pdfs.iter().any(|l| l.as_str() == "scan.pdf  ·  PDF  ·  a") && pdfs.iter().any(|l| l.as_str() == "scan.pdf  ·  PDF  ·  b"), "{pdfs:?}");
+        assert!(labels.contains(&"clip.mp4  ·  Video".to_string()) && labels.contains(&"data.xyz  ·  XYZ".to_string()) && labels.contains(&"Note".to_string()), "{labels:?}");
+        let links: Vec<String> = note_items(&vault, "scan", true, &|_| true).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(links.len(), 2);
+        assert!(links.iter().all(|l| vault.resolve(l, None).is_some()) && links[0] != links[1], "{links:?}");
     }
 }

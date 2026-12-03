@@ -46,7 +46,9 @@ Back to [[Start here]].
 
 ![[link-completion.webm]]
 
-- Type `[[` to get matching notes; the last entry creates a new note. Esc closes the list. With
+- Type `[[` to get matching notes (notes first, then every other file of the vault: pictures, PDFs, videos, audio, drawings and
+  the rest, each with its kind, and its folder when two listed files share a name); after `![[` the list offers every file a preview
+  exists for, best match first. Typing `post`, `Post` or `pqr` finds `261202_Post-quantum readiness - status report.pdf`. The last entry creates a new note. Esc closes the list. With
   "Date prefix for new notes" on, the new note is named `YYMMDD_<name>` and the link you followed is
   rewritten to `[[261117_Plan|Plan]]` so it still reaches the note.
 - Type `[!` to pick a file (at the start of a quote it lists the callout types instead, see [[Editor]]): `/` starts at the vault, `~/` at your home folder, and Tab

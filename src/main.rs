@@ -120,6 +120,7 @@ mod known_vaults;
 mod layout;
 mod limits;
 mod link_assist;
+mod link_list;
 mod link_preview;
 #[cfg(test)]
 mod link_preview_ui_tests;
