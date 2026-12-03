@@ -467,7 +467,10 @@ fn request_hop(method: &str, url: &str, headers: &[&str], body: &str, acct: &Acc
     // cut short) is not an answer, so the person gets the reason in words (CAL-030)
     match out.status.code() {
         Some(0) => {}
-        Some(code) => return Err(local_network_hint(code, hint_target(&origin, target, crate::sandbox::curl::proxy_for(&|n| std::env::var(n).ok(), origin.scheme == "https", &origin.host)), cfg!(target_os = "macos")).unwrap_or_else(|| curl_failure(code, max_bytes))),
+        Some(code) => {
+            return Err(local_network_hint(code, hint_target(&origin, target, crate::sandbox::curl::proxy_for(&|n| std::env::var(n).ok(), origin.scheme == "https", &origin.host)), cfg!(target_os = "macos"))
+                .unwrap_or_else(|| curl_failure(code, max_bytes)))
+        }
         None => return Err("curl was stopped before it got an answer".into()),
     }
     // the answer can hold a token (the OAuth2 endpoint): wiped when this function is done
