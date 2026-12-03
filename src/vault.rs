@@ -273,6 +273,10 @@ pub struct Vault {
     /// Bumped whenever anything in the index changes; UI caches key off this (with `uid`, which
     /// tells one opened vault from another).
     pub generation: u64,
+    /// How many of the bumps of `generation` were a key typed into plain prose (EDIT-194): they move what
+    /// the index holds of the note and change no link, name or alias, so what is made from those
+    /// ([`Vault::index_epoch`]) stays.
+    plain_edits: u64,
     /// A number of its own for every vault that was opened in this run.
     pub uid: u64,
     /// Bumped whenever a scan is merged into the index; a scan that started before is stale (NET-013).
@@ -312,6 +316,24 @@ impl Parsed {
         n.tags = self.tags;
         n.resolved = self.resolved;
         n.thread = self.thread;
+    }
+}
+
+impl NoteIndex {
+    /// The index after the lines `span` changed in `old` to make `new`, when nothing in them is read by the
+    /// index (`Span::plain_for_index`): what lies after them moves, the rest stays (EDIT-194).
+    fn shift(&mut self, span: &markdown::line_edit::Span, old: &str, new: &str) {
+        for l in &mut self.links {
+            l.range = span.shift_range(&l.range).expect("a link outside the changed lines");
+            l.target_range = span.shift_range(&l.target_range).expect("a link outside the changed lines");
+        }
+        let lines = span.lines_delta(old, new);
+        for t in &mut self.tasks {
+            if t.check_offset >= span.old_end {
+                t.line = (t.line as isize + lines) as usize;
+            }
+            t.check_offset = span.shift(t.check_offset).expect("a task outside the changed lines");
+        }
     }
 }
 
@@ -430,7 +452,13 @@ pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
             fs::create_dir_all(parent)?;
         }
         match fsutil::rename_noreplace(&root.join(rel), &root.join(&dest)) {
-            Ok(()) => return Ok(dest),
+            Ok(()) => {
+                // a folder is kept whole in the trash with a note of where it came from (VAULT-059)
+                if is_dir {
+                    crate::trash::note_folder(root, &day, &numbered(rel, n, true), rel);
+                }
+                return Ok(dest);
+            }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
@@ -1197,13 +1225,27 @@ impl Vault {
             return;
         }
         self.snapshot.clear();
-        Arc::make_mut(self.notes.entry(rel.to_path_buf()).or_default()).text = text.to_string();
-        if self.refresh_aliases(rel, text) {
+        let entry = Arc::make_mut(self.notes.entry(rel.to_path_buf()).or_default());
+        let old = std::mem::replace(&mut entry.text, text.to_string());
+        // a key typed into plain prose moves the places in the index and changes nothing else (EDIT-194)
+        let plain = markdown::line_edit::Span::between(&old, text).filter(|s| s.plain_for_index(&old, text));
+        if let Some(span) = plain {
+            if let Some(entry) = self.notes.get_mut(rel) {
+                Arc::make_mut(entry).shift(&span, &old, text);
+            }
+            self.plain_edits += 1;
+        } else if self.refresh_aliases(rel, text) {
             self.reparse_all();
         } else {
             self.reparse(rel);
         }
         self.generation += 1;
+    }
+
+    /// `generation` without the keys typed into plain prose: what depends on the names and links of the
+    /// vault (the editor's links, which exist or not) is made again only when this changes (EDIT-194).
+    pub fn index_epoch(&self) -> u64 {
+        self.generation - self.plain_edits
     }
 
     /// The aliases of the note `rel` after its text became `text`; whether they changed (LINK-020).
@@ -2044,6 +2086,14 @@ impl Vault {
     /// Returns the restored path, relative to the vault.
     pub fn restore(&mut self, trash_rel: &Path) -> io::Result<PathBuf> {
         let orig = trash_origin(trash_rel).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "that is not an entry of the dated trash"))?;
+        self.restore_to(trash_rel, &orig)
+    }
+
+    /// [`Vault::restore`] to the path `orig` that the Trash view names: for a folder that was moved to the trash whole,
+    /// or something in it, that is not the path it has in the trash (` (2)` of a name that was taken, VAULT-059).
+    pub fn restore_to(&mut self, trash_rel: &Path, orig: &Path) -> io::Result<PathBuf> {
+        trash_origin(trash_rel).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "that is not an entry of the dated trash"))?;
+        let orig = orig.to_path_buf();
         self.abs_checked(trash_rel)?;
         let to = self.abs_checked(&orig)?;
         if fs::symlink_metadata(self.abs(trash_rel)).is_err() {
@@ -2058,6 +2108,8 @@ impl Vault {
                 let day_dir = self.abs(trash_rel.components().take(2).collect::<PathBuf>().as_path());
                 let mut dir = self.abs(trash_rel);
                 while dir.pop() && dir.starts_with(&day_dir) && fs::remove_dir(&dir).is_ok() {}
+                // the day's note of folders kept whole forgets what is gone, and the day goes when only that was left (VAULT-059)
+                crate::trash::tidy_day(&self.root, &trash_rel.components().take(2).collect::<PathBuf>());
                 self.rescan();
                 Ok(orig)
             }
@@ -2994,6 +3046,75 @@ mod tests {
 
     fn aliased(name: &str, props: &str) -> String {
         format!("---\n{props}\n---\n# {name}\n")
+    }
+
+    /// The index of the note as it is, and as a new parse of its text makes it.
+    fn index_and_parse(v: &Vault, rel: &Path) -> (Parsed, Parsed) {
+        let n = &v.notes[rel];
+        (Parsed { links: n.links.clone(), tasks: n.tasks.clone(), tags: n.tags.clone(), resolved: n.resolved.clone(), thread: n.thread.clone() }, v.parse_note(rel))
+    }
+
+    // spec: EDIT-194
+    #[test]
+    fn edit_194_a_key_typed_into_prose_moves_the_index_and_changes_no_name() {
+        let text = "# T\nprose line\n- [ ] task\nSee [[B]] and #tag\n[x](B.md) last\n";
+        let (mut v, _d) = vault_with("edit194", &[("A.md", text), ("B.md", "b")]);
+        let rel = Path::new("A.md");
+        let (g, e) = (v.generation, v.index_epoch());
+        let typed = text.replace("prose line", "prose xline");
+        v.set_note_text(rel, &typed);
+        assert_eq!((v.generation, v.index_epoch()), (g + 1, e), "the generation moves, the epoch of the names does not");
+        let (idx, fresh) = index_and_parse(&v, rel);
+        assert_eq!((&idx.links, &idx.tasks, &idx.tags, &idx.resolved), (&fresh.links, &fresh.tasks, &fresh.tags, &fresh.resolved));
+        assert_eq!(idx.links.len(), 2);
+        // a line break typed in the prose moves the lines of the tasks
+        let broken = typed.replace("prose xline", "prose\nxline");
+        v.set_note_text(rel, &broken);
+        let (idx, fresh) = index_and_parse(&v, rel);
+        assert_eq!((&idx.links, &idx.tasks), (&fresh.links, &fresh.tasks));
+        assert_eq!((idx.tasks[0].line, v.index_epoch()), (3, e));
+        // a link typed is read, and the names are made again
+        v.set_note_text(rel, &broken.replace("last", "last [[A]]"));
+        let (idx, fresh) = index_and_parse(&v, rel);
+        assert_eq!((&idx.links, &idx.resolved), (&fresh.links, &fresh.resolved));
+        assert_eq!(idx.links.len(), 3);
+        assert!(v.index_epoch() > e);
+    }
+
+    // spec: EDIT-194
+    #[test]
+    fn edit_194_random_keys_leave_the_index_as_a_new_parse_makes_it() {
+        let pieces = ["word ", "word ", "more ", "x", "x", " ", "é", "\n", "\n", "# H\n", "- [ ] t\n", "[[B]]", "[b](B.md)", "#tag ", "```\n", "%%", "<!--", "-->", "---\n"];
+        let mut seed = 0x1234_5678_9abc_def1_u64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let (mut v, _d) = vault_with("edit194fuzz", &[("A.md", "a"), ("B.md", "b")]);
+        let rel = Path::new("A.md");
+        let mut text: String = (0..30).map(|_| pieces[next(pieces.len())]).collect();
+        for _ in 0..600 {
+            let mut at = next(text.len() + 1);
+            while !text.is_char_boundary(at) {
+                at += 1;
+            }
+            text.insert_str(at, pieces[next(pieces.len())]);
+            if next(5) == 0 && text.len() > 3 {
+                let mut a = next(text.len());
+                while !text.is_char_boundary(a) {
+                    a += 1;
+                }
+                let b = text[a..].chars().next().map_or(a, |c| a + c.len_utf8());
+                text.replace_range(a..b, "");
+            }
+            v.set_note_text(rel, &text);
+            let (idx, fresh) = index_and_parse(&v, rel);
+            assert_eq!((&idx.links, &idx.tasks, &idx.tags, &idx.resolved), (&fresh.links, &fresh.tasks, &fresh.tags, &fresh.resolved), "{text:?}");
+            assert_eq!(idx.thread.is_some(), fresh.thread.is_some());
+        }
+        assert!(v.plain_edits > 10, "many of the keys were plain: {}", v.plain_edits);
     }
 
     // spec: VAULT-052

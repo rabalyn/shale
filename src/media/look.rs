@@ -50,7 +50,7 @@ impl Facts {
         let meta = std::fs::metadata(path).ok()?;
         let small = meta.is_file() && meta.len() <= 1024;
         // a pointer is a few lines; nothing to read for a real media file
-        let pointer = small.then(|| crate::fsutil::read(path).ok().and_then(|b| lfs::parse_pointer(&b)).map(|p| p.size)).flatten();
+        let pointer = small.then(|| lfs::pointer_of(path).map(|p| p.size)).flatten();
         Some(Facts { is_file: meta.is_file(), len: meta.len(), mtime: meta.modified().ok(), pointer })
     }
 }

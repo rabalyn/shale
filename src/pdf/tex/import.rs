@@ -297,13 +297,18 @@ fn docstrip(engine: &Engine, program: &str, handle: &Handle, dir: &Path, ins: &s
 /// The shallowest folder with class or package files (`tex/` in tuda-ci's archive, the top folder
 /// of a repository that keeps them there).
 fn class_root(src: &Path) -> Option<PathBuf> {
+    shallowest_with(src, &["cls", "sty"])
+}
+
+/// The shallowest folder (the first in name order at its depth) with a file of one of these types.
+fn shallowest_with(src: &Path, exts: &[&str]) -> Option<PathBuf> {
     let mut level = vec![src.to_path_buf()];
     while !level.is_empty() {
         let mut next = vec![];
         for dir in &level {
             let mut entries: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().filter_map(|e| e.ok()).collect();
             entries.sort_by_key(|e| e.file_name());
-            if entries.iter().any(|e| e.file_type().is_ok_and(|t| t.is_file()) && has_ext(&e.path(), &["cls", "sty"])) {
+            if entries.iter().any(|e| e.file_type().is_ok_and(|t| t.is_file()) && has_ext(&e.path(), exts)) {
                 return Some(dir.clone());
             }
             next.extend(entries.iter().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !skipped_dir(&e.file_name().to_string_lossy())).map(|e| e.path()));
@@ -417,7 +422,8 @@ fn discover(src: &Path, tex: &Path, req: &Request, handle: &Handle, notify: &dyn
         }
     }
     check_cancelled(handle)?;
-    let root = class_root(src).ok_or("no class or package files (.cls, .sty) were found in these templates")?;
+    // plain templates have no class or package: a folder of `.tex` files and the images they use is a set too (#704)
+    let root = class_root(src).or_else(|| shallowest_with(src, &["tex"])).ok_or("no class or package files (.cls, .sty) or .tex files were found in these templates")?;
     let mut files = vec![];
     files_below(&root, &root, &mut files);
     let mut copied = 0;
@@ -432,7 +438,110 @@ fn discover(src: &Path, tex: &Path, req: &Request, handle: &Handle, notify: &dyn
     if copied == 0 {
         return Err("no class or package files were found in these templates".into());
     }
+    copy_assets(&root, tex, &files)?;
     Ok(())
+}
+
+/// The image types `\includegraphics` can read without conversion.
+const ASSET_FILES: [&str; 5] = ["pdf", "png", "jpg", "jpeg", "eps"];
+
+/// The text files whose `\includegraphics` and `\graphicspath` are read for the images to carry.
+const ASSET_READERS: [&str; 4] = ["tex", "sty", "cls", "def"];
+
+/// Copy the images (logos, pictures) that the template's files name with `\includegraphics{…}` into
+/// `tex/` at the same relative place (the compile finds them through `TEXINPUTS`, TEX-026), so a
+/// title page does not fail on a missing `hsh/Logo.pdf`. A name is looked up below `root` only, with
+/// and without an extension and in the folders of a `\graphicspath`; a name with `..`, an absolute
+/// one, a macro, a link and a file over the size limit are left out (the import is of hostile input).
+fn copy_assets(root: &Path, tex: &Path, files: &[PathBuf]) -> Result<(), String> {
+    let have: std::collections::HashSet<&PathBuf> = files.iter().collect();
+    let mut names: Vec<String> = vec![];
+    let mut dirs: Vec<String> = vec![String::new()];
+    for rel in files.iter().filter(|p| has_ext(p, &ASSET_READERS)) {
+        let Some(text) = crate::fsutil::read_small_to_string(root.join(rel), archive::MAX_FILE as usize) else { continue };
+        let (n, d) = graphics_names(&text);
+        names.extend(n);
+        dirs.extend(d);
+    }
+    for name in names {
+        for dir in &dirs {
+            let Some(base) = plain_relative(&format!("{dir}{name}")) else { continue };
+            let with_ext = ASSET_FILES.iter().map(|e| PathBuf::from(format!("{}.{e}", base.display())));
+            let Some(found) = std::iter::once(base.clone()).chain(with_ext).find(|c| have.contains(c) && has_ext(c, &ASSET_FILES)) else { continue };
+            let to = tex.join(&found);
+            if to.exists() || std::fs::metadata(root.join(&found)).map_or(true, |m| m.len() > archive::MAX_FILE) {
+                break;
+            }
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            crate::fsutil::copy_new(&root.join(&found), &to).map_err(|e| format!("{} could not be copied ({e})", found.display()))?;
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// `a/b.pdf` as a relative path of plain names; none for an absolute path, `..`, a macro or a
+/// backslash (the text of a template is not trusted).
+fn plain_relative(name: &str) -> Option<PathBuf> {
+    if name.is_empty() || name.starts_with('/') || name.contains(['\\', '#', '$', '~', '%', '{', '}', '\0']) {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for part in name.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => return None,
+            p if p.contains(':') => return None,
+            p => out.push(p),
+        }
+    }
+    (!out.as_os_str().is_empty()).then_some(out)
+}
+
+/// The file names of the `\includegraphics[…]{name}` of a text and the folders of its
+/// `\graphicspath{{a/}{b/}}`.
+fn graphics_names(text: &str) -> (Vec<String>, Vec<String>) {
+    let (mut names, mut dirs) = (vec![], vec![]);
+    let mut rest = text;
+    while let Some(at) = rest.find("\\includegraphics") {
+        rest = &rest[at + "\\includegraphics".len()..];
+        let mut r = rest.trim_start_matches('*').trim_start();
+        if let Some(opt) = r.strip_prefix('[') {
+            let Some(end) = opt.find(']') else { continue };
+            r = opt[end + 1..].trim_start();
+        }
+        if let Some(arg) = r.strip_prefix('{') {
+            if let Some(end) = arg.find('}') {
+                names.push(arg[..end].trim().to_string());
+            }
+        }
+    }
+    let mut rest = text;
+    while let Some(at) = rest.find("\\graphicspath") {
+        rest = &rest[at + "\\graphicspath".len()..];
+        let Some(body) = rest.trim_start().strip_prefix('{') else { continue };
+        let mut depth = 1;
+        let mut cur = String::new();
+        for c in body.chars() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                    if depth == 1 && !cur.is_empty() {
+                        dirs.push(std::mem::take(&mut cur));
+                    }
+                }
+                c if depth == 2 => cur.push(c),
+                _ => {}
+            }
+        }
+    }
+    (names, dirs)
 }
 
 /// A set of a catalogue entry that names what to copy (TEX-081): the pairs of `copy` from the

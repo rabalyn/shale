@@ -4,7 +4,7 @@ features:
 ---
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
-button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Zammad, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
+button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Zammad, Paperless, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
 **Open settings file** at the top right (see below). The tab list is as wide as its longest name at any font size; drag its border to change the width, double-click the border to make it automatic again.
 
 Two files hold settings:
@@ -25,7 +25,9 @@ too: it is plain text with a description above every setting.
 
 The **Vault** tab is the short page Settings opens on: the vault folder, whether the last vault is reopened at start, the button that closes the vault, the address books, the bibliography file (the `.bib` file that notes use for citations, see [[Editor#The bibliography of a thesis]]), the **media folder** (where Shale saves the files it makes for a note, [[Notes and links#The media folder]]), the **callout types** of the vault ([[Callouts#Your own types]]), the **fonts of the exports** and the check of file names for Windows and macOS.
 
-The section **Trash** has the check box **Empty the trash after** and the number of days (`trash_empty_days`, 30 by default): the days of the vault's trash that are older are emptied for good. Turn the box off and Shale never removes anything from the trash.
+The section **Changes made outside Shale** is not a setting but a status line: whether the open vault is watched by the system (changes show up at once, with a check every 30 seconds behind it) or checked every 3 seconds, and why (a network share, a watcher that could not start, a watcher that failed). When Linux has run out of inotify watches it names `fs.inotify.max_user_watches` and the command to raise it ([[Vaults in cloud and network folders]]).
+
+The section **Trash** has the check box **Empty the trash after** and the number of days (`trash_empty_days`, 30 by default): the days of the vault's trash that are older are emptied for good. Turn the box off and Shale never removes anything from the trash. The trash itself is the **Trash** tab (the Trash icon of the sidebar, [[Notes and links#The trash]]), where **Empty trash now…** empties it at once after a question.
 
 The section **Fonts of the exports** has three fields, **Text**, **Headings** and **Code**: the font of a PDF or LaTeX export for a note that names none (the properties `print-font`, `print-font-sans` and `print-font-mono`, see [[PDF#Fonts of an export]]). A value is a family name, a path to a font file of the vault (`fonts/Garamond.otf`) or, for the text, `sans`, `serif` or `mono`; the button beside a field lists the families Shale found. Under a field Settings says whether the font is found and where (the vault, an installed font, or "TeX Live, checked when exporting"), or why it cannot be used. **Look up fonts again** reads the installed fonts anew, for a font you installed while Shale runs; the vault's `fonts/` folder is read again by itself when its files change. The three values are `print_font`, `print_font_sans` and `print_font_mono` in `.shale/settings.json`.
 
@@ -147,7 +149,7 @@ size of the two editor areas when you updated.
 | `normal_cursor_shape` | `block` (the same four words) | Vim, "Cursor in normal mode"; used only with Vim-style editing |
 | `cursor_blink` | on | Editor, "Blinking cursor"; off keeps the cursor steady |
 | `esc_cursor` | `stay` (`stay` or `step_back`; another word is `stay`) | Vim, "Esc from insert mode": where the cursor lands when Esc leaves insert mode, on the character after the typing or one back like Vim; used only with Vim-style editing |
-| `keyboard_layout` | left out: the layout of your system (Windows: the first keyboard layout of the user; macOS: the current input source; Linux: the KDE or GNOME setting, the X11 or console setting), else of your language, else `us` | Settings → Keybindings → Keyboard, the row Layout (and the Keymap tab): `us`, `uk`, `de` (German and Swiss German), `fr`, `es`, `it`, `nordic` or `us-intl`; written only when your choice differs from the default; it sets the labels of the keyboard drawing, see [[Keyboard shortcuts]] |
+| `keyboard_layout` | left out: the layout of your system, followed while you switch it on Windows, macOS and GNOME (Windows: the first keyboard layout of the user; macOS: the current input source; Linux: the KDE or GNOME setting, the X11 or console setting), else of your language, else `us` | Settings → Keybindings → Keyboard, the row Layout (and the Keymap tab): `us`, `uk`, `de` (German and Swiss German), `fr`, `es`, `it`, `nordic` or `us-intl`; written only when your choice differs from the default; it sets the labels of the keyboard drawing, see [[Keyboard shortcuts]] |
 | `keybindings` | empty (the defaults of [[Keyboard shortcuts]]; macOS has other defaults for some actions) | Settings → Keybindings (the list, or the Keyboard view whose Change goes to a row of the list); only the actions you changed are stored; `global.keymap` opens the Keymap tab (Ctrl+Shift+Y) |
 
 ## Window and vault
@@ -249,6 +251,17 @@ system keyring, never in this file):
 | `chat_typing_notices` | off | Settings → Matrix → Sending → Tell the room while I type: off by default, nothing is sent while you type, not even the end of a notice. Applies to every account |
 | `chat_exclude_insecure_devices` | off | Settings → Matrix → Sending → Exclude insecure devices when sending: encrypted messages go only to devices their owner has signed; off by default, as in Element X; also messages from devices that are not cross-signed are shown as unreadable; changing it ends the connection of the accounts and builds it again |
 | `chat_preview` | on | Settings → Matrix → Sending → Show a preview below the box: the input box shows the message as other clients will show it; it can be switched off in the box too |
+
+## Paperless ([[Paperless]])
+
+These are the settings of the vault, kept in `.shale/settings.json` under `paperless`; the token is not among them (it is in the system keyring of this computer).
+
+| Key | Default | Where |
+|---|---|---|
+| `paperless.url` | none (no server) | Settings → Paperless → Address: the address of the server, `https` (or `http` for a server on this computer); no user name, password, query or fragment, a trailing slash and a `/api` suffix are removed. Empty: no server |
+| `paperless.aliases` | empty | Settings → Paperless → Other addresses: more addresses of the same server, up to 8, one per line; links to them are Paperless links too (preview, menu); **Rewrite Paperless links…** (shown when there are aliases) turns the links of an alias into links on the address, in this note or the whole vault |
+| `paperless.prefix` | `d` | Settings → Paperless → Prefix: one to three letters or digits that follow `[[` (`[[d `) to ask the server (the search starts 250 ms after the last key, from two characters; see [[Paperless]]); not `p` (the people) |
+| `paperless.pick` | `link` | Settings → Paperless → A picked document: `link` puts a link into the note, `download` saves the PDF in the vault; a note's front matter `paperless:` decides for that note |
 
 ## Zammad ([[Zammad]])
 
@@ -491,7 +504,7 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `sync.interval_minutes` | 5 (1 to 1440) | Git sync, "Every … minutes" |
 | `sync.commit_prefix` | empty | Git sync, "Commit message prefix" |
 | `sync.commit_suffix` | empty | Git sync, "suffix" |
-| `sync.lfs_download` | `on_demand` (a file stored with Git LFS (sounds, videos, PDFs, pictures) is downloaded when you play or open it; `always`: after every sync) | Git sync, "Download media files after every sync" (shown only when `git-lfs` is installed) |
+| `sync.lfs_download` | `on_demand` (a file stored with Git LFS (sounds, videos, PDFs, pictures) is downloaded when you play or open it; `always`: after every sync) | Git sync, "Download Git LFS files after every sync" (shown only when `git-lfs` is installed) |
 | `publish` | the group of the keys below; it is not in the file while all of them are default | Settings → Publishing ([[Publishing a vault]]) |
 | `publish.enabled` | off (nothing is published; `shale export site` writes only the hello-world page) | Settings → Publishing, "Publish this vault as a website" |
 | `publish.all_notes` | off (on: every note but the private notes) | Settings → Publishing, "All notes" |

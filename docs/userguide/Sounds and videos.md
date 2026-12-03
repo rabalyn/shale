@@ -167,7 +167,7 @@ video that came from another computer first arrives as a small pointer file. Its
 and then plays it. A picture embed does the same. This only works once the other computer has
 synced, so that the file is on the server.
 
-To download every media file after each sync instead, tick "Download media files after every
+To download every media file after each sync instead, tick "Download Git LFS files after every
 sync" in Settings → Sync (`sync.lfs_download`: `on_demand` or `always`, see
 [[Settings reference]] and [[Vault settings]]). If a download fails, the player says why and
 **Download** asks again.

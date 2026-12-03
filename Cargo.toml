@@ -177,8 +177,8 @@ libc = "0.2"
 jiff-tzdb = "1"
 # system notifications of Windows (NOTIF-158): the toast; without the D-Bus code, which only Linux needs
 notify-rust = { version = "4.19", default-features = false }
-# the few Win32 calls Shale needs: no-replace rename, VirtualLock, local time zone, opening files, the parent console, owner-only access lists
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# the few Win32 calls Shale needs: the keyboard layout (KEY-071), no-replace rename, VirtualLock, local time zone, opening files, the parent console, owner-only access lists
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_ErrorReporting", "Win32_System_JobObjects", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # drag and drop from other programs on Wayland (the window toolkit only does it on X11)

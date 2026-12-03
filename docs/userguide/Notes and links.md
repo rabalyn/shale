@@ -12,7 +12,9 @@ Back to [[Start here]].
 
 - `[[Note]]` is **blue** when the note exists and **red** when it does not. Click a blue link to
   open the note; click a red one to create it (next to the current note if you set
-  "Create notes from red links next to the current note").
+  "Create notes from red links next to the current note"). While you type `[[`, the last entry of the
+  list, "+ Create “name”", makes the note at once (named the same way) and the link points at it; the
+  note is not opened, so you go on typing.
 - `[[Note|shown text]]` shows another text, `[[Note#Heading]]` goes to a heading: the note opens with
   that heading at the top of the view, in the mode the tab is in (the cursor on the heading in the
   editor, the reading view scrolled to it in the reading view). `[[#Heading]]` is a heading of this
@@ -147,14 +149,16 @@ context menu brings the last item back.
 
 # The trash
 
-Right-click the empty space of the file list and choose **Trash…** to see what is in the trash of the vault: newest first, each
-item with its original path, how long ago it was moved and when it is emptied, and a **Restore** button.
+The **Trash** tab shows what is in the trash of the vault. Open it with the Trash icon of the sidebar, or right-click the empty space of the file list and choose **Trash…**. It lists the items newest first, each
+with its original path, its size, how long ago it was moved and when it is emptied, and a **Restore** button.
 
 ![[trash-view.png]]
 
 **Restore** puts the item back where it was, makes the folders it was in again and never replaces a file that is
 there now: then the item stays in the trash and the window says why. The links of other notes that named it find it again, because
-nothing was rewritten while it was in the trash. A folder you trashed is listed by its files; each file goes back to its own place.
+nothing was rewritten while it was in the trash. A folder you trash is kept whole: it is one row (with how many items it holds and their size) and **Restore folder** puts all of it back; the triangle in front of it opens the row to show its files, each with its own **Restore**. (Folders you trashed with an older Shale are listed by their files; each file goes back to its own place.)
+
+**Empty trash now…** removes everything in the trash for good, at once. Shale first counts what is in it and asks: "Remove 12 items (3.4 MB) from the trash for good? This cannot be undone." **Delete forever** does it, **Cancel** leaves everything as it is.
 
 Shale empties the trash by itself: a day of it (`.trash/<date>/`) that is 30 days old or older is removed for good, once a day while
 Shale runs and when the vault opens, and a message says which days. Settings → Vault → **Trash** changes the number of days or

@@ -1,4 +1,4 @@
-//! The format of the editor's text block by block (EDIT-109): the text is cut into blocks of whole
+//! The format of the editor's text block by block (EDIT-109, EDIT-195): the text is cut into blocks of whole
 //! lines at blank lines where nothing is carried over (no open code fence, no front matter, no
 //! formula over several lines), each block is formatted on its own, and the result is kept under
 //! the block's text and everything else the block's format depends on. An edit of one block formats
@@ -84,9 +84,15 @@ struct Input {
 }
 
 impl Input {
-    fn key(&self) -> u64 {
+    /// Is `other` the same block but for its text, which is not copied into an input that is only looked up (EDIT-195)?
+    fn same_but_text(&self, other: &Input) -> bool {
+        self.links == other.links && self.cites == other.cites && self.embeds == other.embeds && self.images == other.images && self.raw == other.raw && self.footnotes == other.footnotes && self.defined == other.defined
+    }
+
+    /// The key of a block with this text: the text is hashed where it is, not copied.
+    fn key(&self, text: &str) -> u64 {
         let mut h = DefaultHasher::new();
-        crate::fold_ui::hash_of(&self.text).hash(&mut h);
+        crate::fold_ui::hash_of(text).hash(&mut h);
         // a callout's colour follows the vault's custom types (EDIT-162)
         crate::callout::custom::generation().hash(&mut h);
         for l in &self.links {
@@ -301,11 +307,15 @@ impl FormatCache {
                     s..e
                 }
             });
-            let input = Input { text: text[a..b].to_string(), links: links_here, cites: cites_here, embeds: embeds_here, images: images_here, raw, footnotes: with_notes[n], defined: if with_notes[n] { defined_hash } else { 0 } };
-            let key = input.key();
-            let out = if let Some(e) = blocks.get(&key).filter(|e| e.input == input) {
+            // the text of the block is copied into its input only when the block is formatted: a block found again is
+            // looked up by its text where it lies (EDIT-195)
+            let slice = &text[a..b];
+            let mut input = Input { text: String::new(), links: links_here, cites: cites_here, embeds: embeds_here, images: images_here, raw, footnotes: with_notes[n], defined: if with_notes[n] { defined_hash } else { 0 } };
+            let key = input.key(slice);
+            let found = |e: &Entry| e.input.text == slice && e.input.same_but_text(&input);
+            let out = if let Some(e) = blocks.get(&key).filter(|e| found(e)) {
                 e.out.clone()
-            } else if let Some(e) = old.remove(&key).filter(|e| e.input == input) {
+            } else if let Some(e) = old.remove(&key).filter(|e| found(e)) {
                 let out = e.out.clone();
                 blocks.insert(key, e);
                 out
@@ -314,6 +324,7 @@ impl FormatCache {
                 {
                     self.formatted += 1;
                 }
+                input.text = slice.to_string();
                 let out = Arc::new(format_chunk(&input.text, &input, &defined, fonts, &mut coloured));
                 blocks.insert(key, Entry { input, out: out.clone() });
                 out

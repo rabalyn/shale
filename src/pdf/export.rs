@@ -1336,6 +1336,10 @@ impl<'a> Writer<'a> {
                     let ask = line_links[0].embed_ask();
                     let asked = ask.width;
                     let ref_w = opts.column();
+                    // a picture or PDF that is still an LFS pointer is not drawn (it cannot be read): the warning says so (SYNC-099)
+                    if crate::media::is_image(&t) || crate::pdf::view::is_pdf(&t) {
+                        self.warn_pointer(rel, &abs);
+                    }
                     if kind == FileKind::Drawing {
                         if let Ok(scene) = Scene::read_file(&abs) {
                             if let Some(b) = scene.bounds() {
@@ -1548,21 +1552,43 @@ impl<'a> Writer<'a> {
         places
     }
 
+    /// Say once that the file at `abs`, embedded in the note `rel`, is a Git LFS pointer that is not downloaded and so left out (SYNC-099).
+    fn warn_pointer(&mut self, rel: &Path, abs: &Path) {
+        if let Some(words) = crate::gitsync::lfs::not_downloaded_words(abs) {
+            let warning = format!("{}: {words}; it is left out", crate::vault::rel_to_string(rel));
+            if !self.warnings.contains(&warning) {
+                self.warnings.push(warning);
+            }
+        }
+    }
+
     /// The pictures of `text` that stand inside a line and can be read: each is made an image of
     /// the document once (PDF-030). The others stay their link text.
     fn inline_pictures(&mut self, vault: &Vault, rel: &Path, text: &str) -> HashMap<String, crate::reader::InlinePicture> {
         let links = Self::links_of(vault, rel, text);
+        let mut pointers: Vec<PathBuf> = Vec::new();
         let (doc, images) = (&mut self.doc, &mut self.inline_images);
-        crate::reader::pictures_in_lines(
+        let found = crate::reader::pictures_in_lines(
             text,
             &links,
             vault,
             |t| vault.resolve_media(t, Some(rel)),
             |abs| {
-                let known = images.entry(abs.to_path_buf()).or_insert_with(|| crate::limits::open_image(abs).map(|img| (doc.add_image(pdf_image(&img.to_rgba8())), Vec2::new(img.width() as f32, img.height() as f32))));
+                let known = images.entry(abs.to_path_buf()).or_insert_with(|| {
+                    let made = crate::limits::open_image(abs).map(|img| (doc.add_image(pdf_image(&img.to_rgba8())), Vec2::new(img.width() as f32, img.height() as f32)));
+                    if made.is_none() {
+                        pointers.push(abs.to_path_buf());
+                    }
+                    made
+                });
                 known.map(|(_, size)| (size, None))
             },
-        )
+        );
+        // a picture that cannot be read and is an LFS pointer is named in a warning (SYNC-099)
+        for abs in pointers {
+            self.warn_pointer(rel, &abs);
+        }
+        found
     }
 
     pub(super) fn line_size(&self, line: &[Piece]) -> f32 {
@@ -2877,6 +2903,22 @@ pub(crate) mod tests {
         let line = |t: &str| image_sizes(&export_text(&v, t).0).len();
         assert_eq!(line("an icon ![[@Media/My Pics/wide.png]] here\n"), 1);
         assert_eq!(line("an icon ![[@Media/My Pics/gone.png]] here\n"), 0);
+    }
+
+    // spec: SYNC-099
+    #[test]
+    fn sync_099_pictures_and_pdfs_that_are_lfs_pointers_are_left_out_of_the_pdf_with_one_warning_each() {
+        let (mut v, d) = media_vault();
+        std::fs::write(d.join("photo.png"), crate::gitsync::lfs::test_pointer(4_000_000)).unwrap();
+        std::fs::write(d.join("plan.pdf"), crate::gitsync::lfs::test_pointer(2_000_000)).unwrap();
+        v.rescan();
+        let note = "![[photo.png]]\n\n![[plan.pdf]]\n\nan icon ![[photo.png]] in a line\n\n![[pic.png]]\n";
+        let made = export_note_until(&v, Path::new("Start here.md"), note, &ExportOptions::for_note(), None).unwrap();
+        assert_eq!(image_sizes(&made.bytes).len(), 1, "only the real picture is drawn");
+        let said = |name: &str| made.warnings.iter().filter(|w| w.contains(name) && w.contains("not downloaded")).count();
+        assert_eq!((said("photo.png"), said("plan.pdf")), (1, 1), "{:?}", made.warnings);
+        assert!(!made.warnings.iter().any(|w| w.contains("pic.png")), "{:?}", made.warnings);
+        assert!(!contents(&made.bytes).contains(&hex("oid sha256")), "the pointer's text is not in the PDF");
     }
 
     // spec: PDF-005

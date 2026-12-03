@@ -747,6 +747,20 @@ fn tex_015_the_missing_placeholder_of_a_picture_is_in_the_paper_red_of_missing_l
 }
 
 // spec: TEX-031
+// spec: SYNC-099
+#[test]
+fn sync_099_a_picture_or_pdf_that_is_an_lfs_pointer_is_not_downloaded_in_the_latex_and_never_its_text() {
+    let pointer = crate::gitsync::lfs::test_pointer(3_000_000);
+    let note = "## S\n![[photo.png]]\n![[plan.pdf]]\nA ![[photo.png]] icon\n";
+    let files: [(&str, &[u8]); 2] = [("photo.png", pointer.as_bytes()), ("plan.pdf", pointer.as_bytes())];
+    let out = doc_with(note, "pub", &ExportOptions::for_note(), &[("author", "A")], &files).unwrap();
+    let b = body_of(&out.tex);
+    assert!(b.contains("[not downloaded: photo.png]") && b.contains("[not downloaded: plan.pdf]"), "{b}");
+    assert!(!b.contains("includegraphics") && !b.contains("oid sha256") && out.files.is_empty(), "{b}");
+    assert_eq!(out.warnings, ["not downloaded: photo.png", "not downloaded: plan.pdf", "not downloaded: photo.png"]);
+}
+
+// spec: TEX-031
 #[test]
 fn a_picture_inside_a_line_is_as_high_as_the_line_and_a_missing_one_says_so() {
     let assets = rich_assets();

@@ -5,7 +5,7 @@
 
 use crate::gitsync::detect;
 use crate::jobs;
-use crate::vault_watch::{self, Signal, Sink};
+use crate::vault_watch::{self, Signal, Sink, StartError};
 use eframe::egui;
 use std::any::Any;
 use std::path::Path;
@@ -29,7 +29,7 @@ type Guard = Box<dyn Any + Send>;
 type NetworkCheck = Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>;
 
 /// How a watcher is started on a folder, given where its signals go.
-type Starter = Arc<dyn Fn(&Path, Sink) -> Result<Guard, String> + Send + Sync>;
+type Starter = Arc<dyn Fn(&Path, Sink) -> Result<Guard, StartError> + Send + Sync>;
 
 /// Where the vault is watched from: whether the folder is on a network share, and how a watcher is
 /// started. Tests replace both.
@@ -53,17 +53,17 @@ impl Source {
     /// No watching: the 3 s poll only. What the headless tests use unless they test the watching.
     #[cfg(test)]
     pub(super) fn off() -> Source {
-        Source { network: Arc::new(|_| Some("watching is off".into())), start: Arc::new(|_, _| Err("watching is off".into())) }
+        Source { network: Arc::new(|_| Some("watching is off".into())), start: Arc::new(|_, _| Err(StartError::plain("watching is off"))) }
     }
 
     #[cfg(test)]
-    pub(super) fn with(network: impl Fn(&Path) -> Option<String> + Send + Sync + 'static, start: impl Fn(&Path, Sink) -> Result<Guard, String> + Send + Sync + 'static) -> Source {
+    pub(super) fn with(network: impl Fn(&Path) -> Option<String> + Send + Sync + 'static, start: impl Fn(&Path, Sink) -> Result<Guard, StartError> + Send + Sync + 'static) -> Source {
         Source { network: Arc::new(network), start: Arc::new(start) }
     }
 }
 
 /// A watcher that has started and the signals it sends.
-type Armed = Result<(Guard, Receiver<Signal>), String>;
+type Armed = Result<(Guard, Receiver<Signal>), StartError>;
 
 enum Mode {
     /// Nothing is known of the vault yet
@@ -81,7 +81,19 @@ enum Mode {
     /// No watcher: a network share, one that did not start, one that failed (NET-021)
     Polling {
         uid: u64,
+        why: StartError,
     },
+}
+
+/// Whether the open vault is watched by the system or polled, and why (NET-022).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WatchState {
+    /// No vault, or the check of the folder is still running
+    Checking,
+    /// The system tells Shale about changes; the poll behind it is 30 s (NET-021)
+    Watched,
+    /// The vault is polled every 3 s: `reason`, and a `hint` when the owner can do something
+    Polled { reason: String, hint: Option<String> },
 }
 
 /// The watcher of the open vault and what it has said since the last scan started.
@@ -111,6 +123,15 @@ impl Watch {
         matches!(self.mode, Mode::Watching { .. })
     }
 
+    /// Whether the vault is watched or polled, and why (NET-022).
+    pub(super) fn state(&self) -> WatchState {
+        match &self.mode {
+            Mode::Unarmed | Mode::Arming { .. } => WatchState::Checking,
+            Mode::Watching { .. } => WatchState::Watched,
+            Mode::Polling { why, .. } => WatchState::Polled { reason: why.reason.clone(), hint: why.hint.clone() },
+        }
+    }
+
     /// Take in what the watcher said, start it for a vault that has none yet, and ask for a
     /// repaint when the quiet time of a burst is still running.
     pub(super) fn tick(&mut self, uid: u64, root: &Path, ctx: &egui::Context) {
@@ -130,11 +151,13 @@ impl Watch {
                     // what changed between the opening and the start was not seen
                     self.urgent = true;
                 }
-                Ok(Ok(Err(_))) | Ok(Err(_)) | Err(TryRecvError::Disconnected) => self.mode = Mode::Polling { uid },
+                Ok(Ok(Err(why))) => self.mode = Mode::Polling { uid, why },
+                Ok(Err(e)) => self.mode = Mode::Polling { uid, why: StartError::plain(format!("the check of the folder failed: {e}")) },
+                Err(TryRecvError::Disconnected) => self.mode = Mode::Polling { uid, why: StartError::plain("the check of the folder did not finish") },
                 Err(TryRecvError::Empty) => {}
             }
         }
-        let mut failed = false;
+        let mut failed = None;
         if let Mode::Watching { rx, .. } = &self.mode {
             loop {
                 match rx.try_recv() {
@@ -144,14 +167,14 @@ impl Watch {
                         self.pending = Some((first, now));
                     }
                     Ok(Signal::Rescan) => self.urgent = true,
-                    Ok(Signal::Failed(_)) => failed = true,
+                    Ok(Signal::Failed(e)) => failed = Some(e),
                     Err(_) => break,
                 }
             }
         }
-        if failed {
+        if let Some(e) = failed {
             // the poll of 3 s takes over (NET-021); what was seen so far is scanned
-            self.mode = Mode::Polling { uid };
+            self.mode = Mode::Polling { uid, why: StartError::plain(format!("the watcher reported an error: {e}")) };
             self.urgent = true;
         }
         if self.pending.is_some() && !self.is_due() {
@@ -165,7 +188,7 @@ impl Watch {
         let rx = jobs::spawn(
             move || -> Armed {
                 if let Some(why) = (source.network)(&root) {
-                    return Err(why);
+                    return Err(StartError::plain(why));
                 }
                 let (tx, rx) = channel();
                 let sink: Sink = Arc::new(move |s| {

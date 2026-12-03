@@ -49,6 +49,10 @@ have no Edit button.
   The change is saved to the calendar like an edit, also on a CalDAV server; if someone changed the event there
   meanwhile, Shale tells you and changes nothing. An event of a read-only calendar does not move, and says why.
   **Ctrl+Z** with the pointer over the calendar, or the **↶** button in the header, undoes the last moves.
+  An event that lasts several days has an edge at the **top** of its first block too: drag it to change when the event starts,
+  and the bottom edge of its last block to a later or earlier day. The Calendar pane of the sidebar moves events the same
+  way: drag an event of its agenda onto a day of its small month (Ctrl+Z over the pane undoes it). The calendar has its own
+  undo, apart from the editor's.
 - **Moving or importing?** Let go of the event in the calendar to move it; drag it out of the calendar
   onto a note, a folder or the editor to import it as a note ([[Import]]). No key is needed for either.
 - A repeating event asks what you mean: **Edit this date** or **Edit all repeats**, **Delete

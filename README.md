@@ -67,6 +67,7 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   thread by one author) as a note, with its pictures and a link back to the post; like, boost, reply,
   quote and write posts with pictures and alt text (a question comes before anything is posted).
 - **Zammad tickets as notes**: add a Zammad account in Settings (a token with `ticket.agent`, kept in the system keyring) and queries in the syntax of Zammad's search box; the tickets they find become notes with one section per article, their attachments and tags, synced in the background on the one computer the vault names (at start and every hour, resumable, asking before more than 2000 tickets). Shale only reads from Zammad and never deletes a note; your own text in them is kept. The folder is on the git sync's ignore list by default.
+- **Paperless-ngx** (first step): the vault's Paperless server in Settings: address, aliases, token in the system keyring, the `[[d` prefix and what a pick does, with a connection test; `[[d ` and a few letters of a title find a document and link it (a debounced search in the background, a short cache, errors as one muted line); links to Paperless documents in notes open in the browser, show a preview on hover, offer Download and Copy address in a right-click menu and can be rewritten after a server move; downloading and uploading documents follow.
 - **Chat** (read-only): a Matrix client with end-to-end encryption: a Chat view with a room list of spaces and direct messages, threads, replies, edits, reactions, pictures and files. Sign in to your Matrix account in Settings (OAuth 2.0 or single sign-on in the browser, several accounts), verify the device with another device or the recovery key to read the old encrypted history, and save messages, threads and files into the vault or archive a room month by month (after a typed consent, searchable). Nothing is sent to the server: sending messages is a later phase. Release builds have it; from source build with `cargo build --features matrix`. The guide walks through [Matrix at TU Darmstadt](docs/userguide/Matrix%20at%20TU%20Darmstadt.md).
 - **Linked notes**: backlinks, unlinked mentions, outgoing links, outline, a local graph per note
   and a graph of the whole vault. Headings can be numbered (1, 1.1, 1.2), a note's title line hides a `YYMMDD_` date prefix, links to a heading
@@ -469,7 +470,7 @@ demos of `tex_env`) copy its full `.log` into that folder before its work folder
 
 CI also measures line coverage (`cargo llvm-cov`; gaps and the ratchet in
 [docs/coverage.md](docs/coverage.md)) and runs the real-server CalDAV and mail suites in podman
-(`cargo test -- --ignored calendar::env_tests` / `mail_env` / `zammad::env_tests` / `xwiki_env`, see [tests/caldav-env](tests/caldav-env/README.md), [tests/zammad-env](tests/zammad-env/README.md) and [tests/xwiki-env](tests/xwiki-env/README.md)).
+(`cargo test -- --ignored calendar::env_tests` / `mail_env` / `zammad::env_tests` / `xwiki_env` / `dms::env_tests`, see [tests/caldav-env](tests/caldav-env/README.md), [tests/zammad-env](tests/zammad-env/README.md), [tests/xwiki-env](tests/xwiki-env/README.md) and [tests/paperless-env](tests/paperless-env/README.md)).
 
 The macOS and Windows code can be checked on Linux before pushing (DEV-015):
 

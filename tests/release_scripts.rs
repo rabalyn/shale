@@ -25,7 +25,7 @@ fn run_with(script: &str, prev_published: Option<&str>) {
     assert!(!text.contains("not ok"), "{script}:\n{text}");
 }
 
-// spec: FORGE-011, DEV-025, FORGE-015, DEV-045, DEV-046, DEV-047, FORGE-024, FORGE-031, FORGE-032
+// spec: FORGE-011, DEV-098, DEV-025, FORGE-015, DEV-045, DEV-046, DEV-047, FORGE-024, FORGE-031, FORGE-032
 #[test]
 fn forge_011_test_land_script_passes() {
     run("scripts/test-land.sh");
@@ -41,6 +41,12 @@ fn dev_043_test_check_property_rules_script_passes() {
 #[test]
 fn dev_060_test_check_added_patterns_script_passes() {
     run(".forgejo/scripts/test-check-added-patterns.sh");
+}
+
+// spec: DEV-098
+#[test]
+fn dev_098_test_diff_coverage_script_passes() {
+    run("scripts/test-diff-coverage.sh");
 }
 
 // spec: FORGE-016

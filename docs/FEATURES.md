@@ -348,12 +348,14 @@ section of Settings → Keybindings that holds them.
   new drawing, rename the note (links in other notes are updated: wikilinks, embeds of notes and files, Markdown links and links in properties, also when a file or folder is moved or renamed from the title line; one history step), or move it to the trash. The
   trash keeps the original folder (`.trash/<date>/<path>`) and nothing in it is replaced;
   right-click the empty space of the file list and choose "Restore last deleted" to put
-  the last item you trashed back, or **Trash…** (VAULT-056, VAULT-057, VAULT-058, CFG-092, #927) for the Trash view:
+  the last item you trashed back, or **Trash…** (VAULT-056 to VAULT-060, CFG-092, #927, #937) for the Trash tab (also an icon of the sidebar):
   everything in the trash of the vault, newest first, with **Restore**, which puts an item back at its original path
-  (never over a file that is there, and the links that named it find it again). Days of the trash older than 30 days are
+  (never over a file that is there, and the links that named it find it again). A folder you trash is one row with
+  **Restore folder** (a small manifest in the day's folder remembers where it came from); **Empty trash now…** counts what is in the trash,
+  asks, and removes it for good. Days of the trash older than 30 days are
   emptied for good, once a day and when the vault opens; Settings → Vault → Trash changes the number of days or turns it off.
 
-  ![The Trash view](userguide/z_media/screenshots/trash-view.png)
+  ![The Trash tab](userguide/z_media/screenshots/trash-view.png)
 
   ![The PDF export dialog](userguide/z_media/screenshots/pdf-export-dialog.png)
   ![The font fields of the export dialog, with a font of the vault and one that is missing](userguide/z_media/screenshots/pdf-export-fonts.png)
@@ -675,7 +677,7 @@ Settings → Keybindings behind the **Keyboard** switch (the **List** switch is 
 
 The labels of the keys follow the **keyboard layout**: a row **Layout** chooses US QWERTY, UK, German QWERTZ, French
 AZERTY, Spanish, Italian, Nordic or US International (a global setting, `keyboard_layout`, written only when it differs
-from the layout of your system, which Shale reads on Linux (also KDE and GNOME), Windows and macOS and otherwise takes from your language). Every shortcut sits on the key
+from the layout of your system, which Shale reads on Linux (also KDE and GNOME), Windows and macOS, follows while you switch it on Windows, macOS and GNOME, and otherwise takes from your language). Every shortcut sits on the key
 that types its letter or sign: on a German keyboard Ctrl+Z is on the key labelled Z, which is the key of Y on a US one. A default on a key the layout types only with AltGr (a bracket, the backslash) has another default key on that layout, as Windows cannot press Ctrl with AltGr; a key you set is never changed. With the system set to macOS the German, French and UK keyboards show the signs where a Mac types them (Option, Option+Shift).
 A key the layout types with Shift, AltGr or a dead key has a mark in its corner and a line in its panel that says how to
 reach it, or that Windows cannot type it (AltGr is Ctrl+Alt there, so `Ctrl+[` on a German keyboard is not typeable).
@@ -1078,7 +1080,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   categories, reminders and notes. **Edit** and **Delete** work for local and CalDAV calendars. Delete asks first ("Delete
   “Title”?"), and a copy of the event is kept in `calendar-trash` in the data folder. A CalDAV
   save or delete that cannot be sure the server still has what Shale read is refused.
-- **Move and resize by dragging** (CAL-036 to CAL-040, #928): drag an event to another time or day (week and day views;
+- **Move and resize by dragging** (CAL-036 to CAL-042, #928, #941): drag an event to another time or day (week and day views;
   times snap to 15 minutes and the length stays) or to another day (month views), and drag the strip at the bottom edge of a
   block to change its length (at least 15 minutes; all-day events go by whole days and have no edge). A plain drag that ends
   in the calendar moves; a drag that ends on a note, a folder or the editor imports (see below), so no modifier key is
@@ -1086,6 +1088,10 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   moves with its skipped and changed dates). It is written like an edit (a CalDAV event with its version tag and the check
   against the server, nothing read is lost); an event of a read-only calendar stays and says why. **Ctrl+Z** over the
   calendar and the **↶** button of the header undo the last moves (20).
+  A timed event over several days has an edge at the top of its first block as well as at the bottom of its last one, and
+  each edge goes to the day and time under the pointer (CAL-042, #941). In the Calendar pane of the sidebar an event of the
+  agenda is dragged onto a day of its month to move it, with the same question, messages and **Ctrl+Z** (CAL-041); the
+  calendar keeps an undo of its own, apart from the editor's.
 - A repeating event asks what you mean: **Edit this date** or **Edit all repeats**, **Delete this
   date** or **Delete all repeats**. A date you change becomes its own entry next to the series; a
   date you delete is left out of the series.
@@ -1144,6 +1150,8 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   playing from a private temporary copy and never by itself; sounds you attach go out with their
   `audio/*` type.
 - **The local copy is not encrypted** (like Thunderbird's). Use full-disk encryption.
+
+![A mail with a sound attached: the player in the reading pane](userguide/z_media/screenshots/mail-audio.png)
 
 ![Mail accounts](userguide/z_media/screenshots/mail-accounts.png)
 
@@ -1788,6 +1796,17 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
 - Open tabs come back with the others after a restart (CHAT-111). Try it without an account:
   `shale --screenshot out.png --view chat` (also `chat-rooms`, `chat-thread`).
 
+## Paperless-ngx: the server of a vault
+
+![Settings, Paperless](userguide/z_media/screenshots/settings-paperless.png)
+
+- **Settings → Paperless** (DMS-003, DMS-025 to DMS-029): one Paperless-ngx 3.x server per vault: its address (`https`; `http` for this computer only; no user name or password in it; a `/api` suffix and a trailing slash are removed), other addresses of the same server, the prefix of the `[[` completion (one to three letters or digits, `d` by default, never one another completion uses), and what a picked document does by default (a link, or a download). They are saved in the vault's settings and travel with it; the token is typed into a password field and kept in the system keyring of this computer only (without a keyring: for this run, with a notice), never in a file of the vault. **Test connection** asks the server with the typed address and token, without saving them, and says that it speaks API version 10, who the token belongs to and how many documents it may read; the errors are in words (refused token, not reachable, a Paperless before 3.x). **Remove the server** forgets the settings and the token. 
+- **`[[d ` completion** (DMS-031 to DMS-038, #969): after `[[`, the prefix and a blank (`[[d rechnung`) Shale searches the titles of the Paperless server, 250 ms after the last key and from two characters on, on a background worker. At most eight documents are listed under a "Paperless" header with their created date, correspondent and document type; Enter or Tab (or a click) writes the plain Markdown link `[Title](https://paperless.example/documents/12/details)`, Esc closes the list. The last 32 queries are kept for a minute, so going back by one letter asks nothing; a late answer to an older query is dropped. An error is one muted line ("Paperless: token refused", "unreachable"), never a dialog. The plain `[[` completion and a vault without a server never send a request. Downloads, uploads and the recognition of the links come in the next steps of the epic (#870).
+- **A picked document** (DMS-039 to DMS-047, DMS-063): the link or the download is chosen by the vault's default, a note's front matter key `paperless: link|download` and Alt+Shift+L; a download keeps the Paperless link as its placeholder, fetches only the archived PDF (checked from its bytes, at most 100 MB, named from the title), asks once per vault whether Paperless files may be saved, writes it into the media folder, replaces the placeholder by the file's link with the Paperless link beside it, and records the origin in `.shale/paperless.json` (on git sync's ignore list and in its personal-data check); the same unchanged document is linked, not saved twice. The uploads come in the next steps of the epic (#870).
+- **Paperless links in notes** (DMS-057 to DMS-062, #972): a plain Markdown link `[Title](<base>/documents/<id>/details)` is recognised by the vault's base address and aliases (also without `/details`; scheme and host without regard to case; nothing else, so no request ever goes to another address). It opens in the system browser; a right click in the editor or the reading view offers Open, Download (the link is the placeholder of the download of a pick, with the consent of the first save; an alias link downloads from the base address) and Copy address; resting the pointer on it shows a preview (title, date, correspondent, type, tags) from one read of the document on a background task, kept for the session, and an unreachable server shows the link's own text and no error. **Settings → Paperless → Rewrite Paperless links…** (with aliases) shows the links of this note or of the vault that use an alias and, after a confirmation, turns them into links on the base address, skipping code and notes that changed meanwhile, each write an undoable note change. The reading view, the site export and the PDF exports treat these as ordinary external links.
+
+- **Upload to Paperless** (DMS-048 to DMS-056, DMS-024, DMS-030, #971): the context menu of a file of the vault (with a server in the vault, for a type Paperless takes: PDF, pictures, text, Office files) and the ⋯ menu of a note (the link under the cursor, or the selected name) offer "Upload to Paperless" (the file's name as the title, the server's defaults) and "… with details…" (title, date, correspondent, document type, tags and, when the token may list users, the owner, filled from the server's lists). The first upload in a vault asks once for consent (the one answer of the download, DMS-054); the SHA-256 of the file is asked of the server first and a document that is there already is shown with a link, to upload anyway or cancel (DMS-050); a private copy is sent and its task polled in a background job with Cancel (DMS-055, DMS-056); an Office file the server refuses is explained with Tika and Gotenberg (DMS-051). The local file is kept, the Paperless link is added next to the local link and the origin is recorded in `.shale/paperless.json` (DMS-052); a toast gives the address of the document (DMS-053). A link to a file outside the vault is refused.
+
 ## Zammad: tickets of your helpdesk as notes
 
 ![Settings, Zammad](userguide/z_media/screenshots/settings-zammad.png)
@@ -1874,7 +1893,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   the pointer on a key shows its entry and on a reference its number and caption (Ctrl+click keeps it open); an unknown
   key, a reference to a label that does not exist and a label used twice are red like a broken link, and so is text
   that looks like a label and is none (`{#fig: a caption}`: a space in the id, or a place where no label is read),
-  its peek giving the reason and, after an embed, the line to write instead (EDIT-192); every export warns of it.
+  its peek giving the reason and, after an embed, the line to write instead (EDIT-192) with a button that writes it, one undo step (right click, EDIT-199); every export warns of it.
   **In the reading
   view** a citation is drawn as the chosen style writes it (`citation-style:` `numeric`, `authoryear`, `alphabetic`,
   `ieee` or `apa`, formatted with the CSL engine `hayagriva`), a reference as its word and number in the language of the
@@ -2238,10 +2257,10 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 - **Media in Git LFS.** Audio, video, PDF and picture files are large, so they do not belong in the git history
   (#930: PDFs and pictures (pdf, png, jpg, jpeg, webp, gif, bmp) go to LFS too, small ones as well; SVG stays plain git;
   pictures and PDFs already committed as plain files stay so until they change, SYNC-096, SYNC-097; the block of a vault
-  set up by an older Shale is brought up to date by its next sync, SYNC-098).
+  set up by an older Shale is brought up to date by its next sync, SYNC-098); a picture or PDF that is not downloaded yet is left out of the exports with a warning and refused by mail, chat and import, SYNC-099).
   With `git-lfs` installed, a repository Shale creates (Connect on a folder that is no repository
   yet) stores media with Git LFS from the start, and for an existing repository Settings → Sync
-  has the button **Store media with Git LFS**. The settings show whether git-lfs is installed
+  has the button **Store pictures, PDFs and media with Git LFS**. The settings show whether git-lfs is installed
   (and where to get it if not) and whether the repository uses it. Shale sets LFS up in this
   repository only (never your global git configuration), routes mp3, ogg, oga, opus, flac, m4a,
   aac, wav, mp4, m4v, mov, webm, mkv, avi and ogv (any case) to it with a block in `.gitattributes` (your
@@ -2250,7 +2269,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   files to the remote's LFS store before it pushes. Other computers get small pointer files and
   download a file when it is needed: a sound or picture that is still a pointer shows "Not
   downloaded (12 MB) — Download" (pressing play downloads first, then plays; a spinner shows while
-  it runs and a failure is said in words). Settings → Sync has "Download media files after every
+  it runs and a failure is said in words). Settings → Sync has "Download Git LFS files after every
   sync" (vault setting `sync.lfs_download`: `on_demand`, the default, or `always`). A conflict copy of a media file is stored in LFS too. On a
   computer without git-lfs, a vault that stores media with LFS is not synced (nothing is
   committed) and the settings say why.
@@ -2329,7 +2348,7 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
 - **A spinner and what happens.** A running action shows a spinner and a short phrase that names it
   ("Syncing with git…", "Checking file names and links…", "Exporting “Handbook” to PDF…"). Where the work can stop, **Cancel**
   stands next to it; a sync is not stopped half way, so it has none.
-- **No double trigger.** The buttons that start the action (Sync now, Store media with Git LFS, Check names, Export) are off
+- **No double trigger.** The buttons that start the action (Sync now, Store pictures, PDFs and media with Git LFS, Move existing pictures and PDFs to Git LFS, Check names, Export) are off
   while it runs, and say why when you point at them; a key or the timer cannot start it a second time either.
 - **The indicator.** While anything runs in the background, a small indicator sits in the top right of the editor pane (in the
   row of the tabs; with panes side by side, of the rightmost one): a spinner and the text of the task, or "2 tasks running".

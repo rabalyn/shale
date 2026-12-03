@@ -262,6 +262,12 @@ fn file_entry(path: &std::path::Path) -> Vec<files::FileEntry> {
 }
 
 /// Size, entries and age of a cache (a background job).
+/// What the job of the dialog does on its worker: the size of every cache, one after the other (DEV-031).
+pub(crate) fn measure_all(places: &Places) -> Vec<(CacheId, Result<CacheStats, String>)> {
+    let _flow = tracing::info_span!("flow.data_usage_stats", peer = "app").entered();
+    CacheId::ALL.iter().map(|id| (*id, tracing::info_span!("flow.data_usage_stats.measure", peer = "disk").in_scope(|| stats(*id, places)))).collect()
+}
+
 pub fn stats(id: CacheId, places: &Places) -> Result<CacheStats, String> {
     Ok(match id {
         CacheId::SocialPictures => files::stats(&crate::social::images::cache_files(&places.pictures)),
@@ -619,7 +625,7 @@ impl DataUsage {
     fn refresh_stats(&mut self, notify: impl Fn() + Send + 'static) {
         let places = self.places.clone();
         self.stats_job = None;
-        self.stats_job = self.busy.begin_listed_after(count_caches(), "Measuring the caches…", LISTED_AFTER).map(|task| (crate::jobs::spawn(move || CacheId::ALL.iter().map(|id| (*id, stats(*id, &places))).collect(), notify), task));
+        self.stats_job = self.busy.begin_listed_after(count_caches(), "Measuring the caches…", LISTED_AFTER).map(|task| (crate::jobs::spawn(move || measure_all(&places), notify), task));
     }
 
     /// Whether a clear or prune of this cache runs (its button is disabled, USE-007).

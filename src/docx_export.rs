@@ -104,6 +104,38 @@ fn embeds(line: &str, resolve: &dyn Fn(&str) -> Option<String>, formula: &dyn Fn
     out
 }
 
+/// The comment lines of lists that the exports would strip with all other comments, kept for pandoc (DOCX-024, IMP-077):
+/// `<!-- list: lower-alpha -->` (also `upper-alpha`, `lower-roman`, `upper-roman`) becomes `<!-- shale-list lower-alpha -->`
+/// and an empty `<!-- -->` line, which keeps two lists apart, `<!-- shale-list -->`; the filter reads the first, and the
+/// second stays a raw block between the lists, so that pandoc does not join them. Only a comment alone on its line, and not
+/// in a code block or the front matter.
+fn list_markers_kept(text: &str) -> String {
+    if !text.contains("<!--") {
+        return text.to_string();
+    }
+    let comments = crate::markdown::comments::find(text);
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (start, line) in crate::markdown::lines_with_offsets(text) {
+        let trimmed = line.trim();
+        let inner = trimmed.strip_prefix("<!--").and_then(|t| t.strip_suffix("-->")).map(str::trim);
+        let own = |c: &std::ops::Range<usize>| c.start == start + (line.len() - line.trim_start().len()) && c.end == start + line.trim_end().len();
+        let kept = match inner {
+            Some("") => Some("<!-- shale-list -->".to_string()),
+            Some(i) => i.strip_prefix("list:").map(str::trim).filter(|s| ["lower-alpha", "upper-alpha", "lower-roman", "upper-roman"].contains(s)).map(|s| format!("<!-- shale-list {s} -->")),
+            None => None,
+        };
+        if let Some(kept) = kept.filter(|_| comments.iter().any(own)) {
+            let lead = line.len() - line.trim_start().len();
+            out.push_str(&text[at..start + lead]);
+            out.push_str(&kept);
+            at = start + line.trim_end().len();
+        }
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 /// [`prepare_text_with`] for a note without formula SVGs.
 #[cfg(test)]
 pub fn prepare_text(text: &str, resolve: &dyn Fn(&str) -> Option<String>) -> String {
@@ -236,8 +268,12 @@ impl Job {
         // the comments are gone, a carousel of images shows every image, with its caption (DOCX-020, DOCX-018)
         // the embedded notes are written out first (LINK-019, #766)
         let embedded = crate::markdown::export_embeds::expand(vault, rel, text);
+        // a picture or PDF that is still an LFS pointer is left out, with a warning: pandoc would read the pointer's text (SYNC-099)
+        let (embedded, pointers) = crate::markdown::export_embeds::leave_out_pointers(vault, rel, &embedded);
+        let embedded = list_markers_kept(&embedded);
         let text = &*crate::markdown::export_prep::prepare_for_export(&embedded);
-        let thesis = thesis::prepare(vault, rel, text);
+        let mut thesis = thesis::prepare(vault, rel, text);
+        thesis.warnings.extend(pointers);
         let svg_tex = |target: &str| {
             let abs = crate::math::svg::is_svg_target(target).then(|| vault.resolve(target, Some(rel)).map(|p| vault.abs(&p))).flatten()?;
             crate::math::svg::cached(&abs).map(|f| f.tex.clone())

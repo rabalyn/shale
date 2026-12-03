@@ -698,18 +698,18 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
         Some(l) => git.run(vault, args!["merge-base", "--is-ancestor", l, theirs])?.ok,
     };
     if fast {
-        git.ok(vault, args!["merge", "--ff-only", "--quiet", theirs])?;
+        tracing::info_span!("flow.git_sync.fast_forward", peer = "git").in_scope(|| git.ok(vault, args!["merge", "--ff-only", "--quiet", theirs]))?;
     } else {
         let msg = opts.message(&format!("Sync from {}: merge", opts.host), history::Reason::Merge);
         let all: Vec<&OsStr> = ident.iter().map(OsStr::new).chain(["merge", "--no-ff", "--no-edit", "--quiet", "--allow-unrelated-histories", "-m", msg.as_str(), theirs].into_iter().map(OsStr::new)).collect();
-        let m = git.run(vault, &all)?;
+        let m = tracing::info_span!("flow.git_sync.merge", peer = "git").in_scope(|| git.run(vault, &all))?;
         if !m.ok {
             let in_merge = vault.join(git.ok(vault, args!["rev-parse", "--git-path", "MERGE_HEAD"])?.text()).exists();
             if !in_merge {
                 // refused before touching anything (e.g. a changed file it would overwrite)
                 return Err(format!("git merge: {}", m.stderr));
             }
-            if let Err(e) = resolve(git, vault, opts, ident, report) {
+            if let Err(e) = tracing::info_span!("flow.git_sync.resolve", peer = "git").in_scope(|| resolve(git, vault, opts, ident, report)) {
                 let _ = git.run(vault, args!["merge", "--abort"]);
                 return Err(format!("{e} (the merge was undone; local changes are in the last commit)"));
             }

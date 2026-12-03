@@ -1,17 +1,20 @@
 //! The view side of moving and resizing events by dragging (CAL-036 to CAL-040): the box that
 //! follows the pointer, the end of a drag, the question "this date or all repeats?" and Ctrl+Z.
 
-use super::{CalAction, CalendarView};
-use crate::calendar::drag::{Ask, Gesture, Kind, Target};
+use super::CalAction;
+use crate::calendar::drag::{Ask, Gesture, Kind, State, Target};
 use crate::calendar::store::{CalendarStore, Scope};
 use crate::theme;
-use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Stroke, Ui};
+use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, Stroke, Ui};
 
-impl CalendarView {
+/// The state of a drag is the same in every place that shows events: the calendar views and the
+/// sidebar's Calendar pane (CAL-041) draw it with this one code. `rects` is where the place
+/// records the controls it draws (for its UI tests).
+impl State {
     /// What the drag in progress, the question and the keyboard ask for this frame (the end of `show`).
-    pub(super) fn drag_frame(&mut self, ui: &mut Ui, store: &CalendarStore) -> Option<CalAction> {
+    pub(crate) fn frame(&mut self, ui: &mut Ui, store: &CalendarStore, rects: &mut Vec<(String, Rect)>) -> Option<CalAction> {
         let mut action = self.drag_progress(ui, store);
-        if let Some(a) = self.ask_ui(ui, store) {
+        if let Some(a) = self.ask_ui(ui, store, rects) {
             action = Some(a);
         }
         // Ctrl+Z undoes the last move while the pointer is over the calendar (not in a text field, not in the editor beside it)
@@ -25,7 +28,7 @@ impl CalendarView {
 
     /// A drag that is going on: its box, or its end. Esc cancels it.
     fn drag_progress(&mut self, ui: &mut Ui, store: &CalendarStore) -> Option<CalAction> {
-        let g = self.drag.gesture.clone()?;
+        let g = self.gesture.clone()?;
         let ctx = ui.ctx().clone();
         let (released, down, esc, ptr) = ctx.input(|i| (i.pointer.primary_released(), i.pointer.primary_down(), i.key_pressed(egui::Key::Escape), i.pointer.latest_pos()));
         let ev = store.event(&g.occ).cloned();
@@ -33,20 +36,20 @@ impl CalendarView {
         let esc = esc || (g.kind == Kind::Move && !released && egui::DragAndDrop::payload::<crate::calendar::ui::CalDrag>(&ctx).is_none());
         let (Some(ev), Some(p), false) = (ev, ptr, esc) else {
             // cancelled, or the event or the pointer is gone: nothing moves and nothing is imported
-            self.drag.gesture = None;
+            self.gesture = None;
             egui::DragAndDrop::clear_payload(&ctx);
             return None;
         };
-        let target = self.drag.target(&g, &ev, p);
+        let target = self.target(&g, &ev, p);
         if released {
-            self.drag.gesture = None;
+            self.gesture = None;
             let tg = target?;
             // the event stays in the calendar: it is moved, not imported (CAL-036)
             egui::DragAndDrop::clear_payload(&ctx);
             return self.dropped(store, &g, tg, p);
         }
         if !down {
-            self.drag.gesture = None;
+            self.gesture = None;
             return None;
         }
         self.paint_drag(&ctx, &g, target.as_ref(), p);
@@ -63,7 +66,7 @@ impl CalendarView {
             return Some(CalAction::Notice(why.clone()));
         }
         if store.asks_scope(&g.occ) {
-            self.drag.ask = Some(Ask { occ: g.occ.clone(), start: tg.start, end: tg.end, kind: g.kind, pos });
+            self.ask = Some(Ask { occ: g.occ.clone(), start: tg.start, end: tg.end, kind: g.kind, pos });
             return None;
         }
         Some(CalAction::Reschedule { occ: g.occ.clone(), start: tg.start, end: tg.end, scope: Scope::All })
@@ -92,10 +95,10 @@ impl CalendarView {
     }
 
     /// The question after a drop on a repeating event: only this date or all repeats (CAL-038).
-    fn ask_ui(&mut self, ui: &mut Ui, store: &CalendarStore) -> Option<CalAction> {
-        let ask = self.drag.ask.clone()?;
+    fn ask_ui(&mut self, ui: &mut Ui, store: &CalendarStore, recorded: &mut Vec<(String, Rect)>) -> Option<CalAction> {
+        let ask = self.ask.clone()?;
         let Some(e) = store.event(&ask.occ) else {
-            self.drag.ask = None;
+            self.ask = None;
             return None;
         };
         let title = if e.summary.is_empty() { "(no title)".to_string() } else { e.summary.clone() };
@@ -105,7 +108,7 @@ impl CalendarView {
         let mut rects = Vec::new();
         let area = egui::Area::new(egui::Id::unique("calendar-drag-ask")).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-                let what = if ask.kind == Kind::Resize { "Change the length of" } else { "Move" };
+                let what = if ask.kind == Kind::Move { "Move" } else { "Change the length of" };
                 ui.label(egui::RichText::new(format!("{what} “{title}”")).color(theme::palette().text_strong));
                 ui.horizontal(|ui| {
                     for (key, label, tip, scope) in [
@@ -123,7 +126,7 @@ impl CalendarView {
             });
         });
         for (k, r) in rects {
-            self.rec(k, r);
+            recorded.push((k.to_string(), r));
         }
         let r = area.response.rect;
         let (esc, pressed, ptr) = ui.input(|i| (i.key_pressed(egui::Key::Escape), i.pointer.any_pressed(), i.pointer.interact_pos()));
@@ -131,7 +134,7 @@ impl CalendarView {
             choice = Some(None);
         }
         let scope = choice?;
-        self.drag.ask = None;
+        self.ask = None;
         scope.map(|scope| CalAction::Reschedule { occ: ask.occ, start: ask.start, end: ask.end, scope })
     }
 }

@@ -314,6 +314,21 @@ fn site_005_temp_and_sync_debris_is_never_written() {
     assert!(!all.contains("junk") && !all.contains("big.pdf.part"));
 }
 
+// spec: SYNC-099
+#[test]
+fn sync_099_a_picture_or_pdf_that_is_an_lfs_pointer_is_not_written_to_the_site_and_the_export_warns() {
+    let f = Fixture::with("s099", "\"all_notes\": true", &[("Plan.md", "![[ptr.png]] [the file](ptr.pdf) ![[ok.png]]\n")]);
+    f.bytes("ptr.png", crate::gitsync::lfs::test_pointer(4_000_000).as_bytes());
+    f.bytes("ptr.pdf", crate::gitsync::lfs::test_pointer(2_000_000).as_bytes());
+    f.bytes("ok.png", b"png");
+    let e = f.export();
+    assert_eq!(e.media, ["static/media/files/ok.png"], "only the real file is written");
+    assert!(!everything(&e).contains("oid sha256"), "the pointer's text is nowhere in the site");
+    for name in ["ptr.png", "ptr.pdf"] {
+        assert_eq!(e.warnings.iter().filter(|w| w.contains(name) && w.contains("is not downloaded") && w.contains("left out of the site")).count(), 1, "{:?}", e.warnings);
+    }
+}
+
 // spec: SITE-006
 #[test]
 fn site_006_a_media_file_is_written_only_when_a_published_note_names_it() {
@@ -985,4 +1000,13 @@ fn site_056_every_address_book_folder_is_private_not_only_the_people_folder() {
     assert_eq!(n, ["Firma/Plan.md", "Plain.md"], "the notes of both books are held back");
     let c = super::plan::choice(&f.vault(), &f.settings());
     assert_eq!(c.held_back.iter().map(|p| crate::vault::rel_to_string(p)).collect::<Vec<_>>(), ["Firma/Leute/Bob.md", "Kontakte/Ada.md"]);
+}
+
+// spec: DMS-062
+#[test]
+fn dms_062_a_paperless_link_is_published_as_the_ordinary_web_link_it_is() {
+    let f = Fixture::with("dms062", "\"all_notes\": true", &[("Start.md", "See [Rechnung](https://paperless.example/documents/7/details) and [Brief](https://paperless.lan/documents/8) and [x](https://example.org/documents/7/details).\n")]);
+    let e = f.export();
+    let b = body(&page(&e, "start.md"));
+    assert!(b.contains("[Rechnung](https://paperless.example/documents/7/details) and [Brief](https://paperless.lan/documents/8) and [x](https://example.org/documents/7/details)"), "{b}");
 }

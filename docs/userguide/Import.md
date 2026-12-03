@@ -169,19 +169,26 @@ shale import dokuwiki wiki.tar.gz --folder "Old wiki"
 The note is made in the folder of the dialog. It keeps headings, bold, italic, underline, strike-through,
 sub- and superscript, links, lists, tables (tables with merged cells become plain tables, a cell with
 several lines is shown with line breaks), quotes, footnotes, math (written as `$…$` and `$$…$$`, typeset as [[Editor]] says) and highlights. A picture
-becomes an embed with its caption in italics below it. A box "Lift headings" does what it does for a Markdown
+becomes an embed with its caption in italics below it, its alternative text and the width it had on the Word page
+(`![[…|alt text|360]]`: 360 is half the text, as in [[Editor]]), so it comes out in the same size when the note is
+exported to Word again.
+A list that Word numbers with letters (`a.`, `A.`) or roman numerals (`i.`, `I.`) is a numbered list in the note, with a
+line `<!-- list: lower-alpha -->` above it (`upper-alpha`, `lower-roman`, `upper-roman`) that says how Word numbered it;
+the line is a comment, so the reading view hides it and the editor dims it, and the export to Word turns it back into
+letters or roman numerals. A list that starts at another number, or that Word restarts after another list, keeps its start.
+A box "Lift headings" does what it does for a Markdown
 file, for a document without a `#` heading.
 
 The look of the document comes along as far as Shale can show it: the colour of text (`<span style="color: …">`; also when it comes from a character, paragraph or table
 style or from a theme colour, but not the body colour, a heading's or a link's)
 and of highlights, in Word's own colour and yellow too (`<mark style="background: …">`, see [[Editor]]), a title and
-subtitle (a `#` heading and an italic line) and the page breaks: a manual page break, a paragraph with "page break before" and a section break that starts a new page each become a line `<div style="page-break-after: always;"></div>` where the new page begins (a break at the very start or end is left out). When Heading 1 (or Heading 2 …) starts a new page in Word, the note gets `print-break-before: 1` instead of a line before each heading. The page and the body are written into the note's properties
+subtitle (a `#` heading and an italic line) and the page breaks: a manual page break, a paragraph with "page break before" and a section break that starts a new page each become a line `<div style="page-break-after: always;"></div>` where the new page begins (a break at the very start or end is left out). When Heading 1 starts a new page in Word, the note gets `print-break-before: 1` instead of a line before each heading; when Heading 1 and 2 both do, `2` (the deepest level of the run from Heading 1); a Heading 2 alone gets a line before each of its headings. The page and the body are written into the note's properties
 for the [[PDF]] export: `print-paper` (A4, A5, Letter, Legal or `<width>x<height>mm`, wider than tall is
 landscape), `print-margins` (top, right, bottom, left in mm), `print-font` (serif, sans or mono),
 `print-font-size` (pt), `print-line-spacing` (a factor such as 1.15), `print-paragraph-spacing` (pt after a
-paragraph), `print-align` (left or justify), `print-heading-color`, `print-heading-weight` (`normal` or `bold`) and `print-heading-sizes` (pt of Heading 1 to 6), `print-break-before` (the heading level that starts a page, when Word's style says so), `print-title` (always `false`, the title
+paragraph), `print-align` (left or justify), `print-heading-color`, `print-heading-weight` (`normal` or `bold`) and `print-heading-sizes` (pt of Heading 1 to 6), `print-break-before` (the deepest heading level, counted from Heading 1, that starts a page, when Word's style says so), `print-title` (always `false`, the title
 is in the text) `print-toc` (`false`, left out when the document has a table of contents) and `numbered-headings: false` (Word does not number headings unless the style does). Edit them like any
-property. Page breaks come along: a manual page break, a paragraph with "page break before" and a section break that starts a new page each become a line `<div style="page-break-after: always;"></div>` where the new page begins (a break at the very start or end is left out). When Heading 1 (or Heading 2 …) starts a new page in Word, the note gets `print-break-before: 1` instead of a line before each heading. A Word table of contents (its title and the lines of entries) is not imported as text, because the
+property. Page breaks come along: a manual page break, a paragraph with "page break before" and a section break that starts a new page each become a line `<div style="page-break-after: always;"></div>` where the new page begins (a break at the very start or end is left out). When Heading 1 starts a new page in Word, the note gets `print-break-before: 1` instead of a line before each heading; when Heading 1 and 2 both do, `2` (the deepest level of the run from Heading 1); a Heading 2 alone gets a line before each of its headings. A Word table of contents (its title and the lines of entries) is not imported as text, because the
 PDF export makes its own contents page. A paragraph or heading that is centred, flush right or justified in Word (in itself or by its style) while the body text is not
 becomes a `<div align="center">` … `</div>` wrapper, as does a left-aligned paragraph in a justified document ([[PDF#Aligned paragraphs]]);
 neighbours with the same alignment share one wrapper. Paragraphs in tables and text boxes are left as they are.
@@ -210,7 +217,7 @@ A formula SVG in the note (`![[… formula 1.svg]]`, see [[Editor#A formula as a
 
 A note that was imported from a Word file, with its original kept, has the box **Use the original Word file as the template**
 (ticked): the new file takes the styles, fonts, numbering, headers and footers of the original, so a Word file that goes into
-Shale and comes out again looks like itself. Without it, or for a note you wrote, the look comes from the note's `print-*`
+Shale and comes out again looks like itself (an original in the Strict format of Word, ISO 29500, is converted to the usual one first). Without it, or for a note you wrote, the look comes from the note's `print-*`
 properties ([[PDF#Print properties of a note]]): the paper and margins of the page, the font, size, line and paragraph
 spacing, justified text, the colour, weight and sizes of the headings and the headings that start a page. A note that says
 nothing gets pandoc's own look.

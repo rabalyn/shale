@@ -363,6 +363,10 @@ pub struct VaultSettings {
     /// out of the file while unset.
     #[serde(skip_serializing_if = "ZammadVault::is_default")]
     pub zammad: ZammadVault,
+    /// The vault's one Paperless-ngx server, its aliases, the completion prefix and what a pick does (DMS-003, DMS-025); never the
+    /// token (a keyring secret of the computer, DMS-011). Left out of the file while unset.
+    #[serde(skip_serializing_if = "crate::dms::settings::PaperlessVault::is_default")]
+    pub paperless: crate::dms::settings::PaperlessVault,
     /// Where Shale saves the files it makes for a note and whether that folder has year and month folders
     /// (VAULT-053, CFG-091); left out of the file while it is the default, `z_media`, dated.
     #[serde(skip_serializing_if = "crate::media::MediaFolder::is_default")]
@@ -461,6 +465,7 @@ impl Default for VaultSettings {
             publish: PublishSettings::default(),
             clipper: Default::default(),
             zammad: ZammadVault::default(),
+            paperless: Default::default(),
             media: crate::media::MediaFolder::default(),
             xwiki: XwikiSettings::default(),
             other: Map::new(),
@@ -670,6 +675,7 @@ impl SavedTab {
     pub const BOARDS: &'static str = "boards";
     pub const KEYMAP: &'static str = "keymap";
     pub const UNLINKED: &'static str = "unlinked";
+    pub const TRASH: &'static str = "trash";
     pub const SETTINGS_FILE: &'static str = "settings_file";
 }
 

@@ -139,7 +139,7 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends pkg-config libasound2-dev libwayland-dev libxkbcommon-dev \
-            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev jq git-lfs ffmpeg zip unzip >/dev/null
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev jq git-lfs curl ffmpeg zip unzip >/dev/null
 
       # Hugo: the tests of the site export build the exported tree with it (SITE-070); the distribution's is too old
       - name: Hugo
@@ -203,6 +203,8 @@ jobs:
         run: cargo build --release --locked
 
       - name: Test
+        env:
+          SHALE_REQUIRE_TOOLS: "1"
         run: cargo test --release --locked
 
       # the same package and checksum as the GitHub release build, checked here so a broken

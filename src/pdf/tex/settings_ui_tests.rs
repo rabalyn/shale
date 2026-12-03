@@ -57,6 +57,13 @@ impl T {
         self.hl.text.iter().any(|(t, _)| t.contains(text))
     }
 
+    /// Whether a label that is exactly this text is painted (`shows` also finds it inside a note name
+    /// of the file tree behind the dialog, such as "Paper" in "Paperless").
+    pub(super) fn shows_label(&mut self, text: &str) -> bool {
+        self.hl.frames(&mut self.app, 3);
+        self.hl.text.iter().any(|(t, _)| t == text)
+    }
+
     pub(super) fn painted(&self) -> Vec<&str> {
         self.hl.text.iter().map(|(t, _)| t.as_str()).collect()
     }

@@ -305,6 +305,7 @@ impl ShaleApp {
                             };
                             SavedTab { view: Some(SavedTab::UNLINKED.into()), unlinked: Some(saved).filter(|s| *s != SavedUnlinked::default()), pinned: t.pinned, ..Default::default() }
                         }
+                        View::Trash => SavedTab { view: Some(SavedTab::TRASH.into()), pinned: t.pinned, ..Default::default() },
                         View::Keymap => SavedTab { view: Some(SavedTab::KEYMAP.into()), pinned: t.pinned, ..Default::default() },
                         View::SettingsFile => SavedTab { view: Some(SavedTab::SETTINGS_FILE.into()), pinned: t.pinned, ..Default::default() },
                         v => match v.path() {

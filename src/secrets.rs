@@ -49,6 +49,8 @@ const GIT: &str = "shale-git";
 const ZAMMAD: &str = "shale-zammad";
 /// Keyring application name of XWiki passwords (`xwiki_export/`, XWIKI-011): their own entries too.
 const XWIKI: &str = "shale-xwiki";
+/// Keyring application name of the Paperless-ngx token (`dms/`, DMS-011): its own entries too.
+const PAPERLESS: &str = "shale-paperless";
 /// Keyring application name of Matrix accounts (`matrix/`, CHAT-005, CHAT-230): their own entries too.
 #[cfg(feature = "matrix")]
 const MATRIX: &str = "shale-matrix";
@@ -154,6 +156,12 @@ per_run! {
 per_run! {
     /// Tokens of Zammad accounts the keyring refused: kept for this run only.
     ZAMMAD_SESSION
+}
+
+per_run! {
+    /// Tokens of Paperless servers the keyring refused or that there is no keyring for: kept for this run only. The token is
+    /// never written to a settings file, which travels with the vault (DMS-011).
+    PAPERLESS_SESSION
 }
 
 /// Tests: every notice ever given, which app frames never take (headless app tests running at
@@ -365,6 +373,42 @@ pub fn zammad_move_to_keyring(server: &str, account: &str, in_file: &mut Secret)
 /// The token of a Zammad account: from the keyring, else the one kept for this run, else the one in the settings file.
 pub fn zammad_secret(server: &str, account: &str, from_file: &Secret) -> Secret {
     zammad_lookup(server, account).or_else(|| ZAMMAD_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(server.to_string(), account.to_string())).cloned())).unwrap_or_else(|| from_file.clone())
+}
+
+// ---------------------------------------------------------------- Paperless-ngx (DMS-011)
+
+/// The API token of a Paperless server, from the keyring. `server` is the base address of the vault's server.
+pub fn paperless_lookup(server: &str) -> Option<Secret> {
+    backend::lookup(PAPERLESS, server, "token")
+}
+
+/// Put the token of a Paperless server into the keyring. False when no keyring works.
+pub fn paperless_store(server: &str, secret: &str) -> bool {
+    backend::store(PAPERLESS, server, "token", secret)
+}
+
+/// Remove the token of a Paperless server from the keyring and from this run's memory.
+pub fn paperless_clear(server: &str) {
+    backend::clear(PAPERLESS, server, "token");
+    if let Some(m) = PAPERLESS_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        m.remove(&(server.to_string(), "token".to_string()));
+    }
+}
+
+/// Keep a new token: in the keyring; when there is none, or it refuses, for this run only and the person is told. It never
+/// goes to a settings file (the vault's settings travel with the vault, DMS-011). True when the keyring has it.
+pub fn paperless_save(server: &str, secret: &Secret) -> bool {
+    if paperless_store(server, secret.expose()) {
+        return true;
+    }
+    PAPERLESS_SESSION.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert((server.to_string(), "token".to_string()), secret.clone());
+    notice("The token of the Paperless server could not be saved in the system keyring, so it was not saved at all. You will have to enter it again the next time Shale starts.".to_string());
+    false
+}
+
+/// The token of a Paperless server: from the keyring, else the one kept for this run.
+pub fn paperless_secret(server: &str) -> Option<Secret> {
+    paperless_lookup(server).or_else(|| PAPERLESS_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(server.to_string(), "token".to_string())).cloned()))
 }
 
 // ---------------------------------------------------------------- git tokens (the sync wizard)
@@ -591,6 +635,8 @@ mod backend {
                 "Shale Zammad"
             } else if app == "shale-xwiki" {
                 "Shale XWiki"
+            } else if app == "shale-paperless" {
+                "Shale Paperless"
             } else if app == "shale-matrix" {
                 // (the name of `MATRIX`, which only a build with the Matrix feature has)
                 "Shale Matrix"
@@ -741,6 +787,27 @@ mod tests {
         assert_eq!(kept, "", "a refusing keyring: not for the file");
         assert_eq!(zammad_secret("https://no-keyring.test", "refuse-zam", &Secret::default()), "tok-4");
         assert!(notices_now().iter().any(|t| t.contains("refuse-zam") && t.contains("enter it again")));
+    }
+
+    // spec: DMS-011
+    #[test]
+    fn dms_011_the_paperless_token_has_its_own_keyring_entry_and_never_goes_to_a_file() {
+        let _serial = serial();
+        assert!(paperless_store("https://p.test", "tok-p"));
+        assert_eq!(paperless_lookup("https://p.test").as_ref().map(|s| s.expose()), Some("tok-p"));
+        assert_eq!(backend::lookup(ZAMMAD, "https://p.test", "token"), None, "not mixed up with Zammad");
+        assert_eq!(backend::lookup(GIT, "https://p.test", "token"), None, "not mixed up with git tokens");
+        assert!(paperless_save("https://p.test", &Secret::new("tok-2")), "the keyring has it");
+        assert_eq!(paperless_secret("https://p.test").as_ref().map(|s| s.expose()), Some("tok-2"));
+        paperless_clear("https://p.test");
+        assert!(paperless_secret("https://p.test").is_none());
+        pretend_no_keyring(true);
+        assert!(!paperless_save("https://nokr.test", &Secret::new("tok-3")), "no keyring: kept for this run only");
+        pretend_no_keyring(false);
+        assert_eq!(paperless_secret("https://nokr.test").as_ref().map(|s| s.expose()), Some("tok-3"));
+        assert!(notices_now().iter().any(|t| t.contains("Paperless") && t.contains("enter it again")));
+        paperless_clear("https://nokr.test");
+        assert!(paperless_secret("https://nokr.test").is_none());
     }
 
     // spec: SYNC-053

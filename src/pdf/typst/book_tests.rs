@@ -220,3 +220,12 @@ fn typ_013_a_link_to_a_note_outside_the_book_or_in_a_left_out_book_prints_its_te
     let note = crate::pdf::typst::writer::write("See [[A]].\n", &crate::pdf::typst::writer::Options { template: &crate::pdf::typst::template::THESIS, bib_file: "refs.bib", bib_keys: None });
     assert!(note.source.contains("See A.") && !note.source.contains("#link("), "{}", note.source);
 }
+
+// spec: SYNC-099
+#[test]
+fn sync_099_a_picture_that_is_an_lfs_pointer_stops_the_typst_book_and_says_what_to_do() {
+    let (v, d) = vault("pointer", OWN_BIB);
+    std::fs::write(d.join("Book/plot.png"), crate::gitsync::lfs::test_pointer(5_000_000)).unwrap();
+    let e = write_book(&v, Path::new("Book"), &opts(false), None).expect_err("refused");
+    assert!(e.contains("“plot.png” is not downloaded (5 MB)") && e.contains("download it in Shale"), "{e}");
+}

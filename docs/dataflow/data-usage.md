@@ -32,3 +32,16 @@ sequenceDiagram
     app->>disk: remove_files
 ```
 <!-- dataflow:end data_usage_prune -->
+
+The sizes of the caches that the dialog shows (`measure_all`, the job that runs on a worker thread, recorded by calling it directly):
+
+<!-- dataflow:begin data_usage_stats -->
+```mermaid
+sequenceDiagram
+    participant app
+    participant disk
+    loop repeated
+        app->>disk: measure
+    end
+```
+<!-- dataflow:end data_usage_stats -->

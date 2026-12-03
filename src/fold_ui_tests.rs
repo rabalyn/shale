@@ -1600,3 +1600,30 @@ fn zam_023_a_ticket_note_opens_with_the_levels_from_two_up_folded_and_another_no
     let w = W::new("not-ticket", &other, true);
     assert_eq!(w.hidden(), 3, "only the front matter: {:?}", w.heights());
 }
+
+// spec: EDIT-194
+#[test]
+fn edit_194_a_key_in_prose_keeps_the_blocks_and_one_that_makes_a_block_finds_them_again() {
+    let text = "intro\n# One\nsome prose\n- item\n  - child\nmore prose\n## Two\nend\n".to_string();
+    let rel = Path::new("A.md");
+    let mut state = crate::fold_ui::FoldUi::default();
+    let props = crate::config::PropertiesView::Raw;
+    let first = state.begin(rel, &text, props);
+    assert_eq!(*first.blocks, crate::fold::find_blocks(&text));
+    // a key typed into a line of prose: the blocks are the same ones, and the same for a second look at the text
+    let typed = text.replace("some prose", "some prosex");
+    let at_once = first.at(&typed);
+    assert!(std::sync::Arc::ptr_eq(&first.blocks, &at_once.blocks), "no block is found again");
+    let again = first.at(&typed);
+    assert!(std::sync::Arc::ptr_eq(&at_once.blocks, &again.blocks));
+    // the next frame has the text of that look
+    let next = state.begin(rel, &typed, props);
+    assert!(std::sync::Arc::ptr_eq(&first.blocks, &next.blocks));
+    assert_eq!(*next.blocks, crate::fold::find_blocks(&typed));
+    // a heading typed in the prose, a title changed, a line added: found again, as a new parse has them
+    for new in [typed.replace("some prosex", "# Three"), typed.replace("# One", "# Onex"), typed.replace("some prosex", "some\nprosex"), typed.replace("- item", "- items")] {
+        let f = state.begin(rel, &new, props);
+        assert_eq!(*f.blocks, crate::fold::find_blocks(&new), "{new:?}");
+        assert_eq!(*f.callouts, crate::callout::editor::find(&new));
+    }
+}

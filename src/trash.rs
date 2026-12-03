@@ -5,8 +5,11 @@
 
 use crate::calendar::time::{civil_from_days, days_from_civil, days_in_month};
 use crate::fsutil;
+use crate::vault::rel_to_string;
 use crate::vault::{trash_origin, TRASH_DIR};
+use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// Days a date folder of the trash is kept by default (VAULT-058).
@@ -32,8 +35,100 @@ pub fn day_name(day: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// One thing in the dated trash: a file, a link, or a folder that is empty. A folder that was moved
-/// to the trash is listed by what is in it (each file restores to its own place, which brings the folder back).
+/// The name of the manifest in a date folder of the trash (VAULT-059): which folders were moved to the trash whole,
+/// and where each came from. It is Shale's, never an item.
+pub const MANIFEST: &str = ".shale-trash.json";
+
+/// One folder of a day that was moved to the trash whole (VAULT-059).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct FolderEntry {
+    /// Where it is in the date folder, `/`-separated (with the ` (2)` of a name that was taken)
+    pub trashed: String,
+    /// Where it came from in the vault, `/`-separated
+    pub orig: String,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Manifest {
+    folders: Vec<FolderEntry>,
+}
+
+/// A `/`-separated path of plain names only (no `..`, no root, no empty part, no `\`): what a manifest
+/// may name, as it is read from a file that may have been made by anything (SEC-047).
+fn plain_rel(s: &str) -> Option<PathBuf> {
+    let parts: Vec<&str> = s.split('/').collect();
+    let ok = parts.iter().all(|p| !p.is_empty() && *p != "." && *p != ".." && !p.contains(['\\', ':', '\0']));
+    ok.then(|| parts.iter().collect())
+}
+
+/// The folders of the manifest of the date folder `day_dir` that are still there as real folders (never a link):
+/// where each is in the day and where it came from. A manifest that cannot be read or parsed has none: its
+/// folders are listed by their files.
+fn read_manifest(day_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let Some(text) = fsutil::read_small_to_string(day_dir.join(MANIFEST), 1 << 20) else { return Vec::new() };
+    let Ok(m) = serde_json::from_str::<Manifest>(&text) else { return Vec::new() };
+    m.folders.iter().filter_map(|f| Some((plain_rel(&f.trashed)?, plain_rel(&f.orig)?))).filter(|(trashed, _)| fs::symlink_metadata(day_dir.join(trashed)).is_ok_and(|m| m.is_dir())).collect()
+}
+
+/// The entries of the manifest as they are stored (the folders that are gone included).
+fn stored_entries(day_dir: &Path) -> Vec<FolderEntry> {
+    fsutil::read_small_to_string(day_dir.join(MANIFEST), 1 << 20).and_then(|t| serde_json::from_str::<Manifest>(&t).ok()).map(|m| m.folders).unwrap_or_default()
+}
+
+/// Write the manifest of `day_dir` with `folders` (none: remove it).
+fn write_manifest(root: &Path, day_dir: &Path, folders: Vec<FolderEntry>) -> io::Result<()> {
+    let path = day_dir.join(MANIFEST);
+    if folders.is_empty() {
+        return match fs::remove_file(&path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    let text = serde_json::to_string_pretty(&Manifest { folders }).map_err(io::Error::other)?;
+    fsutil::write_atomic_in(root, &path, text.as_bytes())
+}
+
+/// A folder was moved to the trash whole (VAULT-059): `day_rel` is `.trash/<date>` (relative to the vault `root`),
+/// `trashed` its path in that day and `orig` its path in the vault. Best effort: when the manifest cannot be written
+/// the folder is listed by its files, as before.
+pub fn note_folder(root: &Path, day_rel: &Path, trashed: &Path, orig: &Path) {
+    let day_dir = root.join(day_rel);
+    let trashed = rel_to_string(trashed);
+    let mut entries = stored_entries(&day_dir);
+    entries.retain(|e| e.trashed != trashed);
+    entries.push(FolderEntry { trashed, orig: rel_to_string(orig) });
+    let _ = write_manifest(root, &day_dir, entries);
+}
+
+/// Something left the date folder `day_rel` (a restore): drop the manifest entries of folders that are gone, remove
+/// the manifest when none is left, and the date folder when nothing else is in it (VAULT-059, VAULT-057).
+pub fn tidy_day(root: &Path, day_rel: &Path) {
+    let day_dir = root.join(day_rel);
+    let stored = stored_entries(&day_dir);
+    let keep: Vec<FolderEntry> = stored.iter().filter(|e| plain_rel(&e.trashed).is_some_and(|t| fs::symlink_metadata(day_dir.join(t)).is_ok_and(|m| m.is_dir()))).cloned().collect();
+    if keep.len() != stored.len() {
+        let _ = write_manifest(root, &day_dir, keep);
+    }
+    if fs::read_dir(&day_dir).is_ok_and(|rd| rd.flatten().all(|e| e.file_name() == MANIFEST)) {
+        let _ = fs::remove_file(day_dir.join(MANIFEST));
+        let _ = fs::remove_dir(&day_dir);
+    }
+}
+
+/// What is in a folder that was moved to the trash whole (VAULT-059).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Whole {
+    /// What is in it, listed like the items of the trash, each with the path it restores to
+    pub children: Vec<Item>,
+    /// How many files, links and empty folders are in it, and their size
+    pub count: usize,
+    pub bytes: u64,
+}
+
+/// One thing in the dated trash: a file, a link, a folder that is empty, or (with a manifest, VAULT-059) a folder
+/// that was moved to the trash whole. A folder without a manifest is listed by what is in it (each file restores
+/// to its own place, which brings the folder back).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     /// Where it is, relative to the vault: `.trash/<date>/<path>`.
@@ -42,8 +137,12 @@ pub struct Item {
     pub orig: PathBuf,
     /// The day it was moved to the trash (day number).
     pub day: i64,
-    /// An empty folder.
+    /// An empty folder, or a folder that was moved whole.
     pub is_dir: bool,
+    /// The size of a file or link (a folder moved whole: see `whole`).
+    pub bytes: u64,
+    /// A folder that was moved to the trash whole, and what is in it.
+    pub whole: Option<Whole>,
 }
 
 /// The date folders of the trash, newest first. A trash that is a link, or a date folder that is one, is not looked into
@@ -60,39 +159,94 @@ fn day_folders(root: &Path) -> Vec<(i64, PathBuf)> {
 }
 
 /// What is in the dated trash of the vault at `root`, newest day first and by path within a day, at most
-/// [`MAX_LISTED`] items. Links are listed as items and never followed (VAULT-008).
+/// [`MAX_LISTED`] items (the files of a folder moved whole count each). Links are listed as items and never
+/// followed (VAULT-008). A folder named by the manifest of its day is one item with what is in it (VAULT-059).
 pub fn list(root: &Path) -> Vec<Item> {
-    fn collect(root: &Path, dir: &Path, day: i64, out: &mut Vec<Item>) {
+    /// The entries of `dir` as items, appended to `out`. `base`: inside a folder moved whole, where that
+    /// folder is in the trash and where it came from; `wholes`: the folders of the day moved whole (trash path, origin).
+    fn collect(root: &Path, dir: &Path, day: i64, base: Option<&(PathBuf, PathBuf)>, wholes: &[(PathBuf, PathBuf)], left: &mut usize, out: &mut Vec<Item>) {
         let Ok(rd) = fs::read_dir(dir) else { return };
-        let mut entries: Vec<_> = rd.flatten().collect();
+        let mut entries: Vec<_> = rd.flatten().filter(|e| e.file_name() != MANIFEST).collect();
         entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
         for e in entries {
-            if out.len() >= MAX_LISTED {
+            if *left == 0 {
                 return;
             }
             let path = e.path();
             let Ok(rel) = path.strip_prefix(root).map(Path::to_path_buf) else { continue };
             let Ok(t) = e.file_type() else { continue };
             let is_dir = t.is_dir() && !t.is_symlink();
-            if is_dir {
+            let orig = match base {
+                Some((trashed, orig)) => rel.strip_prefix(trashed).ok().map(|rest| orig.join(rest)),
+                None => trash_origin(&rel),
+            };
+            let Some(orig) = orig else { continue };
+            if let Some((_, whole_orig)) = wholes.iter().find(|(w, _)| *w == rel).filter(|_| is_dir) {
+                let inner = (rel.clone(), whole_orig.clone());
+                let mut children = Vec::new();
+                *left = left.saturating_sub(1);
+                collect(root, &path, day, Some(&inner), &[], left, &mut children);
+                let (count, bytes) = (children.len(), children.iter().map(|c| c.bytes).sum());
+                out.push(Item { rel, orig: whole_orig.clone(), day, is_dir: true, bytes: 0, whole: Some(Whole { children, count, bytes }) });
+            } else if is_dir {
                 let before = out.len();
-                collect(root, &path, day, out);
+                collect(root, &path, day, base, wholes, left, out);
                 if out.len() == before && fs::read_dir(&path).is_ok_and(|mut r| r.next().is_none()) {
-                    out.extend(trash_origin(&rel).map(|orig| Item { rel, orig, day, is_dir: true }));
+                    *left = left.saturating_sub(1);
+                    out.push(Item { rel, orig, day, is_dir: true, bytes: 0, whole: None });
                 }
             } else {
-                out.extend(trash_origin(&rel).map(|orig| Item { rel, orig, day, is_dir: false }));
+                *left = left.saturating_sub(1);
+                let bytes = e.metadata().map_or(0, |m| m.len());
+                out.push(Item { rel, orig, day, is_dir: false, bytes, whole: None });
             }
         }
     }
     let mut out = Vec::new();
+    let mut left = MAX_LISTED;
     for (day, dir) in day_folders(root) {
-        collect(root, &dir, day, &mut out);
-        if out.len() >= MAX_LISTED {
+        let wholes: Vec<(PathBuf, PathBuf)> = read_manifest(&dir).into_iter().filter_map(|(trashed, orig)| Some((dir.strip_prefix(root).ok()?.join(trashed), orig))).collect();
+        collect(root, &dir, day, None, &wholes, &mut left, &mut out);
+        if left == 0 {
             break;
         }
     }
     out
+}
+
+/// What is in the trash altogether: how many files, links and empty folders, and their size (the dated
+/// folders only, like [`list`] and [`empty_all`], but without a limit). Links are not followed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Totals {
+    pub items: usize,
+    pub bytes: u64,
+}
+
+/// [`Totals`] of the trash of the vault at `root`.
+pub fn totals(root: &Path) -> Totals {
+    /// `top`: the date folder itself, which is nothing when it is empty
+    fn walk(dir: &Path, top: bool, t: &mut Totals) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        let mut empty = true;
+        for e in rd.flatten().filter(|e| e.file_name() != MANIFEST) {
+            empty = false;
+            match e.file_type() {
+                Ok(ft) if ft.is_dir() && !ft.is_symlink() => walk(&e.path(), false, t),
+                _ => {
+                    t.items += 1;
+                    t.bytes += e.metadata().map_or(0, |m| m.len());
+                }
+            }
+        }
+        if empty && !top {
+            t.items += 1;
+        }
+    }
+    let mut t = Totals::default();
+    for (_, dir) in day_folders(root) {
+        walk(&dir, true, &mut t);
+    }
+    t
 }
 
 /// What [`empty_old`] did.
@@ -111,12 +265,24 @@ pub struct Emptied {
 /// later day, an old entry directly in `.trash/` and anything that is not a date folder stay. A link is removed
 /// as a link and never followed.
 pub fn empty_old(root: &Path, keep_days: u32, today: i64) -> Emptied {
-    let mut done = Emptied::default();
     if keep_days == 0 {
-        return done;
+        return Emptied::default();
     }
+    empty_days(root, |day| today - day >= i64::from(keep_days))
+}
+
+/// Remove every date folder of the trash with everything in it, for good (VAULT-060): what [`list`] shows and
+/// [`totals`] counts. An old entry directly in `.trash/` and anything that is not a date folder stay. A link is
+/// removed as a link and never followed.
+pub fn empty_all(root: &Path) -> Emptied {
+    empty_days(root, |_| true)
+}
+
+/// Remove the date folders whose day number `due` accepts, with everything in them.
+fn empty_days(root: &Path, due: impl Fn(i64) -> bool) -> Emptied {
+    let mut done = Emptied::default();
     for (day, dir) in day_folders(root) {
-        if today - day < i64::from(keep_days) {
+        if !due(day) {
             continue;
         }
         match fs::remove_dir_all(&dir) {
@@ -134,12 +300,28 @@ pub fn days_left(day: i64, keep_days: u32, today: i64) -> Option<i64> {
     (keep_days > 0).then(|| (day + i64::from(keep_days) - today).max(0))
 }
 
-/// The Trash view's state (VAULT-056).
+/// Where the "Empty trash now" button is (VAULT-060): nothing asked, counting what would go, or asking.
+#[derive(Default)]
+pub enum Confirm {
+    #[default]
+    Idle,
+    /// The trash is being counted on a thread
+    Counting(std::sync::mpsc::Receiver<Result<Totals, String>>),
+    /// The question is on the screen, with what is in the trash
+    Asking(Totals),
+}
+
+/// The Trash tab's state (VAULT-056, VAULT-059, VAULT-060).
 #[derive(Default)]
 pub struct View {
     pub items: Vec<Item>,
+    /// The list is read (false: read it before it is drawn)
+    pub loaded: bool,
     /// A message of the last restore that did not work, or of the list.
     pub error: Option<String>,
+    /// The folders (by their path in the trash) that are open to show what is in them
+    pub open: std::collections::HashSet<PathBuf>,
+    pub confirm: Confirm,
     /// Where the buttons were drawn, by name (the tests click them)
     pub rects: Vec<(String, eframe::egui::Rect)>,
 }
@@ -148,6 +330,7 @@ impl View {
     /// Read the list again.
     pub fn refresh(&mut self, root: &Path) {
         self.items = list(root);
+        self.loaded = true;
     }
 }
 
@@ -325,5 +508,130 @@ mod tests {
         assert_eq!(serde_json::from_str::<VaultSettings>(&text).unwrap().trash_empty_days, 0);
         assert_eq!(serde_json::from_str::<VaultSettings>("{}").unwrap().trash_empty_days, 30, "a file without it reads as the default");
         assert_eq!(serde_json::from_str::<VaultSettings>("{\"trash_empty_days\":7}").unwrap().trash_empty_days, 7);
+    }
+
+    /// The only date folder of `root` (made by the trashing of today).
+    fn day_dir(root: &Path) -> PathBuf {
+        day_folders(root).remove(0).1
+    }
+
+    // spec: VAULT-059
+    #[test]
+    fn vault_059_a_folder_trashed_whole_is_one_item_with_its_origin_even_when_its_name_was_taken() {
+        let d = TestDir::new("trash-whole");
+        put(&d, "proj/a.md", "aa\n");
+        put(&d, "proj/deep/b.md", "bbb\n");
+        let mut v = Vault::open(&d).unwrap();
+        v.trash(Path::new("proj")).unwrap();
+        put(&d, "proj/c.md", "c\n");
+        v.rescan();
+        v.trash(Path::new("proj")).unwrap();
+        let items = list(&d);
+        assert_eq!(items.len(), 2, "one item per folder, not one per file: {items:?}");
+        for item in &items {
+            assert_eq!(item.orig, Path::new("proj"), "both came from proj, also the one that is `proj (2)` in the trash");
+            assert!(item.is_dir && item.whole.is_some());
+        }
+        let first = items.iter().find(|i| i.rel.ends_with("proj")).unwrap();
+        let second = items.iter().find(|i| i.rel.ends_with("proj (2)")).unwrap();
+        let (w1, w2) = (first.whole.as_ref().unwrap(), second.whole.as_ref().unwrap());
+        assert_eq!((w1.count, w1.bytes), (2, 7), "{w1:?}");
+        assert_eq!((w2.count, w2.bytes), (1, 2));
+        let origs: Vec<PathBuf> = w1.children.iter().map(|c| c.orig.clone()).collect();
+        assert_eq!(origs, [Path::new("proj").join("a.md"), Path::new("proj").join("deep").join("b.md")], "the files of a folder name the place they restore to");
+        // the folder of the second one is put back first; the first then finds its name taken and stays
+        assert_eq!(v.restore_to(&second.rel, &second.orig).unwrap(), Path::new("proj"));
+        assert_eq!(fs::read_to_string(d.join("proj").join("c.md")).unwrap(), "c\n");
+        let e = v.restore_to(&first.rel, &first.orig).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e}");
+        assert_eq!(list(&d).len(), 1, "it stays in the trash");
+    }
+
+    // spec: VAULT-059, VAULT-057
+    #[test]
+    fn vault_059_the_manifest_goes_with_the_last_folder_and_the_day_with_the_manifest() {
+        let d = TestDir::new("trash-manifest-tidy");
+        put(&d, "proj/a.md", "a\n");
+        put(&d, "other/b.md", "b\n");
+        let mut v = Vault::open(&d).unwrap();
+        v.trash(Path::new("proj")).unwrap();
+        v.trash(Path::new("other")).unwrap();
+        let day = day_dir(&d);
+        let manifest = || fs::read_to_string(day.join(MANIFEST)).unwrap();
+        assert!(manifest().contains("proj") && manifest().contains("other"), "{}", manifest());
+        let items = list(&d);
+        let proj = items.iter().find(|i| i.orig == Path::new("proj")).unwrap();
+        v.restore_to(&proj.rel, &proj.orig).unwrap();
+        assert!(!manifest().contains("proj") && manifest().contains("other"), "the folder that is back is forgotten: {}", manifest());
+        // a file out of a folder that is whole: the folder stays while something is in it, and is forgotten when it is empty
+        let other = list(&d).remove(0);
+        let child = other.whole.as_ref().unwrap().children[0].clone();
+        assert_eq!(v.restore_to(&child.rel, &child.orig).unwrap(), Path::new("other").join("b.md"));
+        assert!(!day.exists(), "the folder, the manifest and the day are gone with the last file");
+        assert!(list(&d).is_empty());
+    }
+
+    // spec: VAULT-059
+    #[test]
+    fn vault_059_a_trash_without_a_manifest_or_with_a_bad_one_lists_files_as_before() {
+        let d = TestDir::new("trash-manifest-bad");
+        let outside = TestDir::new("trash-manifest-outside");
+        // an entry of an older Shale: no manifest
+        put(&d, ".trash/2026-11-14/old/Note.md", "x\n");
+        // a day whose manifest is not JSON, one that names what is not there, one that climbs out, one that names a link
+        put(&d, ".trash/2026-11-13/garbage/Note.md", "x\n");
+        put(&d, ".trash/2026-11-13/.shale-trash.json", "{ not json");
+        put(&d, ".trash/2026-11-12/real/Note.md", "x\n");
+        put(&d, ".trash/2026-11-12/.shale-trash.json", r#"{"folders":[{"trashed":"gone","orig":"gone"},{"trashed":"real","orig":"../../escape"},{"trashed":"../2026-11-13","orig":"x"}]}"#);
+        put(&d, ".trash/2026-11-11/.shale-trash.json", r#"{"folders":[{"trashed":"link","orig":"link"}]}"#);
+        put(&outside, "Behind.md", "x\n");
+        crate::fsutil::must_link(&outside, &d.join(".trash/2026-11-11/link"));
+        let items = list(&d);
+        let shown: Vec<(PathBuf, bool)> = items.iter().map(|i| (i.orig.clone(), i.whole.is_some())).collect();
+        let note = |dir: &str| (Path::new(dir).join("Note.md"), false);
+        assert_eq!(shown, [note("old"), note("garbage"), note("real"), (PathBuf::from("link"), false)], "no folder is whole: nothing in a manifest is believed that is not a plain folder of its day; the manifest file is no item");
+        assert!(!items.iter().any(|i| i.rel.ends_with(MANIFEST)));
+    }
+
+    // spec: VAULT-060
+    #[test]
+    fn vault_060_totals_count_files_links_and_empty_folders_and_their_size() {
+        let d = TestDir::new("trash-totals");
+        let outside = TestDir::new("trash-totals-outside");
+        put(&outside, "Big.md", "0123456789");
+        put(&d, ".trash/2026-11-14/a/One.md", "12345\n");
+        put(&d, ".trash/2026-11-14/Two.md", "ab\n");
+        fs::create_dir_all(d.join(".trash/2026-11-14/Empty")).unwrap();
+        crate::fsutil::must_link(&outside, &d.join(".trash/2026-11-14/Linked"));
+        put(&d, ".trash/2026-11-14/.shale-trash.json", "{}");
+        fs::create_dir_all(d.join(".trash/2026-11-10")).unwrap();
+        put(&d, ".trash/Direct.md", "not counted\n");
+        let t = totals(&d);
+        assert_eq!(t.items, 4, "One, Two, the empty folder and the link; not the manifest, the empty day or Direct.md");
+        assert!(t.bytes >= 9, "{t:?}");
+        assert_eq!(totals(&TestDir::new("trash-totals-none")), Totals::default());
+    }
+
+    // spec: VAULT-060
+    #[test]
+    fn vault_060_empty_all_removes_every_day_but_not_what_is_no_day_and_never_follows_a_link() {
+        let d = TestDir::new("trash-empty-all");
+        let outside = TestDir::new("trash-empty-all-outside");
+        put(&outside, "Behind.md", "x\n");
+        let today = time::today();
+        put(&d, &format!(".trash/{}/Today.md", day_name(today)), "x\n");
+        put(&d, &format!(".trash/{}/Future.md", day_name(today + 3)), "x\n");
+        put(&d, ".trash/2000-01-01/Old.md", "x\n");
+        put(&d, ".trash/2000-01-01/.shale-trash.json", "{}");
+        crate::fsutil::must_link(&outside, &d.join(".trash/2000-01-01/Linked"));
+        put(&d, ".trash/Direct.md", "x\n");
+        put(&d, ".trash/not-a-date/x.md", "x\n");
+        let done = empty_all(&d);
+        assert_eq!(done.error, None);
+        assert_eq!(done.days.len(), 3, "every day, today's and a day ahead of the clock too: {:?}", done.days);
+        assert!(list(&d).is_empty());
+        assert!(d.join(".trash/Direct.md").exists() && d.join(".trash/not-a-date/x.md").exists());
+        assert!(outside.join("Behind.md").exists(), "what the link pointed at is untouched");
+        assert_eq!(empty_all(&d), Emptied::default(), "nothing more to do");
     }
 }
