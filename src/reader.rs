@@ -80,6 +80,7 @@ mod details_tests;
 mod thesis;
 #[cfg(test)]
 mod thesis_tests;
+mod text_embed;
 mod transclude;
 
 /// What the reading view shows besides the text: the numbers of the headings by line (LINK-014)
@@ -1339,6 +1340,11 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             }
             if alone {
                 let (l, ok) = real[0];
+                // a text file embedded as code (EDIT-205)
+                if text_embed::show(ui, vault, rel, l, (base, dark_canvas), &mut out) {
+                    i += 1;
+                    break 'line;
+                }
                 // a note embedded as text: the note, its section or its block (LINK-017)
                 if transclude::show(ui, vault, rel, l, caches, (base, dark_canvas), &mut out) {
                     i += 1;
@@ -1889,7 +1895,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                     }
                 }
             }
-            FileKind::Base | FileKind::Other => {
+            FileKind::Base | FileKind::Text | FileKind::Other => {
                 ui.label(egui::RichText::new("This kind of file can't be shown here yet.").color(theme::palette().muted));
             }
         }

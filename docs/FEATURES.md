@@ -20,6 +20,11 @@ section of Settings → Keybindings that holds them.
   `![[photo.png|Sea at dusk]]`, else the file's link); a click on the caption opens the file.
   A picture embedded inside a line of text (`an icon ![[icon.png]] here`) is drawn in the line in the reading view and the
   PDF export, 0.9 of the line high and set a little below its baseline like a letter, as in the LaTeX export; the editor shows it as a picture of its own size (unless its link gives it a small size, see below).
+![A source file in its tab](userguide/z_media/screenshots/text-file.png)
+
+![The lines of a file embedded in a note](userguide/z_media/screenshots/text-embed.png)
+
+- **Text and source files** (#1002, VAULT-061, VAULT-062, EDIT-202 to EDIT-205, LINK-025, LINK-026, PDF-046, SEC-069): a `.txt`, `.log`, `.csv`, `.json`, `.yaml`, `.toml` or source code file (`.rs`, `.py`, `.js`, … ) is a text file of its own kind, no note and no link target of the graph. It opens in a **read-only tab** with line numbers, coloured by its language through the same grammars as the code blocks (plain for `.txt`, logs and tables); a file counts as text when it is valid UTF-8 or BOM'd UTF-16 with no NUL in its first 8 KiB, and a file over 2 MiB shows its start with a note. The text is inert (control characters and direction marks are replaced, markup is never read). `![[tool.rs]]` embeds it as a numbered code block (in a frame with its name as a link in the reading view, in place of the link in the editor), `![[tool.rs#L10-L40]]`, `#L10-40` and `#L10` choose lines, `[[tool.rs#L120]]` opens the tab at that line, and the PDF, LaTeX, Word and site exports write an embed as a fenced code block of the file's language. Dropped or imported code files are copied unchanged. Editing them is an open question (OPEN-023).
 - **Comments** (#735, EDIT-154 to EDIT-157): `%%inline%%` and `%%` blocks over several lines (as in Obsidian) are not shown in the
   reading view, dimmed in the editor, and in no export: the built-in PDF, LaTeX, Word, the Hugo site and a book all read the note
   through one pass first (`prepare_for_export`: PDF-043, TEX-067, DOCX-020, SITE-085, BOOK-023). Code and a `%%` that is not closed stay

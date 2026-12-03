@@ -766,6 +766,8 @@ enum Art {
     Web(egui::TextureHandle),
     /// an image from the web that waits for a click: its address and the words of the box
     WebClick(String, String),
+    /// the lines of a text file, as a code block with line numbers (EDIT-205)
+    Code(crate::text_view::embed::Code),
 }
 
 /// The name of a file, for the strip that stands in for it.
@@ -2391,6 +2393,18 @@ impl NoteEditor {
                         crate::pdf::view::PdfState::Loading => ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
                         _ => {}
                     }
+                } else if let Some(embed) = (!crate::reader::embed_is_in_a_line(text, &l.range)).then(|| crate::text_view::embed::prepare(vault, rel, &l.target, l.heading.as_deref())).flatten() {
+                    // the lines of a text file, alone on their line (EDIT-205)
+                    match embed {
+                        crate::text_view::embed::Embed::Code(code) => {
+                            let h = crate::text_view::paint::block_height(ui.ctx(), &code, base_size * 0.9);
+                            images.push((l.range.clone(), h + 6.0 + caption_h, Art::Code(code), Vec2::new(max_w, h)));
+                        }
+                        crate::text_view::embed::Embed::Notice(words) => {
+                            let size = crate::embed_size::not_downloaded(max_w);
+                            images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(words), size));
+                        }
+                    }
                 }
             }
             // images from the web alone in their line (#741, EDIT-176): a box to click, or the picture
@@ -2697,6 +2711,11 @@ impl NoteEditor {
                             painter.rect_filled(rect, egui::CornerRadius::same(4), theme::palette().bg_hover);
                         }
                         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::media::widget::show_loading(ui, name));
+                    }
+                    Art::Code(code) => {
+                        painter.rect_filled(rect, egui::CornerRadius::same(4), theme::palette().bg_secondary);
+                        painter.rect_stroke(rect, egui::CornerRadius::same(4), Stroke::new(1.0, theme::palette().border), egui::StrokeKind::Inside);
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(8.0, 0.0))), |ui| crate::text_view::paint::code_block(ui, code, base_size * 0.9, id.with("code")));
                     }
                     Art::Pdf(tex, total) => {
                         painter.image(tex.id(), rect, uv, Color32::WHITE);

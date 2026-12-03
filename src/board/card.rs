@@ -51,7 +51,7 @@ impl Card {
     pub fn of(vault: &Vault, rel: &Path) -> Option<Card> {
         let file: &FileEntry = vault.file(rel)?;
         match file.kind {
-            FileKind::Base | FileKind::Other => None,
+            FileKind::Base | FileKind::Text | FileKind::Other => None,
             FileKind::Drawing => Some(Card {
                 rel: rel.to_path_buf(),
                 title: file.title(),

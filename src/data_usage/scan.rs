@@ -62,7 +62,7 @@ fn kind(rel: &Path) -> usize {
     match crate::vault::kind_of(rel) {
         crate::vault::FileKind::Note => 0,
         crate::vault::FileKind::Drawing => 1,
-        crate::vault::FileKind::Base | crate::vault::FileKind::Other => {
+        crate::vault::FileKind::Base | crate::vault::FileKind::Text | crate::vault::FileKind::Other => {
             let ext = rel.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
             if PICTURES.contains(&ext.as_str()) {
                 2

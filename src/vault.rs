@@ -17,6 +17,8 @@ pub enum FileKind {
     Drawing,
     /// an Obsidian base (`.base`, QUERY-045): read by the scan, shown read-only
     Base,
+    /// a text or source code file (`.txt`, `.rs`, `.json`…, VAULT-061): opens in a read-only tab, embeds as code
+    Text,
     Other,
 }
 
@@ -53,7 +55,7 @@ impl FileEntry {
         match self.kind {
             FileKind::Note => self.link_name.clone(),
             FileKind::Drawing => crate::drawing::excalidraw_md::drawing_stem(&self.link_name).to_string(),
-            FileKind::Base | FileKind::Other => self.link_name.clone(),
+            FileKind::Base | FileKind::Text | FileKind::Other => self.link_name.clone(),
         }
     }
 }
@@ -487,6 +489,8 @@ pub fn kind_of(path: &Path) -> FileKind {
         FileKind::Note
     } else if crate::bases::is_base_path(path) {
         FileKind::Base
+    } else if crate::text_view::kind::is_text_name(&name) {
+        FileKind::Text
     } else {
         FileKind::Other
     }
@@ -2383,7 +2387,7 @@ mod tests {
             ("excalidraw.md", FileKind::Note),
             ("notes.canvas.md", FileKind::Note),
             ("pic.png", FileKind::Other),
-            ("A.txt", FileKind::Other),
+            ("A.txt", FileKind::Text),
             ("README", FileKind::Other),
         ] {
             assert_eq!(kind_of(Path::new(name)), kind, "{name}");
