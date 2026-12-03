@@ -5,7 +5,7 @@
 - **Specs**: ADDON-001 to ADDON-030 ([`docs/spec/addons.md`](../spec/addons.md), all SHOULD BE); the rows of existing spec files that change are listed in "Rows that change" below, not edited now
 - **Issues**: #890 (this record, the specs, then the code); related: #875 (the dated folders of the Zammad sync), #878 (every source in data usage, caches, retention), #891 (the Unlinked notes view ignores source folders), #835 and #836 (personal-data guards)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md), [ADR-0003](0003-data-safety.md) (never lose a user's file), [ADR-0004](0004-link-resolution-and-paths.md) (paths, link rewriting), [ADR-0005](0005-where-state-lives.md), [ADR-0054](0054-zammad-tickets.md) (Zammad tickets as notes)
-- **Amended by**: [ADR-0063](0063-store-the-same-file-once.md) (Proposed, 2026-12-02, #999): a source's files stay in its own `data/` only when the vault holds no copy of the same bytes, and a cleanup of a shared file is a second exception to 5.7 (ADDON-024)
+- **Amended by**: [ADR-0063](0063-store-the-same-file-once.md) (Accepted 2026-12-03, #999): a source's files stay in its own `data/` only when the vault holds no copy of the same bytes, and a cleanup of a shared file is a second exception to 5.7 (ADDON-024)
 - **Amends**: ADR-0054 §4 (where a ticket's note and files live) and the rule that the sync never moves anything (ZAM-036), for one move
 
 ## Context
