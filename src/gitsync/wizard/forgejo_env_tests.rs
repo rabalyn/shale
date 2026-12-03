@@ -352,3 +352,29 @@ fn forgejo_env_ssh_a_host_that_was_not_confirmed_and_a_host_with_a_changed_key_a
     assert!(p.words().contains("do not go on"), "{}", p.words());
     assert_eq!(std::fs::read_to_string(&known_hosts).unwrap(), wrong, "a refusal changes nothing");
 }
+
+// spec: DEV-109
+#[test]
+#[ignore = "needs the Forgejo test stack: tests/forgejo-env/forgejo-env.sh up"]
+fn forgejo_env_dev_109_the_stack_has_the_seeded_repository_with_its_two_commits() {
+    let account = Account { url: String::new(), username: "shale".into(), password: Secret::new(PASSWORD) };
+    let get = |path: &str| {
+        http_curl::request_with("GET", &format!("http://127.0.0.1:{PORT}/api/v1{path}"), &["Accept: application/json"], "", &account)
+            .unwrap_or_else(|e| panic!("Forgejo is not up on 127.0.0.1:{PORT} (tests/forgejo-env/forgejo-env.sh up): {e}"))
+    };
+    let repo = get("/repos/shale/ui-sync");
+    assert_eq!(repo.status, 200, "{}", repo.body);
+    let v: serde_json::Value = serde_json::from_str(&repo.body).unwrap();
+    assert_eq!(v["private"], true);
+    assert_eq!(v["default_branch"], "main");
+    let commits = get("/repos/shale/ui-sync/commits?sha=main&limit=10");
+    assert_eq!(commits.status, 200, "{}", commits.body);
+    let list: serde_json::Value = serde_json::from_str(&commits.body).unwrap();
+    let messages: Vec<String> = list.as_array().unwrap().iter().map(|c| c["commit"]["message"].as_str().unwrap().trim().to_string()).collect();
+    assert_eq!(messages, ["A second note on the server", "A note on the server"], "newest first");
+    for (file, text) in [("Alpha.md", "remote text"), ("Second.md", "the second commit")] {
+        let raw = get(&format!("/repos/shale/ui-sync/raw/{file}?ref=main"));
+        assert_eq!(raw.status, 200, "{file}: {}", raw.body);
+        assert!(raw.body.contains(text), "{file}: {}", raw.body);
+    }
+}

@@ -1,5 +1,6 @@
-//! What a `--keys` script run needs to test the parts of Shale that a plain run leaves out (DEV-101 to DEV-104, #954): the
-//! settings file kept in the profile, and a second Shale process that talks to the window. Everything here acts only in a
+//! What a `--keys` script run needs to test the parts of Shale that a plain run leaves out (DEV-101 to DEV-104, #954; DEV-105, #961): the
+//! settings file kept in the profile, a second Shale process that talks to the window, and a request to the test runner to change
+//! the data of a test server while the window runs. Everything here acts only in a
 //! script run (`--screenshot` or `--record` with `--keys`) that the environment asks for, and the test runner asks only
 //! inside the fence of `tests/ui-env/ui-env.sh`, whose profile is a fresh one of its own.
 //!
@@ -8,7 +9,7 @@
 
 use crate::secret::Secret;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Mutex;
 
@@ -97,6 +98,12 @@ pub fn mail_oauth_seed(account_id: &str) -> Option<Secret> {
     MAIL_OAUTH_SEED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|s| s.account == account_id).map(|s| s.refresh_token.clone())
 }
 
+/// The environment variable that names the folder through which the test runner answers a `server:` step (DEV-105). The runner sets
+/// it (the folder is mounted into the fence); it is never set in a normal run.
+pub const SERVER_DIR: &str = "SHALE_UI_SERVER_DIR";
+/// How many `server:` steps one run may make: a script that asks for more is a mistake (the runner stops answering at the same number).
+pub const MAX_SERVER_CALLS: u32 = 20;
+
 /// Does the variable's value ask (`1`), in a run with a screenshot and a script?
 fn asked(value: Option<&str>, screenshot: bool, keys: bool) -> bool {
     screenshot && keys && value == Some("1")
@@ -111,6 +118,53 @@ pub fn keeps_config(screenshot: bool, keys: bool) -> bool {
 /// Does this run listen for a second process (DEV-103)? Only a script run does, and only when `SHALE_SCRIPT_INSTANCE=1`.
 pub fn keeps_instance(screenshot: bool, keys: bool) -> bool {
     asked(std::env::var(SCRIPT_INSTANCE).ok().as_deref(), screenshot, keys)
+}
+
+/// The folder for the `server:` steps of this run (DEV-105): the value of `SHALE_UI_SERVER_DIR`, only in a script run
+/// (`--screenshot` with `--keys`); any other run has none, so the step fails there.
+pub fn server_dir(screenshot: bool, keys: bool) -> Option<PathBuf> {
+    server_dir_of(std::env::var_os(SERVER_DIR), screenshot, keys)
+}
+
+fn server_dir_of(value: Option<std::ffi::OsString>, screenshot: bool, keys: bool) -> Option<PathBuf> {
+    value.filter(|v| screenshot && keys && !v.is_empty()).map(PathBuf::from)
+}
+
+/// Is `name` the name of a prepared server command (DEV-105)? Lower-case letters, digits and `-`, 1 to 40 of them. The runner
+/// looks the name up in the scenario's `server` keys; nothing else of a step ever reaches it.
+pub fn valid_server_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 40 && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// The requests of a script to the test runner (DEV-105): `server:<name>` writes `<dir>/<n>.req` holding the name (n counts from 1),
+/// and the runner answers with `<dir>/<n>.done` once it has run the command it has prepared under that name.
+#[derive(Default)]
+pub struct ServerCalls {
+    /// where requests go and answers come from; none: this run has no runner to ask
+    pub dir: Option<PathBuf>,
+    made: u32,
+}
+
+impl ServerCalls {
+    /// Ask the runner to run the prepared command `name`. The request is written under another name and renamed, so the runner
+    /// never reads half of it. Returns the file whose appearance is the answer.
+    pub fn request(&mut self, name: &str) -> Result<PathBuf, String> {
+        let Some(dir) = &self.dir else { return Err(format!("server:{name} needs a run of scripts/ui-tests.sh ({SERVER_DIR} names the folder in which the runner answers)")) };
+        if self.made >= MAX_SERVER_CALLS {
+            return Err(format!("a script may make {MAX_SERVER_CALLS} server requests, this is one more"));
+        }
+        self.made += 1;
+        let (tmp, req) = (dir.join(format!("{}.tmp", self.made)), dir.join(format!("{}.req", self.made)));
+        std::fs::write(&tmp, format!("{name}\n")).and_then(|()| std::fs::rename(&tmp, &req)).map_err(|e| format!("could not ask the runner for {name}: {e}"))?;
+        Ok(dir.join(format!("{}.done", self.made)))
+    }
+}
+
+/// What the runner answered in `done`: none yet, `Ok` when its first line is `ok`, else its text as the error.
+pub fn server_answer(done: &Path) -> Option<Result<(), String>> {
+    let text = std::fs::read_to_string(done).ok()?;
+    let first = text.lines().next().unwrap_or_default().trim();
+    Some(if first == "ok" { Ok(()) } else { Err(text.trim().chars().take(300).collect()) })
 }
 
 /// The text of a step argument: `\n` is a line break (a settings file has lines, a script step has one).
@@ -201,6 +255,39 @@ mod tests {
         assert!(!keeps_instance(true, true) && !keeps_instance(true, false) && !keeps_instance(false, true), "no variable in the tests: none does");
         assert!(asked(Some("1"), true, true) && !asked(Some("1"), true, false), "a screenshot without a script never does");
         assert_ne!(KEEP_CONFIG, SCRIPT_INSTANCE, "the two are asked for apart");
+    }
+
+    // spec: DEV-105
+    #[test]
+    fn dev_105_the_server_folder_is_only_for_a_script_run_and_a_request_is_a_numbered_file() {
+        let d = test_dir::TestDir::new("script-live-server");
+        let var = || Some(d.path().as_os_str().to_os_string());
+        assert_eq!(server_dir_of(var(), true, true), Some(d.path().to_path_buf()));
+        assert_eq!([server_dir_of(var(), true, false), server_dir_of(var(), false, true), server_dir_of(Some("".into()), true, true), server_dir_of(None, true, true)], [None, None, None, None]);
+        assert!(server_dir(true, true).is_none(), "nothing in the environment of the tests sets the variable");
+        assert!(valid_server_name("change-1") && !valid_server_name("") && !valid_server_name("A") && !valid_server_name("a b") && !valid_server_name("a/b") && !valid_server_name(&"a".repeat(41)));
+        // no folder: refused, naming the variable
+        assert!(ServerCalls::default().request("x").unwrap_err().contains(SERVER_DIR));
+        let mut calls = ServerCalls { dir: Some(d.path().to_path_buf()), ..Default::default() };
+        let done = calls.request("change-one").unwrap();
+        assert_eq!(done, d.join("1.done"));
+        assert_eq!(std::fs::read_to_string(d.join("1.req")).unwrap(), "change-one\n");
+        assert!(!d.join("1.tmp").exists(), "the request appears whole, by a rename");
+        assert_eq!(calls.request("other").unwrap(), d.join("2.done"));
+        // the answer: none yet, ok, or the text of a failure
+        assert_eq!(server_answer(&done), None);
+        std::fs::write(&done, "ok\n").unwrap();
+        assert_eq!(server_answer(&done), Some(Ok(())));
+        std::fs::write(&done, "failed (exit 1)\nno event titled x\n").unwrap();
+        assert_eq!(server_answer(&done), Some(Err("failed (exit 1)\nno event titled x".into())));
+        // too many requests
+        for _ in 2..MAX_SERVER_CALLS {
+            calls.request("again").unwrap();
+        }
+        assert!(calls.request("again").unwrap_err().contains("20 server requests"));
+        // a folder that is not there: an error, not a panic
+        let mut gone = ServerCalls { dir: Some(d.join("no-such-folder")), ..Default::default() };
+        assert!(gone.request("x").unwrap_err().contains("could not ask the runner for x"));
     }
 
     // spec: DEV-102

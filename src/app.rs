@@ -1133,7 +1133,11 @@ impl ShaleApp {
             sf: crate::settings_file::SettingsFile::new(),
             fonts: crate::fonts::FontState::new(),
             themes: crate::themes::ThemeState::new(persist),
-            script: crate::script::ScriptRun::new(opts.keys.as_deref().map(|k| crate::script::parse(k).unwrap_or_default().into()).unwrap_or_default(), opts.keys.as_deref().unwrap_or_default()),
+            script: {
+                let mut script = crate::script::ScriptRun::new(opts.keys.as_deref().map(|k| crate::script::parse(k).unwrap_or_default().into()).unwrap_or_default(), opts.keys.as_deref().unwrap_or_default());
+                script.server.dir = crate::script_live::server_dir(opts.screenshot.is_some(), opts.keys.is_some());
+                script
+            },
             recovery: crate::recovery::RecoveryState { root: recovery_root, notice: vec![] },
             link_preview: Default::default(),
             usage: crate::data_usage::DataUsage::new(places),
@@ -3877,7 +3881,7 @@ impl ShaleApp {
                     self.script.push_front(Step::Wait(n - 1));
                 }
             }
-            Step::WaitFor(..) | Step::Expect(..) | Step::Absent(..) | Step::ExpectFile(..) | Step::AbsentFile(..) => {}
+            Step::WaitFor(..) | Step::Expect(..) | Step::Absent(..) | Step::ExpectFile(..) | Step::AbsentFile(..) | Step::ServerWait(..) => {}
             Step::Timeout(secs) => self.script.timeout = Duration::from_secs(u64::from(*secs)),
             Step::ExpectConfig(_) | Step::AbsentConfig(_) => {}
             // (only a run that keeps its settings file may replace it, and only one that listens may start a second process:
@@ -3890,6 +3894,15 @@ impl ShaleApp {
                     return self.script_failed(&step, &message);
                 }
             }
+            // the runner is asked to change a test server; the wait for its answer is a check that takes the front of the script (DEV-105)
+            Step::Server(name) => match self.script.server.request(name) {
+                Ok(done) => self.script.push_front(Step::ServerWait(done, name.clone())),
+                Err(message) => {
+                    self.script.steps.clear();
+                    self.script.report.fail(message.clone());
+                    return self.script_failed(&step, &message);
+                }
+            },
             Step::SpawnMcp(request) => {
                 let done = if self.handover.is_some() { self.script.children.spawn_mcp(request) } else { Err("spawn-mcp needs a run that listens for a second process (SHALE_SCRIPT_INSTANCE=1)".into()) };
                 if let Err(message) = done {

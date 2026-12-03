@@ -81,6 +81,16 @@ reproducible to the byte, and two builds weeks apart may carry another Mesa. Kee
 from the guide's pictures (`docs/screenshots/regen.sh` does not use the container, DEV-007). The run itself
 has no network.
 
+### Git sync in the image (DEV-108, #962)
+
+The image also holds `git`, `git-lfs`, `curl` (the wizard's calls of a server's API) and `openssh`, and a pretend `secret-tool`
+(`tests/ui-env/secret-tool`: entries are files below `$XDG_DATA_HOME/fake-secrets` of the run's profile, gone with the run), so
+the program finds a keyring and the wizard can keep a token (SYNC-053). The image tag is made from the Containerfile, `secret-tool`
+and the base. `run --env SHALE_UI_NO_GIT=1` (not passed on as a variable) mounts the empty, not executable file `tests/ui-env/no-exec`
+over `/usr/bin/git` and `/usr/bin/git-lfs`: a run on a computer without git (the scenarios of the "no git" screens use it as
+`env = SHALE_UI_NO_GIT=1`). The fence is the same: git reaches only the test stacks, or a bare repository mounted at `/remote`
+(`remote =` of a scenario, DEV-110).
+
 ## Tests
 
 `cargo test --test ui_env_script` (no podman needed: dry run, mount refusals, certificates, `regen.sh`'s
