@@ -1,5 +1,6 @@
-//! Text conversions for posts: Mastodon's HTML to Markdown, and small helpers shared by both networks
-//! (entities, safe link addresses, plain text of a Markdown post).
+//! Text conversions: HTML to Markdown (Mastodon posts, Matrix messages, web clips), and small helpers
+//! shared by the networks, the chat and the clipper (entities, safe link addresses, plain text of a
+//! Markdown post). Core service, EXT-040: no source module owns it.
 
 /// Decode HTML entities: the common named ones and `&#NN;` / `&#xNN;`. Unknown ones stay as written.
 pub fn decode_entities(s: &str) -> String {

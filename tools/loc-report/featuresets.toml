@@ -65,7 +65,7 @@ features = [
 
 [[set]]
 name = "Background jobs & platform"
-features = ["main", "busy", "jobs", "program", "sandbox", "instance", "autostart", "update", "notify", "opener", "remote_text", "limits", "finder_path", "console", "cli", "actions"]
+features = ["main", "busy", "jobs", "program", "sandbox", "instance", "autostart", "update", "notify", "opener", "remote_text", "limits", "finder_path", "console", "cli", "actions", "digest", "encoding", "random", "today", "oauth_loopback", "media_download", "image_cache", "html_markdown"]
 
 [[set]]
 name = "Developer tooling"

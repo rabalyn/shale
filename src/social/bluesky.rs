@@ -6,8 +6,8 @@
 //! when it has expired (refresh token first, else a new login with the app password).
 
 use super::actions::{iso_now, prepare, ActionError, Draft, Reacted, Reaction, TempFile, BLUESKY_IMAGE_BYTES, BLUESKY_MAX_CHARS};
-use super::markup::{md_link, md_url};
 use super::*;
+use crate::html_markdown::{md_link, md_url};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;

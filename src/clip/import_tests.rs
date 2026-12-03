@@ -12,7 +12,7 @@ const NOW: i64 = 1_790_000_000;
 fn png(seed: u8) -> String {
     let mut out = Vec::new();
     image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 4, image::Rgb([seed, 9, 9]))).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
-    crate::mail::imap_client::base64_encode(&out)
+    crate::encoding::base64_encode(&out)
 }
 
 fn message(title: &str, html: &str, extra: serde_json::Value) -> Vec<u8> {
@@ -118,7 +118,7 @@ fn clip_046_47_48_a_picture_is_a_file_named_by_its_hash_and_a_failed_one_is_a_li
         html,
         json!({"images": [
             {"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)},
-            {"src": "https://e.org/vec.svg", "mime": "image/svg+xml", "data": crate::mail::imap_client::base64_encode(b"<svg><script>1</script></svg>")},
+            {"src": "https://e.org/vec.svg", "mime": "image/svg+xml", "data": crate::encoding::base64_encode(b"<svg><script>1</script></svg>")},
             {"src": "https://e.org/bad.png", "mime": "image/png", "data": "AAAA"},
         ]}),
     );

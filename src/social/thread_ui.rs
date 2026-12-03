@@ -4,10 +4,10 @@
 //! tab's `FeedRef` names a post; the tab's history makes Back return to the feed.
 
 use super::feed_ui::{column, column_width, do_act, inset, keep_still, list_card, open_web, show_viewer, spinner_button, Anchor, Ask, CardAct, Cx, Look, TabCtx};
-use super::images::ImageCache;
 use super::state::{post_key, SocialState};
 use super::thread::ThreadStatus;
 use super::{FeedRef, Post, SocialAccountEntry};
+use crate::image_cache::ImageCache;
 use crate::theme;
 use eframe::egui::{self, Rect, RichText, Ui};
 

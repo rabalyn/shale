@@ -51,6 +51,8 @@ mod config;
 mod conflict;
 #[cfg(windows)]
 mod console;
+#[cfg(test)]
+mod core_services_tests;
 mod cursor_style;
 #[cfg(test)]
 mod cursor_ui_tests;
@@ -61,6 +63,7 @@ mod dataflow;
 mod dataflow_tests;
 mod device_local;
 mod dialog;
+mod digest;
 mod docx_export;
 mod dokuwiki_import;
 mod download;
@@ -71,6 +74,7 @@ mod editor_cache;
 mod editor_keys_ui_tests;
 mod editor_preview;
 mod embed_size;
+mod encoding;
 mod env_lock;
 #[cfg(all(test, unix))]
 mod env_lock_tests;
@@ -107,7 +111,9 @@ mod heading_levels;
 #[cfg(test)]
 mod heading_levels_ui_tests;
 mod history;
+mod html_markdown;
 mod http_curl;
+mod image_cache;
 mod import;
 #[cfg(test)]
 mod inline_picture_ui_tests;
@@ -137,6 +143,7 @@ mod math_ui_tests;
 #[cfg(feature = "matrix")]
 mod matrix;
 mod media;
+mod media_download;
 mod mermaid;
 #[cfg(test)]
 mod mermaid_editor_ui_tests;
@@ -149,6 +156,7 @@ mod note_props;
 #[cfg(test)]
 mod notes_vault_tests;
 mod notify;
+mod oauth_loopback;
 mod opener;
 mod overlay;
 #[cfg(test)]
@@ -177,6 +185,7 @@ mod query_block_ui_tests;
 mod quote_levels;
 #[cfg(test)]
 mod quote_levels_ui_tests;
+mod random;
 mod reader;
 mod reader_find;
 #[cfg(test)]
@@ -242,6 +251,7 @@ mod thread;
 mod thread_tests;
 #[cfg(test)]
 mod thread_ui_tests;
+mod today;
 mod trash;
 mod tree_rows;
 #[cfg(test)]

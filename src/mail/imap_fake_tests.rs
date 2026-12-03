@@ -548,7 +548,7 @@ fn session<S: Read + Write + ReadTimeout>(r: &mut BufReader<S>, st: &Arc<Mutex<F
                     }
                 };
                 let out = r.get_mut();
-                let data = crate::mail::base64_decode(b64.as_bytes());
+                let data = crate::encoding::base64_decode(b64.as_bytes());
                 if mech == "XOAUTH2" || mech == "OAUTHBEARER" {
                     // the token is the text after "auth=Bearer " up to the next ^A
                     let text = String::from_utf8_lossy(&data).into_owned();
@@ -562,11 +562,11 @@ fn session<S: Read + Write + ReadTimeout>(r: &mut BufReader<S>, st: &Arc<Mutex<F
                         write!(out, "{tag} OK authenticated\r\n")?;
                     } else {
                         // the specifications: the reason as a challenge, the client answers, then NO
-                        write!(out, "+ {}\r\n", crate::mail::imap_client::base64_encode(b"{\"status\":\"401\",\"schemes\":\"Bearer\",\"scope\":\"mail\"}"))?;
+                        write!(out, "+ {}\r\n", crate::encoding::base64_encode(b"{\"status\":\"401\",\"schemes\":\"Bearer\",\"scope\":\"mail\"}"))?;
                         out.flush()?;
                         let mut l = String::new();
                         r.read_line(&mut l)?;
-                        st.lock().unwrap().oauth_error_answers.push(crate::mail::base64_decode(l.trim().as_bytes()));
+                        st.lock().unwrap().oauth_error_answers.push(crate::encoding::base64_decode(l.trim().as_bytes()));
                         let out = r.get_mut();
                         write!(out, "{tag} NO [AUTHENTICATIONFAILED] invalid token\r\n")?;
                     }

@@ -6,7 +6,7 @@
 use super::install::*;
 use super::managed::*;
 use super::sources::*;
-use crate::pdf::tex::archive::sha256_hex;
+use crate::digest::sha256_hex;
 use crate::pdf::tex::archive_tests::{tar_entry, tar_gz, z, zip};
 use std::io::{Read, Write};
 use std::net::TcpListener;

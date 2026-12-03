@@ -207,7 +207,7 @@ fn confirmed_file(base: &Path, id: &str) -> PathBuf {
 
 /// What the confirmation of an address and branch is stored as: a digest, one line.
 fn target_line(url: &str, branch: &str) -> String {
-    crate::pdf::tex::archive::sha256_hex(format!("{}\n{branch}", url.trim()).as_bytes())
+    crate::digest::sha256_hex(format!("{}\n{branch}", url.trim()).as_bytes())
 }
 
 /// The address and branch of the vault's publish settings when this computer has not confirmed

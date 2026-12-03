@@ -1892,7 +1892,7 @@ impl MailView {
                         c.request_repaint();
                     }
                 };
-                let r = crate::mail::oauth::sign_in(&acct, secret, &cancel, crate::mail::oauth::SIGN_IN_TIMEOUT, &shown).map_err(|e| e.to_string());
+                let r = crate::mail::oauth::sign_in(&acct, secret, &cancel, crate::oauth_loopback::SIGN_IN_TIMEOUT, &shown).map_err(|e| e.to_string());
                 drop(task);
                 r
             },
@@ -2135,7 +2135,7 @@ impl MailView {
         let Some(ask) = self.local_delete.take() else { return };
         let Some(store) = self.ready_store() else { return };
         let n = ask.msgs.len();
-        match ops::delete_local_copies(&store, &ask.msgs, Confirmed::after_dialog(n), &crate::mail::store::today_string()) {
+        match ops::delete_local_copies(&store, &ask.msgs, Confirmed::after_dialog(n), &crate::today::today_string()) {
             Ok(done) => {
                 self.notices.extend(done.notes);
                 if done.removed > 0 {
@@ -2286,7 +2286,7 @@ impl MailView {
         let ob = Arc::new(Outbox::new(&self.root));
         self.outbox = Some(ob.clone());
         self.recovered = false;
-        self.spawn(move || ob.recover(crate::calendar::time::now(), &crate::mail::store::today_string()), |r| Event::Recovered(flatten(r)));
+        self.spawn(move || ob.recover(crate::calendar::time::now(), &crate::today::today_string()), |r| Event::Recovered(flatten(r)));
     }
 
     /// Read the lists of drafts and outbox entries from disk (small files; done when something changed).
@@ -2479,7 +2479,7 @@ impl MailView {
             Ok(()) => {
                 // the sender changed: the draft is in the new account's folder, the old files are put away after that
                 if let Some(old) = c.saved_account.clone().filter(|o| o != &c.draft.account) {
-                    let _ = ob.discard_draft(&old, &c.draft.id, &crate::mail::store::today_string());
+                    let _ = ob.discard_draft(&old, &c.draft.id, &crate::today::today_string());
                 }
                 c.saved_account = Some(c.draft.account.clone());
                 c.saved_rev = Some(c.rev);
@@ -2551,7 +2551,7 @@ impl MailView {
             self.compose_save();
         }
         let (Some(ob), Some(c)) = (self.outbox.clone(), self.compose.as_ref()) else { return };
-        let date = crate::mail::store::today_string();
+        let date = crate::today::today_string();
         // every account folder the draft may be in
         let mut failed = None;
         for acct in [c.saved_account.clone(), Some(c.draft.account.clone())].into_iter().flatten().collect::<HashSet<_>>() {
@@ -2622,10 +2622,10 @@ impl MailView {
             c.error = None;
             let (g, a, draft, undo, id) = (self.gnupg.clone(), a.clone(), c.draft.clone(), cfg.mail_undo_secs, c.draft.id.clone());
             let draft_id = id.clone();
-            self.spawn(move || send::queue_with(&ob, &g, &a, &draft, send::SendTiming { undo_secs: undo, now, date: &crate::mail::store::today_string() }, &cancel).map(Box::new), move |r| Event::Queued { draft_id, result: flatten(r) });
+            self.spawn(move || send::queue_with(&ob, &g, &a, &draft, send::SendTiming { undo_secs: undo, now, date: &crate::today::today_string() }, &cancel).map(Box::new), move |r| Event::Queued { draft_id, result: flatten(r) });
             return;
         }
-        match send::queue_draft(&ob, a, &c.draft, cfg.mail_undo_secs, now, &crate::mail::store::today_string()) {
+        match send::queue_draft(&ob, a, &c.draft, cfg.mail_undo_secs, now, &crate::today::today_string()) {
             Ok(item) => self.finish_queued(item),
             Err(e) => c.error = Some(format!("The mail could not be put in the outbox: {e}")),
         }
@@ -2636,7 +2636,7 @@ impl MailView {
         self.send_stopped.remove(&item.account);
         if let (Some(ob), Some(c)) = (self.outbox.clone(), self.compose.as_ref()) {
             if let Some(old) = c.saved_account.clone().filter(|o| o != &item.account) {
-                let _ = ob.discard_draft(&old, &item.id, &crate::mail::store::today_string());
+                let _ = ob.discard_draft(&old, &item.id, &crate::today::today_string());
             }
         }
         self.compose = None;
@@ -2796,7 +2796,7 @@ impl MailView {
     pub fn apply_local_out(&mut self, out: LocalOut) {
         let Some(ob) = self.outbox.clone() else { return };
         let now = crate::calendar::time::now();
-        let date = crate::mail::store::today_string();
+        let date = crate::today::today_string();
         if let Some(k) = out.select {
             self.outbox_sel = Some(k);
         }
@@ -2948,7 +2948,7 @@ fn crypto_job(store: &MailStore, g: &Gnupg, msg: &MessageSummary, consent: bool,
     let mut out = crypto::process(g, &raw, consent, cancel, now);
     if out.decrypted && consent {
         if let Some(d) = &out.display {
-            if let Err(e) = store.save_decrypted(msg, d, &out.security, &crate::mail::store::today_string()) {
+            if let Err(e) = store.save_decrypted(msg, d, &out.security, &crate::today::today_string()) {
                 out.security.notes.push(format!("The decrypted copy could not be stored (search will not find this mail's text): {e}"));
             }
         }

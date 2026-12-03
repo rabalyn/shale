@@ -216,7 +216,7 @@ pub fn show_list(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entr
             for (i, s) in st.scheduled.items.iter().enumerate() {
                 super::feed_ui::inset(ui, |ui| {
                     ui.label(RichText::new(s.when()).strong().size(crate::fonts::px(13.0)).color(pal.text_strong));
-                    let mut text = short(&super::markup::plain_text(&s.text), 160);
+                    let mut text = short(&crate::html_markdown::plain_text(&s.text), 160);
                     if text.is_empty() {
                         text = "(no text)".into();
                     }

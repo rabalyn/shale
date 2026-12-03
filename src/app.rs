@@ -2149,7 +2149,7 @@ impl ShaleApp {
     /// At exit: what still could not be saved goes to the recovery folder instead of being lost
     /// (DATA-011, and the text of the settings tab, CFG-015). Returns where each text went. Failures are the last resort: stderr.
     pub fn rescue_unsaved(&mut self) -> Vec<PathBuf> {
-        let date = crate::mail::store::today_string();
+        let date = crate::today::today_string();
         let mut texts: Vec<(PathBuf, Vec<u8>)> = self.notes.iter().filter(|(_, d)| d.dirty && d.unreadable.is_none()).map(|(r, d)| (r.clone(), d.text.clone().into_bytes())).collect();
         for (rel, d) in &self.drawings {
             if d.dirty {
@@ -2176,7 +2176,7 @@ impl ShaleApp {
     fn save_mail_draft_at_exit(&mut self) {
         if let Err(e) = self.mail.flush_draft() {
             match self.mail.draft_rescue_text() {
-                Some((rel, text)) => match crate::recovery::rescue(&self.recovery.root, &crate::mail::store::today_string(), &rel, text.as_bytes()) {
+                Some((rel, text)) => match crate::recovery::rescue(&self.recovery.root, &crate::today::today_string(), &rel, text.as_bytes()) {
                     Ok(_) => eprintln!("the mail draft could not be saved ({e}); its text is in the recovery folder"),
                     Err(e2) => eprintln!("the mail draft could not be saved ({e}) and could not be rescued either: {e2}"),
                 },

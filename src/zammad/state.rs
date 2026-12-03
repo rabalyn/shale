@@ -53,13 +53,13 @@ fn dir_in(data_dir: Option<PathBuf>) -> PathBuf {
 }
 
 fn vault_hash(vault_root: &Path) -> String {
-    crate::pdf::tex::archive::sha256_hex(vault_root.to_string_lossy().as_bytes())[..10].to_string()
+    crate::digest::sha256_hex(vault_root.to_string_lossy().as_bytes())[..10].to_string()
 }
 
 /// The part of a state file's name that belongs to the account: its name made portable and a short hash of the exact
 /// name, so two names that `portable_name` maps alike (`a/b`, `a-b`) still get two files.
 fn account_part(account: &str) -> String {
-    format!("{}-{}", crate::fsutil::portable_name(account, 60), &crate::pdf::tex::archive::sha256_hex(account.as_bytes())[..8])
+    format!("{}-{}", crate::fsutil::portable_name(account, 60), &crate::digest::sha256_hex(account.as_bytes())[..8])
 }
 
 /// The state file of an account in a vault: the account part and a short hash of the vault's folder.

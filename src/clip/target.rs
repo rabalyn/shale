@@ -39,7 +39,7 @@ pub struct View {
 
 /// The id of a vault: a hash of its canonical path, so a folder path never goes to the browser (CLIP-060).
 pub fn vault_id(path: &Path) -> String {
-    let digest = crate::mail::oauth::sha256(canonical(path).to_string_lossy().as_bytes());
+    let digest = crate::digest::sha256(canonical(path).to_string_lossy().as_bytes());
     digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 

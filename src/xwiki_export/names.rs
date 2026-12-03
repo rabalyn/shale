@@ -21,7 +21,7 @@ pub fn page_name(raw: &str) -> String {
 
 /// A short stable hash of a path, for the page names that would come out the same.
 fn short_hash(s: &str) -> String {
-    crate::pdf::tex::archive::sha256_hex(s.as_bytes())[..6].to_string()
+    crate::digest::sha256_hex(s.as_bytes())[..6].to_string()
 }
 
 /// Where a page is: the spaces from the top one (the vault's space) down; the page itself is the `WebHome` of the last.

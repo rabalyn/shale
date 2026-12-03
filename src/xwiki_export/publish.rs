@@ -69,7 +69,7 @@ pub struct Outcome {
 }
 
 fn page_hash(p: &Page) -> String {
-    crate::pdf::tex::archive::sha256_hex(format!("{}\0{}", p.title, p.content).as_bytes())
+    crate::digest::sha256_hex(format!("{}\0{}", p.title, p.content).as_bytes())
 }
 
 /// What is to be done with a page.

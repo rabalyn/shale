@@ -70,7 +70,7 @@ pub struct Lease {
 
 /// 128 random bits from the operating system, in hex. No random numbers: no nonce.
 fn new_nonce() -> std::io::Result<String> {
-    let bytes = crate::mail::oauth::random_bytes(16).map_err(|e| std::io::Error::other(e.to_string()))?;
+    let bytes = crate::random::random_bytes(16).map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 

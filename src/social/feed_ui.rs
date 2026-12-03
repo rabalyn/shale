@@ -3,11 +3,11 @@
 //! into view; pictures come from `ImageCache` (never from the UI thread's network).
 
 use super::actions::{busy_key, Reaction};
-use super::images::ImageCache;
 use super::state::{post_key, FeedsState, SocialState};
 use super::viewer::{self, Viewer};
 use super::{thread_ui, FeedRef, MediaKind, Network, Post, SocialAccountEntry};
 use crate::clickable::ComboBoxPointer;
+use crate::image_cache::ImageCache;
 use crate::media;
 use crate::theme;
 use eframe::egui::text::{LayoutJob, TextFormat};
@@ -218,7 +218,7 @@ pub(crate) fn rich_text(ui: &mut Ui, md: &str, size: f32, color: Color32) -> Opt
     for (text, link) in &parts {
         // emphasis inside a piece (SOC-080); the markers are not drawn, so the link ranges count the drawn text
         let mut drawn = 0;
-        for (run, style) in super::markup::styled(text) {
+        for (run, style) in crate::html_markdown::styled(text) {
             let mut fmt = match link {
                 Some(_) => TextFormat { font_id: crate::fonts::font(size), color: pal.link, underline: Stroke::new(1.0, pal.link.gamma_multiply(0.6)), ..Default::default() },
                 None => TextFormat { font_id: crate::fonts::font(size), color, ..Default::default() },
@@ -603,7 +603,7 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             if let Some(q) = &p.quote {
                 inset(ui, |ui| {
                     ui.label(RichText::new(format!("{} @{}", q.author.name(), q.author.handle)).size(crate::fonts::px(12.5)).color(theme::palette().muted));
-                    let text = super::markup::plain_text(&q.text_markdown);
+                    let text = crate::html_markdown::plain_text(&q.text_markdown);
                     if !text.is_empty() {
                         ui.add(egui::Label::new(RichText::new(short(&text, 280)).size(crate::fonts::px(13.5)).color(theme::palette().text)).wrap());
                     }
