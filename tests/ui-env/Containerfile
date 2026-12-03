@@ -17,12 +17,13 @@ ARG BASE_ARM64=docker.io/menci/archlinuxarm:base@sha256:3c8ac645c989ebec9c75caa5
 ARG BASE=${BASE_AMD64}
 FROM ${BASE}
 
+# socat carries one port of the container's own localhost to a stack's host name (DEV-114: the mail stack's OAuth2 provider)
 RUN pacman -Syu --noconfirm --needed \
         xorg-server-xvfb xorg-xauth \
         mesa vulkan-swrast vulkan-icd-loader libglvnd \
         libx11 libxcursor libxrandr libxi libxinerama libxcb libxkbcommon libxkbcommon-x11 xkeyboard-config \
         wayland alsa-lib fontconfig ttf-dejavu wqy-microhei \
-        ca-certificates iproute2 procps-ng \
+        ca-certificates iproute2 procps-ng socat \
     && pacman -Scc --noconfirm \
     && rm -rf /var/cache/pacman /var/lib/pacman/sync/*
 

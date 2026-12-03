@@ -953,6 +953,10 @@ impl ShaleApp {
             }
         }
         let config_kept = !persist && crate::script_live::keeps_config(opts.screenshot.is_some(), opts.keys.is_some());
+        // a debug build's script run may be given a refresh token for a mail account (DEV-112); a release build does nothing here
+        if !persist {
+            crate::script_live::load_mail_oauth_seed(opts.screenshot.is_some(), opts.keys.is_some());
+        }
         let (mut cfg, cfg_problem) = if persist || config_kept { Config::load() } else { (Config::default(), None) };
         let persist_config = persist;
         crate::data_usage::dialog::sanitize(&mut cfg.caches);

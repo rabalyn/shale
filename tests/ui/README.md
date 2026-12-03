@@ -61,6 +61,8 @@ spec  = DEV-080 DEV-081
 | `env` | `NAME=value` words; `_` is a space. `TZ=UTC` and `SHALE_FAKE_NOW=2026-11-15T10:00:00` are always set, a scenario may override them |
 | `config` | a file below `tests/ui/fixtures/` (for example `config/keybinding.toml`) that is the `config.toml` of the fresh profile, and the run keeps its settings file (DEV-101): bad TOML, an edit from outside and keybindings of the file can be tested. Without it a script run keeps no settings file |
 | `stacks` | the test stacks it talks to: `mail`, `caldav`, `forgejo` (reached by name inside the fence, DEV-085) |
+| `mail-oauth` | `<account id> <user name>` (needs `stacks = mail`): the runner signs the user in at the mail stack's pretend OAuth2 provider just before the run (`mail-env.sh oauth-token`) and seeds the refresh token into that account of the settings file (DEV-112, DEV-115). **A debug binary only**: run with `--shale target/debug/shale`; a release binary never accepts a seeded token. The account itself comes from `config` (`config/mail-oauth.toml`, token address `http://localhost:18080/default/token`, which the fence forwards to the provider, DEV-114) |
+| `mail-oauth-revoked` | `yes` (needs `mail-oauth`): the provider is restarted after the token was made (`mail-env.sh revoke`), so the token is dead when the run starts. No `reset = yes` is needed: the stack's mail is not changed |
 | `reset` | `yes` when it changes the data of its stacks: they are reset to their seeded data before the next scenario that needs them, or at the end of the run when none does (also after Ctrl+C), so no later run or other suite starts from the changed data |
 
 The checks of a script (DEV-080, DEV-081) are what make a scenario a test:

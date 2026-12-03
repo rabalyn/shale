@@ -57,6 +57,17 @@ stack_info() {
     esac
 }
 
+# stack name -> the ports of the container's own `localhost` that are forwarded to a host name of the stack, "<port>=<host>:<port>"
+# words (DEV-114). The mail stack's OAuth2 provider writes the address it is asked at into its tokens as the issuer and Dovecot asks it
+# at http://localhost:18080, and Shale takes plain http:// for `localhost` only: so the program in the fence reaches the provider as
+# `localhost:18080` too, through a forwarder inside the container that carries only that port to `oauth:18080`.
+stack_forward() {
+    case $1 in
+        mail) echo "18080=oauth:18080" ;;
+        *) echo "" ;;
+    esac
+}
+
 net_exists() { "$engine" network exists "$NET" 2>/dev/null; }
 
 # the stacks' lock (DEV-034): the network and the attachments are shared state of the machine
@@ -189,7 +200,7 @@ run_container() {
         -e TMPDIR=/profile/tmp -e TZ=UTC -e USER=shale -e LOGNAME=shale
         "${mounts[@]}" "${envs[@]}")
     # shellcheck disable=SC2016 # expanded by the shell inside the container
-    local setup='mkdir -p -m 0700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"; if [ -f /seed/config.toml ]; then mkdir -p -m 0700 "$XDG_CONFIG_HOME/shale" && cp /seed/config.toml "$XDG_CONFIG_HOME/shale/config.toml" && chmod 0600 "$XDG_CONFIG_HOME/shale/config.toml" || exit 125; fi; exec "$@"'
+    local setup='mkdir -p -m 0700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"; if [ -f /seed/config.toml ]; then mkdir -p -m 0700 "$XDG_CONFIG_HOME/shale" && cp /seed/config.toml "$XDG_CONFIG_HOME/shale/config.toml" && chmod 0600 "$XDG_CONFIG_HOME/shale/config.toml" || exit 125; fi; for f in $UI_ENV_FORWARD; do command -v socat >/dev/null 2>&1 || exit 125; socat "TCP-LISTEN:${f%%=*},bind=127.0.0.1,fork,reuseaddr" "TCP:${f#*=}" & done; exec "$@"'
     local inner=("${cmd[@]}")
     if [ "$display" = yes ]; then
         inner=(xvfb-run -a -s "-screen 0 1920x1200x24" "${cmd[@]}")
@@ -237,8 +248,10 @@ do_run() {
         mounts+=(-v "$(realpath -- "$config"):/seed/config.toml:ro")
         envs+=(-e SHALE_KEEP_CONFIG=1)
     fi
+    local forward=""
     for s in $stacks; do
         stack_info "$s" >/dev/null || die "unknown stack '$s' (known: mail caldav forgejo)"
+        forward="$forward $(stack_forward "$s")"
         local ca
         ca=$(stack_info "$s" | awk '{print $NF}')
         if [ "$ca" != - ]; then
@@ -246,6 +259,9 @@ do_run() {
             mounts+=(-v "$root/$ca:/certs/$s/ca.crt:ro")
         fi
     done
+    # shellcheck disable=SC2086 # the words, one space between them
+    forward=$(echo $forward)
+    [ -z "$forward" ] || envs+=(-e "UI_ENV_FORWARD=$forward")
     if [ "$display" = no ] && [ -z "$shale" ] && [ -z "${SHALE:-}" ]; then
         shale="$here/ui-env.sh" # a command that is not the program: nothing to find
     fi
