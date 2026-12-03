@@ -588,7 +588,15 @@ impl Supervisor {
                 drop(queue);
                 (self.shared.wake)();
             }
-            // the services of the host (OAuth, vault, network) are not there yet: an error value, so the extension goes on
+            // EXT-061: the bytes of a stream the host opened for the extension, queued for the stream's own thread
+            Ok(Checked::Stream(event)) => {
+                self.last_activity = now;
+                match &self.cfg.net {
+                    Some(net) => net.on_event(event),
+                    None => self.drop_message("a stream message and no streams"),
+                }
+            }
+            // the services of the host (OAuth, vault) are not there yet: an error value, so the extension goes on
             Ok(Checked::ServiceRequest(r)) => match (&self.cfg.net, &self.link) {
                 // EXT-062: the answer waits for the server, so a thread of its own sends it
                 (Some(net), Some(live)) if NetService::handles(&r.method) => net.spawn_answer(r, live.out.clone()),

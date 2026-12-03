@@ -2,6 +2,7 @@
 //! in-process pipe, the host answers it through the connection service, and the script hands the answer back as the
 //! result of `invoke`, so the tests see exactly what an extension would. No answer, in any test, holds a credential.
 
+use super::check::StreamEvent;
 use super::launch::{InProcessLauncher, Launcher};
 use super::net::{NetAccount, NetService};
 use crate::config::MailSecurity;
@@ -14,15 +15,43 @@ use crate::mail::smtp_fake_tests::FakeSmtp;
 use serde_json::{json, Value};
 use shale_source_protocol::framing::{FrameError, Id, Message, Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::PipeEndpoint;
-use shale_source_protocol::{methods, ExtensionInfo, Hello, ProtocolVersion};
-use std::io::{Read, Write};
-use std::net::{Ipv4Addr, TcpStream};
+use shale_source_protocol::{methods, ExtensionInfo, Hello, NetAck, NetClose, NetData, ProtocolVersion};
+use std::collections::HashSet;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// A password that must never show up anywhere an extension can see.
 const MARKER: &str = "pw-MARKER-4711";
+
+/// What the source does on a stream it got: sends each line of `talk` as `net/data`, reads the answer to it (until a line
+/// break ends it, acknowledging what it took), and at the end closes the stream. The answers are the transcript.
+fn talk(end: &mut PipeEndpoint, stream: u64, lines: &[String]) -> Vec<String> {
+    let mut transcript = Vec::new();
+    for line in lines {
+        let data = NetData { stream, data_base64: crate::encoding::base64_encode(line.as_bytes()) };
+        let _ = end.send(&Message::notification(methods::NET_DATA, data));
+        let mut got = String::new();
+        while !got.ends_with("\r\n") {
+            match end.recv() {
+                Ok(Some(Message::Notification(n))) if n.method == methods::NET_DATA => {
+                    let d: NetData = serde_json::from_value(n.params).unwrap();
+                    let bytes = crate::encoding::base64_decode(d.data_base64.as_bytes());
+                    got.push_str(&String::from_utf8_lossy(&bytes));
+                    let _ = end.send(&Message::notification(methods::NET_ACK, NetAck { stream, bytes: bytes.len() as u64 }));
+                }
+                Ok(Some(Message::Request(p))) if p.method == methods::PING => {
+                    let _ = end.send(&Message::ok(p.id, json!({})));
+                }
+                Ok(None) | Err(FrameError::Io(_)) => return transcript,
+                _ => {}
+            }
+        }
+        transcript.push(got);
+    }
+    let _ = end.send(&Message::notification(methods::NET_CLOSE, NetClose { stream }));
+    transcript
+}
 
 /// A source that, on `invoke`, sends the service request `{"method", "params"}` it is given and answers the invoke
 /// with `{"ok": result}` or `{"error": {"code", "message"}}`.
@@ -58,10 +87,15 @@ fn source(id: &'static str) -> Box<dyn Launcher> {
                             _ => {}
                         }
                     };
+                    let lines: Vec<String> = r.params["talk"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(String::from)).collect()).unwrap_or_default();
+                    let transcript = match (&outcome, v_stream(&outcome)) {
+                        (Ok(_), Some(stream)) if !lines.is_empty() => talk(&mut end, stream, &lines),
+                        _ => Vec::new(),
+                    };
                     Message::ok(
                         r.id,
                         match outcome {
-                            Ok(v) => json!({"ok": v}),
+                            Ok(v) => json!({"ok": v, "transcript": transcript}),
                             Err(e) => json!({"error": {"code": e.code, "message": e.message}}),
                         },
                     )
@@ -75,6 +109,10 @@ fn source(id: &'static str) -> Box<dyn Launcher> {
     }))
 }
 
+fn v_stream(outcome: &Result<Value, RpcError>) -> Option<u64> {
+    outcome.as_ref().ok().and_then(|v| v["stream"].as_u64())
+}
+
 fn host_with(net: Option<Arc<NetService>>) -> Host {
     let mut config = Config::new("net-test", Arc::new(|| {}));
     config.net = net;
@@ -83,7 +121,12 @@ fn host_with(net: Option<Arc<NetService>>) -> Host {
 
 /// What the source got back for the service request `method` with `params`.
 fn call(host: &Host, method: &str, params: Value) -> Value {
-    host.request(methods::INVOKE, json!({"method": method, "params": params})).wait(Duration::from_secs(60)).expect("an answer in time").expect("the invoke is answered")
+    call_and_talk(host, method, params, &[])
+}
+
+/// Like [`call`]; when the answer is a stream, the source then sends `talk` on it (see [`talk`]).
+fn call_and_talk(host: &Host, method: &str, params: Value, talk: &[&str]) -> Value {
+    host.request(methods::INVOKE, json!({"method": method, "params": params, "talk": talk})).wait(Duration::from_secs(60)).expect("an answer in time").expect("the invoke is answered")
 }
 
 fn error_of(answer: &Value) -> (i64, String) {
@@ -169,39 +212,22 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-fn read_line(s: &mut TcpStream) -> String {
-    let mut line = Vec::new();
-    let mut b = [0u8; 1];
-    while !line.ends_with(b"\r\n") {
-        assert_eq!(s.read(&mut b).unwrap(), 1, "the stream ended: {}", String::from_utf8_lossy(&line));
-        line.push(b[0]);
-    }
-    String::from_utf8(line).unwrap()
-}
-
 // spec: EXT-062, EXT-061, EXT-018, SEC-070
 #[test]
-fn ext_062_net_connect_answers_with_a_relay_to_a_stream_that_is_signed_in_and_no_credential() {
+fn ext_062_net_connect_answers_with_a_stream_whose_bytes_travel_in_the_protocol_and_no_credential() {
     let server = FakeSmtp::start(MailSecurity::ImplicitTls);
     server.state().password = MARKER.into();
     let port = server.port;
     let net = Arc::new(NetService::new());
     net.add_account("mail", NetAccount { connect: ConnectAccount { grant: Grant::new(), credentials: Credentials::None }, streams: Some(smtp_account(MailSecurity::ImplicitTls, port, MARKER)) });
     let host = host_with(Some(net.clone()));
-    let answer = call(&host, methods::NET_CONNECT, json!({"account": "mail", "kind": "smtp", "host": "localhost", "port": port}));
+    let params = json!({"account": "mail", "kind": "smtp", "host": "localhost", "port": port});
+    // the source gets the handle, then speaks on the stream: the sign-in is done, so a mail can start
+    let answer = call_and_talk(&host, methods::NET_CONNECT, params, &["MAIL FROM:<ada@example.com>\r\n", "QUIT\r\n"]);
     assert!(!answer.to_string().contains(MARKER), "{answer}");
-    let ok = &answer["ok"];
-    let (relay_port, nonce) = (ok["relay"]["port"].as_u64().unwrap() as u16, ok["relay"]["nonce"].as_str().unwrap().to_string());
-    assert_eq!(ok["stream"], 1);
-    assert_eq!(net.open_streams(), 1);
-    // the extension picks the stream up: the sign-in is done, so a mail can start
-    let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, relay_port)).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    s.write_all(format!("{nonce}\nMAIL FROM:<ada@example.com>\r\n").as_bytes()).unwrap();
-    assert!(read_line(&mut s).starts_with("250"));
-    s.write_all(b"QUIT\r\n").unwrap();
-    assert!(read_line(&mut s).starts_with("221"));
-    drop(s);
+    assert_eq!(answer["ok"], json!({"stream": 1}), "the answer is the handle and nothing else");
+    let transcript: Vec<&str> = answer["transcript"].as_array().unwrap().iter().map(|t| t.as_str().unwrap()).collect();
+    assert!(transcript.len() == 2 && transcript[0].starts_with("250") && transcript[1].starts_with("221"), "{transcript:?}");
     wait_until("the stream to end", || net.open_streams() == 0);
     let auths = server.state().auths.clone();
     assert!(auths.len() == 1 && auths[0].1, "{auths:?}");
@@ -245,12 +271,15 @@ fn ext_062_an_extension_may_have_only_so_many_streams_open_at_once() {
     let net = Arc::new(NetService::new());
     net.add_account("mail", NetAccount { connect: ConnectAccount { grant: Grant::new(), credentials: Credentials::None }, streams: Some(smtp_account(MailSecurity::ImplicitTls, port, "secret1")) });
     let params = json!({"account": "mail", "kind": "smtp", "host": "localhost", "port": port});
+    let (out, answers) = channel::<Message>();
     for n in 1..=16 {
-        let answer = net.answer(&request_of(n, methods::NET_CONNECT, params.clone()));
+        net.handle(&request_of(n, methods::NET_CONNECT, params.clone()), &out);
+        let answer = answers.recv_timeout(Duration::from_secs(30)).unwrap();
         assert!(matches!(&answer, Message::Response(r) if r.outcome.is_ok()), "stream {n}: {answer:?}");
     }
     assert_eq!(net.open_streams(), 16);
-    let Message::Response(r) = net.answer(&request_of(17, methods::NET_CONNECT, params)) else { unreachable!() };
+    net.handle(&request_of(17, methods::NET_CONNECT, params), &out);
+    let Message::Response(r) = answers.recv_timeout(Duration::from_secs(30)).unwrap() else { unreachable!() };
     assert!(r.outcome.unwrap_err().message.contains("too many streams"));
     assert_eq!(server.state().connections, 16, "the refused request opened nothing");
 }
@@ -295,4 +324,82 @@ fn ext_062_only_so_many_requests_are_answered_at_once_and_the_rest_get_an_error_
     net.spawn_answer(request_of(10, methods::NET_CONNECT, params), out);
     let Message::Response(r) = answers.recv_timeout(Duration::from_secs(30)).unwrap() else { unreachable!() };
     assert_eq!(r.outcome.unwrap_err().message, "released");
+}
+
+/// Opens a stream to `server` through a service and returns it with the channel of what the host sends.
+fn open_stream(server: &FakeSmtp) -> (Arc<NetService>, std::sync::mpsc::Receiver<Message>, std::sync::mpsc::Sender<Message>) {
+    let net = Arc::new(NetService::new());
+    let streams = smtp_account(MailSecurity::ImplicitTls, server.port, "secret1");
+    net.add_account("mail", NetAccount { connect: ConnectAccount { grant: Grant::new(), credentials: Credentials::None }, streams: Some(streams) });
+    let (out, answers) = channel::<Message>();
+    let params = json!({"account": "mail", "kind": "smtp", "host": "localhost", "port": server.port});
+    net.handle(&request_of(1, methods::NET_CONNECT, params), &out);
+    (net, answers, out)
+}
+
+fn next_message(answers: &std::sync::mpsc::Receiver<Message>) -> Message {
+    answers.recv_timeout(Duration::from_secs(30)).unwrap()
+}
+
+// spec: EXT-061, EXT-062
+#[test]
+fn ext_061_the_answer_to_net_connect_comes_before_the_first_byte_of_the_stream() {
+    let server = FakeSmtp::start(MailSecurity::ImplicitTls);
+    let (net, answers, _out) = open_stream(&server);
+    assert!(matches!(next_message(&answers), Message::Response(r) if r.outcome.is_ok()), "the answer is first");
+    net.on_event(StreamEvent::Data { stream: 1, bytes: b"NOOP\r\n".to_vec() });
+    // the server answers the bytes the extension sent; the host acknowledges what it wrote, then sends the answer
+    let mut methods_seen = Vec::new();
+    let mut text = String::new();
+    while !text.contains("\r\n") {
+        let Message::Notification(n) = next_message(&answers) else { panic!("a notification was expected") };
+        if n.method == methods::NET_DATA {
+            let d: NetData = serde_json::from_value(n.params.clone()).unwrap();
+            text.push_str(&String::from_utf8_lossy(&crate::encoding::base64_decode(d.data_base64.as_bytes())));
+        }
+        methods_seen.push(n.method);
+    }
+    assert!(methods_seen.contains(&methods::NET_ACK.to_string()) && methods_seen.contains(&methods::NET_DATA.to_string()), "{methods_seen:?}");
+    assert!(text.starts_with("502"), "the fake server does not know NOOP: {text}");
+}
+
+// spec: EXT-061, EXT-062, EXT-005
+#[test]
+fn ext_061_a_close_from_the_extension_ends_the_stream_and_the_host_says_close_back() {
+    let server = FakeSmtp::start(MailSecurity::ImplicitTls);
+    let (net, answers, _out) = open_stream(&server);
+    assert!(matches!(next_message(&answers), Message::Response(_)));
+    assert_eq!(net.open_streams(), 1);
+    net.on_event(StreamEvent::Close { stream: 1 });
+    assert_eq!(net.open_streams(), 0);
+    loop {
+        if let Message::Notification(n) = next_message(&answers) {
+            if n.method == methods::NET_CLOSE {
+                assert_eq!(serde_json::from_value::<NetClose>(n.params).unwrap(), NetClose { stream: 1 });
+                break;
+            }
+        }
+    }
+    // a message about a stream that is gone, or never was, is ignored
+    net.on_event(StreamEvent::Data { stream: 1, bytes: b"x".to_vec() });
+    net.on_event(StreamEvent::Ack { stream: 9, bytes: 1 });
+    net.on_event(StreamEvent::Close { stream: 9 });
+}
+
+// spec: EXT-061, EXT-005
+#[test]
+fn ext_061_a_stream_message_is_checked_like_everything_an_extension_sends() {
+    use super::check::{check, Checked};
+    let none = HashSet::new();
+    let ok = check(Message::notification(methods::NET_DATA, NetData { stream: 2, data_base64: "aGk=".into() }), &none).unwrap();
+    assert_eq!(ok, Checked::Stream(StreamEvent::Data { stream: 2, bytes: b"hi".to_vec() }));
+    assert_eq!(check(Message::notification(methods::NET_ACK, NetAck { stream: 2, bytes: 5 }), &none).unwrap(), Checked::Stream(StreamEvent::Ack { stream: 2, bytes: 5 }));
+    assert_eq!(check(Message::notification(methods::NET_CLOSE, NetClose { stream: 2 }), &none).unwrap(), Checked::Stream(StreamEvent::Close { stream: 2 }));
+    let too_long = "QUJD".repeat(shale_source_protocol::MAX_STREAM_CHUNK / 3 + 10);
+    for bad in ["a", "!!!!", "aGk", too_long.as_str()] {
+        assert!(check(Message::notification(methods::NET_DATA, NetData { stream: 2, data_base64: bad.chars().take(70_000).collect() }), &none).is_err(), "{bad:.20}");
+    }
+    assert!(check(Message::notification(methods::NET_DATA, json!({"stream": "x"})), &none).is_err());
+    // the host sends these; an extension that sends a request with one of the names is not served
+    assert!(check(Message::request(1, methods::NET_DATA, json!({})), &none).is_err());
 }

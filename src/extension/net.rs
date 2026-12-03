@@ -1,22 +1,24 @@
 //! The host's answer to `net/connect` and `http/request` (EXT-018, EXT-042, EXT-062): the connection service of
 //! `connect/` offered to one extension. The extension names an account (one the host registered for it), the host
-//! checks the account's grant, adds the credentials or signs in, and answers with the HTTP reply or with where the
-//! signed-in stream can be picked up ([`crate::connect::relay`], EXT-061). Nothing the extension sends or gets back
-//! holds a password or a token.
+//! checks the account's grant, adds the credentials or signs in, and answers with the HTTP reply or with the handle of
+//! the signed-in stream. The stream's bytes then travel over the same protocol channel as `net/data` notifications
+//! with `net/ack` flow control and `net/close` ([`crate::connect::relay`], EXT-061). Nothing the extension sends or
+//! gets back holds a password or a token.
 //!
 //! A request can take seconds (a connect, a TLS handshake, a sign-in, a slow server), so [`NetService::spawn_answer`]
 //! answers on a thread of its own and the supervisor of the host never waits for it; only a few run at once and only
 //! a few streams are open at once, so an extension that floods the service gets an error and no more threads.
 
+use super::check::StreamEvent;
 use crate::connect::http::{request, HttpRequest as ConnectRequest};
-use crate::connect::relay::Relay;
+use crate::connect::relay::{Event, Relay};
 use crate::connect::stream::{self, Kind, StreamAccount};
 use crate::connect::ConnectAccount;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use shale_source_protocol::framing::{Message, Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::validate::{check_id, check_len, check_text, MAX_TEXT};
-use shale_source_protocol::{methods, Header, HttpRequest, HttpResponse, NetConnect, NetConnected, StreamKind, StreamRelay};
+use shale_source_protocol::{methods, Header, HttpRequest, HttpResponse, NetAck, NetClose, NetConnect, NetConnected, NetData, StreamKind};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
@@ -24,7 +26,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The most requests answered at the same moment.
 const MAX_AT_ONCE: usize = 8;
-/// The most streams open at once (each is a relay with a thread and a port).
+/// The most streams open at once (each is a relay with a thread).
 const MAX_OPEN_STREAMS: usize = 16;
 /// The biggest answer body of `http/request`: it travels as base64 in one line of the protocol (1 MiB at most). A bigger
 /// body is a blob handle later.
@@ -98,20 +100,51 @@ impl NetService {
         lock(&self.accounts).get(id).cloned().ok_or_else(|| invalid("is an account this extension has no connection for"))
     }
 
-    /// Answers one request of `net/connect` or `http/request`, waiting as long as the server takes.
-    pub fn answer(&self, r: &Request) -> Message {
-        let outcome = match r.method.as_str() {
-            methods::NET_CONNECT => self.connect(&r.params),
-            methods::HTTP_REQUEST => self.http(&r.params),
-            other => Err(RpcError::new(METHOD_NOT_FOUND, format!("the host does not offer {other} here"))),
-        };
-        match outcome {
-            Ok(v) => Message::ok(r.id.clone(), v),
-            Err(e) => Message::err(r.id.clone(), e),
+    /// What the extension said about one of its streams (EXT-061). Never waits: the bytes are queued for the relay's
+    /// own thread. A stream the host does not know (it ended) is ignored; one that got more than its window is closed.
+    pub fn on_event(&self, event: StreamEvent) {
+        let mut relays = lock(&self.relays);
+        match event {
+            StreamEvent::Data { stream, bytes } => {
+                if relays.get(&stream).is_some_and(|r| r.write(bytes).is_err()) {
+                    relays.remove(&stream);
+                }
+            }
+            StreamEvent::Ack { stream, bytes } => {
+                if let Some(r) = relays.get(&stream) {
+                    r.ack(bytes);
+                }
+            }
+            StreamEvent::Close { stream } => {
+                if let Some(r) = relays.remove(&stream) {
+                    r.close();
+                }
+            }
         }
     }
 
-    /// Answers on a thread of its own and sends the answer to `out`; refuses at once when too many are running.
+    /// Answers one request of `net/connect` or `http/request`, waiting as long as the server takes: the answer goes to
+    /// `out`, and for a stream the bytes start to follow only after it.
+    pub fn handle(&self, r: &Request, out: &Sender<Message>) {
+        let (outcome, started) = match r.method.as_str() {
+            methods::NET_CONNECT => match self.connect(&r.params, out) {
+                Ok((v, id)) => (Ok(v), Some(id)),
+                Err(e) => (Err(e), None),
+            },
+            methods::HTTP_REQUEST => (self.http(&r.params), None),
+            other => (Err(RpcError::new(METHOD_NOT_FOUND, format!("the host does not offer {other} here"))), None),
+        };
+        let _ = out.send(match outcome {
+            Ok(v) => Message::ok(r.id.clone(), v),
+            Err(e) => Message::err(r.id.clone(), e),
+        });
+        let relays = lock(&self.relays);
+        if let Some(relay) = started.and_then(|id| relays.get(&id)) {
+            relay.go();
+        }
+    }
+
+    /// Answers on a thread of its own; refuses at once when too many are running.
     pub fn spawn_answer(self: &Arc<Self>, request: Request, out: Sender<Message>) {
         let id = request.id.clone();
         if self.active.fetch_add(1, Ordering::SeqCst) >= MAX_AT_ONCE {
@@ -122,9 +155,8 @@ impl NetService {
         let me = Arc::clone(self);
         let reply = out.clone();
         let spawned = std::thread::Builder::new().name("extension-net".into()).spawn(move || {
-            let answer = me.answer(&request);
+            me.handle(&request, &reply);
             me.active.fetch_sub(1, Ordering::SeqCst);
-            let _ = reply.send(answer);
         });
         if let Err(e) = spawned {
             self.active.fetch_sub(1, Ordering::SeqCst);
@@ -132,7 +164,7 @@ impl NetService {
         }
     }
 
-    fn connect(&self, params: &Value) -> Result<Value, RpcError> {
+    fn connect(&self, params: &Value, out: &Sender<Message>) -> Result<(Value, u64), RpcError> {
         let p: NetConnect = parse(params)?;
         checked(check_text("host", &p.host, 253))?;
         if p.host.is_empty() || p.host.chars().any(char::is_control) {
@@ -150,11 +182,11 @@ impl NetService {
             return Err(failed("this extension has too many streams open"));
         }
         let opened = stream::open(&streams, kind, &p.host, p.port).map_err(failed)?;
-        let relay = Relay::start(opened).map_err(failed)?;
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        let connected = NetConnected { stream: id, relay: StreamRelay { port: relay.port, nonce: relay.nonce.clone() } };
+        let relay = Relay::start(opened, sink(id, out.clone())).map_err(failed)?;
         lock(&self.relays).insert(id, relay);
-        serde_json::to_value(connected).map_err(|e| failed(e.to_string()))
+        let connected = serde_json::to_value(NetConnected { stream: id }).map_err(|e| failed(e.to_string()))?;
+        Ok((connected, id))
     }
 
     fn http(&self, params: &Value) -> Result<Value, RpcError> {
@@ -183,4 +215,17 @@ impl NetService {
         let response = HttpResponse { status: reply.status, headers, body_base64: crate::encoding::base64_encode(&reply.body) };
         serde_json::to_value(response).map_err(|e| failed(e.to_string()))
     }
+}
+
+/// Turns what happens on stream `id` into the protocol's messages to the extension: its bytes as `net/data`, what the
+/// host wrote for it as `net/ack`, and the end as `net/close`.
+fn sink(id: u64, out: Sender<Message>) -> Box<dyn Fn(Event) + Send> {
+    Box::new(move |event| {
+        let message = match event {
+            Event::Data(bytes) => Message::notification(methods::NET_DATA, NetData { stream: id, data_base64: crate::encoding::base64_encode(&bytes) }),
+            Event::Wrote(n) => Message::notification(methods::NET_ACK, NetAck { stream: id, bytes: n as u64 }),
+            Event::Closed => Message::notification(methods::NET_CLOSE, NetClose { stream: id }),
+        };
+        let _ = out.send(message);
+    })
 }

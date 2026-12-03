@@ -11,7 +11,7 @@
 //!
 //! The built-in sources use this too (the social accounts' API requests, `social::api_with`), so it is code that runs,
 //! not an API for tests. The stream half is built for tests only until the extension host answers `net/connect` (the
-//! extension host is `#[cfg(test)]` too, #992). A stream goes to another process over [`relay`] (EXT-060).
+//! extension host is `#[cfg(test)]` too, #992). A stream goes to another process as `net/data` messages of the protocol, copied by [`relay`] (EXT-061).
 
 mod grant;
 pub mod http;

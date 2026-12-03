@@ -27,20 +27,37 @@ pub struct NetConnect {
     pub port: u16,
 }
 
-/// Where the extension picks up an open stream (EXT-060): the host listens on this port of the loopback address
-/// (`127.0.0.1`) for one connection, which must send `nonce` and a line break first and then speaks the protocol of
-/// the server on the stream (IMAP, SMTP, ...). The nonce is good for this one stream and holds no credential.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StreamRelay {
-    pub port: u16,
-    pub nonce: String,
-}
-
-/// The result of `net/connect`: the handle of the open stream and where to pick it up.
+/// The result of `net/connect`: the handle of the open stream. Its bytes then travel in `net/data` notifications over the
+/// protocol channel itself, both ways (EXT-061): no port, no socket, nothing the helper's sandbox has to allow.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetConnected {
     pub stream: u64,
-    pub relay: StreamRelay,
+}
+
+/// The most raw bytes of one `net/data` notification (a line of the protocol stays far below its 1 MiB limit).
+pub const MAX_STREAM_CHUNK: usize = 48 * 1024;
+/// The most bytes one side sends on a stream before the other has acknowledged some (`net/ack`): flow control, so that
+/// one stream cannot fill the channel. A side that sends more is cut off.
+pub const STREAM_WINDOW: usize = 256 * 1024;
+
+/// `net/data`, both ways: bytes of the stream as base64, at most [`MAX_STREAM_CHUNK`] raw.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetData {
+    pub stream: u64,
+    pub data_base64: String,
+}
+
+/// `net/ack`, both ways: the receiver has taken `bytes` of the stream's data and the sender may send that many more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetAck {
+    pub stream: u64,
+    pub bytes: u64,
+}
+
+/// `net/close`, both ways: the stream ends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetClose {
+    pub stream: u64,
 }
 
 /// One header of an HTTP request or answer.
@@ -90,10 +107,22 @@ mod tests {
         let v = serde_json::to_value(&c).unwrap();
         assert_eq!(v, json!({"account": "work", "kind": "imap", "host": "imap.example.com", "port": 993}));
         assert_eq!(serde_json::from_value::<NetConnect>(v).unwrap(), c);
-        let r = NetConnected { stream: 7, relay: StreamRelay { port: 40123, nonce: "n0nce".into() } };
+        let r = NetConnected { stream: 7 };
         let v = serde_json::to_value(&r).unwrap();
-        assert_eq!(v, json!({"stream": 7, "relay": {"port": 40123, "nonce": "n0nce"}}));
+        assert_eq!(v, json!({"stream": 7}));
         assert_eq!(serde_json::from_value::<NetConnected>(v).unwrap(), r);
+    }
+
+    #[test]
+    fn ext_061_the_stream_messages_round_trip_and_the_chunk_fits_a_line() {
+        let d = NetData { stream: 3, data_base64: "aGk=".into() };
+        assert_eq!(serde_json::to_value(&d).unwrap(), json!({"stream": 3, "data_base64": "aGk="}));
+        assert_eq!(serde_json::from_value::<NetData>(serde_json::to_value(&d).unwrap()).unwrap(), d);
+        assert_eq!(serde_json::to_value(NetAck { stream: 3, bytes: 2 }).unwrap(), json!({"stream": 3, "bytes": 2}));
+        assert_eq!(serde_json::to_value(NetClose { stream: 3 }).unwrap(), json!({"stream": 3}));
+        // base64 grows by a third; a full chunk stays far below the 1 MiB line
+        assert!(MAX_STREAM_CHUNK.div_ceil(3) * 4 < crate::framing::MAX_LINE / 8);
+        assert!(STREAM_WINDOW >= 2 * MAX_STREAM_CHUNK);
     }
 
     #[test]

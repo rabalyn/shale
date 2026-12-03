@@ -28,8 +28,17 @@ pub const BLOB_PUT: &str = "blob/put";
 pub const NET_CONNECT: &str = "net/connect";
 pub const HTTP_REQUEST: &str = "http/request";
 
+// both ways, notifications: the bytes of a stream opened by `net/connect` (EXT-061)
+/// A chunk of the stream's bytes (`NetData`).
+pub const NET_DATA: &str = "net/data";
+/// The receiver has taken this many bytes of the stream and the sender may send that many more (`NetAck`).
+pub const NET_ACK: &str = "net/ack";
+/// The stream ends (`NetClose`); either side may say it, and says nothing more on that stream.
+pub const NET_CLOSE: &str = "net/close";
+
 /// Every method of the protocol, for the host's check of what an extension sends.
-pub const ALL: [&str; 18] = [HELLO, PING, SYNC, FETCH, INVOKE, SEARCH, REMOTE_SEARCH, TASKS_CANCEL, USAGE, USAGE_CLEAR, CHANGES, PROGRESS, NOTIFY, OAUTH_START, VAULT_PROPOSE, BLOB_PUT, NET_CONNECT, HTTP_REQUEST];
+pub const ALL: [&str; 21] =
+    [HELLO, PING, SYNC, FETCH, INVOKE, SEARCH, REMOTE_SEARCH, TASKS_CANCEL, USAGE, USAGE_CLEAR, CHANGES, PROGRESS, NOTIFY, OAUTH_START, VAULT_PROPOSE, BLOB_PUT, NET_CONNECT, HTTP_REQUEST, NET_DATA, NET_ACK, NET_CLOSE];
 
 #[cfg(test)]
 mod tests {
@@ -37,7 +46,7 @@ mod tests {
 
     #[test]
     fn ext_003_the_method_names_are_the_agreed_ones() {
-        assert_eq!(ALL.len(), 18);
+        assert_eq!(ALL.len(), 21);
         for (m, name) in ALL.iter().zip([
             "ssp/hello",
             "ssp/ping",
@@ -57,6 +66,9 @@ mod tests {
             "blob/put",
             "net/connect",
             "http/request",
+            "net/data",
+            "net/ack",
+            "net/close",
         ]) {
             assert_eq!(*m, name);
         }
