@@ -410,6 +410,8 @@ impl Supervisor {
         self.set_status(Status::Starting);
         let Link { reader, writer, process } = match self.launcher.launch() {
             Ok(l) => l,
+            // the system cannot confine the helper (EXT-031): not a crash to retry, the extension stays off
+            Err(e) if e.kind() == io::ErrorKind::Unsupported => return self.refuse(e.to_string()),
             Err(e) => return self.failed(now, &format!("could not start: {e}")),
         };
         self.gen += 1;

@@ -442,6 +442,8 @@ fn ext_002_a_helper_that_cannot_be_started_ends_in_a_crash_loop_and_never_panics
 const CHILD_MODE: &str = "SHALE_EXT_CHILD";
 const CHILD_ID: &str = "SHALE_EXT_ID";
 const MARKER: &str = "SHALE_EXT_TEST_MARKER";
+const OUTSIDE: &str = "SHALE_EXT_OUTSIDE";
+const PORT: &str = "SHALE_EXT_PORT";
 
 /// The helper of the process tests: this test binary, started again with `CHILD_MODE` set, speaks the protocol on its
 /// stdio and ends the process (so the harness prints nothing more). Without the variable it is a test that passes.
@@ -476,6 +478,22 @@ fn ext_001_child_source_of_the_host_tests() {
                     let _ = writeln!(out, "{}", "x".repeat(shale_source_protocol::framing::MAX_LINE + 10));
                     let _ = out.flush();
                 }
+                if mode == "confine" {
+                    let var = |name: &str| std::env::var(name).unwrap_or_default();
+                    let (vault, inside) = (std::path::PathBuf::from(var(OUTSIDE)), std::env::current_dir().unwrap().join("note.txt"));
+                    let port: u16 = var(PORT).parse().unwrap_or(1);
+                    let tried = json!({
+                        "read_outside": std::fs::read(vault.join("secret.txt")).is_ok(),
+                        "list_outside": std::fs::read_dir(&vault).is_ok(),
+                        "write_outside": std::fs::write(vault.join("new.txt"), b"x").is_ok(),
+                        "overwrite_outside": std::fs::write(vault.join("secret.txt"), b"x").is_ok(),
+                        "write_inside": std::fs::write(&inside, b"mine").is_ok(),
+                        "read_inside": std::fs::read(&inside).is_ok_and(|b| b == b"mine"),
+                        "connect": std::net::TcpStream::connect(("127.0.0.1", port)).is_ok(),
+                    });
+                    let _ = end.send(&Message::ok(r.id, tried));
+                    continue;
+                }
                 let names: Vec<String> = std::env::vars_os().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
                 let cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
                 Message::ok(r.id, json!({"env": names, "cwd": cwd}))
@@ -488,7 +506,11 @@ fn ext_001_child_source_of_the_host_tests() {
 
 fn helper(dir: &test_dir::TestDir, mode: &str) -> ProcessLauncher {
     let exe = std::env::current_exe().unwrap();
-    ProcessLauncher::new("mail", exe, dir.to_path_buf()).unwrap().args(["--exact", "extension::tests::ext_001_child_source_of_the_host_tests", "--nocapture", "--test-threads=1"]).env(CHILD_MODE, mode).env(CHILD_ID, "mail")
+    let launcher = ProcessLauncher::new("mail", exe, dir.to_path_buf()).unwrap();
+    // a test machine that cannot confine (no Landlock) still runs the protocol tests: the helper then runs as it is, and
+    // the confinement tests skip themselves there
+    let launcher = if crate::sandbox::support().files { launcher } else { launcher.with_support(crate::sandbox::Support { files: true, network: true, how: "test".into(), missing: None }) };
+    launcher.args(["--exact", "extension::tests::ext_001_child_source_of_the_host_tests", "--nocapture", "--test-threads=1"]).env(CHILD_MODE, mode).env(CHILD_ID, "mail")
 }
 
 #[test]
@@ -557,4 +579,109 @@ fn ext_002_a_helper_process_that_dies_is_restarted_and_ends_in_a_crash_loop() {
     host.ensure_started();
     wait_for("the crash loop", || host.status() == Status::CrashLoop);
     assert_eq!(host.starts(), 4);
+}
+
+// ---------------------------------------------------------------- EXT-031: the helper runs confined, or not at all
+
+/// What the confined helper (mode `confine`) could do: a folder that stands in for the vault (with a file in it), the
+/// helper's own data folder, and a TCP port on this computer.
+#[cfg(target_os = "linux")]
+fn confined_probe(caps: shale_source_protocol::Capabilities) -> Option<Value> {
+    if !crate::sandbox::available() || !crate::sandbox::support().network {
+        eprintln!("skipping: this system cannot confine a program (no Landlock, or no way to stop the network)");
+        return None;
+    }
+    let dir = test_dir::TestDir::new("ext-confined");
+    let vault = dir.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::write(vault.join("secret.txt"), "the vault").unwrap();
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let launcher = helper(&dir, "confine").env(OUTSIDE, vault.as_os_str()).env(PORT, port.to_string()).capabilities(caps);
+    let host = Host::new(config("mail", quick()), Box::new(launcher)).unwrap();
+    let answer = ask(&host, methods::INVOKE);
+    assert_eq!(host.status(), Status::Running);
+    assert_eq!(std::fs::read_to_string(vault.join("secret.txt")).unwrap(), "the vault", "the vault file is untouched");
+    assert!(!vault.join("new.txt").exists(), "nothing was made in the vault");
+    assert_eq!(std::fs::read_to_string(work_dir(dir.as_ref(), "mail").join("note.txt")).unwrap(), "mine", "its own folder is its own");
+    Some(answer)
+}
+
+// spec: EXT-031
+#[cfg(target_os = "linux")]
+#[test]
+fn ext_031_a_helper_reads_and_writes_only_its_own_folder_and_has_no_network_unless_the_manifest_says() {
+    let Some(a) = confined_probe(shale_source_protocol::Capabilities::default()) else { return };
+    // the hello worked (ask returned), and inside its folder it reads and writes
+    assert_eq!(a["write_inside"], true);
+    assert_eq!(a["read_inside"], true);
+    for what in ["read_outside", "list_outside", "write_outside", "overwrite_outside", "connect"] {
+        assert_eq!(a[what], false, "{what} is refused: {a}");
+    }
+}
+
+// spec: EXT-031, EXT-009
+#[cfg(target_os = "linux")]
+#[test]
+fn ext_031_the_network_capability_of_the_manifest_opens_the_network_and_nothing_else() {
+    let caps = shale_source_protocol::Capabilities { network: true, ..Default::default() };
+    let Some(a) = confined_probe(caps) else { return };
+    assert_eq!(a["connect"], true, "the manifest asked for the network: {a}");
+    for what in ["read_outside", "list_outside", "write_outside", "overwrite_outside"] {
+        assert_eq!(a[what], false, "{what} is refused: {a}");
+    }
+}
+
+fn nothing_confines() -> crate::sandbox::Support {
+    crate::sandbox::Support { files: false, network: false, how: "none".into(), missing: Some("no sandbox here".into()) }
+}
+
+// spec: EXT-031
+#[test]
+fn ext_031_a_system_that_cannot_confine_refuses_to_start_the_extension() {
+    let dir = test_dir::TestDir::new("ext-unsupported");
+    let err = helper(&dir, "ok").capabilities(shale_source_protocol::Capabilities { network: true, ..Default::default() }).with_support(nothing_confines()).command().expect_err("no command without a sandbox");
+    assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+    assert!(err.to_string().contains("no sandbox here"), "{err}");
+    let host = Host::new(config("mail", quick()), Box::new(helper(&dir, "ok").with_support(nothing_confines()))).unwrap();
+    host.ensure_started();
+    wait_for("the refusal", || matches!(host.status(), Status::Refused(_)));
+    let Status::Refused(why) = host.status() else { unreachable!() };
+    assert!(why.contains("no sandbox here"), "{why}");
+    assert_eq!(host.starts(), 1, "it is not started again");
+    assert!(matches!(host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(5)), Some(Err(_))), "a request is answered with an error");
+}
+
+// spec: EXT-031
+#[test]
+fn ext_031_the_refusal_names_what_the_system_cannot_keep() {
+    use super::sandbox::refusal;
+    use crate::sandbox::{Policy, Support};
+    let all = Support { files: true, network: true, how: "x".into(), missing: None };
+    let files_only = Support { network: false, missing: Some("net".into()), ..all.clone() };
+    let nothing = Support { files: false, network: false, ..all.clone() };
+    let closed = Policy::default();
+    let open = Policy { network: true, ..Policy::default() };
+    assert_eq!(refusal(&all, &closed, None), None);
+    assert_eq!(refusal(&all, &open, None), None);
+    assert!(refusal(&files_only, &closed, None).unwrap().contains("off the network"), "a helper without the network capability must be kept off it");
+    assert_eq!(refusal(&files_only, &open, None), None, "with the capability the network need not be stopped");
+    assert!(refusal(&nothing, &open, None).unwrap().contains("cannot confine"));
+    assert!(refusal(&all, &closed, Some("the folder".into())).unwrap().contains("the folder"), "what the start itself says wins");
+}
+
+// spec: EXT-031
+#[test]
+fn ext_031_the_policy_of_a_helper_is_its_folder_and_the_system_and_no_vault_and_no_config() {
+    let dir = test_dir::TestDir::new("ext-policy");
+    let data = work_dir(dir.as_ref(), "mail");
+    let exe = dir.join("bin").join("shale-source-mail");
+    let p = super::sandbox::policy(&exe, &data, &shale_source_protocol::Capabilities::default());
+    assert!(p.write.contains(&data) && p.read.contains(&data), "its own folder, read and write");
+    assert!(p.write.iter().all(|w| w == &data || w == std::path::Path::new("/dev/null")), "no other folder is written: {:?}", p.write);
+    assert!(p.read.contains(&dir.join("bin")), "its own install folder is read");
+    assert!(!p.network && p.ports.is_empty() && p.unix_sockets.is_empty());
+    assert_eq!(p.env, crate::sandbox::Env::Clean(vec![]));
+    let net = super::sandbox::policy(&exe, &data, &shale_source_protocol::Capabilities { network: true, ..Default::default() });
+    assert!(net.network);
 }

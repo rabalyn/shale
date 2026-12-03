@@ -8,14 +8,15 @@
 //! * [`supervise`]: the pure timing rules of EXT-002 (backoff, crash loop, idle).
 //! * [`host`]: the [`Host`](host::Host), a handle for the UI thread over one supervisor thread; nothing in it blocks
 //!   the caller, and it calls a waker when there is something to read.
+//! * [`sandbox`]: the helper runs confined (EXT-031) or not at all.
 //!
-//! No sandbox and no UI yet: the sandbox wraps the spawn in [`launch::ProcessLauncher::command`] (#993), and the
-//! banner of a crash loop is drawn from [`host::Status::CrashLoop`] later. Nothing outside the tests starts a Host
+//! No UI yet: the banner of a crash loop is drawn from [`host::Status::CrashLoop`] later. Nothing outside the tests starts a Host
 //! yet (the first extension does), so the module is built for tests only, like the rest of the unused-so-far code.
 
 pub mod check;
 pub mod host;
 pub mod launch;
+pub mod sandbox;
 pub mod supervise;
 
 #[cfg(test)]
