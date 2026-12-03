@@ -1466,6 +1466,18 @@ impl Vault {
         out
     }
 
+    /// What the notes that `pick(path, text)` chooses link to, by the link index (not the files' folders): how the guards of
+    /// ADDON-036 find a media file that a private note links, wherever it lies.
+    pub fn linked_by(&self, pick: &dyn Fn(&Path, &str) -> bool) -> std::collections::BTreeSet<PathBuf> {
+        let mut out = std::collections::BTreeSet::new();
+        for (src, n) in self.notes.iter().filter(|(p, _)| !self.is_shadow_copy(p)) {
+            if pick(src, &n.text) {
+                out.extend(n.resolved.iter().flatten().filter(|r| *r != src).cloned());
+            }
+        }
+        out
+    }
+
     /// Notes that mention the name of `rel`, or one of its aliases (LINK-020), in plain text without linking it.
     pub fn unlinked_mentions(&self, rel: &Path) -> Vec<(PathBuf, Vec<(usize, String)>)> {
         let Some(f) = self.file(rel) else { return vec![] };

@@ -173,7 +173,9 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
             (rel.clone(), title)
         })
         .collect();
-    let env = Env { vault, layout: &layout, titles: &titles, outside_media: settings.publish.outside_media };
+    let chosen: std::collections::HashSet<&Path> = published.iter().map(PathBuf::as_path).collect();
+    let private_files = rules::private_linked_files(vault, &settings, &chosen);
+    let env = Env { vault, layout: &layout, titles: &titles, outside_media: settings.publish.outside_media, private_files: &private_files };
     let mut st = State::default();
     let mut files: Vec<OutFile> = Vec::new();
     let mut notes = Vec::new();

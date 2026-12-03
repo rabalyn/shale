@@ -108,7 +108,7 @@ reads which files it leaves alone.
   those folders, or a note of the type `email`, `event`, `post` or `person`, that you have not checked is **not committed
   and not pushed**, and the sync says "push held back". The part **Waiting for your check before the push** lists the files and why.
   **Exclude them** adds an ignore rule for them; **Push anyway (I checked)** lets them go, and Shale remembers that for this
-  version of each file (in `.shale/push-checked.json`): when you change the file, it asks again. A file that is in a commit
+  version of each file (in `.shale/push-checked.json`): when you change the file, it asks again. A picture, PDF or other file that a private note links (a ticket's attachment that a note of yours in `z_media/` shares, say) counts as private too, wherever it lies, and waits for the same check. A file that is in a commit
   already is sent with the push whatever the rules say, so for such a file only "Push anyway" lets the push go on.
 - **A rule does not undo what was pushed.** An ignore rule does not stop git from tracking a file it tracks already, and it
   does not remove the file from the history. The part lists the files that are **tracked and ignored**; **Stop tracking
@@ -154,7 +154,7 @@ history holds a small pointer and the file itself lives in the remote's LFS stor
 - **Store pictures, PDFs and media with Git LFS.** The button in Settings → Sync switches it on for
   this repository: audio and video files (mp3, ogg, oga, opus, flac, m4a, aac, wav, mp4, m4v, mov,
   webm, mkv, avi, ogv), PDFs (pdf) and pictures (png, jpg, jpeg, webp, gif, bmp) are sent to LFS, any
-  case, small screenshots too (a `.gitattributes` rule cannot look at the size). SVG stays plain git: it is
+  case, small screenshots too (a `.gitattributes` rule cannot look at the size). The rule has no folder in it, so the files below `addons/shared/` (or whatever your addons folder is called) go to LFS like all the others. SVG stays plain git: it is
   text, so formula drawings stay readable and mergeable. Sounds and videos already tracked are converted in
   one commit. Repositories
   Shale creates itself are set up this way from the start. Shale only changes this repository,

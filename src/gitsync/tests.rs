@@ -988,6 +988,24 @@ fn the_lfs_patterns_cover_exactly_the_extensions_that_have_a_player() {
     assert_eq!(got, want);
 }
 
+// spec: SYNC-101, SYNC-017
+#[test]
+fn sync_101_the_media_patterns_have_no_folder_so_they_cover_addons_shared_below_any_addons_folder() {
+    let env = Env::new("sync101-shared");
+    let v = env.root.join("vault");
+    fs::create_dir_all(&v).unwrap();
+    env.git(&v, &["init", "--quiet"]);
+    crate::fsutil::write_atomic(&v.join(".gitattributes"), lfs::with_block("", V).unwrap().as_bytes()).unwrap();
+    // the addons folder is a setting (ADDON-001): its name is not in any pattern, so a renamed one is covered as well
+    for folder in ["addons", "Quellen/Import"] {
+        for file in ["shared/a.pdf", "shared/b.PNG", "shared/c.mp4"] {
+            let path = format!("{folder}/{file}");
+            assert!(env.git(&v, &["check-attr", "filter", "--", &path]).trim_end().ends_with("filter: lfs"), "{path}");
+        }
+    }
+    assert!(env.git(&v, &["check-attr", "filter", "--", "addons/shared/note.md"]).trim_end().ends_with("filter: unspecified"), "text stays plain git");
+}
+
 // spec: SYNC-022
 #[test]
 fn pointer_files_are_recognised_and_other_files_are_not() {
