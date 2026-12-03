@@ -16,7 +16,7 @@ mod export;
 use crate::http_curl::{request_with, Account, Response};
 use crate::secret::Secret;
 
-const PORT: u16 = 18080;
+const PORT: u16 = 18190;
 const HELP: &str = "Start the environment first: tests/xwiki-env/xwiki-env.sh up";
 const USER: (&str, &str) = ("shale", "shale-xwiki-env-user-1");
 const ADMIN: (&str, &str) = ("superadmin", "shale-xwiki-env-admin-1");
