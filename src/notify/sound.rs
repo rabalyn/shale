@@ -109,20 +109,6 @@ impl DndConfig {
     }
 }
 
-impl Source {
-    /// The sound setting of the source; the timer has none (NOTIF-125).
-    pub fn sound(self, sounds: &NotifySounds) -> Option<&SourceSound> {
-        match self {
-            Source::Tasks => Some(&sounds.tasks),
-            Source::Calendar => Some(&sounds.calendar),
-            Source::Feeds => Some(&sounds.feeds),
-            Source::Mail => Some(&sounds.mail),
-            Source::Chat => Some(&sounds.chat),
-            Source::Timer => None,
-        }
-    }
-}
-
 impl Notifier {
     /// Is do not disturb on now (NOTIF-132): the switch, or the window with the local time of the bus clock?
     pub fn dnd_on(&self) -> bool {
@@ -133,7 +119,7 @@ impl Notifier {
     /// Does do not disturb hold back the banner, the sound and any system notification of `source`
     /// (NOTIF-133, NOTIF-135)? The list still gets the notification. A backend of the system asks this too (NOTIF-137).
     pub fn hushed(&self, source: Source) -> bool {
-        self.dnd_on() && !(source == Source::Calendar && self.policy.dnd.calendar_breaks_through)
+        self.dnd_on() && !(source == Source::CALENDAR && self.policy.dnd.calendar_breaks_through)
     }
 
     /// What `source` plays and how loud (0.0 to 1.0), or nothing (NOTIF-121, NOTIF-123).

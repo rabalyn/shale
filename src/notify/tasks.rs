@@ -37,7 +37,7 @@ pub fn items(tasks: &[(PathBuf, Task)], today: &str, is_new: impl Fn(&str) -> bo
         [(rel, task, _)] => {
             let note = rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let title = crate::panels::strip_due(&task.text);
-            Some(Incoming { source: Source::Tasks, place: Place { account: None, name: note }, who: None, title: Some(title), count: 1, target: Target::NoteLine { rel: crate::vault::rel_to_string(rel), line: task.line }, keys })
+            Some(Incoming { source: Source::TASKS, place: Place { account: None, name: note }, who: None, title: Some(title), count: 1, target: Target::NoteLine { rel: crate::vault::rel_to_string(rel), line: task.line }, keys })
         }
         many => {
             let overdue = many.iter().filter(|(_, t, _)| t.due.as_deref().is_some_and(|d| d < today)).count();
@@ -48,7 +48,7 @@ pub fn items(tasks: &[(PathBuf, Task)], today: &str, is_new: impl Fn(&str) -> bo
                 (n, 0) => format!("{n} {} due today", word(n)),
                 (n, o) => format!("{n} {} due today, {o} overdue", word(n)),
             };
-            Some(Incoming { source: Source::Tasks, place: Place { account: None, name: "Tasks".into() }, who: None, title: Some(title), count: many.len(), target: Target::Tasks, keys })
+            Some(Incoming { source: Source::TASKS, place: Place { account: None, name: "Tasks".into() }, who: None, title: Some(title), count: many.len(), target: Target::Tasks, keys })
         }
     }
 }
@@ -61,7 +61,7 @@ impl ShaleApp {
             self.notify.tasks_seen = TasksSeen::default();
             return;
         };
-        if !Source::Tasks.policy(&self.notify.policy).enabled {
+        if !Source::TASKS.policy(&self.notify.policy).enabled {
             // switched on again later: look again at once
             self.notify.tasks_seen = TasksSeen::default();
             return;

@@ -1972,7 +1972,7 @@ mod tests {
         w.press(Key::Tab, Modifiers::NONE);
         assert_eq!(solo(&w), None, "the old key does nothing");
         w.press(Key::S, CTRL_ALT);
-        assert_eq!(solo(&w), Some(crate::search_sources::Kind::Notes));
+        assert_eq!(solo(&w), Some(crate::search_sources::Kind::NOTES));
     }
 
     // spec: NAV-055

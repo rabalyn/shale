@@ -1064,25 +1064,25 @@ mod tests {
     fn cfg_067_the_search_settings_default_to_all_sources_round_trip_and_load_from_old_files() {
         use crate::search_sources::{Kind, Prefixes, SearchConfig, Selection};
         let c = Config::default();
-        assert_eq!((c.search.prefixes(), c.search.selection()), (Prefixes::default(), Selection::ALL));
+        assert_eq!((c.search.prefixes(), c.search.selection()), (Prefixes::default(), Selection::all()));
         let (old, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
         assert_eq!(old.search, SearchConfig::default(), "a file from before: f, m, s and all sources");
         assert_eq!(old.version, 3, "a new field with a default needs no migration (CFG-001)");
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"search": {"sources": ["mail"]}}"#).unwrap();
-        assert_eq!((c.search.selection(), c.search.prefix_notes.as_str()), (Selection::only(Kind::Mail), "f"), "a missing field takes its default");
+        assert_eq!((c.search.selection(), c.search.prefix_notes.as_str()), (Selection::only(Kind::MAIL), "f"), "a missing field takes its default");
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"search": {"sources": []}}"#).unwrap();
-        assert_eq!(c.search.selection(), Selection::ALL, "an empty list reads as all sources");
+        assert_eq!(c.search.selection(), Selection::all(), "an empty list reads as all sources");
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"search": "everything"}"#).unwrap();
         assert_eq!(c.search, SearchConfig::default(), "a value of the wrong shape loads as the default");
         // the file: TOML and back
         let mut c = Config::default();
         c.search.prefix_notes = "n".into();
-        c.search.set_selection(Selection::only(Kind::Notes).toggled(Kind::Posts).unwrap());
+        c.search.set_selection(Selection::only(Kind::NOTES).toggled(Kind::POSTS).unwrap());
         let text = text::to_toml(&c);
         assert!(text.contains("[search]") && text.contains("prefix_notes = \"n\"") && text.contains("sources = [\"notes\", \"posts\"]"), "{text}");
         let (back, _) = Config::parse_text(&text).unwrap();
         assert_eq!(back.search, c.search);
-        assert_eq!(back.search.selection().kinds().collect::<Vec<_>>(), [Kind::Notes, Kind::Posts]);
+        assert_eq!(back.search.selection().kinds().collect::<Vec<_>>(), [Kind::NOTES, Kind::POSTS]);
     }
 
     // spec: QUERY-026, CFG-001
@@ -1091,7 +1091,7 @@ mod tests {
         assert!(!Config::default().search.advanced, "the form to start with");
         let (old, _) = crate::vault_state::parse::<Config>(br#"{"search": {"sources": ["mail"]}}"#).unwrap();
         assert!(!old.search.advanced, "a file from before has the form, and its other keys are kept");
-        assert_eq!(old.search.selection(), crate::search_sources::Selection::only(crate::search_sources::Kind::Mail));
+        assert_eq!(old.search.selection(), crate::search_sources::Selection::only(crate::search_sources::Kind::MAIL));
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"search": {"advanced": true}}"#).unwrap();
         assert!(c.search.advanced);
         let mut c = Config::default();

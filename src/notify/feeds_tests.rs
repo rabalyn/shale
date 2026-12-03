@@ -100,7 +100,7 @@ fn notif_101_a_check_posts_the_new_entries_but_not_the_backlog_and_a_post_pings_
     check_finds(&mut w, vec![notice("12", Kind::Reply, "bo", "n2", true), notice("11", Kind::Mention, "ann", "n1", true)]);
     assert_eq!(titles(&w), ["BO: replied to you", "ANN: mentioned you"]);
     let e = w.app.notify.entries().last().unwrap().clone();
-    assert_eq!((e.source, e.place.label()), (Source::Feeds, format!("Notifications ({})", demo::account().account.handle)));
+    assert_eq!((e.source, e.place.label()), (Source::FEEDS, format!("Notifications ({})", demo::account().account.handle)));
     // the same notification found again (a reload of the feed) does not ping again
     load_backlog(&mut w, vec![]);
     w.app.notify.feeds_seen = Default::default();
@@ -192,7 +192,7 @@ fn notif_044_a_feed_notification_opens_its_post_and_a_bundle_opens_the_feed_in_i
     let home_at = w.app.tabbar.tabs.iter().position(|t| matches!(&t.view, View::Social(Some(f)) if f.feed == "home")).expect("the Home tab");
     assert_ne!(w.app.tabbar.active, home_at);
     let bundle =
-        Incoming { source: Source::Feeds, place: Place { account: None, name: "Home".into() }, who: None, title: Some("2 new posts".into()), count: 2, target: Target::Feed { account: account.clone(), feed: "home".into() }, keys: vec![] };
+        Incoming { source: Source::FEEDS, place: Place { account: None, name: "Home".into() }, who: None, title: Some("2 new posts".into()), count: 2, target: Target::Feed { account: account.clone(), feed: "home".into() }, keys: vec![] };
     w.app.notify.post(bundle, false);
     let id = w.app.notify.entries().next().unwrap().id;
     w.app.notify_open(id);
@@ -210,7 +210,7 @@ fn notif_044_a_feed_notification_opens_its_post_and_a_bundle_opens_the_feed_in_i
 fn notif_044_the_feeds_tab_of_that_feed_in_the_active_tab_counts_as_showing_it() {
     let mut w = window("044-showing");
     let home_at = w.app.tabbar.tabs.iter().position(|t| matches!(t.view, View::Social(_))).unwrap();
-    let bundle = |feed: &str| Incoming { source: Source::Feeds, place: Place { account: None, name: "x".into() }, who: None, title: None, count: 1, target: Target::Feed { account: account_id(), feed: feed.into() }, keys: vec![] };
+    let bundle = |feed: &str| Incoming { source: Source::FEEDS, place: Place { account: None, name: "x".into() }, who: None, title: None, count: 1, target: Target::Feed { account: account_id(), feed: feed.into() }, keys: vec![] };
     // the Tasks tab is in front: not showing
     w.app.notify_post(bundle("home"));
     assert_eq!(w.app.notify.entries().count(), 1);

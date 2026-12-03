@@ -462,7 +462,7 @@ fn focus_013_the_sound_file_and_the_picture_are_picked_with_the_one_file_picker_
 }
 
 fn timer_entries(w: &W) -> Vec<(String, Option<String>, crate::notify::Target)> {
-    w.app.notify.entries().filter(|n| n.source == crate::notify::Source::Timer).map(|n| (n.place.name.clone(), n.title.clone(), n.target.clone())).collect()
+    w.app.notify.entries().filter(|n| n.source == crate::notify::Source::TIMER).map(|n| (n.place.name.clone(), n.title.clone(), n.target.clone())).collect()
 }
 
 // spec: FOCUS-016, NOTIF-111
@@ -523,7 +523,7 @@ fn focus_016_every_phase_end_has_its_own_key_and_the_key_holds_no_text_but_the_p
     let c = super::ui::notification_of(&m.tick(T0 + 50).unwrap());
     assert!(a.keys != b.keys && b.keys != c.keys && a.keys != c.keys, "{:?} {:?} {:?}", a.keys, b.keys, c.keys);
     assert_eq!(a.keys, [format!("timer:Study:0:0:{}", T0 + 10)]);
-    assert_eq!((a.source, a.count, a.who.clone()), (crate::notify::Source::Timer, 1, None));
+    assert_eq!((a.source, a.count, a.who.clone()), (crate::notify::Source::TIMER, 1, None));
 }
 
 // spec: FOCUS-016, NOTIF-111
@@ -534,7 +534,7 @@ fn focus_016_a_click_on_the_notification_shows_the_widget() {
     w.app.focus.start(&w.app.cfg.focus_timer, T0);
     w.at(T0 + 10);
     w.frames(4);
-    let id = w.app.notify.entries().find(|n| n.source == crate::notify::Source::Timer).expect("posted").id;
+    let id = w.app.notify.entries().find(|n| n.source == crate::notify::Source::TIMER).expect("posted").id;
     assert_ne!(w.app.side.layout.views[0].active, crate::sidebar::Item::Panel(RightPanel::FocusTimer));
     w.app.notify_open(id);
     w.frames(3);

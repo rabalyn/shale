@@ -44,7 +44,7 @@ fn chat_176_a_new_message_posts_room_and_sender_once_never_its_text_and_a_click_
     let got: Vec<Notification> = app.notify.entries().cloned().collect();
     assert_eq!(got.len(), 1, "{got:?}");
     let n = &got[0];
-    assert_eq!(n.source, Source::Chat);
+    assert_eq!(n.source, Source::CHAT);
     assert_eq!((n.place.account.as_deref(), n.place.name.as_str(), n.who.as_deref(), n.title.as_deref()), (Some("ADA"), "R", Some("Ben"), None));
     assert_eq!(n.target, Target::Chat { account: id.clone(), room: ROOM.into(), event: Some("$n".into()), thread: None });
     assert!(!format!("{n:?}").contains("SECRET"), "NOTIF-011: never the text");
