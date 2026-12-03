@@ -61,14 +61,15 @@ impl Children {
     /// connected and waits for the person's answer. What it answers is not read (the window shows the effect).
     pub fn spawn_mcp(&mut self, line: &str) -> Result<(), String> {
         let exe = std::env::current_exe().map_err(|e| format!("the program cannot be found: {e}"))?;
-        let mut command = Command::new(exe);
+        let mut command = crate::program::unconfined(exe, crate::program::Why::ScriptSecondProcess);
         command.arg("mcp");
         self.spawn(command, line)
     }
 
     /// Start `command` with `line` on its standard input, kept open; its output is dropped.
     fn spawn(&mut self, mut command: Command, line: &str) -> Result<(), String> {
-        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().map_err(|e| format!("could not start {:?}: {e}", command.get_program()))?;
+        command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit());
+        let mut child = crate::program::spawn(&mut command).map_err(|e| format!("could not start {:?}: {e}", command.get_program()))?;
         let Some(mut stdin) = child.stdin.take() else {
             let _ = child.kill();
             return Err("the process has no standard input".into());
@@ -138,7 +139,7 @@ mod tests {
         let d = test_dir::TestDir::new("script-live-spawn");
         let out = d.join("got.txt");
         let mut children = Children::default();
-        let mut cat = Command::new("sh");
+        let mut cat = crate::program::unconfined("sh", crate::program::Why::TestOnly);
         cat.arg("-c").arg(format!("head -n 1 > '{}'; cat >/dev/null", out.display()));
         children.spawn(cat, "{\"hello\":1}").unwrap();
         let t0 = std::time::Instant::now();
@@ -150,7 +151,7 @@ mod tests {
         assert!(children.0[0].0.try_wait().unwrap().is_none());
         drop(children);
         // a program that does not exist is an error naming it
-        let err = Children::default().spawn(Command::new(d.join("no-such-program")), "x").unwrap_err();
+        let err = Children::default().spawn(crate::program::unconfined(d.join("no-such-program"), crate::program::Why::TestOnly), "x").unwrap_err();
         assert!(err.contains("could not start") && err.contains("no-such-program"), "{err}");
     }
 }

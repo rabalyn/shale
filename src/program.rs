@@ -17,6 +17,8 @@ pub enum Why {
     OpensForTheUser,
     /// Shale replaces or starts itself again (the updater, the relaunch)
     InstallsShale,
+    /// a second Shale that a `--keys` script of the UI tests starts (`shale mcp`, DEV-104): our own binary, in the fence of the test run
+    ScriptSecondProcess,
     /// a tool of the person's own that needs their home and their keys (`ssh-keygen`, `ssh-add`, `secret-tool`, the host key probe)
     UsersOwnTool,
     /// a setting of the system (`reg`, `xcode-select`, `taskkill`)
