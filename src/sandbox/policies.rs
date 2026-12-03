@@ -274,7 +274,14 @@ pub fn mermaid_layout(exe: &Path, cache_home: &Path) -> Policy {
 
 // ---------------------------------------------------------------- extension helpers (EXT-031)
 
-/// An extension's helper process `shale-source-<id>` (EXT-001, EXT-031): reads the system and its own install folder
+/// `read` without `/Volumes`, which macOS lists among the system folders: it holds the person's other drives and disk images,
+/// so only a program of theirs that sits there (its install folder, kept separately) may read it (EXT-069).
+#[cfg(test)]
+fn without_volumes(read: Vec<PathBuf>) -> Vec<PathBuf> {
+    read.into_iter().filter(|r| r != Path::new("/Volumes")).collect()
+}
+
+/// An extension's helper process `shale-source-<id>` (EXT-001, EXT-031): reads the system (not `/Volumes`) and its own install folder
 /// (`exe`'s), reads and writes only its data folder `data` (`<data>/shale/addons/<id>/`, EXT-022); no vault, no note,
 /// no configuration or key of Shale, no unix socket, no other process (the seccomp filter), an empty environment (the
 /// caller adds the few variables a helper gets). The network is the manifest's `capabilities.network` (EXT-009):
@@ -283,9 +290,12 @@ pub fn mermaid_layout(exe: &Path, cache_home: &Path) -> Policy {
 #[cfg(test)]
 pub fn extension_helper(exe: &Path, data: &Path, network: bool, ports: &[u16]) -> Policy {
     let mut p = base(exe);
+    p.read = without_volumes(p.read);
     let data = std::path::absolute(data).unwrap_or_else(|_| data.to_path_buf());
     p.read.push(data.clone());
-    p.write.push(data);
+    p.write.push(data.clone());
+    // on Windows the container's permission on this folder is kept for good, not given and taken off per run (EXT-068)
+    p.kept.push(data);
     p.network = network;
     p.ports = if network { ports.to_vec() } else { Vec::new() };
     p.env = Env::Clean(Vec::new());

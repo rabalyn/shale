@@ -1,8 +1,8 @@
 //! The command line of the Windows trampoline (SEC-060, ADR-0055): `shale --confine-exec [--write <folder>]…
 //! [--memory <bytes>] [--cpu <seconds>] -- <program> <arguments…>` for the low integrity level, and
-//! `shale --confine-exec --appcontainer [--net] [--grant <kind> <path>]… [--memory <bytes>] [--cpu <seconds>] --
-//! <program> <arguments…>` for the AppContainer (ADR-0055, SEC-B14: the permissions the container's SID gets, and
-//! whether it has the network). `std::process::Command` cannot start a program
+//! `shale --confine-exec --appcontainer [--net] [--grant <kind> <path>]… [--keep <folder>]… [--memory <bytes>] [--cpu <seconds>] --
+//! <program> <arguments…>` for the AppContainer (ADR-0055, SEC-B14: the permissions the container's SID gets, the folders
+//! whose permission stays (EXT-068), and whether it has the network). `std::process::Command` cannot start a program
 //! with a token of its own, so [`crate::program::confined`] starts Shale again with these arguments and the
 //! trampoline lowers its own token before it starts the program (`sandbox/windows.rs`). Pure text and paths, so
 //! every system tests the encoding; only Windows uses it outside the tests.
@@ -27,6 +27,9 @@ pub struct Spec {
     pub private_network: bool,
     /// the permissions the AppContainer's SID gets for the run
     pub grants: Vec<Grant>,
+    /// the folders whose permission for the AppContainer's SID stays after the run: the trampoline checks it is there at
+    /// each start and puts it back when it is missing (`Policy::kept`, EXT-068)
+    pub keep: Vec<PathBuf>,
     /// the memory one process may commit, in bytes
     pub memory: Option<u64>,
     /// the CPU seconds all processes of the job may use up
@@ -107,6 +110,9 @@ pub fn encode_appcontainer(policy: &Policy, grants: &[Grant]) -> Vec<OsString> {
     for g in grants {
         args.extend([OsString::from("--grant"), g.kind().into(), g.path.clone().into_os_string()]);
     }
+    for k in appcontainer::kept_of(policy) {
+        args.extend([OsString::from("--keep"), k.into_os_string()]);
+    }
     args.extend(limits(policy));
     args.push("--".into());
     args
@@ -170,6 +176,7 @@ fn parse(args: &[OsString]) -> Result<Invocation, String> {
         let number = || value.to_str().and_then(|v| v.parse::<u64>().ok()).ok_or_else(|| format!("{opt} needs a number"));
         match opt {
             "--write" => spec.write.push(PathBuf::from(value)),
+            "--keep" => spec.keep.push(PathBuf::from(value)),
             "--memory" => spec.memory = Some(number()?),
             "--cpu" => spec.cpu_secs = Some(number()?),
             _ => return Err(format!("unknown option {}", args[i].to_string_lossy())),
@@ -244,6 +251,28 @@ mod tests {
             std::os::unix::fs::symlink(&sibling, temp.join("link")).unwrap();
             assert!(!ok(&[temp.join("link")]) && !ok(&[temp.join("link").join("new")]), "a link out of temp fails, also for a folder below it");
         }
+    }
+
+    // spec: EXT-068
+    #[test]
+    fn ext_068_a_kept_folder_goes_to_the_trampoline_as_keep_and_not_as_a_grant_and_comes_back_the_same() {
+        let dir = test_dir::TestDir::new("trampoline-keep");
+        let data = dir.join("data").join("shale").join("addons").join("mail");
+        let bin = dir.join("bin");
+        let policy = Policy { read: vec![data.clone()], write: vec![PathBuf::from("/dev/null"), data.clone()], kept: vec![data.clone()], network: true, ports: vec![443], ..Policy::default() };
+        let grants = [Grant { path: bin.clone(), write: false, tree: true }];
+        let mut args = encode_appcontainer(&policy, &grants);
+        assert!(args.windows(2).any(|w| w[0] == "--keep" && w[1] == data.as_os_str()), "{args:?}");
+        assert!(!args.windows(3).any(|w| w[0] == "--grant" && w[2] == data.as_os_str()), "a kept folder is no permission of the run: {args:?}");
+        args.push("helper.exe".into());
+        let got = decode(&args).expect("a trampoline start").expect("valid");
+        assert_eq!(got.spec.keep, vec![data], "the folder comes through");
+        assert_eq!(got.spec.grants, grants.to_vec());
+        assert!(got.spec.appcontainer && got.spec.network);
+        // a write folder that is not kept is not passed on, and the option needs its value
+        let plain = Policy { write: vec![dir.join("w")], ..Policy::default() };
+        assert!(decode(&encode_appcontainer(&plain, &[]).into_iter().chain([OsString::from("p")]).collect::<Vec<_>>()).unwrap().unwrap().spec.keep.is_empty());
+        assert!(decode(&os(&[FLAG, "--appcontainer", "--keep"])).expect("a trampoline start").is_err());
     }
 
     // spec: SEC-060

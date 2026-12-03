@@ -38,7 +38,7 @@ impl Pc {
     /// [`Pc::mode`] with the count of entries and the test for "the permissions of this file can be changed" given.
     fn mode_where(&self, policy: &Policy, program: Option<&Path>, install: &[PathBuf], unavailable: Option<&str>, entries: &dyn Fn(&Path, usize) -> usize, can_grant: &dyn Fn(&Path) -> bool) -> Mode {
         let (temp, profile) = (self.p("temp"), self.p("profile"));
-        let facts = Facts { temp: &temp, profile: Some(&profile), system_roots: &self.roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program, install, unavailable, entries, can_grant };
+        let facts = Facts { temp: &temp, profile: Some(&profile), system_roots: &self.roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program, install, unavailable, entries, can_grant, data_root: None };
         decide(policy, &facts)
     }
 }
@@ -458,7 +458,8 @@ fn sec_060_an_unknown_profile_folder_means_no_container_and_no_grant_is_checked_
     let (temp, profile) = (pc.p("temp"), pc.p("profile"));
     let policy = Policy::default();
     let mode = |p: Option<&Path>| {
-        let facts = Facts { temp: &temp, profile: p, system_roots: &pc.roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program: Some(&exe), install: &[], unavailable: None, entries: &count_entries, can_grant: &|_| true };
+        let facts =
+            Facts { temp: &temp, profile: p, system_roots: &pc.roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program: Some(&exe), install: &[], unavailable: None, entries: &count_entries, can_grant: &|_| true, data_root: None };
         decide(&policy, &facts)
     };
     for none in [None, Some(Path::new(""))] {
@@ -486,4 +487,113 @@ fn sec_064_the_mermaid_helper_with_its_windows_font_cache_below_temp_is_confined
     std::fs::create_dir_all(&elsewhere).unwrap();
     let mode = pc.mode(&crate::sandbox::policies::mermaid_layout(&exe, &elsewhere), Some(&exe), &[], None);
     assert!(matches!(mode, Mode::Unconfined { .. }), "{mode:?}");
+}
+
+// ---------------------------------------------------------------- the kept data folder of an extension (EXT-068)
+
+fn mode_in(pc: &Pc, policy: &Policy, exe: &Path, data_root: Option<&Path>, can_grant: &dyn Fn(&Path) -> bool) -> Mode {
+    let (temp, profile) = (pc.p("temp"), pc.p("profile"));
+    let facts = Facts { temp: &temp, profile: Some(&profile), system_roots: &pc.roots, exists: &|p| p.exists(), is_dir: &|p| p.is_dir(), program: Some(exe), install: &[], unavailable: None, entries: &count_entries, can_grant, data_root };
+    decide(policy, &facts)
+}
+
+/// An extension helper's policy as `policies::extension_helper` makes it, without the system folders of the computer the test runs on.
+fn extension_policy(data: &Path, network: bool, ports: Vec<u16>) -> Policy {
+    Policy { read: vec![data.to_path_buf()], write: vec![PathBuf::from("/dev/null"), data.to_path_buf()], kept: vec![data.to_path_buf()], network, ports, ..Policy::default() }
+}
+
+// spec: EXT-068
+#[test]
+fn ext_068_only_the_folder_below_addons_of_the_data_folder_may_keep_a_permission() {
+    let pc = Pc::new("ac-kept-refusal");
+    let (root, addons) = (pc.p("data"), pc.p("data/shale/addons"));
+    let mail = addons.join("mail");
+    std::fs::create_dir_all(mail.join("deeper")).unwrap();
+    std::fs::create_dir_all(pc.p("elsewhere/shale/addons/mail")).unwrap();
+    let refused = |p: &Path| kept_refusal(p, Some(&root)).unwrap_or_else(|| panic!("{} is accepted", p.display()));
+    assert_eq!(kept_refusal(&mail, Some(&root)), None, "the extension's own folder");
+    assert_eq!(kept_refusal(&addons.join("not-yet-made"), Some(&root)), None, "a folder to be made counts by its place");
+    assert!(refused(&mail.join("deeper")).contains("shale/addons/<id>"), "a folder inside it is not the folder");
+    for bad in [addons.clone(), root.join("shale"), root.clone(), pc.p("profile/Documents"), pc.p("elsewhere/shale/addons/mail"), pc.p("temp/work"), addons.join("Mail Two"), addons.join("mail.v2"), mail.join("..").join("mail").join("..")] {
+        refused(&bad);
+    }
+    assert!(refused(Path::new("relative")).contains("not an absolute path"));
+    assert!(kept_refusal(&mail, None).unwrap().contains("not known") && kept_refusal(&mail, Some(Path::new(""))).unwrap().contains("not known"), "without a data folder nothing can be told from the person's");
+    assert_eq!(kept_refusal(&root.join("SHALE").join("Addons").join("mail"), Some(&root)), None, "file names on Windows have no case");
+    assert!(check_kept(std::slice::from_ref(&mail), Some(&root)).is_ok() && check_kept(&[mail, pc.p("profile")], Some(&root)).is_err(), "one bad folder fails the start");
+    // a link out of the addons folder to a folder that is not an extension's does not pass (making one needs a right on Windows; the Unix test is enough for the rule)
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(pc.p("profile/Documents"), addons.join("evil")).unwrap();
+        refused(&addons.join("evil"));
+    }
+}
+
+// spec: EXT-068
+#[test]
+fn ext_068_an_extension_with_a_data_folder_gets_the_container_and_the_folder_is_kept_not_granted_per_run() {
+    let pc = Pc::new("ac-kept-container");
+    let (root, data) = (pc.p("data"), pc.p("data/shale/addons/mail"));
+    std::fs::create_dir_all(&data).unwrap();
+    let exe = pc.file("tools/ffmpeg/bin/shale-source-mail.exe");
+    let policy = extension_policy(&data, false, vec![]);
+    assert_eq!(kept_of(&policy), vec![data.clone()], "`/dev/null` is no folder here");
+    let mode = mode_in(&pc, &policy, &exe, Some(&root), &|_| true);
+    let Mode::AppContainer { grants: got, capabilities } = mode else { panic!("not the container: {mode:?}") };
+    assert!(capabilities.is_empty(), "no network capability without the manifest's network");
+    // its install folder is read; its data folder is no per-run permission (that would come off at the end of the run)
+    assert_eq!(got, vec![grant(pc.p("tools/ffmpeg/bin"), false, true)]);
+}
+
+// spec: EXT-068
+#[test]
+fn ext_068_a_write_folder_that_is_not_kept_still_rules_the_container_out_and_a_bad_kept_folder_does_too() {
+    let pc = Pc::new("ac-kept-other");
+    let (root, data) = (pc.p("data"), pc.p("data/shale/addons/mail"));
+    std::fs::create_dir_all(&data).unwrap();
+    let exe = pc.file("tools/ffmpeg/bin/shale-source-mail.exe");
+    let why = |m: Mode| match m {
+        Mode::Unconfined { why } => why,
+        other => panic!("not unconfined: {other:?}"),
+    };
+    let not_kept = Policy { kept: vec![], ..extension_policy(&data, false, vec![]) };
+    assert!(why(mode_in(&pc, &not_kept, &exe, Some(&root), &|_| true)).contains("not a temporary folder"), "the folder is written but not kept: as before");
+    let documents = pc.p("profile/Documents");
+    let wrong = Policy { read: vec![], write: vec![documents.clone()], kept: vec![documents], ..Policy::default() };
+    assert!(why(mode_in(&pc, &wrong, &exe, Some(&root), &|_| true)).contains("shale/addons/<id>"), "a person's folder cannot be kept, whatever the policy says");
+    assert!(why(mode_in(&pc, &extension_policy(&data, false, vec![]), &exe, None, &|_| true)).contains("not known"));
+    let both = Policy { write: vec![data.clone(), pc.p("data")], ..extension_policy(&data, false, vec![]) };
+    assert!(why(mode_in(&pc, &both, &exe, Some(&root), &|_| true)).contains("not a temporary folder"), "a second, plain write folder is judged as before");
+}
+
+// spec: EXT-068
+#[test]
+fn ext_068_the_other_refusals_of_the_container_stay_for_an_extension() {
+    let pc = Pc::new("ac-kept-refusals");
+    let (root, data) = (pc.p("data"), pc.p("data/shale/addons/mail"));
+    std::fs::create_dir_all(&data).unwrap();
+    let exe = pc.file("tools/ffmpeg/bin/shale-source-mail.exe");
+    let low = |p: &Policy, can: &dyn Fn(&Path) -> bool| low_reason(mode_in(&pc, p, &exe, Some(&root), can));
+    assert!(low(&extension_policy(&data, true, vec![]), &|_| true).contains("any port"), "any port includes this computer");
+    assert!(low(&Policy { target: Target::Loopback, ..extension_policy(&data, true, vec![8080]) }, &|_| true).contains("127.0.0.1"));
+    assert!(low(&Policy { desktop: true, ..extension_policy(&data, false, vec![]) }, &|_| true).contains("desktop"));
+    assert!(low(&extension_policy(&data, false, vec![]), &|p| !under(p, &data)).contains("cannot give the container access to"), "a folder whose permissions the person cannot change");
+    let gone = pc.p("data/shale/addons/gone");
+    assert!(low(&extension_policy(&gone, false, vec![]), &|_| true).contains("is not there"));
+    // with named ports the network is the internet capability
+    let mode = mode_in(&pc, &extension_policy(&data, true, vec![443]), &exe, Some(&root), &|_| true);
+    assert!(matches!(mode, Mode::AppContainer { capabilities, .. } if capabilities == vec![Capability::InternetClient]));
+}
+
+// spec: EXT-068
+#[test]
+fn ext_068_an_entry_that_gives_less_or_reaches_no_children_is_made_again() {
+    let (object, container, only) = (0x1, 0x2, 0x8);
+    let need = 0b1110_0111;
+    assert!(entry_covers(need, object | container, need), "exactly what is needed, passed on to files and folders");
+    assert!(entry_covers(!0, object | container | 0x10, need), "more rights and other flag bits do no harm");
+    assert!(!entry_covers(need & !0b100, object | container, need), "one right missing");
+    assert!(!entry_covers(need, 0, need), "for the folder alone: new files would not get it");
+    assert!(!entry_covers(need, object, need) && !entry_covers(need, container, need), "files or folders alone");
+    assert!(!entry_covers(need, object | container | only, need), "for the children only: the folder itself has none");
 }
