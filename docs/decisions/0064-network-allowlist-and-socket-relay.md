@@ -1,4 +1,4 @@
-# ADR-0061: Each connector and extension reaches only its hosts: an allowlist in the core, redirects followed by the core, and a socket relay for confined programs
+# ADR-0064: Each connector and extension reaches only its hosts: an allowlist in the core, redirects followed by the core, and a socket relay for confined programs
 
 - **Status**: Proposed (2026-12-02; the owner agreed the design in chat, the owner accepts the record separately)
 - **Date**: 2026-12-02
