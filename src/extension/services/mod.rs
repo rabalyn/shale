@@ -11,6 +11,7 @@ use serde_json::Value;
 use shale_source_protocol::framing::{Request, RpcError, METHOD_NOT_FOUND};
 
 pub mod actions;
+pub mod adapter;
 pub mod banner;
 pub mod index;
 pub mod notify;
