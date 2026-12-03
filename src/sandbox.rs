@@ -67,6 +67,11 @@ pub struct Policy {
     /// and `privateNetworkClientServer` or the low integrity level; Linux and macOS ignore it (their confinement
     /// names ports, not networks)
     pub target: Target,
+    /// write folders (they are also in `write`) that Shale made for this program and that keep a permission of the Windows
+    /// AppContainer's SID for good, instead of getting a label or a permission that comes off when the run ends (EXT-068):
+    /// the data folder of an extension, `<data>/shale/addons/<id>`, exactly (`appcontainer::kept_refusal`). Only Windows
+    /// reads it; Linux and macOS keep the folder through `write` like any other
+    pub kept: Vec<PathBuf>,
 }
 
 /// What kind of address a connection of a policy with a network goes to (SEC-060, ADR-0055 "AppContainer (SEC-B14)").
@@ -176,6 +181,7 @@ pub fn launch(program: &OsStr, policy: &Policy) -> Launch {
 /// program is confined to its files: `false` where this system cannot (the program then runs as it is, and
 /// [`crate::program::confined`] raises the notice of SEC-061).
 pub fn arm(cmd: &mut Command, policy: &Policy, wrapped: bool) -> bool {
+    debug_assert!(policy.kept.iter().all(|k| policy.write.contains(k)), "a kept folder is a write folder too (EXT-068)");
     if let Env::Clean(keep) = &policy.env {
         cmd.env_clear();
         for name in keep {
@@ -575,9 +581,11 @@ mod imp {
     }
 
     /// Why no confinement is used for `policy`, when it is not: the label (or permission) for a write folder stays on that
-    /// folder, so only a temporary folder may get it.
+    /// folder, so only a temporary folder may get it, or a kept folder that is an extension's own (EXT-068).
     pub fn unconfined_reason(policy: &Policy) -> Option<String> {
-        appcontainer::write_reason(&appcontainer::meaningful(&policy.write), &std::env::temp_dir())
+        let kept = appcontainer::kept_of(policy);
+        let write: Vec<_> = appcontainer::meaningful(&policy.write).into_iter().filter(|w| !kept.contains(w)).collect();
+        appcontainer::write_reason(&write, &std::env::temp_dir()).or_else(|| kept.iter().find_map(|k| appcontainer::kept_refusal(k, crate::userdirs::data_dir().as_deref())))
     }
 
     /// `<this program> --confine-exec … -- <program>`; the arguments the caller adds come after the program.

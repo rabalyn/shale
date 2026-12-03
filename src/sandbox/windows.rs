@@ -83,6 +83,7 @@ pub fn mode_of(program: &OsStr, policy: &Policy) -> (Mode, Option<PathBuf>) {
     let roots: Vec<PathBuf> = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
     let install = exe.as_deref().map(policies::install_dirs).unwrap_or_default();
     let unavailable = container::profile_status().err();
+    let data_root = crate::userdirs::data_dir();
     let facts = Facts {
         temp: &temp,
         profile: profile.as_deref(),
@@ -94,6 +95,7 @@ pub fn mode_of(program: &OsStr, policy: &Policy) -> (Mode, Option<PathBuf>) {
         unavailable: unavailable.as_deref(),
         entries: &appcontainer::count_entries,
         can_grant: &can_change_dacl,
+        data_root: data_root.as_deref(),
     };
     (appcontainer::decide(policy, &facts), exe)
 }
