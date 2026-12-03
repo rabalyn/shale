@@ -1113,3 +1113,55 @@ fn dev_110_the_remote_fixtures_are_bare_repositories_without_hooks() {
     let empty = root().join("tests/ui/fixtures/remote-empty");
     assert!(!empty.join("refs/heads/main").exists(), "remote-empty has no commit");
 }
+
+/// The sections of `tests/ui/exports.conf` as (name, the lines of the section).
+fn exports_sections() -> Vec<(String, Vec<String>)> {
+    let text = std::fs::read_to_string(root().join("tests/ui/exports.conf")).unwrap();
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for line in text.lines() {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            out.push((name.to_string(), Vec::new()));
+        } else if let Some((_, lines)) = out.last_mut() {
+            lines.push(line.to_string());
+        }
+    }
+    out
+}
+
+// spec: DEV-119
+#[test]
+fn dev_119_the_site_fixture_has_a_fixed_vault_id_and_the_bare_remote_as_its_address_and_the_scenarios_read_the_tree_there() {
+    let vault = root().join("tests/ui/fixtures/site-publish-vault");
+    let id = std::fs::read_to_string(vault.join(".shale/history-id")).unwrap();
+    let id = id.trim();
+    assert!(id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit()), "the ID of the vault ({id}) is 32 hex digits, so the publish repository has a known place");
+    let settings = std::fs::read_to_string(vault.join(".shale/settings.json")).unwrap();
+    assert!(settings.contains("\"url\": \"/remote\"") && settings.contains("\"enabled\": true"), "{settings}");
+    assert!(!vault.join(".git").exists(), "a foreign .git is not trusted (SYNC-076)");
+    // every scenario that publishes there mounts a remote, puts the data folder inside the vault and looks where that leads
+    let sections = exports_sections();
+    let publishing: Vec<_> = sections.iter().filter(|(_, l)| l.iter().any(|x| x == "vault = site-publish-vault")).collect();
+    assert!(publishing.len() >= 3, "the scenarios of the site tree, the take-over and the cancel");
+    for (name, lines) in publishing {
+        assert!(lines.iter().any(|l| l.starts_with("remote = remote-")), "{name} has a file remote");
+        assert!(lines.iter().any(|l| l.starts_with("env = ") && l.contains("XDG_DATA_HOME=/vault/.data")), "{name} keeps the data folder in the vault");
+        let steps = lines.iter().find(|l| l.starts_with("steps = ")).unwrap();
+        assert!(steps.contains(&format!(".data/shale/vaults/{id}/publish/")), "{name} reads the publish repository of the vault ID");
+    }
+}
+
+// spec: DEV-120
+#[test]
+fn dev_120_the_pretend_tex_of_the_tex_fixture_is_the_one_of_the_screenshots_and_a_scenario_makes_it_the_managed_tex() {
+    let bin = "shale/texlive/bin/x86_64-linux";
+    let ours = root().join("tests/ui/fixtures/export-tex-vault/.texdata").join(bin);
+    let theirs = root().join("docs/screenshots/fixtures/fake-tex/data").join(bin);
+    for name in ["lualatex", "biber", "kpsewhich"] {
+        assert_eq!(std::fs::read(ours.join(name)).unwrap(), std::fs::read(theirs.join(name)).unwrap(), "{name} is the file of the screenshots (TEX-034)");
+        assert_ne!(std::fs::metadata(ours.join(name)).unwrap().permissions().mode() & 0o111, 0, "{name} can be run");
+    }
+    assert!(root().join("tests/ui/fixtures/export-tex-vault/templates/tex/tuda/kinds/pub.toml").is_file(), "the set of the note");
+    let sections = exports_sections();
+    let (_, lines) = sections.iter().find(|(n, _)| n == "latex-export-compiles-with-the-pretend-tex-and-writes-the-pdf").expect("the scenario");
+    assert!(lines.iter().any(|l| l == "vault = export-tex-vault") && lines.iter().any(|l| l == "env = SHALE_FAKE_DATA_DIR=/vault/.texdata"));
+}

@@ -233,6 +233,43 @@ impl Drop for Children {
     }
 }
 
+/// The environment variable that slows the background jobs of a script run down (DEV-117): its value is the delay in milliseconds, 1 to
+/// [`MAX_JOB_DELAY_MS`], that every task the indicator lists at once (an export, a publish, an import) waits before it starts, so a script can look at
+/// the running task and cancel it. The test runner sets it for a scenario (`env = SHALE_UI_SLOW_JOBS=4000`); it is never set in a normal run.
+pub const SLOW_JOBS: &str = "SHALE_UI_SLOW_JOBS";
+/// The longest delay a run may ask for.
+pub const MAX_JOB_DELAY_MS: u64 = 60_000;
+
+static JOB_DELAY: std::sync::OnceLock<Option<std::time::Duration>> = std::sync::OnceLock::new();
+
+/// The delay a value asks for: a whole number of milliseconds from 1 to the limit, only in a script run (`--screenshot` with `--keys`).
+fn job_delay_of(value: Option<&str>, screenshot: bool, keys: bool) -> Option<std::time::Duration> {
+    let ms: u64 = value.filter(|_| screenshot && keys)?.trim().parse().ok()?;
+    (1..=MAX_JOB_DELAY_MS).contains(&ms).then(|| std::time::Duration::from_millis(ms))
+}
+
+/// Read `SHALE_UI_SLOW_JOBS` once, at the start of the program (DEV-117); a second call changes nothing.
+pub fn init_job_delay(screenshot: bool, keys: bool) {
+    let _ = JOB_DELAY.set(job_delay_of(std::env::var(SLOW_JOBS).ok().as_deref(), screenshot, keys));
+}
+
+/// The delay of the jobs of this run, if the run asked for one (DEV-117).
+pub fn job_delay() -> Option<std::time::Duration> {
+    JOB_DELAY.get().copied().flatten()
+}
+
+/// Wait up to `delay`, looking every 20 ms whether `cancelled` says so, and return at once when it does (DEV-117).
+pub fn wait_unless_cancelled(delay: std::time::Duration, cancelled: impl Fn() -> bool) {
+    let end = std::time::Instant::now() + delay;
+    while !cancelled() {
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        std::thread::sleep(left.min(std::time::Duration::from_millis(20)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,6 +292,44 @@ mod tests {
         assert!(!keeps_instance(true, true) && !keeps_instance(true, false) && !keeps_instance(false, true), "no variable in the tests: none does");
         assert!(asked(Some("1"), true, true) && !asked(Some("1"), true, false), "a screenshot without a script never does");
         assert_ne!(KEEP_CONFIG, SCRIPT_INSTANCE, "the two are asked for apart");
+    }
+
+    // spec: DEV-117
+    #[test]
+    fn dev_117_the_job_delay_is_only_for_a_script_run_and_a_number_of_milliseconds_within_the_limit() {
+        use std::time::Duration;
+        assert_eq!(job_delay_of(Some("4000"), true, true), Some(Duration::from_millis(4000)));
+        assert_eq!(job_delay_of(Some(" 1 "), true, true), Some(Duration::from_millis(1)));
+        assert_eq!(job_delay_of(Some("60000"), true, true), Some(Duration::from_secs(60)));
+        for bad in ["0", "60001", "-5", "4s", "", "1.5"] {
+            assert_eq!(job_delay_of(Some(bad), true, true), None, "{bad:?}");
+        }
+        assert_eq!([job_delay_of(Some("10"), true, false), job_delay_of(Some("10"), false, true), job_delay_of(None, true, true)], [None, None, None]);
+        assert!(job_delay().is_none(), "no run of the tests asks for one");
+    }
+
+    // spec: DEV-117
+    #[test]
+    fn dev_117_the_wait_ends_at_its_time_or_when_the_request_to_stop_comes() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        wait_unless_cancelled(Duration::from_millis(120), || false);
+        assert!(start.elapsed() >= Duration::from_millis(120), "it waited its time");
+        let flag = AtomicBool::new(true);
+        let start = Instant::now();
+        wait_unless_cancelled(Duration::from_secs(30), || flag.load(Ordering::SeqCst));
+        assert!(start.elapsed() < Duration::from_secs(5), "a request that is there ends it at once");
+        let flag = std::sync::Arc::new(AtomicBool::new(false));
+        let setter = flag.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            setter.store(true, Ordering::SeqCst);
+        });
+        let start = Instant::now();
+        wait_unless_cancelled(Duration::from_secs(30), || flag.load(Ordering::SeqCst));
+        assert!(start.elapsed() < Duration::from_secs(5), "a request that comes while it waits ends it");
+        t.join().unwrap();
     }
 
     // spec: DEV-105

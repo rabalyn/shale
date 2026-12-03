@@ -72,9 +72,17 @@ The checks of a script (DEV-080, DEV-081) are what make a scenario a test:
 - `expect:@label`, `absent:@label`, `waitfor:@label` (the label is drawn / is not; tried again until `timeout:N`, default 20 s)
 - `expect-config:text`, `absent-config:text` check the settings file of the profile (`\n` in the text is a line break); `write-config:text` replaces it, as another program would (CFG-013). They need `config` (DEV-102)
 - `expect-file:path`, `expect-file:path~text`, `absent-file:path` (a vault-relative path with `/`), `absent-file:path~text` (the file exists and does not hold the text; a missing file fails it, so use `absent-file:path` for no file)
+- `expect-pdf:path~text`, `absent-pdf:path~text` check the **text of the pages** of a PDF of the built-in export (DEV-116): its deflated page streams are read back, so the words of a note can be checked (`expect-pdf:exports/Report.pdf~Numbers`). The text must stand on one line of the page; the Typst engine (glyph numbers) and text drawn as outlines (math, the hand-drawn font) give none. A missing file fails `absent-pdf`
 - a `|` inside a step is written `\|` (`text:[[a\|b]]`, `expect-file:T.md~\| a \| b \|`) and a backslash `\\`; a backslash before another character stays as it is (DEV-081)
 - `timeout:N` sets the timeout of the waits and checks after it; `dump` lists every drawn text to the log, to find a label
 - `wait:N` only waits: it does not repaint the window, so a result that arrives meanwhile may be missing from the picture; wait for a label with `waitfor:@…` instead
+
+Past the dialogs of an export (DEV-117 to DEV-120, #965, `exports.conf` has the examples):
+
+- **Word**: the image has the real pandoc at `/opt/pandoc/pandoc`, not on the default `PATH` (a run finds none). `env = PATH=/opt/pandoc:/usr/local/bin:/usr/bin:/bin` makes it found; a .docx is checked by its zip names (`expect-file:exports/Report.docx~word/document.xml`).
+- **Site**: `vault = site-publish-vault` (publish address `/remote`, a fixed vault ID) with `remote = remote-empty` (or `remote-notes`, a branch of another author) and `env = XDG_DATA_HOME=/vault/.data` puts the publish repository inside the vault: the site is `.data/shale/vaults/<id>/publish/content/…` (the ID is in `.shale/history-id` of the fixture). The remote itself cannot be read.
+- **LaTeX**: `vault = export-tex-vault` and `env = SHALE_FAKE_DATA_DIR=/vault/.texdata` make the pretend TeX of the screenshots (TEX-034) the managed TeX Live; the "compile" writes a one-page pretend PDF (`%PDF-1.4`).
+- **A running export**: `env = SHALE_UI_SLOW_JOBS=30000` makes every task that the indicator lists at once wait that many milliseconds (at most 60000) before its job starts, in a `--keys` script run only (DEV-117). The dialog shows the running export; Esc (or Cancel) stops it at once and the next one can start. Without a cancel the scenario would wait the whole time, so cancel every scenario that sets it.
 
 A scenario may start a second process (DEV-103, DEV-104): `env = SHALE_SCRIPT_INSTANCE=1` makes the window the running Shale of its profile (it takes the lock and the socket like a normal start), and the step
 `spawn-mcp:{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export.site","arguments":{"out":"/tmp/site","vault":"/vault"}}}` starts `shale mcp` (the binary under test, in the same
