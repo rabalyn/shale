@@ -4,7 +4,7 @@
 use super::view::{NEXT, PREVIOUS};
 use crate::reader::{show, Caches, Extras, SceneCache};
 use crate::vault::Vault;
-use eframe::egui::{self, epaint::Shape, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+use eframe::egui::{self, epaint::Shape, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
 use std::path::Path;
 
 /// What a frame painted: the texts, the pictures of embeds (their rectangles), the labelled buttons.
