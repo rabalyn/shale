@@ -842,7 +842,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - The style panel sets stroke and fill colours, fill style, stroke width, outline pattern,
   sloppiness, corners, label font, size, colour, background and alignment, opacity, and the
   order of shapes.
-- Double-click a shape to label it. Arrows snap to shapes and follow them when shapes move.
+- Double-click a shape or an arrow to label it (Enter does the same for the selected one); an arrow's label rides along in the middle of the arrow when it moves. Arrows snap to shapes and follow them when shapes move.
   Hold Shift to keep lines at 45° steps.
 - Select several shapes (Shift+click or a frame around them) and the whole selection gets one resize
   box: drag a corner to scale every shape, line, arrow, scribble and free text in it from the
