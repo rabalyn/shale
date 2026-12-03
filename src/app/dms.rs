@@ -49,6 +49,7 @@ impl ShaleApp {
 
     /// Every frame: take in the downloads that have ended (DMS-040).
     pub(crate) fn dms_tick(&mut self, ctx: &Context) {
+        self.dms_upload_tick(ctx);
         let mut waiting = Vec::new();
         for r in std::mem::take(&mut self.dms.downloads) {
             match r.job.try_recv() {

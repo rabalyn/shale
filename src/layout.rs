@@ -924,6 +924,17 @@ impl ShaleApp {
                             self.actions.push(Action::NewDrawing { folder, embed_into: Some(p2.clone()) });
                             ui.close();
                         }
+                        // the file the link under the cursor or the selection names (DMS-030, DMS-048)
+                        if self.vdata.settings.paperless.is_configured() {
+                            if ui.button("Upload the linked file to Paperless").on_hover_text("The file that the link under the cursor, or the selected name, stands for; the Paperless link is added next to the link").clicked() {
+                                self.actions.push(Action::PaperlessUploadAtCursor { note: p2.clone(), details: false });
+                                ui.close();
+                            }
+                            if ui.button("Upload the linked file to Paperless with details…").clicked() {
+                                self.actions.push(Action::PaperlessUploadAtCursor { note: p2.clone(), details: true });
+                                ui.close();
+                            }
+                        }
                         if ui.button("History of this note").clicked() {
                             self.actions.push(Action::History(p2.clone()));
                             ui.close();

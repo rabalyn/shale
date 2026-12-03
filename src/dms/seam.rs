@@ -2,8 +2,8 @@
 //! Shale Source Protocol (ADR-0056 decision 7, EXT-025: the document family), so that the module can move
 //! into an extension later. The Paperless side never opens or writes a vault file: a download is handed
 //! to the host as a [`Blob`] (a file in a private spool the host writes into the vault from), and an upload
-//! takes a [`BlobHandle`] the host made. Until the completion, the download and the upload call them (#969, #970, #971) only the
-//! [`Blob`] of a download is built outside the tests.
+//! takes a [`BlobHandle`] the host made. The window calls the download (#970) and the upload (#971) on the client directly; the
+//! trait below is the shape the extension will have and is built for the tests only.
 
 #[cfg(test)]
 use super::client::Error;
@@ -33,14 +33,12 @@ impl Blob {
     }
 }
 
-#[cfg(test)]
 /// A file the host made for an upload: the vault file is never read by the Paperless side, it reads this copy.
 #[derive(Clone, Debug)]
 pub(crate) struct BlobHandle {
     pub(crate) path: PathBuf,
 }
 
-#[cfg(test)]
 /// What an upload may set besides the file; every field is optional (a quick upload sets none, the server's defaults apply).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct UploadMeta {
@@ -50,11 +48,12 @@ pub(crate) struct UploadMeta {
     pub(crate) correspondent: Option<u64>,
     pub(crate) document_type: Option<u64>,
     pub(crate) tags: Vec<u64>,
+    /// the id of the user who owns the new document (DMS-049); none: the server's default
+    pub(crate) owner: Option<u64>,
     /// upload although the server has the same file already (DMS-020: only after the person said so)
     pub(crate) allow_duplicate: bool,
 }
 
-#[cfg(test)]
 /// How an upload ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Uploaded {

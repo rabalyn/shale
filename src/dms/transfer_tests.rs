@@ -134,7 +134,7 @@ fn dms_019_an_upload_posts_a_multipart_form_from_a_private_copy_with_the_metadat
     let fake = upload_server(false, vec![json!({"status": "SUCCESS", "related_document_ids": [77]})]);
     let dir = test_dir::TestDir::new("dms-019");
     let (c, _) = client_for(&fake, &dir);
-    let meta = UploadMeta { title: Some("Brief\nan Amt".into()), created: Some("2026-12-01".into()), correspondent: Some(2), document_type: Some(3), tags: vec![5, 6], allow_duplicate: false };
+    let meta = UploadMeta { title: Some("Brief\nan Amt".into()), created: Some("2026-12-01".into()), correspondent: Some(2), document_type: Some(3), tags: vec![5, 6], ..UploadMeta::default() };
     assert_eq!(c.upload_file(&scan(&dir, "my letter; final.pdf"), &meta, &no_cancel()).unwrap(), Uploaded::Done { id: 77 });
     let post = fake.requests().into_iter().find(|r| r.method == "POST").unwrap();
     assert!(post.header("content-type").unwrap().starts_with("multipart/form-data"));
@@ -254,4 +254,52 @@ fn dms_019_an_answer_that_is_no_task_id_is_refused_and_the_copy_is_removed() {
     let (c, _) = client_for(&fake, &dir);
     assert!(matches!(c.upload_file(&scan(&dir, "a.pdf"), &UploadMeta::default(), &no_cancel()), Err(Error::Parse(_))));
     assert!(spool_files(&dir).is_empty());
+}
+
+// spec: DMS-049
+#[test]
+fn dms_049_the_owner_goes_as_a_form_field_only_when_it_was_chosen() {
+    let fake = upload_server(false, vec![json!({"status": "SUCCESS", "related_document_ids": [80]})]);
+    let dir = test_dir::TestDir::new("dms-049");
+    let (c, _) = client_for(&fake, &dir);
+    c.upload_file(&scan(&dir, "a.pdf"), &UploadMeta { owner: Some(4), ..UploadMeta::default() }, &no_cancel()).unwrap();
+    c.upload_file(&scan(&dir, "b.pdf"), &UploadMeta::default(), &no_cancel()).unwrap();
+    let posts: Vec<String> = fake.requests().into_iter().filter(|r| r.method == "POST").map(|r| String::from_utf8_lossy(&r.body).into_owned()).collect();
+    assert!(posts[0].contains("name=\"owner\"\r\n\r\n4"), "{}", posts[0]);
+    assert!(!posts[1].contains("name=\"owner\""), "the server's default is not sent");
+}
+
+// spec: DMS-055, DMS-056
+#[test]
+fn dms_055_a_cancel_before_the_file_is_sent_sends_nothing_and_leaves_no_copy() {
+    let fake = upload_server(false, vec![json!({"status": "SUCCESS", "related_document_ids": [81]})]);
+    let dir = test_dir::TestDir::new("dms-055");
+    let (c, _) = client_for(&fake, &dir);
+    let cancelled = AtomicBool::new(true);
+    assert_eq!(c.upload_file(&scan(&dir, "a.pdf"), &UploadMeta::default(), &cancelled), Err(Error::Refused("cancelled; nothing was sent".into())));
+    assert!(fake.requests().is_empty(), "not even the duplicate check: {:?}", fake.requests());
+    assert!(spool_files(&dir).is_empty());
+}
+
+// spec: DMS-051, DMS-056
+#[test]
+fn dms_051_an_office_file_the_server_does_not_take_is_explained_with_tika_and_gotenberg_and_never_converted() {
+    let refuse = FakePaperless::start(|r: &Request| if r.method == "POST" { Response::json(400, &json!({"detail": "File type application/msword not supported"})) } else { Response::json(200, &json!({"results": []})) });
+    let dir = test_dir::TestDir::new("dms-051");
+    let (c, _) = client_for(&refuse, &dir);
+    let word = BlobHandle { path: dir.path().join("report.docx") };
+    std::fs::write(&word.path, b"PK\x03\x04 not really a document").unwrap();
+    let Err(Error::Refused(words)) = c.upload_file(&word, &UploadMeta::default(), &no_cancel()) else { panic!("an explanation") };
+    assert!(words.contains("Tika and Gotenberg") && words.contains("never converts"), "{words}");
+    let posts = refuse.requests().into_iter().filter(|r| r.method == "POST").count();
+    assert_eq!(posts, 1, "the file is sent as it is, once");
+    // the same words when the task fails instead
+    let fails = upload_server(false, vec![json!({"status": "FAILURE", "result": "no parser"})]);
+    let (c, _) = client_for(&fails, &dir);
+    let Err(Error::Refused(words)) = c.upload_file(&word, &UploadMeta::default(), &no_cancel()) else { panic!("an explanation") };
+    assert!(words.contains("Tika and Gotenberg"), "{words}");
+    // a PDF with the same refusal gets the server's own words
+    let (c, _) = client_for(&refuse, &dir);
+    assert!(matches!(c.upload_file(&scan(&dir, "a.pdf"), &UploadMeta::default(), &no_cancel()), Err(Error::Status { code: 400, .. })));
+    assert!(spool_files(&dir).is_empty(), "no copy is left");
 }
