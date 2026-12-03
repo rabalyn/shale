@@ -1,4 +1,5 @@
 //! Tests of the text files: the kind, the content check, the limits, the line ranges, the embed and its export.
+#![cfg(test)]
 
 use super::embed::{lines_of, prepare, Embed, MAX_LINES};
 use super::file::{self, decode, inert, Loaded, TextFile, MAX_BYTES, SNIFF_BYTES};
