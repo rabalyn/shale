@@ -40,37 +40,42 @@ impl ShaleApp {
             crate::sidebar::Item::Files => self.file_explorer(ui),
             crate::sidebar::Item::Search => self.search_panel(ui),
             crate::sidebar::Item::Tags => self.tags_panel(ui),
-            // a click on a message opens it in the Mail tab (LAY-030)
-            crate::sidebar::Item::Mail => {
-                if let Some(m) = self.side.panes.mail.show(ui, &self.mail, &self.cfg) {
-                    self.actions.push(Action::OpenMail(Box::new(m)));
-                }
-            }
-            // a click on an event shows it in the Calendar tab (LAY-033)
-            crate::sidebar::Item::Calendar => {
-                let monday = self.cfg.week_starts_monday;
-                let font = self.fonts.area(crate::fonts::Area::Calendar);
-                let clicked = crate::fonts::with_area(ui, &font, |ui| self.side.panes.calendar.show(ui, &self.calendar, monday));
-                if let Some(o) = clicked {
-                    self.actions.push(Action::OpenCalendarEvent(Box::new(o)));
-                }
-            }
-            // a click on a post opens its conversation in the Feeds tab (LAY-034)
-            crate::sidebar::Item::Social => {
-                let font = self.fonts.area(crate::fonts::Area::Social);
-                let clicked = crate::fonts::with_area(ui, &font, |ui| self.side.panes.social.show(ui, &mut self.social, &self.cfg.social_accounts));
-                if let Some((feed, post)) = clicked {
-                    self.actions.push(Action::OpenFeedPost { feed, post: Box::new(post) });
-                }
-            }
-            // a click on a room opens it in a chat tab (CHAT-109)
-            crate::sidebar::Item::Chat => {
-                if let Some(p) = self.side.panes.chat.show(ui, &mut self.chat, &self.cfg.chat_accounts, self.cfg.chat_archive_attachments) {
-                    self.actions.push(Action::OpenChat { chat: p.chat, new_tab: p.new_tab });
-                }
-                // the right-click menu of a room (CHAT-461)
-                for a in std::mem::take(&mut self.side.panes.chat.asks) {
-                    self.chat_ask(a);
+            crate::sidebar::Item::Source(s) => {
+                use crate::sidebar_sources::Pane;
+                match s.descriptor().pane {
+                    // a click on a message opens it in the Mail tab (LAY-030)
+                    Pane::Mail => {
+                        if let Some(m) = self.side.panes.mail.show(ui, &self.mail, &self.cfg) {
+                            self.actions.push(Action::OpenMail(Box::new(m)));
+                        }
+                    }
+                    // a click on an event shows it in the Calendar tab (LAY-033)
+                    Pane::Calendar => {
+                        let monday = self.cfg.week_starts_monday;
+                        let font = self.fonts.area(crate::fonts::Area::Calendar);
+                        let clicked = crate::fonts::with_area(ui, &font, |ui| self.side.panes.calendar.show(ui, &self.calendar, monday));
+                        if let Some(o) = clicked {
+                            self.actions.push(Action::OpenCalendarEvent(Box::new(o)));
+                        }
+                    }
+                    // a click on a post opens its conversation in the Feeds tab (LAY-034)
+                    Pane::Feeds => {
+                        let font = self.fonts.area(crate::fonts::Area::Social);
+                        let clicked = crate::fonts::with_area(ui, &font, |ui| self.side.panes.social.show(ui, &mut self.social, &self.cfg.social_accounts));
+                        if let Some((feed, post)) = clicked {
+                            self.actions.push(Action::OpenFeedPost { feed, post: Box::new(post) });
+                        }
+                    }
+                    // a click on a room opens it in a chat tab (CHAT-109)
+                    Pane::Chat => {
+                        if let Some(p) = self.side.panes.chat.show(ui, &mut self.chat, &self.cfg.chat_accounts, self.cfg.chat_archive_attachments) {
+                            self.actions.push(Action::OpenChat { chat: p.chat, new_tab: p.new_tab });
+                        }
+                        // the right-click menu of a room (CHAT-461)
+                        for a in std::mem::take(&mut self.side.panes.chat.asks) {
+                            self.chat_ask(a);
+                        }
+                    }
                 }
             }
             _ => {}

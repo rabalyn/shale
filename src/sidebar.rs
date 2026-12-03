@@ -5,7 +5,10 @@
 use crate::app::RightPanel;
 use crate::config::{Config, RightViewCfg, SidebarCfg};
 use crate::layout::Icon;
+use crate::registry::Registry;
+use crate::sidebar_sources::{sources, stored_id, SidebarSource, SidebarSourceDesc};
 use std::collections::HashSet;
+use std::sync::OnceLock;
 
 /// Something that has an icon in a menubar.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -15,14 +18,11 @@ pub enum Item {
     Tags,
     Switcher,
     Graph,
-    Calendar,
-    Mail,
     Tasks,
     /// the Kanban boards (BOARD-007)
     Boards,
-    Social,
-    /// the Matrix chat, read-only (CHAT-109); hidden until an account is added
-    Chat,
+    /// a source's item (EXT-047): Calendar, Mail, Feeds and Chat are entries of a registry
+    Source(SidebarSource),
     /// the keyboard with every shortcut (KEY-058)
     Keymap,
     /// the notes and drawings no link connects (NAV-072)
@@ -35,33 +35,21 @@ pub enum Item {
 }
 
 impl Item {
+    #[cfg(test)]
+    pub const CALENDAR: Item = Item::Source(SidebarSource::CALENDAR);
+    #[cfg(test)]
+    pub const MAIL: Item = Item::Source(SidebarSource::MAIL);
+    /// the Mastodon and Bluesky feeds
+    #[cfg(test)]
+    pub const SOCIAL: Item = Item::Source(SidebarSource::SOCIAL);
+    /// the Matrix chat, read-only (CHAT-109); hidden until an account is added
+    pub const CHAT: Item = Item::Source(SidebarSource::CHAT);
+
     /// All items in their default order: the ribbon's, then the panels'.
-    pub const ALL: [Item; 24] = [
-        Item::Files,
-        Item::Search,
-        Item::Tags,
-        Item::Switcher,
-        Item::Graph,
-        Item::Calendar,
-        Item::Mail,
-        Item::Tasks,
-        Item::Boards,
-        Item::Social,
-        Item::Chat,
-        Item::Keymap,
-        Item::Unlinked,
-        Item::Import,
-        Item::Drawing,
-        Item::NewNote,
-        Item::Panel(RightPanel::Backlinks),
-        Item::Panel(RightPanel::Outgoing),
-        Item::Panel(RightPanel::Outline),
-        Item::Panel(RightPanel::LocalGraph),
-        Item::Panel(RightPanel::Calendar),
-        Item::Panel(RightPanel::History),
-        Item::Panel(RightPanel::Thread),
-        Item::Panel(RightPanel::FocusTimer),
-    ];
+    pub fn all() -> Vec<Item> {
+        static ALL: OnceLock<Vec<Item>> = OnceLock::new();
+        ALL.get_or_init(|| default_order(sources()).iter().filter_map(|id| Item::from_id(id)).collect()).clone()
+    }
 
     /// The panels, in the default order of the right sidebar's menubar.
     pub fn is_panel(self) -> bool {
@@ -69,10 +57,14 @@ impl Item {
     }
 
     /// The views that can be in the ribbon, in a right view or in both (LAY-020, LAY-028,
-    /// LAY-029, LAY-035, ADR-0033, ADR-0038): Files, Search and Tags, and Mail, Calendar and Feeds,
-    /// the three main views that have a compact pane (rabalyn/shale#610).
+    /// LAY-029, LAY-035, ADR-0033, ADR-0038): Files, Search and Tags, and the sources whose entry says
+    /// so (Mail, Calendar, Feeds and Chat), the main views that have a compact pane (rabalyn/shale#610).
     pub fn is_movable(self) -> bool {
-        matches!(self, Item::Files | Item::Search | Item::Tags | Item::Mail | Item::Calendar | Item::Social | Item::Chat)
+        match self {
+            Item::Files | Item::Search | Item::Tags => true,
+            Item::Source(s) => s.descriptor().movable,
+            _ => false,
+        }
     }
 
     /// Can a right menubar take this icon: a panel or a movable view (LAY-006, LAY-020).
@@ -88,17 +80,14 @@ impl Item {
             Item::Tags => "tags",
             Item::Switcher => "switcher",
             Item::Graph => "graph",
-            Item::Calendar => "calendar",
-            Item::Mail => "mail",
             Item::Tasks => "tasks",
             Item::Boards => "boards",
-            Item::Social => "social",
-            Item::Chat => "chat",
             Item::Import => "import",
             Item::Drawing => "drawing",
             Item::NewNote => "new-note",
             Item::Keymap => "keymap",
             Item::Unlinked => "unlinked",
+            Item::Source(s) => s.id(),
             Item::Panel(RightPanel::Backlinks) => "panel:backlinks",
             Item::Panel(RightPanel::Outgoing) => "panel:outgoing",
             Item::Panel(RightPanel::Outline) => "panel:outline",
@@ -110,8 +99,14 @@ impl Item {
         }
     }
 
+    /// The item a stored id names: a core item, or a registered source (EXT-047).
     pub fn from_id(id: &str) -> Option<Item> {
-        Item::ALL.into_iter().find(|i| i.id() == id)
+        CORE.into_iter().find(|i| i.id() == id).or_else(|| SidebarSource::from_id(id).map(Item::Source))
+    }
+
+    /// Does the icon start hidden, until its source asks for it (CHAT-109).
+    pub fn hidden_by_default(self) -> bool {
+        matches!(self, Item::Source(s) if s.descriptor().hidden_by_default)
     }
 
     pub fn icon(self) -> Icon {
@@ -121,17 +116,14 @@ impl Item {
             Item::Tags => Icon::Tags,
             Item::Switcher => Icon::Switcher,
             Item::Graph => Icon::Graph,
-            Item::Calendar => Icon::Calendar,
-            Item::Mail => Icon::Mail,
             Item::Tasks => Icon::Tasks,
             Item::Boards => Icon::Boards,
-            Item::Social => Icon::Social,
-            Item::Chat => Icon::Chat,
             Item::Import => Icon::Import,
             Item::Drawing => Icon::Drawing,
             Item::NewNote => Icon::NewNote,
             Item::Keymap => Icon::Keymap,
             Item::Unlinked => Icon::Unlinked,
+            Item::Source(s) => s.descriptor().icon,
             Item::Panel(RightPanel::Backlinks) => Icon::Backlinks,
             Item::Panel(RightPanel::Outgoing) => Icon::Outgoing,
             Item::Panel(RightPanel::Outline) => Icon::Outline,
@@ -151,17 +143,14 @@ impl Item {
             Item::Tags => "Tags",
             Item::Switcher => "Quick switcher",
             Item::Graph => "Graph",
-            Item::Calendar => "Calendar",
-            Item::Mail => "Mail",
             Item::Tasks => "Tasks",
             Item::Boards => "Boards",
-            Item::Social => "Feeds",
-            Item::Chat => "Chat",
             Item::Import => "Import",
             Item::Drawing => "New drawing",
             Item::NewNote => "New note",
             Item::Keymap => "Keymap",
             Item::Unlinked => "Unlinked notes",
+            Item::Source(s) => s.descriptor().name,
             Item::Panel(RightPanel::Backlinks) => "Backlinks panel",
             Item::Panel(RightPanel::Outgoing) => "Outgoing links panel",
             Item::Panel(RightPanel::Outline) => "Outline panel",
@@ -180,17 +169,14 @@ impl Item {
             Item::Tags => "Tags",
             Item::Switcher => "Quick switcher (Ctrl+O)",
             Item::Graph => "Graph of all notes",
-            Item::Calendar => "Calendar",
-            Item::Mail => "Mail (Ctrl+Shift+M)",
             Item::Tasks => "To-do list across all notes",
             Item::Boards => "Kanban boards (Space b)",
-            Item::Social => "Feeds: read Mastodon and Bluesky and save posts to the vault",
-            Item::Chat => "Chat: read your Matrix rooms",
             Item::Import => "Import e-mails, events and files (or drop them on the window)",
             Item::Drawing => "New drawing",
             Item::NewNote => "New note (Ctrl+N)",
             Item::Keymap => "Keymap: the keyboard with every shortcut (Ctrl+Shift+Y)",
             Item::Unlinked => "Unlinked notes: notes and drawings without links",
+            Item::Source(s) => s.descriptor().tip,
             Item::Panel(RightPanel::Backlinks) => "Backlinks and unlinked mentions",
             Item::Panel(RightPanel::Outgoing) => "Outgoing links",
             Item::Panel(RightPanel::Outline) => "Outline of the note",
@@ -201,6 +187,43 @@ impl Item {
             Item::Panel(RightPanel::FocusTimer) => "Focus timer: phases of work and breaks (Ctrl+Shift+P starts or pauses it)",
         }
     }
+}
+
+/// The items that are not sources, in their default order: the ribbon's, then the panels'.
+const CORE: [Item; 20] = [
+    Item::Files,
+    Item::Search,
+    Item::Tags,
+    Item::Switcher,
+    Item::Graph,
+    Item::Tasks,
+    Item::Boards,
+    Item::Keymap,
+    Item::Unlinked,
+    Item::Import,
+    Item::Drawing,
+    Item::NewNote,
+    Item::Panel(RightPanel::Backlinks),
+    Item::Panel(RightPanel::Outgoing),
+    Item::Panel(RightPanel::Outline),
+    Item::Panel(RightPanel::LocalGraph),
+    Item::Panel(RightPanel::Calendar),
+    Item::Panel(RightPanel::History),
+    Item::Panel(RightPanel::Thread),
+    Item::Panel(RightPanel::FocusTimer),
+];
+
+/// The ids of all items in their default order (EXT-047): the core items, with each registered source
+/// put after the item its entry names (the sources in the order they were registered, so one may
+/// follow another); a source that names no item of the list comes after the last ribbon item.
+pub(crate) fn default_order(reg: &Registry<SidebarSourceDesc>) -> Vec<String> {
+    let mut ids: Vec<String> = CORE.iter().map(|i| i.id().to_string()).collect();
+    for (key, desc) in reg.iter() {
+        let first_panel = ids.iter().position(|i| i.starts_with("panel:")).unwrap_or(ids.len());
+        let at = ids.iter().position(|i| i == desc.after).map_or(first_panel, |p| p + 1);
+        ids.insert(at, stored_id(key).to_string());
+    }
+    ids
 }
 
 /// The share of the height every view starts with (LAY-012).
@@ -290,8 +313,8 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        let panels: Vec<Item> = Item::ALL.into_iter().filter(|i| i.is_panel()).collect();
-        Layout { ribbon: Item::ALL.into_iter().filter(|i| !i.is_panel() && *i != Item::Chat).collect(), views: vec![View::new(panels.clone(), panels[0])], hidden: vec![Item::Chat] }
+        let panels: Vec<Item> = Item::all().into_iter().filter(|i| i.is_panel()).collect();
+        Layout { ribbon: Item::all().into_iter().filter(|i| !i.is_panel() && !i.hidden_by_default()).collect(), views: vec![View::new(panels.clone(), panels[0])], hidden: Item::all().into_iter().filter(|i| i.hidden_by_default()).collect() }
     }
 }
 
@@ -318,10 +341,10 @@ impl Layout {
         let mut ribbon: Vec<Item> = cfg.sidebars.ribbon.iter().filter_map(|id| Item::from_id(id)).filter(|i| seen.insert((*i, false))).inspect(|i| _ = placed.insert(*i)).collect();
         // an icon that is shown is not hidden; a hidden one does not come back as a missing one
         let mut hidden: Vec<Item> = cfg.sidebars.hidden.iter().filter_map(|id| Item::from_id(id)).filter(|i| placed.insert(*i)).collect();
-        for item in Item::ALL.into_iter().filter(|i| placed.insert(*i)) {
+        for item in Item::all().into_iter().filter(|i| placed.insert(*i)) {
             match (item.is_panel(), views.last_mut()) {
-                // the chat icon is not in a ribbon that was saved before it: it comes with the first account (CHAT-109)
-                (false, _) if item == Item::Chat => hidden.push(item),
+                // an icon that starts hidden (the chat icon) is not in a ribbon that was saved before it: it comes with the first account (CHAT-109)
+                (false, _) if item.hidden_by_default() => hidden.push(item),
                 (false, _) => ribbon.push(item),
                 (true, Some(v)) => v.icons.push(item),
                 (true, None) => views.push(View::new(vec![item], item)),
@@ -509,7 +532,7 @@ mod tests {
 
     /// What is hidden besides the Chat icon, which is hidden until an account is added (CHAT-109).
     fn hidden_of(l: &Layout) -> Vec<Item> {
-        l.hidden.iter().copied().filter(|i| *i != Item::Chat).collect()
+        l.hidden.iter().copied().filter(|i| *i != Item::CHAT).collect()
     }
 
     fn cfg_with(ribbon: &[&str], views: &[(&[&str], &str)]) -> Config {
@@ -520,8 +543,8 @@ mod tests {
     fn every_icon_once(l: &Layout) {
         let all: Vec<Item> = l.ribbon.iter().copied().chain(l.views.iter().flat_map(|v| v.icons.iter().copied())).collect();
         let all: Vec<Item> = all.into_iter().chain(l.hidden.iter().copied()).collect();
-        assert_eq!(all.iter().collect::<HashSet<_>>().len(), Item::ALL.len(), "{all:?}");
-        assert_eq!(all.len(), Item::ALL.len(), "each icon exactly once: {all:?}");
+        assert_eq!(all.iter().collect::<HashSet<_>>().len(), Item::all().len(), "{all:?}");
+        assert_eq!(all.len(), Item::all().len(), "each icon exactly once: {all:?}");
     }
 
     // spec: LAY-002, HIST-002
@@ -531,14 +554,14 @@ mod tests {
         let d = Layout::default();
         assert_eq!((d.ribbon.len(), d.views.len(), d.views[0].icons.len(), d.views[0].active), (15, 1, 8, p(Backlinks)), "default: all eight panels in one view");
         let l = Layout::from_config(&cfg_with(&["mail", "bogus", "files", "mail", "", "new-note", "panel:outline"], &[]));
-        assert_eq!(&l.ribbon[..4], [Item::Mail, Item::Files, Item::NewNote, p(Outline)], "the stored order is kept");
-        let rest: Vec<Item> = Item::ALL.into_iter().filter(|i| !i.is_panel() && *i != Item::Chat && ![Item::Mail, Item::Files, Item::NewNote].contains(i)).collect();
+        assert_eq!(&l.ribbon[..4], [Item::MAIL, Item::Files, Item::NewNote, p(Outline)], "the stored order is kept");
+        let rest: Vec<Item> = Item::all().into_iter().filter(|i| !i.is_panel() && *i != Item::CHAT && ![Item::MAIL, Item::Files, Item::NewNote].contains(i)).collect();
         assert_eq!(&l.ribbon[4..], rest.as_slice(), "icons the list lacks come at the end in default order");
         assert_eq!(l.views, vec![view(&[Backlinks, Outgoing, LocalGraph, Calendar, History, Thread, FocusTimer])], "missing panels make a view, in default order");
         let mut c = Config::default();
         l.store(&mut c);
         assert_eq!(Layout::from_config(&c), l, "what is stored comes back as it was");
-        for i in Item::ALL {
+        for i in Item::all() {
             assert_eq!(Item::from_id(i.id()), Some(i));
         }
     }
@@ -697,10 +720,10 @@ mod tests {
     #[test]
     fn lay_013_hiding_and_restoring_icons_keeps_each_icon_in_exactly_one_place() {
         let mut l = two_views();
-        assert!(l.hide(Item::Mail, Side::Left));
+        assert!(l.hide(Item::MAIL, Side::Left));
         assert!(l.hide(p(Backlinks), Side::Right));
-        assert!(!l.hide(Item::Mail, Side::Left), "an icon that is hidden cannot be hidden again");
-        assert_eq!(hidden_of(&l), [Item::Mail, p(Backlinks)]);
+        assert!(!l.hide(Item::MAIL, Side::Left), "an icon that is hidden cannot be hidden again");
+        assert_eq!(hidden_of(&l), [Item::MAIL, p(Backlinks)]);
         assert_eq!((l.views[0].icons.clone(), l.views[0].active), (vec![p(Outline)], p(Outline)));
         every_icon_once(&l);
         // the last icon of a view takes the view with it
@@ -712,11 +735,11 @@ mod tests {
         assert_eq!(Layout::from_config(&c), l);
         every_icon_once(&Layout::from_config(&c));
         // restoring: a ribbon item at the end of the ribbon, a panel at the end of the last view
-        assert!(l.restore(Item::Mail));
-        assert_eq!(l.ribbon.last(), Some(&Item::Mail));
+        assert!(l.restore(Item::MAIL));
+        assert_eq!(l.ribbon.last(), Some(&Item::MAIL));
         assert!(l.restore(p(Backlinks)));
         assert_eq!(l.views[0].icons.last(), Some(&p(Backlinks)));
-        assert!(!l.restore(Item::Mail), "it is not hidden any more");
+        assert!(!l.restore(Item::MAIL), "it is not hidden any more");
         // with no view a restored panel makes one
         let mut none = Layout { ribbon: vec![], views: vec![], hidden: vec![p(Outline)] };
         assert!(none.restore(p(Outline)));
@@ -728,13 +751,13 @@ mod tests {
             c
         });
         assert_eq!(hidden_of(&l), [Item::Files]);
-        assert!(l.ribbon.contains(&Item::Mail) && !l.ribbon.contains(&Item::Files));
+        assert!(l.ribbon.contains(&Item::MAIL) && !l.ribbon.contains(&Item::Files));
     }
 
     // spec: LAY-020
     #[test]
     fn lay_020_files_search_tags_mail_calendar_and_feeds_fit_a_right_menubar_and_the_other_ribbon_items_do_not() {
-        for item in [Item::Files, Item::Search, Item::Tags, Item::Mail, Item::Calendar, Item::Social] {
+        for item in [Item::Files, Item::Search, Item::Tags, Item::MAIL, Item::CALENDAR, Item::SOCIAL] {
             assert!(item.is_movable() && item.fits_right() && !item.is_panel(), "{item:?}");
         }
         for item in [Item::Graph, Item::Tasks, Item::Switcher, Item::Import, Item::Drawing, Item::NewNote] {
@@ -812,7 +835,7 @@ mod tests {
     fn lay_026_the_two_sides_of_a_movable_view_are_stored_and_an_old_layout_loads_as_before() {
         // an old layout has Files, Search and Tags in the ribbon only
         let l = Layout::from_config(&cfg_with(&["files", "search", "tags", "mail"], &[(&["panel:outline"], "panel:outline")]));
-        assert_eq!(&l.ribbon[..4], [Item::Files, Item::Search, Item::Tags, Item::Mail]);
+        assert_eq!(&l.ribbon[..4], [Item::Files, Item::Search, Item::Tags, Item::MAIL]);
         assert!(!l.on_right(Item::Files));
         // a copy is in both lists, a moved view only in the view; a view in no list comes back to the ribbon
         let l = Layout::from_config(&cfg_with(&["files", "mail"], &[(&["panel:outline", "files", "search"], "search")]));
@@ -839,27 +862,27 @@ mod tests {
     fn lay_028_mail_is_moved_or_copied_to_the_right_sidebar_and_back_like_files() {
         // move: it leaves the ribbon and is the active icon of the view it lands in
         let mut l = two_views();
-        l.apply(Item::Mail, Dest::Bar { view: 1, at: 1 }, Side::Left, Mode::Move).unwrap();
-        assert!(!l.on_left(Item::Mail) && l.views[1].icons[1] == Item::Mail && l.views[1].active == Item::Mail);
+        l.apply(Item::MAIL, Dest::Bar { view: 1, at: 1 }, Side::Left, Mode::Move).unwrap();
+        assert!(!l.on_left(Item::MAIL) && l.views[1].icons[1] == Item::MAIL && l.views[1].active == Item::MAIL);
         every_icon_once(&l);
         // back to the ribbon at the place of the drop
-        l.apply(Item::Mail, Dest::Ribbon(0), Side::Right, Mode::Move).unwrap();
-        assert_eq!((l.ribbon[0], l.on_right(Item::Mail)), (Item::Mail, false));
+        l.apply(Item::MAIL, Dest::Ribbon(0), Side::Right, Mode::Move).unwrap();
+        assert_eq!((l.ribbon[0], l.on_right(Item::MAIL)), (Item::MAIL, false));
         // copy to a new view: the ribbon keeps it (and the other icons keep their order)
         let mut l = two_views();
-        l.apply(Item::Mail, Dest::NewView { at: 2 }, Side::Left, Mode::Copy).unwrap();
-        assert_eq!((l.ribbon.clone(), l.views[2].clone()), (Layout::default().ribbon, View::new(vec![Item::Mail], Item::Mail)));
+        l.apply(Item::MAIL, Dest::NewView { at: 2 }, Side::Left, Mode::Copy).unwrap();
+        assert_eq!((l.ribbon.clone(), l.views[2].clone()), (Layout::default().ribbon, View::new(vec![Item::MAIL], Item::MAIL)));
         // a copy dragged back: nothing is added, the copy leaves the view (a view without an icon goes)
-        l.apply(Item::Mail, Dest::Ribbon(3), Side::Right, Mode::Move).unwrap();
+        l.apply(Item::MAIL, Dest::Ribbon(3), Side::Right, Mode::Move).unwrap();
         assert_eq!(l, two_views());
         // removing it from the view only takes that side; from both it is hidden and restore puts it in the ribbon
         let mut l = two_views();
-        l.apply(Item::Mail, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Copy).unwrap();
-        assert!(l.hide(Item::Mail, Side::Right) && l.on_left(Item::Mail) && hidden_of(&l).is_empty());
-        l.apply(Item::Mail, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Move).unwrap();
-        assert!(l.hide(Item::Mail, Side::Right));
-        assert_eq!(hidden_of(&l), [Item::Mail]);
-        assert!(l.restore(Item::Mail) && l.on_left(Item::Mail));
+        l.apply(Item::MAIL, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Copy).unwrap();
+        assert!(l.hide(Item::MAIL, Side::Right) && l.on_left(Item::MAIL) && hidden_of(&l).is_empty());
+        l.apply(Item::MAIL, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Move).unwrap();
+        assert!(l.hide(Item::MAIL, Side::Right));
+        assert_eq!(hidden_of(&l), [Item::MAIL]);
+        assert!(l.restore(Item::MAIL) && l.on_left(Item::MAIL));
         every_icon_once(&l);
     }
 
@@ -869,28 +892,28 @@ mod tests {
         // an old layout has Mail in the ribbon only: it loads as it was
         let old = cfg_with(&["files", "mail", "tags"], &[(&["panel:outline"], "panel:outline")]);
         let l = Layout::from_config(&old);
-        assert_eq!(&l.ribbon[..3], [Item::Files, Item::Mail, Item::Tags]);
-        assert!(!l.on_right(Item::Mail));
+        assert_eq!(&l.ribbon[..3], [Item::Files, Item::MAIL, Item::Tags]);
+        assert!(!l.on_right(Item::MAIL));
         // a copy is in both lists, a moved one only in the view
         let l = Layout::from_config(&cfg_with(&["files", "mail"], &[(&["panel:outline", "mail"], "mail")]));
-        assert!(l.on_left(Item::Mail) && l.on_right(Item::Mail), "a copy stays");
-        assert_eq!(l.views[0].active, Item::Mail);
+        assert!(l.on_left(Item::MAIL) && l.on_right(Item::MAIL), "a copy stays");
+        assert_eq!(l.views[0].active, Item::MAIL);
         let l = Layout::from_config(&cfg_with(&["files"], &[(&["mail"], "mail")]));
-        assert!(!l.on_left(Item::Mail) && l.on_right(Item::Mail), "a moved one stays moved, it does not come back to the ribbon");
+        assert!(!l.on_left(Item::MAIL) && l.on_right(Item::MAIL), "a moved one stays moved, it does not come back to the ribbon");
         let mut c = Config::default();
         l.store(&mut c);
         assert_eq!(c.sidebars.right[0].icons[0], "mail", "stored under its own id");
         assert_eq!(Layout::from_config(&c), l, "what is stored comes back");
         // repair: a double in the views goes, a copy in the ribbon and a view is fine, one in no list and not hidden comes back, a hidden one stays hidden
         let l = Layout::from_config(&cfg_with(&["mail", "mail"], &[(&["mail", "panel:outline", "mail"], "mail"), (&["mail"], "mail")]));
-        assert_eq!(l.ribbon.iter().filter(|i| **i == Item::Mail).count(), 1);
-        assert_eq!(l.views.iter().flat_map(|v| v.icons.iter()).filter(|i| **i == Item::Mail).count(), 1, "doubles on the right side go");
+        assert_eq!(l.ribbon.iter().filter(|i| **i == Item::MAIL).count(), 1);
+        assert_eq!(l.views.iter().flat_map(|v| v.icons.iter()).filter(|i| **i == Item::MAIL).count(), 1, "doubles on the right side go");
         let l = Layout::from_config(&cfg_with(&["files"], &[(&["panel:outline"], "panel:outline")]));
-        assert!(l.on_left(Item::Mail), "in no list: back in the ribbon");
+        assert!(l.on_left(Item::MAIL), "in no list: back in the ribbon");
         let mut c = cfg_with(&["files"], &[(&["panel:outline"], "panel:outline")]);
         c.sidebars.hidden = vec!["mail".into()];
         let l = Layout::from_config(&c);
-        assert_eq!((hidden_of(&l), l.on_left(Item::Mail) || l.on_right(Item::Mail)), (vec![Item::Mail], false));
+        assert_eq!((hidden_of(&l), l.on_left(Item::MAIL) || l.on_right(Item::MAIL)), (vec![Item::MAIL], false));
     }
 
     // spec: LAY-029
@@ -898,28 +921,28 @@ mod tests {
     fn lay_029_calendar_is_moved_or_copied_to_the_right_sidebar_and_back_like_mail() {
         // move: it leaves the ribbon and is the active icon of the view it lands in
         let mut l = two_views();
-        l.apply(Item::Calendar, Dest::Bar { view: 1, at: 1 }, Side::Left, Mode::Move).unwrap();
-        assert!(!l.on_left(Item::Calendar) && l.views[1].icons[1] == Item::Calendar && l.views[1].active == Item::Calendar);
+        l.apply(Item::CALENDAR, Dest::Bar { view: 1, at: 1 }, Side::Left, Mode::Move).unwrap();
+        assert!(!l.on_left(Item::CALENDAR) && l.views[1].icons[1] == Item::CALENDAR && l.views[1].active == Item::CALENDAR);
         every_icon_once(&l);
         // back to the ribbon at the place of the drop
-        l.apply(Item::Calendar, Dest::Ribbon(0), Side::Right, Mode::Move).unwrap();
-        assert_eq!((l.ribbon[0], l.on_right(Item::Calendar)), (Item::Calendar, false));
+        l.apply(Item::CALENDAR, Dest::Ribbon(0), Side::Right, Mode::Move).unwrap();
+        assert_eq!((l.ribbon[0], l.on_right(Item::CALENDAR)), (Item::CALENDAR, false));
         // copy to a new view: the ribbon keeps it
         let mut l = two_views();
-        l.apply(Item::Calendar, Dest::NewView { at: 2 }, Side::Left, Mode::Copy).unwrap();
-        assert_eq!((l.ribbon.clone(), l.views[2].clone()), (Layout::default().ribbon, View::new(vec![Item::Calendar], Item::Calendar)));
+        l.apply(Item::CALENDAR, Dest::NewView { at: 2 }, Side::Left, Mode::Copy).unwrap();
+        assert_eq!((l.ribbon.clone(), l.views[2].clone()), (Layout::default().ribbon, View::new(vec![Item::CALENDAR], Item::CALENDAR)));
         // a copy dragged back: nothing is added, the copy leaves the view (a view without an icon goes)
-        l.apply(Item::Calendar, Dest::Ribbon(3), Side::Right, Mode::Move).unwrap();
+        l.apply(Item::CALENDAR, Dest::Ribbon(3), Side::Right, Mode::Move).unwrap();
         assert_eq!(l, two_views());
         // the Calendar panel (a panel of the right sidebar) is another icon and is not touched
-        assert!(l.on_right(p(Calendar)) && !l.on_right(Item::Calendar));
+        assert!(l.on_right(p(Calendar)) && !l.on_right(Item::CALENDAR));
         // removing it from the view only takes that side; from both it is hidden and restore puts it in the ribbon
-        l.apply(Item::Calendar, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Copy).unwrap();
-        assert!(l.hide(Item::Calendar, Side::Right) && l.on_left(Item::Calendar) && hidden_of(&l).is_empty());
-        l.apply(Item::Calendar, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Move).unwrap();
-        assert!(l.hide(Item::Calendar, Side::Right));
-        assert_eq!(hidden_of(&l), [Item::Calendar]);
-        assert!(l.restore(Item::Calendar) && l.on_left(Item::Calendar));
+        l.apply(Item::CALENDAR, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Copy).unwrap();
+        assert!(l.hide(Item::CALENDAR, Side::Right) && l.on_left(Item::CALENDAR) && hidden_of(&l).is_empty());
+        l.apply(Item::CALENDAR, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Move).unwrap();
+        assert!(l.hide(Item::CALENDAR, Side::Right));
+        assert_eq!(hidden_of(&l), [Item::CALENDAR]);
+        assert!(l.restore(Item::CALENDAR) && l.on_left(Item::CALENDAR));
         every_icon_once(&l);
     }
 
@@ -928,27 +951,27 @@ mod tests {
     fn lay_029_calendar_in_a_right_view_is_stored_with_the_same_id_and_an_old_layout_loads_unchanged() {
         // an old layout has Calendar in the ribbon only: it loads as it was
         let l = Layout::from_config(&cfg_with(&["files", "calendar", "tags"], &[(&["panel:outline"], "panel:outline")]));
-        assert_eq!(&l.ribbon[..3], [Item::Files, Item::Calendar, Item::Tags]);
-        assert!(!l.on_right(Item::Calendar));
+        assert_eq!(&l.ribbon[..3], [Item::Files, Item::CALENDAR, Item::Tags]);
+        assert!(!l.on_right(Item::CALENDAR));
         // a copy is in both lists, a moved one only in the view
         let l = Layout::from_config(&cfg_with(&["files", "calendar"], &[(&["panel:outline", "calendar"], "calendar")]));
-        assert!(l.on_left(Item::Calendar) && l.on_right(Item::Calendar), "a copy stays");
+        assert!(l.on_left(Item::CALENDAR) && l.on_right(Item::CALENDAR), "a copy stays");
         let l = Layout::from_config(&cfg_with(&["files"], &[(&["calendar", "panel:calendar"], "calendar")]));
-        assert!(!l.on_left(Item::Calendar) && l.on_right(Item::Calendar), "a moved one stays moved");
+        assert!(!l.on_left(Item::CALENDAR) && l.on_right(Item::CALENDAR), "a moved one stays moved");
         let mut c = Config::default();
         l.store(&mut c);
         assert_eq!(&c.sidebars.right[0].icons[..2], ["calendar", "panel:calendar"], "stored under its own id, apart from the panel");
         assert_eq!(Layout::from_config(&c), l, "what is stored comes back");
         // repair: a double goes, one in no list comes back to the ribbon, a hidden one stays hidden
         let l = Layout::from_config(&cfg_with(&["calendar", "calendar"], &[(&["calendar", "panel:outline", "calendar"], "calendar"), (&["calendar"], "calendar")]));
-        assert_eq!(l.ribbon.iter().filter(|i| **i == Item::Calendar).count(), 1);
-        assert_eq!(l.views.iter().flat_map(|v| v.icons.iter()).filter(|i| **i == Item::Calendar).count(), 1, "doubles on the right side go");
+        assert_eq!(l.ribbon.iter().filter(|i| **i == Item::CALENDAR).count(), 1);
+        assert_eq!(l.views.iter().flat_map(|v| v.icons.iter()).filter(|i| **i == Item::CALENDAR).count(), 1, "doubles on the right side go");
         let l = Layout::from_config(&cfg_with(&["files"], &[(&["panel:outline"], "panel:outline")]));
-        assert!(l.on_left(Item::Calendar), "in no list: back in the ribbon");
+        assert!(l.on_left(Item::CALENDAR), "in no list: back in the ribbon");
         let mut c = cfg_with(&["files"], &[(&["panel:outline"], "panel:outline")]);
         c.sidebars.hidden = vec!["calendar".into()];
         let l = Layout::from_config(&c);
-        assert_eq!((hidden_of(&l), l.on_left(Item::Calendar) || l.on_right(Item::Calendar)), (vec![Item::Calendar], false));
+        assert_eq!((hidden_of(&l), l.on_left(Item::CALENDAR) || l.on_right(Item::CALENDAR)), (vec![Item::CALENDAR], false));
     }
 
     // spec: LAY-035
@@ -956,26 +979,26 @@ mod tests {
     fn lay_035_feeds_is_moved_or_copied_to_the_right_sidebar_and_back_like_mail() {
         // move: it leaves the ribbon and is the active icon of the view it lands in
         let mut l = two_views();
-        l.apply(Item::Social, Dest::Bar { view: 1, at: 1 }, Side::Left, Mode::Move).unwrap();
-        assert!(!l.on_left(Item::Social) && l.views[1].icons[1] == Item::Social && l.views[1].active == Item::Social);
+        l.apply(Item::SOCIAL, Dest::Bar { view: 1, at: 1 }, Side::Left, Mode::Move).unwrap();
+        assert!(!l.on_left(Item::SOCIAL) && l.views[1].icons[1] == Item::SOCIAL && l.views[1].active == Item::SOCIAL);
         every_icon_once(&l);
         // back to the ribbon at the place of the drop
-        l.apply(Item::Social, Dest::Ribbon(0), Side::Right, Mode::Move).unwrap();
-        assert_eq!((l.ribbon[0], l.on_right(Item::Social)), (Item::Social, false));
+        l.apply(Item::SOCIAL, Dest::Ribbon(0), Side::Right, Mode::Move).unwrap();
+        assert_eq!((l.ribbon[0], l.on_right(Item::SOCIAL)), (Item::SOCIAL, false));
         // copy to a new view: the ribbon keeps it
         let mut l = two_views();
-        l.apply(Item::Social, Dest::NewView { at: 2 }, Side::Left, Mode::Copy).unwrap();
-        assert_eq!((l.ribbon.clone(), l.views[2].clone()), (Layout::default().ribbon, View::new(vec![Item::Social], Item::Social)));
+        l.apply(Item::SOCIAL, Dest::NewView { at: 2 }, Side::Left, Mode::Copy).unwrap();
+        assert_eq!((l.ribbon.clone(), l.views[2].clone()), (Layout::default().ribbon, View::new(vec![Item::SOCIAL], Item::SOCIAL)));
         // a copy dragged back: nothing is added, the copy leaves the view (a view without an icon goes)
-        l.apply(Item::Social, Dest::Ribbon(3), Side::Right, Mode::Move).unwrap();
+        l.apply(Item::SOCIAL, Dest::Ribbon(3), Side::Right, Mode::Move).unwrap();
         assert_eq!(l, two_views());
         // removing it from the view only takes that side; from both it is hidden and restore puts it in the ribbon
-        l.apply(Item::Social, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Copy).unwrap();
-        assert!(l.hide(Item::Social, Side::Right) && l.on_left(Item::Social) && hidden_of(&l).is_empty());
-        l.apply(Item::Social, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Move).unwrap();
-        assert!(l.hide(Item::Social, Side::Right));
-        assert_eq!(hidden_of(&l), [Item::Social]);
-        assert!(l.restore(Item::Social) && l.on_left(Item::Social));
+        l.apply(Item::SOCIAL, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Copy).unwrap();
+        assert!(l.hide(Item::SOCIAL, Side::Right) && l.on_left(Item::SOCIAL) && hidden_of(&l).is_empty());
+        l.apply(Item::SOCIAL, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Move).unwrap();
+        assert!(l.hide(Item::SOCIAL, Side::Right));
+        assert_eq!(hidden_of(&l), [Item::SOCIAL]);
+        assert!(l.restore(Item::SOCIAL) && l.on_left(Item::SOCIAL));
         every_icon_once(&l);
     }
 
@@ -984,27 +1007,27 @@ mod tests {
     fn lay_035_feeds_in_a_right_view_is_stored_with_the_same_id_and_an_old_layout_loads_unchanged() {
         // an old layout has Feeds in the ribbon only: it loads as it was
         let l = Layout::from_config(&cfg_with(&["files", "social", "tags"], &[(&["panel:outline"], "panel:outline")]));
-        assert_eq!(&l.ribbon[..3], [Item::Files, Item::Social, Item::Tags]);
-        assert!(!l.on_right(Item::Social));
+        assert_eq!(&l.ribbon[..3], [Item::Files, Item::SOCIAL, Item::Tags]);
+        assert!(!l.on_right(Item::SOCIAL));
         // a copy is in both lists, a moved one only in the view
         let l = Layout::from_config(&cfg_with(&["files", "social"], &[(&["panel:outline", "social"], "social")]));
-        assert!(l.on_left(Item::Social) && l.on_right(Item::Social), "a copy stays");
+        assert!(l.on_left(Item::SOCIAL) && l.on_right(Item::SOCIAL), "a copy stays");
         let l = Layout::from_config(&cfg_with(&["files"], &[(&["social", "panel:outline"], "social")]));
-        assert!(!l.on_left(Item::Social) && l.on_right(Item::Social), "a moved one stays moved");
+        assert!(!l.on_left(Item::SOCIAL) && l.on_right(Item::SOCIAL), "a moved one stays moved");
         let mut c = Config::default();
         l.store(&mut c);
         assert_eq!(&c.sidebars.right[0].icons[..2], ["social", "panel:outline"], "stored under its own id");
         assert_eq!(Layout::from_config(&c), l, "what is stored comes back");
         // repair: a double goes, one in no list comes back to the ribbon, a hidden one stays hidden
         let l = Layout::from_config(&cfg_with(&["social", "social"], &[(&["social", "panel:outline", "social"], "social"), (&["social"], "social")]));
-        assert_eq!(l.ribbon.iter().filter(|i| **i == Item::Social).count(), 1);
-        assert_eq!(l.views.iter().flat_map(|v| v.icons.iter()).filter(|i| **i == Item::Social).count(), 1, "doubles on the right side go");
+        assert_eq!(l.ribbon.iter().filter(|i| **i == Item::SOCIAL).count(), 1);
+        assert_eq!(l.views.iter().flat_map(|v| v.icons.iter()).filter(|i| **i == Item::SOCIAL).count(), 1, "doubles on the right side go");
         let l = Layout::from_config(&cfg_with(&["files"], &[(&["panel:outline"], "panel:outline")]));
-        assert!(l.on_left(Item::Social), "in no list: back in the ribbon");
+        assert!(l.on_left(Item::SOCIAL), "in no list: back in the ribbon");
         let mut c = cfg_with(&["files"], &[(&["panel:outline"], "panel:outline")]);
         c.sidebars.hidden = vec!["social".into()];
         let l = Layout::from_config(&c);
-        assert_eq!((hidden_of(&l), l.on_left(Item::Social) || l.on_right(Item::Social)), (vec![Item::Social], false));
+        assert_eq!((hidden_of(&l), l.on_left(Item::SOCIAL) || l.on_right(Item::SOCIAL)), (vec![Item::SOCIAL], false));
     }
 
     // spec: LAY-027
@@ -1030,26 +1053,26 @@ mod tests {
     // spec: LAY-015
     #[test]
     fn lay_015_every_icon_has_its_own_glyph() {
-        let glyphs: HashSet<crate::layout::Icon> = Item::ALL.into_iter().map(|i| i.icon()).collect();
-        assert_eq!(glyphs.len(), Item::ALL.len(), "two icons share a glyph");
+        let glyphs: HashSet<crate::layout::Icon> = Item::all().into_iter().map(|i| i.icon()).collect();
+        assert_eq!(glyphs.len(), Item::all().len(), "two icons share a glyph");
     }
 
     // spec: CHAT-109
     #[test]
     fn chat_109_the_chat_icon_waits_hidden_until_an_account_is_added() {
         let d = Layout::default();
-        assert!(!d.on_left(Item::Chat) && d.hidden == [Item::Chat], "the default layout does not show it");
+        assert!(!d.on_left(Item::CHAT) && d.hidden == [Item::CHAT], "the default layout does not show it");
         // a layout saved before the icon existed does not get it in the ribbon either
         let old = Layout::from_config(&cfg_with(&["files", "mail"], &[]));
-        assert!(!old.on_left(Item::Chat) && old.hidden == [Item::Chat]);
+        assert!(!old.on_left(Item::CHAT) && old.hidden == [Item::CHAT]);
         every_icon_once(&old);
         // restoring it (the first account) puts it at the end of the ribbon, and it is stored so
         let mut l = old;
-        assert!(l.restore(Item::Chat));
-        assert_eq!(l.ribbon.last(), Some(&Item::Chat));
+        assert!(l.restore(Item::CHAT));
+        assert_eq!(l.ribbon.last(), Some(&Item::CHAT));
         let mut c = Config::default();
         l.store(&mut c);
         assert_eq!(Layout::from_config(&c), l);
-        assert!(Item::Chat.is_movable() && Item::Chat.fits_right(), "it can be in the right sidebar like Mail and Feeds");
+        assert!(Item::CHAT.is_movable() && Item::CHAT.fits_right(), "it can be in the right sidebar like Mail and Feeds");
     }
 }

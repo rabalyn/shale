@@ -217,6 +217,9 @@ mod settings_file;
 #[cfg(test)]
 mod settings_file_ui_tests;
 mod sidebar;
+mod sidebar_sources;
+#[cfg(test)]
+mod sidebar_sources_tests;
 #[cfg(test)]
 mod sidebar_tests;
 mod sidebar_ui;

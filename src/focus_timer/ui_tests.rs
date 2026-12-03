@@ -117,7 +117,7 @@ fn focus_007_the_focus_timer_is_a_panel_of_the_right_sidebar_that_old_layouts_ge
     use crate::config::{Config, RightViewCfg, SidebarCfg};
     use crate::sidebar::{Item, Layout};
     let panel = Item::Panel(RightPanel::FocusTimer);
-    assert!(Item::ALL.contains(&panel) && panel.is_panel() && panel.fits_right());
+    assert!(Item::all().contains(&panel) && panel.is_panel() && panel.fits_right());
     assert_eq!((panel.id(), Item::from_id("panel:focus-timer")), ("panel:focus-timer", Some(panel)));
     assert_eq!(panel.name(), "Focus timer panel");
     assert!(Layout::default().views[0].icons.contains(&panel), "a new layout has it");
