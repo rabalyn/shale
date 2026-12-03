@@ -101,6 +101,14 @@ test can make (a real Chrome or Firefox profile).
 | CLIP-047 | A note embeds a saved image by its SHA-256 name and keeps the page's `alt` text; an image that is only a link keeps its `alt` and its address. An image that stays a link and stands **inside the text of a link** (a card `<a><img><span>Title</span></a>`, CLIP-041) is not written there: the link is written with its other words, and with the picture's `alt` (or `image`) when it has none, never as `[[…](src) …](url)`; a saved picture inside a link stays `[![[name]] Title](url)` (#857). | IS NOW (#615, #857) | `src/clip/import.rs`, `src/clip/convert.rs` | `clip/import_tests.rs::clip_047_an_image_that_stays_a_link_keeps_its_alt_and_its_address`, `clip/import_tests.rs::clip_047_an_unsaved_picture_in_a_link_is_not_written_in_the_text_of_the_link` |
 | CLIP-048 | An image that fails any check is skipped alone: the clip is still saved, with a link in its place. | IS NOW (#615) | `src/clip/import.rs` | `clip/import_tests.rs::clip_046_47_48_a_picture_is_a_file_named_by_its_hash_and_a_failed_one_is_a_link` |
 
+## Pictures shared across the vault (CLIP-090 to CLIP-092)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| CLIP-090 | **A clipped picture whose bytes are in the vault is linked, not stored again** (a change of CLIP-046; ADDON-035, IMP-102): the hash of the re-encoded bytes is looked up in the vault's index (IMP-099) before the file is written; the picture may lie in another clip, a mail's attachments or the person's `z_media/`. (#999, ADR-0063) | SHOULD BE | `clip/import.rs`, `media/dedup.rs` | — |
+| CLIP-091 | **A new picture keeps CLIP-046's name** `<sha256 of the re-encoded bytes>.<ext>`, and goes into the clip's own folder (ADDON-018); it is added to the index. A hash that the index lists but whose file is gone or changed is dropped (IMP-101) and the picture is written. (#999, ADR-0063) | SHOULD BE | `clip/import.rs` | — |
+| CLIP-092 | **The link to a reused picture** points to its existing path in the vault's link style and keeps the picture's alt text as display text (IMP-103); a skipped or failed picture stays a link to its address (CLIP-048). (#999, ADR-0063) | SHOULD BE | `clip/import.rs` | — |
+
 ## Video
 
 | ID | Rule | Status | Code | Test |

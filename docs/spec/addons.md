@@ -1,7 +1,7 @@
 # Spec: the addons folder (ADDON)
 
 **IS NOW** = true of the code today · **SHOULD BE** = agreed target. Format: [ADR-0001](../decisions/0001-spec-driven-development.md).
-Design: [ADR-0058](../decisions/0058-addons-folder.md) (Accepted 2026-11-30, owner). Issue: #890; related: #875, #878, #891, #835, #836.
+Design: [ADR-0058](../decisions/0058-addons-folder.md) (Accepted 2026-11-30, owner). Issue: #890 (ADDON-031 to ADDON-035: #999, [ADR-0063](../decisions/0063-store-the-same-file-once.md), Proposed); related: #875, #878, #891, #835, #836.
 Every row is SHOULD BE; nothing of this is built. The rows of other spec files that change are listed in the ADR ("Rows that change"), not edited in place.
 
 ## The folder and its checks (ADDON-001 to ADDON-008)
@@ -53,3 +53,13 @@ Every row is SHOULD BE; nothing of this is built. The rows of other spec files t
 | ADDON-028 | **A Shale that knows the marker and runs on a device that has not moved warns "update Shale"** and stops writing into the sources until it is updated. An older Shale cannot know the marker and may recreate the old source folders until it updates; the next new Shale moves them again. (#890) | SHOULD BE | `addons/migrate.rs` | — |
 | ADDON-029 | **For the released sources (chat archive, mail and social imports, clips) the move runs again at every start** and picks up what an older device wrote into an old folder; **Zammad is not part of the move:** it ships in its final layout (#875 plus #890) before its first release, so no old-layout ticket exists and no clash rule or trash path is built. (#890) | SHOULD BE | `addons/migrate.rs` | — |
 | ADDON-030 | **Settings → Vault has a "Move now" button** for files the last run could not move; they are also tried again at the next start (ADDON-022). (#890) | SHOULD BE | `settings/vault.rs` | — |
+
+## One copy of a file in the vault (ADDON-031 to ADDON-035)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| ADDON-031 | **A source's files go to its own `data/` only when the vault holds no copy of the same bytes** (IMP-102): vault-wide deduplication amends ADDON-013's and ADDON-018's "own `data/`", and an item's folder is not always self-contained. (#999, ADR-0063) | SHOULD BE | `addons/layout.rs`, `media/dedup.rs` | — |
+| ADDON-032 | **A shared file that a cleanup must keep lies in `addons/shared/data/<YYYY>/<MM>/<hash>.<ext>`** (the month of the move, the SHA-256 as name, the extension the file had); the folder is made on first use. (#999, ADR-0063) | SHOULD BE | `addons/shared.rs` | — |
+| ADDON-033 | **Every link to a file that moves to `addons/shared/` is rewritten** in every note of the vault with the engine that rename uses (VAULT-013, VAULT-016): wikilinks, Markdown links, embeds and property links; the display text stays. The move is copy, check of size and hash, link rewrite, removal of the original, per file (ADDON-022), so a crash loses nothing. (#999, ADR-0063) | SHOULD BE | `addons/shared.rs` | — |
+| ADDON-034 | **This is the second exception to ADDON-024 and to ZAM-036, MAIL-009 and their siblings:** besides the one-time move, the cleanup the person switched on moves a file that another note still links to, in one module (`addons/shared.rs`); a test scans that no other code of a source moves or trashes a file. A source's sync itself still never moves anything. (#999, ADR-0063) | SHOULD BE | `addons/shared.rs` | — |
+| ADDON-035 | **The web clipper's dedup is vault-wide** (a change of ADDON-018): a picture whose re-encoded bytes are anywhere in the vault is linked, not written again; a new one goes to the clip's own `data/` as ADDON-018 says. (#999, ADR-0063) | SHOULD BE | `clip/import.rs`, `media/dedup.rs` | — |

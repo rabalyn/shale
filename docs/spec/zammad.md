@@ -155,6 +155,15 @@ rule, privacy rule and the recent list are those of NOTIF-001 to NOTIF-028 and N
 | ZAM-085 | **Data usage** lists "Zammad tickets of this vault" (the notes of the type `zammad-ticket` and the files of their `<number> files` folders, in `data/<YYYY>/<MM>/` or next to a note that the person moved: count, size) with no delete button of its own (the retention of ZAM-046 is the cache row "Zammad tickets", USE-029); the line is part of the vault's own lines, shown apart like the chat archive's. (#834) | IS NOW | `data_usage/scan.rs`, `data_usage/dialog.rs` | `data_usage/usage_tests.rs::zam_085_the_zammad_tickets_are_their_notes_and_the_files_of_their_attachment_folders_counted_once` |
 | ZAM-091 | **The device-local state of the sync is a cache** that the data usage dialog lists and that Clear removes (the next run is a seed again, which finds the notes by `zammad-id` and rewrites nothing that is equal). Today the state is removed with its account (ZAM-010) and by hand. (#834) | SHOULD BE | `data_usage/mod.rs`, `zammad/state.rs` | — |
 
+## Shared files (ZAM-119 to ZAM-122)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| ZAM-119 | **Delete trashes a ticket's file only when no other note links to it** (ZAM-047 changes): the link index decides, not the folder. A file another note still links to moves to `addons/shared/` (ADDON-032, ADDON-033); the note and its other files go to the trash as before. (#999, ADR-0063) | SHOULD BE | `zammad/retention.rs`, `addons/shared.rs` | — |
+| ZAM-120 | **Anonymize keeps a shared attachment** (ZAM-048 changes; owner decision 2026-12-02: what is in the vault is in the vault). It removes the ticket's own link to the file and the file's name from the ticket's text and properties, and nothing more: a file that another note or source also links stays in the vault (in `addons/shared/` when it lay in the ticket's folder); a file only the ticket linked still goes to the trash with its folder. (#999, ADR-0063) | SHOULD BE | `zammad/retention.rs` | — |
+| ZAM-121 | **A ticket's attachment whose bytes the vault holds is linked, not stored** (IMP-102): the ticket's note links the existing file with the attachment's name as display text (IMP-103); the sync writes no copy into `<number> files`, and a later sync of the same ticket finds the same link and writes nothing. (#999, ADR-0063) | SHOULD BE | `zammad/sync.rs`, `media/dedup.rs` | — |
+| ZAM-122 | **The retention's scan for moves and deletes allows the cleanup's calls only in `zammad/retention.rs` and `addons/shared.rs`** (ZAM-036's test, ADDON-034); the sync never trashes or moves a file. (#999, ADR-0063) | SHOULD BE | `zammad/retention.rs`, `addons/shared.rs` | — |
+
 ## Tests and the test stack (ZAM-086 to ZAM-090)
 
 | ID | Rule | Status | Code | Test |

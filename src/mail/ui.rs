@@ -2750,16 +2750,9 @@ impl MailView {
             }
         }
         if let Some(rel) = out.attach_vault {
-            let note = self.vault.as_ref().is_some_and(|v| v.files.iter().any(|(f, n)| f == &rel && *n));
-            let r = self
-                .vault
-                .as_ref()
-                .map(|v| read_for_attachment(&v.root.join(&rel)).map(|a| if note { compose::att_from_note(a.name.trim_end_matches(".md"), &String::from_utf8_lossy(&a.data)) } else { a }))
-                .unwrap_or_else(|| Err("No vault is open.".into()));
-            if let Some(c) = self.compose.as_mut() {
-                match r.and_then(|a| c.add_attachment(a)) {
-                    Ok(()) => c.picker = None,
-                    Err(e) => c.error = Some(e),
+            if self.attach_from_vault(&rel) {
+                if let Some(c) = self.compose.as_mut() {
+                    c.picker = None;
                 }
             }
         }
@@ -2789,6 +2782,26 @@ impl MailView {
         }
         if out.close {
             self.compose_close();
+        }
+    }
+
+    /// Attach the file `rel` of the vault to the mail being written: a note as "Attach note" (its markdown as
+    /// `text/markdown`), any other file as it is (MAIL-127). The one routine of the picker, of a drop from the file
+    /// list and of its menu (MAIL-246, MAIL-249). True when it was attached; a failure is the compose window's error.
+    pub fn attach_from_vault(&mut self, rel: &str) -> bool {
+        let note = self.vault.as_ref().is_some_and(|v| v.files.iter().any(|(f, n)| f == rel && *n));
+        let r = self
+            .vault
+            .as_ref()
+            .map(|v| read_for_attachment(&v.root.join(rel)).map(|a| if note { compose::att_from_note(a.name.trim_end_matches(".md"), &String::from_utf8_lossy(&a.data)) } else { a }))
+            .unwrap_or_else(|| Err("No vault is open.".into()));
+        let Some(c) = self.compose.as_mut() else { return false };
+        match r.and_then(|a| c.add_attachment(a)) {
+            Ok(()) => true,
+            Err(e) => {
+                c.error = Some(e);
+                false
+            }
         }
     }
 

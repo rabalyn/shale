@@ -946,6 +946,8 @@ pub struct NoteEditor {
     focus_retry: u8,
     /// Where the text was drawn last frame (used by tests and for scrolling).
     pub last_layout: Option<(Arc<Galley>, Pos2)>,
+    /// The place of the text box in the last frame: where a file dropped from the file list lands (EDIT-210)
+    pub last_area: Option<Rect>,
     /// Draw embedded images, drawings and PDFs inside the editor (set from the app's settings).
     pub inline_images: bool,
     /// Draw embedded drawings on a dark canvas (set from the app's settings).
@@ -996,6 +998,9 @@ pub struct NoteEditor {
     thesis_request: Option<(crate::thesis_bar::edit::Op, Range<usize>)>,
     /// The change the formula builder's Insert made to the text of the note, done at the start of the next frame (EDIT-150)
     formula_request: Option<crate::formula_builder::Edit>,
+    /// Links dropped from the file list or inserted from its menu, put into the text at the start of the next frame: the place
+    /// (a char index of the text, none: the cursor) and the text; one undo step (EDIT-210, EDIT-214, EDIT-217)
+    link_request: Option<(Option<usize>, String)>,
     /// The selection (char indices, as the text box has them) when the editor last had the keyboard:
     /// a press on the toolbar takes the keyboard away, and the text box then drops its selection
     last_selection: Option<(usize, usize)>,
@@ -1064,6 +1069,7 @@ impl NoteEditor {
             pending_relink: None,
             focus_retry: 0,
             last_layout: None,
+            last_area: None,
             inline_images: false,
             dark_canvas: true,
             media: crate::media::MediaPlayer::default(),
@@ -1097,6 +1103,7 @@ impl NoteEditor {
             thesis_bar: Default::default(),
             thesis_request: None,
             formula_request: None,
+            link_request: None,
             last_selection: None,
             fm_seen: None,
             keep_selection: None,
@@ -1378,6 +1385,31 @@ impl NoteEditor {
         // the click on the button took the keyboard from the text box: give it back
         ui.ctx().memory_mut(|m| m.request_focus(self.id));
         ui.ctx().request_repaint();
+        true
+    }
+
+    /// Put `links` into the text at the next frame: at the char index `at` of the text, or at the cursor when none (EDIT-210, EDIT-217).
+    pub fn insert_links(&mut self, at: Option<usize>, links: String) {
+        self.link_request = Some((at, links));
+    }
+
+    /// The text char index under the pointer `p` in the text of the last frame; the end of the text below it (EDIT-210).
+    pub fn char_at(&self, p: Pos2) -> Option<usize> {
+        let (galley, pos) = self.last_layout.as_ref()?;
+        Some(galley.cursor_from_pos(p - *pos).index.0)
+    }
+
+    /// Insert `links` at the char index `at` (the cursor when none) as one undo step, with the cursor behind them (EDIT-210, EDIT-214).
+    fn apply_links(&mut self, ui: &Ui, text: &mut String, at: Option<usize>, links: &str, hist: &mut crate::undo::History) -> bool {
+        self.request_focus = true;
+        let byte = at.map_or_else(|| self.selection_bytes(ui.ctx(), text).end, |c| markdown::char_to_byte(text, c));
+        let Some(new) = crate::file_drag::links::insert_at(text, byte, links) else { return false };
+        let end = byte + new.len() - text.len();
+        let before = text.clone();
+        self.commit(ui, text, new, end..end, hist);
+        // a step of its own for the text box's Ctrl+Z: all the links together
+        let cursor = CCursor::new(markdown::byte_to_char(text, end));
+        self.record_edit(ui.ctx(), &before, text, CCursorRange::one(cursor));
         true
     }
 
@@ -2219,6 +2251,12 @@ impl NoteEditor {
                 self.refresh_links(text, vault, rel);
             }
         }
+        if let Some((at, links)) = self.link_request.take() {
+            if self.apply_links(ui, text, at, &links, undo.of(rel)) {
+                changed = true;
+                self.refresh_links(text, vault, rel);
+            }
+        }
         if let Some(e) = self.formula_request.take() {
             if self.apply_formula(ui, text, &e, undo.of(rel)) {
                 changed = true;
@@ -2788,6 +2826,7 @@ impl NoteEditor {
         }
         let holding = self.box_hold.is_some() || held.is_some();
         self.last_layout = Some((output.galley.clone(), output.galley_pos));
+        self.last_area = Some(resp.rect);
         let shown_folds = fold.at(&output.galley.job.text);
         let hidden_bytes = shown_folds.view.byte_ranges(&output.galley.job.text);
         let index = match &self.index {

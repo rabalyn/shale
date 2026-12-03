@@ -399,6 +399,10 @@ pub enum Action {
     RevealInFileBrowser(PathBuf),
     /// open a file of the vault with the system's program (EDIT-205)
     OpenInProgram(PathBuf),
+    /// put the link of a file of the file list into the note being edited, at its cursor (EDIT-217)
+    InsertLink(PathBuf),
+    /// attach a file of the file list to the mail being written (MAIL-249)
+    AttachToMail(PathBuf),
     Open {
         rel: PathBuf,
         new_tab: bool,
@@ -3441,6 +3445,8 @@ impl ShaleApp {
                         }
                     }
                 }
+                Action::InsertLink(rel) => self.insert_link_from_list(&rel),
+                Action::AttachToMail(rel) => self.attach_from_list(&rel),
                 Action::Rescan => self.rescan(),
                 Action::Toast(m) => self.toast(m),
                 Action::OpenUrl(url) => {
