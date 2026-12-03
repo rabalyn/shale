@@ -2,7 +2,7 @@
 
 - **Status**: Proposed (2026-12-02; the owner's four decisions of 2026-12-02 are built in, the open questions at the end are not decided)
 - **Date**: 2026-12-02
-- **Specs**: IMP-099 to IMP-105 ([`docs/spec/features.md`](../spec/features.md)), ADDON-031 to ADDON-035 ([`docs/spec/addons.md`](../spec/addons.md)), ZAM-119 to ZAM-122 ([`docs/spec/zammad.md`](../spec/zammad.md)), CLIP-090 to CLIP-092 ([`docs/spec/web-clipper.md`](../spec/web-clipper.md)), VAULT-061 and VAULT-062 ([`docs/spec/vault-and-files.md`](../spec/vault-and-files.md)); all SHOULD BE, nothing is built
+- **Specs**: IMP-099 to IMP-105 ([`docs/spec/features.md`](../spec/features.md)), ADDON-031 to ADDON-035 ([`docs/spec/addons.md`](../spec/addons.md)), ZAM-119 to ZAM-122 ([`docs/spec/zammad.md`](../spec/zammad.md)), CLIP-090 to CLIP-092 ([`docs/spec/web-clipper.md`](../spec/web-clipper.md)), VAULT-063 and VAULT-064 ([`docs/spec/vault-and-files.md`](../spec/vault-and-files.md)); all SHOULD BE, nothing is built
 - **Issues**: #999 (this record, the specs, then the code); related: #890 (the addons folder)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md), [ADR-0003](0003-data-safety.md) (never lose a user's file), [ADR-0004](0004-link-resolution-and-paths.md) (paths, link rewriting), [ADR-0005](0005-where-state-lives.md), [ADR-0058](0058-addons-folder.md) (the addons folder)
 - **Amends**: [ADR-0058](0058-addons-folder.md) §3 (a source's files go to its own `data/`: no longer always) and §5.7 / ADDON-024 (a second, named exception to "a sync never moves")
@@ -138,8 +138,8 @@ cleanup move (6.) is in `addons/shared.rs`, guarded by its test (ADDON-024).
 
 ## Rows
 
-IMP-099 to IMP-105, ADDON-031 to ADDON-035, ZAM-119 to ZAM-122, CLIP-090 to CLIP-092, VAULT-061 and
-VAULT-062, all SHOULD BE. Rows that change when the code lands, and are **not** edited now: ADDON-013 and
+IMP-099 to IMP-105, ADDON-031 to ADDON-035, ZAM-119 to ZAM-122, CLIP-090 to CLIP-092, VAULT-063 and
+VAULT-064, all SHOULD BE. Rows that change when the code lands, and are **not** edited now: ADDON-013 and
 ADDON-018 (where a source's files go), ADDON-024, CLIP-046, IMP-004, ZAM-036, ZAM-047, ZAM-048, MAIL-009
 and the ADR-0058 text. The user guide (a vault, DEV-018) gets a note on shared files, the edit question
 and its limit with the code.
