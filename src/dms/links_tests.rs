@@ -20,7 +20,7 @@ fn preview(title: &str) -> Preview {
     Preview { title: title.into(), created: "2026-03-01".into(), correspondent: String::new(), document_type: String::new(), tags: Vec::new() }
 }
 
-// spec: DMS-057, DMS-030
+// spec: DMS-057, DMS-030, DMS-061
 #[test]
 fn dms_057_a_link_is_recognised_by_the_base_and_the_aliases_and_by_nothing_else() {
     let rec = recogniser();
