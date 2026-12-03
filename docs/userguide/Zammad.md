@@ -15,7 +15,10 @@ from Zammad; it never writes to it. Back to [[Start here]]; every setting is in 
    `ticket.agent`. A token without it is not refused by Zammad, but a search finds nothing.
 2. **Settings → Zammad → Add a Zammad account.** Give it a name, the address of your Zammad
    (`https://…`), the token and, if you do not want `Zammad-Tickets`, a folder name below the addons folder of the vault (`addons/` unless you changed it in Settings → Vault). The token goes
-   to the system keyring.
+   to the system keyring. If your organisation has a user ID that both Zammad and your own contacts carry, name the two
+   places in **User ID attribute (Zammad)** (a custom attribute of the Zammad user, such as `employee_id`) and **User ID
+   property (own contacts)** (a property of your contact notes): the matching below tries it first. Leave both empty to match by
+   address and name only.
 3. Add at least one **query**. Only tickets that a query finds are synced: there is no "everything I can see".
    A query is written the way you write it in Zammad's search box, for example `tags:vpn`,
    `group.name:"2nd Level" AND state.name:closed` or `owner.login:"me"`. **Add an example** puts one of
@@ -72,7 +75,8 @@ Every person the tickets name (the customer, the owner, the author of an article
 address book of its own, `addons/Zammad-Kontakte/<year>/<month>/<name>.md` (the month the user was created in Zammad). The
 first sync adds this book to the address books of the vault (Settings → Vault); the folder name can be changed there, below the
 addons folder. The properties are `type: person`, `source: zammad`, `name`, `email`, `emails`, `phone`, `mobile`, `department`,
-`organization`, `zammad-role` (customer, agent or admin), `zammad-vip` and `zammad-active`, and `zammad-user-id`, by which Shale
+`organization`, `org-user-id` (only when you named the attribute in the account), `zammad-role` (customer, agent or admin),
+`zammad-vip` and `zammad-active`, and `zammad-user-id`, by which Shale
 finds the note again: a note you move inside the book folder is still the person's note, is updated where you put it, and is
 never moved back. A field Zammad does not give (or the token may not read) is left out.
 
@@ -85,11 +89,33 @@ never moved back. A field Zammad does not give (or the token may not read) is le
 - The sync owns the properties above and rewrites them. **Other properties and everything below the title, `## My notes`
   included, are yours** and stay byte for byte.
 - **Your own address book is never written** by the sync: the Zammad contacts are a separate book, so a person can be in both.
-  (Linking the two comes in a later version.)
+  The two are linked, see the next section.
 - The contacts are personal data like the tickets: the folder is on the ignore list for git sync and never published unless you
   say so. **The retention covers them:** a retention that deletes or anonymizes old tickets also moves the contact note of a person
   that no younger ticket names to the vault's trash (a note you wrote text in too, so look at the trash first if that matters);
   the names in the anonymized tickets, links included, become pseudonyms.
+
+# Zammad contact or own contact: the same person
+
+A person can be in your own address book (the first one of Settings → Vault → Address books, the people folder) and in Zammad.
+After every sync, and again when you change a note of your own address book, Shale looks for the own contact of each Zammad
+contact, in this order, the first step that finds anything deciding, upper and lower case ignored:
+
+1. the **organisation's user ID**, when the account names the two places (User ID attribute and User ID property),
+2. **any e-mail address** of the Zammad contact (`email`, `emails`) that is in the own note,
+3. the **full name** (the note's file name or its `name` property; `Müller, Hans` is read as `Hans Müller`).
+
+The result is written on the **Zammad** note: `own-contact` is a link to the own note and `own-contact-match` says how it was
+found (`id`, `email`, `name`; `manual` when you made the link). **Your own notes are never written.**
+
+- **Not sure is not linked.** An ID or an address that fits more than one own note, and a name that is not unique on both sides
+  (two own notes, or two Zammad people, with that name), links nothing: the Zammad note shows a **possible match**, with a
+  **Confirm** button for each own note and one **Reject**. Confirm makes the link `manual`; Reject writes `own-contact: none`.
+  A link you made or a match you rejected is never changed by a sync (edit the two properties to take it back).
+- **You see that the other record exists.** An own contact shows **Also in Zammad:** and a chip per Zammad contact with its
+  number of tickets, a Zammad contact shows **Own contact:** with the name and how it was matched. This is in the reading view,
+  in the properties card, in the peek, and after the name in the `[[p` person picker. The links and the ticket counts are worked
+  out from the notes when you look, nothing about them is stored in your own notes.
 
 # Privacy
 
