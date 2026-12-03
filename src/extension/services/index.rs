@@ -44,7 +44,6 @@ struct Collection {
 struct StoredCollection {
     account: String,
     collection: String,
-    #[serde(flatten)]
     body: Collection,
 }
 
