@@ -295,6 +295,55 @@ fn addon_022_where_a_file_cannot_be_renamed_it_is_copied_checked_and_its_source_
     assert!(v.notes.values().all(|n| n.resolved.iter().all(Option::is_some)), "a link was left red");
 }
 
+// spec: ADDON-036, ADDON-021
+#[test]
+fn addon_036_the_vault_is_scanned_a_bounded_number_of_times_however_many_notes_move() {
+    let d = test_dir::TestDir::new("addons-move-bounded");
+    let mut home = String::from("# Home\n\n");
+    for i in 0..60 {
+        let day = format!("2026-{:02}-{:02}", 1 + i % 12, 1 + i % 28);
+        put(&d, &format!("Mail/{day} Note {i}.md"), &format!("---\ntype: email\nsubject: \"Note {i}\"\ndate: {day} 10:00\nimported: 2026-12-01\n---\n\n# Note {i}\n\n![[z_media/att{i}.pdf]]\n"));
+        put(&d, &format!("z_media/att{i}.pdf"), &format!("pdf {i}"));
+        home.push_str(&format!("[mail {i}](Mail/{day} Note {i}.md)\n"));
+    }
+    put(&d, "Home.md", &home);
+    crate::vault::RESCANS.with(|c| c.set(0));
+    let r = go(&d, &inputs());
+    let scans = crate::vault::RESCANS.with(std::cell::Cell::get);
+    assert_eq!((r.notes, r.files, r.unmoved.len(), r.complete), (60, 60, 0, true), "{r:?}");
+    // the open and the one pass at the end; never one per note or file (120 moves)
+    assert!(scans <= 3, "the vault was scanned {scans} times for 120 moves");
+    // every link of the person's own note and of each moved note follows (ADDON-021)
+    let v = Vault::open(&d).unwrap();
+    assert!(v.notes.values().all(|n| n.resolved.iter().all(Option::is_some)), "a link was left red");
+    let home = read(&d, "Home.md");
+    assert!(!home.contains("(Mail/") && home.contains("addons/Mail/"), "{home}");
+    assert_eq!(r.rewritten.iter().filter(|p| p.starts_with("addons")).count(), 60, "each moved note had its embed rewritten");
+    assert!(r.rewritten.iter().any(|p| p == Path::new("Home.md")));
+}
+
+// spec: ADDON-036, ADDON-023
+#[test]
+fn addon_036_a_crash_between_the_moves_and_the_link_pass_loses_nothing_and_the_next_run_finishes_the_links() {
+    let d = old_vault("addons-move-crash-links");
+    migrate::CRASH_BEFORE_LINKS.with(|f| f.set(true));
+    let crashed = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
+    migrate::CRASH_BEFORE_LINKS.with(|f| f.set(false));
+    assert!(crashed.is_err());
+    // the files are in their new places, the journal says so, and the links of the person's own note still name the old ones
+    assert!(journal::interrupted(&d));
+    assert!(there(&d, "addons/Mail/2026/11/2026-12-01 Hello.md") && !there(&d, "Mail/2026-12-01 Hello.md") && there(&d, "addons/Chat/data/2026/11/Dev 2026-11-27 files/chat.png"));
+    assert!(read(&d, "Home.md").contains("(Mail/2026-12-01 Hello.md)"));
+    // the next run takes the journal up, repairs the links by the file names and ends the move
+    let r = go(&d, &inputs());
+    assert!(r.resumed && r.complete, "{r:?}");
+    assert!(!journal::interrupted(&d));
+    let v = Vault::open(&d).unwrap();
+    assert!(v.notes.values().all(|n| n.resolved.iter().all(Option::is_some)), "a link was left red");
+    assert!(!read(&d, "Home.md").contains("(Mail/2026-12-01 Hello.md)"));
+    assert!(read(&d, "addons/Chat/ada.test/Dev/2026/11/Dev 2026-11-27.md").contains("![[addons/Chat/data/2026/11/Dev 2026-11-27 files/chat.png]]"));
+}
+
 // spec: ADDON-021, VAULT-053
 #[test]
 fn vault_053_the_old_attachments_of_a_source_are_found_in_the_chosen_media_folder_and_a_note_s_own_media_stays() {
