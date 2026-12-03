@@ -227,6 +227,7 @@ mod tests {
         let handler = Arc::new(Dispatch::new().route(methods::VAULT_PROPOSE, propose.route()));
         let sent = vec![Message::request(7, methods::VAULT_PROPOSE, proposal("t1", "Printer broken", "The printer **does not** work."))];
         let (h, rx) = host("zammad", Some(handler), sent);
+        h.allow_account("a");
         invoke(&h);
         assert_eq!(answer(&rx).unwrap(), json!({"status": "waiting"}));
         assert!(propose.needs_consent() && propose.waiting() == 1);
@@ -245,6 +246,24 @@ mod tests {
         assert!(crate::source_folders::is_imported(&text), "the note is marked as source data (IMP-076)");
         assert_eq!(propose.waiting(), 0);
         drop(h);
+    }
+
+    // spec: EXT-005, EXT-057
+    #[test]
+    fn ext_005_a_proposal_for_a_foreign_account_is_refused_and_nothing_is_queued_or_written() {
+        let (mut v, _dir) = vault("foreign");
+        let propose = Propose::new("zammad", "Zammad").unwrap();
+        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        let handler = Arc::new(Dispatch::new().route(methods::VAULT_PROPOSE, propose.route()));
+        let sent = vec![Message::request(7, methods::VAULT_PROPOSE, proposal("t1", "Mine", "x")), Message::request(8, methods::VAULT_PROPOSE, json!({"account": "other", "id": "t2", "title": "Theirs", "text": "x"}))];
+        let (h, rx) = host("zammad", Some(handler), sent);
+        h.allow_account("a");
+        invoke(&h);
+        assert_eq!(answer(&rx).unwrap(), json!({"status": "queued"}));
+        assert_eq!(answer(&rx).unwrap_err().code, INVALID_PARAMS);
+        assert_eq!(propose.waiting(), 1);
+        let out = propose.apply(&mut v, "addons");
+        assert!(matches!(&out[..], [Outcome::Written { id, .. }] if id == "t1"), "{out:?}");
     }
 
     // spec: EXT-057

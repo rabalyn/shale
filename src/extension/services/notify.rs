@@ -147,4 +147,18 @@ mod tests {
         assert_eq!(ix.token("a", "queue"), Some("t"));
         assert!(notifications("zammad", &[Incoming::Progress(shale_source_protocol::TaskProgress { key: "k".into(), label: "l".into(), step: None, cancellable: false })], &mut ix).is_empty());
     }
+
+    // spec: EXT-005, EXT-014, EXT-021
+    #[test]
+    fn ext_005_changes_and_notifications_of_a_foreign_account_are_dropped_before_the_index_or_the_bus() {
+        let foreign = Changes { account: "other".into(), collection: "queue".into(), upserts: vec![item("t9", "Theirs", None)], ..Changes::default() };
+        let sent = vec![Message::notification(methods::CHANGES, &foreign), Message::notification(methods::NOTIFY, Notify { account: "other".into(), item: "t9".into(), urgency: Urgency::High, group: None })];
+        let (h, _rx) = host("zammad", None, sent);
+        h.allow_account("a");
+        invoke(&h);
+        let drained = h.drain();
+        assert!(drained.is_empty() && h.dropped() == 2, "{drained:?}");
+        let mut ix = Index::new();
+        assert!(notifications("zammad", &drained, &mut ix).is_empty() && ix.len() == 0);
+    }
 }

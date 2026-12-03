@@ -8,7 +8,8 @@
 //! its own against a [`FakeSource`](shale_source_protocol::testing::FakeSource) or a scripted in-process source.
 
 use serde_json::Value;
-use shale_source_protocol::framing::{Request, RpcError, METHOD_NOT_FOUND};
+use shale_source_protocol::framing::{Request, RpcError, INVALID_PARAMS, METHOD_NOT_FOUND};
+use std::collections::HashSet;
 
 pub mod actions;
 pub mod adapter;
@@ -30,7 +31,8 @@ pub(crate) mod testkit;
 /// It runs on the host's supervisor thread, so it returns at once: a service that needs the UI thread or a slow
 /// job queues its work and answers with what it has (EXT-057).
 pub trait ServiceHandler: Send + Sync {
-    fn handle(&self, request: &Request) -> Result<Value, RpcError>;
+    /// `accounts` are the accounts this extension owns, as the host knows them (EXT-005).
+    fn handle(&self, request: &Request, accounts: &HashSet<String>) -> Result<Value, RpcError>;
 }
 
 type Route = Box<dyn Fn(&Value) -> Result<Value, RpcError> + Send + Sync>;
@@ -55,7 +57,13 @@ impl Dispatch {
 }
 
 impl ServiceHandler for Dispatch {
-    fn handle(&self, request: &Request) -> Result<Value, RpcError> {
+    fn handle(&self, request: &Request, accounts: &HashSet<String>) -> Result<Value, RpcError> {
+        // the one place that checks a request's account: it must be one of this extension's (EXT-005, EXT-055)
+        if let Some(account) = request.params.get("account") {
+            if !account.as_str().is_some_and(|a| accounts.contains(a)) {
+                return Err(RpcError::new(INVALID_PARAMS, "account: is an account this extension never reported"));
+            }
+        }
         match self.routes.iter().find(|(m, _)| *m == request.method) {
             Some((_, f)) => f(&request.params),
             None => Err(RpcError::new(METHOD_NOT_FOUND, format!("the host does not offer {}", request.method))),
