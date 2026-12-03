@@ -5,10 +5,10 @@
 use super::{Ctx, Failure, Outcome};
 use crate::cli::exit::Exit;
 use crate::cli::parse::Invocation;
-use crate::secret::Secret;
 use crate::site_export::rules;
 use crate::vault::Vault;
 use crate::xwiki_export::client::{Client, Kind};
+use crate::xwiki_export::job::password_of;
 use crate::xwiki_export::{plan, publish};
 use serde_json::json;
 
@@ -44,11 +44,6 @@ pub fn export(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     text.push_str(&format!("{} page(s), {attachments} attachment(s){where_to}.", plan.pages.len()));
     let data = json!({ "space": plan.space, "pages": plan.pages.iter().map(|p| p.page.reference()).collect::<Vec<_>>(), "attachments": attachments, "heldBack": plan.held_back });
     Ok(Outcome { warnings: plan.warnings, ..Outcome::new(text, data) })
-}
-
-/// The password of the user: the keyring, else the environment of this run (XWIKI-011); never a file.
-pub fn password_of(keyring: Option<Secret>, environment: Option<String>) -> Option<Secret> {
-    keyring.filter(|s| !s.is_empty()).or_else(|| environment.filter(|e| !e.is_empty()).map(|e| Secret::new(&e)))
 }
 
 /// `publish xwiki [--dry-run] [--password-stdin]`.

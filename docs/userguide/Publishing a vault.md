@@ -215,9 +215,28 @@ without a script it is a short list of links. A site built without those paramet
 The same notes can also be **pushed to an XWiki**, for example the one your office uses: the notes stay in your vault, one
 place to write, and a command updates the wiki. It needs nothing installed on the XWiki server: Shale writes **XWiki 2.1
 syntax** (a plain XWiki does not read Markdown) and uses the REST API that every XWiki has. The login is **HTTP Basic over
-HTTPS**: a user name and a password of a local XWiki account that may edit the space.
+HTTPS**: a user name and a password of a local XWiki account that may edit the space. (If your XWiki signs in by SSO or
+LDAP only and has no such password, this login does not work there yet.)
 
-Switch it on in `<vault>/.shale/settings.json` (a Settings page for it is still to come):
+Open **Settings → Publishing**, under the heading **Push to an XWiki**, and tick **Push notes of this vault to an XWiki**.
+With the switch off the page shows only the switch. With it on:
+
+![[settings-xwiki.png]]
+
+- **Address of the XWiki**: `https://…` without `/rest` (`http://` only for a server on this computer). An address with a user
+  name or password in it is refused and not kept.
+- **Wiki** (empty: the main wiki, `xwiki`), **Space** (empty: the vault's name; a name XWiki cannot take, with a dot, colon,
+  slash and the like, is said at once) and **User name**.
+- **Password**: type it and choose **Save the password**; it goes into the system's keyring and the field is emptied. The
+  page says whether the keyring holds one for this server and user. It is never written to a file of the vault.
+- **Notes to push**: the rules as for the website (all notes, the private kinds you tick, folders and tags to push and never
+  to push), the count of the chosen notes, the notes held back and **List the XWiki notes**.
+- **Check the connection** asks the server for its version with the stored login and says it, or what is wrong. It does not
+  prove the password: a wrong one is only a visitor to the XWiki, which may read, so the first write of a push says no.
+- **Push to the XWiki** pushes in the background with **Cancel**; the page then lists what was made, changed and left alone,
+  every page that was refused and why, and the pages that stay because their note is gone.
+
+The same settings can be written in `<vault>/.shale/settings.json`:
 
 ```json
 { "xwiki": { "enabled": true, "url": "https://wiki.example.org", "user": "ada", "space": "Docs",
@@ -229,11 +248,11 @@ Switch it on in `<vault>/.shale/settings.json` (a Settings page for it is still 
 - **Which notes go**: the rules are those of the website ([[#Nothing is published unless you say so]]): all notes, folders,
   tags, exclusions that win, the private kinds only when ticked, nothing of a note that is not chosen. A note's own property
   `xwiki: true` or `xwiki: false` wins over the rules (`publish:` is the website's). A link to a note that is not pushed is only its text.
-- **The password** is in the keyring, never in a file: `echo "the password" | shale publish xwiki --password-stdin` puts it there.
-  Without a keyring, `SHALE_XWIKI_PASSWORD` is read for the run.
+- **The password** is in the keyring, never in a file: the page puts it there, or on the command line
+  `echo "the password" | shale publish xwiki --password-stdin`. Without a keyring, `SHALE_XWIKI_PASSWORD` is read for the run.
 - **Look first**: `shale export xwiki <folder>` writes the pages as files (`--dry-run` only lists them); `shale publish xwiki --dry-run`
   asks the server and says what would be made, changed, left alone and refused, and changes nothing.
-- **`shale publish xwiki` never overwrites what somebody changed in the XWiki.** For each page Shale keeps the version the server
+- **A push never overwrites what somebody changed in the XWiki.** For each page Shale keeps the version the server
   gave it (in `.shale/xwiki-state.json`). A page that has another version now (a colleague edited it), that was deleted there, or
   that exists and was not made by Shale is **refused and listed** with who changed it and when; the other pages go on, and the
   command ends with exit code 3. To take Shale's version, delete that page in the XWiki. Nothing is read back from the XWiki into a note.

@@ -13,17 +13,22 @@ use std::sync::{Arc, Mutex};
 
 /// A pretend XWiki: a page is made by a `PUT` (version 1.1) and every change, also an attachment, makes the next version.
 #[derive(Default)]
-struct Fake {
+pub(crate) struct Fake {
     pages: Mutex<HashMap<String, u32>>,
     log: Mutex<Vec<String>>,
+    /// while it is set, a request for a page waits (a test that looks at a push that is running)
+    pub(crate) hold: std::sync::atomic::AtomicBool,
 }
 
 impl Fake {
-    fn serve(self: &Arc<Self>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    pub(crate) fn serve(self: &Arc<Self>) -> (String, std::thread::JoinHandle<Vec<String>>) {
         let me = self.clone();
         mock_http_with(200, move |method, path, _headers, _body| {
             let path = path.split('?').next().unwrap_or("").to_string();
             me.log.lock().unwrap().push(format!("{method} {path}"));
+            while path != "/rest/" && me.hold.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
             let xml = |v: u32| format!("<page xmlns=\"http://www.xwiki.org\"><title>t</title><version>1.{v}</version><author>XWiki.ada</author><modified>2026-12-02T08:00:00Z</modified></page>");
             let mut pages = me.pages.lock().unwrap();
             if path == "/rest/" {
@@ -50,16 +55,21 @@ impl Fake {
         })
     }
 
-    fn put_count(&self) -> usize {
+    /// How many requests the server has seen.
+    pub(crate) fn requests(&self) -> usize {
+        self.log.lock().unwrap().len()
+    }
+
+    pub(crate) fn put_count(&self) -> usize {
         self.log.lock().unwrap().iter().filter(|l| l.starts_with("PUT ") && !l.contains("/attachments/")).count()
     }
 
-    fn deletes(&self) -> usize {
+    pub(crate) fn deletes(&self) -> usize {
         self.log.lock().unwrap().iter().filter(|l| l.starts_with("DELETE")).count()
     }
 
     /// Somebody edits the page in the XWiki.
-    fn edit(&self, page: &PageRef) {
+    pub(crate) fn edit(&self, page: &PageRef) {
         *self.pages.lock().unwrap().get_mut(&format!("/rest/wikis/xwiki{}", page.rest_path())).unwrap() += 1;
     }
 

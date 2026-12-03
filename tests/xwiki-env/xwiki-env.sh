@@ -1,6 +1,6 @@
 #!/bin/sh
-# Helper for Shale's XWiki test environment (DEV-100, #867): a stock XWiki Standard (the current LTS, pinned in
-# compose.yaml, no extension) on PostgreSQL, on 127.0.0.1:18190 only, with made-up pages. It is what the XWiki export
+# Helper for Shale's XWiki test environment (DEV-100, #867): a stock XWiki Standard (the version of the office's
+# XWiki, pinned in compose.yaml, no extension) on PostgreSQL, on 127.0.0.1:18190 only, with made-up pages. It is what the XWiki export
 # (#869) is tested against. Usage: ./xwiki-env.sh up | down | reset | status | logs
 #   up      write .work/xwiki.cfg (the image's own xwiki.cfg plus the password of `superadmin`), start the containers,
 #           wait until XWiki answers on /rest/ (the first start builds the database and takes minutes), seed the pages
@@ -26,7 +26,7 @@ ADMIN_PASSWORD=shale-xwiki-env-admin-1
 # the local account the export tests log in with: it alone may edit (the seed writes the right below)
 USER_NAME=shale
 USER_PASSWORD=shale-xwiki-env-user-1
-IMAGE=docker.io/library/xwiki:17.10.15-postgres-tomcat
+IMAGE=docker.io/library/xwiki:18.4.8-postgres-tomcat
 
 if [ -n "${SHALE_XWIKI_ENV_COMPOSE:-}" ]; then
   COMPOSE=$SHALE_XWIKI_ENV_COMPOSE

@@ -522,13 +522,13 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `publish.web_images` | off (on: the images from the web, `![alt](https://…)`, that published notes show are downloaded and published with the site; one that cannot be had stays a link and is a warning of the build) | Settings → Publishing, "Include images from the web" |
 | `publish.outside_media` | off (on: the pictures, sounds and videos from outside the vault, a library link `@Name/…` or a `file://` address, that published notes show are copied into the site and so made public; off: the page shows the file's name and the build has a warning) | Settings → Publishing, "Include files from outside the vault" |
 | `publish.url`, `publish.branch` | empty (the repository the site is pushed to, and its branch, `main` when empty; an address with a password is not kept) | Settings → Publishing, "Address of the publish repository" and "Branch" |
-| `xwiki` | the group of the keys below; it is not in the file while all of them are default; no password is ever in it (it is in the keyring) | the file `.shale/settings.json` ([[Publishing a vault#Publishing to an XWiki]]) |
-| `xwiki.enabled` | off (`shale publish xwiki` and `shale export xwiki` refuse to run) | the file `.shale/settings.json` |
-| `xwiki.url` | empty (the address of the XWiki, `https://…`; `http://` only for this computer) | the file `.shale/settings.json` |
-| `xwiki.wiki` | empty (the main wiki, `xwiki`) | the file `.shale/settings.json` |
-| `xwiki.space` | empty (the name of the vault's folder: the one space that this vault's pages go to) | the file `.shale/settings.json` |
-| `xwiki.user` | empty (the user name of the login; the password is in the keyring, put there by `shale publish xwiki --password-stdin`) | the file `.shale/settings.json` |
-| `xwiki.rules` | nothing is chosen (the same keys as `publish`: `all_notes`, `include_folders`, `include_tags`, `exclude_folders`, `exclude_tags`, `exclude_notes`, `private_types`; a note's own `xwiki: true` or `false` wins) | the file `.shale/settings.json` |
+| `xwiki` | the group of the keys below; it is not in the file while all of them are default; no password is ever in it (it is in the keyring) | Settings → Publishing, "Push to an XWiki" ([[Publishing a vault#Publishing to an XWiki]]) |
+| `xwiki.enabled` | off (`shale publish xwiki` and `shale export xwiki` refuse to run) | Settings → Publishing, "Push notes of this vault to an XWiki" |
+| `xwiki.url` | empty (the address of the XWiki, `https://…`; `http://` only for this computer) | Settings → Publishing, "Address of the XWiki" |
+| `xwiki.wiki` | empty (the main wiki, `xwiki`) | Settings → Publishing, "Wiki" |
+| `xwiki.space` | empty (the name of the vault's folder: the one space that this vault's pages go to) | Settings → Publishing, "Space" |
+| `xwiki.user` | empty (the user name of the login; the password is in the keyring, put there by "Save the password" or `shale publish xwiki --password-stdin`) | Settings → Publishing, "User name" |
+| `xwiki.rules` | nothing is chosen (the same keys as `publish`: `all_notes`, `include_folders`, `include_tags`, `exclude_folders`, `exclude_tags`, `exclude_notes`, `private_types`; a note's own `xwiki: true` or `false` wins) | Settings → Publishing, "Notes to push" (the lists, "All notes" and the private kinds) |
 
 Not settings of the file but part of the vault and synced with it: the vault's `.gitignore` (edited in Settings → Sync, "What is not synced", [[Git sync]]: Shale's rules for personal data are a block in it, a rule turned off is a line `# off: …`) and `.shale/push-checked.json` (the files you let through with "Push anyway (I checked)": path and the id git gives that version of the file).
 
