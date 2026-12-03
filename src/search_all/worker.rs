@@ -743,7 +743,7 @@ mod tests {
         let v = Vault::open(&d).unwrap();
         let mail = Connection::open(mail_file(&d)).unwrap();
         let mut posts = PostIndex::open(&d.join("posts.db")).unwrap();
-        let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
+        let mut p = post("p1", "ada", crate::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
         let ctx = Ctx { vault: &v, mail: Some(&mail), posts: &posts, chat: None };
@@ -766,7 +766,7 @@ mod tests {
         assert!(err.contains("readonly"), "{err}");
         let (home, reader) = conns.posts.as_mut().expect("kept for the next query");
         assert_eq!(home, &Home::File(d.join("posts.db")));
-        reader.add("acct", "home", &[post("p2", "bob", crate::calendar::time::now() - 60, None)]);
+        reader.add("acct", "home", &[post("p2", "bob", crate::time::now() - 60, None)]);
         assert_eq!(posts.count(None), 1, "a write through the reader of the worker changed nothing");
         // a query for another index file opens that one
         let again = run_search(&mut conns, &Request { mail: None, ..Request::new(&ctx, &Query::picker("banana")) }, &AtomicBool::new(false)).unwrap();
@@ -814,7 +814,7 @@ mod tests {
         assert!(conns.mail.is_none() && conns.posts.is_none(), "nothing is kept for a file that is not there");
         // an in-memory index is read through its shared name, and one that is gone has nothing
         let mut posts = PostIndex::in_memory();
-        let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
+        let mut p = post("p1", "ada", crate::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
         let live = Request { posts: posts.home().clone(), ..bare("banana") };

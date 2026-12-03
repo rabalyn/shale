@@ -14,7 +14,7 @@ use eframe::egui::Rect;
 fn window(tag: &str) -> W {
     let mut w = W::new(tag);
     let key = (home().account, "home".to_string());
-    let mut q = post("q0", "bob", crate::calendar::time::now() - 7200, None);
+    let mut q = post("q0", "bob", crate::time::now() - 7200, None);
     q.reply_count = 2;
     q.like_count = 5;
     w.app.social.timelines.get_mut(&key).unwrap().posts[0].quote = Some(Box::new(q));
@@ -111,7 +111,7 @@ fn soc_060_the_quoted_post_has_its_buttons_in_the_conversation_too() {
     let mut w = window("quote-thread");
     let key = (home().account, "home".to_string());
     let root = w.app.social.timelines[&key].posts[0].clone();
-    let mut reply = post("r1", "carol", crate::calendar::time::now() - 100, Some("h0"));
+    let mut reply = post("r1", "carol", crate::time::now() - 100, Some("h0"));
     reply.quote = Some(Box::new(post("q1", "dave", 1, None)));
     let view = thread_view_of(&root, vec![], &[reply]);
     w.script.threads.lock().unwrap().insert("h0".into(), vec![Ok(view)]);
@@ -142,7 +142,7 @@ fn soc_059_a_reaction_changes_the_post_in_the_index_and_a_reopened_hit_shows_it(
     let key = (acct.clone(), "home".to_string());
     let mut p = w.app.social.timelines[&key].posts[3].clone();
     p.text_markdown = "a quince".into();
-    p.created_at = crate::calendar::time::now() - 3600;
+    p.created_at = crate::time::now() - 3600;
     w.app.social.timelines.get_mut(&key).unwrap().posts[3] = p.clone();
     w.app.social.index.add(&acct, "home", std::slice::from_ref(&p));
     let hit = |w: &W| w.app.social.index.search_wild("quince", 5).remove(0);
@@ -179,7 +179,7 @@ fn soc_059_a_reaction_to_a_quoted_post_changes_it_inside_the_post_that_quotes_it
     let acct = home().account;
     let mut c = card(&w);
     c.text_markdown = "a kumquat".into();
-    c.created_at = crate::calendar::time::now() - 3600;
+    c.created_at = crate::time::now() - 3600;
     w.app.social.index.add(&acct, "home", std::slice::from_ref(&c));
     w.click("qlike:0");
     wait_for(&mut w, |w| w.app.social.index.search_wild("kumquat", 5)[0].post.quote.as_ref().unwrap().mine.liked);
@@ -194,7 +194,7 @@ fn soc_059_a_hit_is_shown_from_the_copy_in_memory_when_a_feed_holds_one() {
     let list = (acct.clone(), "list:1".to_string());
     let home_key = (acct.clone(), "home".to_string());
     // the index has the post from before the like, the other feed holds it as it is now
-    let mut p = post("fresh1", "bob", crate::calendar::time::now() - 3600 * 5, None);
+    let mut p = post("fresh1", "bob", crate::time::now() - 3600 * 5, None);
     p.text_markdown = "a medlar".into();
     w.app.social.index.add(&acct, "list:1", std::slice::from_ref(&p));
     let mut live = p.clone();
@@ -209,7 +209,7 @@ fn soc_059_a_hit_is_shown_from_the_copy_in_memory_when_a_feed_holds_one() {
 }
 
 fn unknown_quote(id: &str) -> Box<Post> {
-    let mut q = post(id, "bob", crate::calendar::time::now() - 7200, None);
+    let mut q = post(id, "bob", crate::time::now() - 7200, None);
     q.mine.unknown = true;
     Box::new(q)
 }
@@ -224,10 +224,10 @@ fn soc_060_posts_that_come_in_with_a_quote_of_unknown_state_take_it_from_a_copy_
     w.app.social.timelines.get_mut(&key).unwrap().posts[0].quote.as_mut().unwrap().mine.liked = true;
     w.app.social.timelines.get_mut(&key).unwrap().posts[0].quote.as_mut().unwrap().like_count = 9;
     // a check brings a new post that quotes q0 (state unknown) and one that quotes a post nobody holds
-    let mut a = post("n1", "cy", crate::calendar::time::now() - 60, None);
+    let mut a = post("n1", "cy", crate::time::now() - 60, None);
     a.text_markdown = "a pomelo".into();
     a.quote = Some(unknown_quote("q0"));
-    let mut b = post("n2", "cy", crate::calendar::time::now() - 70, None);
+    let mut b = post("n2", "cy", crate::time::now() - 70, None);
     b.quote = Some(unknown_quote("elsewhere"));
     w.app.social.tx.send(super::state::Msg::Check { key: key.clone(), client: None, result: Ok(super::Fresh { posts: vec![a, b], top: None, gap: None }) }).unwrap();
     w.app.social.poll();

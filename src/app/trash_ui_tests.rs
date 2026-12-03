@@ -2,7 +2,7 @@
 
 use super::drops_tests::W;
 use super::Modal;
-use crate::calendar::time;
+use crate::time;
 use crate::trash::day_name;
 use std::path::PathBuf;
 

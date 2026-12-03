@@ -3,8 +3,8 @@
 //! Moving to the trash and restoring one item are in `vault.rs` ([`crate::vault::move_to_trash`],
 //! [`crate::vault::Vault::restore`]); the Trash view is in `app/trash_ui.rs`.
 
-use crate::calendar::time::{civil_from_days, days_from_civil, days_in_month};
 use crate::fsutil;
+use crate::time::{civil_from_days, days_from_civil, days_in_month};
 use crate::vault::{trash_origin, TRASH_DIR};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ pub const DEFAULT_KEEP_DAYS: u32 = 30;
 /// The most items the Trash view lists; a trash with more shows the newest of them.
 pub const MAX_LISTED: usize = 5000;
 
-/// The day number (see `calendar::time`) of a date folder name `YYYY-MM-DD`; None for any other name
+/// The day number (see `time`) of a date folder name `YYYY-MM-DD`; None for any other name
 /// or a date that does not exist.
 pub fn day_number(name: &str) -> Option<i64> {
     let b = name.as_bytes();
@@ -154,7 +154,7 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::calendar::time;
+    use crate::time;
     use crate::vault::Vault;
     use test_dir::TestDir;
 

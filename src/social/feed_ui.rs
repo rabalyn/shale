@@ -1024,7 +1024,7 @@ pub fn show(ui: &mut Ui, st: &mut SocialState, accounts: &[SocialAccountEntry], 
             card_heights.clear();
         }
         let Some(images) = images.as_ref() else { return asks };
-        let mut cx = Cx { images, revealed, saving, rects, now: crate::calendar::time::now(), tab: tab.id, viewer, media: &tab.media, account: &aid, busy: &writes.busy, polls };
+        let mut cx = Cx { images, revealed, saving, rects, now: crate::time::now(), tab: tab.id, viewer, media: &tab.media, account: &aid, busy: &writes.busy, polls };
         let mut area = egui::ScrollArea::vertical().id_salt(("social-scroll", tab.id, &aid, &feed.id)).auto_shrink([false, false]);
         if let Some(off) = applied {
             area = area.vertical_scroll_offset(off);

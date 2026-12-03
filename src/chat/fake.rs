@@ -4,7 +4,7 @@
 
 use super::trust::{BackupStatus, DeviceRow, Emoji, Recover, TrustCmd, TrustUpdate, Verify};
 use super::*;
-use crate::calendar::time as t;
+use crate::time as t;
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender as Tx};
 use std::time::{Duration, Instant};

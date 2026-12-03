@@ -100,7 +100,7 @@ impl ShaleApp {
         if id == CacheId::ZammadTickets && self.zammad.any_running() {
             let f = Finished { id, kind, result: Err("not now: a Zammad sync is running".to_string()) };
             if kind == Kind::Clear {
-                self.usage.record.note(&f, crate::calendar::time::now());
+                self.usage.record.note(&f, crate::time::now());
                 self.toast(finished_text(&f));
             }
             return;
@@ -114,7 +114,7 @@ impl ShaleApp {
                 Ok(store) => Some(Rebuild { store, cancel, task }),
                 Err(why) => {
                     let f = Finished { id, kind, result: Err(format!("not now: {why}")) };
-                    self.usage.record.note(&f, crate::calendar::time::now());
+                    self.usage.record.note(&f, crate::time::now());
                     self.toast(finished_text(&f));
                     return;
                 }
@@ -166,7 +166,7 @@ impl ShaleApp {
         if let Some(p) = self.usage.problem.take() {
             self.toast(p);
         }
-        for id in self.usage.due(Instant::now(), crate::calendar::time::now()) {
+        for id in self.usage.due(Instant::now(), crate::time::now()) {
             self.usage_start(id, Kind::Prune);
         }
         if self.usage.any_running() {

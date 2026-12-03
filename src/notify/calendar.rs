@@ -8,7 +8,7 @@
 use super::{Incoming, Place, Source, Target};
 use crate::app::ShaleApp;
 use crate::calendar::store::{CalendarStore, Occ};
-use crate::calendar::time;
+use crate::time;
 use std::time::Duration;
 
 /// A reminder that is due less than this long ago still posts (NOTIF-082).

@@ -447,7 +447,7 @@ pub fn mail_hits(db: &Connection, query: &Query) -> Vec<Hit> {
 }
 
 pub fn post_hits(index: &PostIndex, query: &Query) -> Vec<Hit> {
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     index
         .search_wild(query.text, query.limit)
         .into_iter()
@@ -463,7 +463,7 @@ pub fn post_hits(index: &PostIndex, query: &Query) -> Vec<Hit> {
 /// must be in the message or its sender, `from:` and `in:` limit the sender and the room. A hit
 /// opens the room scrolled to the message (CHAT-419).
 pub fn chat_hits(chat: &ChatSnapshot, query: &Query) -> Vec<Hit> {
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     chat.search(query.text, query.limit)
         .into_iter()
         .map(|h| {
@@ -1120,7 +1120,7 @@ mod tests {
         let (v, _dir) = properties_fixture();
         let db = mail_db_with(&[("Banana order".into(), 10)]);
         let mut posts = PostIndex::in_memory();
-        let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
+        let mut p = post("p1", "ada", crate::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
         let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
@@ -1261,7 +1261,7 @@ mod tests {
         let (v, _dir) = fixture();
         let db = mail_db_with(&[("Banana order".into(), 10), ("Bananas again".into(), 20), ("Unrelated".into(), 30)]);
         let mut posts = PostIndex::in_memory();
-        let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
+        let mut p = post("p1", "ada", crate::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
         let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
@@ -1355,7 +1355,7 @@ mod tests {
         let (v, _dir) = fixture();
         let db = mail_db_with(&[("Banana order".into(), 10), ("Banana again".into(), 20)]);
         let mut posts = PostIndex::in_memory();
-        let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
+        let mut p = post("p1", "ada", crate::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
         let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
@@ -1428,7 +1428,7 @@ mod tests {
         let (v, _dir) = fixture();
         let db = mail_db_with(&[("Banana order".into(), 10)]);
         let mut posts = PostIndex::in_memory();
-        let mut p = post("p1", "ada", crate::calendar::time::now() - 3600, None);
+        let mut p = post("p1", "ada", crate::time::now() - 3600, None);
         p.text_markdown = "banana republic".into();
         posts.add("acct", "home", &[p]);
         let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };

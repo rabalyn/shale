@@ -207,9 +207,9 @@ impl HistoryState {
 
 /// "2026-11-21 15:04" in local time, for a unix time.
 pub(super) fn when(ts: i64) -> String {
-    let (days, sod) = crate::calendar::time::utc_to_local(ts);
-    let (y, m, d) = crate::calendar::time::civil_from_days(days);
-    format!("{y:04}-{m:02}-{d:02} {}", crate::calendar::time::hhmm(sod))
+    let (days, sod) = crate::time::utc_to_local(ts);
+    let (y, m, d) = crate::time::civil_from_days(days);
+    format!("{y:04}-{m:02}-{d:02} {}", crate::time::hhmm(sod))
 }
 
 impl ShaleApp {
@@ -591,7 +591,7 @@ impl ShaleApp {
         let versions = &self.history.panel.versions;
         let Some(from) = versions.iter().find(|v| v.commit == ch.from).cloned() else { return };
         let to = ch.to.as_ref().and_then(|c| versions.iter().find(|v| &v.commit == c).cloned());
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         let rel = ch.rel.clone();
         let name = rel_to_string(&rel);
         let labels = (format!("{name} ({})", crate::history::labels::day_time(from.time, now)), format!("{name} ({})", to.as_ref().map_or("now".to_string(), |t| crate::history::labels::day_time(t.time, now))));

@@ -18,8 +18,8 @@
 use crate::calendar::dav;
 use crate::calendar::ics::Event;
 use crate::calendar::store::{CalendarSource, CalendarStore, SourceKind, DEFAULT_SYNC_MINUTES};
-use crate::calendar::time as t;
 use crate::http_curl::{self, Account, TEST_CA};
+use crate::time as t;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;

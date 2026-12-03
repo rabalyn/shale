@@ -315,7 +315,7 @@ fn zam_049_the_retention_of_the_tickets_does_not_start_while_a_sync_runs_a_clear
     let ctx = Context::default();
     app.zammad_start(&ctx, "Work", false);
     assert!(app.zammad.any_running(), "the sync runs until its result is taken in");
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     // the scheduled prune: nothing recorded, nothing said
     let toasts = app.toasts.len();
     app.usage_start(CacheId::ZammadTickets, Kind::Prune);

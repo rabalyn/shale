@@ -79,7 +79,7 @@ fn the_undo_histories_are_counted_with_the_age_of_the_oldest_step() {
 #[test]
 fn the_undo_prune_drops_old_steps_empty_files_and_every_damaged_copy_and_spares_newer_files() {
     let (p, _d) = places_with_caches("undo-prune");
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let day = 86_400;
     let (fresh, old) = (now - day, now - 40 * day);
     undo_file(&p, "mixed", 1, &[old, fresh]);
@@ -112,7 +112,7 @@ fn the_undo_prune_drops_old_steps_empty_files_and_every_damaged_copy_and_spares_
 #[test]
 fn the_undo_clear_deletes_histories_and_damaged_copies_only_and_the_live_ones_forget() {
     let (p, _d) = places_with_caches("undo-clear");
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let dir = p.vault.as_ref().unwrap().join(".shale/undo");
     undo_file(&p, "a", 1, &[now]);
     undo_file(&p, "b", 1, &[now]);
@@ -170,7 +170,7 @@ fn the_mail_index_is_rebuilt_through_the_open_store() {
 #[test]
 fn each_prune_follows_its_retention_settings() {
     let (p, _d) = places_with_caches("prune");
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     age(&p.pictures.join("0123456789abcdef.png"), 40);
     let r = CacheRetention::default();
     assert_eq!(prune(CacheId::SocialPictures, &p, &r, now), Ok(Freed { bytes: 100, entries: 1 }), "older than 30 days");
@@ -178,7 +178,7 @@ fn each_prune_follows_its_retention_settings() {
     assert_eq!(prune(CacheId::SocialPictures, &p, &tiny, now).map(|f| f.entries), Ok(1), "over the size: the oldest go");
     assert_eq!(prune(CacheId::MailBackups, &p, &tiny, now).map(|f| f.entries), Ok(1));
     assert!(p.mail_root.join("index.backup-2026-11-02.sqlite").exists(), "the newest stays");
-    let late = crate::calendar::time::days_from_civil(2026, 11, 15) * 86_400;
+    let late = crate::time::days_from_civil(2026, 11, 15) * 86_400;
     assert_eq!(prune(CacheId::MailBroken, &p, &r, late).map(|f| f.entries), Ok(0), "damaged copies are kept forever by default");
     assert_eq!(prune(CacheId::MailBroken, &p, &tiny, late).map(|f| f.entries), Ok(1), "older than 30 days by the date in the name");
     assert_eq!(prune(CacheId::DebugLog, &p, &r, now).map(|f| f.entries), Ok(0), "under 10 MB");
@@ -395,7 +395,7 @@ fn dataflow_data_usage_prune() {
     let (p, _d) = places_with_caches("dataflow-prune");
     let r = CacheRetention { picture_days: Some(30), ..CacheRetention::default() };
     age(&p.pictures.join("0123456789abcdef.png"), 90);
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let flow = crate::dataflow::record(|| {
         assert_eq!(prune(CacheId::SocialPictures, &p, &r, now).map(|f| f.entries), Ok(1));
     });
@@ -521,7 +521,7 @@ fn usage_027_the_pictures_from_the_web_are_a_cache_of_their_own_with_their_own_r
     assert_eq!(CacheRetention::default().web_picture_days, Some(30));
     assert_eq!(CacheRetention::default().web_picture_mb, Some(200));
     // a prune follows its own settings: 40 days old goes, and the size limit takes the oldest
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     age(&p.web_pictures.join("00000000000000aa.png"), 40);
     assert_eq!(prune(CacheId::WebPictures, &p, &CacheRetention::default(), now), Ok(Freed { bytes: 70, entries: 1 }));
     let tiny = CacheRetention { web_picture_mb: Some(0), ..Default::default() };

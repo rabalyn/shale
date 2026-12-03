@@ -309,7 +309,7 @@ impl Notifier {
             tasks_seen: Default::default(),
             calendar_seen: Default::default(),
             feeds_seen: Default::default(),
-            clock: Box::new(crate::calendar::time::now),
+            clock: Box::new(crate::time::now),
             player,
             last_sound: None,
             system: system(click_tx, wake.clone()),

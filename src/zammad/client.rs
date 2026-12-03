@@ -109,12 +109,12 @@ pub(crate) fn parse_http_date(s: &str) -> Option<i64> {
     if t.next().is_some() || !(1..=31).contains(&day) || !(0..24).contains(&h) || !(0..60).contains(&m) || !(0..61).contains(&sec) {
         return None;
     }
-    Some(crate::calendar::time::days_from_civil(year, month, day) * 86_400 + h * 3600 + m * 60 + sec)
+    Some(crate::time::days_from_civil(year, month, day) * 86_400 + h * 3600 + m * 60 + sec)
 }
 
 /// The seconds since 1970 as `2026-11-28T17:28:00Z`, the form the range query takes (findings §3).
 pub(crate) fn iso_utc(secs: i64) -> String {
-    let (y, m, d) = crate::calendar::time::civil_from_days(secs.div_euclid(86_400));
+    let (y, m, d) = crate::time::civil_from_days(secs.div_euclid(86_400));
     let rest = secs.rem_euclid(86_400);
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rest / 3600, rest % 3600 / 60, rest % 60)
 }
@@ -122,7 +122,7 @@ pub(crate) fn iso_utc(secs: i64) -> String {
 /// The seconds since 1970 of a timestamp as Zammad writes it (`2026-11-28T17:28:00.000Z`).
 pub(crate) fn parse_iso_utc(s: &str) -> Option<i64> {
     let (date, time) = s.trim().strip_suffix('Z')?.split_once('T')?;
-    let day = crate::calendar::time::parse_ymd(date)?;
+    let day = crate::time::parse_ymd(date)?;
     let mut t = time.split(':');
     let (h, m): (i64, i64) = (t.next()?.parse().ok()?, t.next()?.parse().ok()?);
     let sec: i64 = t.next()?.split('.').next()?.parse().ok()?;

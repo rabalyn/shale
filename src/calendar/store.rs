@@ -4,8 +4,8 @@
 use crate::busy::{Busy, Cancel, Job as BusyJob, Key, LISTED_AFTER};
 use crate::calendar::dav;
 use crate::calendar::ics::{self, Event};
-use crate::calendar::time::{self as t, days_from_civil};
 use crate::http_curl::{self, Account};
+use crate::time::{self as t, days_from_civil};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;

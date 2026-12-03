@@ -262,7 +262,7 @@ pub fn calendar_state(cal_url: &str, acct: &Account) -> Result<CalState, String>
 }
 
 fn utc_stamp(t: i64) -> String {
-    let (y, m, d) = crate::calendar::time::civil_from_days(t.div_euclid(86_400));
+    let (y, m, d) = crate::time::civil_from_days(t.div_euclid(86_400));
     let s = t.rem_euclid(86_400);
     format!("{y:04}{m:02}{d:02}T{:02}{:02}{:02}Z", s / 3600, s % 3600 / 60, s % 60)
 }

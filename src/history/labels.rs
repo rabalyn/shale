@@ -2,8 +2,8 @@
 //! how big a change was. Every function takes the time "now" and the device's name as arguments, so
 //! it can be tested.
 
-use crate::calendar::time::{civil_from_days, hhmm, utc_to_local, MONTHS};
 use crate::gitsync::history::{Reason, Version};
+use crate::time::{civil_from_days, hhmm, utc_to_local, MONTHS};
 use std::path::Path;
 
 /// "12 Nov", or "12 Nov 2025" when it is not this year.

@@ -392,7 +392,7 @@ pub(crate) fn run(run: &Run, mut progress: impl FnMut(usize, usize)) -> RunResul
         let text = if qs.seeded { query::since(&q.text, qs.last_ok - account.margin_secs()) } else { q.text.clone() };
         match run.client.search_all(&text, PER_PAGE) {
             Ok(s) => {
-                starts.insert(q.name.clone(), s.server_time.unwrap_or_else(crate::calendar::time::now));
+                starts.insert(q.name.clone(), s.server_time.unwrap_or_else(crate::time::now));
                 let tickets = if qs.seeded { s.tickets } else { s.tickets.into_iter().filter(|t| t.id > qs.last_id).collect() };
                 found.push((q.name.as_str(), tickets));
             }

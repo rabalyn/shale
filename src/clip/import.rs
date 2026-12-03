@@ -6,8 +6,8 @@
 use super::convert::{escape, to_markdown};
 use super::image::{reencode, Skip};
 use super::{check_spool_file, Action, Clip, Message, SetTarget};
-use crate::calendar::time as t;
 use crate::import::{front, safe_title, yaml};
+use crate::time as t;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};

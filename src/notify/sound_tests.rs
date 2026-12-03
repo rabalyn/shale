@@ -32,7 +32,7 @@ fn count(p: &Played) -> usize {
 
 /// The local minute of the day at `utc`, so that a window can be built around it in any time zone.
 fn minute_of(utc: i64) -> u32 {
-    (crate::calendar::time::utc_to_local(utc).1.rem_euclid(86_400) / 60) as u32
+    (crate::time::utc_to_local(utc).1.rem_euclid(86_400) / 60) as u32
 }
 
 fn clock_text(minute: u32) -> String {

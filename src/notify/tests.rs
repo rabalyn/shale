@@ -4,9 +4,9 @@
 use super::tasks::{date_text, items};
 use super::*;
 use crate::app::{Modal, Options, ShaleApp};
-use crate::calendar::time;
 use crate::markdown::Task;
 use crate::settings::SettingsTab;
+use crate::time;
 use crate::ui_test_support::Headless;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
@@ -347,7 +347,7 @@ fn notif_071_opening_a_vault_posts_its_tasks_due_today_in_local_time_once_a_day(
     clock.fetch_add(86_400, Ordering::SeqCst);
     app.notify.tasks_seen = Default::default();
     hl.frames(&mut app, 2);
-    assert_eq!(app.notify.entries().count(), 1, "the day is read from calendar::time, which this clock does not move");
+    assert_eq!(app.notify.entries().count(), 1, "the day is read from time, which this clock does not move");
 }
 
 // spec: NOTIF-071

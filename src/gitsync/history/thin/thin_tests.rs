@@ -91,7 +91,7 @@ fn keep_takes_the_newest_of_each_day_up_to_six_months_and_of_each_iso_week_up_to
 // spec: SYNC-067
 #[test]
 fn keep_takes_the_newest_of_each_calendar_month_after_two_years() {
-    use crate::calendar::time::days_from_civil as day;
+    use crate::time::days_from_civil as day;
     let d = |y, m, d| day(y, m, d);
     let commits = [
         made("newest", NOW),

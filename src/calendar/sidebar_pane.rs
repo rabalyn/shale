@@ -12,9 +12,9 @@
 
 use crate::app::muted;
 use crate::calendar::store::{CalendarStore, Occ};
-use crate::calendar::time::{self as t, civil_from_days, days_from_civil, MONTHS, WEEKDAYS};
 use crate::calendar::ui::{parse_hex, week_start_of};
 use crate::theme;
+use crate::time::{self as t, civil_from_days, days_from_civil, MONTHS, WEEKDAYS};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 /// How many days the agenda lists, from the chosen day on (the chosen day is the first).

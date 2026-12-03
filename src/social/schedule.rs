@@ -6,7 +6,7 @@ use super::actions::{busy_key_of, ActionError};
 use super::feed_ui::{short, TabCtx};
 use super::state::{run, Msg, SocialState};
 use super::*;
-use crate::calendar::time as t;
+use crate::time as t;
 use eframe::egui::{self, Context, Rect, RichText, Vec2};
 
 /// Mastodon refuses a time less than 5 minutes ahead; a little more is asked so that the

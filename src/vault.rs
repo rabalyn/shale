@@ -1649,7 +1649,7 @@ impl Vault {
         }
         // a note gets `created:` once and `modified:` when its body changed (VAULT-045, VAULT-046)
         let disk_text = disk.as_deref().and_then(|b| std::str::from_utf8(b).ok());
-        let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(text, disk_text, crate::calendar::time::now())).flatten();
+        let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(text, disk_text, crate::time::now())).flatten();
         let text = stamped.as_deref().unwrap_or(text);
         if disk.as_deref() != Some(text.as_bytes()) {
             if let Some(p) = abs.parent() {

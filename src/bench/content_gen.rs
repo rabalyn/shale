@@ -174,7 +174,7 @@ const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 pub fn rfc2822(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     let rest = secs.rem_euclid(86_400);
-    let (y, m, d) = crate::calendar::time::civil_from_days(days);
+    let (y, m, d) = crate::time::civil_from_days(days);
     format!("{}, {d:02} {} {y} {:02}:{:02}:{:02} +0000", DAYS[days.rem_euclid(7) as usize], MONTHS[m as usize - 1], rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
@@ -210,10 +210,10 @@ pub fn eml(i: usize) -> (Vec<u8>, i64) {
 pub fn ics(n: usize) -> String {
     let mut r = Rng::new(0xCA1);
     let mut s = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//shale-bench//EN\r\n");
-    let base = crate::calendar::time::days_from_civil(2026, 1, 1);
+    let base = crate::time::days_from_civil(2026, 1, 1);
     for i in 0..n {
         let day = base + r.below(365) as i64;
-        let (y, m, d) = crate::calendar::time::civil_from_days(day);
+        let (y, m, d) = crate::time::civil_from_days(day);
         let _ = write!(s, "BEGIN:VEVENT\r\nUID:bench-{i}@example.com\r\nSUMMARY:{}\r\nDESCRIPTION:{}\r\nLOCATION:Room {}\r\n", words(&mut r, 3), sentences(&mut r, 2), r.below(40));
         if i % 7 == 0 {
             let _ = write!(s, "DTSTART;VALUE=DATE:{y:04}{m:02}{d:02}\r\nDTEND;VALUE=DATE:{y:04}{m:02}{:02}\r\n", d.min(27) + 1);

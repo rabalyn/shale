@@ -7,10 +7,10 @@
 //! returned paths in the same order, and passes them to `post_note`.
 
 use super::*;
-use crate::calendar::time as t;
 use crate::html_markdown::{md_link, md_url, plain_text};
 use crate::import::{front, header_item, list, local_stamp, safe_title, yaml};
 use crate::media;
+use crate::time as t;
 use std::path::{Path, PathBuf};
 
 /// One downloaded media file.

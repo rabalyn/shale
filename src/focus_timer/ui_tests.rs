@@ -1,14 +1,14 @@
 //! The focus timer in the whole window (`ShaleApp::run_frame`, headless): the widget, the status
 //! bar, the sound at a phase end, the break overlay, the keys and Settings → Focus timer, driven
-//! with real pointer and key events. The clock is pinned (`calendar::time::pin_now`), so the
+//! with real pointer and key events. The clock is pinned (`time::pin_now`), so the
 //! tests move time without sleeping, and the sound goes to a recorder, not to a sound card.
 
 use super::config::{FocusTimerConfig, Kind, Phase, Preset, SoundChoice};
 use crate::app::{Options, RightPanel, ShaleApp, View};
-use crate::calendar::time::{pin_now, PinGuard};
 use crate::keys::{Action, Keymap, Scope};
 use crate::media::chime::Tone;
 use crate::settings::SettingsTab;
+use crate::time::{pin_now, PinGuard};
 use crate::ui_test_support::Headless;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use std::cell::RefCell;

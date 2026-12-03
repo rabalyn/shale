@@ -3,7 +3,7 @@
 //! the system's on some distributions) list transitions only up to the last rule change and leave
 //! all later years to this rule.
 
-use super::time::{civil_from_days, days_from_civil, days_in_month, weekday};
+use crate::time::{civil_from_days, days_from_civil, days_in_month, weekday};
 
 /// The day of a change in a year.
 #[derive(Debug, PartialEq)]

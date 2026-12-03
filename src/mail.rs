@@ -2,8 +2,8 @@
 //! encoded words, multipart bodies, base64 / quoted-printable, charsets, attachment names
 //! (also RFC 2231), and turning HTML-only mails into plain text.
 
-use crate::calendar::time as t;
 use crate::encoding::base64_decode;
+use crate::time as t;
 
 pub(crate) mod agent_cache;
 pub(crate) mod compose;

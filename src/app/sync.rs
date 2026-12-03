@@ -419,8 +419,8 @@ impl ShaleApp {
     /// Bring buffers in line with what the sync changed (SYNC-013) and tell the user (SYNC-014).
     pub(crate) fn after_sync(&mut self, root: &Path, r: Result<Report, String>) {
         let when = {
-            let (_, sod) = crate::calendar::time::utc_to_local(crate::calendar::time::now());
-            crate::calendar::time::hhmm(sod)
+            let (_, sod) = crate::time::utc_to_local(crate::time::now());
+            crate::time::hhmm(sod)
         };
         let report = match r {
             Ok(rep) => rep,

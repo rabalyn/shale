@@ -5,10 +5,10 @@ use crate::busy::{Job as BusyJob, Key};
 use crate::calendar::dav::{self, FoundCalendar};
 use crate::calendar::ics::{self, Alarm, Event, Freq, Repeat, RepeatEnd};
 use crate::calendar::store::{job_result, CalendarSource, CalendarStore, Job, SourceKind, CAL_SYNC, DEFAULT_SYNC_MINUTES, PALETTE};
-use crate::calendar::time as t;
 use crate::clickable::ComboBoxPointer;
 use crate::http_curl::{self, Account};
 use crate::theme;
+use crate::time as t;
 use eframe::egui::{self, Rect, Sense, Ui, Vec2};
 use std::sync::mpsc::TryRecvError;
 

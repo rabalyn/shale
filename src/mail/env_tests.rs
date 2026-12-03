@@ -474,7 +474,7 @@ fn mail_env_flag_unflag_move_delete_and_delete_forever_change_dovecot_as_asked_a
             store.reader().unwrap().folders(Some("alice")).unwrap()
         }
         let _ = rows;
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         let flags = |add: &[MailFlag], remove: &[MailFlag]| Action::SetFlags { add: add.to_vec(), remove: remove.to_vec() };
 
         // read, flagged, and back
@@ -665,7 +665,7 @@ fn clean_sent(user: &str, tag: &str) {
 /// sink, the Sent copy by APPEND, and what arrived checked byte for byte.
 fn send_end_to_end(acct: &MailAccount, smtp: EnvSmtp, imap: EnvConnector, tag: &str) {
     let (dir, store) = temp_store(&format!("send-{tag}"));
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let subject = format!("Shale send test ✓ Grüße {tag}");
     clean_sent(&acct.user, "Shale send test");
     clear_sink();
@@ -853,7 +853,7 @@ fn crypto_end_to_end(std: crate::config::CryptoStandard, tag: &str) {
     let smtp = EnvSmtp { port: SUBMISSION_PORT, security: MailSecurity::StartTls, auth: auth.clone() };
     let imap = EnvConnector { auth: auth.clone() };
     let (dir, store) = temp_store(&format!("crypto-{tag}"));
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let subject = format!("Shale crypto test ✓ {tag}");
     clean_sent(&acct.user, "Shale crypto test");
     clear_sink();
@@ -1163,7 +1163,7 @@ fn mail_env_job_031_a_send_to_the_stack_is_a_task_and_cancel_leaves_the_rest_que
     let auth: Arc<dyn AuthFactory> = Arc::new(PasswordAuth { user: acct.user.clone(), password: "shale-test-pw".into() });
     let imap = EnvConnector { auth: auth.clone() };
     let (dir, store) = temp_store("job031");
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let tag = format!("Shale job031 test {}", std::process::id());
     clean_sent(&acct.user, "Shale job031 test");
     clear_sink();

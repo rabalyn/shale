@@ -59,7 +59,7 @@ impl ShaleApp {
     pub(crate) fn history_demo(&mut self, dir: &Path) -> Result<(), String> {
         let Some((git, root, hist, opts)) = self.history_job_data() else { return Err("no vault".into()) };
         let steps = steps(dir);
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         let tree = self.sync.tree.clone();
         for (i, step) in steps.iter().enumerate() {
             let at = now - 3600 * (steps.len() - i) as i64;

@@ -155,7 +155,7 @@ impl Compose {
             }
         }
         if let Some(s) = self.schedule.as_ref().filter(|_| network == Network::Mastodon) {
-            if let Err(why) = s.parse(crate::calendar::time::now()) {
+            if let Err(why) = s.parse(crate::time::now()) {
                 return Some(why);
             }
         }
@@ -164,7 +164,7 @@ impl Compose {
 
     /// The moment the post is scheduled for (UTC seconds), when it is and the input is a usable time.
     pub fn scheduled_at(&self, network: Network) -> Option<i64> {
-        self.schedule.as_ref().filter(|_| network == Network::Mastodon).and_then(|s| s.parse(crate::calendar::time::now()).ok())
+        self.schedule.as_ref().filter(|_| network == Network::Mastodon).and_then(|s| s.parse(crate::time::now()).ok())
     }
 
     /// Add the picture whose path is typed: a path of the vault (relative to its root) or any file (SOC-053).

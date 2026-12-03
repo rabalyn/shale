@@ -651,7 +651,7 @@ fn date_in_name(s: &str) -> Option<i64> {
     let d = s.get(..10)?;
     let mut it = d.split('-');
     let (y, m, dd) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?);
-    Some(crate::calendar::time::days_from_civil(y, m, dd) * 86_400)
+    Some(crate::time::days_from_civil(y, m, dd) * 86_400)
 }
 
 /// See [`MailStore::rebuild_index`]. Folder by folder: each folder that has files on disk gets its
@@ -1609,7 +1609,7 @@ mod tests {
         }
         let listed = backup_files(&root);
         assert_eq!(listed.len(), 5, "no limit keeps them all");
-        assert_eq!(listed[0].at, crate::calendar::time::days_from_civil(2026, 11, 2) * 86_400, "oldest first, by the date in the name");
+        assert_eq!(listed[0].at, crate::time::days_from_civil(2026, 11, 2) * 86_400, "oldest first, by the date in the name");
         drop(store);
     }
 
@@ -1624,7 +1624,7 @@ mod tests {
         let v = broken_files(&root);
         let names: Vec<String> = v.iter().map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["index.sqlite-wal.broken-2026-10-01", "index.sqlite.broken-2026-10-01", "index.sqlite.broken-2026-11-02-2"]);
-        assert_eq!(v[2].at, crate::calendar::time::days_from_civil(2026, 11, 2) * 86_400);
+        assert_eq!(v[2].at, crate::time::days_from_civil(2026, 11, 2) * 86_400);
         assert_eq!(date_in_name("garbage"), None);
     }
 }

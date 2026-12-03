@@ -34,7 +34,7 @@ impl ShaleApp {
         }
         let shown = self.notes.get(rel).map(|d| d.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(rel).map(|n| n.text.clone())));
         let Some(shown) = shown else { return };
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         self.edit_note_text(rel, &shown, |text| removed(text, key, now));
     }
 
@@ -121,7 +121,7 @@ impl ShaleApp {
         }
         let shown = self.notes.get(rel).map(|d| d.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(rel).map(|n| n.text.clone())));
         let Some(shown) = shown else { return };
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         self.edit_note_text(rel, &shown, |text| changed(text, key, value, now));
     }
 }

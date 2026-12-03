@@ -42,7 +42,7 @@ impl Shale {
         // the fonts the export chose first (TYP-008), then the few Shale bundles
         let fonts: Vec<Font> = chosen.iter().flat_map(|data| Font::iter(Bytes::new(data.clone()))).chain(super::fonts::bundled().into_iter().flat_map(|data| Font::iter(Bytes::new(data)))).collect();
         files.insert(main.to_string(), source.into_bytes());
-        let (y, m, d) = crate::calendar::time::civil_from_days(crate::calendar::time::today());
+        let (y, m, d) = crate::time::civil_from_days(crate::time::today());
         Some(Shale { library: LazyHash::new(Library::default()), book: LazyHash::new(FontBook::from_fonts(&fonts)), fonts, main: project(main)?, files, today: (y, m as u8, d as u8), store: store.cloned() })
     }
 

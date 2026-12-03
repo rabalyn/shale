@@ -1268,8 +1268,8 @@ impl W {
 
 /// "November 2026", the title of the month `day` is in.
 fn month_title(day: i64) -> String {
-    let (y, m, _) = crate::calendar::time::civil_from_days(day);
-    format!("{} {y}", crate::calendar::time::MONTHS[m as usize - 1])
+    let (y, m, _) = crate::time::civil_from_days(day);
+    format!("{} {y}", crate::time::MONTHS[m as usize - 1])
 }
 
 // spec: LAY-029
@@ -1291,7 +1291,7 @@ fn lay_029_dragging_calendar_to_the_right_sidebar_asks_and_both_answers_work_and
     w.click_at(w.ribbon_icon(Item::Calendar).center());
     w.frames(2);
     assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::Calendar);
-    assert!(w.right_has(&month_title(crate::calendar::time::today())), "{:?}", w.right_text());
+    assert!(w.right_has(&month_title(crate::time::today())), "{:?}", w.right_text());
     // a drag of the copy to the ribbon, which has the view: the copy leaves the right side, nothing is asked
     w.drag_and_drop(w.bar_icon(0, Item::Calendar).center(), w.ribbon_icon(Item::Files).center());
     assert_eq!(movable_places(&w, Item::Calendar), (true, false));
@@ -1300,7 +1300,7 @@ fn lay_029_dragging_calendar_to_the_right_sidebar_asks_and_both_answers_work_and
     w.answer(|b| b.moved);
     assert_eq!(movable_places(&w, Item::Calendar), (false, true));
     assert!(w.app.left_view().is_some(), "the left sidebar shows Files, Search or Tags");
-    assert!(w.right_has(&month_title(crate::calendar::time::today())));
+    assert!(w.right_has(&month_title(crate::time::today())));
     // it survives a restart
     let w2 = w.restarted("cal-drag-2");
     assert_eq!(movable_places(&w2, Item::Calendar), (false, true));
@@ -1325,7 +1325,7 @@ fn lay_029_the_icon_menu_moves_calendar_and_back_and_the_calendar_panel_is_anoth
 // spec: LAY-033
 #[test]
 fn lay_033_the_pane_shows_the_month_with_today_and_busy_days_and_the_agenda_of_the_next_days() {
-    use crate::calendar::time as t;
+    use crate::time as t;
     let mut w = W::with_calendar("cal-pane");
     w.copy_right(Item::Calendar);
     let today = t::today();
@@ -1355,7 +1355,7 @@ fn lay_033_the_pane_shows_the_month_with_today_and_busy_days_and_the_agenda_of_t
 /// The all-day-first check of LAY-033 with the clock at local noon of `today` (a day number): the
 /// conference of the sample runs on today + 7..=9, which may be in the next month.
 fn all_day_events_come_first(tag: &str, today: Option<i64>) {
-    use crate::calendar::time as t;
+    use crate::time as t;
     let _clock = today.map(|d| t::pin_now(t::local_to_utc(d, 12 * 3600)));
     let mut w = W::with_calendar(tag);
     w.copy_right(Item::Calendar);
@@ -1386,7 +1386,7 @@ fn lay_033_all_day_events_come_before_the_timed_ones_of_their_day() {
 // spec: LAY-033
 #[test]
 fn lay_033_all_day_events_come_first_whatever_the_date_is_the_conference_may_be_in_the_next_month() {
-    use crate::calendar::time as t;
+    use crate::time as t;
     // #826: Sat 2026-11-28 (the first weekday, Mon 12-07, is past the November grid); the 24th to
     // the 31st of a month on other weekdays; a Sunday the 1st; the end of a year and of February
     for (i, (y, m, d)) in [(2026, 11, 28), (2026, 10, 25), (2026, 1, 24), (2026, 3, 22), (2026, 12, 26), (2027, 2, 21), (2028, 2, 23), (2026, 8, 31)].into_iter().enumerate() {
@@ -1397,7 +1397,7 @@ fn lay_033_all_day_events_come_first_whatever_the_date_is_the_conference_may_be_
 // spec: LAY-033
 #[test]
 fn lay_033_the_month_is_navigated_with_the_arrows_and_today_brings_it_back() {
-    use crate::calendar::time as t;
+    use crate::time as t;
     let mut w = W::with_calendar("cal-nav");
     w.copy_right(Item::Calendar);
     let today = t::today();
@@ -1429,7 +1429,7 @@ fn lay_033_the_month_is_navigated_with_the_arrows_and_today_brings_it_back() {
 // spec: LAY-033
 #[test]
 fn lay_033_a_click_on_a_day_moves_the_agenda_to_that_day() {
-    use crate::calendar::time as t;
+    use crate::time as t;
     let mut w = W::with_calendar("cal-day");
     w.copy_right(Item::Calendar);
     // the busy day two days from now (its month may be the next one)
@@ -1452,7 +1452,7 @@ fn lay_033_a_click_on_a_day_moves_the_agenda_to_that_day() {
 // spec: LAY-033
 #[test]
 fn lay_033_a_click_on_an_event_opens_it_in_the_calendar_tab_and_opens_the_tab_when_there_is_none() {
-    use crate::calendar::time as t;
+    use crate::time as t;
     let mut w = W::with_calendar("cal-click");
     w.copy_right(Item::Calendar);
     assert_eq!(w.calendar_tabs(), 0, "no Calendar tab yet");
@@ -1475,7 +1475,7 @@ fn lay_033_a_click_on_an_event_opens_it_in_the_calendar_tab_and_opens_the_tab_wh
 // spec: LAY-031
 #[test]
 fn lay_031_the_pane_and_the_tab_show_their_own_month_and_day() {
-    use crate::calendar::time as t;
+    use crate::time as t;
     let mut w = W::with_calendar("cal-independent");
     w.copy_right(Item::Calendar);
     let today = t::today();
@@ -1506,7 +1506,7 @@ fn lay_031_the_pane_and_the_tab_show_their_own_month_and_day() {
 // spec: LAY-031
 #[test]
 fn lay_031_the_calendar_pane_scrolls_on_its_own_and_shares_the_events_of_the_tab() {
-    use crate::calendar::time as t;
+    use crate::time as t;
     let mut w = W::with_calendar("cal-scroll");
     w.copy_right(Item::Calendar);
     w.hl.set_size(Vec2::new(1500.0, 420.0));
@@ -1690,7 +1690,7 @@ fn lay_034_the_pane_lists_the_home_timeline_as_rows_with_author_age_text_and_pic
         posts[1].text_markdown = "the secret text".into();
         posts[2].reposted_by = Some(crate::social::tests::post("x", "carol", 0, None).author);
         posts[3].text_markdown = "Hello [world](https://x.test/page)".into();
-        posts[4].created_at = crate::calendar::time::now() - 3 * 3600;
+        posts[4].created_at = crate::time::now() - 3 * 3600;
     }
     w.copy_right(Item::Social);
     let text = w.right_text();
@@ -1798,7 +1798,7 @@ fn lay_031_the_feeds_pane_scrolls_on_its_own_and_shows_the_posts_of_the_tab() {
     assert_eq!(w.app.side.panes.social.scroll, pane_scroll);
     // a post that comes into the shared list shows in the pane
     let key = (demo_account_id(), "home".to_string());
-    let mut fresh = crate::social::tests::post("fresh", "dave", crate::calendar::time::now(), None);
+    let mut fresh = crate::social::tests::post("fresh", "dave", crate::time::now(), None);
     fresh.text_markdown = "brand new post".into();
     w.app.social.timelines.get_mut(&key).unwrap().posts.insert(0, fresh);
     w.wheel(at, 5000.0);

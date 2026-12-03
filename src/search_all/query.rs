@@ -16,8 +16,8 @@
 //! stays a text search; a word that is a field, a `-x` or an operator ends the run. A quoted word
 //! (`"AND"`, `"a (b)"`) is text whatever is inside it.
 
-use crate::calendar::time::parse_ymd;
 use crate::search_sources::{Prefixes, Selection};
+use crate::time::parse_ymd;
 use std::ops::Range;
 
 /// A regular expression has at most this many characters (QUERY-042, QUERY-009).

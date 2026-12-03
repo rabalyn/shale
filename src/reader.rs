@@ -68,7 +68,7 @@ pub enum ReaderAction {
     OpenFile(PathBuf),
     /// A web link: open in the default browser.
     OpenUrl(String),
-    /// A date of a property card: show this day (a day number, `calendar::time`) in the calendar (EDIT-108).
+    /// A date of a property card: show this day (a day number, `time`) in the calendar (EDIT-108).
     OpenDay(i64),
     /// "Copy into the vault" on an outside embed: the link target whose file is to be copied (MEDIA-021)
     CopyOutside(String),

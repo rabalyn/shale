@@ -62,14 +62,13 @@ fn ext_040_nothing_outside_the_social_code_uses_its_html_to_markdown_or_its_imag
 // spec: EXT-040
 #[test]
 fn ext_040_the_secrets_layer_and_the_core_service_modules_name_no_source_module() {
-    let core = ["secrets.rs", "digest.rs", "encoding.rs", "random.rs", "oauth_loopback.rs", "html_markdown.rs", "image_cache.rs", "media_download.rs", "today.rs"];
+    let core = ["secrets.rs", "digest.rs", "encoding.rs", "random.rs", "oauth_loopback.rs", "html_markdown.rs", "image_cache.rs", "media_download.rs", "today.rs", "time.rs"];
     let mut found = Vec::new();
     for (rel, lines) in sources() {
         if !core.contains(&rel.as_str()) {
             continue;
         }
-        // `today.rs` still reads the clock of the calendar code until that moves (#985)
-        let sources = if rel == "today.rs" { vec!["mail", "social", "matrix"] } else { vec!["mail", "social", "matrix", "calendar", "chat"] };
+        let sources = ["mail", "social", "matrix", "calendar", "chat"];
         for (n, l) in lines.iter().enumerate() {
             if sources.iter().any(|s| l.contains(&format!("crate::{s}::")) || l.contains(&format!("super::{s}::")) || l.contains(&format!("use crate::{s};"))) || l.contains("super::super::") {
                 found.push(format!("{rel}:{}: {}", n + 1, l.trim()));
@@ -77,4 +76,19 @@ fn ext_040_the_secrets_layer_and_the_core_service_modules_name_no_source_module(
         }
     }
     assert!(found.is_empty(), "a core module imports a source module:\n{}", found.join("\n"));
+}
+
+// spec: EXT-041
+#[test]
+fn ext_041_no_module_outside_the_calendar_code_imports_calendar_time() {
+    let found = users_outside(&["calendar", "calendar.rs"], &["calendar::time", "calendar::{time", "super::time::", "super::time;"]);
+    assert!(found.is_empty(), "the clock and the time zones are `crate::time`, not `calendar::time`:\n{}", found.join("\n"));
+}
+
+// spec: EXT-041
+#[test]
+fn ext_041_the_clock_module_moved_out_of_the_calendar_folder() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    assert!(src.join("time.rs").is_file() && !src.join("calendar").join("time.rs").exists());
+    assert!(sources().iter().filter(|(rel, _)| rel != "core_services_tests.rs").all(|(_, lines)| lines.iter().all(|l| !l.contains("calendar::time"))), "nothing names the old path any more, not even the calendar code");
 }
