@@ -1942,6 +1942,52 @@ impl Vault {
         done
     }
 
+    /// After an interrupted batch of moves (ADDON-036): rewrite the links that name a path of `done` (from, to) by that old path, so they
+    /// point at the file that is at `to` now. A red link names an old place literally (a path from the vault's top, or one relative to
+    /// the note's old folder, as the note may have moved too); a link that still resolves to a `from` that is still a file (a copy was made, its
+    /// original not removed yet) goes to `to` as well. Two files of one name in different old folders are told apart, which the repair by file name
+    /// (LINK-012) cannot do. Returns whether every note that needed it was rewritten.
+    pub fn repair_moved(&mut self, done: &[(PathBuf, PathBuf)]) -> bool {
+        let by_old: HashMap<String, &PathBuf> = done.iter().map(|(f, t)| (name_key(&rel_to_string(f)), t)).filter(|(_, t)| self.abs(t).is_file()).collect();
+        let old_of: HashMap<&Path, &Path> = done.iter().map(|(f, t)| (t.as_path(), f.as_path())).collect();
+        let mut ok = true;
+        let paths: Vec<PathBuf> = self.notes.keys().cloned().collect();
+        for rel in paths {
+            let Some(n) = self.notes.get(&rel) else { continue };
+            let old_dir = old_of.get(rel.as_path()).copied().unwrap_or(rel.as_path()).parent().unwrap_or(Path::new("")).to_path_buf();
+            let text = n.text.clone();
+            let mut edits = Vec::new();
+            for (l, r) in n.links.iter().zip(&n.resolved) {
+                let t = l.target.trim();
+                let want = match r {
+                    Some(r) => by_old.get(&name_key(&rel_to_string(r))).filter(|_| self.abs(r).is_file()).copied(),
+                    None if t.contains('/') && outside::spot(t).is_none() => {
+                        let cands = if is_relative_link(t) {
+                            vec![normalize_path(&old_dir, t)]
+                        } else {
+                            let top = t.trim_start_matches('/');
+                            let mut c = vec![normalize_path(Path::new(""), top)];
+                            if !t.starts_with('/') {
+                                c.push(normalize_path(&old_dir, top));
+                            }
+                            c
+                        };
+                        cands.into_iter().flatten().find_map(|c| by_old.get(&name_key(&c)).copied())
+                    }
+                    None => None,
+                };
+                if let Some(want) = want {
+                    let written = self.link_text_for(&markdown::written_target(&text, l), want, &rel);
+                    edits.push((l.target_range.clone(), markdown::replace_target(&text, l, &written)));
+                }
+            }
+            if !edits.is_empty() && self.rewrite_note(&rel, &text, edits).is_err() {
+                ok = false;
+            }
+        }
+        ok
+    }
+
     /// Steps 1 to 3 of the rewrite of VAULT-016, after the files moved and the index was scanned: `plan` says what every
     /// link must point to now.
     fn rewrite_planned(&mut self, plan: Vec<RewritePlan>) -> LinkUpdate {

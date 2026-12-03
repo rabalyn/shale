@@ -6,7 +6,8 @@
 //!
 //! ```text
 //! tmp <vault path>          a copy is being written there; a crash leaves a partial file
-//! done <from> <to>          one note or file reached its new place
+//! done <from> <to>          one note or file reached its new place (a file that crossed a mount: its copy is whole, the original may remain)
+//! copy <from> <to>          a file another note embeds was copied; its original stays for good
 //! ```
 //!
 //! A step of the move is either a rename that never replaces (atomic) or a copy that is checked
@@ -87,6 +88,11 @@ impl Journal {
     /// `from` is at `to` now.
     pub fn done(&mut self, from: &Path, to: &Path) -> io::Result<()> {
         self.line(&format!("done {}\t{}", crate::vault::rel_to_string(from), crate::vault::rel_to_string(to)))
+    }
+
+    /// `from` was copied to `to` and stays where it is (another note embeds it): resume has nothing to move or remove.
+    pub fn copied(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        self.line(&format!("copy {}\t{}", crate::vault::rel_to_string(from), crate::vault::rel_to_string(to)))
     }
 
     /// The run ended (finished, or stopped by Cancel): nothing is left to resume.

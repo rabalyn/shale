@@ -344,6 +344,57 @@ fn addon_036_a_crash_between_the_moves_and_the_link_pass_loses_nothing_and_the_n
     assert!(read(&d, "addons/Chat/ada.test/Dev/2026/11/Dev 2026-11-27.md").contains("![[addons/Chat/data/2026/11/Dev 2026-11-27 files/chat.png]]"));
 }
 
+// spec: ADDON-036, ADDON-023
+#[test]
+fn addon_036_after_a_crash_two_attachments_of_one_name_are_told_apart_by_the_journal() {
+    let d = test_dir::TestDir::new("addons-move-crash-same-name");
+    let mail = |n: &str, day: &str| format!("---\ntype: email\nsubject: \"{n}\"\ndate: {day} 10:00\nimported: 2026-12-01\n---\n\n# {n}\n\n![[z_media/{n}/image.png]]\n");
+    put(&d, "Mail/2026-12-01 A.md", &mail("A", "2026-12-01"));
+    put(&d, "Mail/2026-12-02 B.md", &mail("B", "2026-12-02"));
+    put(&d, "z_media/A/image.png", "picture of A");
+    put(&d, "z_media/B/image.png", "picture of B");
+    put(&d, "Linker.md", "# Linker\n\n![[z_media/A/image.png]]\n![[z_media/B/image.png]]\n[a](Mail/2026-12-01 A.md)\n");
+    migrate::CRASH_BEFORE_LINKS.with(|f| f.set(true));
+    let crashed = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
+    migrate::CRASH_BEFORE_LINKS.with(|f| f.set(false));
+    assert!(crashed.is_err());
+    let r = go(&d, &inputs());
+    assert!(r.resumed && r.complete, "{r:?}");
+    let v = Vault::open(&d).unwrap();
+    assert!(v.notes.values().all(|n| n.resolved.iter().all(Option::is_some)), "a link was left red");
+    let target = |note: &str, i: usize| {
+        let n = &v.notes[Path::new(note)];
+        n.resolved[i].clone().unwrap()
+    };
+    // each link points at the picture of its own note, not at the other one of the same name
+    let (a, b) = (target("addons/Mail/2026/12/2026-12-01 A.md", 0), target("addons/Mail/2026/12/2026-12-02 B.md", 0));
+    assert_eq!((read(&d, &crate::vault::rel_to_string(&a)), read(&d, &crate::vault::rel_to_string(&b))), ("picture of A".to_string(), "picture of B".to_string()));
+    assert_eq!((target("Linker.md", 0), target("Linker.md", 1)), (a, b));
+}
+
+// spec: ADDON-036, ADDON-022
+#[test]
+fn addon_036_a_crash_after_a_file_crossed_a_mount_loses_nothing_and_the_next_run_removes_the_original() {
+    let d = old_vault("addons-move-crash-fallback");
+    migrate::FORCE_COPY_FALLBACK.with(|f| f.set(true));
+    migrate::CRASH_BEFORE_LINKS.with(|f| f.set(true));
+    let crashed = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
+    migrate::CRASH_BEFORE_LINKS.with(|f| f.set(false));
+    migrate::FORCE_COPY_FALLBACK.with(|f| f.set(false));
+    assert!(crashed.is_err());
+    // both places hold the bytes: nothing is lost, the original is removed only later
+    assert_eq!(read(&d, "z_media/2026/11/att.pdf"), "pdf");
+    assert_eq!(read(&d, "addons/Mail/data/2026/11/2026-12-01 Hello files/att.pdf"), "pdf");
+    let r = go(&d, &inputs());
+    assert!(r.resumed && r.complete, "{r:?}");
+    assert!(!there(&d, "z_media/2026/11/att.pdf"), "the original goes once the links point at the copy");
+    assert!(read(&d, "addons/Mail/2026/11/2026-12-01 Hello.md").contains("![[addons/Mail/data/2026/11/2026-12-01 Hello files/att.pdf]]"));
+    // a file another note embeds keeps its original for good
+    assert_eq!(read(&d, "z_media/2026/09/h2.png"), "h2");
+    let v = Vault::open(&d).unwrap();
+    assert!(v.notes.values().all(|n| n.resolved.iter().all(Option::is_some)), "a link was left red");
+}
+
 // spec: ADDON-021, VAULT-053
 #[test]
 fn vault_053_the_old_attachments_of_a_source_are_found_in_the_chosen_media_folder_and_a_note_s_own_media_stays() {

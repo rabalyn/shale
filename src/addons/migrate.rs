@@ -166,7 +166,7 @@ pub fn run(root: &Path, inputs: &Inputs, skip: &HashSet<PathBuf>, cancel: &Cance
     let mut vault = Vault::open(root).map_err(|e| format!("The vault could not be read: {e}"))?;
     let mut report = Report { resumed: !left.done.is_empty() || left.removed > 0, ..Default::default() };
     if !left.done.is_empty() {
-        repair_links(&mut vault);
+        repair_links(&mut vault, &left.done);
     }
     // the links as they are before the first file moves; the one pass at the end rewrites them (ADDON-036)
     let snapshot = vault.link_snapshot();
@@ -273,9 +273,24 @@ fn finish(vault: &mut Vault, snapshot: LinkSnapshot, batch: Batch, report: &mut 
     }
 }
 
-/// After an interrupted run: the red path links of the notes that name a moved file by its old place are fixed with the
-/// file's name (LINK-012), as the window does when it opens such a note.
-fn repair_links(vault: &mut Vault) {
+/// After an interrupted run (the files moved, the links may not have followed): every link that names a moved path by its old place is
+/// pointed at the new place with the journal's pairs, so two files of the same name in different notes keep their own (ADDON-036); what is
+/// still red then is fixed with the file's name (LINK-012), as the window does when it opens such a note.
+/// A file that crossed a mount (copied, checked, `done` written, original not removed yet) has both places after a crash: once its
+/// links point at the copy and the bytes are the same, the original is removed here, as the run would have done. A file that was copied
+/// because another note embeds it has a `copy` line, not a `done` line, and its original always stays.
+fn repair_links(vault: &mut Vault, done: &[(PathBuf, PathBuf)]) {
+    let all_followed = vault.repair_moved(done);
+    let mut removed = false;
+    for (from, to) in done {
+        let (a, b) = (vault.root.join(from), vault.root.join(to));
+        if all_followed && a.is_file() && b.is_file() && same_bytes(&a, &b).unwrap_or(false) && fs::remove_file(&a).is_ok() {
+            removed = true;
+        }
+    }
+    if removed {
+        vault.rescan();
+    }
     let red: Vec<PathBuf> = vault.notes.iter().filter(|(_, n)| n.resolved.iter().any(Option::is_none)).map(|(p, _)| p.clone()).collect();
     for rel in red {
         let _ = vault.auto_fix_links(&rel);
@@ -385,7 +400,11 @@ fn move_file(vault: &mut Vault, journal: &mut Journal, note: &Path, f: &FileMove
         return Err(io::Error::other("the copy differs from the original, so it was not kept"));
     }
     crate::fsutil::rename_noreplace(&tmp, &abs)?;
-    journal.done(&f.from, &target)?;
+    if f.copy {
+        journal.copied(&f.from, &target)?;
+    } else {
+        journal.done(&f.from, &target)?;
+    }
     // the note and, for a file that was to be moved, every note that linked it, point at the copy in the pass at the end; the original of a
     // copied file stays, the other loses its source only then ([`finish`])
     if f.copy {
