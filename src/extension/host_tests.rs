@@ -685,3 +685,21 @@ fn ext_031_the_policy_of_a_helper_is_its_folder_and_the_system_and_no_vault_and_
     let net = super::sandbox::policy(&exe, &data, &shale_source_protocol::Capabilities { network: true, ..Default::default() });
     assert!(net.network);
 }
+
+// spec: EXT-002
+#[test]
+fn ext_002_a_crash_loop_shows_a_banner_with_retry_until_the_extension_runs_again() {
+    use super::services::banner::banner;
+    let mut script = Script::new("mail");
+    script.die_first = 4;
+    let host = script.host(quick());
+    host.ensure_started();
+    wait_for("the crash loop", || host.status() == Status::CrashLoop);
+    let b = banner("Mail", &host.status()).expect("a banner for a crash loop");
+    assert!(b.can_retry);
+    // the editor goes on: the host answers at once, with an error value
+    assert!(host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().is_err());
+    host.retry();
+    wait_for("running again", || host.status() == Status::Running);
+    assert_eq!(banner("Mail", &host.status()), None, "the banner goes when the extension runs");
+}

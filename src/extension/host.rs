@@ -6,6 +6,7 @@
 
 use super::check::{admit_features, check, check_hello, Checked, Incoming};
 use super::launch::{Launcher, Link};
+use super::services::ServiceHandler;
 use super::supervise::{idle_expired, Next, Restarts, Timing};
 use crate::chat::Waker;
 use serde_json::Value;
@@ -36,11 +37,13 @@ pub struct Config {
     pub allow_experimental: bool,
     pub timing: Timing,
     pub waker: Waker,
+    /// Answers the extension's requests for the host's services (EXT-055); none: every one is refused.
+    pub services: Option<Arc<dyn ServiceHandler>>,
 }
 
 impl Config {
     pub fn new(id: &str, waker: Waker) -> Config {
-        Config { id: id.to_string(), features: Vec::new(), allow_experimental: false, timing: Timing::default(), waker }
+        Config { id: id.to_string(), features: Vec::new(), allow_experimental: false, timing: Timing::default(), waker, services: None }
     }
 }
 
@@ -585,9 +588,16 @@ impl Supervisor {
                 drop(queue);
                 (self.shared.wake)();
             }
-            // the services of the host (OAuth, vault, network) are not there yet: an error value, so the extension goes on
+            // a service of the host (EXT-055): its handler answers; without one an error value, so the extension goes on
             Ok(Checked::ServiceRequest(r)) => {
-                self.send(Message::err(r.id, RpcError::new(METHOD_NOT_FOUND, "the host does not offer this service yet")));
+                let outcome = match &self.cfg.services {
+                    Some(handler) => handler.handle(&r, &lock(&self.shared.accounts)),
+                    None => Err(RpcError::new(METHOD_NOT_FOUND, "the host does not offer this service yet")),
+                };
+                self.send(match outcome {
+                    Ok(value) => Message::ok(r.id, value),
+                    Err(e) => Message::err(r.id, e),
+                });
             }
         }
     }

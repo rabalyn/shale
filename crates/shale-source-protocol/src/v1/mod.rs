@@ -45,12 +45,16 @@ mod hello;
 pub mod methods;
 mod model;
 mod net;
+mod panel;
 mod services;
 mod sync;
+mod vault;
 
 pub use flow::*;
 pub use hello::*;
 pub use model::*;
 pub use net::*;
+pub use panel::*;
 pub use services::*;
 pub use sync::*;
+pub use vault::*;

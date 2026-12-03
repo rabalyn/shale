@@ -9,6 +9,8 @@
 //! * [`host`]: the [`Host`](host::Host), a handle for the UI thread over one supervisor thread; nothing in it blocks
 //!   the caller, and it calls a waker when there is something to read.
 //! * [`sandbox`]: the helper runs confined (EXT-031) or not at all.
+//! * [`services`]: what the host does for an extension beyond running it (ADR-0056 step 3b, #1027): the index, the
+//!   proposals, the sign-in steps, notifications, tasks, usage, panels and actions, the crash-loop banner.
 //!
 //! No UI yet: the banner of a crash loop is drawn from [`host::Status::CrashLoop`] later. Nothing outside the tests starts a Host
 //! yet (the first extension does), so the module is built for tests only, like the rest of the unused-so-far code.
@@ -17,6 +19,7 @@ pub mod check;
 pub mod host;
 pub mod launch;
 pub mod sandbox;
+pub mod services;
 pub mod supervise;
 
 #[cfg(test)]
