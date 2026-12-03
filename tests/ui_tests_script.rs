@@ -837,3 +837,52 @@ fn dev_097_the_landing_and_the_forgejo_ci_do_not_run_the_ui_tests() {
         }
     }
 }
+
+// spec: DEV-110
+#[test]
+fn dev_110_a_remote_folder_is_copied_for_the_run_mounted_at_remote_and_a_wrong_one_is_exit_2() {
+    let rig = Rig::new("remote");
+    std::fs::create_dir_all(rig.dir.join("ui/fixtures/bare/refs/heads")).unwrap();
+    std::fs::write(rig.dir.join("ui/fixtures/bare/HEAD"), "ref: refs/heads/main\n").unwrap();
+    rig.conf("one", "[alpha]\nsteps = expect:@A\nspec = AAA-001\nremote = bare\n\n[plain]\nsteps = expect:@A\nspec = AAA-002\n");
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let calls = rig.fence_calls();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].contains("--mount ") && calls[0].contains("remote-alpha:/remote --out "), "a fresh copy at /remote: {}", calls[0]);
+    assert!(!calls[1].contains("/remote"), "a scenario without `remote` mounts none: {}", calls[1]);
+    // a folder that is not there, one outside the fixtures, an absolute one and an empty one are errors before anything runs
+    let cases = [
+        ("remote = missing", "bad.conf:4: remote 'missing': there is no folder"),
+        ("remote = ../outside", "bad.conf:4: remote '../outside' is not a folder below tests/ui/fixtures/"),
+        ("remote = /etc", "bad.conf:4: remote '/etc' is not a folder below"),
+        ("remote =", "bad.conf:4: remote '' is not a folder below"),
+    ];
+    for (line, want) in cases {
+        let rig = Rig::new("remote-bad");
+        rig.conf("bad", &format!("[a]\nsteps = x\nspec = AAA-001\n{line}\n"));
+        let out = rig.run(&["--list"]);
+        assert_eq!(out.status.code(), Some(2), "{line}: {}", stderr(&out));
+        assert!(stderr(&out).contains(want), "{line}: {want} missing in {}", stderr(&out));
+        assert!(rig.fence_calls().is_empty(), "{line}: nothing runs");
+    }
+}
+
+// spec: DEV-110
+#[test]
+fn dev_110_the_remote_fixtures_are_bare_repositories_without_hooks() {
+    for name in ["remote-notes", "remote-empty"] {
+        let dir = root().join("tests/ui/fixtures").join(name);
+        assert!(dir.join("HEAD").is_file() && dir.join("config").is_file() && dir.join("objects").is_dir() && dir.join("refs/heads").is_dir(), "{name} is a bare repository");
+        assert!(std::fs::read_to_string(dir.join("config")).unwrap().contains("bare = true"), "{name}");
+        assert!(!dir.join("hooks").exists() && !dir.join("info").exists(), "{name}: no hook samples");
+    }
+    let notes = root().join("tests/ui/fixtures/remote-notes");
+    let tip = std::fs::read_to_string(notes.join("refs/heads/main")).unwrap();
+    let tip = tip.trim();
+    assert!(tip.len() == 40 && tip.chars().all(|c| c.is_ascii_hexdigit()), "main is a loose ref: {tip}");
+    assert!(notes.join("objects").join(&tip[..2]).join(&tip[2..]).is_file(), "the commit the ref names is a loose object");
+    assert!(!notes.join("packed-refs").exists());
+    let empty = root().join("tests/ui/fixtures/remote-empty");
+    assert!(!empty.join("refs/heads/main").exists(), "remote-empty has no commit");
+}

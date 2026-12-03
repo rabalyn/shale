@@ -369,3 +369,117 @@ fn ui_env_dev_086_a_second_run_finds_nothing_of_the_first() {
     assert!(String::from_utf8_lossy(&first.stdout).contains("note"));
     assert_eq!(String::from_utf8_lossy(&second.stdout).trim(), "0");
 }
+
+// spec: DEV-108
+#[test]
+fn dev_108_the_image_names_git_curl_openssh_and_a_pretend_keyring_and_a_run_can_have_no_git() {
+    let text = std::fs::read_to_string(root().join("tests/ui-env/Containerfile")).unwrap();
+    let packages: Vec<&str> = text.lines().filter(|l| l.starts_with("        ")).flat_map(|l| l.trim().trim_end_matches('\\').split_whitespace()).collect();
+    for want in ["git", "git-lfs", "curl", "openssh", "wqy-microhei", "ttf-dejavu"] {
+        assert!(packages.contains(&want), "the image installs {want}: {packages:?}");
+    }
+    assert!(text.lines().any(|l| l == "COPY secret-tool /usr/local/bin/secret-tool"), "the pretend keyring is in the image");
+    assert!(root().join("tests/ui-env/secret-tool").is_file());
+    // a change of the copied file builds the image again: its hash is part of the tag
+    let script = std::fs::read_to_string(ui_env_sh()).unwrap();
+    assert!(script.contains("\"$here/Containerfile\" \"$here/secret-tool\""), "the image tag is made from the Containerfile and secret-tool");
+    // the file that hides git cannot be run and is empty
+    let no_exec = root().join("tests/ui-env/no-exec");
+    assert_eq!(std::fs::metadata(&no_exec).unwrap().len(), 0);
+    assert_eq!(std::fs::metadata(&no_exec).unwrap().permissions().mode() & 0o111, 0, "no execute bit");
+
+    let dir = TestDir::new("ui-env-no-git");
+    let shale = fake_binary(&dir);
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let with = dry(&home, &shale, &["run", "--env", "SHALE_UI_NO_GIT=1", "--env", "SHALE_FAKE_NOW=2026-11-15T10:00:00", "--", "--screenshot", "/out/a.png"]);
+    assert!(with.status.success(), "{}", stderr(&with));
+    let l = lines(&with);
+    for target in ["/usr/bin/git:ro", "/usr/bin/git-lfs:ro"] {
+        assert!(l.iter().any(|x| x == &format!("{}:{target}", no_exec.display())), "{target} is hidden by the empty file: {l:?}");
+    }
+    let env = env_of(&l);
+    assert!(!env.iter().any(|e| e.starts_with("SHALE_UI_NO_GIT")), "it is no variable of the program: {env:?}");
+    assert!(env.iter().any(|e| e == "SHALE_FAKE_NOW=2026-11-15T10:00:00"), "other variables go on: {env:?}");
+    // a run without it keeps the git of the image: nothing of no-exec is mounted
+    let plain = lines(&dry(&home, &shale, &["run", "--", "--screenshot", "/out/a.png"]));
+    assert!(!plain.iter().any(|x| x.contains("no-exec")), "{plain:?}");
+}
+
+// spec: DEV-108
+#[test]
+fn dev_108_the_pretend_keyring_keeps_looks_up_and_clears_entries() {
+    let dir = TestDir::new("ui-env-keyring");
+    let secrets = dir.join("secrets");
+    let tool = root().join("tests/ui-env/secret-tool");
+    let run = |args: &[&str], input: &str| -> Output {
+        use std::io::Write;
+        let mut child = Command::new("sh").arg(&tool).args(args).env("FAKE_SECRET_DIR", &secrets).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().expect("sh runs");
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let attrs = ["--", "application", "shale-git", "server", "https://example.test", "user", "ada"];
+    let store: Vec<&str> = ["store", "--label", "Shale git token"].into_iter().chain(attrs).collect();
+    let lookup: Vec<&str> = ["lookup"].into_iter().chain(attrs).collect();
+    let clear: Vec<&str> = ["clear"].into_iter().chain(attrs).collect();
+    // the probe succeeds (a keyring is there), and a missing entry is a failure with no output
+    assert!(run(&["search", "application", "shale-caldav-probe"], "").status.success());
+    let none = run(&lookup, "");
+    assert!(!none.status.success() && none.stdout.is_empty());
+    assert!(run(&store, "a-test-token").status.success());
+    let found = run(&lookup, "");
+    assert!(found.status.success());
+    assert_eq!(String::from_utf8_lossy(&found.stdout), "a-test-token");
+    // another entry is another file
+    let other = run(&["lookup", "--", "application", "shale-git", "server", "https://example.test", "user", "bob"], "");
+    assert!(!other.status.success());
+    assert!(run(&clear, "").status.success());
+    assert!(!run(&lookup, "").status.success());
+    // an unknown command is refused
+    assert_eq!(run(&["frobnicate"], "").status.code(), Some(2));
+    // the folder is the owner's only
+    assert_eq!(std::fs::metadata(&secrets).unwrap().permissions().mode() & 0o077, 0);
+}
+
+// spec: DEV-109
+#[test]
+fn dev_109_the_forgejo_script_seeds_the_repository_on_up_and_the_readme_says_so() {
+    let script = std::fs::read_to_string(root().join("tests/forgejo-env/forgejo-env.sh")).unwrap();
+    // `up` calls the seeding after the administrator can sign in; it makes the repository and its two notes in order
+    let up = script.split("  up)").nth(1).and_then(|s| s.split("  down)").next()).expect("the up branch");
+    assert!(up.contains("seed_repo"), "{up}");
+    assert!(up.find("/api/v1/user\"").unwrap() < up.find("seed_repo").unwrap(), "the repository is made once the administrator works");
+    let seed = script.split("seed_repo() {").nth(1).and_then(|s| s.split("\n}\n").next()).expect("the seed function");
+    assert!(seed.contains("\"name\":\"ui-sync\"") && seed.contains("\"private\":true") && seed.contains("\"default_branch\":\"main\""), "{seed}");
+    let first = seed.find("put_note Alpha.md").expect("Alpha.md");
+    let second = seed.find("put_note Second.md").expect("Second.md");
+    assert!(first < second, "two commits, in this order");
+    // a second `up` finds the second note and does nothing
+    assert!(seed.trim_start().starts_with("if curl") && seed.contains("contents/Second.md") && seed.contains("return 0"), "{seed}");
+    let readme = std::fs::read_to_string(root().join("tests/forgejo-env/README.md")).unwrap();
+    assert!(readme.contains("shale/ui-sync"), "the README names the seeded repository");
+}
+
+// spec: DEV-108
+#[test]
+#[ignore = "needs podman: the image of the fence with its git, curl, openssh and keyring"]
+fn ui_env_dev_108_the_image_runs_git_and_keeps_a_token_in_its_keyring() {
+    let _ = ui_env(&["down"]);
+    let script = r#"
+git --version && git-lfs version >/dev/null && curl --version >/dev/null && ssh -V 2>&1 && echo tools-ok
+secret-tool search application shale-caldav-probe && echo keyring-probe-ok
+printf %s a-test-token | secret-tool store --label t -- application shale-git server https://example.test user ada
+test "$(secret-tool lookup -- application shale-git server https://example.test user ada)" = a-test-token && echo keyring-roundtrip-ok
+mkdir /tmp/r && git init -q --bare /tmp/r/x.git && git ls-remote /tmp/r/x.git && echo file-remote-ok
+"#;
+    let run = ui_env(&["run", "--no-display", "--", "bash", "-c", script]);
+    let hidden = ui_env(&["run", "--no-display", "--env", "SHALE_UI_NO_GIT=1", "--", "bash", "-c", "git --version 2>&1; echo status=$?"]);
+    let _ = ui_env(&["down"]);
+    let out = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success(), "{out}\n{}", stderr(&run));
+    for want in ["tools-ok", "keyring-probe-ok", "keyring-roundtrip-ok", "file-remote-ok"] {
+        assert!(out.contains(want), "{want} missing in {out}");
+    }
+    let no_git = String::from_utf8_lossy(&hidden.stdout);
+    assert!(!no_git.contains("git version") && !no_git.contains("status=0"), "git cannot be run with SHALE_UI_NO_GIT=1: {no_git}");
+}
