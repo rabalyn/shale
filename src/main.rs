@@ -185,6 +185,7 @@ mod sandbox_profile_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod sandbox_tests;
 mod script;
+mod script_live;
 mod search_all;
 mod search_form;
 #[cfg(test)]
@@ -472,9 +473,10 @@ fn main() -> eframe::Result {
     }
     let screenshot = screenshot.or(record);
 
-    // Not for screenshots: they use their own temporary folders and may run beside the real app.
+    // Not for screenshots: they use their own temporary folders and may run beside the real app. A script run of the UI
+    // tests that asks for it (SHALE_SCRIPT_INSTANCE=1, in the fence's profile of its own) is the one exception (DEV-103).
     let mut handover = None;
-    let _instance_lock = if screenshot.is_none() {
+    let _instance_lock = if screenshot.is_none() || script_live::keeps_instance(true, keys.is_some()) {
         let dir = instance::default_dir();
         match instance::claim(&dir, if restarted { instance::RESTART_WAIT } else { instance::GRACE }) {
             instance::Claim::Owner(lock) => {

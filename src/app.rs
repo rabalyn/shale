@@ -563,6 +563,8 @@ pub struct TasksFilter {
 pub struct ShaleApp {
     pub cfg: Config,
     pub persist_config: bool,
+    /// A `--keys` script run that keeps its settings file though it keeps nothing else (DEV-101).
+    pub(crate) config_kept: bool,
     /// The open vault's own settings and session state (`<vault>/.shale/`, ADR-0005).
     pub vdata: crate::vault_state::VaultData,
     /// Git sync of the open vault (ADR-0008).
@@ -868,7 +870,8 @@ impl ShaleApp {
                 }
             }
         }
-        let (mut cfg, cfg_problem) = if persist { Config::load() } else { (Config::default(), None) };
+        let config_kept = !persist && crate::script_live::keeps_config(opts.screenshot.is_some(), opts.keys.is_some());
+        let (mut cfg, cfg_problem) = if persist || config_kept { Config::load() } else { (Config::default(), None) };
         let persist_config = persist;
         crate::data_usage::dialog::sanitize(&mut cfg.caches);
         // screenshots and scripted checks of vim-lite: SHALE_VIM=1 turns it on
@@ -963,6 +966,7 @@ impl ShaleApp {
             keymap: crate::keys::Keymap::from_overrides(&cfg.keybindings),
             cfg: cfg.clone(),
             persist_config,
+            config_kept,
             vdata: crate::vault_state::VaultData::default(),
             history: Default::default(),
             thread: Default::default(),
@@ -1262,7 +1266,7 @@ impl ShaleApp {
     pub fn save_config(&mut self) {
         // (which tab is open in each pane is saved with the rest)
         self.remember_open_files();
-        if self.persist_config {
+        if self.keeps_config_file() {
             // shown once per message, not at every save
             if let Err(e) = self.cfg.save() {
                 if self.cfg_error.as_deref() != Some(e.as_str()) {
@@ -1273,10 +1277,18 @@ impl ShaleApp {
                 self.cfg_error = None;
             }
             self.settings_file_written();
+        }
+        if self.persist_config {
             if let Err(e) = self.vdata.save() {
                 self.toast(e);
             }
         }
+    }
+
+    /// Does the window read and write the settings file: a normal run does, and a `--keys` script run only when it was
+    /// started to test the file (DEV-101).
+    pub(crate) fn keeps_config_file(&self) -> bool {
+        self.persist_config || self.config_kept
     }
 
     /// Load the vault's own settings and state; the first vault opened after an upgrade takes
@@ -3665,6 +3677,25 @@ impl ShaleApp {
             }
             Step::WaitFor(..) | Step::Expect(..) | Step::Absent(..) | Step::ExpectFile(..) | Step::AbsentFile(..) => {}
             Step::Timeout(secs) => self.script.timeout = Duration::from_secs(u64::from(*secs)),
+            Step::ExpectConfig(_) | Step::AbsentConfig(_) => {}
+            // (only a run that keeps its settings file may replace it, and only one that listens may start a second process:
+            // else the step would touch the person's own file, or talk to nothing, DEV-102, DEV-104)
+            Step::WriteConfig(text) => {
+                let done = if self.config_kept { crate::script_live::write_config(text) } else { Err("write-config needs a run that keeps its settings file (SHALE_KEEP_CONFIG=1)".into()) };
+                if let Err(message) = done {
+                    self.script.steps.clear();
+                    self.script.report.fail(message.clone());
+                    return self.script_failed(&step, &message);
+                }
+            }
+            Step::SpawnMcp(request) => {
+                let done = if self.handover.is_some() { self.script.children.spawn_mcp(request) } else { Err("spawn-mcp needs a run that listens for a second process (SHALE_SCRIPT_INSTANCE=1)".into()) };
+                if let Err(message) = done {
+                    self.script.steps.clear();
+                    self.script.report.fail(message.clone());
+                    return self.script_failed(&step, &message);
+                }
+            }
             Step::Drop(at, paths) => match at {
                 // files dropped at a place by another program: a file list at the pointer, the
                 // way `wl_drop` delivers it (IMP-002, BUILD-007)
