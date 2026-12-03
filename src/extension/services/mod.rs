@@ -10,6 +10,8 @@
 use serde_json::Value;
 use shale_source_protocol::framing::{Request, RpcError, METHOD_NOT_FOUND};
 
+pub mod index;
+
 #[cfg(test)]
 mod dispatch_tests;
 #[cfg(test)]
