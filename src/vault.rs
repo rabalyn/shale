@@ -1859,12 +1859,29 @@ impl Vault {
         crate::math::svg::with_source(&bytes, &rel_to_string(new)).ok_or_else(|| "holds no source= that could be changed".to_string())
     }
 
+    /// Point every link to the file `from` at `to`, a copy of it that is in the vault already (ADDON-033): the links
+    /// are rewritten with the routine of VAULT-016 exactly as a rename of `from` to `to` would, but no file moves, so
+    /// the caller can check the copy first and remove `from` last. Both files must exist; a note that could not be
+    /// rewritten is in [`Vault::failed_rewrites`].
+    pub fn redirect_links(&mut self, from: &Path, to: &Path) -> io::Result<LinkUpdate> {
+        self.relocate_files_as(from, to, true, true)
+    }
+
     /// [`Vault::relocate`] without the formula SVGs of the notes that move (VAULT-049).
     fn relocate_files(&mut self, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
+        self.relocate_files_as(from, to, update_links, false)
+    }
+
+    /// [`Vault::relocate_files`]; with `copied`, `to` is a copy of the file `from` made already and nothing is renamed
+    /// ([`Vault::redirect_links`]).
+    fn relocate_files_as(&mut self, from: &Path, to: &Path, update_links: bool, copied: bool) -> io::Result<LinkUpdate> {
         self.abs_checked(from)?;
         self.abs_checked(to)?;
+        if copied && (!self.abs(from).is_file() || !self.abs(to).is_file()) {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "the file and its copy must both be there"));
+        }
         // a new letter case of the same name "exists" where letter case is ignored (macOS, Windows)
-        if self.abs(to).exists() && !fsutil::is_case_only_rename(&self.abs(from), &self.abs(to)) {
+        if !copied && self.abs(to).exists() && !fsutil::is_case_only_rename(&self.abs(from), &self.abs(to)) {
             // never replace anything (a rename onto an empty folder would succeed otherwise)
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "a file with that name already exists"));
         }
@@ -1880,10 +1897,12 @@ impl Vault {
             }
         }
         self.failed_rewrites.clear();
-        if let Some(p) = self.abs(to).parent() {
-            fs::create_dir_all(p)?;
+        if !copied {
+            if let Some(p) = self.abs(to).parent() {
+                fs::create_dir_all(p)?;
+            }
+            fsutil::rename_noreplace(&self.abs(from), &self.abs(to))?;
         }
-        fsutil::rename_noreplace(&self.abs(from), &self.abs(to))?;
         self.rescan();
         // 1. work out every new text (nothing is written yet)
         enum Prepared {
