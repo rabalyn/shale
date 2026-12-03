@@ -23,11 +23,11 @@ fn edit_142_the_caption_is_the_alias_without_its_size_or_the_alt_text() {
     let c = &find(NOTE)[0];
     let captions: Vec<Option<&str>> = c.slides.iter().map(|s| s.caption.as_deref()).collect();
     assert_eq!(captions, [Some("Base layer"), Some("Navigation"), Some("alt text"), None]);
-    assert_eq!(c.slides[1].width, Some(300.0));
-    assert_eq!(c.slides[0].width, None);
+    assert_eq!(c.slides[1].ask.width, Some(300.0));
+    assert_eq!(c.slides[0].ask.width, None);
     // a size alone is no caption
     let c = &find("> [!carousel]\n> ![[a.png|120]]\n")[0];
-    assert_eq!((c.slides[0].caption.clone(), c.slides[0].width), (None, Some(120.0)));
+    assert_eq!((c.slides[0].caption.clone(), c.slides[0].ask.width), (None, Some(120.0)));
     assert_eq!(c.title, None, "no title");
 }
 
@@ -35,9 +35,9 @@ fn edit_142_the_caption_is_the_alias_without_its_size_or_the_alt_text() {
 #[test]
 fn edit_142_a_markdown_slide_takes_its_size_from_the_label_after_a_bar() {
     let c = &find("> [!carousel]\n> ![alt text|120](a.png)\n> ![250](b.png)\n> ![x](c.png)\n")[0];
-    assert_eq!((c.slides[0].caption.as_deref(), c.slides[0].width), (Some("alt text"), Some(120.0)), "the size is not part of the caption");
-    assert_eq!((c.slides[1].caption.as_deref(), c.slides[1].width), (Some("250"), None), "a number alone is the alt text");
-    assert_eq!((c.slides[2].caption.as_deref(), c.slides[2].width), (Some("x"), None));
+    assert_eq!((c.slides[0].caption.as_deref(), c.slides[0].ask.width), (Some("alt text"), Some(120.0)), "the size is not part of the caption");
+    assert_eq!((c.slides[1].caption.as_deref(), c.slides[1].ask.width), (Some("250"), None), "a number alone is the alt text");
+    assert_eq!((c.slides[2].caption.as_deref(), c.slides[2].ask.width), (Some("x"), None));
 }
 
 // spec: EDIT-142
@@ -109,4 +109,76 @@ fn pdf_040_a_carousel_between_lines_of_text_is_set_apart_by_blank_lines() {
     // the front matter and what is not a carousel are untouched
     let text = "---\ntitle: x\n---\n> quote\n";
     assert_eq!(flatten(text), text);
+}
+
+// spec: EDIT-208
+#[test]
+fn edit_208_a_slide_can_be_any_embed_and_asks_for_what_the_embed_asks() {
+    let c = &find("> [!carousel]\n> ![[doc.pdf#page=3|Third page]]\n> ![[clip.mp4]]\n> ![[Some note]]\n> ![[page.html|Page]]\n> ![[pic.png|Sea|300x200]]\n")[0];
+    let targets: Vec<&str> = c.slides.iter().map(|s| s.target.as_str()).collect();
+    assert_eq!(targets, ["doc.pdf", "clip.mp4", "Some note", "page.html", "pic.png"]);
+    assert_eq!((c.slides[0].ask.page, c.slides[0].caption.as_deref()), (Some(3), Some("Third page")));
+    assert_eq!(c.slides[0].bare, "![[doc.pdf#page=3]]", "the exports get the page back");
+    assert_eq!((c.slides[4].ask.width, c.slides[4].ask.height), (Some(300.0), Some(200.0)));
+}
+
+/// `text` with Enter pressed at the end of line `n`: the new text with the cursor written as `|`.
+fn enter_at_end_of(text: &str, n: usize) -> Option<String> {
+    let at = markdown::lines_with_offsets(text)[n];
+    continue_slide(text, at.0 + at.1.len()).map(|(t, c)| format!("{}|{}", &t[..c], &t[c..]))
+}
+
+// spec: EDIT-206
+#[test]
+fn edit_206_enter_at_the_end_of_a_slide_starts_the_next_one_with_an_open_embed() {
+    let text = "> [!carousel] T\n> ![[a.png|One]]\n\nafter\n";
+    assert_eq!(enter_at_end_of(text, 1).as_deref(), Some("> [!carousel] T\n> ![[a.png|One]]\n> ![[|\n\nafter\n"));
+    // in the middle of the carousel the new slide goes between; a Markdown slide, a PDF page and an indented quote work too
+    let two = "> [!carousel]\n> ![[a.png]]\n> ![[b.png]]\n";
+    assert_eq!(enter_at_end_of(two, 1).as_deref(), Some("> [!carousel]\n> ![[a.png]]\n> ![[|\n> ![[b.png]]\n"));
+    assert_eq!(enter_at_end_of("> [!carousel]\n> ![alt](a.png)", 1).as_deref(), Some("> [!carousel]\n> ![alt](a.png)\n> ![[|"));
+    assert_eq!(enter_at_end_of("> [!carousel]\n> ![[d.pdf#page=3]]", 1).as_deref(), Some("> [!carousel]\n> ![[d.pdf#page=3]]\n> ![[|"));
+    assert_eq!(enter_at_end_of("  > [!carousel]\n  > ![[a.png]]", 1).as_deref(), Some("  > [!carousel]\n  > ![[a.png]]\n  > ![[|"));
+}
+
+// spec: EDIT-206
+#[test]
+fn edit_206_enter_after_the_title_starts_the_first_slide_unless_slides_follow() {
+    assert_eq!(enter_at_end_of("> [!carousel] T", 0).as_deref(), Some("> [!carousel] T\n> ![[|"));
+    assert_eq!(enter_at_end_of("> [!carousel]\n\nafter", 0).as_deref(), Some("> [!carousel]\n> ![[|\n\nafter"));
+    assert_eq!(enter_at_end_of("> [!carousel]\n> ![[a.png]]\n", 0), None, "a slide follows: a plain break");
+}
+
+// spec: EDIT-206
+#[test]
+fn edit_206_enter_on_an_empty_slide_ends_the_carousel_and_the_cursor_goes_below_it() {
+    for empty in ["> ![[]]", "> ![[", "> ", ">"] {
+        let text = format!("> [!carousel] T\n> ![[a.png]]\n{empty}\n\nafter\n");
+        assert_eq!(enter_at_end_of(&text, 2).as_deref(), Some("> [!carousel] T\n> ![[a.png]]\n|\n\nafter\n"), "{empty:?}");
+        let last = format!("> [!carousel] T\n> ![[a.png]]\n{empty}");
+        assert_eq!(enter_at_end_of(&last, 2).as_deref(), Some("> [!carousel] T\n> ![[a.png]]\n|"), "{empty:?} at the end of the note");
+    }
+    // the carousel that is left has the slides that were there
+    let (t, _) = continue_slide("> [!carousel]\n> ![[a.png]]\n> ![[]]", 34).unwrap();
+    assert_eq!(find(&t)[0].lines, 0..2);
+}
+
+// spec: EDIT-206
+#[test]
+fn edit_206_enter_elsewhere_is_not_touched() {
+    // another quote or callout, text in a quote, code, a line that is no slide, a line below a gap
+    for (text, n) in [
+        ("> [!note] T\n> ![[a.png]]", 1),
+        ("> quote\n> ![[a.png]]", 1),
+        ("> [!carousel]\n> words\n> ![[a.png]]", 2),
+        ("> [!carousel]\n> words", 1),
+        ("```\n> [!carousel]\n> ![[a.png]]\n```", 2),
+        ("![[a.png]]", 0),
+        ("> [!carousel]\n> ![[a.png]]\n\n> ![[b.png]]", 3),
+    ] {
+        assert_eq!(enter_at_end_of(text, n), None, "{text:?} line {n}");
+    }
+    let text = "> [!carousel]\n> ![[a.png]]";
+    assert_eq!(continue_slide(text, 20), None, "not at the end of the line");
+    assert_eq!(continue_slide("> [!carousel]\n> ![[]]\n> ![[b.png]]", 21), None, "an empty slide in the middle is no end");
 }
