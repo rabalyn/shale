@@ -61,7 +61,7 @@ program starts, and `SHALE_KEEP_CONFIG=1` tells the program (a `--keys` script r
 ## The image
 
 `Containerfile`: **Arch Linux** pinned by the digest of the image index (amd64: `docker.io/library/archlinux:base`),
-plus Xvfb, Mesa (llvmpipe, lavapipe), the X, xkbcommon and ALSA libraries and a font. Why Arch: the binary is
+plus Xvfb, Mesa (llvmpipe, lavapipe), the X, xkbcommon and ALSA libraries and two fonts (DejaVu, and WenQuanYi Micro Hei as the one small CJK font, so Chinese and Japanese text is drawn and not boxes, #944). Why Arch: the binary is
 built on the developer's machine (CachyOS/Arch, glibc 2.44) and needs `GLIBC_2.44` (`cosh`, `sinh` of libm);
 Fedora 44 and Debian/Ubuntu have an older glibc and the binary does not load there. The official Arch image
 is amd64 only; for arm64 the base is the unofficial `docker.io/menci/archlinuxarm:base`, also pinned by
