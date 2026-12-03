@@ -143,6 +143,7 @@ the settings themselves in [[Settings reference]].
 |---|---|---|---|
 | Paste as Markdown | Paste the web page on the clipboard as Markdown at the cursor, with scripts and styles dropped ([[Editor]], [[Keyboard shortcuts]]) | `Ctrl+Alt+V` (macOS: `Cmd+Option+V`; Windows: none, you bind one) | Note view |
 | Panes | Split right, and move through the panes ([[Window layout]]) | `Ctrl+\` `F6` `Shift+F6` | Everywhere |
+| Paperless | Find, link, download and upload documents of a Paperless-ngx server; nothing is sent until you type `paperless:` or ask for an upload ([[Paperless]]) | none | none |
 | Paste as Markdown | Paste the web page on the clipboard as Markdown at the cursor ([[Web clipper]]) | none (bind one in Settings → Keybindings) | Format |
 | PDF | Export notes, read PDFs ([[PDF]]) | none | none |
 | People | Contact notes ([[Tags and people]]) | none | none |
