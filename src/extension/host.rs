@@ -30,8 +30,9 @@ pub struct Config {
     pub id: String,
     /// The features the host offers. An experimental one (`x-`) is offered only when `allow_experimental` (EXT-007).
     pub features: Vec<String>,
-    /// Whether `x-` features are admitted: `cfg!(debug_assertions)`, a development build (the project has no other
-    /// switch for it; `Config::new` sets it). An installed package never gets them.
+    /// Whether `x-` features are admitted. `Config::new` sets it to false (the installed-package case); the caller
+    /// sets it to true only for a development build. The first real caller of the host is migration step 4 (#1020),
+    /// which decides how a development build is recognised.
     pub allow_experimental: bool,
     pub timing: Timing,
     pub waker: Waker,
@@ -39,7 +40,7 @@ pub struct Config {
 
 impl Config {
     pub fn new(id: &str, waker: Waker) -> Config {
-        Config { id: id.to_string(), features: Vec::new(), allow_experimental: cfg!(debug_assertions), timing: Timing::default(), waker }
+        Config { id: id.to_string(), features: Vec::new(), allow_experimental: false, timing: Timing::default(), waker }
     }
 }
 

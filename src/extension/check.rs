@@ -86,8 +86,8 @@ pub fn check_hello(theirs: &Hello, expected_id: &str) -> Result<(), String> {
 }
 
 /// EXT-007: an experimental feature (`x-...`) is dropped from the set unless `allow_experimental` (a development
-/// build; an installed package is refused its `x-` features, but is not refused as a whole). The caller passes
-/// `cfg!(debug_assertions)`, so both branches are tested in one build.
+/// build; an installed package is refused its `x-` features, but is not refused as a whole). The host's
+/// `Config::allow_experimental` is passed, so both branches are tested in one build.
 pub fn admit_features(features: Vec<String>, allow_experimental: bool) -> Vec<String> {
     features.into_iter().filter(|f| allow_experimental || !is_experimental(f)).collect()
 }

@@ -206,8 +206,8 @@ fn ext_007_the_host_negotiates_x_features_only_when_allowed() {
 }
 
 #[test]
-fn ext_007_a_config_allows_experimental_features_in_a_development_build_only() {
-    assert_eq!(config("mail", quick()).allow_experimental, cfg!(debug_assertions));
+fn ext_007_a_new_config_refuses_experimental_features() {
+    assert!(!config("mail", quick()).allow_experimental);
 }
 
 // ---------------------------------------------------------------- EXT-002: the timing rules
