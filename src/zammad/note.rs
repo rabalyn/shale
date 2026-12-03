@@ -32,6 +32,9 @@ const HASH_KEY: &str = "zammad-hash";
 pub(crate) enum Att {
     /// saved in the vault: the vault-relative path (with `/`), the name as Zammad has it
     Saved { id: u64, rel: String, name: String, image: bool },
+    /// the vault held the same bytes already (ZAM-121): not saved again, the link to the existing file with the
+    /// attachment's name as its text (IMP-103), made in the vault's link style
+    Shared { id: u64, name: String, link: String },
     /// over the cap: not downloaded, the note links back to the ticket
     TooBig { id: u64, name: String, size: u64 },
 }
@@ -39,7 +42,7 @@ pub(crate) enum Att {
 impl Att {
     fn id(&self) -> u64 {
         match self {
-            Att::Saved { id, .. } | Att::TooBig { id, .. } => *id,
+            Att::Saved { id, .. } | Att::Shared { id, .. } | Att::TooBig { id, .. } => *id,
         }
     }
 
@@ -49,6 +52,7 @@ impl Att {
         match self {
             Att::Saved { rel, image: true, .. } => format!("![[{rel}]]"),
             Att::Saved { rel, .. } => format!("[[{rel}]]"),
+            Att::Shared { link, .. } => link.clone(),
             Att::TooBig { name, size, .. } => format!("{NOT_DOWNLOADED}{name}, {}, {OPEN_IN_ZAMMAD}({ticket_url})", megabytes(*size)),
         }
     }
@@ -209,7 +213,7 @@ fn block(a: &Article, atts: &[Att]) -> String {
     let names: Vec<String> = atts
         .iter()
         .map(|x| match x {
-            Att::Saved { name, .. } | Att::TooBig { name, .. } => name.clone(),
+            Att::Saved { name, .. } | Att::Shared { name, .. } | Att::TooBig { name, .. } => name.clone(),
         })
         .collect();
     if !names.is_empty() {

@@ -218,6 +218,8 @@ impl ShaleApp {
     fn apply_outcome(&mut self, outcome: Outcome) {
         let Some(v) = self.vault.as_mut() else { return };
         let Some(changed) = v.apply_scan(outcome.scan) else { return };
+        // the files the scan lists: the hash index drops what is gone and notes what other programs added or changed (IMP-100)
+        super::media_index::observe(v);
         for rel in changed {
             if let Some(doc) = self.notes.get_mut(&rel) {
                 if !doc.dirty {

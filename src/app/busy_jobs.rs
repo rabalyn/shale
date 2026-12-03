@@ -31,6 +31,7 @@ impl ShaleApp {
             ("the pandoc look-up", self.word.running()),
             ("the update check", self.update.busy()),
             ("the copy of outside files", self.outside_copy.is_some()),
+            ("the reading of the media of the vault", self.media_index.running()),
             ("the import of saved web pages", self.clip_import.running()),
             ("the opening of outside files", !self.outside_opens.is_empty()),
             ("the search", self.search_worker.busy()),

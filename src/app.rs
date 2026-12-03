@@ -230,6 +230,7 @@ mod include_books_tests;
 mod lfs_convert;
 mod link_preview;
 mod mail;
+mod media_index;
 mod outside_copy;
 mod property_edit;
 #[cfg(test)]
@@ -725,6 +726,8 @@ pub struct ShaleApp {
     pub usage: crate::data_usage::DataUsage,
     /// the files of a note's outside links being copied into the vault (MEDIA-021)
     pub(crate) outside_copy: Option<outside_copy::OutsideCopy>,
+    /// the read of the vault's media into the hash index (IMP-100)
+    pub(crate) media_index: media_index::MediaIndex,
     /// the import of the web clipper's spool (CLIP-009, CLIP-067)
     pub(crate) clip_import: clip_import::ClipImport,
     /// outside files a click is opening, in background jobs (MEDIA-017, MEDIA-024)
@@ -1140,6 +1143,7 @@ impl ShaleApp {
             link_preview: Default::default(),
             usage: crate::data_usage::DataUsage::new(places),
             outside_copy: None,
+            media_index: Default::default(),
             clip_import: clip_import::ClipImport::new(),
             outside_opens: Vec::new(),
             busy: Default::default(),
@@ -4141,6 +4145,7 @@ impl ShaleApp {
         let ctx = ui.ctx().clone();
         self.media_tick(&ctx);
         self.outside_copy_tick();
+        self.media_index_tick(&ctx);
         self.clip_import_tick(&ctx);
         self.outside_open_tick();
         self.tex.poll(&ctx);
