@@ -165,15 +165,11 @@ impl ShaleApp {
     /// file only when exactly one file of the vault has that name; with no vault open, none does).
     fn chat_files_env(&mut self) {
         use crate::chat::composer::attach;
-        let mut private_folders: Vec<String> = crate::site_export::rules::private_folders(&self.vdata.settings).into_iter().map(|(dir, _)| dir).collect();
-        // the chat folder is below the addons folder (ADDON-002); a vault not moved yet may hold its notes in the folder the setting names as before
-        let old = crate::import::clean_folder(&self.cfg.chat_archive_folder).ok().map(|p| crate::vault::rel_to_string(&p));
+        let private_folders: Vec<String> = crate::site_export::rules::private_folders(&self.vdata.settings).into_iter().map(|(dir, _)| dir).collect();
+        // the chat folder is below the addons folder (ADDON-002, ADDON-037): the setting never names an old vault folder
         let archive_folder = match self.vault.as_ref().map(|v| crate::addons::source_path(&v.root, &self.vdata.settings, crate::source_folders::Source::Chat, &self.cfg.chat_archive_folder)) {
-            Some(Ok(p)) => {
-                private_folders.extend(old.filter(|o| !o.is_empty() && *o != crate::vault::rel_to_string(p.as_path())));
-                crate::vault::rel_to_string(p.as_path())
-            }
-            _ => old.unwrap_or_default(),
+            Some(Ok(p)) => crate::vault::rel_to_string(p.as_path()),
+            _ => String::new(),
         };
         self.chat.files.env = crate::chat::state::files::Env { busy: self.busy.clone(), root: self.vault.as_ref().map(|v| v.root.clone()), check: attach::CheckEnv { private_folders, archive_folder } };
         let vault = self.vault.as_ref();

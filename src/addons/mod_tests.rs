@@ -22,6 +22,28 @@ fn addon_001_the_addons_folder_is_a_vault_setting_that_defaults_to_addons_and_is
     assert_eq!(again.settings.addons_folder, "Quellen");
 }
 
+// spec: ADDON-037
+#[test]
+fn addon_037_the_two_global_folders_are_converted_once_at_start_a_nested_value_becomes_its_last_name_and_the_default_stays() {
+    use crate::config::Config;
+    let old = "version = 3\nchat_archive_folder = \"Archive/Chat\"\n\n[clipper]\nfolder = \"/Old/webclipper/\"\nrev = 4\n";
+    let (c, newer) = Config::parse_text(old).unwrap();
+    assert!(!newer);
+    assert_eq!((c.chat_archive_folder.as_str(), c.clipper.folder(), c.clipper.rev, c.version), ("Chat", "webclipper", 4, 4));
+    // the default stays the default
+    let (c, _) = Config::parse_text("version = 3\nchat_archive_folder = \"Chat\"\n").unwrap();
+    assert_eq!((c.chat_archive_folder.as_str(), c.clipper.folder()), ("Chat", crate::clip::DEFAULT_FOLDER));
+    // the file is written as version 4: a second start changes nothing, and a nested value the person sets afterwards below the
+    // addons folder is theirs and stays
+    let (c, _) = Config::parse_text(old).unwrap();
+    let (again, _) = Config::parse_text(&c.file_text()).unwrap();
+    assert_eq!((again.chat_archive_folder.as_str(), again.clipper.folder(), again.version), ("Chat", "webclipper", 4));
+    let (kept, _) = Config::parse_text("version = 4\nchat_archive_folder = \"Rooms/Chat\"\n\n[clipper]\nfolder = \"Web/Pages\"\n").unwrap();
+    assert_eq!((kept.chat_archive_folder.as_str(), kept.clipper.folder()), ("Rooms/Chat", "Web/Pages"), "a file of version 4 is not converted again");
+    // a value that is no folder is left for the checks on use to refuse
+    assert_eq!((global::addons_relative(""), global::addons_relative("../x"), global::addons_relative("a\\b/Chat")), (String::new(), "../x".to_string(), "Chat".to_string()));
+}
+
 // spec: ADDON-016
 #[test]
 fn addon_016_these_sources_are_addons_and_each_has_a_default_folder() {

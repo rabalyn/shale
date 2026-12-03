@@ -225,13 +225,13 @@ mod tests {
     fn chat_443_the_options_of_a_sync_and_a_snapshot_carry_the_holding_window_of_the_settings() {
         let (mut app, _d) = test_app("purge-holding");
         let h = app.sync_options().holding.expect("held by default");
-        assert_eq!((h.folders, h.window), (vec![std::path::PathBuf::from("addons/Chat"), "Chat".into()], Duration::from_secs(24 * 3600)));
+        assert_eq!((h.folders, h.window), (vec![std::path::PathBuf::from("addons/Chat")], Duration::from_secs(24 * 3600)));
         app.cfg.chat_hold_hours = 0;
         assert!(app.sync_options().holding.is_some_and(|h| h.window.is_zero()), "0 hours: nothing is held");
         app.cfg.chat_hold_hours = 48;
         app.cfg.chat_archive_folder = "Archive/Chat".into();
         let h = app.sync_options().holding.unwrap();
-        assert_eq!((h.folders, h.window), (vec![std::path::Path::new("addons").join("Archive").join("Chat"), std::path::Path::new("Archive").join("Chat")], Duration::from_secs(48 * 3600)));
+        assert_eq!((h.folders, h.window), (vec![std::path::Path::new("addons").join("Archive").join("Chat")], Duration::from_secs(48 * 3600)));
         app.cfg.chat_archive_folder = "../outside".into();
         assert!(app.sync_options().holding.is_none(), "a folder that is no folder of the vault holds nothing");
     }

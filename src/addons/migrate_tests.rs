@@ -25,7 +25,8 @@ fn there(root: &Path, rel: &str) -> bool {
 }
 
 fn inputs() -> Inputs {
-    Inputs { settings: VaultSettings::default(), chat: "Archiv/Chat".into(), clips: Some("Archiv/webclipper".into()), social: String::new() }
+    // the two global settings are below the addons folder, whatever folder the old notes lie in (ADDON-037)
+    Inputs { settings: VaultSettings::default(), chat: "Chat".into(), clips: Some("webclipper".into()), social: String::new() }
 }
 
 fn go(root: &Path, inputs: &Inputs) -> Report {
@@ -70,8 +71,8 @@ fn addon_021_each_released_source_in_its_old_layout_goes_to_its_dated_folder_and
     // the old folders are gone (they were empty), the person's own notes and Zammad are where they were
     assert!(!there(&d, "Archiv/Chat") && !there(&d, "Archiv/webclipper") && !there(&d, "Social"));
     assert!(there(&d, "Own mail.md") && there(&d, "Zammad-Tickets/Work/2026/11/10001 Ticket.md"), "an unmarked mail is the person's own and Zammad is not moved (ADDON-029)");
-    // the settings of the old folders are the last folder name, below the addons folder
-    assert_eq!((r.settings.chat.as_deref(), r.settings.clips.as_deref(), r.settings.forget_import_folders), (Some("Chat"), Some("webclipper"), true));
+    // the old folders were no setting's value: the notes were found by their type, and the emptied folders they left are gone
+    assert!(r.forget_import_folders);
     assert!(r.line().starts_with("Moved 4 notes and 4 files into the addons folder"), "{}", r.line());
 }
 
@@ -227,7 +228,42 @@ fn addon_021_a_note_found_by_its_type_outside_every_folder_goes_to_the_source_an
     let r = go(&d, &Inputs { chat: "Chat".into(), clips: None, ..inputs() });
     assert_eq!(r.notes, 1, "{r:?}");
     assert!(there(&d, &format!("addons/Chat/{}/2026/11/Some chat.md", crate::vault::rel_to_string(&crate::chat::archive::room_dir(Path::new(""), "@ada:test", "Dev")))) && there(&d, "Adressbuch/Ann.md") && there(&d, "z_media/stray.md"));
-    assert_eq!(r.settings, migrate::SettingChanges { forget_import_folders: true, ..Default::default() }, "the setting named no old folder: nothing to convert");
+    assert!(r.forget_import_folders);
+}
+
+// spec: ADDON-037, ADDON-019, SYNC-089
+#[test]
+fn addon_037_a_vault_not_moved_yet_with_a_folder_named_like_the_global_chat_folder_keeps_it_and_its_chat_notes_are_found_by_type() {
+    let d = test_dir::TestDir::new("addons-037-vault-b");
+    // the vault's own folder `Chat/` (another vault converted `Archive/Chat` to `Chat` already) and a chat note somewhere else
+    put(&d, "Chat/Plain.md", "# Mine\n\nplain\n");
+    put(&d, "Chat/Typed.md", "---\ntype: meeting\n---\n\n# Mine too\n");
+    put(&d, "Elsewhere/Some chat.md", &CHAT.replace("![[z_media/2026/11/chat.png]]", ""));
+    let cfg = crate::config::Config { chat_archive_folder: "Chat".into(), ..Default::default() };
+    let vdata = crate::vault_state::VaultData::load(&d).0;
+    let list = crate::source_folders::source_folders(&vdata, &cfg);
+    assert!(list.iter().all(|f| f.folder != "Chat"), "not a source folder: {list:?}");
+    assert!(list.iter().any(|f| f.folder == "addons/Chat"));
+    assert!(!crate::source_folders::unlinked_folders(&vdata, &cfg).iter().any(|f| f == Path::new("Chat")), "its notes stay in the orphan checks and the Unlinked notes");
+    let rules: Vec<String> = crate::gitsync::ignore::Sources::of(&vdata, &cfg).rules().into_iter().map(|r| r.pattern).collect();
+    assert!(!rules.iter().any(|r| r == "/Chat/"), "no ignore rule for it: {rules:?}");
+    // the move leaves it alone and takes the chat note by its type
+    let r = go(&d, &Inputs { chat: "Chat".into(), clips: None, ..inputs() });
+    assert_eq!((r.notes, r.unmoved.len()), (1, 0), "{r:?}");
+    assert!(there(&d, "Chat/Plain.md") && there(&d, "Chat/Typed.md"));
+    assert!(!there(&d, "Elsewhere/Some chat.md") && there(&d, &format!("addons/Chat/{}/2026/11/Some chat.md", crate::vault::rel_to_string(&crate::chat::archive::room_dir(Path::new(""), "@ada:test", "Dev")))));
+}
+
+// spec: ADDON-037, ADDON-021
+#[test]
+fn addon_037_a_clip_note_is_found_by_its_type_and_url_wherever_it_lies_and_one_without_a_url_stays() {
+    let d = test_dir::TestDir::new("addons-037-clips");
+    let bare = CLIP.replace("![[z_media/2026/09/h1.png]]\n", "").replace("![[z_media/2026/09/h2.png]]\n", "");
+    put(&d, "Web/2026-09-01 Page.md", &bare);
+    put(&d, "Web/Mine.md", "---\ntype: web-clip\ntitle: \"no page\"\n---\n\n# Mine\n");
+    let r = go(&d, &Inputs { clips: Some("Pages".into()), ..inputs() });
+    assert_eq!((r.notes, r.unmoved.len()), (1, 0), "{r:?}");
+    assert!(there(&d, "addons/Pages/2026/09/2026-09-01 Page.md") && there(&d, "Web/Mine.md"));
 }
 
 // spec: ADDON-027, ADDON-028

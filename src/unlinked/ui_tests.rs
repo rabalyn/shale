@@ -328,11 +328,11 @@ fn nav_076_the_notes_of_the_import_folder_stay_listed_except_the_imported_ones()
 // spec: NAV-076
 #[test]
 fn nav_076_a_changed_source_folder_makes_the_list_again_and_one_left_out_note_is_said_in_the_singular() {
-    let mut w = W::new("sources-one", &[("Own.md", "mine\n", None), ("Chat/a.md", "chat\n", None)]);
+    let mut w = W::new("sources-one", &[("Own.md", "mine\n", None), ("Social/a.md", "post\n", None)]);
     assert!(w.shows("1 note in source folders is not listed"), "{:?}", w.texts);
-    w.app.cfg.chat_archive_folder = "Elsewhere".into();
+    w.app.vdata.state.last_social_folder = "Elsewhere".into();
     w.frame(vec![]);
     w.frame(vec![]);
-    assert!(!w.shows("not listed"), "Chat is no source folder any more");
+    assert!(!w.shows("not listed"), "Social is no source folder any more");
     assert!(w.shows("2 files"));
 }

@@ -43,9 +43,9 @@ pub const COMMIT_SUBJECT: &str = "Move source folders into addons/";
 #[derive(Clone, Debug)]
 pub struct Inputs {
     pub settings: VaultSettings,
-    /// `chat_archive_folder` as it is now (vault-relative until the move, then below the addons folder).
+    /// `chat_archive_folder`: always below the addons folder, never an old vault folder (ADDON-037).
     pub chat: String,
-    /// The web clipper's folder, when the clip target is this vault.
+    /// The web clipper's folder below the addons folder, when the clip target is this vault (ADDON-037).
     pub clips: Option<String>,
     /// The folder of the last saved post (`last_social_folder`), vault-relative until the move.
     pub social: String,
@@ -56,15 +56,6 @@ pub struct Inputs {
 pub struct Unmoved {
     pub path: PathBuf,
     pub why: String,
-}
-
-/// The settings the move changed: what they say now (ADDON-021).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SettingChanges {
-    pub chat: Option<String>,
-    pub clips: Option<String>,
-    /// The Import dialog's memory of the last folders is cleared: it was a vault folder, and is now a free subfolder.
-    pub forget_import_folders: bool,
 }
 
 /// What a run did.
@@ -86,7 +77,8 @@ pub struct Report {
     pub retry: Vec<Retry>,
     /// An interrupted run was found and taken up again (ADDON-023).
     pub resumed: bool,
-    pub settings: SettingChanges,
+    /// The Import dialog's memory of the last folders is cleared: it was a vault folder, and is now a free subfolder.
+    pub forget_import_folders: bool,
     /// Nothing of the sources is left outside the addons folder: the marker is written (ADDON-027).
     pub complete: bool,
 }
@@ -211,20 +203,21 @@ pub fn run(root: &Path, inputs: &Inputs, skip: &HashSet<PathBuf>, cancel: &Cance
         }
     }
     finish(&mut vault, snapshot, batch, &mut report);
-    // the settings and the old folders, once nothing is left of a source outside the addons folder
+    // the old folder of a source that has one (the saved posts), once nothing of it is left outside the addons folder; the chat
+    // and clip settings are global and always below the addons folder, so they name no old folder (ADDON-037)
     let after = plan::make(&vault, inputs);
     for old in &plan.olds {
         if after.items.iter().any(|i| i.source == old.source) {
             continue;
         }
         remove_empty_folders(root, Path::new(&old.folder));
-        match old.source {
-            Source::Chat if old.value != inputs.chat => report.settings.chat = Some(old.value.clone()),
-            Source::Clips if inputs.clips.as_deref() != Some(old.value.as_str()) => report.settings.clips = Some(old.value.clone()),
-            _ => {}
-        }
     }
-    report.settings.forget_import_folders = report.notes > 0 && !report.cancelled;
+    // the folders the moved chat and clip notes left empty
+    let moved_from: HashSet<&Path> = plan.items.iter().filter(|i| matches!(i.source, Source::Chat | Source::Clips)).map(|i| i.from.as_path()).collect();
+    for (from, _) in report.moves.iter().filter(|(from, _)| moved_from.contains(from.as_path())) {
+        remove_empty_parents(root, from);
+    }
+    report.forget_import_folders = report.notes > 0 && !report.cancelled;
     report.complete = !report.cancelled && after.items.is_empty() && report.unmoved.is_empty();
     retry::write(root, &report.retry).map_err(|e| format!("The list of what could not be moved could not be kept: {e}"))?;
     journal.finish();
@@ -316,6 +309,17 @@ fn remove_empty_folders(root: &Path, folder: &Path) {
         }
     }
     let _ = fs::remove_dir(&abs);
+}
+
+/// Take the folders a note left away, from its folder up, while they are empty (never the vault itself).
+fn remove_empty_parents(root: &Path, rel: &Path) {
+    let mut dir = rel.parent();
+    while let Some(d) = dir.filter(|d| !d.as_os_str().is_empty()) {
+        if fs::remove_dir(root.join(d)).is_err() {
+            break;
+        }
+        dir = d.parent();
+    }
 }
 
 /// Move one note with its files, or record why it stays.
