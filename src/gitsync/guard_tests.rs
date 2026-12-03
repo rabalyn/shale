@@ -42,6 +42,27 @@ fn addon_025_a_note_below_the_addons_folder_is_held_by_its_place_and_one_taken_o
     assert_eq!(env.git(&v, &["ls-files"]).lines().collect::<Vec<_>>(), vec!["Note.md"]);
 }
 
+// spec: ADDON-037, SYNC-092
+#[test]
+fn addon_037_a_chat_note_outside_the_addons_folder_is_held_from_the_push_until_it_is_moved() {
+    let env = Env::new("guard-chat-outside");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write(&v, "Note.md", "a note\n");
+    // a vault not moved yet: the chats lie in the old folder, which no setting names any more
+    write(&v, "Chat/ada.test/Dev/2026-11/Dev 2026-11-27.md", "---\ntype: chat-archive\n---\nprivate\n");
+    let o = Options { private_folders: vec!["addons".into()], ..env.opts("test") };
+    let r = sync_with(&env, &v, &o);
+    assert!(!r.pushed);
+    assert_eq!(r.blocked.iter().map(|f| (f.path.as_str(), f.why.clone())).collect::<Vec<_>>(), vec![("Chat/ada.test/Dev/2026-11/Dev 2026-11-27.md", guard::Why::Kind("chat-archive".into()))]);
+    assert_eq!(env.git(&v, &["ls-files"]).lines().collect::<Vec<_>>(), vec!["Note.md"]);
+    // after the move the note is below the addons folder, and the folder rule covers it
+    std::fs::create_dir_all(v.join("addons/Chat/ada.test/Dev/2026/11")).unwrap();
+    std::fs::rename(v.join("Chat/ada.test/Dev/2026-11/Dev 2026-11-27.md"), v.join("addons/Chat/ada.test/Dev/2026/11/Dev 2026-11-27.md")).unwrap();
+    let r = sync_with(&env, &v, &o);
+    assert_eq!(r.blocked.iter().map(|f| f.why.clone()).collect::<Vec<_>>(), vec![guard::Why::Folder("addons".into())]);
+}
+
 // spec: SYNC-092, ZAM-082
 #[test]
 fn a_file_in_a_personal_folder_is_held_back_and_the_push_does_not_happen() {
