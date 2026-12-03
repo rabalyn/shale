@@ -32,7 +32,8 @@ fn expand_embeds<'a>(vault: &Vault, rel: &Path, text: &'a str) -> Cow<'a, str> {
         return Cow::Borrowed(text);
     }
     let mut open = vec![rel.to_path_buf()];
-    let out = expand_in(vault, text, &mut open);
+    // a carousel is written out first, so a slide that is a note is an embed on a line of its own (PDF-047)
+    let out = expand_in(vault, &crate::carousel::flatten(text), &mut open);
     if out == text {
         Cow::Borrowed(text)
     } else {
@@ -83,7 +84,7 @@ fn written(vault: &Vault, l: &super::LinkSpan, open: &mut Vec<PathBuf>) -> Optio
         return Some(format!("*No {what} “{}” in “{}”*", part.unwrap_or_default().trim(), l.target.trim()));
     };
     open.push(rel);
-    let inner = expand_in(vault, &shown, open);
+    let inner = expand_in(vault, &crate::carousel::flatten(&shown), open);
     open.pop();
     Some(inner)
 }

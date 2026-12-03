@@ -2714,11 +2714,13 @@ pub(crate) mod tests {
         let slides = ["![[doc.pdf#page=2]]", "![[Notes and links]]", "![[clip.mp4]]", "![[Sketch.excalidraw]]", "![[tone.wav]]"];
         let alone: Vec<(usize, String)> = slides.iter().map(|s| export_text(&v, &format!("{s}\n")).1).map(|c| (c.matches("/Im").count(), c)).collect();
         assert!(alone[0].0 == 1 && alone[1].0 + alone[2].0 + alone[3].0 > 0, "the slides draw something: {:?}", alone.iter().map(|a| a.0).collect::<Vec<_>>());
-        let body: String = slides.iter().enumerate().map(|(n, s)| format!("> {}\n", s.replace("]]", &format!("|Slide {n}]]")))).collect();
+        let body: String = slides.iter().map(|s| format!("> {s}\n")).collect();
         let (_, c) = export_text(&v, &format!("> [!carousel] Mixed\n{body}"));
-        assert_eq!(c.matches("/Im").count(), alone.iter().map(|a| a.0).sum::<usize>(), "the pictures of every slide");
-        let at = |s: &str| c.find(&hex(s)).unwrap_or_else(|| panic!("{s:?} is not in the page"));
-        assert!(at("Mixed") < at("Slide") && !c.contains(&hex("carousel")), "the title first, the callout word never");
+        assert_eq!(c.matches("/Im").count(), alone.iter().map(|a| a.0).sum::<usize>(), "the pictures of every slide, alone: {:?}", alone.iter().map(|a| a.0).collect::<Vec<_>>());
+        assert!(c.contains(&hex("Mixed")) && !c.contains(&hex("carousel")), "the title, never the callout word");
+        let (_, captioned) = export_text(&v, "> [!carousel] Mixed\n> ![[doc.pdf#page=2|Slidea]]\n> ![[Sketch.excalidraw|Slideb]]\n");
+        let at = |s: &str| captioned.find(&hex(s)).unwrap_or_else(|| panic!("{s:?} is not in the page"));
+        assert!(at("Mixed") < at("Slidea") && at("Slidea") < at("Slideb"), "title and captions in order");
     }
 
     // spec: PDF-044

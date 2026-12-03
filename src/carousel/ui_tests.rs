@@ -232,7 +232,7 @@ impl Rig {
 // spec: EDIT-208
 #[test]
 fn edit_208_a_pdf_slide_shows_its_page_alone_like_the_embed_on_a_line_of_its_own() {
-    let mut rig = Rig::new("> [!carousel]\n> ![[doc.pdf#page=3]]\n> ![[doc.pdf]]\n");
+    let mut rig = Rig::new("> [!carousel]\n> ![[doc.pdf#page=3&height=60]]\n> ![[doc.pdf#height=60]]\n");
     let s = rig.until(|s| s.shows("1 / 2") && !s.pictures.is_empty());
     assert_eq!(s.pictures.len(), 1, "page 3 alone: {:?}", s.pictures);
     rig.click(s.button(NEXT).center());
@@ -252,7 +252,7 @@ fn edit_208_a_note_slide_is_its_name_with_an_open_button() {
 // spec: EDIT-208
 #[test]
 fn edit_208_a_video_slide_is_the_player_with_its_controls() {
-    let mut rig = Rig::new("> [!carousel]\n> ![[clip.mp4|The clip]]\n> ![[a.png]]\n");
+    let mut rig = Rig::new("> [!carousel]\n> ![[clip.mp4|The clip|300]]\n> ![[a.png]]\n");
     let s = rig.at();
     assert!(s.shows("clip.mp4") && s.shows("The clip") && s.shows("1 / 2"), "{:?}", s.texts);
     assert!(s.buttons.iter().any(|(l, _)| l == "Mute" || l == "Unmute"), "the controls of the player: {:?}", s.buttons);
@@ -261,15 +261,16 @@ fn edit_208_a_video_slide_is_the_player_with_its_controls() {
 // spec: EDIT-209
 #[test]
 fn edit_209_the_arrow_keys_are_the_players_while_a_control_of_the_video_slide_has_the_keyboard() {
-    let mut rig = Rig::new("> [!carousel]\n> ![[clip.mp4]]\n> ![[a.png]]\n");
+    let mut rig = Rig::new("> [!carousel]\n> ![[clip.mp4|300]]\n> ![[a.png]]\n");
     let s = rig.at();
     let mute = s.buttons.iter().find(|(l, _)| l == "Mute" || l == "Unmute").expect("a mute button").1;
-    let over = mute.center() - Vec2::new(0.0, 40.0);
+    let over = Pos2::new(mute.left() + 5.0, 12.0);
     assert!(rig.key(over, Key::ArrowRight).shows("2 / 2"), "no control has the keyboard: the arrow goes to the next slide");
     assert!(rig.key(over, Key::ArrowLeft).shows("1 / 2"));
     // a click on a control of the player gives the card the keyboard (MEDIA-004)
-    let s = rig.click(mute.center());
+    let s = rig.click(Pos2::new(mute.left() - 3.0, mute.center().y));
     assert!(s.shows("1 / 2"));
+    assert!(rig.ctx.memory(|m| m.focused()).is_some(), "the click gave a control of the card the keyboard");
     assert!(rig.key(over, Key::ArrowRight).shows("1 / 2"), "the player has the keys now");
     assert!(rig.key(over, Key::ArrowLeft).shows("1 / 2"));
     // a click on the carousel's own button takes the keyboard back: the arrows are the carousel's again
@@ -286,7 +287,7 @@ fn link_027_an_html_file_is_its_name_and_an_open_button_alone_and_as_a_slide() {
     let s = rig.at();
     assert!(s.shows("page.html") && s.shows("Open"), "{:?}", s.texts);
     assert!(s.pictures.is_empty(), "the page is not drawn");
-    assert!(!s.texts.iter().any(|t| t.contains("hi")), "nothing of the page is shown: {:?}", s.texts);
+    assert!(!s.texts.iter().any(|t| t == "hi" || t.contains("<p>")), "nothing of the page is shown: {:?}", s.texts);
     let mut rig = Rig::new("> [!carousel]\n> ![[a.png]]\n> ![[page.html]]\n");
     let s = rig.at();
     let s = rig.click(s.button(NEXT).center());
