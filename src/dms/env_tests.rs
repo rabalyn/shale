@@ -68,14 +68,20 @@ fn dms_006_the_stack_answers_api_version_10_and_holds_the_seed() {
     assert_eq!(duplicates[0]["title"], "Rechnung Müller & Söhne März 2024");
 }
 
-/// A token of the admin (`POST /api/token/`, basic authentication as the seed does).
+/// A token of the admin (`POST /api/token/`, basic authentication as the seed does). Fetched once
+/// per test process and shared: Paperless rate-limits that endpoint (429), so a token for every test fails.
 fn token() -> String {
-    let acct = dav::Account { url: server(), username: "admin".into(), password: Secret::new("shale-test-pw") };
-    let r = dav::request_bytes("POST", &format!("{}/api/token/", server()), &["Content-Type: application/json", "Accept: application/json; version=10"], r#"{"username":"admin","password":"shale-test-pw"}"#, &acct, 100_000)
-        .unwrap_or_else(|e| panic!("Paperless does not answer: {e}. {HELP}"));
-    assert_eq!(r.status, 200);
-    let token: Value = serde_json::from_slice(&r.body).unwrap();
-    token["token"].as_str().expect("a token").to_string()
+    static TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TOKEN
+        .get_or_init(|| {
+            let acct = dav::Account { url: server(), username: "admin".into(), password: Secret::new("shale-test-pw") };
+            let r = dav::request_bytes("POST", &format!("{}/api/token/", server()), &["Content-Type: application/json", "Accept: application/json; version=10"], r#"{"username":"admin","password":"shale-test-pw"}"#, &acct, 100_000)
+                .unwrap_or_else(|e| panic!("Paperless does not answer: {e}. {HELP}"));
+            assert_eq!(r.status, 200, "the token of the admin: {}", String::from_utf8_lossy(&r.body));
+            let token: Value = serde_json::from_slice(&r.body).unwrap();
+            token["token"].as_str().expect("a token").to_string()
+        })
+        .clone()
 }
 
 /// A client that uses the token of the admin.
