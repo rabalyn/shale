@@ -66,6 +66,28 @@ is not downloaded and the note links back to the ticket; a tiny signature logo t
 for byte. If you edit what the sync owns (an article's text, the state) and the ticket changes later,
 the note is written anew and **your version is kept** as `<name> (my edit <date time>).md` next to it.
 
+# The people: the Zammad contacts
+
+Every person the tickets name (the customer, the owner, the author of an article that Zammad knows) gets **one note** in an
+address book of its own, `addons/Zammad-Kontakte/<year>/<month>/<name>.md` (the month the user was created in Zammad). The
+first sync adds this book to the address books of the vault (Settings → Vault); the folder name can be changed there, below the
+addons folder. The properties are `type: person`, `source: zammad`, `name`, `email`, `emails`, `phone`, `mobile`, `department`,
+`organization`, `zammad-role` (customer, agent or admin), `zammad-vip` and `zammad-active`, and `zammad-user-id`, by which Shale
+finds the note again: a note you move inside the book folder is still the person's note, is updated where you put it, and is
+never moved back. A field Zammad does not give (or the token may not read) is left out.
+
+- The ticket notes show these people as **links**: `customer`, `owner` and `people` point to the contact notes, so a person's
+  note lists their tickets as backlinks. A person Zammad does not know (an address in a mail) stays a name in the text.
+- **A change in Zammad changes the note** at the next sync (a phone number, a department, a new organisation), also when no
+  ticket of that person changed. A person who was deactivated in Zammad stays, with `zammad-active: false`. Zammad's system user
+  and robots (`noreply`, `mailer-daemon` and the like) get no note.
+- The sync owns the properties above and rewrites them. **Other properties and everything below the title, `## My notes`
+  included, are yours** and stay byte for byte.
+- **Your own address book is never written** by the sync: the Zammad contacts are a separate book, so a person can be in both.
+  (Linking the two comes in a later version.)
+- The contacts are personal data like the tickets: the folder is on the ignore list for git sync and never published unless you
+  say so, and a retention that anonymizes a ticket removes the names from its note (the links too), but does not touch these notes.
+
 # Privacy
 
 Real names and addresses are stored. The folder is on Shale's **ignore list for git sync** and is never
