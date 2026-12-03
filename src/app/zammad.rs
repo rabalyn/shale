@@ -10,9 +10,31 @@ use crate::zammad::query::Query;
 use crate::zammad::{query, state};
 use eframe::egui::Context;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const ZAMMAD_SAVE: crate::busy::Key = crate::busy::Key::new("zammad-save");
+/// How long the notes of the own address book must stay as they are before the contacts are matched with them again (ZAM-065).
+const REMATCH_AFTER: Duration = Duration::from_secs(1);
+
+/// A number for the text of the notes in the folders of the own address books: it changes when one of them is made, changed,
+/// moved or removed, and not with any other note.
+fn own_print(v: &crate::vault::Vault, folders: &[String]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let prefixes: Vec<String> = folders.iter().map(|f| format!("{}/", f.to_lowercase())).collect();
+    let hash = |x: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        x(&mut h);
+        h.finish()
+    };
+    // the sum does not depend on the order of the notes
+    let mut sum = hash(&|h| prefixes.hash(h));
+    for (p, n) in &v.notes {
+        if prefixes.iter().any(|x| crate::vault::rel_to_string(p).to_lowercase().starts_with(x)) {
+            sum = sum.wrapping_add(hash(&|h| (p, &n.text).hash(h)));
+        }
+    }
+    sum
+}
 
 /// Remove the state files of exactly this account, in every vault (ZAM-010): `state::is_state_of` says which files.
 pub(super) fn remove_state_files(dir: &std::path::Path, account: &str) {
@@ -49,8 +71,17 @@ impl ShaleApp {
             self.zammad_done(d);
             ctx.request_repaint();
         }
-        let Some(root) = self.vault_root() else { return };
+        let Some(root) = self.vault_root() else {
+            self.zammad.rematch.since = None;
+            return;
+        };
         if !self.zammad_here() {
+            self.zammad.rematch.since = None;
+            return;
+        }
+        self.zammad_rematch(ctx);
+        // a sync does not start while the matching writes the contacts, so that one does not overwrite the other (ZAM-065)
+        if self.zammad.rematch.job.is_some() {
             return;
         }
         // the retention of the tickets rewrites notes: a sync waits until it has ended (ZAM-049)
@@ -73,6 +104,56 @@ impl ShaleApp {
         if self.cfg.zammad_accounts.iter().any(|e| self.zammad.is_running(&e.account.name)) {
             ctx.request_repaint_after(Duration::from_millis(300));
         }
+    }
+
+    /// The contacts are matched with the own address book again when a note of it changed (ZAM-065), on the computer that syncs
+    /// (the other computers never write the Zammad notes, ZAM-044). A sync does this itself at its end, so one that runs is not
+    /// followed; the change must stay for a moment first, so that typing in a note matches once.
+    fn zammad_rematch(&mut self, ctx: &Context) {
+        if let Some(job) = self.zammad.rematch.job.take() {
+            match job.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.zammad.rematch.job = Some(job);
+                    ctx.request_repaint_after(Duration::from_millis(200));
+                    return;
+                }
+                Ok(Ok(errors)) => {
+                    if let Some(e) = errors.first() {
+                        self.toast(format!("Zammad: the matching with your address book: {e}"));
+                    }
+                }
+                Ok(Err(panic)) => self.toast(format!("The matching of the Zammad contacts stopped: {panic}")),
+                Err(_) => {}
+            }
+        }
+        if self.cfg.zammad_accounts.is_empty() || self.zammad.any_running() {
+            self.zammad.rematch.since = None;
+            return;
+        }
+        let Some(v) = self.vault.as_ref() else { return };
+        let r = &mut self.zammad.rematch;
+        if r.vault != Some(v.uid) {
+            *r = job::Rematch { vault: Some(v.uid), ..Default::default() };
+        }
+        if r.generation != v.generation {
+            r.generation = v.generation;
+            r.since = Some(Instant::now());
+        }
+        let Some(since) = r.since else { return };
+        if since.elapsed() < REMATCH_AFTER {
+            ctx.request_repaint_after(REMATCH_AFTER);
+            return;
+        }
+        r.since = None;
+        let folders = crate::zammad::matching::own_folders(&self.vdata.settings);
+        let print = own_print(v, &folders);
+        if r.seen.replace(print) == Some(print) {
+            return;
+        }
+        let accounts: Vec<ZammadAccount> = self.cfg.zammad_accounts.iter().map(|e| e.account.clone()).collect();
+        let (root, settings, c) = (v.root.clone(), self.vdata.settings.clone(), ctx.clone());
+        let work = move || accounts.iter().filter_map(|a| crate::zammad::sync::rematch(&root, &settings, a).err().map(|e| e.to_string())).collect::<Vec<_>>();
+        r.job = self.busy.spawn_quiet(job::ZAMMAD_MATCH, "Matching the Zammad contacts with your address book…", work, move || c.request_repaint());
     }
 
     /// What a finished sync changes: the time of the last good run goes into the vault's settings (ZAM-044), a failure is told once (ZAM-035).

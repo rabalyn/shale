@@ -932,7 +932,7 @@ fn snapshot(dir: &Path, root: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
     }
 }
 
-// spec: ZAM-067
+// spec: ZAM-067, ZAM-065
 #[test]
 fn zam_067_a_run_never_writes_the_own_address_book_or_any_note_outside_the_addons_folder() {
     let rig = Rig::new(3);
@@ -951,10 +951,53 @@ fn zam_067_a_run_never_writes_the_own_address_book_or_any_note_outside_the_addon
     };
     let before = outside(&rig);
     assert_eq!(before.len(), 3, "{:?}", before.iter().map(|(p, _)| p).collect::<Vec<_>>());
+    let mut runs = Vec::new();
     for _ in 0..2 {
         let r = rig.run();
         assert!(r.contacts > 0 || r.unchanged == 3, "{r:?}");
+        runs.push(r);
     }
     assert_eq!(outside(&rig), before, "the own notes and everything else outside the addons folder are byte for byte as before");
     assert_eq!(rig.contacts().len(), 2, "the Zammad contacts are their own notes in the book");
+    // the matching is written on the Zammad notes only (ZAM-065): Max by his address, Julia by her name (unique on both sides)
+    let (max, julia) = (rig.contact("10", "Max Mustermann"), rig.contact("10", "Julia Agent"));
+    assert!(max.contains("own-contact: \"[[Adressbuch/Max Mustermann|Max Mustermann]]\"\nown-contact-match: email\n"), "{max}");
+    assert!(julia.contains("own-contact: \"[[Adressbuch/Julia Agent|Julia Agent]]\"\nown-contact-match: name\n"), "{julia}");
+    assert_eq!((runs[0].matched, runs[1].matched), (2, 0), "the second run changes no link: {:?}", runs[1]);
+    assert!(runs[0].line().contains("2 contacts matched with your address book") && !runs[1].line().contains("matched"));
+}
+
+// spec: ZAM-063, ZAM-065, ZAM-064
+#[test]
+fn zam_063_the_user_id_of_the_account_is_read_from_the_user_and_matches_before_the_address_and_an_own_note_that_changes_is_followed() {
+    let mut rig = Rig::new(2);
+    rig.account.user_id_field = "employee_id".into();
+    rig.account.own_id_property = "personalnummer".into();
+    rig.fake.state.lock().unwrap().users.get_mut(&5).unwrap()["employee_id"] = json!("P-4711");
+    let own = rig.root().join("Adressbuch");
+    std::fs::create_dir_all(&own).unwrap();
+    // Hans has the ID of Max, another note has Max's name and address: the ID wins
+    std::fs::write(own.join("Hans Meier.md"), "---\ntype: person\npersonalnummer: p-4711\n---\n\n# Hans Meier\n").unwrap();
+    std::fs::write(own.join("Max Mustermann.md"), "# Max Mustermann\n\nmax@kunde.example\n").unwrap();
+    let r = rig.run();
+    assert_eq!(r.matched, 1, "{r:?}");
+    let max = rig.contact("10", "Max Mustermann");
+    assert!(max.contains("\norg-user-id: P-4711\n"), "{max}");
+    assert!(max.contains("own-contact: \"[[Adressbuch/Hans Meier|Hans Meier]]\"\nown-contact-match: id\n"), "{max}");
+    // the own note of Hans loses the ID (the person edits it): the next run finds the address, and the note of Hans is as the person left it
+    std::fs::write(own.join("Hans Meier.md"), "---\ntype: person\n---\n\n# Hans Meier\n").unwrap();
+    let r = rig.run();
+    assert_eq!(r.matched, 1, "a run with nothing new in Zammad still follows the own notes: {r:?}");
+    assert!(rig.contact("10", "Max Mustermann").contains("own-contact: \"[[Adressbuch/Max Mustermann|Max Mustermann]]\"\nown-contact-match: email\n"));
+    // a second own note with the address: two notes fit, so nothing is linked and both are offered (ZAM-064)
+    std::fs::write(own.join("Max Privat.md"), "max@kunde.example\n").unwrap();
+    rig.run();
+    let max = rig.contact("10", "Max Mustermann");
+    assert!(!max.contains("own-contact:") && !max.contains("own-contact-match"), "{max}");
+    assert!(max.contains("own-contact-possible:\n  - \"[[Adressbuch/Max Mustermann|Max Mustermann]]\"\n  - \"[[Adressbuch/Max Privat|Max Privat]]\"\n"), "{max}");
+    // the person confirms one: a run keeps it
+    let path = rig.contacts().into_iter().find(|p| p.ends_with("Max Mustermann.md")).unwrap();
+    std::fs::write(&path, matching::decide(&max, &matching::Decision::Confirm("Adressbuch/Max Privat".into()))).unwrap();
+    rig.run();
+    assert!(rig.contact("10", "Max Mustermann").contains("own-contact: \"[[Adressbuch/Max Privat|Max Privat]]\"\nown-contact-match: manual\n"));
 }

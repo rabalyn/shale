@@ -360,3 +360,44 @@ fn zam_049_the_retention_of_the_tickets_does_not_start_while_a_sync_runs_a_clear
     assert!(app.usage.record.text(CacheId::ZAMMAD_TICKETS, now).contains("not now: a Zammad sync is running"));
     assert!(app.toasts.iter().any(|(m, _)| m.contains("not now: a Zammad sync is running")), "{:?}", app.toasts);
 }
+
+// spec: ZAM-065, ZAM-044
+#[test]
+fn zam_065_a_change_of_an_own_contact_note_matches_again_on_the_computer_that_syncs_and_nowhere_else() {
+    let f = fake(2);
+    {
+        let mut g = f.state.lock().unwrap();
+        g.users.insert(5, json!({"id": 5, "firstname": "Max", "lastname": "Mustermann", "login": "max", "email": "max@kunde.example", "created_at": "2026-10-05T09:00:00.000Z"}));
+        for t in g.tickets.iter_mut() {
+            t["customer_id"] = json!(5);
+        }
+    }
+    let (mut app, d) = test_app("zammad-rematch");
+    app.cfg.zammad_accounts = vec![entry(&f, "Work")];
+    app.vdata.settings.zammad.sync_device = crate::gitsync::host_name();
+    let mut hl = Headless::new();
+    hl.settle(&mut app);
+    let contact = d.join("addons/Zammad-Kontakte/2026/10/Max Mustermann.md");
+    let read = || std::fs::read_to_string(&contact).unwrap();
+    assert!(contact.is_file() && !read().contains("own-contact"), "the sync wrote the contact, and no own note fits it");
+    // the person writes an own contact note with the address: the window matches again, without another sync
+    std::fs::create_dir_all(d.join("Adressbuch")).unwrap();
+    std::fs::write(d.join("Adressbuch/Max M.md"), "---\ntype: person\nemail: max@kunde.example\n---\n\n# Max\n").unwrap();
+    app.vault.as_mut().unwrap().rescan();
+    let asked = f.requests().len();
+    hl.settle(&mut app);
+    assert!(read().contains("own-contact: \"[[Adressbuch/Max M|Max M]]\"\nown-contact-match: email\n"), "{}", read());
+    assert_eq!(f.requests().len(), asked, "nothing was asked of Zammad");
+    assert_eq!(std::fs::read_to_string(d.join("Adressbuch/Max M.md")).unwrap(), "---\ntype: person\nemail: max@kunde.example\n---\n\n# Max\n", "the own note is not written");
+    // another computer syncs this vault: this one never writes the Zammad notes
+    app.vdata.settings.zammad.sync_device = "some-other-computer".into();
+    let before = read();
+    std::fs::write(d.join("Adressbuch/Max Privat.md"), "max@kunde.example\n").unwrap();
+    app.vault.as_mut().unwrap().rescan();
+    hl.settle(&mut app);
+    for _ in 0..3 {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        hl.frame(&mut app, vec![]);
+    }
+    assert_eq!(read(), before);
+}

@@ -270,6 +270,7 @@ impl ShaleApp {
                     | crate::reader::ReaderAction::RemoveProperty(_)
                     | crate::reader::ReaderAction::AddProperty { .. }
                     | crate::reader::ReaderAction::DeclareType { .. }
+                    | crate::reader::ReaderAction::MatchContact(_)
             );
             handle_reader_action(&mut self.actions, a, &from);
             if !toggles {

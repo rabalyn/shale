@@ -22,6 +22,24 @@ pub const ZAMMAD_CHECK: Key = Key::new("zammad-check");
 /// The preview of a query in the form of an account.
 pub const ZAMMAD_PREVIEW: Key = Key::new("zammad-preview");
 
+/// The matching of the contacts with the own address book after a change of an own note (ZAM-065).
+pub const ZAMMAD_MATCH: Key = Key::new("zammad-match");
+
+/// What the window knows of the matching that follows the own address book (ZAM-065).
+#[derive(Default)]
+pub struct Rematch {
+    /// the vault (`Vault::uid`) the rest is about
+    pub(crate) vault: Option<u64>,
+    /// the `generation` of the vault's index when last seen
+    pub(crate) generation: u64,
+    /// the index changed at this time and nobody looked at the own notes since (the change must settle first)
+    pub(crate) since: Option<Instant>,
+    /// what the own notes were when the matching last ran for them
+    pub(crate) seen: Option<u64>,
+    /// the matching runs: it ends with the errors it found, in words
+    pub(crate) job: Option<Job<Vec<String>>>,
+}
+
 /// Who the client of a task logs in as.
 #[derive(Clone)]
 pub enum Auth {
@@ -84,6 +102,7 @@ pub struct ZammadState {
     /// when each account started in each vault, for the interval (ZAM-033)
     started: HashMap<(PathBuf, String), Instant>,
     pub form: Option<super::account_ui::Form>,
+    pub(crate) rematch: Rematch,
 }
 
 impl ZammadState {
@@ -180,7 +199,7 @@ impl ZammadState {
     /// Any task of the Zammad accounts runs (a test that settles the window waits for them, DEV-041).
     #[cfg(test)]
     pub fn busy(&self) -> bool {
-        !self.running.is_empty() || self.saving.is_some() || self.form.as_ref().is_some_and(super::account_ui::Form::busy)
+        !self.running.is_empty() || self.saving.is_some() || self.rematch.job.is_some() || self.rematch.since.is_some() || self.form.as_ref().is_some_and(super::account_ui::Form::busy)
     }
 }
 

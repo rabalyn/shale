@@ -4,8 +4,8 @@
 //! vault; the background task, the schedule and the device check are `job.rs`.
 //!
 //! The people the tickets name get their notes in the contacts book while the tickets are written
-//! (`people.rs`, ZAM-061, ZAM-062); the matching with the own address book (ZAM-063 to ZAM-065) is a
-//! later phase.
+//! (`people.rs`, ZAM-061, ZAM-062); at the end of a run they are matched with the own address book
+//! (`matching.rs`, ZAM-063 to ZAM-065).
 //!
 //! What it leaves for later phases: the marks of a ticket that vanished or was merged (ZAM-042,
 //! ZAM-043) and the refresh of the known open tickets (ZAM-041). A ticket that the by-id call finds gone while it is
@@ -14,6 +14,7 @@
 use super::account::ZammadAccount;
 use super::attachments::{self, Files};
 use super::client::{Client, Error, Ticket};
+use super::matching;
 use super::note::{self, ArticleIn, Att, Existing, TicketIn};
 use super::people::Book;
 use super::query::{self, Hit};
@@ -63,6 +64,8 @@ pub struct RunResult {
     pub conflicts: u32,
     /// contact notes written: new ones and changed ones (ZAM-061, ZAM-062)
     pub contacts: u32,
+    /// contact notes whose link to the own address book changed (ZAM-065)
+    pub matched: u32,
     /// the contacts book is used and the vault's settings have no address book of kind `zammad`: the window adds it (ZAM-060)
     pub new_book: bool,
     /// what the token could not read: "users", "tags", "attachments" (ZAM-008)
@@ -114,6 +117,9 @@ impl RunResult {
         }
         if self.contacts > 0 {
             parts.push(format!("{} contacts written", self.contacts));
+        }
+        if self.matched > 0 {
+            parts.push(format!("{} contacts matched with your address book", self.matched));
         }
         if self.failed > 0 {
             parts.push(format!("{} failed", self.failed));
@@ -599,6 +605,16 @@ pub(crate) fn run(run: &Run, mut progress: impl FnMut(usize, usize)) -> RunResul
             }
         }
     }
+    // the contacts are matched with the own address book after every run that ended, also when no contact was written, because
+    // an own note may have changed (ZAM-065); the own notes are only read (ZAM-067)
+    if !result.cancelled && result.stopped.is_none() {
+        if let Some(book) = ctx.people.book.as_ref() {
+            match match_book(run.root, run.settings, account, book) {
+                Ok(n) => result.matched += n,
+                Err(e) => result.error(format!("The matching with your address book: {e}")),
+            }
+        }
+    }
     result.new_book = book_missing && ctx.people.book.as_ref().is_some_and(Book::any);
     apply_cursors(&mut state, &cursors);
     // a query whose run reached its end without a failure moves its points on
@@ -615,6 +631,21 @@ pub(crate) fn run(run: &Run, mut progress: impl FnMut(usize, usize)) -> RunResul
         result.error(e);
     }
     result
+}
+
+/// Match the contact notes of `book` with the own address book of the vault, as the account says (ZAM-065); how many notes changed.
+fn match_book(root: &Path, settings: &VaultSettings, account: &ZammadAccount, book: &Book) -> Result<u32, Error> {
+    let own = matching::read_own(root, &matching::own_folders(settings), &account.own_id_property);
+    matching::run(&own, &book.paths())
+}
+
+/// The matching alone, without a sync: the window runs it when a note of the own address book changed (ZAM-065). Nothing is
+/// asked of Zammad; a contacts folder that fails the check on use (ADDON-006) is an error.
+pub(crate) fn rematch(root: &Path, settings: &VaultSettings, account: &ZammadAccount) -> Result<u32, Error> {
+    let (folder, _) = contacts_folder(settings);
+    let path = source_path(root, settings, Source::ZammadContacts, &folder).map_err(|e| Error::Setup(e.to_string()))?;
+    let book = Book::open(root, &crate::vault::rel_to_string(path.as_path()), &account.name);
+    match_book(root, settings, account, &book)
 }
 
 /// The folder setting of the contacts book (relative to the addons folder) and whether the vault has no book of kind

@@ -6,7 +6,7 @@
 //!
 //! The sync owns the keys in [`OWNED`]; every other key and the whole text after the front matter (`## My notes`)
 //! stay byte for byte. The keys of the matching with the own address book (`own-contact`, `own-contact-match`,
-//! ZAM-063 to ZAM-065, a later phase) are not owned, so a run never touches them. Nothing here writes outside the
+//! `own-contact-possible`, `matching.rs`, ZAM-063 to ZAM-065) are not owned, so this writer never touches them. Nothing here writes outside the
 //! contacts book, so the own address book is never written (ZAM-067), and no note is ever moved or removed
 //! (ZAM-036).
 
