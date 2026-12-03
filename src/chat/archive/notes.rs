@@ -7,9 +7,9 @@
 use super::super::*;
 use super::render::{anchor, anchor_of_line, Msg};
 use super::transcript;
-use crate::calendar::time as t;
 use crate::import::{front, local_stamp, safe_title, yaml};
 use crate::thread::set_property;
+use crate::time as t;
 
 /// What an archive note holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

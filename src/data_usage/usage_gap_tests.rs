@@ -167,7 +167,7 @@ fn saved_shows_counting_until_the_numbers_are_in_and_says_when_it_could_not_coun
 #[test]
 fn every_cache_has_a_row_with_its_name_path_size_entries_age_last_cleanup_and_a_clear_button_that_is_off_while_it_runs() {
     let (mut u, _d) = usage("dlg-rows");
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     for id in CacheId::ALL {
         u.stats.insert(id, Ok(CacheStats { bytes: 2048, entries: 3, oldest: Some(now - 3 * 86_400), due: 0 }));
     }

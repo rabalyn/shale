@@ -3,7 +3,7 @@
 
 /// Today as `YYYY-MM-DD` (local time), for names of backups and quarantined files.
 pub fn today_string() -> String {
-    let (y, m, d) = crate::calendar::time::civil_from_days(crate::calendar::time::today());
+    let (y, m, d) = crate::time::civil_from_days(crate::time::today());
     format!("{y:04}-{m:02}-{d:02}")
 }
 

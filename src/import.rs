@@ -5,10 +5,10 @@
 
 use crate::calendar::ics::{self, Event};
 use crate::calendar::store::Occ;
-use crate::calendar::time as t;
 use crate::mail::{self, Mail};
 use crate::media;
 use crate::thread;
+use crate::time as t;
 use crate::vault::{rel_to_string, Vault};
 use std::path::{Path, PathBuf};
 
@@ -572,7 +572,7 @@ pub fn markdown_item(name: String, text: String) -> Item {
 
 /// An item for a web page of the spool (CLIP-073): its name is the one the importer would give the note.
 pub fn clip_item(file: PathBuf, clip: crate::clip::Clip) -> Item {
-    let title = crate::clip::import::stem(&clip, crate::calendar::time::now());
+    let title = crate::clip::import::stem(&clip, crate::time::now());
     Item { source: Source::Clip { clip: Box::new(clip), file }, include: true, title, att_on: vec![], already: None, people: vec![], continues: None }
 }
 
@@ -1151,7 +1151,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                 }
                 Source::Media { .. } => unreachable!("media items are saved above"),
                 // the pictures are written now, after the person confirmed; the file name and the tags are the dialog's (CLIP-073)
-                Source::Clip { clip, .. } => crate::clip::import::prepare(&root, clip, crate::calendar::time::now(), &o.tags).map_err(|e| e.to_string())?.0,
+                Source::Clip { clip, .. } => crate::clip::import::prepare(&root, clip, crate::time::now(), &o.tags).map_err(|e| e.to_string())?.0,
                 Source::Social { saved, replies, .. } => {
                     // only the ticked files are saved; the others stay links to their web address
                     let date = crate::social::note::media_date(saved);

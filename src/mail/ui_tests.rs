@@ -3516,7 +3516,7 @@ impl W {
     /// The same with the text of the mail and the words of the server (or of the connection) given.
     fn put_in_outbox_with(&mut self, subject: &str, kind: u8, body: &str, error: &str) {
         let ob = Outbox::new(&self.app.mail.root);
-        let real = crate::calendar::time::now();
+        let real = crate::time::now();
         let d = crate::mail::outbox::tests::draft(&self.account.id, subject, body);
         let b = crate::mail::compose::build(&d, &crate::mail::compose::BuildOptions { now: real, ..Default::default() }).unwrap();
         ob.queue(&d, &b, real, real + 3600, "2026-11-14").unwrap();

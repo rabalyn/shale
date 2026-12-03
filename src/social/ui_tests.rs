@@ -104,7 +104,7 @@ impl Source for Script {
         }
         let mut q = self.send_answers.lock().unwrap();
         if q.is_empty() {
-            let mut p = post("new-post-1", "ada", crate::calendar::time::now(), draft.reply_to.as_ref().map(|r| r.id.as_str()));
+            let mut p = post("new-post-1", "ada", crate::time::now(), draft.reply_to.as_ref().map(|r| r.id.as_str()));
             p.text_markdown = draft.text.clone();
             p.author.handle = "ada@demo.social".into();
             Ok(Sent::Posted(Box::new(p)))
@@ -416,7 +416,7 @@ pub(crate) fn wait_for(w: &mut W, until: impl Fn(&W) -> bool) {
 }
 
 fn recent(prefix: &str, n: usize) -> Vec<Post> {
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     (0..n).map(|i| post(&format!("{prefix}{i}"), "bob", now - 3600 * (i as i64 + 1), None)).collect()
 }
 
@@ -508,7 +508,7 @@ fn escape_does_not_close_the_accounts_dialog_while_a_sign_in_runs() {
 fn a_post_found_in_the_sidebar_search_opens_in_its_feed_scrolled_to_the_post() {
     let mut w = W::new("hit");
     let (acct, list_key) = (home().account, (home().account, "list:1".to_string()));
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     for (f, p) in [("home", "h"), ("list:1", "l")] {
         w.app.social.timelines.get_mut(&(acct.clone(), f.to_string())).unwrap().posts = recent(p, 40);
     }
@@ -599,7 +599,7 @@ fn a_hit_waits_for_the_feed_to_load_and_is_dropped_when_that_fails() {
     let mut w = W::new("hit-wait");
     let acct = home().account;
     let key = (acct.clone(), "home".to_string());
-    let hit_post = post("late", "bob", crate::calendar::time::now() - 60, None);
+    let hit_post = post("late", "bob", crate::time::now() - 60, None);
     w.app.social.timelines.get_mut(&key).unwrap().loaded = false;
     w.app.social.focus = Some(crate::social::state::Focus { tab: 7, account: acct.clone(), post: hit_post.clone() });
     assert_eq!(w.app.social.take_focus(8, &key), None, "another tab is not asked");
@@ -1017,7 +1017,7 @@ fn saving_a_thread_puts_its_posts_and_replies_into_the_index() {
 fn a_hit_whose_post_is_gone_is_fetched_from_the_network_and_an_error_is_shown() {
     let mut w = W::new("fetchhit");
     let (acct, list_key) = (home().account, (home().account, "list:1".to_string()));
-    let mut gone = post("gone1", "bob", crate::calendar::time::now() - 3600 * 11 - 1800, None);
+    let mut gone = post("gone1", "bob", crate::time::now() - 3600 * 11 - 1800, None);
     gone.text_markdown = "an unusual walrus".into();
     // a hit of the search, then the index is cleared (Settings) before the click: the index is empty and the feed has no such post
     w.app.social.index.add(&acct, "list:1", std::slice::from_ref(&gone));
@@ -1058,13 +1058,13 @@ fn the_settings_clear_and_rebuild_the_post_index() {
     for (f, p) in [("home", "h"), ("list:1", "l")] {
         w.app.social.timelines.get_mut(&(acct.clone(), f.to_string())).unwrap().posts = recent(p, 40);
     }
-    let old = post("old1", "bob", crate::calendar::time::now() - 3600, None);
+    let old = post("old1", "bob", crate::time::now() - 3600, None);
     w.app.social.index.add(&acct, "home", std::slice::from_ref(&old));
     w.app.open_settings(crate::app::SettingsTab::Social);
     w.frames(3);
     assert_eq!(w.app.social.index.count(None), 1);
     // Rebuild: clears and indexes what the open feeds hold (two lists of 40; a waiting post too)
-    w.app.social.timelines.get_mut(&(acct.clone(), "home".into())).unwrap().waiting = vec![post("waiting1", "bob", crate::calendar::time::now() - 5, None)];
+    w.app.social.timelines.get_mut(&(acct.clone(), "home".into())).unwrap().waiting = vec![post("waiting1", "bob", crate::time::now() - 5, None)];
     // the dialog scrolls: bring the section into view (with room below for the confirmation)
     while w.rect("index-rebuild").max.y > 780.0 {
         w.scroll(150.0);

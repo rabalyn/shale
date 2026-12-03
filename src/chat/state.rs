@@ -583,7 +583,7 @@ impl ChatState {
 
     /// What the made-up account holds: a verified device, or one that is not (the views of the verification).
     fn demo_data(&self) -> FakeData {
-        let data = FakeData::demo(crate::calendar::time::now());
+        let data = FakeData::demo(crate::time::now());
         let data = if self.demo_incoming { data.with_incoming_request() } else { data };
         if self.demo_unverified {
             data.unverified()

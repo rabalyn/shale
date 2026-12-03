@@ -203,7 +203,7 @@ fn the_sync_does_not_start_while_a_snapshot_runs() {
 fn restoring_a_version_into_an_open_note_is_one_undoable_change_with_snapshots_around_it() {
     // every save stamps `modified:` with the second it happens in; the text typed before the
     // restore is compared with the text the restore's own save stamped, so the second is pinned (#626)
-    let _clock = crate::calendar::time::pin_now(1_795_000_000);
+    let _clock = crate::time::pin_now(1_795_000_000);
     let mut t = setup("restore", false);
     t.start();
     t.app.open(Path::new("Note.md"), false);

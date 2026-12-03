@@ -208,7 +208,7 @@ impl ShaleApp {
         if view == "chat-edit" || view == "chat-delete" {
             // an own message of the room, edited in the box (CHAT-533) or asked to be deleted (CHAT-534)
             let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
-            let data = fake::FakeData::demo(crate::calendar::time::now());
+            let data = fake::FakeData::demo(crate::time::now());
             let mine = data.events[fake::DEV].iter().find(|e| e.own && matches!(&e.content, crate::chat::Content::Message(m) if m.body == "Back from lunch.")).expect("an own message in the demo room");
             if view == "chat-edit" {
                 self.chat.composer.begin_edit(&chat, crate::chat::composer::edit::EditOf { event: mine.event_id.clone(), original: "Back from lunch.".into() });
@@ -222,7 +222,7 @@ impl ShaleApp {
             // a reply being written to a message of Ben's, under the room's timeline (CHAT-535), or the box of a thread's panel with a
             // reply to the thread's first answer (CHAT-536)
             let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
-            let data = fake::FakeData::demo(crate::calendar::time::now());
+            let data = fake::FakeData::demo(crate::time::now());
             let said = |e: &&crate::chat::EventItem, start: &str| matches!(&e.content, crate::chat::Content::Message(m) if m.body.starts_with(start));
             let reply_of = |e: &crate::chat::EventItem| match &e.content {
                 crate::chat::Content::Message(m) => crate::chat::composer::reply::ReplyOf { event: e.event_id.clone(), sender: e.sender.name.clone(), preview: crate::chat::composer::reply::first_line(&m.body) },

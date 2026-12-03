@@ -121,7 +121,7 @@ fn vault_053_the_pictures_of_a_clip_go_to_the_folder_of_the_setting() {
         let now = 1_790_000_000;
         let (_, images) = crate::clip::import::render_body(&d, &clip, now).unwrap();
         assert_eq!(images.len(), 1, "{tag}");
-        let day = crate::calendar::time::civil_from_days(crate::calendar::time::utc_to_local(now).0);
+        let day = crate::time::civil_from_days(crate::time::utc_to_local(now).0);
         let folder = MediaFolder::load(&d).rel_dir(day);
         assert_eq!(images[0].parent().unwrap(), folder, "{tag}");
         assert!(folder.starts_with(want.components().next().unwrap()), "{tag}: {folder:?}");

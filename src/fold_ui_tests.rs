@@ -525,7 +525,7 @@ fn edit_081_a_person_of_the_card_opens_the_note_and_a_front_matter_without_a_car
     assert!(matches!(&w.app.tabbar.tabs[w.app.tabbar.active].view, crate::app::View::Note(p) if p == Path::new("B.md")), "the contact note opened");
     // the date shows its day in the calendar
     let mut w = W::new_with("card-date", CARD_MAIL, true, card_on);
-    let day = crate::calendar::time::days_from_civil(2026, 11, 12);
+    let day = crate::time::days_from_civil(2026, 11, 12);
     let date = at(&w, "2026-11-12 14:30");
     // the position of a right-aligned text is its right edge
     w.click(date + egui::vec2(-40.0, 5.0));

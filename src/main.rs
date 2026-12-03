@@ -258,6 +258,7 @@ mod thread;
 mod thread_tests;
 #[cfg(test)]
 mod thread_ui_tests;
+mod time;
 mod today;
 mod trash;
 mod tree_rows;

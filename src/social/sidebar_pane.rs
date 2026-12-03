@@ -129,7 +129,7 @@ impl SocialPane {
             return None;
         }
         let mut clicked = None;
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         ui.spacing_mut().item_spacing.y = 0.0;
         let out = egui::ScrollArea::vertical().id_salt(("feeds-pane-list", &key.0, &key.1)).auto_shrink([false, false]).show_rows(ui, ROW_H, t.posts.len(), |ui, range| {
             for i in range {

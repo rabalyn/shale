@@ -3,8 +3,8 @@
 
 use super::{Incoming, Place, Source, Target};
 use crate::app::ShaleApp;
-use crate::calendar::time;
 use crate::markdown::Task;
+use crate::time;
 use std::path::{Path, PathBuf};
 
 /// What the source has looked at: the vault and the day of its last look.

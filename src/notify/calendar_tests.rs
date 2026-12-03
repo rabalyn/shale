@@ -47,7 +47,7 @@ fn notif_081_an_occurrence_with_an_alarm_posts_at_its_start_minus_the_before() {
     all_day.end = all_day.start + 86_400;
     let s = store(&d, vec![event("u3", "After", START, &[-300]), all_day]);
     assert_eq!(titles(&reminders(&s, START + 300, |_| true).due), ["After"]);
-    let midnight = crate::calendar::time::local_to_utc(20_000, 0);
+    let midnight = crate::time::local_to_utc(20_000, 0);
     assert_eq!(titles(&reminders(&s, midnight - 3600, |_| true).due), ["Holiday"]);
     assert!(reminders(&s, midnight - 3601, |_| true).due.is_empty());
 }

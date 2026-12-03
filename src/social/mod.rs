@@ -61,10 +61,10 @@ mod viewer_tests;
 #[cfg(test)]
 mod write_tests;
 
-use crate::calendar::time as t;
 use crate::http_curl::{self, check_url, Origin};
 use crate::media_download::download;
 use crate::secret::Secret;
+use crate::time as t;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;

@@ -444,7 +444,7 @@ pub fn apply(entries: &mut Vec<ChatAccountEntry>, st: &mut ChatState, action: Ac
             }
             false
         }
-        Action::Allow { id, typed } => entries.iter_mut().find(|e| e.id == id).is_some_and(|e| consent::give(e, &typed, crate::calendar::time::now())),
+        Action::Allow { id, typed } => entries.iter_mut().find(|e| e.id == id).is_some_and(|e| consent::give(e, &typed, crate::time::now())),
         Action::Withdraw(id) => entries.iter_mut().find(|e| e.id == id).is_some_and(|e| {
             let was = consent::given(e);
             consent::withdraw(e);

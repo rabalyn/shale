@@ -290,7 +290,7 @@ pub fn stats(id: CacheId, places: &Places) -> Result<CacheStats, String> {
         CacheId::TypstPackages => files::tree_stats(&places.typst_packages),
         CacheId::ZammadTickets => match &places.vault {
             Some(v) => {
-                let s = crate::zammad::retention::survey(v, &places.zammad.accounts, places.zammad.months.map(|m| (m, places.zammad.action)), crate::calendar::time::now());
+                let s = crate::zammad::retention::survey(v, &places.zammad.accounts, places.zammad.months.map(|m| (m, places.zammad.action)), crate::time::now());
                 CacheStats { bytes: s.bytes, entries: s.entries, oldest: s.oldest, due: s.due }
             }
             None => CacheStats::default(),
@@ -650,7 +650,7 @@ impl DataUsage {
         };
         let places = self.places.clone();
         let r = retention.clone();
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         let rx = crate::jobs::spawn(
             move || {
                 // the registry's task (JOB-016) is listed until the job has ended, before its result can be taken in
@@ -718,7 +718,7 @@ impl DataUsage {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
         });
         if !done.is_empty() {
-            let wall = crate::calendar::time::now();
+            let wall = crate::time::now();
             for f in &done {
                 self.record.note(f, wall);
             }

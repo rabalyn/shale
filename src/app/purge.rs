@@ -59,7 +59,7 @@ pub(crate) fn run_job(git: &Git, root: &Path, history_root: &Path, opts: &Option
         _ => Consent::No,
     };
     let result = purge::run(&repo, opts, tree, &reds, &consent);
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     // a run that found nothing or purged is done; one that asks or failed is tried again in an hour
     let _ = match &result {
         Ok(Outcome::Clean | Outcome::Purged { .. }) => purge::done(&dir, &reds, now),
@@ -86,7 +86,7 @@ impl ShaleApp {
         let Some(dir) = purge::existing_store(&root) else { return };
         let waiting = purge::pending(&dir).len();
         self.sync.purge.waiting = waiting;
-        let due = asked || crate::calendar::time::now() - purge::last_run(&dir) >= EVERY_SECS;
+        let due = asked || crate::time::now() - purge::last_run(&dir) >= EVERY_SECS;
         if waiting == 0 || !due || self.sync.running() || self.sync.lfs_job_running() || self.history.busy() || self.git_version().is_none() {
             ctx.request_repaint_after(LOOK);
             return;

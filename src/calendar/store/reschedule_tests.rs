@@ -15,7 +15,7 @@ const DAY: i64 = 86_400;
 const SERIES: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:daily\r\nDTSTART:20261110T090000Z\r\nDTEND:20261110T100000Z\r\nRRULE:FREQ=DAILY;COUNT=6\r\nEXDATE:20261112T090000Z\r\nSUMMARY:Daily\r\nLOCATION:Room 4\r\nX-KEEP-ME:yes\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:daily\r\nRECURRENCE-ID:20261113T090000Z\r\nDTSTART:20261113T100000Z\r\nDTEND:20261113T110000Z\r\nSUMMARY:Daily (late)\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:once\r\nDTSTART:20261111T120000Z\r\nDTEND:20261111T130000Z\r\nSUMMARY:Once\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
 fn start() -> i64 {
-    crate::calendar::time::days_from_civil(2026, 11, 10) * DAY + 9 * H
+    crate::time::days_from_civil(2026, 11, 10) * DAY + 9 * H
 }
 
 fn local(tag: &str) -> (CalendarStore, CalendarSource, PathBuf, test_dir::TestDir) {

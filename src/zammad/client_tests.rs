@@ -251,7 +251,7 @@ fn the_search_gives_the_servers_clock_for_the_sync_point_and_the_range_query_fin
     let noon = 1_795_886_880; // Sat, 28 Nov 2026 17:28:00 GMT
     assert_eq!(found.server_time, Some(noon));
     assert_eq!(iso_utc(noon), "2026-11-28T17:28:00Z");
-    let query = super::super::query::since("tags:vpn", crate::calendar::time::days_from_civil(2026, 11, 5) * 86_400);
+    let query = super::super::query::since("tags:vpn", crate::time::days_from_civil(2026, 11, 5) * 86_400);
     assert_eq!(query, "(tags:vpn) AND updated_at:[2026-11-05T00:00:00Z TO *]");
     assert_eq!(ids(&client.search_all(&query, 100).unwrap().tickets), [6, 9], "tickets 3 is older than the 5th");
 }

@@ -105,7 +105,7 @@ fn soc_050_the_buttons_are_on_the_cards_of_the_conversation_too() {
     let mut w = W::new("like-thread");
     let key = (home().account, "home".to_string());
     let root = w.app.social.timelines[&key].posts[0].clone();
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     let view = thread_view_of(&root, vec![], &[post("r1", "carol", now - 100, Some("h0"))]);
     w.script.threads.lock().unwrap().insert("h0".into(), vec![Ok(view)]);
     w.app.open_thread(home(), &root, false);
@@ -389,7 +389,7 @@ fn soc_057_a_reply_sent_from_the_conversation_joins_it() {
     let mut w = W::new("reply-thread");
     let key = (home().account, "home".to_string());
     let root = w.app.social.timelines[&key].posts[0].clone();
-    let view = thread_view_of(&root, vec![], &[post("r1", "carol", crate::calendar::time::now() - 100, Some("h0"))]);
+    let view = thread_view_of(&root, vec![], &[post("r1", "carol", crate::time::now() - 100, Some("h0"))]);
     w.script.threads.lock().unwrap().insert("h0".into(), vec![Ok(view)]);
     w.app.open_thread(home(), &root, false);
     wait_for(&mut w, |w| w.app.social.rects.iter().any(|r| r.0 == "like:1"));

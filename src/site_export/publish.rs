@@ -386,7 +386,7 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
     }
 
     step("Making the snapshot…");
-    let meta = Meta { device: Some(req.device.to_string()), time: Some(crate::calendar::time::now()), vault_id: Some(id.clone()), vault_name: Some(name) };
+    let meta = Meta { device: Some(req.device.to_string()), time: Some(crate::time::now()), vault_id: Some(id.clone()), vault_name: Some(name) };
     let commit = snapshot(git, &dir, &branch, &message::compose(export.notes.len(), &meta), cancel)?;
 
     step("Looking at the target…");

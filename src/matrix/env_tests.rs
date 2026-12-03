@@ -761,8 +761,8 @@ fn matrix_env_chat_bob_opens_the_old_history_and_is_told_why_it_cannot_be_read()
 #[test]
 #[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
 fn matrix_env_chat_alice_sees_a_day_divider_before_every_day_of_the_group_room_and_its_thread() {
-    use crate::calendar::time as t;
     use crate::chat::{ChatCommand, Pagination, TimelineId, TimelineItem};
+    use crate::time as t;
     let Some(stack) = Stack::up() else { return };
     let Some(seed) = seed_manifest() else { return };
     let dir = TestDir::new("matrix-env-chat-days");
@@ -1586,7 +1586,7 @@ fn scratch_room(tool: &std::path::Path) -> String {
 
 /// A text that no other run of the tests has used.
 fn unique(what: &str) -> String {
-    format!("{what} {}", crate::calendar::time::now())
+    format!("{what} {}", crate::time::now())
 }
 
 fn message_bodies(events: &[crate::chat::EventItem]) -> Vec<String> {
@@ -2060,7 +2060,7 @@ fn matrix_env_send_a_linked_note_arrives_as_m_file_decryptable_by_bob_in_the_enc
     let group = scratch_room(&tool);
     let mut duo = Duo::up(&stack, &dir);
     let id = duo.open(&group);
-    let note = format!("# Plan\nsee the plan {}\n", crate::calendar::time::now());
+    let note = format!("# Plan\nsee the plan {}\n", crate::time::now());
     let picture = crate::chat::fake::picture("env-file");
     let (_vault_dir, vault) = vault_with("matrix-env-send-file-vault", &[("Notes/Plan.md", note.as_bytes()), ("pics/photo.png", &picture)]);
     // the server's limit is known before anything is sent (CHAT-524)

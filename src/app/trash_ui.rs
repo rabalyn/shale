@@ -2,8 +2,8 @@
 //! The trash itself (what is in it, what is old) is `trash.rs`.
 
 use super::{Modal, ShaleApp};
-use crate::calendar::time;
 use crate::theme;
+use crate::time;
 use crate::trash::{self, Emptied, Item, View};
 use crate::vault::rel_to_string;
 use eframe::egui::{self, Ui};

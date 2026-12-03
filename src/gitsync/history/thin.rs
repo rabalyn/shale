@@ -66,7 +66,7 @@ pub fn keep(commits: &[Commit], now: i64) -> Vec<bool> {
                 // 1970-01-01 was a Thursday: weeks start on a Monday, three days before day 0 + 3
                 (2, (day + 3).div_euclid(7))
             } else {
-                let (y, m, _) = crate::calendar::time::civil_from_days(day);
+                let (y, m, _) = crate::time::civil_from_days(day);
                 (3, i64::from(y) * 12 + i64::from(m))
             };
             kept[i] |= seen.insert(bucket);

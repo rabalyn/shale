@@ -9,7 +9,7 @@
 use crate::calendar::ics::Event;
 use crate::calendar::store::tests::wait;
 use crate::calendar::store::{file_of, CalendarSource, CalendarStore, SourceKind, DEFAULT_SYNC_MINUTES};
-use crate::calendar::time as t;
+use crate::time as t;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

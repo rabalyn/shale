@@ -4,7 +4,7 @@
 
 use crate::calendar::ics::Event;
 use crate::calendar::store::Occ;
-use crate::calendar::time as t;
+use crate::time as t;
 use eframe::egui::{Pos2, Rect};
 
 /// The grid times snap to: 15 minutes (CAL-037).
@@ -250,7 +250,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::calendar::time::days_from_civil;
+    use crate::time::days_from_civil;
 
     const H: i64 = 3600;
 

@@ -877,8 +877,8 @@ impl ShaleApp {
         // screenshots only: SHALE_FAKE_NOW=2026-11-15T10:00:00 freezes the clock and the build stamp
         if screenshot.is_some() {
             if let Ok(v) = std::env::var("SHALE_FAKE_NOW") {
-                match crate::calendar::time::parse_fake_now(&v) {
-                    Some(secs) => crate::calendar::time::freeze(secs),
+                match crate::time::parse_fake_now(&v) {
+                    Some(secs) => crate::time::freeze(secs),
                     None => eprintln!("SHALE_FAKE_NOW={v}: not a date-time like 2026-11-15T10:00:00, the real clock is used"),
                 }
             }
@@ -972,7 +972,7 @@ impl ShaleApp {
             places
         };
         let (focus, focus_problem) = match persist.then(crate::focus_timer::state_path).flatten() {
-            Some(path) => crate::focus_timer::FocusTimer::restore(path, crate::calendar::time::now()),
+            Some(path) => crate::focus_timer::FocusTimer::restore(path, crate::time::now()),
             None => Default::default(),
         };
         let mut app = ShaleApp {
@@ -4053,7 +4053,7 @@ fn seed_start_screen(cfg: &mut Config) {
 }
 
 fn unix_now() -> u64 {
-    crate::calendar::time::now().max(0) as u64
+    crate::time::now().max(0) as u64
 }
 
 fn rewrite_problems(what: &str, changed: &[PathBuf], failed: &[(PathBuf, String)]) -> Option<String> {

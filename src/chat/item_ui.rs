@@ -4,9 +4,9 @@
 
 use super::media::{MediaCache, MediaState};
 use super::*;
-use crate::calendar::time as t;
 use crate::social::feed_ui::{open_web, rich_text};
 use crate::theme;
+use crate::time as t;
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 /// The widest a picture is drawn, and the highest.

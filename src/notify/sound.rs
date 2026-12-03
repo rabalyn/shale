@@ -155,5 +155,5 @@ impl Notifier {
 
 /// The minute of the local day (0 to 1439) at `utc`.
 fn local_minute(utc: i64) -> u32 {
-    (crate::calendar::time::utc_to_local(utc).1.rem_euclid(86_400) / 60) as u32
+    (crate::time::utc_to_local(utc).1.rem_euclid(86_400) / 60) as u32
 }

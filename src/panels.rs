@@ -1547,7 +1547,7 @@ pub fn strip_due(text: &str) -> String {
 
 /// Today's date as YYYY-MM-DD (UTC), without a date library.
 pub fn today() -> Option<String> {
-    let secs = crate::calendar::time::now();
+    let secs = crate::time::now();
     let days = secs.div_euclid(86_400);
     // civil-from-days (Howard Hinnant)
     let z = days + 719_468;

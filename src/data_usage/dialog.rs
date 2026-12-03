@@ -374,7 +374,7 @@ fn matrix_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
 /// The dialog's content; returns what was asked for.
 pub fn show(ui: &mut Ui, u: &mut DataUsage, r: &mut CacheRetention) -> Vec<Ask> {
     let mut out = vec![];
-    let now = crate::calendar::time::now();
+    let now = crate::time::now();
     saved_ui(ui, u, &mut out);
     cache_ui(ui, u, r, now, &mut out);
     #[cfg(feature = "matrix")]
