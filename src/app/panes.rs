@@ -66,8 +66,32 @@ impl Panes {
         self.parked.push(Parked { pane, index, tab });
     }
 
-    /// Put the parked tabs of pane `pane` back into its saved `tabs`, where they were or at the end; a
-    /// tab of a pane that is gone goes to the last pane. `active` follows the tab it pointed at.
+    /// A pane was added at `at` (EXT-052): the parked tabs of the panes from there on are in the next one.
+    fn parked_pane_added(&mut self, at: usize) {
+        for p in self.parked.iter_mut().filter(|p| p.pane >= at) {
+            p.pane += 1;
+        }
+    }
+
+    /// Pane `i` was closed (EXT-052): its parked tabs go where its width went (the pane to its left, the
+    /// first pane: the one that is first now), at the end of its tabs and in their order, and the
+    /// parked tabs of the panes after it follow their pane. A parked tab is never lost with a pane
+    /// and never lands in a pane that is not its neighbour.
+    fn parked_pane_removed(&mut self, i: usize) {
+        let to = i.saturating_sub(1);
+        for p in &mut self.parked {
+            if p.pane == i {
+                p.pane = to;
+                p.index = usize::MAX;
+            } else if p.pane > i {
+                p.pane -= 1;
+            }
+        }
+    }
+
+    /// Put the parked tabs of pane `pane` back into its saved `tabs`, where they were or at the end (a
+    /// pane number past the last pane, which no change of the panes leaves, counts as the last pane).
+    /// `active` follows the tab it pointed at.
     fn unpark(&self, pane: usize, tabs: &mut Vec<SavedTab>, active: &mut usize) {
         let last = self.len().saturating_sub(1);
         for p in self.parked.iter().filter(|p| p.pane.min(last) == pane) {
@@ -183,6 +207,7 @@ impl ShaleApp {
         let mut bar = TabBar::new();
         bar.next_tab_id = self.tabbar.next_tab_id;
         self.panes.bars.insert(at, bar);
+        self.panes.parked_pane_added(at);
         let half = self.panes.weights[at - 1] / 2.0;
         self.panes.weights[at - 1] = half;
         self.panes.weights.insert(at, half);
@@ -246,6 +271,7 @@ impl ShaleApp {
         let gone: Vec<View> = self.panes.bars[i].tabs.iter().map(|t| t.view.clone()).collect();
         let (keep_focus, keep_cur) = (self.panes.focused, self.panes.cur);
         self.panes.bars.remove(i);
+        self.panes.parked_pane_removed(i);
         let weight = self.panes.weights.remove(i);
         self.panes.weights[if i > 0 { i - 1 } else { 0 }] += weight;
         let shift = |k: usize| if k > i { k - 1 } else { k };

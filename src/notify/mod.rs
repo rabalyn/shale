@@ -46,6 +46,7 @@ mod tests;
 mod ui;
 
 use crate::app::{ShaleApp, View};
+use crate::registry::Key;
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 pub use sound::{parse_clock, DndConfig, NotifySounds, SourceSound};
@@ -163,6 +164,11 @@ pub enum Target {
     MailFolder { account: String, folder: String },
     /// a room of a chat account; with `event` the message (and its thread's root) the room opens scrolled to (CHAT-419)
     Chat { account: String, room: String, event: Option<String>, thread: Option<String> },
+    /// an item of a source that is not built in (EXT-051): the key of the source, whose view a click
+    /// opens (EXT-047), and what the source keeps with the item, stored and given back as it was.
+    /// The built-in targets above keep their stored names; this is the one target a registered
+    /// source adds, so the enum does not grow with every extension.
+    Extension { source: Key, data: serde_json::Value },
 }
 
 /// What a source hands to the bus.

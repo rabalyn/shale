@@ -371,7 +371,7 @@ impl CacheId {
     }
 
     /// The text that is stored: the name of a built-in cache, the key of another.
-    fn stored(self) -> &'static str {
+    pub(super) fn stored(self) -> &'static str {
         let key = self.registry_key();
         if key.is_core() {
             key.name()
@@ -381,7 +381,7 @@ impl CacheId {
     }
 
     /// The cache a stored text names (a bare name is a built-in one).
-    fn from_stored(text: &str) -> Option<CacheId> {
+    pub(super) fn from_stored(text: &str) -> Option<CacheId> {
         let key = if text.contains('/') { Key::parse(text).ok()? } else { Key::core(text).ok()? };
         CacheId::of_key(&key)
     }
