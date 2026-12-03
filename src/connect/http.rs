@@ -93,7 +93,7 @@ pub fn request(account: &ConnectAccount, req: &HttpRequest) -> Result<HttpReply,
         let mut lines: Vec<Zeroizing<String>> = req.headers.iter().map(|(k, v)| crate::secret::concat(&[k.trim(), ": ", v])).collect();
         lines.extend(bearer);
         let lines: Vec<&str> = lines.iter().map(|l| l.as_str()).collect();
-        Ok(http_curl::request_hop(hop.method, hop.url, &lines, hop.body, &login, req.max_bytes, None, hop.pin)?)
+        Ok(http_curl::request_hop(hop, &lines, &login, req.max_bytes)?)
     };
     let (r, location) = http_redirect::follow(&plan, &http_redirect::SYSTEM, &mut send)?;
     let url = r.url.clone();

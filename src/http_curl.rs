@@ -13,7 +13,7 @@
 //! It lived in `calendar/dav.rs` until #868 and moved here unchanged.
 
 use crate::connect::Grant;
-use crate::http_redirect::{self, HttpError, Pin};
+use crate::http_redirect::{self, HttpError};
 use std::io::Write;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::process::Stdio;
@@ -252,7 +252,7 @@ pub fn request_with(method: &str, url: &str, headers: &[&str], body: &str, acct:
 /// its form holds secrets and must go only where it was addressed).
 pub fn request_opts(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, follow: bool) -> Result<Response, String> {
     let grant = own_grant(url)?;
-    let mut r = request_bytes_opts(method, url, headers, body, acct, MAX_BYTES, How { follow, upload: None }, &grant)?;
+    let mut r = request_bytes_opts(method, url, headers, body, acct, MAX_BYTES, How { follow, upload: None, grant: &grant })?;
     let text = String::from_utf8_lossy(&r.body).into_owned();
     r.body.zeroize();
     Ok(Response { status: r.status, body: text, url: r.url, etag: r.etag })
@@ -287,7 +287,7 @@ pub fn request_bytes(method: &str, url: &str, headers: &[&str], body: &str, acct
 /// Like [`request_bytes`] with the hosts of `grant` (the account's own server and the hosts a redirect may go to) and a
 /// structured error: a redirect to a host that is not granted is [`HttpError::NeedsApproval`].
 pub fn request_bytes_granted(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, grant: &Grant) -> Result<BytesResponse, HttpError> {
-    request_bytes_opts(method, url, headers, body, acct, max_bytes, How { follow: true, upload: None }, grant)
+    request_bytes_opts(method, url, headers, body, acct, max_bytes, How { follow: true, upload: None, grant })
 }
 
 /// The grant of a request that names no other server: `url` is the account's own server.
@@ -306,7 +306,7 @@ fn is_login_header(line: &str) -> bool {
 /// public, and curl is pinned to the one that was checked, also for each redirect (SEC-050).
 pub fn request_bytes_public(method: &str, url: &str, headers: &[&str], max_bytes: u64) -> Result<BytesResponse, String> {
     let none = Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() };
-    Ok(request_bytes_opts(method, url, headers, "", &none, max_bytes, How { follow: true, upload: None }, &Grant::any())?)
+    Ok(request_bytes_opts(method, url, headers, "", &none, max_bytes, How { follow: true, upload: None, grant: &Grant::any() })?)
 }
 
 /// A file that curl sends as the body of a request (read by curl itself, so the bytes never pass
@@ -325,6 +325,8 @@ struct How<'a> {
     /// follow redirects
     follow: bool,
     upload: Option<Upload<'a>>,
+    /// the hosts the request and its redirects may reach
+    grant: &'a Grant,
 }
 
 /// Whether a file path or type can stand in curl's `form` and `data-binary` values unchanged: no
@@ -347,7 +349,7 @@ pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload,
         return Err("the file cannot be sent (its name or type has special characters)".into());
     }
     let grant = own_grant(url)?;
-    Ok(request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow: true, upload: Some(upload) }, &grant)?)
+    Ok(request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow: true, upload: Some(upload), grant: &grant })?)
 }
 
 /// The curl command of a request: its arguments hold no user name, password, header or body (they
@@ -387,19 +389,20 @@ fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url:
 /// another host drops the user name and password and the `Authorization`, `Cookie` and `Proxy-Authorization` headers
 /// and goes on when the host is granted and the request has no body; a `301`, `302` or `303` after a `POST` goes on as a
 /// `GET` without a body, like curl does.
-fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, how: How, grant: &Grant) -> Result<BytesResponse, HttpError> {
-    let plan = http_redirect::Plan { method, url, body, upload: how.upload, grant, follow: how.follow };
+fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, how: How) -> Result<BytesResponse, HttpError> {
+    let plan = http_redirect::Plan { method, url, body, upload: how.upload, grant: how.grant, follow: how.follow };
     let nobody = Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() };
     let kept: Vec<&str> = headers.iter().copied().filter(|h| !is_login_header(h)).collect();
     let mut send = |hop: &http_redirect::Hop| -> Result<http_redirect::Sent, HttpError> {
         let (login, lines) = if hop.credentials { (acct, headers) } else { (&nobody, kept.as_slice()) };
-        Ok(request_hop(hop.method, hop.url, lines, hop.body, login, max_bytes, hop.upload, hop.pin)?)
+        Ok(request_hop(hop, lines, login, max_bytes)?)
     };
     http_redirect::follow(&plan, &http_redirect::SYSTEM, &mut send).map(|(r, _)| r)
 }
 
 /// One request to `url`, no redirect followed, curl pinned to `pin`; the answer and the address its `Location` header names.
-pub(crate) fn request_hop(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64, upload: Option<Upload>, pin: &Pin) -> Result<(BytesResponse, Option<String>), String> {
+pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, max_bytes: u64) -> Result<(BytesResponse, Option<String>), String> {
+    let http_redirect::Hop { method, url, body, upload, pin, .. } = *hop;
     let origin = check_url(url)?;
     if !method.chars().all(|c| c.is_ascii_uppercase()) || method.is_empty() {
         return Err(format!("bad request method {method:?}"));

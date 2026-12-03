@@ -27,7 +27,7 @@ pub enum HttpError {
     Plain(String),
     /// the answer sent the request on to a host that the connector may not reach (or would have sent a body again to
     /// another host): the person can approve it, naming the connector, the old and the new address
-    NeedsApproval { connector: String, from: Origin, to: Origin, with_body: bool },
+    NeedsApproval { connector: String, from: Box<Origin>, to: Box<Origin>, with_body: bool },
 }
 
 impl std::fmt::Display for HttpError {
@@ -207,7 +207,7 @@ pub fn follow(plan: &Plan, env: &Env, send: &mut dyn FnMut(&Hop) -> Result<Sent,
         let resends = !to_get && (!body.is_empty() || upload.is_some());
         let same = same_host(&origin, &to);
         if !same && (resends || !grant.permits(&to.host, to.port)) {
-            return Err(HttpError::NeedsApproval { connector: grant.connector(), from: origin, to, with_body: resends });
+            return Err(HttpError::NeedsApproval { connector: grant.connector(), from: Box::new(origin), to: Box::new(to), with_body: resends });
         }
         if to_get {
             method = "GET";
