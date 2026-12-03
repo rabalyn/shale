@@ -3,6 +3,8 @@
 
 /// Both sides, first: protocol versions, features, the extension's identity (EXT-004).
 pub const HELLO: &str = "ssp/hello";
+/// The host's heartbeat (EXT-002): a request with no params that the extension answers with any result.
+pub const PING: &str = "ssp/ping";
 
 // host to extension, requests
 pub const SYNC: &str = "sync";
@@ -27,7 +29,7 @@ pub const NET_CONNECT: &str = "net/connect";
 pub const HTTP_REQUEST: &str = "http/request";
 
 /// Every method of the protocol, for the host's check of what an extension sends.
-pub const ALL: [&str; 17] = [HELLO, SYNC, FETCH, INVOKE, SEARCH, REMOTE_SEARCH, TASKS_CANCEL, USAGE, USAGE_CLEAR, CHANGES, PROGRESS, NOTIFY, OAUTH_START, VAULT_PROPOSE, BLOB_PUT, NET_CONNECT, HTTP_REQUEST];
+pub const ALL: [&str; 18] = [HELLO, PING, SYNC, FETCH, INVOKE, SEARCH, REMOTE_SEARCH, TASKS_CANCEL, USAGE, USAGE_CLEAR, CHANGES, PROGRESS, NOTIFY, OAUTH_START, VAULT_PROPOSE, BLOB_PUT, NET_CONNECT, HTTP_REQUEST];
 
 #[cfg(test)]
 mod tests {
@@ -35,9 +37,10 @@ mod tests {
 
     #[test]
     fn ext_003_the_method_names_are_the_agreed_ones() {
-        assert_eq!(ALL.len(), 17);
+        assert_eq!(ALL.len(), 18);
         for (m, name) in ALL.iter().zip([
             "ssp/hello",
+            "ssp/ping",
             "sync",
             "fetch",
             "invoke",
