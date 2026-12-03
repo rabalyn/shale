@@ -135,7 +135,13 @@ impl Source {
 
     /// The source's policy in the settings.
     pub fn policy(self, cfg: &NotifyConfig) -> SourcePolicy {
-        (self.descriptor().policy)(cfg)
+        let d = self.descriptor();
+        if d.key.is_core() {
+            (d.policy)(cfg)
+        } else {
+            // a source of an extension has no field of `NotifyConfig`: its entry of `extensions` (EXT-063)
+            cfg.extension_policy(&d.key)
+        }
     }
 
     /// The sound setting of the source; the timer has none (NOTIF-125).

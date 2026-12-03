@@ -26,6 +26,8 @@ mod feeds_tests;
 pub(crate) mod mail;
 #[cfg(test)]
 mod mail_tests;
+#[cfg(test)]
+mod policy_tests;
 mod sound;
 #[cfg(test)]
 mod sound_tests;
@@ -104,6 +106,27 @@ pub struct NotifyConfig {
     pub dnd: DndConfig,
     /// When the operating system is told too (NOTIF-151).
     pub system: SystemMode,
+    /// The policies of the sources that extensions registered, by their key `<addon-id>/<name>` (EXT-063). Each entry
+    /// is kept as it was read, so the policy of an extension that is not installed, or a field of a newer version of
+    /// Shale, is written back unchanged; [`NotifyConfig::extension_policy`] reads one.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub extensions: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+impl NotifyConfig {
+    /// The policy of the source of an extension: what its entry says, the default (on, no quiet time)
+    /// for a source without an entry, and for a field that has a wrong value.
+    pub fn extension_policy(&self, key: &crate::registry::Key) -> SourcePolicy {
+        let Some(v) = self.extensions.get(key.as_str()) else { return SourcePolicy::default() };
+        let mut policy = SourcePolicy::default();
+        if let Some(on) = v.get("enabled").and_then(serde_json::Value::as_bool) {
+            policy.enabled = on;
+        }
+        if let Some(min) = v.get("min_minutes").and_then(serde_json::Value::as_u64).and_then(|m| u32::try_from(m).ok()) {
+            policy.min_minutes = min;
+        }
+        policy
+    }
 }
 
 impl Default for NotifyConfig {
@@ -118,6 +141,7 @@ impl Default for NotifyConfig {
             sounds: NotifySounds::default(),
             dnd: DndConfig::default(),
             system: SystemMode::default(),
+            extensions: Default::default(),
         }
     }
 }
