@@ -59,20 +59,20 @@ spec  = DEV-080 DEV-081
 | `size` | window size, default `1360x840` |
 | `vault` | a folder below `tests/ui/fixtures/` that is copied for the run (`dot-git` becomes `.git`, `dot-gitignore` `.gitignore`); default: the demo vault |
 | `env` | `NAME=value` words; `_` is a space. `TZ=UTC` and `SHALE_FAKE_NOW=2026-11-15T10:00:00` are always set, a scenario may override them |
-| `config` | a file below `tests/ui/fixtures/` (for example `config/keybinding.toml`) that is the `config.toml` of the fresh profile, and the run keeps its settings file (DEV-098): bad TOML, an edit from outside and keybindings of the file can be tested. Without it a script run keeps no settings file |
+| `config` | a file below `tests/ui/fixtures/` (for example `config/keybinding.toml`) that is the `config.toml` of the fresh profile, and the run keeps its settings file (DEV-101): bad TOML, an edit from outside and keybindings of the file can be tested. Without it a script run keeps no settings file |
 | `stacks` | the test stacks it talks to: `mail`, `caldav`, `forgejo` (reached by name inside the fence, DEV-085) |
 | `reset` | `yes` when it changes the data of its stacks: they are reset to their seeded data before the next scenario that needs them, or at the end of the run when none does (also after Ctrl+C), so no later run or other suite starts from the changed data |
 
 The checks of a script (DEV-080, DEV-081) are what make a scenario a test:
 
 - `expect:@label`, `absent:@label`, `waitfor:@label` (the label is drawn / is not; tried again until `timeout:N`, default 20 s)
-- `expect-config:text`, `absent-config:text` check the settings file of the profile (`\n` in the text is a line break); `write-config:text` replaces it, as another program would (CFG-013). They need `config` (DEV-099)
+- `expect-config:text`, `absent-config:text` check the settings file of the profile (`\n` in the text is a line break); `write-config:text` replaces it, as another program would (CFG-013). They need `config` (DEV-102)
 - `expect-file:path`, `expect-file:path~text`, `absent-file:path` (a vault-relative path with `/`), `absent-file:path~text` (the file exists and does not hold the text; a missing file fails it, so use `absent-file:path` for no file)
 - a `|` inside a step is written `\|` (`text:[[a\|b]]`, `expect-file:T.md~\| a \| b \|`) and a backslash `\\`; a backslash before another character stays as it is (DEV-081)
 - `timeout:N` sets the timeout of the waits and checks after it; `dump` lists every drawn text to the log, to find a label
 - `wait:N` only waits: it does not repaint the window, so a result that arrives meanwhile may be missing from the picture; wait for a label with `waitfor:@…` instead
 
-A scenario may start a second process (DEV-100, DEV-101): `env = SHALE_SCRIPT_INSTANCE=1` makes the window the running Shale of its profile (it takes the lock and the socket like a normal start), and the step
+A scenario may start a second process (DEV-103, DEV-104): `env = SHALE_SCRIPT_INSTANCE=1` makes the window the running Shale of its profile (it takes the lock and the socket like a normal start), and the step
 `spawn-mcp:{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export.site","arguments":{"out":"/tmp/site","vault":"/vault"}}}` starts `shale mcp` (the binary under test, in the same
 profile and fence) and sends it that request, a line of JSON without `|`; it stays connected until the run ends. `shale mcp` runs only when the settings file has `mcp_enabled = true`
 (`config`). The window then asks "Let an AI tool run this?" for a tool that changes things (CLI-029); the next steps answer it (`waitfor:@Allow`, `click:@Deny`). What `shale mcp` answers is not read: the

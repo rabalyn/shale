@@ -151,9 +151,9 @@ fn dev_086_the_profile_is_fresh_and_in_memory_and_nothing_of_the_host_is_passed(
     assert!(l.iter().any(|x| x == "xvfb-run"), "{l:?}");
 }
 
-// spec: DEV-098
+// spec: DEV-101
 #[test]
-fn dev_098_config_is_mounted_read_only_copied_into_the_profile_and_asks_the_run_to_keep_it() {
+fn dev_101_config_is_mounted_read_only_copied_into_the_profile_and_asks_the_run_to_keep_it() {
     let dir = TestDir::new("ui-env-config");
     let shale = fake_binary(&dir);
     let home = dir.join("home");

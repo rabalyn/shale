@@ -117,9 +117,9 @@ fn dev_081_a_file_check_looks_into_the_vault() {
     assert!(w.app.script.steps.is_empty() && w.app.script.report.failure().is_none());
 }
 
-// spec: DEV-099
+// spec: DEV-102
 #[test]
-fn dev_099_write_config_is_refused_in_a_run_that_does_not_keep_its_file() {
+fn dev_102_write_config_is_refused_in_a_run_that_does_not_keep_its_file() {
     let t = crate::config::testing::TestConfig::new("script-write-config");
     // an ordinary script run keeps nothing: the step fails the run and the file is not written
     let mut w = W::new("write-config-refused");
@@ -135,9 +135,9 @@ fn dev_099_write_config_is_refused_in_a_run_that_does_not_keep_its_file() {
     assert_eq!(std::fs::read_to_string(t.file()).unwrap(), "toolbar_size = 77\n");
 }
 
-// spec: DEV-101
+// spec: DEV-104
 #[test]
-fn dev_101_spawn_mcp_is_refused_in_a_run_that_does_not_listen() {
+fn dev_104_spawn_mcp_is_refused_in_a_run_that_does_not_listen() {
     // no hand-over socket in this window (it is the SHALE_SCRIPT_INSTANCE=1 run that has one): nothing is started
     let mut w = W::new("spawn-refused");
     assert!(w.app.handover.is_none());

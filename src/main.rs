@@ -474,7 +474,7 @@ fn main() -> eframe::Result {
     let screenshot = screenshot.or(record);
 
     // Not for screenshots: they use their own temporary folders and may run beside the real app. A script run of the UI
-    // tests that asks for it (SHALE_SCRIPT_INSTANCE=1, in the fence's profile of its own) is the one exception (DEV-100).
+    // tests that asks for it (SHALE_SCRIPT_INSTANCE=1, in the fence's profile of its own) is the one exception (DEV-103).
     let mut handover = None;
     let _instance_lock = if screenshot.is_none() || script_live::keeps_instance(true, keys.is_some()) {
         let dir = instance::default_dir();

@@ -387,7 +387,7 @@ run_one() {
         args+=(--vault "$vdir")
         vault_arg=(--vault /vault)
     fi
-    # a settings file for the fresh profile: the run keeps it (DEV-098)
+    # a settings file for the fresh profile: the run keeps it (DEV-101)
     [ -z "${S_CONFIG[$i]}" ] || args+=(--config "$scenario_dir/fixtures/${S_CONFIG[$i]}")
     args+=(--out "$out" --shale "$shale" --env TZ=UTC --env "SHALE_FAKE_NOW=$FAKE_NOW")
     local w

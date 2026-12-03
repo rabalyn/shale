@@ -563,7 +563,7 @@ pub struct TasksFilter {
 pub struct ShaleApp {
     pub cfg: Config,
     pub persist_config: bool,
-    /// A `--keys` script run that keeps its settings file though it keeps nothing else (DEV-098).
+    /// A `--keys` script run that keeps its settings file though it keeps nothing else (DEV-101).
     pub(crate) config_kept: bool,
     /// The open vault's own settings and session state (`<vault>/.shale/`, ADR-0005).
     pub vdata: crate::vault_state::VaultData,
@@ -1286,7 +1286,7 @@ impl ShaleApp {
     }
 
     /// Does the window read and write the settings file: a normal run does, and a `--keys` script run only when it was
-    /// started to test the file (DEV-098).
+    /// started to test the file (DEV-101).
     pub(crate) fn keeps_config_file(&self) -> bool {
         self.persist_config || self.config_kept
     }
@@ -3679,7 +3679,7 @@ impl ShaleApp {
             Step::Timeout(secs) => self.script.timeout = Duration::from_secs(u64::from(*secs)),
             Step::ExpectConfig(_) | Step::AbsentConfig(_) => {}
             // (only a run that keeps its settings file may replace it, and only one that listens may start a second process:
-            // else the step would touch the person's own file, or talk to nothing, DEV-099, DEV-101)
+            // else the step would touch the person's own file, or talk to nothing, DEV-102, DEV-104)
             Step::WriteConfig(text) => {
                 let done = if self.config_kept { crate::script_live::write_config(text) } else { Err("write-config needs a run that keeps its settings file (SHALE_KEEP_CONFIG=1)".into()) };
                 if let Err(message) = done {

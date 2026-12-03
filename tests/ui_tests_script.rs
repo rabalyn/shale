@@ -374,9 +374,9 @@ fn dev_090_a_run_goes_through_the_fence_with_a_fixed_clock_and_a_picture_and_a_r
     assert_eq!(calls[0], want);
 }
 
-// spec: DEV-098
+// spec: DEV-101
 #[test]
-fn dev_098_a_config_file_is_seeded_into_the_profile_and_a_wrong_one_is_exit_2() {
+fn dev_101_a_config_file_is_seeded_into_the_profile_and_a_wrong_one_is_exit_2() {
     let rig = Rig::new("config");
     std::fs::create_dir_all(rig.dir.join("ui/fixtures/config")).unwrap();
     std::fs::write(rig.dir.join("ui/fixtures/config/a.toml"), "toolbar_size = 120\n").unwrap();
@@ -414,9 +414,9 @@ fn dev_098_a_config_file_is_seeded_into_the_profile_and_a_wrong_one_is_exit_2() 
     }
 }
 
-// spec: DEV-100, DEV-101
+// spec: DEV-103, DEV-104
 #[test]
-fn dev_100_a_scenario_that_starts_a_second_process_asks_for_the_instance_in_its_env() {
+fn dev_103_a_scenario_that_starts_a_second_process_asks_for_the_instance_in_its_env() {
     let rig = Rig::new("instance");
     let request = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export.site","arguments":{"out":"/tmp/x"}}}"#;
     rig.conf("one", &format!("[alpha]\nsteps = waitfor:@A|spawn-mcp:{request}|waitfor:@Allow\nspec = AAA-001\nenv = SHALE_SCRIPT_INSTANCE=1\n"));

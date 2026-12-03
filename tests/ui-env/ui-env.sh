@@ -11,7 +11,7 @@
 #       --out DIR                mount DIR read-write at /out
 #       --mount SRC:DST[:ro]     one more mount (never the home folder, a dot folder of it, or a system folder)
 #       --env NAME=VALUE         one more environment variable
-#       --config FILE            put FILE as the settings file (config.toml) of the fresh profile, and tell the run to keep it (DEV-098)
+#       --config FILE            put FILE as the settings file (config.toml) of the fresh profile, and tell the run to keep it (DEV-101)
 #       --shale FILE             the binary (default: $SHALE, else target/release/shale, else target/debug/shale)
 #       --no-display             run the command as it is, without the virtual X display (the self-check uses it)
 #   ui-env.sh check                 prove the fence and the fresh profile in a throw-away container

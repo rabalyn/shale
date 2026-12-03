@@ -1,4 +1,4 @@
-//! What a `--keys` script run needs to test the parts of Shale that a plain run leaves out (DEV-098 to DEV-101, #954): the
+//! What a `--keys` script run needs to test the parts of Shale that a plain run leaves out (DEV-101 to DEV-104, #954): the
 //! settings file kept in the profile, and a second Shale process that talks to the window. Everything here acts only in a
 //! script run (`--screenshot` or `--record` with `--keys`) that the environment asks for, and the test runner asks only
 //! inside the fence of `tests/ui-env/ui-env.sh`, whose profile is a fresh one of its own.
@@ -6,9 +6,9 @@
 use std::io::Write;
 use std::process::{Child, ChildStdin, Command, Stdio};
 
-/// The environment variable that makes a script run keep its settings file (DEV-098).
+/// The environment variable that makes a script run keep its settings file (DEV-101).
 pub const KEEP_CONFIG: &str = "SHALE_KEEP_CONFIG";
-/// The environment variable that makes a script run take the one place of the running Shale, so that `shale mcp` finds it (DEV-100).
+/// The environment variable that makes a script run take the one place of the running Shale, so that `shale mcp` finds it (DEV-103).
 pub const SCRIPT_INSTANCE: &str = "SHALE_SCRIPT_INSTANCE";
 
 /// Does the variable's value ask (`1`), in a run with a screenshot and a script?
@@ -16,13 +16,13 @@ fn asked(value: Option<&str>, screenshot: bool, keys: bool) -> bool {
     screenshot && keys && value == Some("1")
 }
 
-/// Does this run read and write the settings file of its profile (DEV-098)? Only a script run does, and only when
+/// Does this run read and write the settings file of its profile (DEV-101)? Only a script run does, and only when
 /// `SHALE_KEEP_CONFIG=1`; any other run with a screenshot keeps nothing.
 pub fn keeps_config(screenshot: bool, keys: bool) -> bool {
     asked(std::env::var(KEEP_CONFIG).ok().as_deref(), screenshot, keys)
 }
 
-/// Does this run listen for a second process (DEV-100)? Only a script run does, and only when `SHALE_SCRIPT_INSTANCE=1`.
+/// Does this run listen for a second process (DEV-103)? Only a script run does, and only when `SHALE_SCRIPT_INSTANCE=1`.
 pub fn keeps_instance(screenshot: bool, keys: bool) -> bool {
     asked(std::env::var(SCRIPT_INSTANCE).ok().as_deref(), screenshot, keys)
 }
@@ -32,7 +32,7 @@ pub fn unescape(text: &str) -> String {
     text.replace("\\n", "\n")
 }
 
-/// Does the settings file hold `text` (`present`), or not hold it (DEV-099)? The message says what was expected and seen.
+/// Does the settings file hold `text` (`present`), or not hold it (DEV-102)? The message says what was expected and seen.
 pub fn config_holds(text: &str, present: bool) -> Result<(), String> {
     let Some(path) = crate::config::config_path() else { return Err("there is no settings file in this profile".into()) };
     let seen = crate::fsutil::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned());
@@ -45,13 +45,13 @@ pub fn config_holds(text: &str, present: bool) -> Result<(), String> {
     }
 }
 
-/// What another program does to the settings file (DEV-099): replace it with `text`.
+/// What another program does to the settings file (DEV-102): replace it with `text`.
 pub fn write_config(text: &str) -> Result<(), String> {
     let path = crate::config::config_path().ok_or("there is no settings file in this profile")?;
     crate::config::write_private(&path, text.as_bytes()).map_err(|e| format!("could not write the settings file: {e}"))
 }
 
-/// The second Shale processes a script started (DEV-101), with the standard input each is held by; they end with the run.
+/// The second Shale processes a script started (DEV-104), with the standard input each is held by; they end with the run.
 #[derive(Default)]
 pub struct Children(Vec<(Child, ChildStdin)>);
 
@@ -97,9 +97,9 @@ mod tests {
     use super::*;
     use crate::config::testing::TestConfig;
 
-    // spec: DEV-098
+    // spec: DEV-101
     #[test]
-    fn dev_098_a_run_keeps_its_settings_file_only_as_a_script_run_that_asks_for_it() {
+    fn dev_101_a_run_keeps_its_settings_file_only_as_a_script_run_that_asks_for_it() {
         // the answer needs a screenshot and a script both, whatever the variable says
         let one = Some("1");
         assert_eq!([asked(one, true, true), asked(one, true, false), asked(one, false, true), asked(one, false, false)], [true, false, false, false]);
@@ -108,17 +108,17 @@ mod tests {
         assert!(!keeps_config(true, true));
     }
 
-    // spec: DEV-100
+    // spec: DEV-103
     #[test]
-    fn dev_100_a_run_takes_the_place_of_the_running_shale_only_as_a_script_run_that_asks_for_it() {
+    fn dev_103_a_run_takes_the_place_of_the_running_shale_only_as_a_script_run_that_asks_for_it() {
         assert!(!keeps_instance(true, true) && !keeps_instance(true, false) && !keeps_instance(false, true), "no variable in the tests: none does");
         assert!(asked(Some("1"), true, true) && !asked(Some("1"), true, false), "a screenshot without a script never does");
         assert_ne!(KEEP_CONFIG, SCRIPT_INSTANCE, "the two are asked for apart");
     }
 
-    // spec: DEV-099
+    // spec: DEV-102
     #[test]
-    fn dev_099_the_checks_and_the_write_of_the_settings_file_use_the_file_of_the_profile() {
+    fn dev_102_the_checks_and_the_write_of_the_settings_file_use_the_file_of_the_profile() {
         let t = TestConfig::new("script-live-config");
         assert!(config_holds("a = 1", true).is_err() && config_holds("a = 1", false).is_ok(), "no file: nothing is in it");
         write_config(&unescape("a = 1\nb = 2\n")).unwrap();
@@ -131,10 +131,10 @@ mod tests {
         assert!(config_holds("a = 1", false).unwrap_err().contains("not to contain"));
     }
 
-    // spec: DEV-101
+    // spec: DEV-104
     #[cfg(unix)]
     #[test]
-    fn dev_101_a_spawned_process_gets_its_line_and_is_ended_with_the_run() {
+    fn dev_104_a_spawned_process_gets_its_line_and_is_ended_with_the_run() {
         let d = test_dir::TestDir::new("script-live-spawn");
         let out = d.join("got.txt");
         let mut children = Children::default();

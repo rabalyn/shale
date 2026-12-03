@@ -21,9 +21,9 @@
 //! | `absent:@label` | the check: passes when the label is not drawn (it waits up to the timeout for it to go), else fails the run (DEV-080) |
 //! | `expect-file:path~text` | the check: the file (vault-relative, `/`) exists and holds the text; `expect-file:path` alone: it exists (DEV-081) |
 //! | `absent-file:path` | the check: the file does not exist (DEV-081) |
-//! | `expect-config:text` `absent-config:text` | the check: the settings file of the profile holds the text / does not (`\n` is a line break; DEV-099) |
-//! | `write-config:text` | what another program does: replaces the settings file with the text (`\n` is a line break; DEV-099) |
-//! | `spawn-mcp:{json}` | starts `shale mcp` of this program in this profile and sends it the JSON-RPC request (DEV-101) |
+//! | `expect-config:text` `absent-config:text` | the check: the settings file of the profile holds the text / does not (`\n` is a line break; DEV-102) |
+//! | `write-config:text` | what another program does: replaces the settings file with the text (`\n` is a line break; DEV-102) |
+//! | `spawn-mcp:{json}` | starts `shale mcp` of this program in this profile and sends it the JSON-RPC request (DEV-104) |
 //! | `absent-file:path~text` | the check: the file exists and does not hold the text (a missing file fails: a mistyped path must not pass) (DEV-081) |
 //! | `timeout:N` | the timeout of the waits and checks that follow, in seconds (default 20; 0: look once) |
 //! | `drop:/path` | a file dropped through the window system |
@@ -91,13 +91,13 @@ pub enum Step {
     AbsentFile(String, Option<String>),
     /// the timeout of the waits and checks that follow, in seconds (DEV-080)
     Timeout(u32),
-    /// the check: the settings file holds the text (DEV-099)
+    /// the check: the settings file holds the text (DEV-102)
     ExpectConfig(String),
-    /// the check: the settings file does not hold the text (DEV-099)
+    /// the check: the settings file does not hold the text (DEV-102)
     AbsentConfig(String),
-    /// another program replaces the settings file (DEV-099)
+    /// another program replaces the settings file (DEV-102)
     WriteConfig(String),
-    /// a second process, `shale mcp`, is started with the request (DEV-101)
+    /// a second process, `shale mcp`, is started with the request (DEV-104)
     SpawnMcp(String),
 }
 
@@ -264,7 +264,7 @@ pub struct ScriptRun {
     pub texts: Vec<(String, egui::Rect)>,
     /// the frame of the last script step: the picture waits a moment after it
     pub last_frame: u32,
-    /// the second processes the script started (DEV-101)
+    /// the second processes the script started (DEV-104)
     pub children: crate::script_live::Children,
 }
 
@@ -636,9 +636,9 @@ mod tests {
         }
     }
 
-    // spec: DEV-099, DEV-101
+    // spec: DEV-102, DEV-104
     #[test]
-    fn dev_099_the_config_steps_parse_and_a_check_is_judged_against_the_file() {
+    fn dev_102_the_config_steps_parse_and_a_check_is_judged_against_the_file() {
         assert_eq!(
             parse("expect-config:a = 1\\nb|absent-config:c|write-config:x = 2\\n|spawn-mcp:{\"id\":1}").unwrap(),
             vec![Step::ExpectConfig("a = 1\nb".into()), Step::AbsentConfig("c".into()), Step::WriteConfig("x = 2\n".into()), Step::SpawnMcp("{\"id\":1}".into())]
