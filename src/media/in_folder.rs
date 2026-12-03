@@ -37,7 +37,7 @@ pub fn save_private(vault_root: &Path, dir: &Path, name: &str, data: &[u8], reus
         let abs = vault_root.join(&rel);
         // a link is no file to reuse (SEC-056): it is stepped over like anything else that is there
         match fs::symlink_metadata(&abs) {
-            Ok(m) if reuse && m.is_file() && m.len() == data.len() as u64 && fs::read(&abs)? == data => return Ok((rel, true)),
+            Ok(m) if reuse && m.is_file() && m.len() == data.len() as u64 && crate::fsutil::read(&abs)? == data => return Ok((rel, true)),
             Ok(_) => continue,
             Err(_) => {}
         }
