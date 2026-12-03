@@ -201,6 +201,9 @@ pub mod conflict;
 #[cfg(test)]
 mod conflict_ui_tests;
 mod dms;
+mod dms_links;
+#[cfg(test)]
+mod dms_links_tests;
 mod dms_upload;
 mod docx_export;
 mod drops;
@@ -353,6 +356,8 @@ pub enum Modal {
         id: u64,
         title: String,
         note: PathBuf,
+        /// the text of the link in the note that the file replaces, when the download started from a link already there (DMS-058)
+        link: Option<String>,
     },
     /// a file is to be sent to Paperless: may it leave the computer, which details, or what to do about a duplicate (DMS-049, DMS-050, DMS-054)
     PaperlessUpload(Box<crate::dms::upload_ui::Ask>),
@@ -4097,6 +4102,7 @@ impl ShaleApp {
         self.link_preview_ui(ui);
         self.modals(ui);
         self.formula_menu_tick(ui.ctx());
+        self.dms_links_tick(ui.ctx());
         self.pick_tick(ui.ctx());
         self.update_dialogs(ui.ctx());
         self.handle_drops(ui);

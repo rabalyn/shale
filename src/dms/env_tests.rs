@@ -241,3 +241,23 @@ fn dms_034_the_completion_backend_lists_a_seeded_document_with_its_names_and_nam
     let refused = super::completion::server_backend(server(), || Some(Secret::new("not-a-token")));
     assert_eq!(refused("Caf"), Err("token refused".to_string()));
 }
+
+// spec: DMS-059
+#[test]
+#[ignore = "needs tests/paperless-env/paperless-env.sh up"]
+fn dms_059_the_preview_of_a_seeded_document_names_its_correspondent_and_type_on_the_real_server() {
+    crate::env_lock::hold();
+    let dir = test_dir::TestDir::new("dms-env-preview");
+    let c = client(&dir);
+    let hit = c.search("Müller & Söhne März", 8).unwrap().into_iter().find(|h| h.title.starts_with("Rechnung Müller & Söhne")).expect("document 1");
+    let names = super::links::NameLists::default();
+    // one read of the document with the fields of the search, then the names of its ids
+    let p = super::links::preview_of(&c, &names, hit.id).unwrap();
+    assert_eq!(p.title, "Rechnung Müller & Söhne März 2024");
+    assert_eq!(p.correspondent, "Müller & Söhne GmbH");
+    assert!(!p.document_type.is_empty(), "{p:?}");
+    assert!(p.created.starts_with("2024-03") && p.created.len() == 10, "{p:?}");
+    assert!(p.detail().starts_with(&p.created), "{p:?}");
+    // a document that is not there: no preview, no panic
+    assert_eq!(super::links::preview_of(&c, &names, 999_999), Err(Error::NotFound));
+}
