@@ -2,6 +2,7 @@
 //! Both give the host a reader and a writer of the same lines; the host does not know which it has.
 
 use shale_source_protocol::transport::{pipe, Endpoint, PipeEndpoint};
+use shale_source_protocol::Capabilities;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -40,6 +41,10 @@ pub struct ProcessLauncher {
     args: Vec<OsString>,
     env: Vec<(OsString, OsString)>,
     data_root: PathBuf,
+    caps: Capabilities,
+    /// What the system can confine, when a test says (else [`crate::sandbox::support`]).
+    #[cfg(test)]
+    support: Option<crate::sandbox::Support>,
 }
 
 impl ProcessLauncher {
@@ -51,7 +56,16 @@ impl ProcessLauncher {
         if !plain {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{id:?} is not an extension id (a-z, 0-9, - and _)")));
         }
-        Ok(ProcessLauncher { id: id.to_string(), exe, args: Vec::new(), env: Vec::new(), data_root })
+        Ok(ProcessLauncher {
+            id: id.to_string(),
+            exe,
+            args: Vec::new(),
+            env: Vec::new(),
+            data_root,
+            caps: Capabilities::default(),
+            #[cfg(test)]
+            support: None,
+        })
     }
 
     /// Arguments after the program name.
@@ -67,14 +81,44 @@ impl ProcessLauncher {
         self
     }
 
+    /// What the manifest asks for (EXT-009); the network of the helper's sandbox is `capabilities.network`, off by default.
+    pub fn capabilities(mut self, caps: Capabilities) -> ProcessLauncher {
+        self.caps = caps;
+        self
+    }
+
+    /// Pretend the system can confine only as much as `support` says (tests of the refusal).
+    #[cfg(test)]
+    pub fn with_support(mut self, support: crate::sandbox::Support) -> ProcessLauncher {
+        self.support = Some(support);
+        self
+    }
+
+    fn support(&self) -> crate::sandbox::Support {
+        #[cfg(test)]
+        if let Some(s) = &self.support {
+            return s.clone();
+        }
+        crate::sandbox::support()
+    }
+
     /// The command that starts the helper: its folder made if it is missing as the working directory (EXT-022), a
     /// cleaned environment (the kept variables and the added ones), stdio piped and stderr discarded until there is a
-    /// log for it. This is the one place the program is started: the sandbox (#993) takes the command from
-    /// `program::confined` and its policy here, instead of `unconfined`.
+    /// log for it, all inside the sandbox of its policy (EXT-031). This is the one place the program is started. A
+    /// system that cannot confine the helper gets an error of kind `Unsupported` (the host then refuses the extension
+    /// and does not start it again), never a helper that runs as it is.
+    ///
+    /// The sandbox leaves the pieces alone that the helper needs: the pipes and the working directory are inherited
+    /// across the Landlock rules, `sandbox-exec` and the Windows trampoline (which passes the standard handles, the
+    /// working directory and its own environment on), and the environment set here reaches the helper.
     pub fn command(&self) -> io::Result<Command> {
         let dir = work_dir(&self.data_root, &self.id);
         std::fs::create_dir_all(&dir)?;
-        let mut cmd = crate::program::unconfined(&self.exe, crate::program::Why::TestOnly);
+        let policy = super::sandbox::policy(&self.exe, &dir, &self.caps);
+        if let Some(why) = super::sandbox::refusal(&self.support(), &policy, super::sandbox::start_refusal(&self.exe, &policy)) {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, why));
+        }
+        let mut cmd = crate::program::confined(&self.exe, &policy);
         cmd.args(&self.args).env_clear().current_dir(dir);
         for name in KEEP_ENV {
             if let Some(value) = std::env::var_os(name) {
