@@ -108,8 +108,8 @@ account's own server, SEC-070). This also works where the Windows AppContainer r
    **fuzz tests**. **Where it runs:** parsing in the app process, which holds the secrets (keyring access, tokens in
    memory), is the worse choice. The broker for confined programs is therefore **a separate small process**, a mode of
    the re-exec'd Shale image (`shale --broker`, the trampoline work of ADR-0055; confined itself: no home, no files but
-   its own, the network only for the connections it makes) that holds **no secret**: it gets the grant on its standard
-   input, takes per-run grants on a control channel, and logs. The host-opened connections of extensions stay in the app
+   its own, the network only for the connections it makes) that holds **no keyring access, no token and no account password**: it gets the
+   grant on its standard input, takes per-run grants on a control channel, and logs; the only secret it may get is the system proxy's credentials (5.9), handed in on the control channel when a proxy is configured. The host-opened connections of extensions stay in the app
    process, because TLS and logins live there anyway; they use the same core and the same limits, but there is no SOCKS
    parser to attack (the channel is JSON-RPC, parsed by the existing code).
 5. **Limits per sandbox:** at most **8 parallel connections**, a connect timeout of 10 s, an idle timeout of 120 s, a
@@ -120,11 +120,12 @@ account's own server, SEC-070). This also works where the Windows AppContainer r
    the endpoint and its open connections are closed and the folder is removed; a crashed broker takes its sandboxes'
    connections down with it. The named exceptions (git over https in section 2, the Windows fallback in 11) say so in the
    support line.
-7. **Domain fronting.** For a connection to port 443 the broker **reads the TLS ClientHello** (no decryption, at most 16
-   KiB, 5 s) and requires its **SNI** to equal the host that was requested; a missing SNI, a mismatch or an ECH
-   extension (Encrypted Client Hello hides the real name; curl does not send one by default) refuses the connection. For
-   plain `http` (this computer only) the first request's **Host header** must name the granted host; later requests on
-   the same connection are not parsed (accepted risk: the target is this computer).
+7. **Domain fronting.** The broker looks at the first bytes of every connection. If they are a **TLS ClientHello** (on
+   any port, for example CalDAV on 8443), it reads it (no decryption, at most 16 KiB, 5 s) and requires its **SNI** to
+   equal the host that was requested; a missing SNI, a mismatch or an ECH extension (Encrypted Client Hello hides the
+   real name; curl does not send one by default) refuses the connection. On port 443 a start that is **not** a
+   ClientHello is refused. For plain `http` (this computer only) the first request's **Host header** must name the granted host;
+   later requests on the same connection are not parsed (accepted risk: the target is this computer).
 8. **Accepted risk: content can still leave for an allowed host.** A compromised program can send what it has read to a
    host on its list. The list limits **where**, not **what**. The DNS side channel, a way out with no list, **goes
    away**, because the program has no resolver.
