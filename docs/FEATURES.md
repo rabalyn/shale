@@ -933,6 +933,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   in: the cursor on the heading line in the editor, the reading view scrolled to it in the reading view. The heading is found ignoring case, spaces and inline markup
   (`## **Plan** v2` matches `#Plan v2`); a missing one opens the note at its top and says so. The outline's entries do the same.
   While typing `[[Note#` or `[[#`, the suggestions list that note's headings (indented by level, with their numbers, filtered by what follows the `#`) and insert the plain text of the one you pick (LINK-016).
+- **The `[[` and `![[` list offers every file** (EDIT-001, EDIT-201, #1001): after `![[` every file of the vault, after `[[` notes and drawings first and the other files after them, matched fuzzily on the file name (`post`, `Post` and `pqr` find `261202_Post-quantum readiness - status report.pdf`), without needing a `.` in the query. An entry shows its kind (`PDF`, `Picture`, `Video`, `Audio`, `Drawing`, `Base`, the extension for others) and its folder when two listed files share a name; a pick writes the shortest link that finds it.
 - The vault graph shows every note. Red dots are missing notes and green ones are drawings.
 
 ## The ribbon and the sidebars
