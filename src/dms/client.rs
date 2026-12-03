@@ -8,7 +8,6 @@ use crate::calendar::dav;
 use crate::secret::Secret;
 use serde_json::Value;
 use std::collections::BTreeMap;
-#[cfg(test)]
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -72,16 +71,13 @@ pub(crate) enum Error {
     /// an answer that is no Paperless answer, or a file that is not what it should be
     Parse(String),
     /// the person's file cannot be sent, or an upload was cancelled
-    #[cfg(test)]
     Refused(String),
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::Setup(m) | Error::Network(m) => f.write_str(m),
-            #[cfg(test)]
-            Error::Refused(m) => f.write_str(m),
+            Error::Setup(m) | Error::Network(m) | Error::Refused(m) => f.write_str(m),
             Error::Unauthorized => f.write_str("Paperless-ngx refused the token. Check that it is correct and has not been deleted."),
             Error::Forbidden => f.write_str("Paperless-ngx says the token may not do this. Check the permissions of its user."),
             Error::NotFound => f.write_str("Paperless-ngx does not have this document (any more), or the address is wrong."),
@@ -160,9 +156,8 @@ impl Names {
 pub(crate) struct Client {
     base: String,
     token: Secret,
-    /// the folder of the private temporary files (DMS-016, DMS-019)
-    #[cfg(test)]
-    pub(crate) temp: PathBuf,
+    /// the folder of the private temporary files (DMS-016, DMS-019); none: the private folder of Shale's own
+    pub(crate) temp: Option<PathBuf>,
     /// set by the first 406: nothing more is sent (DMS-013)
     unsupported: AtomicBool,
     pause: Arc<dyn Fn(Duration) + Send + Sync>,
@@ -182,20 +177,13 @@ impl Client {
         if token.expose().trim().is_empty() || token.expose().chars().any(char::is_control) {
             return Err(Error::Setup("the token is empty or holds a control character".into()));
         }
-        Ok(Client {
-            base,
-            token,
-            #[cfg(test)]
-            temp: PathBuf::new(),
-            unsupported: AtomicBool::new(false),
-            pause: Arc::new(std::thread::sleep),
-        })
+        Ok(Client { base, token, temp: None, unsupported: AtomicBool::new(false), pause: Arc::new(std::thread::sleep) })
     }
 
     /// The folder of the private temporary files of downloads and uploads.
     #[cfg(test)]
     pub(crate) fn with_temp(mut self, temp: PathBuf) -> Client {
-        self.temp = temp;
+        self.temp = Some(temp);
         self
     }
 

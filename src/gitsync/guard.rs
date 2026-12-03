@@ -84,7 +84,8 @@ pub fn approve(vault: &Path, findings: &[Finding]) -> Result<(), String> {
 
 /// Whether `path` lies in `folder` (a vault-relative folder without slashes at the ends).
 fn in_folder(path: &str, folder: &str) -> bool {
-    path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
+    // (a folder of the private list may name one file: the record of the downloaded Paperless documents, DMS-063)
+    path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// The note types the push check knows by their type: SITE-056's private types without the chats. A saved chat is

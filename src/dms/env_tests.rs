@@ -116,14 +116,17 @@ fn delete_document(id: u64) {
     assert!(matches!(r.status, 200 | 204), "delete {id}: {}", r.status);
 }
 
-// spec: DMS-010, DMS-013, DMS-014
+// spec: DMS-010, DMS-013, DMS-014, DMS-028
 #[test]
 #[ignore = "needs tests/paperless-env/paperless-env.sh up"]
 fn dms_013_the_client_checks_the_version_searches_titles_and_lists_names_on_the_real_server() {
     crate::env_lock::hold();
     let dir = test_dir::TestDir::new("dms-env-search");
     let c = client(&dir);
-    c.check_version().unwrap();
+    assert_eq!(c.check_version().unwrap(), 14, "the seed has 14 documents");
+    // Test connection (DMS-028): the version, how many documents the token may read, and who the user is (`/api/ui_settings/`)
+    let found = c.check().unwrap();
+    assert_eq!((found.user.as_str(), found.documents), ("admin", 14), "{found:?}");
     let hits = c.search("Caf", 8).unwrap();
     let cafe = hits.iter().find(|h| h.title == "Café Zürich – Quittung").unwrap_or_else(|| panic!("{hits:?}"));
     assert_eq!(cafe.created, "2024-05-17");

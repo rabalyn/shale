@@ -200,6 +200,7 @@ mod clip_import_tests;
 pub mod conflict;
 #[cfg(test)]
 mod conflict_ui_tests;
+mod dms;
 mod docx_export;
 mod drops;
 #[cfg(all(test, target_os = "linux"))]
@@ -346,6 +347,12 @@ pub enum Modal {
     OutsideFiles {
         text: String,
     },
+    /// the first Paperless document that is to be saved into this vault: allow it? (DMS-043)
+    PaperlessConsent {
+        id: u64,
+        title: String,
+        note: PathBuf,
+    },
     /// an Obsidian canvas is being opened: convert it or open it read-only?
     ConvertCanvas {
         rel: PathBuf,
@@ -389,6 +396,13 @@ pub enum Action {
         heading: Option<String>,
         from: Option<PathBuf>,
         new_tab: bool,
+    },
+    /// a Paperless document was picked into the note: link or download (DMS-039)
+    PaperlessPick {
+        id: u64,
+        title: String,
+        note: PathBuf,
+        flip: bool,
     },
     /// "Copy into the vault": copy the files that the outside links of the note `rel` name (only the
     /// link with this target, or all of them) and point the links at the copies (MEDIA-021)
@@ -3316,6 +3330,11 @@ impl ShaleApp {
                 Action::Open { rel, new_tab } => self.open(&rel, new_tab),
                 Action::OpenFormula { rel } => self.open_formula_on_svg(&rel),
                 Action::OpenLink { target, heading, from, new_tab } => self.open_link(&target, heading, from, new_tab),
+                Action::PaperlessPick { id, title, note, flip } => {
+                    if let Some(ctx) = self.ctx.clone() {
+                        self.dms_pick(id, &title, &note, flip, &ctx);
+                    }
+                }
                 Action::CopyOutside { rel, target } => self.copy_outside(&rel, target),
                 Action::FixLink { note, target, to } => self.fix_link(&note, &target, &to),
                 Action::NewNote { folder } => self.new_untitled(&folder),
@@ -4003,6 +4022,7 @@ impl ShaleApp {
         self.trash_tick(&ctx);
         self.mail_tick(&ctx);
         self.zammad_tick(&ctx);
+        self.dms_tick(&ctx);
         self.notify_tick(&ctx);
         if self.calendar.poll() {
             ui.ctx().request_repaint();
@@ -4137,6 +4157,7 @@ fn links_message(u: &crate::vault::LinkUpdate) -> String {
 pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from: &Path) {
     match a {
         EditorAction::OpenLink { target, heading, new_tab } => app_actions.push(Action::OpenLink { target, heading, from: Some(from.to_path_buf()), new_tab }),
+        EditorAction::PaperlessPick { id, title, flip } => app_actions.push(Action::PaperlessPick { id, title, note: from.to_path_buf(), flip }),
         EditorAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
         EditorAction::OpenDay(day) => app_actions.push(Action::OpenCalendarDay(day)),
         EditorAction::FilesChanged => app_actions.push(Action::Rescan),

@@ -225,7 +225,12 @@ impl LinkAssist {
                     if up_key(i) {
                         self.dms.sel = (self.dms.sel + n - 1) % n;
                     }
-                    // the download of #970 (DMS-039): Alt+Shift+L is taken here, next to the pick
+                    // Alt+Shift+L: this pick does the other one of link and download (DMS-039)
+                    if i.consume_key(Modifiers::ALT | Modifiers::SHIFT, Key::L) {
+                        self.dms.flip = !self.dms.flip;
+                        // Option+Shift+L is a letter on a Mac: not typed
+                        i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
+                    }
                     if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab) {
                         self.dms_pick = Some(self.dms.sel.min(n - 1));
                     }
@@ -646,7 +651,8 @@ impl LinkAssist {
         self.set_cursor_byte(ui, text, start + link.len());
         self.dms.open = false;
         ui.ctx().request_repaint();
-        (true, None)
+        // the app decides link or download from the note and the vault's setting (DMS-039); the link written above is the placeholder
+        (true, Some(EditorAction::PaperlessPick { id: row.id, title: row.title.clone(), flip: std::mem::take(&mut self.dms.flip) }))
     }
 
     /// The headings for a query with a `#` (LINK-016): `Note#fil` or `#fil` (the text being typed,

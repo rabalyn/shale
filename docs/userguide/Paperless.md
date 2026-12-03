@@ -2,12 +2,13 @@
 features:
   - "Paperless-ngx: the server of a vault"
 ---
+![[settings-paperless.png]]
+
 Shale can work with the documents of a [Paperless-ngx](https://docs.paperless-ngx.com) server (version 3.x): find a document while you
 type a note, link to it, keep a copy of its PDF in the vault, and put a file of the vault into Paperless. Back to [[Start here]];
 every setting is in [[Settings reference]].
 
-**What works today:** setting up the server of a vault and testing the connection, and finding a document while you type a note to
-link to it. Copies of the PDF and uploads come step by step and will be described here when they arrive.
+**What works today:** setting up the server of a vault, testing the connection, finding a document while you type a note, and the download of a picked document. Uploads come in the next steps and will be described here when they arrive.
 
 # Set it up
 
@@ -38,6 +39,24 @@ the `[[`: `[Title](https://paperless.example/documents/12/details)`; **Esc** clo
 - If the server cannot be asked, the list shows one muted line, for example **Paperless: token refused**, **Paperless: unreachable**
   or **Paperless: certificate not trusted**; typing goes on. Check the address and token in **Settings → Paperless** ([[Settings reference]]).
 - What the server calls the document (`[`, `]` and line breaks in the title are left out of the link text) is only ever shown as plain text.
+
+# A picked document: link or download
+
+When you pick a document (from the `[[d ` completion), Shale puts a link to it in the note. With
+**download** the link is only a placeholder: when the PDF has arrived, the link in the note becomes a link to the **file in the
+vault** and, next to it, a link back to the document in Paperless, for example
+`[[z_media/2026/12/261202_Rechnung.pdf]] ([Rechnung in Paperless](https://paperless.example/documents/12/details))`.
+
+- **Which one:** the **A picked document** setting decides; a note can say `paperless: link` or `paperless: download` in its front
+  matter, and **Alt+Shift+L** on a pick takes the other one of the two.
+- **Only the archived PDF** is downloaded, never a Word or Excel original. The file is checked from its first bytes, may be at most
+  100 MB, and its name is made from the title (never from what the server says) and saved in the media folder of the vault, like
+  any other attachment.
+- **The first time in a vault Shale asks** whether Paperless documents may be saved there. The answer is kept for that vault on this
+  computer; a no leaves the link. (This question is replaced by the one of the extensions when they arrive.)
+- **Where a copy came from** is recorded in `.shale/paperless.json`, which git sync leaves out by default and holds back from a push until
+  you checked it. Picking the same unchanged document again links the copy that is there instead of saving it twice.
+- If the download fails (a refused token, a document that is gone, a file that is no PDF), the note keeps the link and a message says why.
 
 # One server per vault
 

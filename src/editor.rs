@@ -789,6 +789,12 @@ fn file_name_of(abs: &std::path::Path) -> String {
 
 /// What the editor asks the app to do.
 pub enum EditorAction {
+    /// a document of the Paperless list was picked and its link written: download it when the note or the vault says so (DMS-039)
+    PaperlessPick {
+        id: u64,
+        title: String,
+        flip: bool,
+    },
     OpenLink {
         target: String,
         heading: Option<String>,

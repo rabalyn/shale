@@ -172,6 +172,8 @@ pub(crate) struct Completion {
     pub(crate) sel: usize,
     /// the list was on screen in the last frame
     pub(crate) open: bool,
+    /// Alt+Shift+L was pressed for this pick: the other of link and download (DMS-039)
+    pub(crate) flip: bool,
 }
 
 impl Default for Completion {
@@ -193,6 +195,7 @@ impl Default for Completion {
             error: None,
             sel: 0,
             open: false,
+            flip: false,
         }
     }
 }
@@ -394,7 +397,10 @@ impl Completion {
                 if let Some(line) = self.status_line() {
                     ui.label(RichText::new(line).small().color(p.muted));
                 }
-                ui.label(RichText::new("↑↓ or Ctrl+J/K to move · Enter or click to pick · Esc to close").small().color(p.faint));
+                ui.label(RichText::new("↑↓ or Ctrl+J/K to move · Enter or click to pick · Alt+Shift+L: the other of link and download · Esc to close").small().color(p.faint));
+                if self.flip {
+                    ui.label(RichText::new("This pick does the other one of link and download").small().color(p.muted));
+                }
             });
         });
         clicked

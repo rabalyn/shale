@@ -954,6 +954,29 @@ impl ShaleApp {
                     keep = false;
                 }
             }
+            Modal::PaperlessConsent { id, title, note } => {
+                let (id, title, note) = (*id, title.clone(), note.clone());
+                let resp = crate::dialog::Dialog::new("paperless-consent", "Save Paperless documents in this vault?").width(460.0).show(&ctx, |ui| {
+                    crate::theme::paragraph(ui, "A document you pick from Paperless is to be saved as a PDF in the media folder of this vault, and its link in the note becomes the file.");
+                    crate::theme::hint(ui, "Where each copy came from is recorded in .shale/paperless.json, which git sync leaves out by default. You are asked once for this vault; Settings → Paperless works without it for plain links.");
+                    ui.horizontal(|ui| {
+                        if ui.button(egui::RichText::new("Allow").strong()).clicked() {
+                            match self.vault.as_ref().map(|v| crate::dms::consent::give(&v.root)) {
+                                Some(Ok(())) => self.dms_start(id, &title, &note, &ctx),
+                                Some(Err(e)) => self.toast(format!("The answer could not be kept: {e}")),
+                                None => {}
+                            }
+                            keep = false;
+                        }
+                        if ui.button("Not now").on_hover_text("The note keeps the link to the document in Paperless").clicked() {
+                            keep = false;
+                        }
+                    });
+                });
+                if resp.should_close() {
+                    keep = false;
+                }
+            }
             Modal::OutsideFiles { text } => {
                 // the keyboard belongs to the question, not to the note behind it
                 if let Some(id) = ctx.memory(|m| m.focused()) {

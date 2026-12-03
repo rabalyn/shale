@@ -1,0 +1,97 @@
+//! A picked Paperless document in the window (DMS-037, DMS-039 to DMS-045): the link or the download, the stopgap consent to
+//! write a fetched file into the vault, and the note's placeholder that becomes the file when it arrives.
+
+use super::{Modal, ShaleApp};
+use crate::dms::fetch::{self, Running};
+use crate::dms::settings::Pick;
+use crate::dms::{consent, pick};
+use eframe::egui::Context;
+use std::path::Path;
+use std::sync::mpsc::TryRecvError;
+use std::time::Duration;
+
+impl ShaleApp {
+    /// A document is picked into the note `note` (DMS-039): the text for the cursor is the link to it in Paperless, which is also
+    /// the placeholder of a download. The note's `paperless:` key and the vault's default decide between link and download,
+    /// `flip` (Alt+Shift+L) takes the other one. A download needs the person's consent for this vault once (DMS-043): it is
+    /// asked first, and a no leaves the link. `None`: no server is set up (DMS-030).
+    pub(crate) fn dms_pick(&mut self, id: u64, title: &str, note: &Path, flip: bool, ctx: &Context) -> Option<String> {
+        let settings = self.vdata.settings.paperless.clone();
+        if !settings.is_configured() {
+            return None;
+        }
+        let text = self.notes.get(note).map(|d| d.text.clone()).unwrap_or_default();
+        if pick::effective(&text, settings.pick, flip) == Pick::Download {
+            let given = self.vault.as_ref().is_some_and(|v| consent::given(&v.root));
+            if given {
+                self.dms_start(id, title, note, ctx);
+            } else {
+                self.modal = Some(Modal::PaperlessConsent { id, title: title.to_string(), note: note.to_path_buf() });
+            }
+        }
+        Some(pick::link(&settings.url, id, title))
+    }
+
+    /// Start the download of a document whose link waits in `note` (DMS-040, DMS-045).
+    pub(crate) fn dms_start(&mut self, id: u64, title: &str, note: &Path, ctx: &Context) {
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        let base = self.vdata.settings.paperless.url.clone();
+        let Some(token) = crate::secrets::paperless_secret(&base) else {
+            self.toast("Paperless: there is no token on this computer yet (Settings → Paperless), so the document stays a link".to_string());
+            return;
+        };
+        let c = ctx.clone();
+        match fetch::start(&self.busy, &base, token, id, title, move || c.request_repaint()) {
+            Some(job) => self.dms.downloads.push(Running { id, title: title.to_string(), note: note.to_path_buf(), vault: root, link: pick::link(&base, id, title), base, job }),
+            None => self.toast("This document is being downloaded already".to_string()),
+        }
+    }
+
+    /// Every frame: take in the downloads that have ended (DMS-040).
+    pub(crate) fn dms_tick(&mut self, ctx: &Context) {
+        let mut waiting = Vec::new();
+        for r in std::mem::take(&mut self.dms.downloads) {
+            match r.job.try_recv() {
+                Err(TryRecvError::Empty) => waiting.push(r),
+                Err(TryRecvError::Disconnected) => self.toast("Paperless: the download stopped without an answer".to_string()),
+                Ok(Err(panic)) => self.toast(format!("Paperless: {panic}")),
+                Ok(Ok(Err(e))) => self.toast(format!("Paperless: {e}. The note keeps the link.")),
+                Ok(Ok(Ok(blob))) => self.dms_arrived(&r, blob),
+            }
+        }
+        if !waiting.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+        self.dms.downloads = waiting;
+    }
+
+    /// A file has arrived: into the media folder, its origin recorded, the placeholder of the note replaced (DMS-040 to DMS-042).
+    fn dms_arrived(&mut self, r: &Running, blob: crate::dms::seam::Blob) {
+        let (name, len) = (blob.name.clone(), blob.len);
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()).filter(|root| *root == r.vault) else {
+            // the vault was closed or changed: nothing is written into the one that is open now
+            blob.discard();
+            return;
+        };
+        let saved = match fetch::save(&root, blob, &r.base, r.id, crate::calendar::time::now(), crate::media::local_date()) {
+            Ok(s) => s,
+            Err(e) => {
+                self.toast(format!("Paperless: the file could not be saved ({e}). The note keeps the link."));
+                return;
+            }
+        };
+        let replacement = pick::arrived(&crate::media::link_for(&saved.rel), &r.base, r.id, &r.title);
+        let seen = self.notes.get(&r.note).map(|d| d.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(&r.note)).map(|n| n.text.clone())).unwrap_or_default();
+        let mut replaced = false;
+        self.edit_note_text(&r.note, &seen, |t| {
+            replaced = t.contains(&r.link);
+            replaced.then(|| t.replacen(&r.link, &replacement, 1))
+        });
+        let file = crate::vault::rel_to_string(&saved.rel);
+        self.toast(match (saved.reused, replaced) {
+            (true, true) => format!("Paperless: “{name}” is in the vault already: {file}"),
+            (false, true) => format!("Paperless: saved “{name}” ({} KB) as {file}", len.div_ceil(1024)),
+            (_, false) => format!("Paperless: saved “{name}” as {file}; its link is not in the note any more"),
+        });
+    }
+}

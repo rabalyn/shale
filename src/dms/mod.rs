@@ -9,16 +9,20 @@ pub(crate) mod client;
 #[cfg(test)]
 mod client_tests;
 pub(crate) mod completion;
+pub(crate) mod consent;
 #[cfg(test)]
 mod env_tests;
 #[cfg(test)]
 pub(crate) mod fake_server;
+pub(crate) mod fetch;
 pub mod form;
-// the seam and the transfers have no caller before the completion, the download and the upload (#969, #970, #971): tests only
-#[cfg(test)]
+pub(crate) mod origin;
+pub(crate) mod pick;
 pub(crate) mod seam;
 pub mod settings;
-#[cfg(test)]
 pub(crate) mod transfer;
 #[cfg(test)]
 mod transfer_tests;
+// the upload has no caller before #971: tests only
+#[cfg(test)]
+mod upload;

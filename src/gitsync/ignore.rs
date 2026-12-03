@@ -21,6 +21,8 @@ pub const FILE: &str = ".gitignore";
 /// The folder of the Zammad tickets (ZAM-050) and of their contacts (ZAM-060).
 pub const ZAMMAD_TICKETS: &str = crate::zammad::account::DEFAULT_FOLDER;
 pub const ZAMMAD_CONTACTS: &str = "Zammad-Kontakte";
+/// The record of the Paperless documents that were downloaded into the vault (DMS-042): a file, not a folder (DMS-063).
+pub const PAPERLESS_RECORD: &str = crate::dms::origin::RECORD;
 
 /// Where the folders of the default rules come from: the vault's settings and the global ones.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -64,12 +66,16 @@ impl Sources {
             add(f, "Zammad tickets and their attachments");
         }
         add(&self.chat_archive, "saved chats and their attachments");
+        if let Some(pattern) = file_pattern(PAPERLESS_RECORD) {
+            out.push(DefaultRule { pattern, what: "the record of downloaded Paperless documents" });
+        }
         out
     }
 
     /// The folders of the default rules (vault-relative, no slashes at the ends): what the push check treats as personal.
     pub fn folders(&self) -> Vec<String> {
-        let mut v: Vec<String> = [self.address_books.clone(), vec![ZAMMAD_CONTACTS.into(), ZAMMAD_TICKETS.into(), self.chat_archive.clone()], self.zammad_folders.clone()].concat().iter().filter_map(|f| clean_folder(f)).collect();
+        let mut v: Vec<String> =
+            [self.address_books.clone(), vec![ZAMMAD_CONTACTS.into(), ZAMMAD_TICKETS.into(), self.chat_archive.clone()], self.zammad_folders.clone(), vec![PAPERLESS_RECORD.into()]].concat().iter().filter_map(|f| clean_folder(f)).collect();
         v.sort();
         v.dedup();
         v
