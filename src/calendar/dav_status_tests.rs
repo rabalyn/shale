@@ -407,6 +407,6 @@ fn sec_060_a_confined_curl_reaches_a_public_host_by_its_name() {
     }
     let none = Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() };
     // any answer counts as reached; a name that is not found (curl 6), no connection (7) or a timeout (28) is the failure
-    let got = dav::request_bytes("GET", "https://api.github.com/", &["Accept: application/json"], "", &none, 1 << 20);
+    let got = http_curl::request_bytes("GET", "https://api.github.com/", &["Accept: application/json"], "", &none, 1 << 20);
     assert!(got.is_ok(), "a confined curl reaches the host by its name: {:?}", got.err());
 }
