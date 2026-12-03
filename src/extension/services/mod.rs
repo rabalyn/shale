@@ -14,6 +14,7 @@ pub mod actions;
 pub mod banner;
 pub mod index;
 pub mod notify;
+pub mod panels;
 pub mod propose;
 pub mod sign_in;
 pub mod tasks;
