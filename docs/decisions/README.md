@@ -66,6 +66,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0058](0058-addons-folder.md) | One addons folder for everything a source brings into a vault: no-escape checks, one dated layout (`<YYYY>/<MM>/` and `data/`), the web clipper brought in line, an automatic one-time move of existing vaults (#890) | Accepted |
 | [0059](0059-lfs-for-pdfs-and-pictures.md) | PDFs and pictures go to Git LFS too: the vault's block grows, SVG stays plain, old plain files are left, an older block is refreshed by the next sync, a site repository stays media-only (#930) | Accepted |
 | [0060](0060-ui-tests-of-the-real-window.md) | UI tests of the real window: scenario files, a runner with a report, the podman fence, and the suite runs on demand only, not from land.sh or the Forgejo CI (epic #888, owner decision 2026-12-01) | Accepted |
+| [0061](0061-network-allowlist-and-socket-relay.md) | Each connector and extension reaches only its hosts: an allowlist in the core, redirects followed and addresses pinned by the core, and a socket relay so a confined program has no network of its own | Proposed |
 | [0062](0062-xwiki-export.md) | Export to a stock XWiki through its REST API in XWiki 2.1 syntax: DokuWiki → Shale → XWiki, one space per vault, a changed page is refused and reported, deleted notes are only reported, HTTP Basic over HTTPS (login method open, OPEN-023) | Accepted |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
