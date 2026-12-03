@@ -1558,8 +1558,9 @@ mod tests {
         w.app.tabbar.active = at;
         let tabs = w.app.tabbar.tabs.len();
         assert!(w.app.tabbar.jump_back_target().is_none(), "the closed tab is not a target");
+        let own = w.app.tabbar.tabs[at].back.last().cloned().expect("the drawing's tab has a history of its own (the note it first showed)");
         w.app.go_back();
-        assert_eq!((w.app.tabbar.tabs.len(), shown(&w).1), (tabs, View::Drawing(drawing)), "Back with the origin closed walks the tab's own (empty) history");
+        assert_eq!((w.app.tabbar.tabs.len(), shown(&w)), (tabs, (at, own)), "Back with the origin closed walks the tab's own history");
     }
 
     // spec: NAV-078
