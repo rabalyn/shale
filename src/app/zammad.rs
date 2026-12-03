@@ -54,7 +54,7 @@ impl ShaleApp {
             return;
         }
         // the retention of the tickets rewrites notes: a sync waits until it has ended (ZAM-049)
-        if self.usage.running(crate::data_usage::CacheId::ZammadTickets) {
+        if self.usage.running(crate::data_usage::CacheId::ZAMMAD_TICKETS) {
             return;
         }
         let now = std::time::Instant::now();
@@ -208,7 +208,7 @@ impl ShaleApp {
     pub(super) fn zammad_start(&mut self, ctx: &Context, name: &str, confirmed: bool) {
         let (Some(root), Some(e)) = (self.vault_root(), self.cfg.zammad_accounts.iter().find(|e| e.account.name == name).cloned()) else { return };
         let c = ctx.clone();
-        if self.usage.running(crate::data_usage::CacheId::ZammadTickets) {
+        if self.usage.running(crate::data_usage::CacheId::ZAMMAD_TICKETS) {
             self.toast("The retention of the Zammad tickets is running: try again in a moment".to_string());
             return;
         }

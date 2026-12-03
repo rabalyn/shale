@@ -60,19 +60,19 @@ fn undo_names(p: &Places) -> Vec<String> {
 #[test]
 fn the_undo_histories_are_counted_with_the_age_of_the_oldest_step() {
     let (p, _d) = places_with_caches("undo-stats");
-    assert_eq!(stats(CacheId::UndoHistories, &p), Ok(CacheStats::default()), "no folder, no entries");
+    assert_eq!(stats(CacheId::UNDO_HISTORIES, &p), Ok(CacheStats::default()), "no folder, no entries");
     undo_file(&p, "a", 1, &[5_000, 9_000]);
     undo_file(&p, "b", 1, &[7_000]);
     write(&p.vault.as_ref().unwrap().join(".shale/undo/c.json.broken-2026-10-01-000000"), &[0; 7]);
     write(&p.vault.as_ref().unwrap().join(".shale/undo/other.txt"), b"not ours");
-    let s = stats(CacheId::UndoHistories, &p).unwrap();
+    let s = stats(CacheId::UNDO_HISTORIES, &p).unwrap();
     assert_eq!((s.entries, s.oldest), (3, Some(5_000)), "the files of the cache, the time of the oldest step");
     assert!(s.bytes > 7);
-    assert!(std::path::Path::new(&p.location(CacheId::UndoHistories)).ends_with(std::path::Path::new(".shale").join("undo")), "a folder, shown with the separators of the system");
+    assert!(std::path::Path::new(&p.location(CacheId::UNDO_HISTORIES)).ends_with(std::path::Path::new(".shale").join("undo")), "a folder, shown with the separators of the system");
     let mut none = p.clone();
     none.vault = None;
-    assert_eq!(stats(CacheId::UndoHistories, &none), Ok(CacheStats::default()));
-    assert_eq!(none.location(CacheId::UndoHistories), "(no vault open)");
+    assert_eq!(stats(CacheId::UNDO_HISTORIES, &none), Ok(CacheStats::default()));
+    assert_eq!(none.location(CacheId::UNDO_HISTORIES), "(no vault open)");
 }
 
 // spec: USE-017, USE-022, EDIT-022
@@ -91,7 +91,7 @@ fn the_undo_prune_drops_old_steps_empty_files_and_every_damaged_copy_and_spares_
     write(&dir.join("y.json.broken-2020-01-01-000000-2"), b"{");
     write(&dir.join("other.txt"), b"not ours");
     let r = CacheRetention::default();
-    let freed = prune(CacheId::UndoHistories, &p, &r, now).unwrap();
+    let freed = prune(CacheId::UNDO_HISTORIES, &p, &r, now).unwrap();
     assert_eq!(freed.entries, 4, "one rewritten, one empty file and two damaged copies");
     assert_eq!(undo_names(&p), ["fresh.json", "mixed.json", "newer.json", "other.txt"]);
     let mixed = fs::read_to_string(dir.join("mixed.json")).unwrap();
@@ -101,11 +101,11 @@ fn the_undo_prune_drops_old_steps_empty_files_and_every_damaged_copy_and_spares_
     write(&dir.join("z.json.broken-2026-11-16-000000"), b"{");
     undo_file(&p, "stale", 1, &[old]);
     let forever = CacheRetention { undo_days: None, ..Default::default() };
-    assert_eq!(prune(CacheId::UndoHistories, &p, &forever, now).map(|f| f.entries), Ok(1));
+    assert_eq!(prune(CacheId::UNDO_HISTORIES, &p, &forever, now).map(|f| f.entries), Ok(1));
     assert!(undo_names(&p).contains(&"stale.json".to_string()));
     let mut none = p.clone();
     none.vault = None;
-    assert_eq!(prune(CacheId::UndoHistories, &none, &r, now), Ok(Freed::default()));
+    assert_eq!(prune(CacheId::UNDO_HISTORIES, &none, &r, now), Ok(Freed::default()));
 }
 
 // spec: USE-017, USE-007
@@ -120,7 +120,7 @@ fn the_undo_clear_deletes_histories_and_damaged_copies_only_and_the_live_ones_fo
     write(&dir.join("c.json.broken-2026-11-15-120000"), b"{");
     write(&dir.join("d.json"), b"{ garbage");
     write(&dir.join("other.txt"), b"not ours");
-    assert_eq!(clear(CacheId::UndoHistories, &p, None).map(|f| f.entries), Ok(4));
+    assert_eq!(clear(CacheId::UNDO_HISTORIES, &p, None).map(|f| f.entries), Ok(4));
     assert_eq!(undo_names(&p), ["newer.json", "other.txt"]);
     assert!(newer.exists() && p.vault.as_ref().unwrap().join("Note.md").exists() && p.vault.as_ref().unwrap().join(".shale/tag-words.json").exists());
     // the histories in memory are emptied by the window (app.rs); here: the helper
@@ -133,23 +133,23 @@ fn the_undo_clear_deletes_histories_and_damaged_copies_only_and_the_live_ones_fo
     assert_eq!(live.of(Path::new("n.md")).undo(&mut t), None, "u has nothing to undo");
     let mut none = p.clone();
     none.vault = None;
-    assert_eq!(clear(CacheId::UndoHistories, &none, None), Ok(Freed::default()));
+    assert_eq!(clear(CacheId::UNDO_HISTORIES, &none, None), Ok(Freed::default()));
 }
 
 // spec: USE-007, USE-010, USE-013, USE-014, USE-015, USE-016
 #[test]
 fn each_clear_removes_only_its_own_files_and_never_saved_data() {
     let (p, _d) = places_with_caches("clear");
-    assert_eq!(clear(CacheId::SocialPictures, &p, None), Ok(Freed { bytes: 150, entries: 2 }));
+    assert_eq!(clear(CacheId::SOCIAL_PICTURES, &p, None), Ok(Freed { bytes: 150, entries: 2 }));
     assert!(p.pictures.join("readme.txt").exists(), "a file that is not the cache's own stays");
-    assert_eq!(clear(CacheId::MailBackups, &p, None), Ok(Freed { bytes: 20, entries: 2 }));
-    assert_eq!(clear(CacheId::MailBroken, &p, None), Ok(Freed { bytes: 20, entries: 1 }));
-    assert_eq!(clear(CacheId::TagWords, &p, None), Ok(Freed { bytes: 2, entries: 1 }));
-    assert_eq!(clear(CacheId::DebugLog, &p, None), Ok(Freed { bytes: 30, entries: 1 }));
+    assert_eq!(clear(CacheId::MAIL_BACKUPS, &p, None), Ok(Freed { bytes: 20, entries: 2 }));
+    assert_eq!(clear(CacheId::MAIL_BROKEN, &p, None), Ok(Freed { bytes: 20, entries: 1 }));
+    assert_eq!(clear(CacheId::TAG_WORDS, &p, None), Ok(Freed { bytes: 2, entries: 1 }));
+    assert_eq!(clear(CacheId::DEBUG_LOG, &p, None), Ok(Freed { bytes: 30, entries: 1 }));
     assert_eq!(fs::metadata(&p.debug_log).unwrap().len(), 0, "the log is emptied, not removed (a recording goes on)");
-    assert!(clear(CacheId::MailIndex, &p, None).unwrap_err().contains("not open"), "the rebuild needs the open store");
+    assert!(clear(CacheId::MAIL_INDEX, &p, None).unwrap_err().contains("not open"), "the rebuild needs the open store");
     assert!(p.mail_root.join("acct1/INBOX/7/1.eml").exists() && p.vault.as_ref().unwrap().join("Note.md").exists(), "saved data stays");
-    for id in CacheId::ALL.into_iter().filter(|id| *id != CacheId::MailIndex) {
+    for id in CacheId::all().into_iter().filter(|id| *id != CacheId::MAIL_INDEX) {
         assert_eq!(clear(id, &p, None).map(|f| f.entries), Ok(0), "{id:?}: clearing an empty cache is fine");
     }
 }
@@ -160,9 +160,9 @@ fn the_mail_index_is_rebuilt_through_the_open_store() {
     let (p, _d) = places_with_caches("rebuild");
     let store = crate::mail::store::MailStore::open(&p.mail_root).unwrap();
     assert_eq!(store.reader().unwrap().count_messages().unwrap(), 1, "the file was indexed at the start");
-    let before = stats(CacheId::MailIndex, &p).unwrap();
+    let before = stats(CacheId::MAIL_INDEX, &p).unwrap();
     assert!(before.bytes > 0 && before.entries == 1, "{before:?}");
-    assert_eq!(clear(CacheId::MailIndex, &p, Some((&store, &crate::busy::Cancel::default()))).map(|f| f.entries), Ok(1));
+    assert_eq!(clear(CacheId::MAIL_INDEX, &p, Some((&store, &crate::busy::Cancel::default()))).map(|f| f.entries), Ok(1));
     drop(store);
 }
 
@@ -173,17 +173,17 @@ fn each_prune_follows_its_retention_settings() {
     let now = crate::time::now();
     age(&p.pictures.join("0123456789abcdef.png"), 40);
     let r = CacheRetention::default();
-    assert_eq!(prune(CacheId::SocialPictures, &p, &r, now), Ok(Freed { bytes: 100, entries: 1 }), "older than 30 days");
+    assert_eq!(prune(CacheId::SOCIAL_PICTURES, &p, &r, now), Ok(Freed { bytes: 100, entries: 1 }), "older than 30 days");
     let tiny = CacheRetention { picture_mb: Some(0), debug_log_mb: Some(0), mail_backups: Some(1), broken_days: Some(30), ..Default::default() };
-    assert_eq!(prune(CacheId::SocialPictures, &p, &tiny, now).map(|f| f.entries), Ok(1), "over the size: the oldest go");
-    assert_eq!(prune(CacheId::MailBackups, &p, &tiny, now).map(|f| f.entries), Ok(1));
+    assert_eq!(prune(CacheId::SOCIAL_PICTURES, &p, &tiny, now).map(|f| f.entries), Ok(1), "over the size: the oldest go");
+    assert_eq!(prune(CacheId::MAIL_BACKUPS, &p, &tiny, now).map(|f| f.entries), Ok(1));
     assert!(p.mail_root.join("index.backup-2026-11-02.sqlite").exists(), "the newest stays");
     let late = crate::time::days_from_civil(2026, 11, 15) * 86_400;
-    assert_eq!(prune(CacheId::MailBroken, &p, &r, late).map(|f| f.entries), Ok(0), "damaged copies are kept forever by default");
-    assert_eq!(prune(CacheId::MailBroken, &p, &tiny, late).map(|f| f.entries), Ok(1), "older than 30 days by the date in the name");
-    assert_eq!(prune(CacheId::DebugLog, &p, &r, now).map(|f| f.entries), Ok(0), "under 10 MB");
-    assert_eq!(prune(CacheId::DebugLog, &p, &tiny, now).map(|f| f.entries), Ok(1), "over the limit: emptied");
-    for id in [CacheId::MailIndex, CacheId::TagWords] {
+    assert_eq!(prune(CacheId::MAIL_BROKEN, &p, &r, late).map(|f| f.entries), Ok(0), "damaged copies are kept forever by default");
+    assert_eq!(prune(CacheId::MAIL_BROKEN, &p, &tiny, late).map(|f| f.entries), Ok(1), "older than 30 days by the date in the name");
+    assert_eq!(prune(CacheId::DEBUG_LOG, &p, &r, now).map(|f| f.entries), Ok(0), "under 10 MB");
+    assert_eq!(prune(CacheId::DEBUG_LOG, &p, &tiny, now).map(|f| f.entries), Ok(1), "over the limit: emptied");
+    for id in [CacheId::MAIL_INDEX, CacheId::TAG_WORDS] {
         assert_eq!(prune(id, &p, &tiny, now), Ok(Freed::default()), "{id:?} is kept current");
     }
 }
@@ -205,7 +205,7 @@ fn the_retention_settings_have_defaults_and_take_forever() {
     assert_eq!(back.caches, c.caches);
     let c: crate::config::Config = serde_json::from_str(r#"{"caches": "oops"}"#).unwrap();
     assert_eq!(c.caches, CacheRetention::default(), "a value of the wrong shape loads as the default");
-    for id in CacheId::ALL {
+    for id in CacheId::all() {
         assert_eq!(dialog::fields(id).is_empty(), id.kept_current(), "{id:?}");
     }
 }
@@ -223,10 +223,10 @@ fn values_out_of_range_are_brought_into_it() {
 fn clear_asks_first_only_for_the_mail_index_the_damaged_copies_the_undo_histories_and_the_typst_templates() {
     let d = temp("confirm");
     let mut u = DataUsage::new(Places::in_folder(&d));
-    for id in CacheId::ALL {
+    for id in CacheId::all() {
         u.confirm = None;
         let asked = dialog::clear_clicked(&mut u, id);
-        let slow = matches!(id, CacheId::MailIndex | CacheId::MailBroken | CacheId::UndoHistories | CacheId::TypstPackages | CacheId::ZammadTickets | CacheId::ZammadState | CacheId::MermaidFonts);
+        let slow = matches!(id, CacheId::MAIL_INDEX | CacheId::MAIL_BROKEN | CacheId::UNDO_HISTORIES | CacheId::TYPST_PACKAGES | CacheId::ZAMMAD_TICKETS | CacheId::ZAMMAD_STATE | CacheId::MERMAID_FONTS);
         assert_eq!(asked.is_none(), slow, "{id:?}");
         assert_eq!(u.confirm == Some(id), slow);
         assert_eq!(id.confirm_text().is_some(), slow);
@@ -241,15 +241,15 @@ fn the_cleanup_runs_a_minute_after_the_start_then_daily_and_after_a_setting_sett
     let t0 = u.started;
     let wall = 1_000_000_000;
     assert!(u.due(t0 + Duration::from_secs(30), wall).is_empty(), "not right at the start");
-    let all: Vec<CacheId> = CacheId::ALL.into_iter().filter(|id| !id.kept_current()).collect();
+    let all: Vec<CacheId> = CacheId::all().into_iter().filter(|id| !id.kept_current()).collect();
     assert_eq!(u.due(t0 + START_DELAY, wall), all);
     assert_eq!(u.record.last_run, Some(wall));
     assert!(u.due(t0 + START_DELAY + Duration::from_secs(5), wall).is_empty(), "once");
     assert_eq!(u.due(t0 + START_DELAY + EVERY, wall + 86_400), all, "and again a day later");
-    u.setting_changed(CacheId::DebugLog);
+    u.setting_changed(CacheId::DEBUG_LOG);
     let now = Instant::now();
     assert!(u.due(now, wall).is_empty(), "not while the value is still being changed");
-    assert_eq!(u.due(now + SETTLE, wall), [CacheId::DebugLog]);
+    assert_eq!(u.due(now + SETTLE, wall), [CacheId::DEBUG_LOG]);
     // a restart within the 24 hours: no cleanup at the start
     let mut again = DataUsage::new(Places::in_folder(&d));
     again.record.last_run = Some(wall);
@@ -262,9 +262,9 @@ fn the_cleanup_runs_a_minute_after_the_start_then_daily_and_after_a_setting_sett
 fn a_clear_runs_in_the_background_once_and_is_recorded_across_restarts() {
     let (p, d) = places_with_caches("record");
     let mut u = DataUsage::new(p.clone());
-    assert!(u.start(CacheId::SocialPictures, Kind::Clear, &CacheRetention::default(), None, || {}));
-    assert!(!u.start(CacheId::SocialPictures, Kind::Clear, &CacheRetention::default(), None, || {}), "never twice at once");
-    assert!(u.running(CacheId::SocialPictures));
+    assert!(u.start(CacheId::SOCIAL_PICTURES, Kind::Clear, &CacheRetention::default(), None, || {}));
+    assert!(!u.start(CacheId::SOCIAL_PICTURES, Kind::Clear, &CacheRetention::default(), None, || {}), "never twice at once");
+    assert!(u.running(CacheId::SOCIAL_PICTURES));
     let mut done = vec![];
     for _ in 0..200 {
         done.extend(u.poll(|| {}));
@@ -273,14 +273,14 @@ fn a_clear_runs_in_the_background_once_and_is_recorded_across_restarts() {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(done, [Finished { id: CacheId::SocialPictures, kind: Kind::Clear, result: Ok(Freed { bytes: 150, entries: 2 }) }]);
+    assert_eq!(done, [Finished { id: CacheId::SOCIAL_PICTURES, kind: Kind::Clear, result: Ok(Freed { bytes: 150, entries: 2 }) }]);
     assert!(finished_text(&done[0]).contains("150 bytes freed"), "{}", finished_text(&done[0]));
-    assert!(!u.running(CacheId::SocialPictures));
+    assert!(!u.running(CacheId::SOCIAL_PICTURES));
     let again = DataUsage::new(p.clone());
-    let last = &again.record.caches[&CacheId::SocialPictures];
+    let last = &again.record.caches[&CacheId::SOCIAL_PICTURES];
     assert_eq!((last.kind, last.freed), (Kind::Clear, Some(Freed { bytes: 150, entries: 2 })));
-    assert!(again.record.text(CacheId::SocialPictures, last.at + 7_200).starts_with("cleared 2 hours ago: 2 entries"), "{}", again.record.text(CacheId::SocialPictures, last.at + 7_200));
-    assert_eq!(again.record.text(CacheId::DebugLog, 0), "never cleaned");
+    assert!(again.record.text(CacheId::SOCIAL_PICTURES, last.at + 7_200).starts_with("cleared 2 hours ago: 2 entries"), "{}", again.record.text(CacheId::SOCIAL_PICTURES, last.at + 7_200));
+    assert_eq!(again.record.text(CacheId::DEBUG_LOG, 0), "never cleaned");
     // a broken record is kept aside and counts as "never"
     fs::write(&p.cleanup_file, b"{ nope").unwrap();
     let broken = DataUsage::new(p.clone());
@@ -329,13 +329,13 @@ fn saved_counts_the_vault_by_kind_its_largest_parts_and_the_data_outside() {
     assert!(u.saved.is_none() && u.any_running());
     for _ in 0..200 {
         u.poll(|| {});
-        if u.saved.is_some() && u.stats.len() == CacheId::ALL.len() {
+        if u.saved.is_some() && u.stats.len() == CacheId::all().len() {
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(u.saved.as_ref().is_some_and(|s| s.is_ok()));
-    assert_eq!(u.stats[&CacheId::SocialPictures], Ok(CacheStats { bytes: 150, entries: 2, oldest: u.stats[&CacheId::SocialPictures].as_ref().unwrap().oldest, due: 0 }));
+    assert_eq!(u.stats[&CacheId::SOCIAL_PICTURES], Ok(CacheStats { bytes: 150, entries: 2, oldest: u.stats[&CacheId::SOCIAL_PICTURES].as_ref().unwrap().oldest, due: 0 }));
     assert!(u.total().unwrap() >= 150 + 20 + 20 + 30);
 }
 
@@ -384,7 +384,7 @@ fn dataflow_data_usage_scan() {
 fn dataflow_data_usage_clear() {
     let (p, _d) = places_with_caches("dataflow-clear");
     let flow = crate::dataflow::record(|| {
-        assert_eq!(clear(CacheId::SocialPictures, &p, None).map(|f| f.entries), Ok(2));
+        assert_eq!(clear(CacheId::SOCIAL_PICTURES, &p, None).map(|f| f.entries), Ok(2));
     });
     crate::dataflow::verify(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/data-usage.md"), "data_usage_clear", &crate::dataflow::render_mermaid(&flow));
 }
@@ -397,7 +397,7 @@ fn dataflow_data_usage_prune() {
     age(&p.pictures.join("0123456789abcdef.png"), 90);
     let now = crate::time::now();
     let flow = crate::dataflow::record(|| {
-        assert_eq!(prune(CacheId::SocialPictures, &p, &r, now).map(|f| f.entries), Ok(1));
+        assert_eq!(prune(CacheId::SOCIAL_PICTURES, &p, &r, now).map(|f| f.entries), Ok(1));
     });
     crate::dataflow::verify(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/data-usage.md"), "data_usage_prune", &crate::dataflow::render_mermaid(&flow));
 }
@@ -472,21 +472,21 @@ fn a_clear_and_a_prune_are_tasks_with_a_text_each_and_a_prune_waits_to_be_listed
     let mut u = DataUsage::new(p);
     u.busy = busy.clone();
     let retention = CacheRetention::default();
-    assert!(u.start(CacheId::SocialPictures, Kind::Clear, &retention, None, || {}));
-    assert!(u.start(CacheId::PostIndex, Kind::Prune, &retention, None, || {}), "another cache goes next to it");
-    assert!(!u.start(CacheId::SocialPictures, Kind::Prune, &retention, None, || {}), "the same cache never twice, and a refused start leaves no task");
-    let clear = busy.info(&CacheId::SocialPictures.key()).expect("a clear is a task");
-    let prune = busy.info(&CacheId::PostIndex.key()).expect("a prune is a task");
+    assert!(u.start(CacheId::SOCIAL_PICTURES, Kind::Clear, &retention, None, || {}));
+    assert!(u.start(CacheId::POST_INDEX, Kind::Prune, &retention, None, || {}), "another cache goes next to it");
+    assert!(!u.start(CacheId::SOCIAL_PICTURES, Kind::Prune, &retention, None, || {}), "the same cache never twice, and a refused start leaves no task");
+    let clear = busy.info(&CacheId::SOCIAL_PICTURES.key()).expect("a clear is a task");
+    let prune = busy.info(&CacheId::POST_INDEX.key()).expect("a prune is a task");
     assert_eq!((clear.label.as_str(), clear.cancellable), ("Clearing the social pictures…", false));
     assert_eq!((prune.label.as_str(), prune.cancellable), ("Cleaning up the social post index…", false));
     // the clock is given: a clear is the person's own action and is listed at once, the cleanup that runs on its own after two seconds
     let at = clear.started.max(prune.started);
     assert_eq!(busy.list_at(at).iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["Clearing the social pictures…"]);
     assert_eq!(busy.list_at(at + LISTED_AFTER).len(), 2);
-    assert_eq!(CacheId::MailIndex.working_text(Kind::Clear), "Rebuilding the mail index…");
+    assert_eq!(CacheId::MAIL_INDEX.working_text(Kind::Clear), "Rebuilding the mail index…");
     finish(&mut u);
-    assert!(busy.list_at(at + Duration::from_secs(60)).is_empty() && !busy.is_running(&CacheId::SocialPictures.key()), "the tasks end with their jobs");
-    assert!(u.start(CacheId::SocialPictures, Kind::Clear, &retention, None, || {}), "free again");
+    assert!(busy.list_at(at + Duration::from_secs(60)).is_empty() && !busy.is_running(&CacheId::SOCIAL_PICTURES.key()), "the tasks end with their jobs");
+    assert!(u.start(CacheId::SOCIAL_PICTURES, Kind::Clear, &retention, None, || {}), "free again");
     finish(&mut u);
 }
 
@@ -515,23 +515,23 @@ fn usage_027_the_pictures_from_the_web_are_a_cache_of_their_own_with_their_own_r
     write(&p.web_pictures.join("00000000000000aa.png"), &[1; 70]);
     write(&p.web_pictures.join("00000000000000bb.jpg"), &[1; 30]);
     write(&p.web_pictures.join("notes.txt"), b"not of the cache");
-    assert!(CacheId::ALL.contains(&CacheId::WebPictures) && CacheId::WebPictures.name() == "Pictures from the web");
-    assert_eq!(stats(CacheId::WebPictures, &p).map(|s| (s.bytes, s.entries)), Ok((100, 2)), "only its own files");
-    assert_eq!(stats(CacheId::SocialPictures, &p).map(|s| s.entries), Ok(2), "the pictures of the feed are not counted with them");
+    assert!(CacheId::all().contains(&CacheId::WEB_PICTURES) && CacheId::WEB_PICTURES.name() == "Pictures from the web");
+    assert_eq!(stats(CacheId::WEB_PICTURES, &p).map(|s| (s.bytes, s.entries)), Ok((100, 2)), "only its own files");
+    assert_eq!(stats(CacheId::SOCIAL_PICTURES, &p).map(|s| s.entries), Ok(2), "the pictures of the feed are not counted with them");
     assert_eq!(CacheRetention::default().web_picture_days, Some(30));
     assert_eq!(CacheRetention::default().web_picture_mb, Some(200));
     // a prune follows its own settings: 40 days old goes, and the size limit takes the oldest
     let now = crate::time::now();
     age(&p.web_pictures.join("00000000000000aa.png"), 40);
-    assert_eq!(prune(CacheId::WebPictures, &p, &CacheRetention::default(), now), Ok(Freed { bytes: 70, entries: 1 }));
+    assert_eq!(prune(CacheId::WEB_PICTURES, &p, &CacheRetention::default(), now), Ok(Freed { bytes: 70, entries: 1 }));
     let tiny = CacheRetention { web_picture_mb: Some(0), ..Default::default() };
-    assert_eq!(prune(CacheId::WebPictures, &p, &tiny, now).map(|f| f.entries), Ok(1));
+    assert_eq!(prune(CacheId::WEB_PICTURES, &p, &tiny, now).map(|f| f.entries), Ok(1));
     write(&p.web_pictures.join("00000000000000cc.png"), &[1; 10]);
-    assert_eq!(clear(CacheId::WebPictures, &p, None), Ok(Freed { bytes: 10, entries: 1 }));
+    assert_eq!(clear(CacheId::WEB_PICTURES, &p, None), Ok(Freed { bytes: 10, entries: 1 }));
     assert!(p.web_pictures.join("notes.txt").exists(), "a file that is not the cache's own stays");
-    assert_eq!(stats(CacheId::SocialPictures, &p).map(|s| s.entries), Ok(2), "the feed's pictures stay");
+    assert_eq!(stats(CacheId::SOCIAL_PICTURES, &p).map(|s| s.entries), Ok(2), "the feed's pictures stay");
     // the row has its two settings
-    assert_eq!(super::dialog::fields(CacheId::WebPictures).len(), 2);
+    assert_eq!(super::dialog::fields(CacheId::WEB_PICTURES).len(), 2);
 }
 
 // spec: USE-028
@@ -539,22 +539,22 @@ fn usage_027_the_pictures_from_the_web_are_a_cache_of_their_own_with_their_own_r
 fn usage_028_the_typst_templates_are_a_cache_of_folders_that_asks_before_it_is_cleared_and_has_no_retention() {
     let d = temp("typst-packages");
     let p = Places::in_folder(&d);
-    assert!(CacheId::ALL.contains(&CacheId::TypstPackages) && CacheId::TypstPackages.name() == "Typst templates");
-    assert_eq!(stats(CacheId::TypstPackages, &p).map(|s| (s.bytes, s.entries)), Ok((0, 0)), "nothing installed");
-    assert_eq!(clear(CacheId::TypstPackages, &p, None), Ok(Freed::default()), "nothing to clear");
+    assert!(CacheId::all().contains(&CacheId::TYPST_PACKAGES) && CacheId::TYPST_PACKAGES.name() == "Typst templates");
+    assert_eq!(stats(CacheId::TYPST_PACKAGES, &p).map(|s| (s.bytes, s.entries)), Ok((0, 0)), "nothing installed");
+    assert_eq!(clear(CacheId::TYPST_PACKAGES, &p, None), Ok(Freed::default()), "nothing to clear");
     for (path, n) in [("preview/a/1.0.0/typst.toml", 10), ("preview/a/1.0.0/src/lib.typ", 20), ("preview/b/2.0.0/typst.toml", 5)] {
         let file = p.typst_packages.join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, vec![b'x'; n]).unwrap();
     }
-    assert_eq!(stats(CacheId::TypstPackages, &p).map(|s| (s.bytes, s.entries)), Ok((35, 3)), "every file of every depth");
-    assert!(p.location(CacheId::TypstPackages).ends_with("typst-packages"));
+    assert_eq!(stats(CacheId::TYPST_PACKAGES, &p).map(|s| (s.bytes, s.entries)), Ok((35, 3)), "every file of every depth");
+    assert!(p.location(CacheId::TYPST_PACKAGES).ends_with("typst-packages"));
     // downloaded on request: no retention, no scheduled prune, and a clear asks first
-    assert!(CacheId::TypstPackages.kept_current() && dialog::fields(CacheId::TypstPackages).is_empty());
-    assert_eq!(prune(CacheId::TypstPackages, &p, &CacheRetention::default(), 0), Ok(Freed::default()));
-    assert!(stats(CacheId::TypstPackages, &p).unwrap().bytes == 35, "a prune keeps it");
-    assert!(CacheId::TypstPackages.confirm_text().is_some_and(|t| t.contains("Install")));
-    assert_eq!(clear(CacheId::TypstPackages, &p, None), Ok(Freed { bytes: 35, entries: 3 }));
+    assert!(CacheId::TYPST_PACKAGES.kept_current() && dialog::fields(CacheId::TYPST_PACKAGES).is_empty());
+    assert_eq!(prune(CacheId::TYPST_PACKAGES, &p, &CacheRetention::default(), 0), Ok(Freed::default()));
+    assert!(stats(CacheId::TYPST_PACKAGES, &p).unwrap().bytes == 35, "a prune keeps it");
+    assert!(CacheId::TYPST_PACKAGES.confirm_text().is_some_and(|t| t.contains("Install")));
+    assert_eq!(clear(CacheId::TYPST_PACKAGES, &p, None), Ok(Freed { bytes: 35, entries: 3 }));
     assert!(!p.typst_packages.exists());
 }
 
@@ -563,20 +563,20 @@ fn usage_028_the_typst_templates_are_a_cache_of_folders_that_asks_before_it_is_c
 fn usage_035_the_mermaid_fonts_are_a_cache_of_the_font_copies_that_is_made_again_and_has_no_retention() {
     let d = temp("mermaid-fonts");
     let p = Places::in_folder(&d);
-    assert!(CacheId::ALL.contains(&CacheId::MermaidFonts) && CacheId::MermaidFonts.name() == "Mermaid fonts");
-    assert_eq!(stats(CacheId::MermaidFonts, &p).map(|s| (s.bytes, s.entries)), Ok((0, 0)), "nothing measured yet");
+    assert!(CacheId::all().contains(&CacheId::MERMAID_FONTS) && CacheId::MERMAID_FONTS.name() == "Mermaid fonts");
+    assert_eq!(stats(CacheId::MERMAID_FONTS, &p).map(|s| (s.bytes, s.entries)), Ok((0, 0)), "nothing measured yet");
     for (name, n) in [("a.font", 100), ("a.meta", 1), ("b.font", 200), ("b.meta", 1)] {
         let file = crate::mermaid::fonts::font_cache(&p.mermaid).join(name);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, vec![b'x'; n]).unwrap();
     }
-    assert_eq!(stats(CacheId::MermaidFonts, &p).map(|s| (s.bytes, s.entries)), Ok((302, 4)));
-    assert_eq!(p.location(CacheId::MermaidFonts), crate::mermaid::fonts::font_cache(&p.mermaid).display().to_string());
-    assert!(CacheId::MermaidFonts.kept_current() && dialog::fields(CacheId::MermaidFonts).is_empty(), "no retention setting");
-    assert_eq!(prune(CacheId::MermaidFonts, &p, &CacheRetention::default(), 0), Ok(Freed::default()), "the scheduled cleanup keeps it");
-    assert!(CacheId::MermaidFonts.confirm_text().is_some_and(|t| t.contains("made again")));
-    assert_eq!(clear(CacheId::MermaidFonts, &p, None), Ok(Freed { bytes: 302, entries: 4 }));
-    assert_eq!(stats(CacheId::MermaidFonts, &p).map(|s| s.entries), Ok(0));
+    assert_eq!(stats(CacheId::MERMAID_FONTS, &p).map(|s| (s.bytes, s.entries)), Ok((302, 4)));
+    assert_eq!(p.location(CacheId::MERMAID_FONTS), crate::mermaid::fonts::font_cache(&p.mermaid).display().to_string());
+    assert!(CacheId::MERMAID_FONTS.kept_current() && dialog::fields(CacheId::MERMAID_FONTS).is_empty(), "no retention setting");
+    assert_eq!(prune(CacheId::MERMAID_FONTS, &p, &CacheRetention::default(), 0), Ok(Freed::default()), "the scheduled cleanup keeps it");
+    assert!(CacheId::MERMAID_FONTS.confirm_text().is_some_and(|t| t.contains("made again")));
+    assert_eq!(clear(CacheId::MERMAID_FONTS, &p, None), Ok(Freed { bytes: 302, entries: 4 }));
+    assert_eq!(stats(CacheId::MERMAID_FONTS, &p).map(|s| s.entries), Ok(0));
 }
 
 // spec: CHAT-427, CHAT-424
@@ -786,20 +786,20 @@ fn zammad_places(tag: &str) -> (Places, test_dir::TestDir) {
 #[test]
 fn usage_029_the_zammad_tickets_are_a_cache_row_with_retention_settings_a_count_of_what_is_due_and_a_clear_that_only_runs_the_retention() {
     let (p, _d) = zammad_places("zammad-row");
-    let s = stats(CacheId::ZammadTickets, &p).unwrap();
+    let s = stats(CacheId::ZAMMAD_TICKETS, &p).unwrap();
     assert_eq!((s.entries, s.due), (2, 1), "{s:?}");
     assert!(s.bytes > 60 && s.oldest.is_some());
-    assert!(!CacheId::ZammadTickets.kept_current() && CacheId::ZammadTickets.clear_is_prune() && CacheId::ZammadTickets.confirm_text().is_some());
-    let labels: Vec<_> = dialog::fields(CacheId::ZammadTickets).iter().map(|f| f.label).collect();
+    assert!(!CacheId::ZAMMAD_TICKETS.kept_current() && CacheId::ZAMMAD_TICKETS.clear_is_prune() && CacheId::ZAMMAD_TICKETS.confirm_text().is_some());
+    let labels: Vec<_> = dialog::fields(CacheId::ZAMMAD_TICKETS).iter().map(|f| f.label).collect();
     assert_eq!(labels, ["Keep tickets for", "Fetch tickets updated within"]);
     // off by default: the scheduled cleanup and a Clear do nothing; confirmed, they run the retention and move the old note to the trash
     let mut r = CacheRetention::default();
-    assert_eq!(prune(CacheId::ZammadTickets, &p, &r, 1_795_000_000), Ok(Freed::default()));
+    assert_eq!(prune(CacheId::ZAMMAD_TICKETS, &p, &r, 1_795_000_000), Ok(Freed::default()));
     r.zammad_months = Some(12);
-    assert_eq!(prune(CacheId::ZammadTickets, &p, &r, 1_795_000_000), Ok(Freed::default()), "not confirmed");
+    assert_eq!(prune(CacheId::ZAMMAD_TICKETS, &p, &r, 1_795_000_000), Ok(Freed::default()), "not confirmed");
     r.zammad_confirmed = true;
     let mut u = DataUsage::new(p.clone());
-    assert!(u.start(CacheId::ZammadTickets, Kind::Clear, &r, None, || {}));
+    assert!(u.start(CacheId::ZAMMAD_TICKETS, Kind::Clear, &r, None, || {}));
     for _ in 0..300 {
         if !u.poll(|| {}).is_empty() {
             break;
@@ -808,7 +808,7 @@ fn usage_029_the_zammad_tickets_are_a_cache_row_with_retention_settings_a_count_
     }
     let vault = p.vault.clone().unwrap();
     assert!(!vault.join("Zammad-Tickets/2024/01/100 Old.md").exists() && vault.join("Zammad-Tickets/2026/11/200 New.md").exists());
-    assert!(CacheId::ALL.iter().filter(|id| !id.kept_current()).any(|id| *id == CacheId::ZammadTickets), "the scheduled cleanup prunes it");
+    assert!(CacheId::all().iter().filter(|id| !id.kept_current()).any(|id| *id == CacheId::ZAMMAD_TICKETS), "the scheduled cleanup prunes it");
     // the settings: range, sanitize and the defaults
     let mut r = CacheRetention { zammad_months: Some(9999), zammad_fetch_months: Some(0), ..Default::default() };
     dialog::sanitize(&mut r);
@@ -822,15 +822,15 @@ fn usage_030_the_zammad_sync_state_is_a_cache_that_clear_empties_and_the_retired
     let p = Places::in_folder(&d);
     write(&p.zammad_state.join("Work-aaaaaaaa-0123456789.json"), &[1; 30]);
     write(&p.zammad_state.join("Work-aaaaaaaa-0123456789.retired.json"), &[2; 20]);
-    assert!(CacheId::ZammadState.kept_current() && dialog::fields(CacheId::ZammadState).is_empty());
-    let s = stats(CacheId::ZammadState, &p).unwrap();
+    assert!(CacheId::ZAMMAD_STATE.kept_current() && dialog::fields(CacheId::ZAMMAD_STATE).is_empty());
+    let s = stats(CacheId::ZAMMAD_STATE, &p).unwrap();
     assert_eq!((s.bytes, s.entries), (30, 1));
     let saved = scan::outside(&p);
     let retired = saved.iter().find(|l| l.label == scan::ZAMMAD_RETIRED_LABEL).expect("a line for the retired tickets");
     assert_eq!((retired.files, retired.bytes), (1, 20));
-    assert_eq!(clear(CacheId::ZammadState, &p, None), Ok(Freed { bytes: 30, entries: 1 }));
+    assert_eq!(clear(CacheId::ZAMMAD_STATE, &p, None), Ok(Freed { bytes: 30, entries: 1 }));
     assert!(p.zammad_state.join("Work-aaaaaaaa-0123456789.retired.json").exists());
-    assert_eq!(prune(CacheId::ZammadState, &p, &CacheRetention::default(), 0), Ok(Freed::default()));
+    assert_eq!(prune(CacheId::ZAMMAD_STATE, &p, &CacheRetention::default(), 0), Ok(Freed::default()));
 }
 
 // spec: DEV-007, USE-029, USE-030
@@ -850,7 +850,7 @@ fn dev_007_the_demo_of_the_data_usage_has_made_up_zammad_tickets_and_a_sync_stat
     let s = crate::zammad::retention::survey(&vault, &p.zammad.accounts, Some((12, crate::config::ZammadAction::Delete)), now);
     assert_eq!((s.entries, s.due), (5, 2), "five ticket notes, two of them older than a year: {s:?}");
     assert!(s.bytes > 450_000, "the files of two tickets count too: {s:?}");
-    let sync_state = stats(CacheId::ZammadState, &p).unwrap();
+    let sync_state = stats(CacheId::ZAMMAD_STATE, &p).unwrap();
     assert_eq!(sync_state.entries, 1, "the state of the account's sync");
     let saved = scan::saved(&p);
     assert_eq!(saved.zammad.map(|l| l.files), Some(7), "five notes and the two files of their folders");

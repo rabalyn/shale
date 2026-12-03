@@ -741,10 +741,10 @@ fn nav_028_import_keeps_import_and_cancel_in_view_in_a_short_window() {
 fn nav_028_data_usage_keeps_refresh_and_the_clear_question_in_view_in_a_short_window() {
     let mut p = P::new("footer-usage", &[]);
     p.app.open_data_usage();
-    let id = crate::data_usage::CacheId::MailIndex;
+    let id = crate::data_usage::CacheId::MAIL_INDEX;
     p.app.usage.confirm = Some(id);
     let yes = format!("Yes, {}", id.clear_label().to_lowercase());
-    let last = crate::data_usage::CacheId::ALL.last().expect("caches").name();
+    let last = crate::data_usage::CacheId::all().last().expect("caches").name();
     footer_in_a_short_window(&mut p, 420.0, "data-usage", last, &["Refresh", &yes, "Cancel"]);
     // the answer works from the footer: Cancel drops the question, the dialog stays
     p.click(Show::Modals, "Cancel");

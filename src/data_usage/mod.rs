@@ -2,6 +2,7 @@
 //! and the caches it may throw away, each with one clear and one prune routine, retention
 //! settings and a daily cleanup.
 //!
+//! - [`caches`]: the registry of caches (EXT-045): each cache with how it is measured, cleared and pruned.
 //! - [`scan`]: counts the vault and the person's data outside it (background job).
 //! - [`files`]: helpers for caches that are plain files.
 //! - [`cleanup`]: when each cache was last cleared or pruned, and when the next cleanup is due.
@@ -10,6 +11,7 @@
 //! The clear and prune routines of a cache live in the module that owns it (`image_cache`,
 //! `social::post_index`, `mail_store`, `tagwords`); [`clear`] and [`prune`] only pick the one.
 
+pub mod caches;
 pub mod cleanup;
 pub mod dialog;
 pub mod files;
@@ -27,117 +29,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// One cache (USE-010…USE-017), in the order the dialog lists them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CacheId {
-    SocialPictures,
-    WebPictures,
-    PostIndex,
-    MailIndex,
-    MailBackups,
-    MailBroken,
-    TagWords,
-    UndoHistories,
-    DebugLog,
-    TypstPackages,
-    /// the ticket notes of the Zammad accounts with their retention (USE-029, ZAM-046)
-    ZammadTickets,
-    /// the sync state of the Zammad accounts on this computer (USE-030, ZAM-031)
-    ZammadState,
-    /// the copies of the system fonts that the Mermaid layout helper measured text with (USE-035, MERM-021)
-    MermaidFonts,
-}
-
-impl CacheId {
-    pub const ALL: [CacheId; 13] = [
-        CacheId::SocialPictures,
-        CacheId::WebPictures,
-        CacheId::PostIndex,
-        CacheId::MailIndex,
-        CacheId::MailBackups,
-        CacheId::MailBroken,
-        CacheId::TagWords,
-        CacheId::UndoHistories,
-        CacheId::DebugLog,
-        CacheId::TypstPackages,
-        CacheId::ZammadTickets,
-        CacheId::ZammadState,
-        CacheId::MermaidFonts,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            CacheId::SocialPictures => "Social pictures",
-            CacheId::WebPictures => "Pictures from the web",
-            CacheId::PostIndex => "Social post index",
-            CacheId::MailIndex => "Mail index",
-            CacheId::MailBackups => "Mail index backups",
-            CacheId::MailBroken => "Damaged mail index copies",
-            CacheId::TagWords => "Tag words",
-            CacheId::UndoHistories => "Undo histories",
-            CacheId::DebugLog => "Input debug log",
-            CacheId::TypstPackages => "Typst templates",
-            CacheId::ZammadTickets => "Zammad tickets",
-            CacheId::ZammadState => "Zammad sync state",
-            CacheId::MermaidFonts => "Mermaid fonts",
-        }
-    }
-
-    /// The label of the button (the mail index is built again, not just emptied).
-    pub fn clear_label(self) -> &'static str {
-        match self {
-            CacheId::MailIndex => "Rebuild",
-            CacheId::ZammadTickets => "Clean up now",
-            _ => "Clear",
-        }
-    }
-
-    /// What Clear does, shown before a clear that is slow or cannot be undone (USE-008); None:
-    /// the cache is cleared at once.
-    pub fn confirm_text(self) -> Option<&'static str> {
-        match self {
-            CacheId::MailIndex => Some(
-                "The mail index is built again from the message files. This can take a while for a big mailbox; meanwhile mail does not sync. No message file is touched. Read and flagged marks come back with the next sync; local sent copies you chose to keep here may be listed again.",
-            ),
-            CacheId::MailBroken => Some("The damaged copies of the mail index are deleted. They cannot be made again; Shale never needs them, they were kept in case you want to look into them."),
-            CacheId::UndoHistories => Some("The undo history of every note of this vault is deleted, with the damaged copies of history files. u has nothing to undo afterwards, in the open notes too. They cannot be made again."),
-            CacheId::MermaidFonts => Some("The copies of the fonts that Mermaid diagrams were measured with are deleted. They are made again from the fonts of your system when a diagram is drawn next."),
-            CacheId::TypstPackages => Some("The Typst template packages that were downloaded are deleted. A template is downloaded again when you press Install in the PDF dialog."),
-            CacheId::ZammadTickets => Some("The retention runs now: ticket notes older than the limit are moved to the vault's trash or anonymized, as the setting says, and nothing younger is touched. Git history and backups keep the older copies. Nothing happens while the retention is off or not confirmed."),
-            CacheId::ZammadState => Some("What this computer remembers of the Zammad syncs is deleted: the next run of every account is a first run that asks Zammad for all the tickets of its queries again (a note that is the same is not rewritten). The tickets that the retention deleted stay retired."),
-            _ => None,
-        }
-    }
-
-    /// The task of a clear or prune of this cache: one at a time per cache (USE-007, JOB-005).
-    /// The rebuild of the mail index is the task of the mail view (JOB-016, `MAIL_REBUILD`), with Cancel.
-    pub fn key(self) -> crate::busy::Key {
-        match self {
-            CacheId::MailIndex => crate::mail::ui::MAIL_REBUILD,
-            _ => crate::busy::Key::new("data-usage-clear").with(&(self as u64).to_string()),
-        }
-    }
-
-    /// What a clear or prune of this cache does, as the text of its task (JOB-004).
-    pub fn working_text(self, kind: Kind) -> String {
-        match (self, kind) {
-            (CacheId::MailIndex, Kind::Clear) => "Rebuilding the mail index…".to_string(),
-            (_, Kind::Clear) => format!("Clearing the {}…", self.name().to_lowercase()),
-            (_, Kind::Prune) => format!("Cleaning up the {}…", self.name().to_lowercase()),
-        }
-    }
-
-    /// The caches with no retention setting: they mirror current data (USE-020).
-    pub fn kept_current(self) -> bool {
-        matches!(self, CacheId::MailIndex | CacheId::TagWords | CacheId::TypstPackages | CacheId::ZammadState | CacheId::MermaidFonts)
-    }
-
-    /// The caches whose Clear is the prune: Clear never removes more than the retention allows (the notes of the person, USE-029).
-    pub fn clear_is_prune(self) -> bool {
-        self == CacheId::ZammadTickets
-    }
-}
+pub use caches::CacheId;
 
 /// Size, number of entries and the oldest entry of a cache.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -220,30 +112,7 @@ impl Places {
 
     /// Where the cache lives, for the dialog.
     pub fn location(&self, id: CacheId) -> String {
-        let p = match id {
-            CacheId::SocialPictures => self.pictures.clone(),
-            CacheId::WebPictures => self.web_pictures.clone(),
-            CacheId::PostIndex => self.post_index.clone().unwrap_or_else(|| PathBuf::from("(in memory)")),
-            CacheId::MailIndex => self.mail_root.join("index.sqlite"),
-            CacheId::MailBackups => self.mail_root.join("index.backup-<date>.sqlite"),
-            CacheId::MailBroken => self.mail_root.join("index.sqlite.broken-<date>"),
-            CacheId::TagWords => self.vault.as_ref().map(|v| crate::import::tagwords::file_in(v)).unwrap_or_else(|| PathBuf::from("(no vault open)")),
-            CacheId::UndoHistories => self.vault.as_ref().map(|v| crate::device_local::local_dir(v).join("undo")).unwrap_or_else(|| PathBuf::from("(no vault open)")),
-            CacheId::DebugLog => self.debug_log.clone(),
-            CacheId::TypstPackages => self.typst_packages.clone(),
-            CacheId::ZammadTickets => {
-                let mut folders: Vec<&str> = self.zammad.accounts.iter().map(|a| a.folder.as_str()).collect();
-                folders.dedup();
-                match (&self.vault, folders.is_empty()) {
-                    (Some(v), false) => PathBuf::from(folders.iter().map(|f| v.join(f).display().to_string()).collect::<Vec<_>>().join(", ")),
-                    (None, _) => PathBuf::from("(no vault open)"),
-                    (_, true) => PathBuf::from("(no Zammad account)"),
-                }
-            }
-            CacheId::ZammadState => self.zammad_state.clone(),
-            CacheId::MermaidFonts => crate::mermaid::fonts::font_cache(&self.mermaid),
-        };
-        p.display().to_string()
+        (id.descriptor().location)(self).display().to_string()
     }
 }
 
@@ -263,41 +132,7 @@ fn file_entry(path: &std::path::Path) -> Vec<files::FileEntry> {
 
 /// Size, entries and age of a cache (a background job).
 pub fn stats(id: CacheId, places: &Places) -> Result<CacheStats, String> {
-    Ok(match id {
-        CacheId::SocialPictures => files::stats(&crate::image_cache::cache_files(&places.pictures)),
-        CacheId::WebPictures => files::stats(&crate::image_cache::cache_files(&places.web_pictures)),
-        CacheId::PostIndex => match &places.post_index {
-            Some(p) => crate::social::post_index::stats_file(p)?,
-            None => CacheStats::default(),
-        },
-        CacheId::MailIndex => {
-            let base = places.mail_root.join("index.sqlite");
-            let bytes = ["", "-wal", "-shm"].iter().filter_map(|e| std::fs::metadata(format!("{}{e}", base.display())).ok()).map(|m| m.len()).sum();
-            let entries = if base.exists() { crate::mail::db::open_reader(&base).ok().and_then(|c| c.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0)).ok()).unwrap_or(0) as u64 } else { 0 };
-            CacheStats { bytes, entries, oldest: None, due: 0 }
-        }
-        CacheId::MailBackups => files::stats(&crate::mail::store::backup_files(&places.mail_root)),
-        CacheId::MailBroken => files::stats(&crate::mail::store::broken_files(&places.mail_root)),
-        CacheId::TagWords => match &places.vault {
-            Some(v) => files::stats(&file_entry(&crate::import::tagwords::file_in(v))),
-            None => CacheStats::default(),
-        },
-        CacheId::UndoHistories => match &places.vault {
-            Some(v) => crate::undo::stats_of_files(v),
-            None => CacheStats::default(),
-        },
-        CacheId::DebugLog => files::stats(&file_entry(&places.debug_log)),
-        CacheId::TypstPackages => files::tree_stats(&places.typst_packages),
-        CacheId::ZammadTickets => match &places.vault {
-            Some(v) => {
-                let s = crate::zammad::retention::survey(v, &places.zammad.accounts, places.zammad.months.map(|m| (m, places.zammad.action)), crate::time::now());
-                CacheStats { bytes: s.bytes, entries: s.entries, oldest: s.oldest, due: s.due }
-            }
-            None => CacheStats::default(),
-        },
-        CacheId::ZammadState => files::stats(&zammad_state_files(&places.zammad_state)),
-        CacheId::MermaidFonts => files::tree_stats(&crate::mermaid::fonts::font_cache(&places.mermaid)),
-    })
+    (id.descriptor().stats)(places)
 }
 
 /// The sync state files of the Zammad accounts (not the retired ids next to them, which are saved data, USE-030).
@@ -307,40 +142,10 @@ fn zammad_state_files(dir: &std::path::Path) -> Vec<files::FileEntry> {
 
 /// Empty a cache (USE-010…USE-017). The mail index needs its open store (it is rebuilt by
 /// the store's writer); the window resets what it holds in memory when the result arrives.
-pub fn clear(id: CacheId, places: &Places, mail: Option<(&MailStore, &Cancel)>) -> Result<Freed, String> {
+pub fn clear(id: CacheId, places: &Places, mail: caches::MailCtx) -> Result<Freed, String> {
     let _flow = tracing::info_span!("flow.data_usage_clear", peer = "app").entered();
     let _step = tracing::info_span!("flow.data_usage_clear.remove_files", peer = "disk").entered();
-    match id {
-        CacheId::SocialPictures => files::remove(&crate::image_cache::cache_files(&places.pictures)),
-        CacheId::WebPictures => files::remove(&crate::image_cache::cache_files(&places.web_pictures)),
-        CacheId::PostIndex => match &places.post_index {
-            Some(p) => crate::social::post_index::clear_file(p),
-            None => Ok(Freed::default()),
-        },
-        CacheId::MailIndex => {
-            let (store, cancel) = mail.ok_or("the mail store is not open")?;
-            let before = stats(id, places)?.bytes;
-            let n = store.rebuild_index(cancel).map_err(|e| e.0)?.ok_or(REBUILD_CANCELLED)?;
-            let after = stats(id, places)?.bytes;
-            Ok(Freed { bytes: before.saturating_sub(after), entries: n as u64 })
-        }
-        CacheId::MailBackups => files::remove(&crate::mail::store::backup_files(&places.mail_root)),
-        CacheId::MailBroken => files::remove(&crate::mail::store::broken_files(&places.mail_root)),
-        CacheId::TagWords => match &places.vault {
-            Some(v) => files::remove(&file_entry(&crate::import::tagwords::file_in(v))),
-            None => Ok(Freed::default()),
-        },
-        CacheId::UndoHistories => match &places.vault {
-            Some(v) => crate::undo::clear_files(v),
-            None => Ok(Freed::default()),
-        },
-        CacheId::DebugLog => empty_log(&places.debug_log),
-        CacheId::TypstPackages => files::tree_clear(&places.typst_packages),
-        // (the ticket notes are never cleared: `start` runs the retention for their Clear, USE-029)
-        CacheId::ZammadTickets => Ok(Freed::default()),
-        CacheId::ZammadState => files::remove(&zammad_state_files(&places.zammad_state)),
-        CacheId::MermaidFonts => files::tree_clear(&crate::mermaid::fonts::font_cache(&places.mermaid)),
-    }
+    (id.descriptor().clear)(places, mail)
 }
 
 /// What a rebuild of the mail index that Cancel stopped reports (USE-012).
@@ -361,41 +166,7 @@ fn mb(n: Option<u32>) -> Option<u64> {
 pub fn prune(id: CacheId, places: &Places, r: &CacheRetention, now: i64) -> Result<Freed, String> {
     let _flow = tracing::info_span!("flow.data_usage_prune", peer = "app").entered();
     let _step = tracing::info_span!("flow.data_usage_prune.remove_files", peer = "disk").entered();
-    match id {
-        CacheId::SocialPictures => {
-            let all = crate::image_cache::cache_files(&places.pictures);
-            files::remove(&files::over_limits(&all, now, r.picture_days, mb(r.picture_mb), None))
-        }
-        CacheId::WebPictures => {
-            let all = crate::image_cache::cache_files(&places.web_pictures);
-            files::remove(&files::over_limits(&all, now, r.web_picture_days, mb(r.web_picture_mb), None))
-        }
-        CacheId::PostIndex => match &places.post_index {
-            Some(p) => crate::social::post_index::prune_file(p, r.post_days, r.posts_per_account, now),
-            None => Ok(Freed::default()),
-        },
-        CacheId::MailBackups => {
-            let all = crate::mail::store::backup_files(&places.mail_root);
-            files::remove(&files::over_limits(&all, now, None, None, r.mail_backups.map(u64::from)))
-        }
-        CacheId::MailBroken => {
-            let all = crate::mail::store::broken_files(&places.mail_root);
-            files::remove(&files::over_limits(&all, now, r.broken_days, None, None))
-        }
-        CacheId::UndoHistories => match &places.vault {
-            Some(v) => crate::undo::prune_files(v, now.max(0) as u64, r.undo_days),
-            None => Ok(Freed::default()),
-        },
-        CacheId::DebugLog => match (file_entry(&places.debug_log).first(), mb(r.debug_log_mb)) {
-            (Some(f), Some(limit)) if f.bytes > limit => empty_log(&places.debug_log),
-            _ => Ok(Freed::default()),
-        },
-        CacheId::ZammadTickets => match &places.vault {
-            Some(v) => crate::zammad::retention::run(v, &places.zammad.accounts, &places.zammad_state, r, now),
-            None => Ok(Freed::default()),
-        },
-        CacheId::MailIndex | CacheId::TagWords | CacheId::TypstPackages | CacheId::ZammadState | CacheId::MermaidFonts => Ok(Freed::default()),
-    }
+    (id.descriptor().prune)(places, r, now)
 }
 
 /// Made-up cache files for `--screenshot … --view data-usage` (the places are temporary there).
@@ -619,7 +390,7 @@ impl DataUsage {
     fn refresh_stats(&mut self, notify: impl Fn() + Send + 'static) {
         let places = self.places.clone();
         self.stats_job = None;
-        self.stats_job = self.busy.begin_listed_after(count_caches(), "Measuring the caches…", LISTED_AFTER).map(|task| (crate::jobs::spawn(move || CacheId::ALL.iter().map(|id| (*id, stats(*id, &places))).collect(), notify), task));
+        self.stats_job = self.busy.begin_listed_after(count_caches(), "Measuring the caches…", LISTED_AFTER).map(|task| (crate::jobs::spawn(move || CacheId::all().iter().map(|id| (*id, stats(*id, &places))).collect(), notify), task));
     }
 
     /// Whether a clear or prune of this cache runs (its button is disabled, USE-007).
@@ -683,7 +454,7 @@ impl DataUsage {
         if scheduled {
             self.last_cleanup = Some(now);
             self.record.last_run = Some(wall);
-            out.extend(CacheId::ALL.iter().filter(|id| !id.kept_current()));
+            out.extend(CacheId::all().iter().filter(|id| !id.kept_current()));
         }
         out.sort();
         out.dedup();
@@ -703,7 +474,7 @@ impl DataUsage {
             if let Ok(r) = rx.try_recv() {
                 match r {
                     Ok(v) => self.stats.extend(v),
-                    Err(e) => self.stats = CacheId::ALL.iter().map(|id| (*id, Err(e.clone()))).collect(),
+                    Err(e) => self.stats = CacheId::all().iter().map(|id| (*id, Err(e.clone()))).collect(),
                 }
                 self.stats_job = None;
             }
@@ -743,17 +514,19 @@ impl DataUsage {
 pub fn finished_text(f: &Finished) -> String {
     let name = f.id.name();
     match (&f.result, f.kind, f.id) {
-        (Err(e), Kind::Clear, CacheId::MailIndex) if e == REBUILD_CANCELLED => format!("Mail index: {e}."),
-        (Err(e), Kind::Clear, CacheId::ZammadTickets) => format!("{name}: the retention failed: {e}"),
+        (Err(e), Kind::Clear, CacheId::MAIL_INDEX) if e == REBUILD_CANCELLED => format!("Mail index: {e}."),
+        (Err(e), Kind::Clear, CacheId::ZAMMAD_TICKETS) => format!("{name}: the retention failed: {e}"),
         (Err(e), Kind::Clear, _) => format!("{name}: could not {}: {e}", f.id.clear_label().to_lowercase()),
         (Err(e), Kind::Prune, _) => format!("{name}: the cleanup failed: {e}"),
-        (Ok(fr), Kind::Clear, CacheId::MailIndex) => format!("Mail index rebuilt from the message files: {} message(s).", fr.entries),
-        (Ok(fr), _, CacheId::ZammadTickets) => format!("{name}: the retention handled {} ticket{} ({}).", fr.entries, if fr.entries == 1 { "" } else { "s" }, human_bytes(fr.bytes)),
+        (Ok(fr), Kind::Clear, CacheId::MAIL_INDEX) => format!("Mail index rebuilt from the message files: {} message(s).", fr.entries),
+        (Ok(fr), _, CacheId::ZAMMAD_TICKETS) => format!("{name}: the retention handled {} ticket{} ({}).", fr.entries, if fr.entries == 1 { "" } else { "s" }, human_bytes(fr.bytes)),
         (Ok(fr), Kind::Clear, _) => format!("{name} cleared: {} freed.", human_bytes(fr.bytes)),
         (Ok(fr), Kind::Prune, _) => format!("{name}: cleanup removed {} entr{} ({}).", fr.entries, if fr.entries == 1 { "y" } else { "ies" }, human_bytes(fr.bytes)),
     }
 }
 
+#[cfg(test)]
+mod caches_tests;
 #[cfg(test)]
 mod usage_gap_tests;
 #[cfg(test)]

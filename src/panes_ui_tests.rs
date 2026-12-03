@@ -481,6 +481,34 @@ fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     assert_eq!(again.pane_bar(0).active, 1);
 }
 
+// spec: EXT-046
+#[test]
+fn ext_046_a_tab_of_a_view_that_is_not_registered_is_saved_again_where_it_was() {
+    let mut w = W::new("views-parked");
+    let tab = |v: &str| crate::vault_state::SavedTab { view: Some(v.into()), ..Default::default() };
+    let mut ext = tab("mail-extra/inbox");
+    ext.other.insert("mail-extra".into(), serde_json::json!({"folder": "INBOX"}));
+    let panes = vec![
+        crate::vault_state::SavedPane { tabs: vec![tab("calendar"), ext.clone(), tab("tasks"), tab("kanban")], active: 2, ..Default::default() },
+        crate::vault_state::SavedPane { tabs: vec![tab("graph"), ext.clone()], active: 0, ..Default::default() },
+    ];
+    w.app.vdata.state.panes = panes.clone();
+    w.app.vdata.save().unwrap();
+    let mut again = reopen(&w);
+    let mut hl = Headless::new();
+    hl.frames(&mut again, 4);
+    let kinds = |a: &ShaleApp, p: usize| a.pane_bar(p).tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>();
+    assert_eq!(kinds(&again, 0), vec![View::Calendar, View::Tasks], "nothing is shown for them");
+    assert_eq!(kinds(&again, 1), vec![View::Graph]);
+    let saved = again.saved_panes();
+    // (a tab that is shown saves the place of its view; the tabs that were not restored come back as they were)
+    let views = |p: &crate::vault_state::SavedPane| p.tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>();
+    assert_eq!(views(&saved[0]), views(&panes[0]), "the first pane keeps its tabs in their places");
+    assert_eq!(views(&saved[1]), views(&panes[1]), "the second pane keeps its tabs in their places");
+    assert_eq!((&saved[0].tabs[1], &saved[0].tabs[3], &saved[1].tabs[1]), (&panes[0].tabs[1], &panes[0].tabs[3], &panes[1].tabs[1]), "a tab that was not restored is saved unchanged");
+    assert_eq!((saved[0].active, saved[1].active), (2, 0), "the open tab is still the open one");
+}
+
 // spec: NAV-038
 #[test]
 fn a_selection_behind_the_end_of_a_note_that_shrank_on_disk_is_kept_inside_it() {

@@ -37,12 +37,12 @@ fn chat_111_a_chat_tab_is_saved_with_its_room_and_comes_back_only_while_its_acco
     assert!(serde_json::from_str::<SavedTab>("{\"file\":\"a.md\"}").unwrap().chat.is_none(), "old files load");
     // restored into a window that has the account
     let before = app.tabbar.tabs.len();
-    app.restore_pane_tabs(&SavedPane { tabs: vec![back.clone()], ..Default::default() });
+    app.restore_pane_tabs(&SavedPane { tabs: vec![back.clone()], ..Default::default() }, 0);
     assert_eq!(app.tabbar.tabs.len(), before + 1);
     assert_eq!(app.tabbar.tabs[app.tabbar.active].view, View::Chat(Some(chat)));
     // the account is gone: the tab is not brought back
     app.cfg.chat_accounts.clear();
-    app.restore_pane_tabs(&SavedPane { tabs: vec![back], ..Default::default() });
+    app.restore_pane_tabs(&SavedPane { tabs: vec![back], ..Default::default() }, 0);
     assert_eq!(app.tabbar.tabs.len(), before + 1);
 }
 
