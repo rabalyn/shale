@@ -1,0 +1,22 @@
+//! The host side of the extension API (ADR-0056, step 3; EXT-001, EXT-002, EXT-005, EXT-007, EXT-022): it runs one
+//! extension (a source, an engine or a sink) over the Shale Source Protocol, as a helper process `shale-source-<id>`
+//! or as a source inside the binary (EXT-008), checks everything the extension sends, and keeps it running.
+//!
+//! * [`launch`]: how a link to an extension is made (a child process with a cleaned environment and its own
+//!   working folder, or an in-process source).
+//! * [`check`]: the pure checks of EXT-005 (every incoming message) and EXT-007 (`x-` features).
+//! * [`supervise`]: the pure timing rules of EXT-002 (backoff, crash loop, idle).
+//! * [`host`]: the [`Host`](host::Host), a handle for the UI thread over one supervisor thread; nothing in it blocks
+//!   the caller, and it calls a waker when there is something to read.
+//!
+//! No sandbox and no UI yet: the sandbox wraps the spawn in [`launch::ProcessLauncher::command`] (#993), and the
+//! banner of a crash loop is drawn from [`host::Status::CrashLoop`] later. Nothing outside the tests starts a Host
+//! yet (the first extension does), so the module is built for tests only, like the rest of the unused-so-far code.
+
+pub mod check;
+pub mod host;
+pub mod launch;
+pub mod supervise;
+
+#[cfg(test)]
+mod tests;

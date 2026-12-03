@@ -53,7 +53,7 @@ impl<R: Read, W: Write> FakeHost<R, W> {
     }
 }
 
-/// The extension's side: answers `ssp/hello` and `sync` with canned data, and refuses every other method.
+/// The extension's side: answers `ssp/hello`, `ssp/ping` and `sync` with canned data, and refuses every other method.
 pub struct FakeSource {
     pub hello: Hello,
     /// The batches `sync` sends, each with the `new_token` it ends at.
@@ -94,6 +94,7 @@ impl FakeSource {
                 },
                 Err(e) => Message::err(r.id, RpcError::new(INVALID_PARAMS, e.to_string())),
             },
+            methods::PING => Message::ok(r.id, serde_json::json!({})),
             methods::SYNC => match serde_json::from_value::<SyncParams>(r.params) {
                 Ok(p) => {
                     let after = p.token.as_ref().and_then(|t| self.canned.iter().position(|c| c.new_token.as_ref() == Some(t))).map_or(0, |i| i + 1);

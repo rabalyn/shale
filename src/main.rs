@@ -74,6 +74,9 @@ mod embed_size;
 mod env_lock;
 #[cfg(all(test, unix))]
 mod env_lock_tests;
+// the host of the extension API (EXT-001, ADR-0056): nothing starts an extension yet, so only the tests build it
+#[cfg(test)]
+mod extension;
 mod file_picker;
 mod find;
 mod find_bar;

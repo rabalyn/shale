@@ -28,6 +28,8 @@ path = "src/main.rs"
 eframe = "0.37"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# the host side of the extension API speaks this (EXT-003, ADR-0056)
+shale-source-protocol = { path = "crates/shale-source-protocol" }
 dirs = "6"
 # the match engine of find and replace (EDIT-133): linear-time search, Unicode case folding
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
