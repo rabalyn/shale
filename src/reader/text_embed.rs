@@ -16,9 +16,19 @@ pub(super) fn show(ui: &mut Ui, vault: &Vault, host: &Path, l: &LinkSpan, look: 
             Embed::Notice(_) => (l.target.trim().to_string(), None, ui.auto_id_with(("text-embed", &l.target))),
         };
         let caption = format!("{name}{}", part.map(|p| format!(" › {p}")).unwrap_or_default());
-        if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(caption).small().color(theme::palette().link))).on_hover_text("Open the file").clicked() {
-            *out = Some(ReaderAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: false });
-        }
+        ui.horizontal(|ui| {
+            if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(caption).small().color(theme::palette().link))).on_hover_text("Open the file in a tab").clicked() {
+                *out = Some(ReaderAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: false });
+            }
+            // the source is shown, never run: a page or a script is opened by the system's program from here (EDIT-205)
+            if let Embed::Code(c) = &embed {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::clickable::pointer(ui.small_button("Open")).on_hover_text("Open with the system's program").clicked() {
+                        *out = Some(ReaderAction::OpenInProgram(c.rel.clone()));
+                    }
+                });
+            }
+        });
         match &embed {
             Embed::Code(c) => crate::text_view::paint::code_block(ui, c, look.0 * 0.9, id),
             Embed::Notice(words) => {

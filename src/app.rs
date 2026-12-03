@@ -372,6 +372,8 @@ pub enum Action {
     ExportFolder(PathBuf),
     /// show a file or folder of the vault in the system's file manager; the empty path is the vault (VAULT-050)
     RevealInFileBrowser(PathBuf),
+    /// open a file of the vault with the system's program (EDIT-205)
+    OpenInProgram(PathBuf),
     Open {
         rel: PathBuf,
         new_tab: bool,
@@ -3283,6 +3285,13 @@ impl ShaleApp {
                 Action::ExportDocx(rel) => self.open_docx_export_dialog(&rel),
                 Action::ExportFolder(dir) => self.open_export_folder_dialog(&dir),
                 Action::RevealInFileBrowser(rel) => self.reveal_in_file_browser(&rel),
+                Action::OpenInProgram(rel) => {
+                    if let Some(v) = &self.vault {
+                        if let Err(e) = crate::opener::open_vault_file(&v.abs(&rel), &v.root) {
+                            self.toast(e);
+                        }
+                    }
+                }
                 Action::Rescan => self.rescan(),
                 Action::Toast(m) => self.toast(m),
                 Action::OpenUrl(url) => {
@@ -4082,6 +4091,7 @@ pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from
         ReaderAction::DeclareType { key, ty } => app_actions.push(Action::DeclareType { rel: from.to_path_buf(), key, ty }),
         ReaderAction::ToggleCallout { offset, to } => app_actions.push(Action::FoldCallout { rel: from.to_path_buf(), offset, to }),
         ReaderAction::OpenFile(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
+        ReaderAction::OpenInProgram(rel) => app_actions.push(Action::OpenInProgram(rel)),
         ReaderAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
         ReaderAction::OpenDay(day) => app_actions.push(Action::OpenCalendarDay(day)),
         ReaderAction::CopyOutside(target) => app_actions.push(Action::CopyOutside { rel: from.to_path_buf(), target: Some(target) }),

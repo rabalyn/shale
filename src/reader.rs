@@ -66,6 +66,8 @@ pub enum ReaderAction {
         to: crate::callout::Fold,
     },
     OpenFile(PathBuf),
+    /// the file in the system's program (the Open button of an embedded text file, EDIT-205)
+    OpenInProgram(PathBuf),
     /// A web link: open in the default browser.
     OpenUrl(String),
     /// A date of a property card: show this day (a day number, `calendar::time`) in the calendar (EDIT-108).

@@ -11,6 +11,8 @@ fn code(n: usize) -> String {
     (1..=n).map(|i| format!("fn f{i}() {{}}\n")).collect()
 }
 
+const HTML: &str = "<!doctype html>\n<p class=\"a\">Hello <b>there</b></p>\n";
+
 /// Is a text painted at `p` in the middle of the window, where the note or the file is?
 fn in_main(p: &Pos2) -> bool {
     p.x > 300.0 && p.x < 1200.0 && p.y > 70.0 && p.y < 860.0
@@ -28,6 +30,7 @@ impl W {
         std::fs::write(dir.join("Host.md"), host).unwrap();
         std::fs::write(dir.join("script.rs"), code(200)).unwrap();
         std::fs::write(dir.join("blob.txt"), b"\0\0\0binary").unwrap();
+        std::fs::write(dir.join("page.html"), HTML).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.live_preview = true;
         app.cfg.date_prefix_new_notes = false;
@@ -151,4 +154,18 @@ fn edit_205_the_editor_draws_the_embed_in_its_rendered_state_and_shows_the_link_
     let gutter = |n: &str| w.hl.text.iter().find(|(t, p)| t == n && p.x < 400.0 && p.y > 200.0).map(|(_, p)| p.y).unwrap_or_else(|| panic!("line {n} in the gutter: {:?}", w.hl.text));
     let block = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("fn f5()")).unwrap().1.y;
     assert!(gutter("4") - gutter("3") > block - gutter("3") + 40.0, "the line after the embed is below the block and its caption: {} {} {block}", gutter("3"), gutter("4"));
+}
+
+// spec: EDIT-205, VAULT-061
+#[test]
+fn edit_205_an_embedded_html_file_shows_its_highlighted_source_and_an_open_button() {
+    let mut w = W::new("html", "![[page.html]]\n\nafter\n");
+    w.note(true);
+    w.shows("<p class=");
+    assert!(w.painted("Hello <b>there</b>"), "the source as text, not a rendered page: {:?}", w.hl.text);
+    assert!(w.painted("page.html"), "the name above it");
+    assert!(w.painted("Open"), "the button for the system's program: {:?}", w.hl.text);
+    let word = super::kind::language_of("page.html");
+    assert_eq!(word, "html");
+    assert!(!super::paint::spans(&word, HTML).spans.is_empty(), "the source is highlighted by the language of its extension");
 }
