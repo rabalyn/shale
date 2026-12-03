@@ -88,6 +88,10 @@ impl ShaleApp {
                     self.vdata.settings.zammad.last_sync = crate::time::now();
                     self.save_config();
                 }
+                // the contacts book the sync wrote into is an address book of the vault from now on (ZAM-060)
+                if r.new_book && self.vault_root().as_deref() == Some(d.root.as_path()) && self.vdata.settings.add_zammad_book() {
+                    self.save_config();
+                }
                 if r.failed_run() {
                     let why = r.stopped.clone().or_else(|| r.errors.first().cloned()).unwrap_or_default();
                     self.toast(format!("Zammad “{name}”: {why}"));

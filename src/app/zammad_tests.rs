@@ -67,6 +67,31 @@ fn zam_044_only_the_computer_that_the_vault_names_syncs_and_the_others_never_con
     assert_eq!(f.requests().len(), asked);
 }
 
+// spec: ZAM-060, ZAM-061
+#[test]
+fn zam_060_the_sync_adds_the_zammad_contacts_book_to_the_vault_once() {
+    let f = fake(2);
+    {
+        let mut g = f.state.lock().unwrap();
+        g.users.insert(5, json!({"id": 5, "firstname": "Max", "lastname": "Mustermann", "login": "max", "email": "max@kunde.example", "created_at": "2026-10-05T09:00:00.000Z"}));
+        for t in g.tickets.iter_mut() {
+            t["customer_id"] = json!(5);
+        }
+    }
+    let (mut app, _d) = test_app("zammad-book");
+    app.cfg.zammad_accounts = vec![entry(&f, "Work")];
+    app.vdata.settings.zammad.sync_device = crate::gitsync::host_name();
+    let own = app.vdata.settings.books();
+    assert!(own.iter().all(|b| b.kind == crate::vault_state::BookKind::Own));
+    let mut hl = Headless::new();
+    hl.settle(&mut app);
+    let books = app.vdata.settings.books();
+    assert_eq!(books.len(), own.len() + 1, "{books:?}");
+    assert_eq!(books.iter().filter(|b| b.kind == crate::vault_state::BookKind::Zammad).map(|b| b.folder.as_str()).collect::<Vec<_>>(), ["Zammad-Kontakte"]);
+    assert_eq!(books[..own.len()], own[..], "the person's own books stay as they were, first");
+    assert!(app.vault.as_ref().unwrap().root.join("addons/Zammad-Kontakte/2026/10/Max Mustermann.md").exists());
+}
+
 // spec: ZAM-030, ZAM-035
 #[test]
 fn zam_035_a_failed_run_is_told_once_in_a_message_and_a_run_without_a_query_does_not_start() {
