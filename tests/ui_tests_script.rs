@@ -35,6 +35,9 @@ for ((i = 0; i < ${#args[@]}; i++)); do
     esac
 done
 for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[$i]}" != --result ] || result=${args[$((i + 1))]}; done
+for ((i = 0; i < ${#args[@]}; i++)); do
+    case ${args[$i]} in *:/seed/mail-oauth.json:ro) echo "seed $(cat "${args[$i]%%:/seed/mail-oauth.json:ro}")" >> "$FAKE_LOG" ;; esac
+done
 [ -z "$vault" ] || { echo "vault $(cd "$vault" && ls -A | tr '\n' ' ')" >> "$FAKE_LOG"; touch "$vault/changed-by-the-run"; }
 [ "$1" != image ] || { [ -z "$FAKE_IMAGE_FAILS" ] || exit 1; exit 0; }
 [ "$1" != net ] || exit 0
@@ -91,7 +94,7 @@ impl Rig {
         }
         executable(&dir.join("bin/ui-env.sh"), FAKE_UI_ENV);
         for stack in ["mail", "caldav", "forgejo"] {
-            executable(&dir.join(format!("bin/{stack}.sh")), &format!("#!/usr/bin/env bash\necho \"{stack} $*\" >> \"$FAKE_LOG\"\ncase \"$1 {stack}\" in \"up $FAKE_UP_FAILS\"|\"reset $FAKE_RESET_FAILS\") exit 1 ;; esac\n"));
+            executable(&dir.join(format!("bin/{stack}.sh")), &format!("#!/usr/bin/env bash\necho \"{stack} $*\" >> \"$FAKE_LOG\"\ncase \"$1 {stack}\" in \"up $FAKE_UP_FAILS\"|\"reset $FAKE_RESET_FAILS\") exit 1 ;; esac\n[ \"$1\" != oauth-token ] || echo '{{\"refresh_token\":\"fake-refresh\",\"access_token\":\"fake-access\"}}'\n"));
         }
         // the engine: `ps --filter label=com.docker.compose.project=<project>` names a container when running/<project> exists
         executable(
@@ -169,7 +172,7 @@ impl Rig {
 
     /// The calls of the stack stand-ins, in order: `mail up`.
     fn stack_calls(&self) -> Vec<String> {
-        self.log().into_iter().filter(|l| !l.starts_with("ui-env ") && !l.starts_with("vault ") && !l.starts_with("answer ") && !l.starts_with("links: ")).collect()
+        self.log().into_iter().filter(|l| !l.starts_with("ui-env ") && !l.starts_with("vault ") && !l.starts_with("seed ") && !l.starts_with("answer ") && !l.starts_with("links: ")).collect()
     }
 
     fn report(&self, file: &str) -> String {
@@ -431,6 +434,55 @@ fn dev_101_a_config_file_is_seeded_into_the_profile_and_a_wrong_one_is_exit_2() 
         assert_eq!(out.status.code(), Some(2), "{line}: {}", stderr(&out));
         assert!(stderr(&out).contains(want), "{line}: {want} missing in {}", stderr(&out));
         assert!(rig.fence_calls().is_empty(), "{line}: nothing runs");
+    }
+}
+
+// spec: DEV-115
+#[test]
+fn dev_115_a_mail_oauth_scenario_gets_a_token_of_the_stack_seeded_read_only_and_may_have_it_revoked() {
+    let rig = Rig::new("oauth-seed");
+    rig.conf(
+        "one",
+        "[alpha]\nsteps = expect:@A\nspec = AAA-001\nstacks = mail\nmail-oauth = acct-1 oauth@shale.test\n\n[beta]\nsteps = expect:@B\nspec = AAA-002\nstacks = mail\nmail-oauth = acct-1 oauth@shale.test\nmail-oauth-revoked = yes\n\n[gamma]\nsteps = expect:@C\nspec = AAA-003\nstacks = mail\n",
+    );
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let calls = rig.fence_calls();
+    assert_eq!(calls.len(), 3);
+    for call in &calls[..2] {
+        assert!(call.contains("/seed/mail-oauth.json:ro") && call.contains("--mount ") && call.contains("--env SHALE_SEED_MAIL_OAUTH=/seed/mail-oauth.json"), "read-only, at a fixed place, and named in the environment: {call}");
+        assert!(!call.contains("fake-refresh"), "the token is in the file, never in the arguments: {call}");
+    }
+    assert!(!calls[2].contains("mail-oauth"), "a scenario without the key seeds nothing: {}", calls[2]);
+    // what the file held: the account and the refresh token the stack gave (a compact JSON object)
+    let seeds: Vec<String> = rig.log().into_iter().filter(|l| l.starts_with("seed ")).collect();
+    assert_eq!(seeds, [r#"seed {"account":"acct-1","refresh_token":"fake-refresh"}"#; 2]);
+    // the token is made for each run, and the provider is restarted after it, before the run, when the scenario says revoked
+    assert_eq!(rig.stack_calls(), ["mail up", "mail oauth-token oauth@shale.test", "mail oauth-token oauth@shale.test", "mail revoke", "mail down"]);
+    let log = rig.log();
+    let revoke = log.iter().position(|l| l == "mail revoke").unwrap();
+    let beta = log.iter().position(|l| l.starts_with("ui-env run ") && l.contains("--keys expect:@B")).unwrap();
+    assert!(revoke < beta, "revoked before the run starts");
+}
+
+// spec: DEV-115
+#[test]
+fn dev_115_the_mail_oauth_keys_are_checked_before_anything_runs() {
+    let cases = [
+        ("stacks = mail\nmail-oauth = onlyone", "mail-oauth 'onlyone' is not '<account id> <user name>'"),
+        ("stacks = mail\nmail-oauth = a b c", "mail-oauth 'a b c' is not"),
+        ("stacks = mail\nmail-oauth = a/b oauth@shale.test", "mail-oauth 'a/b oauth@shale.test' is not"),
+        ("stacks = mail\nmail-oauth = a oauth@shale.test\nmail-oauth-revoked = maybe", "mail-oauth-revoked is yes or no, not 'maybe'"),
+        ("mail-oauth = a oauth@shale.test", "has mail-oauth but not the stack mail"),
+        ("stacks = mail\nmail-oauth-revoked = yes", "mail-oauth-revoked without mail-oauth"),
+    ];
+    for (lines, want) in cases {
+        let rig = Rig::new("oauth-bad");
+        rig.conf("bad", &format!("[a]\nsteps = x\nspec = AAA-001\n{lines}\n"));
+        let out = rig.run(&["--list"]);
+        assert_eq!(out.status.code(), Some(2), "{lines}: {}", stderr(&out));
+        assert!(stderr(&out).contains(want), "{want} missing in {}", stderr(&out));
+        assert!(rig.fence_calls().is_empty() && rig.stack_calls().is_empty(), "{lines}: nothing runs");
     }
 }
 

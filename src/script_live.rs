@@ -3,15 +3,100 @@
 //! the data of a test server while the window runs. Everything here acts only in a
 //! script run (`--screenshot` or `--record` with `--keys`) that the environment asks for, and the test runner asks only
 //! inside the fence of `tests/ui-env/ui-env.sh`, whose profile is a fresh one of its own.
+//!
+//! The one thing here that handles a secret is the OAuth2 token seed (DEV-112, #956): a refresh token handed to a mail
+//! account, because the browser sign-in cannot be done in the fence. It exists in debug builds only; see [`MAIL_OAUTH_SEED`].
 
+use crate::secret::Secret;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Mutex;
 
 /// The environment variable that makes a script run keep its settings file (DEV-101).
 pub const KEEP_CONFIG: &str = "SHALE_KEEP_CONFIG";
 /// The environment variable that makes a script run take the one place of the running Shale, so that `shale mcp` finds it (DEV-103).
 pub const SCRIPT_INSTANCE: &str = "SHALE_SCRIPT_INSTANCE";
+
+/// The environment variable that names the file of the OAuth2 token seed (DEV-112): a debug build's script run only.
+pub const SEED_MAIL_OAUTH: &str = "SHALE_SEED_MAIL_OAUTH";
+
+/// The most a seed file may hold: a refresh token is a few hundred bytes.
+const SEED_MAX_BYTES: usize = 16 * 1024;
+
+/// A refresh token for a mail account (DEV-112). Debug prints and logs show no token.
+pub struct MailOAuthSeed {
+    account: String,
+    refresh_token: Secret,
+}
+
+impl std::fmt::Debug for MailOAuthSeed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MailOAuthSeed").field("account", &self.account).field("refresh_token", &"***").finish()
+    }
+}
+
+/// The seed of this run, read once at the start. It is only ever set by [`load_mail_oauth_seed`] (and by a test), and
+/// [`mail_oauth_seed`] answers `None` in a release build whatever it holds.
+static MAIL_OAUTH_SEED: Mutex<Option<MailOAuthSeed>> = Mutex::new(None);
+
+/// Is a seed file asked for (DEV-112)? Only a debug build (`debug`), in a script run (`screenshot` and `keys`), with a file named.
+fn seed_file(debug: bool, screenshot: bool, keys: bool, value: Option<&str>) -> Option<&str> {
+    value.filter(|v| debug && screenshot && keys && !v.is_empty())
+}
+
+/// What the seed file holds: `{"account": "<account id>", "refresh_token": "<token>"}`. The error says what is wrong with the file
+/// and never what the token is (a parser's own message may quote the text it choked on, so it is not passed on).
+fn parse_mail_oauth_seed(bytes: &[u8]) -> Result<MailOAuthSeed, String> {
+    #[derive(serde::Deserialize)]
+    struct Raw {
+        account: String,
+        refresh_token: Secret,
+    }
+    if bytes.len() > SEED_MAX_BYTES {
+        return Err(format!("the file is larger than {SEED_MAX_BYTES} bytes"));
+    }
+    let raw: Raw = serde_json::from_slice(bytes).map_err(|_| "the file is not JSON of the form {\"account\": \"…\", \"refresh_token\": \"…\"}".to_string())?;
+    if raw.account.trim().is_empty() || raw.refresh_token.is_empty() {
+        return Err("the account or the refresh token is empty".into());
+    }
+    Ok(MailOAuthSeed { account: raw.account, refresh_token: raw.refresh_token })
+}
+
+/// The seed a run is given: nothing unless [`seed_file`] asks for it; a file that cannot be used is said on stderr (without the
+/// token) and counts as no seed, so the scenario that needed it fails on what it shows.
+fn read_mail_oauth_seed(debug: bool, screenshot: bool, keys: bool, value: Option<&str>) -> Option<MailOAuthSeed> {
+    let path = seed_file(debug, screenshot, keys, value)?;
+    let read = crate::fsutil::read(Path::new(path)).map_err(|e| format!("cannot be read: {e}")).and_then(|b| parse_mail_oauth_seed(&b));
+    match read {
+        Ok(seed) => Some(seed),
+        Err(e) => {
+            eprintln!("{SEED_MAIL_OAUTH}={path}: {e}; no token is seeded");
+            None
+        }
+    }
+}
+
+/// Read the OAuth2 token seed of this run (DEV-112), once, at the start. In a release build this does nothing, not even read
+/// the variable: the seed is a test hook of debug builds, and a release binary never accepts a seeded token.
+pub fn load_mail_oauth_seed(screenshot: bool, keys: bool) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let value = std::env::var(SEED_MAIL_OAUTH).ok();
+    if let Some(seed) = read_mail_oauth_seed(cfg!(debug_assertions), screenshot, keys, value.as_deref()) {
+        *MAIL_OAUTH_SEED.lock().unwrap_or_else(|e| e.into_inner()) = Some(seed);
+    }
+}
+
+/// The refresh token the seed gives the mail account `account_id`, if it names that account (DEV-112, DEV-113). Always `None`
+/// in a release build.
+pub fn mail_oauth_seed(account_id: &str) -> Option<Secret> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    MAIL_OAUTH_SEED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|s| s.account == account_id).map(|s| s.refresh_token.clone())
+}
 
 /// The environment variable that names the folder through which the test runner answers a `server:` step (DEV-105). The runner sets
 /// it (the folder is mounted into the fence); it is never set in a normal run.
@@ -293,6 +378,81 @@ mod tests {
         assert!(seen.contains("expected the settings file to contain \"c = 3\"") && seen.contains("a = 1"), "{seen}");
         assert!(config_holds("c = 3", false).is_ok());
         assert!(config_holds("a = 1", false).unwrap_err().contains("not to contain"));
+    }
+
+    fn seed_text(account: &str, token: &str) -> String {
+        format!("{{\"account\": \"{account}\", \"refresh_token\": \"{token}\"}}")
+    }
+
+    // spec: DEV-112
+    #[test]
+    fn dev_112_a_token_seed_is_read_only_by_a_debug_build_in_a_script_run_that_names_a_file() {
+        let d = test_dir::TestDir::new("script-live-seed");
+        let file = d.join("seed.json");
+        std::fs::write(&file, seed_text("acct-1", "fake-refresh-token")).unwrap();
+        let path = file.to_str().unwrap();
+        // a release build reads nothing, in whatever run and whatever the file is
+        for (screenshot, keys) in [(true, true), (true, false), (false, true), (false, false)] {
+            assert!(read_mail_oauth_seed(false, screenshot, keys, Some(path)).is_none(), "release, screenshot {screenshot}, keys {keys}");
+        }
+        // a debug build does it only in a script run (a screenshot and a script) that names a file
+        assert!(read_mail_oauth_seed(true, true, false, Some(path)).is_none() && read_mail_oauth_seed(true, false, true, Some(path)).is_none());
+        assert!(read_mail_oauth_seed(true, true, true, None).is_none() && read_mail_oauth_seed(true, true, true, Some("")).is_none());
+        let seed = read_mail_oauth_seed(true, true, true, Some(path)).expect("the seed of a debug script run");
+        assert_eq!((seed.account.as_str(), seed.refresh_token.expose()), ("acct-1", "fake-refresh-token"));
+        // no variable in the environment of the tests: no run of the tests loads a seed by itself
+        assert!(std::env::var(SEED_MAIL_OAUTH).is_err());
+        // the debug text never shows the token
+        assert!(!format!("{seed:?}").contains("fake-refresh-token"));
+    }
+
+    // spec: DEV-112
+    #[test]
+    fn dev_112_a_release_build_never_accepts_a_seeded_token() {
+        // the program itself: the answer is None in a release build whatever was installed, and the mail code is not signed in by it
+        let d = test_dir::TestDir::new("script-live-seed-gate");
+        let file = d.join("seed.json");
+        std::fs::write(&file, seed_text("dev-112-account", "fake-refresh-token")).unwrap();
+        let seed = read_mail_oauth_seed(true, true, true, file.to_str()).unwrap();
+        assert!(MAIL_OAUTH_SEED.lock().unwrap().replace(seed).is_none(), "only this test installs a seed");
+        let account = crate::config::MailAccount {
+            id: "dev-112-account".into(),
+            oauth_provider: crate::config::OAuthProvider::Custom,
+            oauth_client_id: "shale-test".into(),
+            oauth_auth_url: "http://localhost:1/authorize".into(),
+            oauth_token_url: "http://localhost:1/token".into(),
+            oauth_scope: "mail".into(),
+            ..Default::default()
+        };
+        assert_eq!(mail_oauth_seed("dev-112-account").is_some(), cfg!(debug_assertions), "the seed counts in a debug build only");
+        assert!(mail_oauth_seed("another-account").is_none(), "only the named account");
+        let cfg = crate::mail::oauth::OAuthConfig::for_account(&account, None).unwrap();
+        assert_eq!(crate::mail::oauth::shared_source(&account.id, cfg).signed_in(), cfg!(debug_assertions));
+        assert_eq!(crate::mail::oauth::is_signed_in(&account), cfg!(debug_assertions));
+        crate::mail::oauth::forget_source(&account.id);
+        // the environment variable is read after the check of the build, and the load before that returns
+        let code = include_str!("script_live.rs");
+        assert!(code.contains("if !cfg!(debug_assertions) {\n        return;\n    }\n    let value = std::env::var(SEED_MAIL_OAUTH)"), "the load checks the build before it reads the variable");
+        assert!(code.contains("if !cfg!(debug_assertions) {\n        return None;\n    }\n    MAIL_OAUTH_SEED.lock()"), "the lookup checks the build before it reads the seed");
+    }
+
+    // spec: DEV-112
+    #[test]
+    fn dev_112_a_bad_seed_file_is_said_without_the_token_and_gives_no_seed() {
+        for (text, want) in [
+            ("not json at all fake-secret-text".to_string(), "not JSON of the form"),
+            ("{\"account\": \"a\"}".to_string(), "not JSON of the form"),
+            ("{\"account\": \"a\", \"refresh_token\": 7}".to_string(), "not JSON of the form"),
+            (seed_text("", "t"), "empty"),
+            (seed_text("a", ""), "empty"),
+            (seed_text("a", &"x".repeat(SEED_MAX_BYTES)), "larger than"),
+        ] {
+            let e = parse_mail_oauth_seed(text.as_bytes()).unwrap_err();
+            assert!(e.contains(want), "{e}");
+            assert!(!e.contains("fake-secret-text") && !e.contains(&"x".repeat(20)), "the message quotes the file: {e}");
+        }
+        let d = test_dir::TestDir::new("script-live-seed-bad");
+        assert!(read_mail_oauth_seed(true, true, true, d.join("missing.json").to_str()).is_none(), "a missing file is no seed");
     }
 
     // spec: DEV-104

@@ -856,8 +856,9 @@ impl ShaleApp {
     fn view_header(&mut self, ui: &mut Ui) {
         let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return };
         let view = tab.view.clone();
-        let can_back = !tab.back.is_empty();
-        let can_fwd = !tab.fwd.is_empty();
+        // a step across tabs counts too (NAV-078)
+        let can_back = !tab.back.is_empty() || self.tabbar.jump_back_target().is_some();
+        let can_fwd = !tab.fwd.is_empty() || self.tabbar.jump_forward_target().is_some();
         let reading = tab.reading;
         let tab_id = tab.id;
         let badges = self.key_badges(ui);

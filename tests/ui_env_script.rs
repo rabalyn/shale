@@ -95,6 +95,34 @@ fn dev_085_an_unknown_stack_is_refused_and_the_known_ones_have_host_names() {
     }
 }
 
+// spec: DEV-114
+#[test]
+fn dev_114_the_mail_stack_forwards_localhost_18080_to_its_provider_and_nothing_else_is_forwarded() {
+    let dir = TestDir::new("ui-env-forward");
+    let shale = fake_binary(&dir);
+    let var = |args: &[&str]| -> Option<String> {
+        let out = dry(&dir, &shale, args);
+        assert!(out.status.success(), "{}", stderr(&out));
+        env_of(&lines(&out)).into_iter().find(|e| e.starts_with("UI_ENV_FORWARD="))
+    };
+    // the mail stack: one port, to the name the stack has on the network; the other stacks add nothing
+    assert_eq!(var(&["run", "--stacks", "mail", "--", "x"]).as_deref(), Some("UI_ENV_FORWARD=18080=oauth:18080"));
+    assert_eq!(var(&["run", "--stacks", "mail caldav", "--", "x"]).as_deref(), Some("UI_ENV_FORWARD=18080=oauth:18080"));
+    assert_eq!(var(&["run", "--stacks", "caldav forgejo", "--", "x"]), None);
+    assert_eq!(var(&["run", "--", "x"]), None, "no stack, no forwarder");
+    // the container starts the forwarder on its own loopback only, before the program, and stops if the tool is missing
+    let out = dry(&dir, &shale, &["run", "--stacks", "mail", "--", "x"]);
+    let l = lines(&out);
+    let setup = l.iter().find(|x| x.contains("exec \"$@\"")).expect("the setup script");
+    assert!(setup.contains("socat \"TCP-LISTEN:${f%%=*},bind=127.0.0.1,fork,reuseaddr\" \"TCP:${f#*=}\" &"), "{setup}");
+    assert!(setup.contains("command -v socat") && setup.find("socat \"TCP").unwrap() < setup.find("exec \"$@\"").unwrap(), "{setup}");
+    // the image has the tool, and the address on the list is the one in the stack's list of names
+    let containerfile = std::fs::read_to_string(root().join("tests/ui-env/Containerfile")).unwrap();
+    assert!(containerfile.lines().any(|x| x.trim_start().starts_with("ca-certificates") && x.split_whitespace().any(|w| w == "socat")), "socat is installed in the image");
+    let script = std::fs::read_to_string(ui_env_sh()).unwrap();
+    assert!(script.contains("mail) echo \"shale-mail-env oauth dovecot mailpit oauth "), "the provider is the host name `oauth` of the mail stack");
+}
+
 // spec: DEV-085
 #[test]
 fn dev_085_the_certificates_of_the_stacks_name_the_hosts_and_keep_localhost() {

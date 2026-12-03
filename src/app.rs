@@ -89,6 +89,8 @@ pub struct Tab {
     pub title_shown: String,
     /// The thesis bar was switched on for this tab (`note.thesis_bar`, the ⋯ menu; EDIT-130): not saved.
     pub thesis_bar: bool,
+    /// The steps across tabs that Back and Forward make in this tab (NAV-078): not saved.
+    pub jumps: tab_jumps::TabJumps,
 }
 
 /// Where a note tab is looked at: the selection (char indices) and the scroll offset of the last frame
@@ -256,6 +258,7 @@ mod rescan_watch;
 mod screenshot;
 mod social;
 pub(crate) mod sync;
+pub(crate) mod tab_jumps;
 mod tabs;
 mod tex_newdoc;
 mod tex_setup;
@@ -953,6 +956,10 @@ impl ShaleApp {
             }
         }
         let config_kept = !persist && crate::script_live::keeps_config(opts.screenshot.is_some(), opts.keys.is_some());
+        // a debug build's script run may be given a refresh token for a mail account (DEV-112); a release build does nothing here
+        if !persist {
+            crate::script_live::load_mail_oauth_seed(opts.screenshot.is_some(), opts.keys.is_some());
+        }
         let (mut cfg, cfg_problem) = if persist || config_kept { Config::load() } else { (Config::default(), None) };
         let persist_config = persist;
         crate::data_usage::dialog::sanitize(&mut cfg.caches);
@@ -1653,14 +1660,18 @@ impl ShaleApp {
             self.tabbar.new_tab(view);
             return;
         }
+        // a switch to another tab is a step of the tab it lands in (NAV-078)
+        let origin = self.tabbar.tabs[self.tabbar.active].id;
         // reuse a tab already showing it
         if let Some(i) = self.tabbar.tabs.iter().position(|t| t.view == view && !matches!(t.view, View::Social(_))) {
             self.tabbar.active = i;
+            self.note_jump(origin);
             return;
         }
         let tab = &mut self.tabbar.tabs[self.tabbar.active];
         if tab.pinned && tab.view != view && !chat_in_chat(&tab.view, &view) {
             self.tabbar.new_tab(view);
+            self.note_jump(origin);
             return;
         }
         if tab.view != view {
@@ -1669,6 +1680,7 @@ impl ShaleApp {
                 tab.back.push(old);
             }
             tab.fwd.clear();
+            tab.jumps.forget_forward();
         }
     }
 
@@ -3375,6 +3387,11 @@ impl ShaleApp {
     }
 
     pub fn go_back(&mut self) {
+        // a switch to this tab from another is the newest step (NAV-078)
+        if self.jump_back() {
+            self.remember_open_files();
+            return;
+        }
         // a pinned tab is never navigated away from (NAV-062): the earlier view opens beside it
         if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active).filter(|t| t.pinned && !t.back.last().is_some_and(|v| chat_in_chat(&t.view, v))) {
             if let Some(prev) = t.back.last().cloned() {
@@ -3393,6 +3410,10 @@ impl ShaleApp {
     }
 
     pub fn go_forward(&mut self) {
+        if self.jump_forward() {
+            self.remember_open_files();
+            return;
+        }
         if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active).filter(|t| t.pinned && !t.fwd.last().is_some_and(|v| chat_in_chat(&t.view, v))) {
             if let Some(next) = t.fwd.last().cloned() {
                 self.tabbar.new_tab(next);
