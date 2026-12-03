@@ -124,7 +124,7 @@ pub fn ensure_no_links(root: &Path, path: &Path) -> io::Result<()> {
 }
 
 /// Is this a symbolic link, or on Windows a junction or any reparse point?
-fn is_link(m: &fs::Metadata) -> bool {
+pub(crate) fn is_link(m: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;

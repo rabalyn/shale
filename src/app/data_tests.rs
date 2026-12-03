@@ -633,3 +633,13 @@ fn a_block_id_is_written_into_a_note_on_disk_or_in_a_buffer_as_one_undo_step_and
     assert!(!read(&d, "Plan.md").contains("zzz999"));
     assert!(toasted(&app, "“Plan” changed"), "{:?}", app.toasts);
 }
+
+// spec: ADDON-025
+#[test]
+fn addon_025_a_note_dragged_out_of_the_addons_folder_says_that_it_stays_private_by_its_type() {
+    let (mut app, _d) = app_in("addons-drag", &[("addons/Mail/2026/12/Invoice.md", b"---\ntype: email\n---\nhi\n"), ("addons/Clips/2026/12/Clip.md", b"a clip\n"), ("Dir/Keep.md", b"x\n")]);
+    app.move_into(Path::new("addons/Clips/2026/12/Clip.md"), Path::new("Dir")).unwrap();
+    assert!(!toasted(&app, "stay private"), "a note of no private type is not told about: {:?}", app.toasts);
+    app.move_into(Path::new("addons/Mail/2026/12/Invoice.md"), Path::new("Dir")).unwrap();
+    assert!(toasted(&app, "the notes of the type email stay private"), "{:?}", app.toasts);
+}

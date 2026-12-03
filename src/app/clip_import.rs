@@ -82,6 +82,10 @@ impl ShaleApp {
         }
         let Some(spool) = self.clip_import.spool.clone() else { return };
         ctx.request_repaint_after(LOOK_EVERY);
+        // the clips stay in the spool while the clip folder is moved, or laid out by a newer Shale (ADDON-028)
+        if self.sources_blocked().is_some() {
+            return;
+        }
         if !self.clip_import.due(Instant::now()) {
             return;
         }

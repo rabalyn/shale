@@ -50,12 +50,22 @@ fn vault_ref(vaults: &KnownVaults, path: &Path) -> VaultRef {
 /// `clipper.show_import_dialog` of the vault's own settings file (CLIP-071); None when the file or the key is not
 /// there or cannot be read (the person has not answered yet).
 fn stored_choice(vault: &Path) -> Option<bool> {
+    stored_settings(vault)?.get("clipper")?.get("show_import_dialog")?.as_bool()
+}
+
+/// `addons_folder` of the vault's own settings file (ADDON-001), the default one while the file or the key is not
+/// there (the key is left out of the file while it is the default) or cannot be read.
+fn stored_addons(vault: &Path) -> String {
+    stored_settings(vault).and_then(|v| v.get("addons_folder")?.as_str().map(str::to_string)).unwrap_or_else(|| crate::addons::DEFAULT_FOLDER.into())
+}
+
+/// The vault's own settings file, read only (never repaired); None when it is not there, too large or not JSON.
+fn stored_settings(vault: &Path) -> Option<Value> {
     let file = vault.join(".shale").join(crate::vault_state::SETTINGS_FILE);
     if std::fs::metadata(&file).map_or(true, |m| m.len() > MAX_SETTINGS) {
         return None;
     }
-    let value: Option<Value> = crate::fsutil::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
-    value.and_then(|v| v.get("clipper")?.get("show_import_dialog")?.as_bool())
+    crate::fsutil::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok())
 }
 
 /// Read the target, its revision and the known vaults from the settings file `config` (CLIP-057, CLIP-058).
@@ -64,7 +74,8 @@ pub fn read(config: Option<&Path>) -> View {
     locate(config).0
 }
 
-/// Where a clip lands for the importer: the clip vault's folder, the clip folder and the vault's setting
+/// Where a clip lands for the importer: the clip vault's folder, its addons folder, the clip folder (relative to
+/// the addons folder) and the vault's setting
 /// (CLIP-012). None when Shale knows no clip vault, or the clip vault is missing (the clips wait, CLIP-057).
 pub fn import_target(config: Option<&Path>) -> Option<super::import::Target> {
     let (view, path) = locate(config);
@@ -72,7 +83,8 @@ pub fn import_target(config: Option<&Path>) -> Option<super::import::Target> {
     (!target.missing).then_some(())?;
     let root = path?;
     let show_dialog = stored_choice(&root);
-    Some(super::import::Target { root, folder: target.folder, show_dialog })
+    let addons = stored_addons(&root);
+    Some(super::import::Target { root, addons, folder: target.folder, show_dialog })
 }
 
 fn locate(config: Option<&Path>) -> (View, Option<PathBuf>) {

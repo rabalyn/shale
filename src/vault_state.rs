@@ -304,6 +304,10 @@ fn is_zero(n: &i64) -> bool {
     *n == 0
 }
 
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
+}
+
 impl ZammadVault {
     pub fn is_default(&self) -> bool {
         *self == ZammadVault::default()
@@ -343,6 +347,16 @@ pub struct VaultSettings {
     /// off. Left out of the file while it is the default, 30.
     #[serde(skip_serializing_if = "is_default_trash_days")]
     pub trash_empty_days: u32,
+    /// The addons folder (ADDON-001, ADR-0058 §1): the folder below the vault root that holds
+    /// everything a source syncs, imports or caches into the vault; `addons` by default. Left out
+    /// of the file while it is the default.
+    #[serde(skip_serializing_if = "crate::addons::is_default_folder")]
+    pub addons_folder: String,
+    /// The version of the one-time move of the source folders into the addons folder that ran in this vault (ADDON-027,
+    /// ADR-0058 §5.6); 0: it has not. It travels with the vault, so a second device finds the files moved. Left out of
+    /// the file while 0.
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub addons_moved: u32,
     pub sync: SyncSettings,
     /// The vault's own callout types (EDIT-162): a name, a colour, an icon and aliases each; left
     /// out of the file while the list is empty.
@@ -459,6 +473,8 @@ impl Default for VaultSettings {
             print_font_sans: String::new(),
             print_font_mono: String::new(),
             trash_empty_days: crate::trash::DEFAULT_KEEP_DAYS,
+            addons_folder: crate::addons::DEFAULT_FOLDER.into(),
+            addons_moved: 0,
             sync: SyncSettings::default(),
             callout_types: Vec::new(),
             property_types: Default::default(),
@@ -498,10 +514,14 @@ pub struct VaultState {
     pub panes: Vec<SavedPane>,
     /// The index of the pane that had the focus.
     pub focused_pane: usize,
-    /// The folder used for the last import (vault-relative).
+    /// The free subfolder used for the last import of mails and events, **relative to the mail source
+    /// folder** (`addons/Mail`, IMP-006, ADDON-013); empty: none. An older Shale kept a vault folder here.
     pub last_import_folder: String,
-    /// The folder used for the last saved post (vault-relative); empty: "Social".
+    /// The free subfolder used for the last saved post, relative to the social source folder
+    /// (`addons/Social`, SOC-012); empty: none.
     pub last_social_folder: String,
+    /// The folder used for the last import of the person's own files and notes (vault-relative).
+    pub last_own_folder: String,
     /// Tags used for imports, most recent first.
     pub recent_tags: Vec<String>,
     /// What the note export dialog had last: the engine and the LaTeX set and kind (TEX-016).
@@ -587,6 +607,7 @@ impl Default for VaultState {
             focused_pane: 0,
             last_import_folder: String::new(),
             last_social_folder: String::new(),
+            last_own_folder: String::new(),
             recent_tags: vec![],
             latex_export: LatexExport::default(),
             folds: BTreeMap::new(),

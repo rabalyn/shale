@@ -35,7 +35,16 @@ Turn mails, events and files into notes. Back to [[Start here]].
 - Imported notes keep their details (sender, date, event time, Word page setup, tags) as properties at the
   top. The reading view shows them as a card, not as raw lines (see [[Reading view]]); the editor folds
   them to one line, and an imported mail also starts with its quoted replies and signature folded (see [[Editor]]).
-- Choose the folder (one per project, for example) and tags. Small pictures from signatures are
+- Choose the folder (one per project, for example) and tags. For mails, events and saved posts the folder
+  box is a **subfolder** of their source folder (`addons/Mail/` or `addons/Social/`, shown before the box; see
+  [[Vault settings]]): leave it empty, or type one per project. The note is made below it in the folders of
+  its year and month, by the date of the mail, the start of the event or the date of the post (for example
+  `addons/Mail/Project B/2026/11/2026-11-13 Subject.md`), and its attachments, the kept original `.eml` /
+  `.ics` and a post's pictures go to the source's own `data/` folder (`addons/Mail/data/2026/11/<note name>
+  files/`), never to `z_media/`, which stays for your own files. A name that is taken gets a number. The
+  dialog remembers the subfolder for the next time. For your own notes and files (a Markdown or Word file, text,
+  files saved as attachments) the box is a folder of the vault as before; in a mix the mails, events and posts
+  still go to their source folder. Small pictures from signatures are
   left out by default, and each attachment can be ticked on or off. Nothing is written until you
   press Import.
 - A signed mail has a signature file (`smime.p7s`, `signature.asc`), and a signature block has logos and
@@ -60,7 +69,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
   (`In-Reply-To` and `References`, never the subject, the sender or the text), for notes of your vault that
   belong to the same thread. When it finds one, the mail shows **Continues** and the note's name with a tick box
   (ticked; with several notes a choice, the note the mail answers first). Ticked, the new note goes
-  into the folder of that note (a folder you dropped it on or typed stays), gets `previous` and
+  into the folder of that note, as far as it lies below the mail folder (a folder you dropped it on or typed stays), gets `previous` and
   `next` links in the date order of the thread, and the last note of the thread gets its `next`; only
   that one line of the neighbour changes. Unticked, the note only gets its ids (`message-id`,
   `in-reply-to`, `references`, `thread-id`) and no other note is touched. A mail that is **older** than a
@@ -89,7 +98,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
 
   ![[import-outside.png]]
 
-- Messages that were imported before are recognised and left out unless you tick them again.
+- Messages that were imported before are recognised and left out unless you tick them again. Ticked again, a mail, an event or a post **replaces its note** (and its files of the same name) where it is, also when you moved it within its source folder; no second note is made. Edits you had not saved in an open tab are saved first, then the tab shows the new text. Your own edits in the note are lost with the replacement, so leave it unticked when you changed the note.
 - After an import of two or more items the window **Import summary** lists what was made: each new
   note with a line about it (an e-mail: sender and date; an event: time and place; other notes: their
   first line) and an **Open** button, the files saved in the media folder, and anything that went

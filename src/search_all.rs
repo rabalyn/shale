@@ -1075,11 +1075,44 @@ mod tests {
         assert_eq!(titles(&v, "orphan").len(), 7, "without the settings every note is an orphan but the marked mail and event");
         let mut vdata = crate::vault_state::VaultData::load(&dir).0;
         vdata.state.last_import_folder = "Mail".into();
-        v.set_source_folders(&crate::source_folders::source_folders(&vdata, &crate::config::Config::default()));
+        v.set_source_folders(&crate::source_folders::unlinked_folders(&vdata, &crate::config::Config::default()));
         let left = ["Ada", "Old event", "Old mail", "Own", "Own in the import folder"];
         assert_eq!(titles(&v, "orphan"), left, "the import folder is no source folder; only the marked mail and event leave; older unmarked ones stay");
         assert_eq!(titles(&v, "no-backlinks"), left);
         assert_eq!(titles(&v, "orphan AND NOT no-backlinks"), Vec::<String>::new());
+    }
+
+    // spec: QUERY-031, NAV-072, ADDON-019
+    #[test]
+    fn query_031_the_source_folders_are_everything_below_the_addons_folder_and_the_old_folders_not_moved_yet() {
+        let dir = test_dir::TestDir::new("orphan-addons");
+        for (name, text) in [
+            ("Own.md", "mine\n"),
+            ("Adressbuch/Ada.md", "ada\n"),
+            ("addons/Chat/a/room/2026-11-03.md", "chat\n"),
+            ("addons/Zammad-Tickets/2026/12/T1.md", "ticket\n"),
+            ("addons/Clips/2026/12/Clip.md", "a clip\n"),
+            ("addons/Mail/2026/12/Plain.md", "a note with no mark in a source folder\n"),
+            ("Chat/b/room/2026-11-04.md", "an old chat, not moved yet\n"),
+        ] {
+            let f = dir.join(name);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, text).unwrap();
+        }
+        let mut v = Vault::open(&dir).unwrap();
+        let vdata = crate::vault_state::VaultData::load(&dir).0;
+        let config = crate::config::Config::default();
+        v.set_source_folders(&crate::source_folders::unlinked_folders(&vdata, &config));
+        let mut t: Vec<String> = note_hits(&v, &Query::sidebar("orphan")).into_iter().map(|h| h.title).collect();
+        t.sort();
+        assert_eq!(t, ["Ada", "Own"], "below the addons folder and the old chat folder leave; the people folder's note stays");
+        // another addons folder from the setting is the one that counts
+        let mut vdata = vdata;
+        vdata.settings.addons_folder = "Sources".into();
+        v.set_source_folders(&crate::source_folders::unlinked_folders(&vdata, &config));
+        let mut t: Vec<String> = note_hits(&v, &Query::sidebar("orphan")).into_iter().map(|h| h.title).collect();
+        t.sort();
+        assert_eq!(t.len(), 6, "{t:?}: with `Sources` as the addons folder, `addons/` is the person's own folder; the old chat folder still leaves");
     }
 
     // spec: QUERY-005

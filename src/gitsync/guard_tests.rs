@@ -20,6 +20,28 @@ fn remote_files(env: &Env, remote: &Path) -> Vec<String> {
     env.git(remote, &["ls-tree", "-r", "--name-only", "main"]).lines().map(String::from).collect()
 }
 
+// spec: SYNC-092, ZAM-082, ADDON-019, ADDON-025
+#[test]
+fn addon_025_a_note_below_the_addons_folder_is_held_by_its_place_and_one_taken_out_by_its_type() {
+    let env = Env::new("guard-addons");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write(&v, "Note.md", "a note\n");
+    write(&v, "addons/Clips/2026/12/Clip.md", "A clip with no type\n");
+    write(&v, "Dragged mail.md", "---\ntype: email\n---\nhi\n");
+    write(&v, "Dragged ticket.md", "---\ntype: zammad-ticket\n---\nT\n");
+    let o = Options { private_folders: vec!["addons".into()], ..env.opts("test") };
+    let r = sync_with(&env, &v, &o);
+    assert!(!r.pushed);
+    let mut why: Vec<(String, guard::Why)> = r.blocked.iter().map(|f| (f.path.clone(), f.why.clone())).collect();
+    why.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        why,
+        vec![("Dragged mail.md".to_string(), guard::Why::Kind("email".into())), ("Dragged ticket.md".to_string(), guard::Why::Kind("zammad-ticket".into())), ("addons/Clips/2026/12/Clip.md".to_string(), guard::Why::Folder("addons".into())),]
+    );
+    assert_eq!(env.git(&v, &["ls-files"]).lines().collect::<Vec<_>>(), vec!["Note.md"]);
+}
+
 // spec: SYNC-092, ZAM-082
 #[test]
 fn a_file_in_a_personal_folder_is_held_back_and_the_push_does_not_happen() {

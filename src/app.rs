@@ -184,6 +184,9 @@ pub enum RightPanel {
     FocusTimer,
 }
 
+mod addons_move;
+#[cfg(test)]
+mod addons_move_tests;
 pub(crate) mod bib;
 mod boards;
 #[cfg(test)]
@@ -723,6 +726,10 @@ pub struct ShaleApp {
     pub busy: crate::busy::Busy,
     /// the check of the vault's names for other systems (VAULT-028)
     pub vault_check: crate::vault_check::VaultCheck,
+    /// the field of the addons folder on the Settings → Vault page (ADDON-008)
+    pub addons_field: crate::addons::setting::FolderField,
+    /// the one-time move of the source folders into the addons folder (ADDON-020)
+    pub addons_move: addons_move::MoveState,
     /// Settings → Publishing: the publish of the vault as a site and its page (SITE-065).
     pub publishing: crate::site_export::job::PublishState,
     /// the LaTeX page of the settings: the TeX found, the managed TeX Live and its jobs (TEX-001)
@@ -1009,6 +1016,7 @@ impl ShaleApp {
                 mermaid: crate::mermaid::fonts::cache_home(),
                 zammad: Default::default(),
                 vault: None,
+                addons: vec![],
                 linked: Default::default(),
                 #[cfg(feature = "matrix")]
                 matrix_root: crate::matrix::accounts::Layout::default_root(),
@@ -1124,6 +1132,8 @@ impl ShaleApp {
             outside_opens: Vec::new(),
             busy: Default::default(),
             vault_check: Default::default(),
+            addons_field: Default::default(),
+            addons_move: Default::default(),
             publishing: Default::default(),
             tex: crate::pdf::tex::settings_ui::TexState::new(persist, &tag),
             notify: crate::notify::Notifier::new(if persist { crate::notify::default_path() } else { None }).0,
@@ -1260,7 +1270,7 @@ impl ShaleApp {
                 }];
                 self.cfg.caches.zammad_months = Some(12);
                 self.usage.places.vault = self.vault.as_ref().map(|v| v.root.clone());
-                self.usage.places.zammad.accounts = crate::zammad::retention::places(&self.cfg.zammad_accounts);
+                self.usage.places.zammad.accounts = self.vault.as_ref().map(|v| crate::zammad::retention::places(&v.root, &self.vdata.settings, &self.cfg.zammad_accounts)).unwrap_or_default();
                 if let Err(e) = crate::data_usage::seed_demo(&self.usage.places) {
                     eprintln!("could not make the demo caches: {e}");
                 }
@@ -1333,7 +1343,7 @@ impl ShaleApp {
         if let Some(v) = self.vault.as_mut() {
             v.set_libraries(&self.cfg.media_libraries);
             // the folders that outside sources fill (NAV-076)
-            v.set_source_folders(&crate::source_folders::source_folders(&self.vdata, &self.cfg));
+            v.set_source_folders(&crate::source_folders::unlinked_folders(&self.vdata, &self.cfg));
         }
         // videos that cannot play here (no ffmpeg) go to the system's player (MEDIA-010)
         for abs in self.media.take_open_requests() {
@@ -2317,9 +2327,18 @@ impl ShaleApp {
         } else {
             let shown = to.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
             let head = notice.unwrap_or_else(|| format!("Renamed to “{shown}”"));
-            self.toast(format!("{head}{}{}", links_message(&changed), formula_problems(&changed)));
+            self.toast(format!("{head}{}{}{}", links_message(&changed), formula_problems(&changed), self.left_addons_notice(rel, &to)));
         }
         Ok(())
+    }
+
+    /// What is told when a move or rename of `rel` to `to` took notes of a source type out of the addons folder: they stay
+    /// private by their type (ADDON-025). Empty when nothing of the kind happened.
+    fn left_addons_notice(&self, rel: &Path, to: &Path) -> String {
+        let Some(v) = self.vault.as_ref() else { return String::new() };
+        let Ok(addons) = crate::addons::path::check_addons_name(&self.vdata.settings.addons_folder) else { return String::new() };
+        let notes: Vec<(PathBuf, String)> = v.notes.iter().filter(|(p, _)| p.starts_with(to)).map(|(p, n)| (p.clone(), n.text.clone())).collect();
+        crate::addons::moved_out::notice(&rel_to_string(addons.as_path()), rel, to, &notes).map_or_else(String::new, |m| format!(". {m}"))
     }
 
     /// The vault path `rel` gets when the user types `new_name`: one name, in the same folder
@@ -2517,7 +2536,7 @@ impl ShaleApp {
         }
         let name = rel.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
         let place = if into.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(into)) };
-        self.toast(format!("Moved “{name}” to {place}{}{}", links_message(&changed), formula_problems(&changed)));
+        self.toast(format!("Moved “{name}” to {place}{}{}{}", links_message(&changed), formula_problems(&changed), self.left_addons_notice(rel, &to)));
         self.remember_open_files();
         Ok(to)
     }
@@ -4075,6 +4094,8 @@ impl ShaleApp {
         self.focus_tick(&ctx);
         self.take_handover(&ctx);
         self.remote_tick(&ctx);
+        // the move of the source folders runs before any sync of the vault (ADDON-023)
+        self.addons_move_tick(&ctx);
         self.sync_tick(&ctx);
         self.publish_tick(&ctx);
         self.vault_leave_tick();
@@ -4745,14 +4766,16 @@ pub(crate) mod tests {
         app.social.save(&ctx, &entry, "home", &post);
         wait_for_dialog(&mut app);
         let Some(Modal::Import(mut dlg)) = app.modal.take() else { panic!() };
-        assert_eq!((dlg.items.len(), dlg.folder.as_str(), dlg.items[0].kind().as_ref()), (1, "Social", "Thread (3 posts)"));
+        assert_eq!((dlg.items.len(), dlg.folder.as_str(), dlg.items[0].kind().as_ref()), (1, "", "Thread (3 posts)"));
         assert!(dlg.items[0].include && dlg.items[0].already.is_none() && dlg.link_into.is_none());
         assert!(app.import_action(&mut dlg, crate::import::dialog::ImportAction::Import));
-        assert_eq!(app.vdata.state.last_social_folder, "Social");
+        assert!(app.vdata.state.last_social_folder.is_empty(), "the memory is the free subfolder below addons/Social: none");
         assert!(app.vdata.state.last_import_folder.is_empty(), "posts have their own last folder");
-        let rel = d.join("Social").read_dir().unwrap().flatten().find(|f| f.file_name().to_string_lossy().ends_with(".md")).unwrap().path();
+        // the note is below addons/Social/<YYYY>/<MM>/, by the date of the post (ADDON-009)
+        let rel = app.actions.iter().find_map(|a| if let Action::Open { rel, .. } = a { Some(d.join(rel)) } else { None }).expect("the new note is opened");
+        assert!(rel.starts_with(d.join("addons/Social")) && rel.extension().is_some_and(|e| e == "md"), "{rel:?}");
         let text = std::fs::read_to_string(&rel).unwrap();
-        assert!(text.contains("## Thread") && text.contains("\nurl: ") && !text.contains("**Source:**") && text.contains("![[z_media/"), "{text}");
+        assert!(text.contains("## Thread") && text.contains("\nurl: ") && !text.contains("**Source:**") && text.contains("![[addons/Social/data/"), "{text}");
         assert!(app.actions.iter().any(|a| matches!(a, Action::Open { .. })), "the new note is opened");
         // the same post again: offered, but marked as imported before
         app.rescan();

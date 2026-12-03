@@ -21,6 +21,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
+mod addons;
 #[cfg(test)]
 mod align_ui_tests;
 mod app;
@@ -234,6 +235,8 @@ mod task_box;
 mod test_exec;
 #[cfg(all(test, unix))]
 mod test_exec_tests;
+#[cfg(test)]
+mod test_links;
 mod text_view;
 mod theme;
 #[cfg(test)]

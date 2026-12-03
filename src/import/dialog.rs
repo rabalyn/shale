@@ -5,6 +5,7 @@ use crate::busy::{self, Busy, Key};
 use crate::clickable::ComboBoxPointer;
 use crate::import::{self, docx, Item, Source};
 use crate::media::intake::Choice;
+use crate::source_folders::Source as Addon;
 use crate::theme;
 use eframe::egui::{self, Rect, Ui};
 use std::path::PathBuf;
@@ -18,8 +19,16 @@ pub type Converted = (usize, Result<Arc<docx::Prepared>, String>);
 
 pub struct ImportDialog {
     pub items: Vec<Item>,
-    /// vault folder for the new notes
+    /// vault folder for the person's own notes; when every ticked item is a mail, an event or a post
+    /// (`mode`), the free subfolder below its source folder instead (IMP-006, ADDON-013)
     pub folder: String,
+    /// the addon every ticked item goes to, when it is the same one: then `folder` is a free subfolder
+    /// of its source folder, not a vault folder. Kept to tell when the ticks change it.
+    pub mode: Option<Addon>,
+    /// the vault-relative source folders of the mail and event import and of the social import, the
+    /// base of the free subfolder (`addons/Mail`); empty when a setting is refused (ADDON-006)
+    pub mail_dir: String,
+    pub social_dir: String,
     pub tags: String,
     pub keep_original: bool,
     /// keep the original .docx of a Word file in its import folder (IMP-038)
@@ -68,8 +77,11 @@ pub enum ImportAction {
 impl ImportDialog {
     pub fn new(items: Vec<Item>, notes: Vec<String>, folder: String, tags: String, link_into: Option<PathBuf>, link_on: bool) -> Self {
         ImportDialog {
+            mode: crate::import::addon::of_items(&items),
             items,
             folder,
+            mail_dir: String::new(),
+            social_dir: String::new(),
             tags,
             keep_original: true,
             keep_docx: true,
@@ -89,6 +101,25 @@ impl ImportDialog {
             people_dir: crate::import::people::DEFAULT_DIR.into(),
             folder_follows: false,
             root: PathBuf::new(),
+        }
+    }
+
+    /// The source folder of the addon the folder box is about, `addons/Mail` (empty: none).
+    pub fn source_dir(&self) -> &str {
+        match self.mode {
+            Some(Addon::SocialImport) => &self.social_dir,
+            Some(_) => &self.mail_dir,
+            None => "",
+        }
+    }
+
+    /// Follow a change of the ticks: the box holds the free subfolder of the one addon all ticked
+    /// items go to, or a vault folder; when that changes, the old text means something else and goes.
+    pub fn follow_mode(&mut self) {
+        let mode = crate::import::addon::of_items(&self.items);
+        if mode != self.mode {
+            self.mode = mode;
+            self.folder.clear();
         }
     }
 
@@ -171,7 +202,8 @@ impl ImportDialog {
     /// changes when no mail does.
     pub fn follow_continued_folder(&mut self) {
         if let Some(f) = import::continued_folder(&self.items) {
-            self.folder = f;
+            // a mail, event or post goes below its source folder: only what lies below it counts (ADDON-013)
+            self.folder = if self.mode.is_some() { import::addon::free_of(self.source_dir(), &f) } else { f };
         }
     }
 
@@ -265,6 +297,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
         r
     };
     let mut action = None;
+    d.follow_mode();
     let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
     // ---- what
     if d.items.is_empty() {
@@ -306,7 +339,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
             }
             if let Some(p) = &it.already {
                 ui.label(
-                    egui::RichText::new(format!("Imported before as “{}”. Tick it to import it again.", crate::markdown::strip_md_ext(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())))
+                    egui::RichText::new(format!("Imported before as “{}”. Tick it to import it again: that note is replaced.", crate::markdown::strip_md_ext(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())))
                         .size(12.0)
                         .color(theme::palette().link_missing),
                 );
@@ -400,15 +433,32 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
     egui::Grid::new("import-opts").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
         ui.label(muted("Folder"));
         ui.horizontal(|ui| {
-            if rec("folder".into(), ui.add(egui::TextEdit::singleline(&mut d.folder).hint_text("Projects/New lecture hall").desired_width(380.0))).on_hover_text("A new folder is made if needed").changed() {
+            // a mail, an event or a post goes below its source folder, in the folders of its year and month
+            // (ADDON-009): the box is the free subfolder there, optional (IMP-006, ADDON-013)
+            let base = d.source_dir().to_string();
+            let addon = d.mode.is_some();
+            if addon {
+                ui.label(muted(&format!("{}/", if base.is_empty() { "addons" } else { &base })));
+            }
+            let hint = if addon { "optional subfolder" } else { "Projects/New lecture hall" };
+            let tip = if addon { "A subfolder of the source folder, made if needed; the folders of the year and the month always follow it" } else { "A new folder is made if needed" };
+            if rec("folder".into(), ui.add(egui::TextEdit::singleline(&mut d.folder).hint_text(hint).desired_width(if addon { 280.0 } else { 380.0 }))).on_hover_text(tip).changed() {
                 d.folder_follows = false;
             }
+            let choices: Vec<String> = if addon {
+                let mut free: Vec<String> = folders.iter().map(|f| import::addon::free_of(&base, f)).filter(|f| !f.is_empty()).collect();
+                free.sort();
+                free.dedup();
+                free
+            } else {
+                folders.to_vec()
+            };
             let combo = egui::ComboBox::from_id_salt("import-folder").selected_text("Pick…").width(90.0).show_pointer(ui, |ui| {
-                if rec("folder-pick:/".into(), ui.selectable_label(d.folder.is_empty(), "(vault root)")).clicked() {
+                if rec("folder-pick:/".into(), ui.selectable_label(d.folder.is_empty(), if addon { "(none)" } else { "(vault root)" })).clicked() {
                     d.folder.clear();
                     d.folder_follows = false;
                 }
-                for f in folders {
+                for f in &choices {
                     if rec(format!("folder-pick:{f}"), ui.selectable_label(d.folder == *f, f)).clicked() {
                         d.folder = f.clone();
                         d.folder_follows = false;
@@ -637,7 +687,9 @@ mod tests {
         #[cfg(not(target_os = "linux"))]
         all.push(import::eml_item(crate::mail::tests::sample_eml(), None));
         let mut d = ImportDialog::new(all, vec!["“x” is a folder; drop the files inside it instead.".into()], String::new(), String::new(), Some(PathBuf::from("Projekte/Übersicht.md")), false);
-        let folders = vec!["Projekte".to_string(), "Projekte/Neubau B".to_string()];
+        // the folders of the vault: only those below the mail folder are offered once the box is a subfolder of it (IMP-006)
+        let folders = vec!["Elsewhere".to_string(), "addons/Mail/Projekte".to_string(), "addons/Mail/Projekte/Neubau B".to_string(), "addons/Mail/Projekte/Neubau B/2026/11".to_string()];
+        d.mail_dir = "addons/Mail".into();
         let tags = vec!["neubau-b".to_string(), "status".to_string()];
         let mut h = H { ctx: egui::Context::default(), t: 0.0 };
         h.frame(vec![], &mut d, &folders, &tags);
@@ -652,6 +704,8 @@ mod tests {
         h.typ("title:0", " (Kopie)", &mut d, &folders, &tags);
         assert!(d.items[0].title.ends_with("(Kopie)"), "{}", d.items[0].title);
         h.click("folder-combo", &mut d, &folders, &tags);
+        assert!(d.mode.is_some(), "only a mail is ticked: the box is a subfolder of the mail folder");
+        assert!(!d.rects.iter().any(|r| r.0 == "folder-pick:Elsewhere" || r.0.contains("2026")), "a folder outside the mail folder and the date levels are not offered");
         h.click("folder-pick:Projekte/Neubau B", &mut d, &folders, &tags);
         assert_eq!(d.folder, "Projekte/Neubau B");
         h.typ("tags", "beamer", &mut d, &folders, &tags);

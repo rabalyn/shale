@@ -92,8 +92,11 @@ reads which files it leaves alone.
 
 - **Shale's rules for personal data are on from the start.** When you turn sync on, Shale adds a block to the
   `.gitignore` (between `# shale-ignore-begin` and `# shale-ignore-end`) for the folders that hold other people's data:
-  your address books (every folder in Settings → Vault → Address books, [[Tags and people]]), `Zammad-Kontakte/`, `Zammad-Tickets/` and the folder of
-  your saved chats ([[Chat]]), with the attachments below them. Those notes stay on this computer. Untick a rule to
+  your address books (every folder in Settings → Vault → Address books, [[Tags and people]]) and **one rule for the addons folder**
+  (`/addons/` by default, Settings → Vault → Addons folder), which holds everything the sources write: Zammad tickets and
+  contacts, saved chats ([[Chat]]), mail, posts and clips, with their files. A vault that has not been moved into the addons
+  folder yet also gets a rule for each old source folder that still exists. A note you drag out of the addons folder stays
+  held back before a push if its type is private (mail, event, post, person, Zammad ticket), and Shale tells you when you do it. Those notes stay on this computer. Untick a rule to
   sync that folder after all; a rule you turned off stays in the block as `# off: …`, so Shale does not turn it on again.
   Shale never changes a line of the file that is not its own, and a vault that syncs already is not changed by itself:
   the settings list the rules that are missing and offer **Add Shale's rules to .gitignore**.

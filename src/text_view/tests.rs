@@ -309,7 +309,19 @@ fn vault_061_dropped_text_and_code_files_are_copied_as_they_are_and_are_text_fil
     let (items, notes) = crate::import::items_from_paths(&paths);
     assert!(notes.is_empty(), "{notes:?}");
     assert_eq!(items.iter().map(|i| i.kind().to_string()).collect::<Vec<_>>(), vec!["Files"], "the files are kept as files (a note that links them), not read as markdown");
-    let o = crate::import::Options { folder: "In".into(), tags: vec![], keep_original: false, keep_docx: false, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
+    let o = crate::import::Options {
+        folder: "In".into(),
+        tags: vec![],
+        keep_original: false,
+        keep_docx: false,
+        people_dir: "Adressbuch".into(),
+        other_books: vec![],
+        header_list: false,
+        cut: Default::default(),
+        addons_folder: "addons".into(),
+        mail_free: String::new(),
+        social_free: String::new(),
+    };
     let made = crate::import::import(&mut v, &items, &o);
     assert!(made.errors.is_empty(), "{:?}", made.errors);
     let after = Vault::open(&d).unwrap();

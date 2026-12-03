@@ -16,7 +16,7 @@ the help, the usage lines and the error messages always match.
 | `shale export docx <note> -o <file.docx>` | a note as a Word file; needs pandoc |
 | `shale export site <output folder> [--dry-run]` | the vault as a Hugo site, without pushing it ([[Publishing a vault]]) |
 | `shale export xwiki <output folder> [--dry-run]` | the pages of the notes your XWiki rules choose, as XWiki 2.1 files, without pushing them ([[Publishing a vault#Publishing to an XWiki]]) |
-| `shale import files <files…> --folder <folder> [--tag <tag>]` | imports mails, events, notes, pictures, PDFs and other files into the vault as the Import dialog does; what was imported before is skipped |
+| `shale import files <files…> --folder <folder> [--tag <tag>]` | imports mails, events, notes, pictures, PDFs and other files into the vault as the Import dialog does; what was imported before is skipped; for mails, events and posts `--folder` is a subfolder of their source folder (`addons/Mail`, `addons/Social`), as in the dialog |
 | `shale import dokuwiki <tar or folder> --folder <new folder> [--dry-run]` | imports the data of a DokuWiki (pages, media, meta, conf) once, as a folder of notes with its media in the media folder, and a note that reports what could not be converted ([[Import]]) |
 | `shale mail fetch [<account>]` | fetches new mail into the local mail store; never signs in (exit code 4 without a stored sign-in) |
 | `shale update install` | downloads, verifies and installs the newest Shale |

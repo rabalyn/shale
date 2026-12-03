@@ -38,7 +38,7 @@ also edit by hand:
 | `include_tags` | the notes with one of these tags, in the text or in the properties; `a` also takes `a/b` |
 | `exclude_folders`, `exclude_tags` | notes that are never published; they win over every include rule |
 | `exclude_notes` | single notes (their path in the vault) that are never published, not even with `publish: true`; the check for personal data adds them when you choose **Exclude this note** |
-| `private_types` | private kinds the rules may choose; without them mail (`email`), `event`, `post`, chat, `person` and `zammad-ticket` notes, and every note in the people folder and in `Zammad-Tickets`, stay out, whatever the rules say |
+| `private_types` | private kinds the rules may choose; without them mail (`email`), `event`, `post`, chat, `person` and `zammad-ticket` notes, and every note in the people folder and below the addons folder (Settings → Vault → Addons folder; a note you move out of it stays out by its type), stay out, whatever the rules say |
 | `url`, `branch` | the repository the site is pushed to and its branch (`main` when empty) |
 
 The rules combine: a note is published when any include rule matches and no exclude rule does. A note can also

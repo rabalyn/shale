@@ -61,9 +61,9 @@ impl NoteIo for AppIo<'_> {
         Ok(true)
     }
 
-    fn save_media(&mut self, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
+    fn save_media(&mut self, dir: &Path, name: &str, data: &[u8]) -> io::Result<PathBuf> {
         let root = self.vault.root.clone();
-        crate::media::save_bytes_private(&root, name, data, date)
+        crate::media::in_folder::save_private(&root, dir, name, data, false).map(|r| r.0)
     }
 
     fn forget_undo(&mut self, rel: &Path) {
@@ -98,9 +98,16 @@ pub(super) fn forget_clipboard(texts: &[String]) {
 }
 
 impl ShaleApp {
-    /// The archive folder of the settings, as a folder of the vault.
-    fn archive_folder(&self) -> Result<PathBuf, String> {
-        crate::import::clean_folder(&self.cfg.chat_archive_folder).map_err(|e| format!("The folder for saved chats is not usable ({e}). Change it in Settings → Matrix."))
+    /// The archive folder of the settings, as a folder of the vault: below the addons folder (ADDON-002, CHAT-412),
+    /// checked again each time it is used (ADDON-006). A refusal names the setting; the action stops and nothing is written.
+    pub(super) fn archive_folder(&self) -> Result<PathBuf, String> {
+        let Some(vault) = self.vault.as_ref() else { return Err("Open a vault first: chats are saved into it".into()) };
+        if let Some(why) = self.sources_blocked() {
+            return Err(why);
+        }
+        crate::addons::source_path(&vault.root, &self.vdata.settings, crate::source_folders::Source::Chat, &self.cfg.chat_archive_folder)
+            .map(|p| p.as_path().to_path_buf())
+            .map_err(|e| format!("The folder for saved chats is not usable ({e}). Change it in Settings → Matrix."))
     }
 
     /// A click on a message or the room's menu asked to save: ask for the consent first when it was not given (CHAT-400).
@@ -333,6 +340,11 @@ impl ShaleApp {
         if self.chat.archive.dirty.is_empty() || self.vault.is_none() {
             return;
         }
+        // the rooms wait while the source folders are moved, or while a newer Shale's layout is not known (ADDON-028)
+        if self.sources_blocked().is_some() {
+            ctx.request_repaint_after(AUTO_EVERY);
+            return;
+        }
         if self.chat.archive.last_auto.is_some_and(|t| t.elapsed() < AUTO_EVERY) {
             ctx.request_repaint_after(AUTO_EVERY);
             return;
@@ -379,7 +391,7 @@ impl ShaleApp {
 
     /// The files of the automatic archive, in the background (CHAT-420…CHAT-422): what no longer belongs in
     /// the queue goes, the next files are asked of the source (no more than the bound allows), a file that
-    /// arrived is written into `z_media/` on a thread of its own and then linked in its message's block.
+    /// arrived is written into the files folder of its note (`<chat folder>/data/<YYYY>/<MM>/<note> files/`, ADDON-014) on a thread of its own and then linked in its message's block.
     fn archive_files(&mut self, ctx: &eframe::egui::Context, rooms: &[(String, String)]) {
         let on = self.vault.is_some();
         let limit = files::limit_bytes(self.cfg.chat_archive_max_file_mb);
@@ -405,16 +417,24 @@ impl ShaleApp {
             let Some((w, bytes)) = self.chat.archive.files.next_write() else { break };
             let Some(entry) = self.cfg.chat_accounts.iter().find(|e| e.id == w.chat.account).cloned() else { continue };
             let event = state::loaded_events(&self.chat, &w.chat).into_iter().find(|e| e.event_id == w.event_id && save::attachment_of(e).is_some_and(|a| a.source == w.key));
+            // the chat folder is checked again on this use (ADDON-006): a refusal names the setting and writes nothing
+            let folder = match self.archive_folder() {
+                Ok(f) => f,
+                Err(why) => {
+                    self.chat.archive.files.failed(&w, &why);
+                    continue;
+                }
+            };
             let Some(vault) = self.vault.as_mut() else { break };
             let root = vault.root.clone();
             let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
             // the message changed meanwhile (deleted, or its file saved by hand): the file is not needed
-            let Some(event) = event.filter(|e| files::still_needed(&io, &entry, &e.event_id)) else {
+            let Some(dir) = event.and_then(|e| files::files_dir(&io, &folder, &entry, &e)) else {
                 self.chat.archive.files.done(&w);
                 continue;
             };
-            let (name, day, wake) = (w.name.clone(), save::day_of(&event), ctx.clone());
-            let rx = crate::jobs::spawn(move || crate::media::save_bytes_reusing(&root, &name, &bytes, day).map(|r| r.0).map_err(|e| e.to_string()), move || wake.request_repaint());
+            let (name, wake) = (w.name.clone(), ctx.clone());
+            let rx = crate::jobs::spawn(move || crate::media::in_folder::save_private(&root, &dir, &name, &bytes, true).map(|r| r.0).map_err(|e| e.to_string()), move || wake.request_repaint());
             self.chat.archive.files.begin_write(&w, rx);
             break;
         }

@@ -71,6 +71,7 @@ impl ShaleApp {
             self.cfg.vault = None;
             asks.close = true;
         }
+        changed |= self.addons_folder_ui(ui);
         crate::theme::section(ui, "Address books");
         changed |= anchor(ui, "vault.address_books", |ui| self.address_books_ui(ui));
         crate::theme::hint(ui, "Type [[p followed by a name to pick a person from any of these folders. New contact notes are made in the first one; imports and mail address completion use all of them.");
@@ -93,6 +94,91 @@ impl ShaleApp {
         changed |= self.trash_setting_ui(ui);
         self.names_check_ui(ui);
         self.outside_check_ui(ui);
+        changed
+    }
+
+    /// The addons folder (ADDON-008): the text field with the default shown, the layout below it as
+    /// an example, and why a value was refused. The value is saved when the field loses the focus
+    /// (Enter or a click elsewhere); a value that is no folder keeps the old one. True when it changed.
+    fn addons_folder_ui(&mut self, ui: &mut Ui) -> bool {
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
+            crate::theme::hint(ui, "Open a vault to choose where its sources keep their notes (addons folder).");
+            return false;
+        };
+        let mut shown = self.addons_field.shown(&self.vdata.settings).to_string();
+        let r = anchor(ui, "vault.addons_folder", |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Addons folder");
+                ui.add(egui::TextEdit::singleline(&mut shown).hint_text(crate::addons::DEFAULT_FOLDER).desired_width(200.0))
+                    .on_hover_text("The addons folder: the folder of this vault that holds everything a source brings in (mail, social posts, chats, web clips, Zammad), with the notes of a month in <source>/<year>/<month>/ and their files in <source>/data/<year>/<month>/. Below the vault, never the vault itself. The default is “addons”.")
+            })
+            .inner
+        });
+        if r.changed() {
+            self.addons_field.draft = Some(shown);
+        }
+        let mut changed = false;
+        if r.lost_focus() {
+            let sources = crate::source_folders::source_folders(&self.vdata, &self.cfg);
+            changed = self.addons_field.commit(&root, &mut self.vdata.settings, &sources);
+        }
+        if let Some(problem) = &self.addons_field.problem {
+            crate::theme::problem(ui, problem.clone());
+        }
+        // a new name while the sources have folders: the person decides whether they move (ADDON-008)
+        if let Some((from, to)) = self.addons_field.ask.clone() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("Move the addons folder “{from}” to “{to}”? Everything in it moves, and the links to it are updated."));
+                if ui.button("Move").clicked() {
+                    self.addons_folder_move(&from, &to);
+                    changed = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    self.addons_field.declined(None);
+                }
+            });
+        }
+        // the one-time move of the source folders (ADDON-030): tried again at every start, and here at once
+        if let Some(why) = self.sources_blocked().filter(|_| !self.addons_move.running()) {
+            crate::theme::problem(ui, why);
+        }
+        if self.addons_move.shows_button() {
+            anchor(ui, "vault.addons_move", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let running = self.addons_move.running();
+                    if crate::clickable::pointer(ui.add_enabled(!running, egui::Button::new("Move now")))
+                        .on_hover_text(
+                            "Moves the notes and files that the sources (chat, mail and social import, web clips) left outside the addons folder into it, and tries again what the last run could not move. It runs by itself at every start.",
+                        )
+                        .clicked()
+                    {
+                        self.addons_move.now = true;
+                    }
+                    if running {
+                        ui.label("Moving…");
+                    } else if let Some(last) = &self.addons_move.last {
+                        ui.label(last.clone());
+                    }
+                });
+            });
+        }
+        // the layout as an example: on the field's hover, and under it only while it is being edited or asked about (the first page stays short, SET-002)
+        let source = std::path::Path::new(&self.vdata.settings.addons_folder).join(crate::source_folders::Source::MailImport.default_folder());
+        let month = crate::addons::layout::current_month();
+        if let Ok(notes) = crate::addons::layout::notes_dir(&source, None, month) {
+            if r.has_focus() || self.addons_field.draft.is_some() || self.addons_field.ask.is_some() {
+                let files = crate::addons::layout::data_dir(&source, month);
+                crate::theme::hint(
+                    ui,
+                    format!(
+                        "Every source has a folder here, with the notes of a month in {}/ and their files in {}/. The default is “{}”.",
+                        crate::vault::rel_to_string(&notes),
+                        crate::vault::rel_to_string(&files),
+                        crate::addons::DEFAULT_FOLDER
+                    ),
+                );
+            }
+        }
         changed
     }
 

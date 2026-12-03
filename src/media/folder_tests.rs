@@ -42,19 +42,6 @@ fn vault_053_a_saved_file_goes_to_the_folder_of_the_setting_dated_or_not() {
     }
 }
 
-// spec: VAULT-053, CHAT-407, CHAT-425
-#[test]
-fn vault_053_the_files_of_a_saved_chat_follow_the_setting_and_a_leftover_is_found_there() {
-    for (tag, choice, want) in settings() {
-        let d = vault(&format!("media-chat-{tag}"), choice);
-        let rel = save_bytes_private(&d, "a.pdf", b"one", DATE).unwrap();
-        assert_eq!(rel, want.join("261125_a.pdf"), "{tag}");
-        assert_eq!(save_bytes_reusing(&d, "a.pdf", b"one", DATE).unwrap(), (rel.clone(), true), "{tag}: the same bytes are reused");
-        let (other, reused) = save_bytes_reusing(&d, "a.pdf", b"two", DATE).unwrap();
-        assert_eq!((other, reused), (want.join("261125_a 1.pdf"), false), "{tag}");
-    }
-}
-
 // spec: VAULT-053, EDIT-003, EDIT-019
 #[test]
 fn vault_053_a_picked_a_dropped_and_a_pasted_file_go_to_the_folder_of_the_setting() {
@@ -108,22 +95,22 @@ fn vault_053_a_folder_that_is_a_link_out_of_the_vault_is_not_written_through() {
     assert_eq!(fs::read_dir(&*outside).unwrap().count(), 0, "nothing was written through the link");
 }
 
-// spec: VAULT-053, CLIP-046
+// spec: VAULT-053, CLIP-056
 #[test]
-fn vault_053_the_pictures_of_a_clip_go_to_the_folder_of_the_setting() {
+fn vault_053_the_pictures_of_a_pasted_web_page_go_to_the_folder_of_the_setting() {
     for (tag, choice, want) in settings() {
         let d = vault(&format!("media-clip-{tag}"), choice);
         let mut png = Vec::new();
         image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 4, image::Rgb([3, 9, 9]))).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
-        let msg = serde_json::json!({"version": 1, "scope": "page", "url": "https://example.org/a", "title": "T", "html": "<p><img src=\"https://e.org/1.png\" alt=\"a\"></p>",
-            "images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": crate::mail::imap_client::base64_encode(&png)}]});
-        let crate::clip::Message::Clip(clip) = crate::clip::parse_message(&serde_json::to_vec(&msg).unwrap()).unwrap() else { panic!("a clip") };
+        let html = format!("<p><img src=\"data:image/png;base64,{}\" alt=\"a\"></p>", crate::mail::imap_client::base64_encode(&png));
         let now = 1_790_000_000;
-        let (_, images) = crate::clip::import::render_body(&d, &clip, now).unwrap();
-        assert_eq!(images.len(), 1, "{tag}");
+        let body = crate::clip::paste_markdown(&html, &d, now).unwrap();
         let day = crate::calendar::time::civil_from_days(crate::calendar::time::utc_to_local(now).0);
         let folder = MediaFolder::load(&d).rel_dir(day);
-        assert_eq!(images[0].parent().unwrap(), folder, "{tag}");
+        let link = body.strip_prefix("![[").and_then(|b| b.split("]]").next()).unwrap_or_else(|| panic!("{tag}: a picture link in {body:?}"));
+        let link = std::path::Path::new(link.split('|').next().unwrap_or(""));
+        assert_eq!(link.parent().unwrap(), folder, "{tag}");
+        assert!(d.join(link).is_file(), "{tag}");
         assert!(folder.starts_with(want.components().next().unwrap()), "{tag}: {folder:?}");
     }
 }

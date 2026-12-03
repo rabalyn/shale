@@ -11,7 +11,7 @@ const NOTE: &str = "Chat/ada-x/Dev/2026-11/Dev 2026-11-27.md";
 const ARCHIVE: &str = "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:x\"\n---\n\n# Dev\n\n![[z_media/2026/11/a.png]] ^m-1\n";
 
 fn opts_held(env: &Env, hours: u32, later: Duration) -> Options {
-    Options { holding: Some(Holding { folder: "Chat".into(), window: Duration::from_secs(u64::from(hours) * 3600), now: SystemTime::now() + later }), ..env.opts("laptop") }
+    Options { holding: Some(Holding { folders: vec!["Chat".into()], addons: "addons".into(), window: Duration::from_secs(u64::from(hours) * 3600), now: SystemTime::now() + later }), ..env.opts("laptop") }
 }
 
 fn vault_with_chat(vault: &Path) {
@@ -95,9 +95,12 @@ fn a_snapshot_of_the_file_history_leaves_the_young_chat_note_out_and_takes_it_la
 // spec: CHAT-443
 #[test]
 fn the_holding_window_of_the_settings_is_the_one_of_the_window_and_of_the_command_line_and_a_bad_folder_holds_nothing() {
+    let dir = test_dir::TestDir::new("holding-of-config");
+    let vdata = crate::vault_state::VaultData::load(&dir).0;
     let mut cfg = crate::config::Config { chat_archive_folder: "Chat".into(), chat_hold_hours: 6, ..Default::default() };
-    let h = Holding::of_config(&cfg).expect("a folder of the vault holds");
-    assert_eq!((h.folder, h.window), (std::path::PathBuf::from("Chat"), Duration::from_secs(6 * 3600)));
+    let h = Holding::of_config(&vdata, &cfg).expect("a folder of the vault holds");
+    // the folder below the addons folder (ADDON-019), and the old one until the move
+    assert_eq!((h.folders, h.addons, h.window), (vec![std::path::PathBuf::from("addons/Chat"), "Chat".into()], "addons".to_string(), Duration::from_secs(6 * 3600)));
     cfg.chat_archive_folder = "../outside".into();
-    assert!(Holding::of_config(&cfg).is_none(), "a folder that is no folder of the vault holds nothing");
+    assert!(Holding::of_config(&vdata, &cfg).is_none(), "a folder that is no folder of the vault holds nothing");
 }

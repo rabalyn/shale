@@ -124,9 +124,9 @@ pub fn choice_by(vault: &Vault, settings: &crate::vault_state::VaultSettings, pu
         // a board's tags are those of its page, not those of its lanes' queries (SITE-045)
         let tags = if boards::is_board(&n.text) { boards::tags(&n.text, &boards::intro(&n.text)) } else { n.tags.clone() };
         let c = Candidate { rel, text: &n.text, tags: &tags };
-        if rules::chosen_by(publish, &settings.book_folders(), &c, key) {
+        if rules::chosen_by(publish, settings, &c, key) {
             out.chosen.push(rel.clone());
-        } else if rules::held_back(publish, &settings.book_folders(), &c) {
+        } else if rules::held_back(publish, settings, &c) {
             out.held_back.push(rel.clone());
         }
     }

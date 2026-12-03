@@ -755,6 +755,12 @@ impl ShaleApp {
         }
     }
 
+    /// Before an import replaces a note (ADDON-012), the caller holding the tree lock: the saved text
+    /// that no snapshot has yet is snapshotted, now, so the replaced text stays in the history.
+    pub(crate) fn history_before_overwrite(&mut self, rel: &Path) {
+        self.history_before_trash(rel);
+    }
+
     /// A note or folder went to the trash: record the deletion (SYNC-046).
     pub(crate) fn history_trashed(&mut self, rel: &Path) {
         self.history.queue.push_back(Queued { req: Request::new(Reason::Delete, vec![rel.to_path_buf()]), then: None, scheduled: false });

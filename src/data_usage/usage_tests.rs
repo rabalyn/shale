@@ -643,6 +643,24 @@ fn vault_053_the_media_files_are_those_of_the_chosen_folder_and_of_the_old_defau
     assert_eq!((line.files, line.bytes), (3, note.len() as u64 + 110), "the note and the two files of media folders, not the one elsewhere: {line:?}");
 }
 
+// spec: ADDON-019, VAULT-053, CHAT-424
+#[test]
+fn addon_019_the_chat_archive_line_counts_the_files_of_the_data_folder_next_to_those_of_a_chosen_media_folder() {
+    let d = temp("chat-archive-data-line");
+    let vault = d.join("vault");
+    write(&vault.join(".shale/settings.json"), br#"{"media": {"folder": "Pics", "dated": false}}"#);
+    let note = "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:x.org\"\n---\n\n![[Pics/a.png]]\n![[addons/Chat/data/2027/01/Room 2027-01-05 files/b.png]]\n![[addons/Chat/other/c.png]]\n";
+    write(&vault.join("addons/Chat/a/Room/2027/01/Room 2027-01-05.md"), note.as_bytes());
+    write(&vault.join("Pics/a.png"), &[1; 100]);
+    write(&vault.join("addons/Chat/data/2027/01/Room 2027-01-05 files/b.png"), &[2; 20]);
+    write(&vault.join("addons/Chat/other/c.png"), &[3; 1000]);
+    let mut p = Places::in_folder(&d);
+    p.vault = Some(vault);
+    p.addons = vec!["addons/Chat".into()];
+    let line = scan::saved(&p).chat_archive.expect("an archive note");
+    assert_eq!((line.files, line.bytes), (3, note.len() as u64 + 120), "the note, the file of the media folder and the one of the data folder, not the one beside them: {line:?}");
+}
+
 // spec: ZAM-085
 #[test]
 fn zam_085_the_zammad_tickets_are_their_notes_and_the_files_of_their_attachment_folders_counted_once() {
@@ -866,4 +884,29 @@ fn dev_007_the_demo_of_the_data_usage_has_made_up_zammad_tickets_and_a_sync_stat
     assert_eq!(sync_state.entries, 1, "the state of the account's sync");
     let saved = scan::saved(&p);
     assert_eq!(saved.zammad.map(|l| l.files), Some(7), "five notes and the two files of their folders");
+}
+
+// spec: ZAM-085, ADDON-019
+#[test]
+fn zam_085_each_addon_is_a_line_by_its_folder_with_its_data_folder_counted_with_its_notes() {
+    let d = temp("addon-lines");
+    let vault = d.join("vault");
+    write(&vault.join("addons/Zammad-Tickets/2026/12/1 A.md"), &[1; 100]);
+    write(&vault.join("addons/Zammad-Tickets/data/2026/12/1 files/a.pdf"), &[2; 1000]);
+    write(&vault.join("addons/Chat/a/room/2026-12-01.md"), &[3; 50]);
+    write(&vault.join("Social/Old.md"), &[4; 7]);
+    write(&vault.join("Own.md"), &[5; 9]);
+    let mut p = Places::in_folder(&d);
+    p.vault = Some(vault);
+    // a folder with no file has no line; a folder below another of the list is counted with it only
+    p.addons = ["addons/Zammad-Tickets", "addons/Chat", "addons/Clips", "addons/Chat/a", "Social"].map(String::from).to_vec();
+    let saved = scan::saved(&p);
+    let got: Vec<(&str, u64, u64)> = saved.addons.iter().map(|l| (l.label.as_str(), l.files, l.bytes)).collect();
+    let (tickets, chat, social) = (scan::addon_label("addons/Zammad-Tickets"), scan::addon_label("addons/Chat"), scan::addon_label("Social"));
+    assert_eq!(got, [(tickets.as_str(), 2, 1100), (chat.as_str(), 1, 50), (social.as_str(), 1, 7)]);
+    // the vault's own lines count the same files as ever
+    assert_eq!(saved.vault.iter().find(|l| l.label == "Notes").unwrap().files, 4);
+    // no folder in the list: no line
+    p.addons.clear();
+    assert!(scan::saved(&p).addons.is_empty());
 }

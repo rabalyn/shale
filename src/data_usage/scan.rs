@@ -43,6 +43,9 @@ pub struct Saved {
     /// the notes that web clips made (`type: web-clip`) and the files in `z_media/` they link, each counted once (#906,
     /// USE-034): part of the lines above, shown apart; None when the vault has no such note
     pub clips: Option<Line>,
+    /// each addon by its folder (ZAM-085, ADDON-019): everything below the folder, `data/` with its notes; part of the lines
+    /// above, shown apart; only the folders that hold files
+    pub addons: Vec<Line>,
     /// the stores of the Matrix accounts (CHAT-427)
     #[cfg(feature = "matrix")]
     pub matrix: Vec<crate::matrix::usage::StoreUsage>,
@@ -117,7 +120,7 @@ type Largest = Vec<(PathBuf, u64)>;
 /// Count the vault (USE-002, USE-003): the lines, the largest files and folders (the tests' view of [`count`]).
 #[cfg(test)]
 pub fn vault(root: &Path) -> (Vec<Line>, Largest, Largest) {
-    let c = count(root);
+    let c = count(root, &[]);
     (c.lines, c.files, c.folders)
 }
 
@@ -156,7 +159,8 @@ fn count_linked_media(text: &str, media: &crate::media::MediaFolder, sizes: &Has
         let Some(end) = after.find("]]") else { break };
         let target = after[..end].split(['|', '#']).next().unwrap_or_default().trim();
         let target = Path::new(target);
-        if media.holds(target) && linked.insert(target.to_path_buf()) {
+        // the files of the media folder, and those of an addon's `data/` folder (ADDON-009, the pictures and files of a source)
+        if (media.holds(target) || sizes.contains_key(target)) && linked.insert(target.to_path_buf()) {
             if let Some(size) = sizes.get(target) {
                 line.files += 1;
                 line.bytes += size;
@@ -251,14 +255,38 @@ fn zammad_tickets(root: &Path, notes: &[(PathBuf, u64)], all: &[(PathBuf, u64)])
     (line.files > 0).then_some(line)
 }
 
-/// [`vault`] and the chat archive's and the Zammad tickets' lines, from one walk.
-fn count(root: &Path) -> Counted {
+/// The label of the line of one addon folder.
+pub fn addon_label(folder: &str) -> String {
+    format!("Addon {folder}: notes and the files below it")
+}
+
+/// One line for each of the source folders `folders` (vault-relative, from [`crate::source_folders::source_folders`], ADDON-019):
+/// every file below the folder, so the `data/` folder is counted with its notes. A folder with no file has no line, and a
+/// folder below another one of the list is counted with that one only.
+fn addon_lines(folders: &[String], all: &[(PathBuf, u64)]) -> Vec<Line> {
+    let mut lines: Vec<Line> = vec![];
+    for (i, f) in folders.iter().enumerate() {
+        let dir = Path::new(f);
+        if folders.iter().enumerate().any(|(j, o)| j != i && dir.starts_with(o) && (Path::new(o) != dir || j < i)) {
+            continue;
+        }
+        let mine: Vec<u64> = all.iter().filter(|(p, _)| p.starts_with(dir)).map(|(_, len)| *len).collect();
+        if !mine.is_empty() {
+            lines.push(Line { label: addon_label(f), files: mine.len() as u64, bytes: mine.iter().sum(), ..Default::default() });
+        }
+    }
+    lines
+}
+
+/// [`vault`] and the chat archive's, the Zammad tickets', the social posts', the clips' and the addon folders' lines, from one walk.
+fn count(root: &Path, addons: &[String]) -> Counted {
     let (files, problem) = walk(root);
     let mut lines: Vec<Line> = KINDS.iter().map(|k| Line { label: (*k).to_string(), ..Default::default() }).collect();
     let mut folders: HashMap<PathBuf, u64> = HashMap::new();
     let mut rels = vec![];
     let (mut notes, mut media) = (vec![], HashMap::new());
     let media_folder = crate::media::MediaFolder::load(root);
+    let data_dirs: Vec<PathBuf> = addons.iter().map(|f| Path::new(f).join(crate::addons::layout::DATA_DIR)).collect();
     for (abs, len) in files {
         let Ok(rel) = abs.strip_prefix(root) else { continue };
         let k = kind(rel);
@@ -274,7 +302,7 @@ fn count(root: &Path) -> Counted {
         }
         if k == 0 && !media_folder.holds(rel) && !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
             notes.push((rel.to_path_buf(), len));
-        } else if media_folder.holds(rel) {
+        } else if media_folder.holds(rel) || data_dirs.iter().any(|d| rel.starts_with(d)) {
             media.insert(rel.to_path_buf(), len);
         }
         rels.push((rel.to_path_buf(), len));
@@ -287,7 +315,8 @@ fn count(root: &Path) -> Counted {
     let tickets = zammad_tickets(root, &notes, &rels);
     let social = social_posts(root, &notes, &media);
     let clips = web_clips(root, &notes, &media);
-    Counted { lines, files: largest(rels), folders: largest(folders.into_iter().collect()), archive, tickets, social, clips }
+    let by_addon = addon_lines(addons, &rels);
+    Counted { lines, files: largest(rels), folders: largest(folders.into_iter().collect()), archive, tickets, social, clips, addons: by_addon }
 }
 
 /// What one walk of the vault counted.
@@ -299,6 +328,7 @@ struct Counted {
     tickets: Option<Line>,
     social: Option<Line>,
     clips: Option<Line>,
+    addons: Vec<Line>,
 }
 
 fn largest(mut v: Vec<(PathBuf, u64)>) -> Vec<(PathBuf, u64)> {
@@ -358,9 +388,9 @@ pub const LINKED_LABEL: &str = "Outside media linked by this vault";
 /// Everything "Saved" shows (a background job).
 pub fn saved(p: &Places) -> Saved {
     let _flow = tracing::info_span!("flow.data_usage_scan", peer = "app").entered();
-    let Counted { lines: vault, files: largest_files, folders: largest_folders, archive: chat_archive, tickets: zammad, social, clips } = match &p.vault {
-        Some(v) => count(v),
-        None => Counted { lines: vec![], files: vec![], folders: vec![], archive: None, tickets: None, social: None, clips: None },
+    let Counted { lines: vault, files: largest_files, folders: largest_folders, archive: chat_archive, tickets: zammad, social, clips, addons } = match &p.vault {
+        Some(v) => count(v, &p.addons),
+        None => Counted { lines: vec![], files: vec![], folders: vec![], archive: None, tickets: None, social: None, clips: None, addons: vec![] },
     };
     // (only a build with the Matrix client adds its stores)
     #[cfg(feature = "matrix")]
@@ -381,6 +411,7 @@ pub fn saved(p: &Places) -> Saved {
         zammad,
         social,
         clips,
+        addons,
         #[cfg(feature = "matrix")]
         matrix,
     }

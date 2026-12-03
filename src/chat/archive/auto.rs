@@ -1,5 +1,5 @@
 //! The automatic archive of a room (CHAT-409, CHAT-410): one note per room and day,
-//! `<folder>/<account>/<room>/YYYY-MM/<room> YYYY-MM-DD.md`, with the messages of the day in time
+//! `<folder>/<account>/<room>/YYYY/MM/<room> YYYY-MM-DD.md` (ADDON-014), with the messages of the day in time
 //! order, and the line to the neighbouring days (CHAT-433).
 //!
 //! One function does all of it, [`sync_room`]: it is given the messages the room's timeline has now
@@ -82,10 +82,13 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
     let stem = index.stem_for(user, room.room_id, room.room_name);
     let known: HashMap<String, PathBuf> = index.days(user, room.room_id).into_iter().collect();
     // the note of a day: the one the room has, else the one it gets
-    let path_of = |d: (i32, u32, u32)| known.get(&notes::day_text(d)).cloned().unwrap_or_else(|| dir.join(format!("{:04}-{:02}", d.0, d.1)).join(format!("{}.md", notes::day_name(&stem, d))));
     let mut plans: Vec<Plan> = vec![];
     for (ymd, evs) in &by_day {
-        let rel = path_of(*ymd);
+        // `<room>/<YYYY>/<MM>/<name>.md` (ADDON-014)
+        let rel = match known.get(&notes::day_text(*ymd)) {
+            Some(rel) => rel.clone(),
+            None => super::save::dated_month(&dir, (ymd.0, ymd.1))?.join(format!("{}.md", notes::day_name(&stem, *ymd))),
+        };
         // a message that another note holds is in the archive already: it is kept once
         let mine: Vec<&EventItem> = evs.iter().copied().filter(|e| index.find(user, &e.event_id).is_none_or(|f| f.0 == rel)).collect();
         if mine.is_empty() {
@@ -204,7 +207,7 @@ mod tests {
 
     fn day_note(v: &Vault, e: &EventItem) -> PathBuf {
         let d = day_of(e.ts);
-        let rel = dir().join(format!("{:04}-{:02}", d.0, d.1)).join(format!("Development {}.md", notes::day_text(d)));
+        let rel = dir().join(format!("{:04}", d.0)).join(format!("{:02}", d.1)).join(format!("Development {}.md", notes::day_text(d)));
         assert!(v.notes.contains_key(&rel), "{rel:?} in {:?}", v.notes.keys().collect::<Vec<_>>());
         rel
     }
@@ -218,7 +221,7 @@ mod tests {
         assert!(v.notes.is_empty() && !d.join("Chat").exists());
     }
 
-    // spec: CHAT-409, CHAT-013, CHAT-434
+    // spec: CHAT-409, CHAT-013, CHAT-434, ADDON-014
     #[test]
     fn the_messages_of_a_day_go_into_one_note_of_the_room_in_the_folder_of_its_month_and_a_new_day_makes_a_new_note() {
         let (mut v, _d) = vault("chat-auto-days");
@@ -232,7 +235,8 @@ mod tests {
         assert!(w.iter().all(|w| w.created) && w[0].added == 2 && w[1].added == 1 && w[2].added == 2, "{w:?}");
         let (e0, e1, e2) = (&events[0], &events[2], &events[3]);
         assert_eq!(w[0].path, day_note(&v, e0));
-        let month = format!("{:04}-{:02}", day_of(e1.ts).0, day_of(e1.ts).1);
+        // ADDON-014: the date levels are below the room's folder, `<room>/<YYYY>/<MM>/`
+        let month = Path::new(&format!("{:04}", day_of(e1.ts).0)).join(format!("{:02}", day_of(e1.ts).1));
         assert_eq!(w[1].path.parent().unwrap(), dir().join(month), "{:?}", w[1].path);
         let t = text(&v, &w[2].path);
         assert!(t.contains("type: chat-archive\n") && t.contains("messages: 2\n") && t.contains("The day after") && t.contains("The same day") && !t.contains("Merged") && !t.contains("A month later"), "{t}");
@@ -408,11 +412,11 @@ mod tests {
         let bytes = |_: &crate::chat::Attachment| Some(std::sync::Arc::new(vec![9u8]));
         let job = super::super::save::Job { entry: &entry, room_id: DEV, room_name: "Development", folder: Path::new("Chat"), scope: super::super::save::Scope::Messages, thread_root: None, events: &pic, bytes: &bytes };
         assert_eq!(super::super::save::save(&mut v, &job).unwrap().files.len(), 1);
-        assert!(text(&v, &note).contains("![[z_media/"));
+        assert!(text(&v, &note).contains("![[Chat/data/"));
         events[0].reactions = vec![crate::chat::Reaction { key: "👍".into(), senders: vec!["Ada Demo".into()], own: true }];
         sync_room(&mut v, &room(&entry, 0), &events).unwrap();
         let t = text(&v, &note);
-        assert!(t.contains("![[z_media/") && t.contains("Reactions: 👍 1") && !t.contains("not saved"), "{t}");
+        assert!(t.contains("![[Chat/data/") && t.contains("Reactions: 👍 1") && !t.contains("not saved"), "{t}");
     }
 
     // spec: CHAT-409
@@ -557,7 +561,7 @@ mod tests {
         ev2[0].event_id = "$o:x".into();
         let b = sync_room(&mut v, &other, &ev2).unwrap().remove(0).path;
         assert_ne!(a.parent(), b.parent(), "{a:?} {b:?}");
-        assert!(b.parent().unwrap().parent().unwrap().to_string_lossy().ends_with("Development (2)"), "{b:?}");
+        assert!(b.parent().unwrap().parent().unwrap().parent().unwrap().to_string_lossy().ends_with("Development (2)"), "{b:?}");
         let (na, nb) = (notes::name_of(&a), notes::name_of(&b));
         assert_ne!(na, nb, "links by name tell the rooms apart");
         assert!(na.starts_with("Development 20") && nb.starts_with("Development (") && nb.contains(") 20"), "{na} {nb}");

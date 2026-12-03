@@ -1010,3 +1010,35 @@ fn dms_062_a_paperless_link_is_published_as_the_ordinary_web_link_it_is() {
     let b = body(&page(&e, "start.md"));
     assert!(b.contains("[Rechnung](https://paperless.example/documents/7/details) and [Brief](https://paperless.lan/documents/8) and [x](https://example.org/documents/7/details)"), "{b}");
 }
+
+// spec: SITE-056, SITE-095, ZAM-080, ADDON-019, ADDON-025
+#[test]
+fn addon_019_everything_below_the_addons_folder_is_private_and_a_note_taken_out_keeps_its_type() {
+    let f = Fixture::new("s056addons");
+    f.file(".shale/settings.json", "{\"version\": 1, \"publish\": {\"enabled\": true, \"all_notes\": true}}");
+    for (path, text) in [
+        ("addons/Clips/2026/12/Clip.md", "A clip with no private type.\n"),
+        ("addons/Zammad-Tickets/2026/12/T.md", "No front matter.\n"),
+        ("Moved out.md", "---\ntype: email\n---\nA mail the person dragged out of addons/.\n"),
+        ("Moved ticket.md", "---\ntype: zammad-ticket\n---\nA ticket dragged out.\n"),
+        ("Plain.md", "x\n"),
+        ("Zammad-Tickets/Old.md", "an old ticket folder, not moved yet\n"),
+    ] {
+        f.file(path, text);
+    }
+    let mut n = written_notes(&f.export()).into_iter().map(String::from).collect::<Vec<_>>();
+    n.sort();
+    assert_eq!(n, ["Plain.md"], "the folder holds back its notes, the type holds back the ones taken out");
+    let folders: Vec<(String, &str)> = super::rules::private_folders(&f.settings());
+    assert_eq!(folders[0], ("addons".to_string(), super::rules::ADDON_KIND), "the addons folder first, then the people folder and the old ticket folder: {folders:?}");
+    assert!(folders.iter().any(|(d, k)| d == "Zammad-Tickets" && *k == "zammad-ticket"));
+    // another addons folder from the setting is the private one
+    f.file(".shale/settings.json", "{\"version\": 1, \"addons_folder\": \"Quellen\", \"publish\": {\"enabled\": true, \"all_notes\": true}}");
+    f.file("Quellen/Mail/M.md", "x\n");
+    let mut n = written_notes(&f.export()).into_iter().map(String::from).collect::<Vec<_>>();
+    n.sort();
+    assert_eq!(n, ["Plain.md", "addons/Clips/2026/12/Clip.md", "addons/Zammad-Tickets/2026/12/T.md"], "`addons/` is an ordinary folder now");
+    // a note below the addons folder is published when it says so
+    f.file("Quellen/Mail/Ok.md", "---\npublish: true\n---\nx\n");
+    assert!(written_notes(&f.export()).contains(&"Quellen/Mail/Ok.md"));
+}

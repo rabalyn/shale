@@ -158,7 +158,7 @@ impl ShaleApp {
     pub(crate) fn sync_options(&self) -> gitsync::Options {
         let s = &self.vdata.settings.sync;
         // the young chat notes wait before they are committed (CHAT-443); a folder that is no folder of the vault holds nothing
-        let holding = gitsync::holding::Holding::of_config(&self.cfg);
+        let holding = gitsync::holding::Holding::of_config(&self.vdata, &self.cfg);
         gitsync::Options { commit_prefix: s.commit_prefix.clone(), commit_suffix: s.commit_suffix.clone(), host: gitsync::host_name(), stamp: gitsync::stamp_now(), holding, private_folders: self.ignore_sources().folders() }
     }
 
@@ -365,6 +365,10 @@ impl ShaleApp {
     /// Like [`start_sync`](Self::start_sync) with this git (the wizard's test sync trusts a new SSH
     /// host once, SYNC-058). False: nothing started (another job runs, or there is no vault).
     pub(crate) fn start_sync_with(&mut self, git: Git) -> bool {
+        // the syncs of a vault wait for the move of its source folders, an interrupted one included (ADDON-023)
+        if self.addons_move.running() || self.vault.as_ref().is_some_and(|v| crate::addons::migrate::journal::interrupted(&v.root)) {
+            return false;
+        }
         // a snapshot and the sync never run on the repository at once (SYNC-035)
         if self.sync.running() || self.sync.lfs_job.is_some() || self.history.busy() || self.sync.repo_ask.is_some() || self.sync.purge.running() {
             return false;

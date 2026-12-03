@@ -32,6 +32,7 @@ impl ShaleApp {
     /// its index, the files are looked up by the job (USE-005, USE-026).
     fn usage_count(&mut self) {
         self.usage.places.vault = self.vault.as_ref().map(|v| v.root.clone());
+        self.usage.places.addons = crate::source_folders::source_folders(&self.vdata, &self.cfg).into_iter().map(|f| f.folder).collect();
         self.usage_zammad();
         self.usage.places.linked = self.vault.as_ref().map(|v| v.outside_links()).unwrap_or_default();
         let wake = self.usage_wake();
@@ -41,7 +42,11 @@ impl ShaleApp {
     /// The Zammad accounts and the retention numbers that the count of the tickets needs (USE-029).
     fn usage_zammad(&mut self) {
         let r = &self.cfg.caches;
-        self.usage.places.zammad = crate::data_usage::ZammadPlaces { accounts: crate::zammad::retention::places(&self.cfg.zammad_accounts), months: r.zammad_months, action: r.zammad_action };
+        self.usage.places.zammad = crate::data_usage::ZammadPlaces {
+            accounts: self.vault.as_ref().map(|v| crate::zammad::retention::places(&v.root, &self.vdata.settings, &self.cfg.zammad_accounts)).unwrap_or_default(),
+            months: r.zammad_months,
+            action: r.zammad_action,
+        };
     }
 
     /// What a button of the dialog asked for; true when the dialog closes.

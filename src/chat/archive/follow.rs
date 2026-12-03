@@ -527,9 +527,11 @@ mod tests {
         let all = crate::chat::fake::FakeData::demo(super::super::render::tests::BASE).events[DEV].clone();
         let (mut v, d, entry, _) = archived(tag, &all);
         let pic = all.iter().find(|e| matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.name == "build-graph.png"))).unwrap().clone();
-        let file = crate::media::save_bytes(&v.root.clone(), "build-graph.png", b"a picture of a password", (2026, 11, 20)).unwrap();
-        assert!(super::super::files::link(&mut v, &entry, &pic, &file).unwrap());
+        // the file is where the archive puts it: the files folder of its note, below the chat folder (ADDON-014)
         let note = Index::read(&v).find(&entry.user_id, &pic.event_id).unwrap().0.clone();
+        let dir = super::super::save::files_dir(Path::new("addons/Chat"), &note, &pic);
+        let file = crate::media::in_folder::save_private(&v.root.clone(), &dir, "build-graph.png", b"a picture of a password", false).unwrap().0;
+        assert!(super::super::files::link(&mut v, &entry, &pic, &file).unwrap());
         assert!(text(&v, &note).contains(&crate::media::link_for(&file)));
         (v, d, entry, note, pic, file)
     }

@@ -102,6 +102,8 @@ pub enum Reason {
     Delete,
     /// an import wrote notes (IMP-072)
     Import,
+    /// the one-time move of the source folders into the addons folder (ADDON-023)
+    Move,
 }
 
 impl Reason {
@@ -117,11 +119,12 @@ impl Reason {
             Reason::Rename => "rename",
             Reason::Delete => "delete",
             Reason::Import => "import",
+            Reason::Move => "move",
         }
     }
 
     pub fn parse(s: &str) -> Option<Reason> {
-        [Reason::Save, Reason::Idle, Reason::Close, Reason::Initial, Reason::Sync, Reason::Restore, Reason::Merge, Reason::Rename, Reason::Delete, Reason::Import].into_iter().find(|r| r.as_str() == s.trim())
+        [Reason::Save, Reason::Idle, Reason::Close, Reason::Initial, Reason::Sync, Reason::Restore, Reason::Merge, Reason::Rename, Reason::Delete, Reason::Import, Reason::Move].into_iter().find(|r| r.as_str() == s.trim())
     }
 }
 
@@ -481,6 +484,7 @@ fn subject(req: &Request) -> String {
     let names: Vec<String> = req.paths.iter().map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).collect();
     match (req.reason, names.as_slice()) {
         (Reason::Initial, _) => "Start of the history".to_string(),
+        (Reason::Move, _) => crate::addons::migrate::COMMIT_SUBJECT.to_string(),
         (Reason::Rename, [a, b]) => format!("Rename {a} to {b}"),
         // the moved path first, its new place second, then the notes whose links were updated
         (Reason::Rename, [a, b, more @ ..]) => format!("Rename {a} to {b}, {} link update(s)", more.len()),

@@ -1340,10 +1340,10 @@ impl Vault {
         }
     }
 
-    /// The source folders of the vault, as the settings name them (NAV-076, [`crate::source_folders::source_folders`]).
+    /// The source folders of the vault, as the settings name them (NAV-076, [`crate::source_folders::unlinked_folders`]).
     /// Nothing in the index depends on them; the search snapshot is made again when they change.
-    pub fn set_source_folders(&mut self, folders: &[crate::source_folders::SourceFolder]) {
-        let folders: Vec<PathBuf> = folders.iter().map(|f| PathBuf::from(&f.folder)).collect();
+    pub fn set_source_folders(&mut self, folders: &[PathBuf]) {
+        let folders = folders.to_vec();
         if self.source_folders != folders {
             self.source_folders = folders;
             self.snapshot.clear();

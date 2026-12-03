@@ -77,7 +77,7 @@ fn chat_400_a_save_asks_for_the_consent_first_and_goes_on_when_it_is_typed() {
     s.app.archive_request(req.clone());
     let prompt = s.app.chat.archive.prompt.as_ref().expect("the consent is asked for");
     assert_eq!((prompt.account.as_str(), prompt.then.clone()), (s.chat.account.as_str(), Some(Then::Save(req.clone()))));
-    assert!(s.archive_notes().is_empty() && !s._dir.join("Chat").exists(), "nothing is written before the consent");
+    assert!(s.archive_notes().is_empty() && !s._dir.join("addons").exists(), "nothing is written before the consent");
     assert!(s.app.cfg.chat_accounts[0].archive_consent.is_none());
     // not the sentence: nothing changes
     let then = s.app.chat.archive.prompt.take().and_then(|p| p.then);
@@ -113,6 +113,38 @@ fn chat_400_without_a_vault_nothing_is_saved_and_a_folder_that_is_no_folder_of_t
     s.app.vault = None;
     s.app.archive_request(req);
     assert!(s.app.toasts.iter().any(|(m, _)| m.contains("Open a vault first")), "{:?}", s.app.toasts);
+}
+
+// spec: CHAT-412, ADDON-006, ADDON-014
+#[test]
+fn chat_412_a_chat_folder_that_leaves_the_addons_folder_is_refused_with_the_setting_named_and_nothing_is_written() {
+    let mut s = setup("chat-archive-leave");
+    s.consent();
+    let root = s.app.vault.as_ref().unwrap().root.clone();
+    let outside = test_dir::TestDir::new("chat-archive-outside");
+    let req = s.one("Back from lunch");
+    for bad in ["..", "../outside", "a/../..", "C:\\x", "\\\\server\\share"] {
+        s.app.toasts.clear();
+        s.app.cfg.chat_archive_folder = bad.into();
+        s.app.archive_request(req.clone());
+        assert!(s.app.toasts.iter().any(|(m, _)| m.contains("Chat archive folder")), "{bad}: {:?}", s.app.toasts);
+        assert!(s.archive_notes().is_empty() && !root.join("addons").exists() && !root.join("outside").exists(), "{bad}: nothing is written");
+    }
+    // a link inside the addons folder that leads out is refused on use (a real link where the platform lets us make one)
+    std::fs::create_dir_all(root.join("addons")).unwrap();
+    if crate::test_links::link_dir(&outside, &root.join("addons").join("Linked")) {
+        s.app.toasts.clear();
+        s.app.cfg.chat_archive_folder = "Linked".into();
+        s.app.archive_request(req.clone());
+        assert!(s.app.toasts.iter().any(|(m, _)| m.contains("Chat archive folder")), "{:?}", s.app.toasts);
+        assert!(s.archive_notes().is_empty() && std::fs::read_dir(&*outside).unwrap().count() == 0, "nothing went through the link");
+    }
+    // the default is below the addons folder
+    s.app.cfg.chat_archive_folder = "Chat".into();
+    s.app.archive_request(req);
+    let notes_ = s.archive_notes();
+    assert_eq!(notes_.len(), 1, "{:?}", s.app.toasts);
+    assert!(notes_[0].0.starts_with(Path::new("addons").join("Chat").join("ada-demo.test").join("Development")), "{:?}", notes_[0].0);
 }
 
 // spec: CHAT-401
@@ -160,7 +192,7 @@ fn chat_409_a_room_archived_automatically_gets_its_loaded_messages_and_the_ones_
     let notes_ = s.archive_notes();
     assert!(notes_.len() >= 3, "one note per day: {:?}", notes_.iter().map(|n| &n.0).collect::<Vec<_>>());
     for (path, text) in &notes_ {
-        assert_eq!(path.parent().unwrap(), std::path::Path::new("Chat").join("ada-demo.test").join("Development").join("2027-01"), "{path:?}");
+        assert_eq!(path.parent().unwrap(), std::path::Path::new("addons").join("Chat").join("ada-demo.test").join("Development").join("2027").join("01"), "{path:?}");
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         assert!(name.starts_with("Development 2027-01-") && text.contains("type: chat-archive\n") && text.contains(&format!("date: {}\n", &name["Development ".len()..])), "{path:?}\n{text}");
     }
@@ -242,8 +274,8 @@ fn chat_403_a_file_is_fetched_waited_for_and_kept_in_the_media_folder_and_a_thre
     s.tick_until("the file", |a| a.chat.archive.pending.is_empty());
     let notes_ = s.archive_notes();
     assert_eq!(notes_.len(), 1);
-    assert!(notes_[0].1.contains("[[z_media/") && notes_[0].1.contains("_report.pdf]]"), "{}", notes_[0].1);
-    let files: Vec<_> = walk(&s._dir.join("z_media")).into_iter().filter(|f| f.to_string_lossy().ends_with("_report.pdf")).collect();
+    assert!(notes_[0].1.contains("[[addons/Chat/data/") && notes_[0].1.contains("report.pdf]]"), "{}", notes_[0].1);
+    let files: Vec<_> = walk(&s._dir.join("addons").join("Chat").join("data")).into_iter().filter(|f| f.to_string_lossy().ends_with("report.pdf")).collect();
     assert_eq!(files.len(), 1, "{files:?}");
     assert_eq!(std::fs::read(&files[0]).unwrap(), b"%PDF-1.4 a made-up report");
     // a thread: its timeline is opened and waited for, then it is a note of its own
@@ -461,7 +493,7 @@ impl Setup {
     }
 
     fn media(&self) -> Vec<PathBuf> {
-        let mut v = walk(&self.app.vault.as_ref().unwrap().root.join("z_media").join("2027"));
+        let mut v = walk(&self.app.vault.as_ref().unwrap().root.join("addons").join("Chat").join("data").join("2027"));
         v.sort();
         v
     }
@@ -477,7 +509,7 @@ impl Setup {
         self.app.archive_auto(&chat, true);
         self.run_until("the files", |a| {
             let note = archive_text(a);
-            note.contains("_report.pdf]]") && note.contains("_build-graph.png]]") && !a.chat.archive.files.failures(&chat.account).is_empty() && a.chat.archive.files.counts(&chat.account, None).waiting == 0
+            note.contains("report.pdf]]") && note.contains("build-graph.png]]") && !a.chat.archive.files.failures(&chat.account).is_empty() && a.chat.archive.files.counts(&chat.account, None).waiting == 0
         });
     }
 }
@@ -492,16 +524,16 @@ fn chat_420_a_room_archived_automatically_saves_its_files_into_the_media_folder_
     let base = |label: &str| first.iter().find(|l| l.label == label).map(|l| (l.files, l.bytes)).unwrap();
     s.archive_with_files();
     let text = s.month_note();
-    assert!(text.contains("![[z_media/") && text.contains("_build-graph.png]]\n"), "a picture is embedded: {text}");
-    assert!(text.contains("\n[[z_media/") && text.contains("_report.pdf]]"), "a file is linked: {text}");
+    assert!(text.contains("![[addons/Chat/data/") && text.contains("build-graph.png]]\n"), "a picture is embedded: {text}");
+    assert!(text.contains("\n[[addons/Chat/data/") && text.contains("report.pdf]]"), "a file is linked: {text}");
     // the file over the limit and the file that failed keep their line
     assert!(text.contains("_Attachment not saved: backup.tar.zst (") && text.contains("_Attachment not saved: old-photo.jpg ("), "{text}");
     // the files are the bytes the source decrypted, named as a save by hand names them (CHAT-407)
     let media = s.media();
     assert_eq!(media.len(), 2, "{media:?}");
-    let report = media.iter().find(|p| p.to_string_lossy().ends_with("_report.pdf")).unwrap();
+    let report = media.iter().find(|p| p.to_string_lossy().ends_with("report.pdf")).unwrap();
     assert_eq!(std::fs::read(report).unwrap(), b"%PDF-1.4 a made-up report");
-    assert!(report.starts_with(s.app.vault.as_ref().unwrap().root.join("z_media").join("2027").join("01")), "{report:?}");
+    assert!(report.starts_with(s.app.vault.as_ref().unwrap().root.join("addons").join("Chat").join("data").join("2027").join("01")), "{report:?}");
     // the failed one is told, in words, in the room and in the settings
     let failed = s.app.chat.archive.files.failures(&s.chat.account);
     assert_eq!(failed, [(fake::DEV, "old-photo.jpg", "The file is not on the server any more (404)")]);
@@ -510,8 +542,8 @@ fn chat_420_a_room_archived_automatically_saves_its_files_into_the_media_folder_
     let (lines, _, _) = crate::data_usage::scan::vault(&s.app.vault.as_ref().unwrap().root);
     let count = |label: &str| lines.iter().find(|l| l.label == label).map(|l| (l.files - base(label).0, l.bytes - base(label).1));
     let size = |end: &str| media.iter().find(|p| p.to_string_lossy().ends_with(end)).map(|p| std::fs::metadata(p).unwrap().len()).unwrap();
-    assert_eq!(count("Pictures"), Some((1, size("_build-graph.png"))), "{lines:?}");
-    assert_eq!(count("PDFs"), Some((1, size("_report.pdf"))), "{lines:?}");
+    assert_eq!(count("Pictures"), Some((1, size("build-graph.png"))), "{lines:?}");
+    assert_eq!(count("PDFs"), Some((1, size("report.pdf"))), "{lines:?}");
 }
 
 // spec: CHAT-410, CHAT-420
@@ -558,7 +590,7 @@ fn chat_420_with_the_setting_off_no_file_is_fetched_and_switching_it_on_fills_th
     s.app.cfg.chat_archive_attachments = true;
     s.run_until("the files", |a| {
         let t = archive_text(a);
-        t.contains("_report.pdf]]") && t.contains("_build-graph.png]]")
+        t.contains("report.pdf]]") && t.contains("build-graph.png]]")
     });
     let after = s.month_note();
     assert_eq!(notes::anchors(&after), order, "the same blocks in the same order");
@@ -578,7 +610,7 @@ fn chat_420_without_the_consent_nothing_is_fetched_and_withdrawing_it_empties_th
     s.consent();
     let chat = s.chat.clone();
     s.app.chat.archive.dirty.insert(chat.clone());
-    s.run_until("a queue", |a| !a.chat.archive.files.is_idle() || a.vault.as_ref().unwrap().notes.values().any(|n| n.text.contains("_report.pdf]]")));
+    s.run_until("a queue", |a| !a.chat.archive.files.is_idle() || a.vault.as_ref().unwrap().notes.values().any(|n| n.text.contains("report.pdf]]")));
     let account = s.chat.account.clone();
     s.app.chat.archive.files.enqueue(vec![crate::chat::archive::files::Want { chat: chat.clone(), event_id: "$x".into(), name: "x".into(), size: 1, key: crate::chat::MediaKey("mxc://demo.test/graph".into()) }]);
     assert!(crate::chat::accounts_ui::apply(&mut s.app.cfg.chat_accounts, &mut s.app.chat, crate::chat::accounts_ui::Action::Withdraw(account)));
@@ -591,24 +623,24 @@ fn chat_420_without_the_consent_nothing_is_fetched_and_withdrawing_it_empties_th
 #[test]
 fn chat_425_a_file_an_interrupted_save_left_behind_is_linked_and_not_written_again() {
     let mut s = setup("chat-files-orphan");
-    let dir = s.app.vault.as_ref().unwrap().root.join("z_media").join("2027").join("01");
+    let dir = s.app.vault.as_ref().unwrap().root.join("addons").join("Chat").join("data").join("2027").join("01").join("Development 2027-01-14 files");
     std::fs::create_dir_all(&dir).unwrap();
     // the report of an earlier run that died before it linked it, and another file of the picture's name
-    std::fs::write(dir.join("270114_report.pdf"), b"%PDF-1.4 a made-up report").unwrap();
-    std::fs::write(dir.join("270114_build-graph.png"), b"not the picture").unwrap();
+    std::fs::write(dir.join("report.pdf"), b"%PDF-1.4 a made-up report").unwrap();
+    std::fs::write(dir.join("build-graph.png"), b"not the picture").unwrap();
     s.consent();
     let chat = s.chat.clone();
     s.app.archive_auto(&chat, true);
     s.run_until("the files", |a| {
         let note = archive_text(a);
-        note.contains("270114_report.pdf]]") && note.contains("270114_build-graph 1.png]]") && a.chat.archive.files.counts(&chat.account, None).waiting == 0
+        note.contains("report.pdf]]") && note.contains("build-graph 2.png]]") && a.chat.archive.files.counts(&chat.account, None).waiting == 0
     });
     let text = s.month_note();
-    assert!(text.contains("270114_report.pdf]]"), "the orphan is linked: {text}");
-    assert!(text.contains("270114_build-graph 1.png]]"), "a different file of the name gets a number: {text}");
+    assert!(text.contains("report.pdf]]"), "the orphan is linked: {text}");
+    assert!(text.contains("build-graph 2.png]]"), "a different file of the name gets a number: {text}");
     let names: Vec<String> = s.media().iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
     assert_eq!(names.len(), 3, "{names:?}");
-    assert!(!names.iter().any(|n| n.contains("report 1")), "{names:?}");
+    assert!(!names.iter().any(|n| n.contains("report 2")), "{names:?}");
 }
 
 // spec: CHAT-420, CHAT-407
@@ -619,7 +651,7 @@ fn chat_420_the_limit_is_per_file_and_a_larger_file_can_still_be_saved_by_hand()
     s.consent();
     let chat = s.chat.clone();
     s.app.archive_auto(&chat, true);
-    s.run_until("the picture", |a| a.vault.as_ref().unwrap().notes.values().any(|n| n.text.contains("_build-graph.png]]")) && a.chat.archive.files.counts(&chat.account, None).waiting == 0);
+    s.run_until("the picture", |a| a.vault.as_ref().unwrap().notes.values().any(|n| n.text.contains("build-graph.png]]")) && a.chat.archive.files.counts(&chat.account, None).waiting == 0);
     let text = s.month_note();
     assert!(text.contains("_Attachment not saved: report.pdf ("), "2.4 MB is over 1 MB: {text}");
     assert_eq!(s.app.chat.archive.files.status_of(&chat, &s.event("report.pdf")), None, "not queued, not fetched");
@@ -627,8 +659,8 @@ fn chat_420_the_limit_is_per_file_and_a_larger_file_can_still_be_saved_by_hand()
     let id = s.event("report.pdf");
     s.app.archive_request(Request { chat: chat.clone(), in_thread: None, what: What::Attachment { event: id } });
     s.tick_until("the report", |a| a.chat.archive.pending.is_empty());
-    assert!(s.month_note().contains("_report.pdf]]") || s.archive_notes().iter().any(|n| n.1.contains("_report.pdf]]")));
-    assert!(s.media().iter().any(|p| p.to_string_lossy().ends_with("_report.pdf")));
+    assert!(s.month_note().contains("report.pdf]]") || s.archive_notes().iter().any(|n| n.1.contains("report.pdf]]")));
+    assert!(s.media().iter().any(|p| p.to_string_lossy().ends_with("report.pdf")));
 }
 
 // spec: CHAT-422
@@ -798,7 +830,7 @@ fn chat_461_a_room_with_its_own_say_on_attachments_does_not_follow_the_account()
     assert_eq!(consent::attachments_override(&s.app.cfg.chat_accounts[0], fake::DEV), Some(true));
     s.run_until("the files", |a| {
         let t = archive_text(a);
-        t.contains("_report.pdf]]") && t.contains("_build-graph.png]]")
+        t.contains("report.pdf]]") && t.contains("build-graph.png]]")
     });
     assert_eq!(s.media().len(), 2);
     assert!(!s.app.cfg.chat_archive_attachments, "the account's setting is as it was");
@@ -816,7 +848,7 @@ fn chat_461_a_room_with_its_own_say_on_attachments_does_not_follow_the_account()
     s.app.chat_ask(crate::chat::view::Ask::Attachments { chat: chat.clone(), value: None });
     s.run_until("the files", |a| {
         let t = archive_text(a);
-        t.contains("_report.pdf]]") && t.contains("_build-graph.png]]")
+        t.contains("report.pdf]]") && t.contains("build-graph.png]]")
     });
     assert_eq!(s.media().len(), 2);
     // stopping the room forgets its say
@@ -841,7 +873,7 @@ fn chat_461_the_menu_of_a_list_finds_the_rooms_folder_opens_it_and_opens_the_sea
     s.run_until("the note", |a| a.vault.as_ref().unwrap().notes.values().any(|n| n.text.contains("type: chat-archive\n")));
     s.app.chat.archive.want_dir = Some(chat.clone());
     s.run_for(1);
-    let dir = crate::chat::archive::room_dir(Path::new("Chat"), &s.app.cfg.chat_accounts[0].user_id, "Development");
+    let dir = crate::chat::archive::room_dir(Path::new("addons/Chat"), &s.app.cfg.chat_accounts[0].user_id, "Development");
     assert_eq!(s.app.chat.archive.room_dirs.get(&chat).map(|d| d.0.clone()), Some(Some(dir.clone())));
     // Open the room's archive folder: the system's file manager shows it
     s.app.chat_ask(Ask::OpenFolder(dir.clone()));
