@@ -110,6 +110,8 @@ impl Form {
         a.name = a.name.trim().to_string();
         a.url = a.base();
         a.extra_fields = self.extra_text.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        a.user_id_field = a.user_id_field.trim().to_string();
+        a.own_id_property = a.own_id_property.trim().to_string();
         a.queries.retain(|q| !(q.name.trim().is_empty() && q.text.trim().is_empty()));
         a
     }
@@ -337,6 +339,12 @@ fn form_ui(ui: &mut Ui, f: &mut Form, actions: &mut Vec<Action>) {
         ui.end_row();
         ui.label("Extra fields");
         ui.add(egui::TextEdit::singleline(&mut f.extra_text).hint_text("custom ticket attributes, comma separated").desired_width(320.0));
+        ui.end_row();
+        ui.label("User ID attribute (Zammad)");
+        ui.add(egui::TextEdit::singleline(&mut f.account.user_id_field).hint_text("custom user attribute with your organisation's user ID").desired_width(320.0));
+        ui.end_row();
+        ui.label("User ID property (own contacts)");
+        ui.add(egui::TextEdit::singleline(&mut f.account.own_id_property).hint_text("property of your contact notes with the same ID").desired_width(320.0));
         ui.end_row();
     });
     queries_ui(ui, f, actions);

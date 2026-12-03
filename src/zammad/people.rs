@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The keys of a contact note that the sync writes, in this order.
-const OWNED: [&str; 14] = ["type", "source", "zammad-account", "zammad-user-id", "name", "email", "emails", "phone", "mobile", "department", "organization", "zammad-role", "zammad-vip", "zammad-active"];
+const OWNED: [&str; 15] = ["type", "source", "zammad-account", "zammad-user-id", "name", "email", "emails", "phone", "mobile", "department", "organization", "org-user-id", "zammad-role", "zammad-vip", "zammad-active"];
 
 /// What the API gives of a user, as far as the token could read it (ZAM-061).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +33,9 @@ pub(crate) struct Contact {
     pub(crate) mobile: String,
     pub(crate) department: String,
     pub(crate) organization: String,
+    /// the organisation's user ID: the value of the account's user ID attribute (a custom attribute of the user record,
+    /// ZAM-063); empty when none is set or the attribute is not configured
+    pub(crate) org_user_id: String,
     /// `admin`, `agent` or `customer`; empty when the roles were not given
     pub(crate) role: String,
     pub(crate) vip: Option<bool>,
@@ -59,7 +62,33 @@ impl Contact {
         };
         let roles: Vec<String> = v["roles"].as_array().map(|a| a.iter().filter_map(|r| r.as_str().or_else(|| r["name"].as_str()).map(str::to_lowercase)).collect()).unwrap_or_default();
         let role = ["admin", "agent", "customer"].into_iter().find(|r| roles.iter().any(|x| x == r)).unwrap_or("").to_string();
-        Some(Contact { id, name, email, phone: text("phone"), mobile: text("mobile"), department: text("department"), organization, role, vip: v["vip"].as_bool(), active: v["active"].as_bool(), created_at: text("created_at") })
+        Some(Contact {
+            id,
+            name,
+            email,
+            phone: text("phone"),
+            mobile: text("mobile"),
+            department: text("department"),
+            organization,
+            org_user_id: String::new(),
+            role,
+            vip: v["vip"].as_bool(),
+            active: v["active"].as_bool(),
+            created_at: text("created_at"),
+        })
+    }
+}
+
+/// The value of the user attribute `attr` of a user record as text: a string, or a number as it is written (`expand=true`
+/// gives custom attributes as plain keys of the record, findings section 3); empty for none, `null` or a structure.
+fn attribute(v: &Value, attr: &str) -> String {
+    if attr.is_empty() {
+        return String::new();
+    }
+    match &v[attr] {
+        Value::String(s) => clean(s),
+        Value::Number(n) => n.to_string(),
+        _ => String::new(),
     }
 }
 
@@ -113,6 +142,7 @@ pub(crate) fn render(c: &Contact, account: &str, existing: Option<&str>) -> Stri
         ("mobile", if c.mobile.is_empty() { String::new() } else { scalar(&c.mobile) }),
         ("department", if c.department.is_empty() { String::new() } else { scalar(&c.department) }),
         ("organization", if c.organization.is_empty() { String::new() } else { scalar(&c.organization) }),
+        ("org-user-id", if c.org_user_id.is_empty() { String::new() } else { scalar(&c.org_user_id) }),
         ("zammad-role", c.role.clone()),
         ("zammad-vip", flag(c.vip)),
         ("zammad-active", flag(c.active)),
@@ -144,6 +174,8 @@ pub(crate) struct Book {
     links: HashMap<String, String>,
     /// names that two notes of a run have: they are never linked, a link to the wrong person is worse than text
     clash: HashSet<String>,
+    /// the attribute of a user that holds the organisation's user ID (ZAM-063); empty: none
+    user_id_field: String,
 }
 
 impl Book {
@@ -155,7 +187,18 @@ impl Book {
             }
             get("zammad-user-id").and_then(|v| v.parse().ok())
         });
-        Book { root: root.to_path_buf(), folder: folder.to_string(), account: account.to_string(), notes, links: HashMap::new(), clash: HashSet::new() }
+        Book { root: root.to_path_buf(), folder: folder.to_string(), account: account.to_string(), notes, links: HashMap::new(), clash: HashSet::new(), user_id_field: String::new() }
+    }
+
+    /// The book reads the organisation's user ID from this attribute of a user into `org-user-id` (ZAM-063).
+    pub(crate) fn with_user_id_field(mut self, attr: &str) -> Book {
+        self.user_id_field = attr.trim().to_string();
+        self
+    }
+
+    /// The notes the book has, in the order of their Zammad user ids (the matching reads them, ZAM-065).
+    pub(crate) fn paths(&self) -> Vec<PathBuf> {
+        self.ids().into_iter().filter_map(|id| self.notes.get(&id).cloned()).collect()
     }
 
     /// The book has a note of this account.
@@ -184,7 +227,8 @@ impl Book {
     /// is (ZAM-061, ZAM-062). A user with no contact (the system user, a robot) gets none. `written` counts the
     /// notes that were made or changed.
     pub(crate) fn write(&mut self, v: &Value, name: &str, written: &mut u32) -> Result<(), Error> {
-        let Some(c) = Contact::from_user(v, name) else { return Ok(()) };
+        let Some(mut c) = Contact::from_user(v, name) else { return Ok(()) };
+        c.org_user_id = attribute(v, &self.user_id_field);
         let existing = self.notes.get(&c.id).cloned();
         let old = match &existing {
             Some(p) => Some(fsutil::read_to_string(p).map_err(|e| Error::Setup(format!("could not read {}: {e}", p.display())))?),

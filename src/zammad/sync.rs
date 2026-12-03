@@ -537,7 +537,7 @@ pub(crate) fn run(run: &Run, mut progress: impl FnMut(usize, usize)) -> RunResul
     // still written, the people stay names, and the run says why (ZAM-060, ADDON-006)
     let (book_folder, book_missing) = contacts_folder(run.settings);
     let book = match source_path(run.root, run.settings, Source::ZammadContacts, &book_folder) {
-        Ok(p) => Some(Book::open(run.root, &crate::vault::rel_to_string(p.as_path()), &account.name)),
+        Ok(p) => Some(Book::open(run.root, &crate::vault::rel_to_string(p.as_path()), &account.name).with_user_id_field(&account.user_id_field)),
         Err(e) => {
             result.error(e.to_string());
             None

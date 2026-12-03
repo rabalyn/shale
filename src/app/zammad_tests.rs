@@ -164,6 +164,7 @@ fn zam_001_an_account_is_saved_with_its_token_in_the_keyring_and_the_first_one_m
     let form = app.zammad.form.as_mut().unwrap();
     form.token = Secret::new("tok-save");
     form.extra_text = "room, , vip_level".into();
+    (form.account.user_id_field, form.account.own_id_property) = (" employee_id ".into(), "personalnummer ".into());
     form.account.queries.push(Query { name: "vpn".into(), text: "tags:vpn".into(), paused: false });
     app.zammad_apply(&ctx, vec![Action::Save]);
     poll_until("the account is saved", || {
@@ -174,6 +175,8 @@ fn zam_001_an_account_is_saved_with_its_token_in_the_keyring_and_the_first_one_m
     let e = &app.cfg.zammad_accounts[0];
     assert_eq!((e.account.name.as_str(), e.account.url.as_str()), ("Work", "https://zammad-save.example"));
     assert_eq!(e.account.extra_fields, ["room", "vip_level"]);
+    // spec: ZAM-063 (the two settings of the first step of the matching are kept trimmed)
+    assert_eq!((e.account.user_id_field.as_str(), e.account.own_id_property.as_str()), ("employee_id", "personalnummer"));
     assert!(e.secret.is_empty(), "the keyring has the token, the entry has none");
     assert_eq!(crate::secrets::zammad_lookup("https://zammad-save.example", "Work").as_ref().map(|s| s.expose()), Some("tok-save"));
     assert_eq!(app.vdata.settings.zammad.sync_device, crate::gitsync::host_name(), "the first account: this computer syncs");

@@ -194,6 +194,8 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("zammad_accounts.ask_above", "A first sync that would fetch more tickets than this asks before it starts; 0: never asks."),
     ("zammad_accounts.max_file_mb", "The largest attachment that is downloaded, in megabytes; a larger one is linked back to Zammad."),
     ("zammad_accounts.extra_fields", "Custom ticket attributes that are written into the note as zammad-<name>."),
+    ("zammad_accounts.user_id_field", "The attribute of a Zammad user that holds your organisation's user ID; the matching of a Zammad contact with your own address book tries it first, together with own_id_property."),
+    ("zammad_accounts.own_id_property", "The property of your own contact notes that holds the same user ID."),
     ("zammad_accounts.secret", "The token. It is written here only when there is no system keyring."),
     ("chat_accounts", "The Matrix accounts of the chat view. The session of a real account is not kept here."),
     ("chat_accounts.id", "A name that identifies the account, such as \"matrix:@ada:example.org\"."),

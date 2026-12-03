@@ -164,3 +164,27 @@ fn zam_062_a_robot_writes_nothing_and_makes_no_folder() {
     assert_eq!(n, 0);
     assert!(!root.join("addons").exists() && !book.any() && book.links().is_empty());
 }
+
+// spec: ZAM-063, ZAM-061
+#[test]
+fn zam_063_the_user_id_attribute_of_the_account_is_read_from_the_user_record_into_org_user_id() {
+    let dir = test_dir::TestDir::new("zammad-people");
+    let root = dir.path().to_path_buf();
+    let path = root.join(BOOK).join("2026").join("10").join("Max Mustermann.md");
+    let (mut v, mut n) = (user(), 0);
+    v["employee_id"] = json!("P-4711");
+    // no attribute set in the account: the key is not written
+    Book::open(&root, BOOK, "Work").write(&v, "Max Mustermann", &mut n).unwrap();
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("org-user-id"));
+    // the attribute is set: the key comes in its place, after the organisation, and a number is text
+    let mut book = Book::open(&root, BOOK, "Work").with_user_id_field(" employee_id ");
+    book.write(&v, "Max Mustermann", &mut n).unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().contains("organization: Kunde GmbH\norg-user-id: P-4711\nzammad-role: customer\n"));
+    v["employee_id"] = json!(4712);
+    book.write(&v, "Max Mustermann", &mut n).unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().contains("\norg-user-id: 4712\n"));
+    // the user has none any more (null): the key leaves the note, the person's own keys stay
+    v["employee_id"] = Value::Null;
+    book.write(&v, "Max Mustermann", &mut n).unwrap();
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("org-user-id"));
+}

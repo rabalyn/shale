@@ -282,6 +282,8 @@ These are the settings of the vault, kept in `.shale/settings.json` under `paper
 | `zammad_accounts[].ask_above` | `2000` (0: never asks) | the form's Ask above: a first sync that would fetch more tickets asks first |
 | `zammad_accounts[].max_file_mb` | `25` | the form's Largest file, in megabytes: a larger attachment is not downloaded, the note links back to the ticket in Zammad |
 | `zammad_accounts[].extra_fields` | empty | the form's Extra fields: custom ticket attributes that are written into the note as `zammad-<name>` |
+| `zammad_accounts[].user_id_field` | empty (the step is skipped) | the form's User ID attribute (Zammad): the attribute of a Zammad user that holds your organisation's user ID (a custom attribute of the user record, such as `employee_id`); the contact note gets it as `org-user-id`, and the matching tries it first |
+| `zammad_accounts[].own_id_property` | empty (the step is skipped) | the form's User ID property (own contacts): the property of your own contact notes that holds the same ID; compared with `user_id_field`, case ignored |
 | `zammad` | not in the file while it is empty | in the vault's settings (`.shale/settings.json`, travels with the vault): `zammad.sync-device` is the name of the one computer that syncs the vault (Settings → Zammad, "Sync on this computer"), `zammad.last-sync` the time of its last good sync; the other computers show them and never contact Zammad |
 
 The state of a sync (which query is seeded, the cursor of a seed that stopped, the start time of the last good run) is not a setting: it is kept per vault and account in Shale's data folder, `zammad/`, and removed with the account.
