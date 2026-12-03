@@ -36,13 +36,21 @@ stack, not the ones published on `127.0.0.1`.
 |-------|-----------|-------|
 | `mail` | `dovecot` | `31993` IMAPS, `31143` IMAP + STARTTLS, `31465` SMTP over TLS, `31587` STARTTLS |
 | `mail` | `mailpit` | `8025` web and API |
-| `mail` | `oauth` | `18080` (the pretend provider's issuer is `http://localhost:18080`, so a browser sign-in does not work through these names) |
+| `mail` | `oauth` | `18080` (the pretend provider's issuer is the address it is asked at, and Dovecot asks it at `http://localhost:18080`: use `localhost:18080` inside the fence, see below; there is no browser, a token is seeded, `tests/ui/README.md`) |
 | `caldav` | `radicale` | `5232` HTTPS |
 | `forgejo` | `forgejo` | `3000` HTTP, `2222` SSH (its `ROOT_URL` is `http://127.0.0.1:13000/`, so clone links it prints point there) |
 
 The TLS certificates of `mail` and `caldav` have these names in their subject alternative names, next to
 `localhost` and `127.0.0.1` (a certificate made before is made again by `setup-certs.sh`). The CA file of
 each stack with one is mounted read-only at `/certs/<stack>/ca.crt`.
+
+**`localhost:18080` in the fence (DEV-114, #956).** `run --stacks mail` also starts `socat` inside the container, which
+carries the container's own `127.0.0.1:18080` to `oauth:18080` (nothing else, nothing outside the internal network). Why: the
+provider writes the address it was asked at into every token as the issuer and Dovecot, in the stack, asks it at
+`http://localhost:18080`, so a token fetched at `http://oauth:18080` is refused; and Shale takes plain `http://` for the Custom
+provider on `localhost` only (`mail/oauth.rs::check_endpoint`), not for a name like `oauth`. A mail account of a scenario therefore
+has the token address `http://localhost:18080/default/token`. The list of forwards per stack is `stack_forward` in `ui-env.sh`;
+the image holds `socat` for it.
 
 ## The run and its profile
 

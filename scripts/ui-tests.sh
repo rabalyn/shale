@@ -85,7 +85,7 @@ shopt -u nullglob
 
 # ---- the scenarios (DEV-088) -------------------------------------------------------------------------------------------------
 # one entry per scenario, in the order of the files (by name) and of the sections
-S_AREA=() S_NAME=() S_STEPS=() S_VIEW=() S_SIZE=() S_VAULT=() S_ENV=() S_STACKS=() S_SPEC=() S_RESET=() S_CONFIG=() S_SERVER=() S_REMOTE=()
+S_AREA=() S_NAME=() S_STEPS=() S_VIEW=() S_SIZE=() S_VAULT=() S_ENV=() S_STACKS=() S_SPEC=() S_RESET=() S_CONFIG=() S_SERVER=() S_REMOTE=() S_OAUTH=() S_REVOKED=()
 declare -A seen_name=() # name -> "file:line"
 errors=()
 err() { errors+=("$1:$2: $3"); }
@@ -113,7 +113,7 @@ parse_file() {
             # a section in error is still read, so the mistakes inside it are listed too
             cur=${#S_NAME[@]}
             S_AREA+=("$area") S_NAME+=("$name") S_STEPS+=("") S_VIEW+=("") S_SIZE+=("1360x840") S_VAULT+=("") S_ENV+=("")
-            S_STACKS+=("") S_SPEC+=("") S_RESET+=("no") S_CONFIG+=("") S_SERVER+=("") S_REMOTE+=("")
+            S_STACKS+=("") S_SPEC+=("") S_RESET+=("no") S_CONFIG+=("") S_SERVER+=("") S_REMOTE+=("") S_OAUTH+=("") S_REVOKED+=("no")
             S_LINE[$cur]="$rel:$n"
             continue
         fi
@@ -202,6 +202,18 @@ parse_file() {
             reset)
                 case $val in yes | no) S_RESET[$cur]=$val ;; *) err "$rel" "$n" "reset is yes or no, not '$val'" ;; esac
                 ;;
+            mail-oauth)
+                # "<account id> <user name>": a refresh token of the mail stack's provider for the user, seeded to that account (DEV-115)
+                local ow=($val)
+                if [ ${#ow[@]} -eq 2 ] && [[ ${ow[0]} =~ ^[A-Za-z0-9_-]+$ && ${ow[1]} =~ ^[A-Za-z0-9._@+-]+$ ]]; then
+                    S_OAUTH[$cur]="${ow[0]} ${ow[1]}"
+                else
+                    err "$rel" "$n" "mail-oauth '$val' is not '<account id> <user name>' (such as mailenv-oauth oauth@shale.test)"
+                fi
+                ;;
+            mail-oauth-revoked)
+                case $val in yes | no) S_REVOKED[$cur]=$val ;; *) err "$rel" "$n" "mail-oauth-revoked is yes or no, not '$val'" ;; esac
+                ;;
             *) err "$rel" "$n" "unknown key '$key'" ;;
         esac
     done <"$file"
@@ -236,6 +248,13 @@ for f in "${conf_files[@]}"; do parse_file "$f"; done
 for ((i = 0; i < ${#S_NAME[@]}; i++)); do
     [ -n "${S_STEPS[$i]}" ] || errors+=("${S_LINE[$i]}: the scenario '${S_NAME[$i]}' has no steps")
     [ -n "${S_SPEC[$i]}" ] || errors+=("${S_LINE[$i]}: the scenario '${S_NAME[$i]}' has no spec (at least one spec ID it covers)")
+    # a seeded token comes from the mail stack's provider, and is revoked there
+    if [ -n "${S_OAUTH[$i]}" ] && [[ " ${S_STACKS[$i]} " != *" mail "* ]]; then
+        errors+=("${S_LINE[$i]}: the scenario '${S_NAME[$i]}' has mail-oauth but not the stack mail")
+    fi
+    if [ "${S_REVOKED[$i]}" = yes ] && [ -z "${S_OAUTH[$i]}" ]; then
+        errors+=("${S_LINE[$i]}: the scenario '${S_NAME[$i]}' has mail-oauth-revoked without mail-oauth")
+    fi
     check_server "$i"
 done
 if [ ${#errors[@]} -gt 0 ]; then
@@ -507,6 +526,18 @@ run_one() {
     fi
     # a settings file for the fresh profile: the run keeps it (DEV-101)
     [ -z "${S_CONFIG[$i]}" ] || args+=(--config "$scenario_dir/fixtures/${S_CONFIG[$i]}")
+    # a refresh token of the mail stack's provider, handed to the account of the scenario (DEV-115): signed in by the stack at
+    # this very moment (a reset or a restart of the provider kills the older ones), then killed at once when the scenario says so.
+    # The file is read-only in the container and read by a debug build only (DEV-112); the token is only good on the test stack.
+    if [ -n "${S_OAUTH[$i]}" ]; then
+        local ow=(${S_OAUTH[$i]}) answer seed="$work/oauth-$stem.json"
+        answer=$(bash "$(stack_script mail)" oauth-token "${ow[1]}") || { echo "ui-tests: the mail stack gave no token for ${ow[1]}" >&2; exit 1; }
+        printf '%s' "$answer" | jq -ce --arg account "${ow[0]}" '{account: $account, refresh_token: .refresh_token}' >"$seed" 2>/dev/null || { echo "ui-tests: the mail stack's answer holds no refresh token" >&2; exit 1; }
+        if [ "${S_REVOKED[$i]}" = yes ]; then
+            bash "$(stack_script mail)" revoke >&2 || { echo "ui-tests: the mail stack's provider did not restart" >&2; exit 1; }
+        fi
+        args+=(--mount "$seed:/seed/mail-oauth.json:ro" --env SHALE_SEED_MAIL_OAUTH=/seed/mail-oauth.json)
+    fi
     # a folder for the window's requests to the runner, the only thing of the runner it can write to besides /out (DEV-106)
     local sdir=""
     if [ -n "${S_SERVER[$i]}" ]; then
