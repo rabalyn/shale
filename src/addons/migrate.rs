@@ -164,9 +164,9 @@ fn split_date(stem: &str) -> (&str, &str) {
 pub fn run(root: &Path, inputs: &Inputs, skip: &HashSet<PathBuf>, cancel: &Cancel, progress: &dyn Fn(usize, usize)) -> Result<Report, String> {
     let (mut journal, left) = Journal::open(root).map_err(|e| format!("The journal of the move could not be written: {e}"))?;
     let mut vault = Vault::open(root).map_err(|e| format!("The vault could not be read: {e}"))?;
-    let mut report = Report { resumed: !left.done.is_empty() || left.removed > 0, ..Default::default() };
-    if !left.done.is_empty() {
-        repair_links(&mut vault, &left.done);
+    let mut report = Report { resumed: !left.done.is_empty() || !left.copies.is_empty() || left.removed > 0, ..Default::default() };
+    if !left.done.is_empty() || !left.copies.is_empty() {
+        repair_links(&mut vault, &left.done, &left.copies);
     }
     // the links as they are before the first file moves; the one pass at the end rewrites them (ADDON-036)
     let snapshot = vault.link_snapshot();
@@ -278,8 +278,9 @@ fn finish(vault: &mut Vault, snapshot: LinkSnapshot, batch: Batch, report: &mut 
 /// still red then is fixed with the file's name (LINK-012), as the window does when it opens such a note.
 /// A file that crossed a mount (copied, checked, `done` written, original not removed yet) has both places after a crash: once its
 /// links point at the copy and the bytes are the same, the original is removed here, as the run would have done. A file that was copied
-/// because another note embeds it has a `copy` line, not a `done` line, and its original always stays.
-fn repair_links(vault: &mut Vault, done: &[(PathBuf, PathBuf)]) {
+/// because another note embeds it has a `copy` line, not a `done` line: its original always stays and only the note it was copied for is
+/// pointed at the copy.
+fn repair_links(vault: &mut Vault, done: &[(PathBuf, PathBuf)], copies: &[(PathBuf, PathBuf, Option<PathBuf>)]) {
     let all_followed = vault.repair_moved(done);
     let mut removed = false;
     for (from, to) in done {
@@ -290,6 +291,12 @@ fn repair_links(vault: &mut Vault, done: &[(PathBuf, PathBuf)]) {
     }
     if removed {
         vault.rescan();
+    }
+    // the moved note of a copy points at the copy (the retarget a crash skipped); a note that already does has no link left to change
+    for (from, copy, note) in copies {
+        if let Some(note) = note.as_ref().filter(|_| vault.root.join(copy).is_file()) {
+            let _ = retarget(vault, note, from, copy);
+        }
     }
     let red: Vec<PathBuf> = vault.notes.iter().filter(|(_, n)| n.resolved.iter().any(Option::is_none)).map(|(p, _)| p.clone()).collect();
     for rel in red {
@@ -401,7 +408,7 @@ fn move_file(vault: &mut Vault, journal: &mut Journal, note: &Path, f: &FileMove
     }
     crate::fsutil::rename_noreplace(&tmp, &abs)?;
     if f.copy {
-        journal.copied(&f.from, &target)?;
+        journal.copied(&f.from, &target, note)?;
     } else {
         journal.done(&f.from, &target)?;
     }

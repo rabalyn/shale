@@ -7,7 +7,7 @@
 //! ```text
 //! tmp <vault path>          a copy is being written there; a crash leaves a partial file
 //! done <from> <to>          one note or file reached its new place (a file that crossed a mount: its copy is whole, the original may remain)
-//! copy <from> <to>          a file another note embeds was copied; its original stays for good
+//! copy <from> <to> <note>   a file another note embeds was copied for the moved `note` (an older line has no note); its original stays for good
 //! ```
 //!
 //! A step of the move is either a rename that never replaces (atomic) or a copy that is checked
@@ -32,6 +32,8 @@ pub struct Left {
     pub done: Vec<(PathBuf, PathBuf)>,
     /// Partial copies that were removed.
     pub removed: usize,
+    /// The copies made for a moved note: (original, copy, the note that gets the copy).
+    pub copies: Vec<(PathBuf, PathBuf, Option<PathBuf>)>,
 }
 
 /// The open journal of a run.
@@ -63,6 +65,11 @@ impl Journal {
                     if abs.to_string_lossy().ends_with(TMP_SUFFIX) && fs::remove_file(&abs).is_ok() {
                         left.removed += 1;
                     }
+                } else if let Some(fields) = line.strip_prefix("copy ") {
+                    let mut f = fields.split('\t');
+                    if let (Some(from), Some(to)) = (f.next(), f.next()) {
+                        left.copies.push((PathBuf::from(from), PathBuf::from(to), f.next().map(PathBuf::from)));
+                    }
                 } else if let Some(pair) = line.strip_prefix("done ") {
                     if let Some((from, to)) = pair.split_once('\t') {
                         left.done.push((PathBuf::from(from), PathBuf::from(to)));
@@ -90,9 +97,11 @@ impl Journal {
         self.line(&format!("done {}\t{}", crate::vault::rel_to_string(from), crate::vault::rel_to_string(to)))
     }
 
-    /// `from` was copied to `to` and stays where it is (another note embeds it): resume has nothing to move or remove.
-    pub fn copied(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-        self.line(&format!("copy {}\t{}", crate::vault::rel_to_string(from), crate::vault::rel_to_string(to)))
+    /// `from` was copied to `to` for the moved `note` and stays where it is (another note embeds it): resume makes the links of `note` follow
+    /// the copy and removes nothing.
+    pub fn copied(&mut self, from: &Path, to: &Path, note: &Path) -> io::Result<()> {
+        let rel = crate::vault::rel_to_string;
+        self.line(&format!("copy {}\t{}\t{}", rel(from), rel(to), rel(note)))
     }
 
     /// The run ended (finished, or stopped by Cancel): nothing is left to resume.

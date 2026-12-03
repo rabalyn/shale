@@ -389,8 +389,10 @@ fn addon_036_a_crash_after_a_file_crossed_a_mount_loses_nothing_and_the_next_run
     assert!(r.resumed && r.complete, "{r:?}");
     assert!(!there(&d, "z_media/2026/11/att.pdf"), "the original goes once the links point at the copy");
     assert!(read(&d, "addons/Mail/2026/11/2026-12-01 Hello.md").contains("![[addons/Mail/data/2026/11/2026-12-01 Hello files/att.pdf]]"));
-    // a file another note embeds keeps its original for good
+    // a file another note embeds keeps its original for good; only the moved note it was copied for embeds the copy
     assert_eq!(read(&d, "z_media/2026/09/h2.png"), "h2");
+    assert!(read(&d, "addons/webclipper/2026/09/2026-09-01 Page.md").contains("![[addons/webclipper/data/2026/09/2026-09-01 Page files/h2.png]]"));
+    assert!(read(&d, "Home.md").contains("![[z_media/2026/09/h2.png]]"));
     let v = Vault::open(&d).unwrap();
     assert!(v.notes.values().all(|n| n.resolved.iter().all(Option::is_some)), "a link was left red");
 }
