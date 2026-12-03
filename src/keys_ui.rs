@@ -1421,6 +1421,52 @@ mod tests {
         assert_eq!(w.app.current_path(), Some(second), "the forward button goes forward");
     }
 
+    // spec: NAV-001
+    #[test]
+    fn nav_001_back_and_forward_walk_through_a_drawing_opened_from_a_note() {
+        let mut w = W::new("drawing-history");
+        let note = Path::new("projects").join("Roadmap.md");
+        let drawing = std::path::PathBuf::from("Map.excalidraw");
+        w.app.open(&note, false);
+        settle(&mut w);
+        assert_eq!(w.app.current_path(), Some(note.clone()));
+        let tabs = w.app.tabbar.tabs.len();
+        // the link of the note is followed (a drawing is a step like a note: no new tab, the note is the history)
+        w.app.open_link("Map.excalidraw", None, Some(note.clone()), false);
+        settle(&mut w);
+        assert_eq!(w.app.tabbar.tabs.len(), tabs, "following a link to a drawing opens it in the tab");
+        let tab = &w.app.tabbar.tabs[w.app.tabbar.active];
+        assert_eq!(tab.view, View::Drawing(drawing.clone()));
+        assert_eq!(tab.back.last(), Some(&View::Note(note.clone())), "the note is the step before the drawing");
+        // where the drawing canvas and the buttons of the view header are
+        let canvas = w.app.drawings[&drawing].ui_rects.iter().find(|r| r.0 == "canvas").expect("the canvas was drawn").1;
+        let sp = w.ctx.global_style().spacing.item_spacing;
+        let y = canvas.min.y - 2.0 - sp.y - 13.0;
+        let back_button = Pos2::new(canvas.min.x + 8.0 + 13.0, y);
+        let fwd_button = Pos2::new(back_button.x + 26.0 + sp.x, y);
+        let side = |button, pressed| Event::PointerButton { pos: canvas.center(), button, pressed, modifiers: Modifiers::NONE };
+        let shown = |w: &W| w.app.tabbar.tabs[w.app.tabbar.active].view.clone();
+        // the mouse side buttons, with the pointer over the drawing
+        w.frame(vec![Event::PointerMoved(canvas.center())]);
+        w.frame(vec![side(egui::PointerButton::Extra1, true)]);
+        w.frame(vec![side(egui::PointerButton::Extra1, false)]);
+        assert_eq!(shown(&w), View::Note(note.clone()), "the back button returns from the drawing to the note");
+        w.frame(vec![side(egui::PointerButton::Extra2, true)]);
+        w.frame(vec![side(egui::PointerButton::Extra2, false)]);
+        assert_eq!(shown(&w), View::Drawing(drawing.clone()), "the forward button shows the drawing again");
+        // Alt+Left from the drawing
+        w.press(Key::ArrowLeft, Modifiers::ALT);
+        assert_eq!(shown(&w), View::Note(note.clone()), "Alt+Left returns to the note");
+        w.press(Key::ArrowRight, Modifiers::ALT);
+        assert_eq!(shown(&w), View::Drawing(drawing.clone()));
+        settle(&mut w);
+        // the Back and Forward buttons of the view header
+        click_at(&mut w, back_button);
+        assert_eq!(shown(&w), View::Note(note.clone()), "the Back button of the header returns to the note");
+        click_at(&mut w, fwd_button);
+        assert_eq!(shown(&w), View::Drawing(drawing), "the Forward button of the header shows the drawing again");
+    }
+
     // spec: NAV-005
     #[test]
     fn nav_005_ctrl_o_opens_the_quick_switcher_that_finds_or_creates_a_note() {

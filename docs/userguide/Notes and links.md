@@ -123,7 +123,7 @@ context menu brings the last item back.
 
 # Go back and forward
 
-Mouse side buttons or Alt+← / Alt+→ (macOS: Cmd+[ / Cmd+]). Sort the file list by name, date modified or date
+Mouse side buttons, the Back and Forward buttons in the header or Alt+← / Alt+→ (macOS: Cmd+[ / Cmd+]). They walk through notes and drawings alike: a drawing opened from a note is a step, and Back returns to the note. Sort the file list by name, date modified or date
 created (the sort icon above the list).
 
 Next: [[Editor]], [[Tabs]], [[Search and pickers]].
