@@ -898,8 +898,9 @@ fn set_002_settings_open_on_a_short_page() {
     // (plus one line for each of the two boxes of the start screen and the file dialog, #686, #690)
     // (and one for the start-at-login box, #754, and one for the MCP box, #662)
     // (and one for the Add address book button, #834)
-    // (and the Addons folder section of #890 with its field, its hint and its example: the page is 474.4 points high with it, Move now not shown)
-    assert!(height < 490.0, "the first page is {height} points high");
+    // (and one for the Addons folder field, #890: its example is on the hover and under the field only while it is edited; the Move now row only after a run;
+    // the page was 474.4 points with the section's heading, hint and example, about 114 more than before; limit 360 plus one line, measured at the last run)
+    assert!(height < 385.0, "the first page is {height} points high");
     p.app.open_settings(SettingsTab::Editor);
     let shown = p.look(Show::Modals);
     let rect = |l: &str| shown.iter().find(|(_, t, _)| t.starts_with(l)).map(|x| x.2).unwrap_or_else(|| panic!("no {l:?}"));

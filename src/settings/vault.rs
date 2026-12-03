@@ -98,9 +98,8 @@ impl ShaleApp {
     /// an example, and why a value was refused. The value is saved when the field loses the focus
     /// (Enter or a click elsewhere); a value that is no folder keeps the old one. True when it changed.
     fn addons_folder_ui(&mut self, ui: &mut Ui) -> bool {
-        crate::theme::section(ui, "Addons folder");
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
-            crate::theme::hint(ui, "Open a vault to choose where its sources keep their notes.");
+            crate::theme::hint(ui, "Open a vault to choose where its sources keep their notes (addons folder).");
             return false;
         };
         let mut shown = self.addons_field.shown(&self.vdata.settings).to_string();
@@ -108,7 +107,7 @@ impl ShaleApp {
             ui.horizontal(|ui| {
                 ui.label("Addons folder");
                 ui.add(egui::TextEdit::singleline(&mut shown).hint_text(crate::addons::DEFAULT_FOLDER).desired_width(200.0))
-                    .on_hover_text("The folder of this vault that holds everything a source brings in: mail, social posts, chats, web clips and Zammad. Below the vault, never the vault itself.")
+                    .on_hover_text("The addons folder: the folder of this vault that holds everything a source brings in (mail, social posts, chats, web clips, Zammad), with the notes of a month in <source>/<year>/<month>/ and their files in <source>/data/<year>/<month>/. Below the vault, never the vault itself. The default is “addons”.")
             })
             .inner
         });
@@ -160,19 +159,22 @@ impl ShaleApp {
                 });
             });
         }
+        // the layout as an example: on the field's hover, and under it only while it is being edited or asked about (the first page stays short, SET-002)
         let source = std::path::Path::new(&self.vdata.settings.addons_folder).join(crate::source_folders::Source::MailImport.default_folder());
         let month = crate::addons::layout::current_month();
         if let Ok(notes) = crate::addons::layout::notes_dir(&source, None, month) {
-            let files = crate::addons::layout::data_dir(&source, month);
-            crate::theme::hint(
-                ui,
-                format!(
-                    "Every source has a folder here, with the notes of a month in {}/ and their files in {}/. The default is “{}”.",
-                    crate::vault::rel_to_string(&notes),
-                    crate::vault::rel_to_string(&files),
-                    crate::addons::DEFAULT_FOLDER
-                ),
-            );
+            if r.has_focus() || self.addons_field.draft.is_some() || self.addons_field.ask.is_some() {
+                let files = crate::addons::layout::data_dir(&source, month);
+                crate::theme::hint(
+                    ui,
+                    format!(
+                        "Every source has a folder here, with the notes of a month in {}/ and their files in {}/. The default is “{}”.",
+                        crate::vault::rel_to_string(&notes),
+                        crate::vault::rel_to_string(&files),
+                        crate::addons::DEFAULT_FOLDER
+                    ),
+                );
+            }
         }
         changed
     }
