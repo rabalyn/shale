@@ -197,7 +197,7 @@ fn social_markup(fx: &mut Fixtures) -> Body {
     let html: Vec<String> = (0..fx.scale.posts).map(gen::post_html).collect();
     Box::new(move || {
         for h in &html {
-            black_box(crate::social::markup::html_to_markdown(h));
+            black_box(crate::html_markdown::html_to_markdown(h));
         }
     })
 }

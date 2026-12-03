@@ -494,7 +494,7 @@ fn without_inline_files(text: &str) -> String {
 }
 
 fn fingerprint(owned: &str) -> String {
-    let h = crate::pdf::tex::archive::sha256_hex(owned.as_bytes());
+    let h = crate::digest::sha256_hex(owned.as_bytes());
     h[..32].to_string()
 }
 

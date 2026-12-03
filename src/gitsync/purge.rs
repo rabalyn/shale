@@ -603,7 +603,7 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
     };
     let marker = repo.vault.join(MARKER);
     let before = crate::fsutil::read(&marker).ok();
-    let id = crate::mail::compose::random_hex(8);
+    let id = crate::random::random_hex(8);
     let attempt = (|| -> Result<(), String> {
         let mut m: Marker = before.as_deref().and_then(|b| serde_json::from_slice(b).ok()).unwrap_or_default();
         m.rewrites.push(Entry { id: id.clone(), time: now_secs(), redactions: reds.to_vec() });

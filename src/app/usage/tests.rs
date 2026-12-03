@@ -67,7 +67,7 @@ fn a_finished_picture_cache_clear_or_prune_makes_the_window_forget_the_pictures_
     let ctx = egui::Context::default();
     let url = "http://example.invalid/x.png";
     for kind in [Kind::Clear, Kind::Prune] {
-        let images = crate::social::images::ImageCache::new(&ctx, d.join("pictures"));
+        let images = crate::image_cache::ImageCache::new(&ctx, d.join("pictures"));
         assert_eq!(images.get(url), None);
         let start = Instant::now();
         while !images.failed(url) {

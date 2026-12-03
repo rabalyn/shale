@@ -113,7 +113,7 @@ fn say(s: &mut Stream, text: &str) -> bool {
 }
 
 fn b64(s: &str) -> Vec<u8> {
-    crate::mail::base64_decode(s.as_bytes())
+    crate::encoding::base64_decode(s.as_bytes())
 }
 
 impl FakeSmtp {
@@ -360,7 +360,7 @@ fn auth(s: &mut Stream, st: &Arc<Mutex<SmtpState>>, mech: &str, ir: Option<Strin
                 return verdict(s, true);
             }
             // the error as a challenge; the client answers (empty / \x01) and then the final refusal
-            let err = crate::mail::imap_client::base64_encode(br#"{"status":"401","schemes":"Bearer","scope":"mail"}"#);
+            let err = crate::encoding::base64_encode(br#"{"status":"401","schemes":"Bearer","scope":"mail"}"#);
             say(s, &format!("334 {err}"));
             if let Some(l) = read_line(s) {
                 st.lock().unwrap_or_else(|e| e.into_inner()).oauth_error_answers.push(b64(&String::from_utf8_lossy(&l)));

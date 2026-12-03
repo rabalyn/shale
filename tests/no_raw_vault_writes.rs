@@ -40,7 +40,7 @@ const ALLOWED_FILES: &[(&str, &str)] = &[
     ("src/import/docx.rs", "`prepare` checks the month folder with `vault::write_path` before `create_dir_all`; the temp folder is below it"),
     ("src/import/docx_look.rs", "a private temp folder of the look conversion"),
     ("src/social/clips.rs", "Shale's own cache folder"),
-    ("src/social/images.rs", "Shale's own cache folder"),
+    ("src/image_cache.rs", "Shale's own cache folder"),
     ("src/social/demo.rs", "a demo folder in the temp folder"),
     ("src/social/post_index.rs", "Shale's own cache folder"),
     ("src/clip/import.rs", "writes through the vault's own checks (`abs_checked`)"),

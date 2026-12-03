@@ -286,7 +286,7 @@ pub fn ensure_vault_id(vault: &Path) -> Result<String, String> {
 }
 
 fn new_id() -> String {
-    crate::mail::compose::random_hex(16)
+    crate::random::random_hex(16)
 }
 
 fn same_folder(a: &Path, b: &Path) -> bool {

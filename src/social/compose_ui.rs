@@ -124,13 +124,13 @@ fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::
     let network = entry.account.network;
     let sending = c.stage == Stage::Sending;
     if let Some(r) = &c.reply {
-        ui.add(egui::Label::new(muted(format!("Replying to @{}: {}", r.author.handle, short(&super::markup::plain_text(&r.text_markdown), 120)))).wrap());
+        ui.add(egui::Label::new(muted(format!("Replying to @{}: {}", r.author.handle, short(&crate::html_markdown::plain_text(&r.text_markdown), 120)))).wrap());
         ui.add_space(4.0);
     }
     if let Some(q) = &c.quote {
         inset(ui, |ui| {
             ui.label(muted(format!("Quoting {} @{}", q.author.name(), q.author.handle)));
-            ui.add(egui::Label::new(RichText::new(short(&super::markup::plain_text(&q.text_markdown), 160)).size(crate::fonts::px(13.0)).color(theme::palette().text)).wrap());
+            ui.add(egui::Label::new(RichText::new(short(&crate::html_markdown::plain_text(&q.text_markdown), 160)).size(crate::fonts::px(13.0)).color(theme::palette().text)).wrap());
         });
         if !c.real_quote(network, info) {
             let r = ui.add(egui::Label::new(muted("This server cannot quote posts yet: the web address of the post is added to your text instead.")).wrap());

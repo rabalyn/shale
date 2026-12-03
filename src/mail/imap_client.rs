@@ -25,6 +25,7 @@
 //! in phase 1c.
 
 use crate::config::MailSecurity;
+use crate::encoding::base64_encode;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, StreamOwned};
 use rustls_platform_verifier::BuilderVerifierExt;
@@ -165,19 +166,6 @@ impl Authenticator for PlainAuth {
     fn login_credentials(&self) -> Option<(&str, &str)> {
         Some((&self.user, self.password.expose()))
     }
-}
-
-pub(crate) fn base64_encode(data: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for c in data.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        out.push(T[(n >> 18) as usize & 63] as char);
-        out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
-    }
-    out
 }
 
 // ---------------------------------------------------------------- read-only guard
@@ -1043,7 +1031,7 @@ pub fn decode_mutf7(s: &str) -> String {
         if code.is_empty() {
             out.push('&');
         } else {
-            let bytes = crate::mail::base64_decode(code.replace(',', "/").as_bytes());
+            let bytes = crate::encoding::base64_decode(code.replace(',', "/").as_bytes());
             let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
             out.extend(char::decode_utf16(units).map(|r| r.unwrap_or('\u{FFFD}')));
         }
@@ -1409,7 +1397,7 @@ impl Client {
         loop {
             let r = self.wire.read_response(self.limits.max_small_literal)?;
             if let Some(rest) = r.text.strip_prefix(b"+") {
-                let challenge = crate::mail::base64_decode(String::from_utf8_lossy(rest).trim().as_bytes());
+                let challenge = crate::encoding::base64_decode(String::from_utf8_lossy(rest).trim().as_bytes());
                 if sent_initial && !challenge.is_empty() {
                     reason = Some(String::from_utf8_lossy(&challenge).chars().filter(|c| !c.is_control()).take(300).collect());
                 }

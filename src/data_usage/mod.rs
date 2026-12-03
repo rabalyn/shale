@@ -7,7 +7,7 @@
 //! - [`cleanup`]: when each cache was last cleared or pruned, and when the next cleanup is due.
 //! - [`dialog`]: the Data usage dialog and the retention fields of Settings.
 //!
-//! The clear and prune routines of a cache live in the module that owns it (`social::images`,
+//! The clear and prune routines of a cache live in the module that owns it (`image_cache`,
 //! `social::post_index`, `mail_store`, `tagwords`); [`clear`] and [`prune`] only pick the one.
 
 pub mod cleanup;
@@ -264,8 +264,8 @@ fn file_entry(path: &std::path::Path) -> Vec<files::FileEntry> {
 /// Size, entries and age of a cache (a background job).
 pub fn stats(id: CacheId, places: &Places) -> Result<CacheStats, String> {
     Ok(match id {
-        CacheId::SocialPictures => files::stats(&crate::social::images::cache_files(&places.pictures)),
-        CacheId::WebPictures => files::stats(&crate::social::images::cache_files(&places.web_pictures)),
+        CacheId::SocialPictures => files::stats(&crate::image_cache::cache_files(&places.pictures)),
+        CacheId::WebPictures => files::stats(&crate::image_cache::cache_files(&places.web_pictures)),
         CacheId::PostIndex => match &places.post_index {
             Some(p) => crate::social::post_index::stats_file(p)?,
             None => CacheStats::default(),
@@ -311,8 +311,8 @@ pub fn clear(id: CacheId, places: &Places, mail: Option<(&MailStore, &Cancel)>) 
     let _flow = tracing::info_span!("flow.data_usage_clear", peer = "app").entered();
     let _step = tracing::info_span!("flow.data_usage_clear.remove_files", peer = "disk").entered();
     match id {
-        CacheId::SocialPictures => files::remove(&crate::social::images::cache_files(&places.pictures)),
-        CacheId::WebPictures => files::remove(&crate::social::images::cache_files(&places.web_pictures)),
+        CacheId::SocialPictures => files::remove(&crate::image_cache::cache_files(&places.pictures)),
+        CacheId::WebPictures => files::remove(&crate::image_cache::cache_files(&places.web_pictures)),
         CacheId::PostIndex => match &places.post_index {
             Some(p) => crate::social::post_index::clear_file(p),
             None => Ok(Freed::default()),
@@ -363,11 +363,11 @@ pub fn prune(id: CacheId, places: &Places, r: &CacheRetention, now: i64) -> Resu
     let _step = tracing::info_span!("flow.data_usage_prune.remove_files", peer = "disk").entered();
     match id {
         CacheId::SocialPictures => {
-            let all = crate::social::images::cache_files(&places.pictures);
+            let all = crate::image_cache::cache_files(&places.pictures);
             files::remove(&files::over_limits(&all, now, r.picture_days, mb(r.picture_mb), None))
         }
         CacheId::WebPictures => {
-            let all = crate::social::images::cache_files(&places.web_pictures);
+            let all = crate::image_cache::cache_files(&places.web_pictures);
             files::remove(&files::over_limits(&all, now, r.web_picture_days, mb(r.web_picture_mb), None))
         }
         CacheId::PostIndex => match &places.post_index {

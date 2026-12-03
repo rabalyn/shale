@@ -46,7 +46,7 @@ fn zam_085_the_state_of_an_account_lives_in_the_data_folder_per_vault_and_accoun
 fn zam_010_a_state_file_of_the_first_format_is_still_read_and_removed_with_exactly_its_account() {
     let dir = test_dir::TestDir::new("zammad-state-old");
     let root = Path::new("/vaults/one");
-    let hash = crate::pdf::tex::archive::sha256_hex(root.to_string_lossy().as_bytes());
+    let hash = crate::digest::sha256_hex(root.to_string_lossy().as_bytes());
     let old = dir.path().join(format!("Work-{}.json", &hash[..10]));
     let mut s = AccountState::default();
     s.queries.insert("all".into(), QueryState { seeded: true, last_id: 0, last_ok: 5 });

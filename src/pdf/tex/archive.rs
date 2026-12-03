@@ -85,11 +85,6 @@ pub fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
-/// The SHA-256 of bytes as lower case hex.
-pub fn sha256_hex(data: &[u8]) -> String {
-    aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, data).as_ref().iter().map(|b| format!("{b:02x}")).collect()
-}
-
 fn u16_at(b: &[u8], at: usize) -> Option<usize> {
     Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?) as usize)
 }

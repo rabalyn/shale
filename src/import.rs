@@ -353,7 +353,7 @@ impl Item {
             #[cfg(target_os = "linux")]
             Source::Text(t) => t.clone(),
             Source::Social { saved, .. } => {
-                saved.thread.iter().map(|p| format!("{}\n{}", crate::social::markup::plain_text(&p.text_markdown), p.media.iter().map(|m| m.alt.as_str()).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>().join("\n")
+                saved.thread.iter().map(|p| format!("{}\n{}", crate::html_markdown::plain_text(&p.text_markdown), p.media.iter().map(|m| m.alt.as_str()).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>().join("\n")
             }
         }
     }

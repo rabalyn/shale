@@ -194,7 +194,7 @@ impl Fetch for Http {
             return Err(format!("{url} is not an address of {REGISTRY}"));
         }
         let dir = crate::fsutil::private_temp_root("shale-typst-package").map_err(|e| format!("no temporary folder ({e})"))?;
-        let file = dir.join(format!("{}.tar.gz", &crate::pdf::tex::archive::sha256_hex(url.as_bytes())[..16]));
+        let file = dir.join(format!("{}.tar.gz", &crate::digest::sha256_hex(url.as_bytes())[..16]));
         let done = crate::download::to_file(cancel, &crate::download::Request { url, max_bytes: MAX_ARCHIVE, timeout: std::time::Duration::from_secs(120), allow_http: false, headers: &[] }, &file)
             .and_then(|()| crate::fsutil::read(&file).map_err(|e| e.to_string()));
         let _ = std::fs::remove_file(&file);
@@ -272,7 +272,7 @@ impl Store {
     }
 
     fn unpack(&self, p: &PackageRef, bytes: &[u8]) -> Result<(), String> {
-        let sum = crate::pdf::tex::archive::sha256_hex(bytes);
+        let sum = crate::digest::sha256_hex(bytes);
         if sum != p.sha256 {
             return Err(format!("the file has the checksum {sum}, not the pinned {}: nothing was unpacked", p.sha256));
         }

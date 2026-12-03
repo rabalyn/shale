@@ -77,6 +77,12 @@ source's notes land; there "addon" is the content of a source). The two fit: the
 | EXT-038 | The folder below the addons folder for a new extension comes from its manifest as the default, and the person can rename it in Settings. (#810, ADR-0058) | SHOULD BE | `addons/mod.rs`, `settings/` | — |
 | EXT-039 | User-facing text calls an installable package an "extension" (Settings → Extensions); the vault folder `addons/` and the package and index file names keep their names. (#810) | SHOULD BE | `settings/` | — |
 
+## Core services (EXT-040 to EXT-042)
+
+| ID | Rule | Status | Code | Test |
+|---|---|---|---|---|
+| EXT-040 | The generic services live in core modules, and no core module imports a source module for them: the OAuth loopback listener and PKCE (`oauth_loopback.rs`), digests (`digest.rs`), base64 and form encodings (`encoding.rs`), random ids (`random.rs`), today's date as a name (`today.rs`), HTML to Markdown (`html_markdown.rs`), the picture cache (`image_cache.rs`) and the public media download (`media_download.rs`). The secrets layer (`secrets.rs`) names no calendar type: a CalDAV calendar is a `PasswordAccount` (`calendar/passwords.rs`). The mail-only parts (provider tables, IMAP and SMTP `XOAUTH2`, the account glue) stay in `mail/oauth.rs`. (#984, ADR-0056 decision 14.1) | IS NOW | `oauth_loopback.rs`, `digest.rs`, `encoding.rs`, `random.rs`, `today.rs`, `html_markdown.rs`, `image_cache.rs`, `media_download.rs`, `secrets.rs`, `calendar/passwords.rs` | `core_services_tests.rs::ext_040_nothing_outside_the_mail_code_uses_the_mail_sign_in_or_the_helpers_that_lived_in_mail`, `core_services_tests.rs::ext_040_nothing_outside_the_social_code_uses_its_html_to_markdown_or_its_image_cache`, `core_services_tests.rs::ext_040_the_secrets_layer_and_the_core_service_modules_name_no_source_module`, `oauth_loopback.rs::the_listener_takes_one_valid_callback_ignores_the_rest_and_can_be_cancelled_or_time_out` |
+
 ## Registries (EXT-043 to EXT-049)
 
 | ID | Rule | Status | Code | Test |

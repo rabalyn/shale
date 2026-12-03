@@ -130,7 +130,7 @@ mod fake {
         let s = found[0].info.as_ref().unwrap();
         assert_eq!((s.meta.name.as_str(), s.meta.version.as_deref(), s.meta.logo_file.as_deref()), ("TU Darmstadt (tuda-ci)", Some("4.06"), Some("tuda_logo")));
         assert_eq!(s.meta.source, Source::Local { path: src.to_string_lossy().into_owned() });
-        assert_eq!(s.meta.imported_at, crate::mail::store::today_string());
+        assert_eq!(s.meta.imported_at, crate::today::today_string());
         assert_eq!((s.settings.accent.as_str(), s.settings.language, s.kinds.len(), s.problems.len()), ("9c", Language::En, 11, 0));
         assert_eq!(s.logo, LogoStatus::Missing);
         assert!(std::fs::read_to_string(v.join("templates/tex/tuda/README.md")).unwrap().contains("corporate design portal"));
@@ -362,7 +362,7 @@ mod fake {
             repo: None,
             commit: None,
             zip: Some(url.into()),
-            sha256: Some(crate::pdf::tex::archive::sha256_hex(zip_bytes)),
+            sha256: Some(crate::digest::sha256_hex(zip_bytes)),
             ctan: None,
             copy: copy.iter().map(|[a, b]| [a.to_string(), b.to_string()]).collect(),
             ins: ins.iter().map(|i| i.to_string()).collect(),
@@ -543,7 +543,7 @@ mod fake {
 #[test]
 fn an_archive_with_the_wrong_checksum_is_refused() {
     let bytes = b"some archive";
-    let right = super::archive::sha256_hex(bytes);
+    let right = crate::digest::sha256_hex(bytes);
     assert!(verify_sha256(bytes, &right).is_ok());
     let e = verify_sha256(bytes, &"0".repeat(64)).unwrap_err();
     assert!(e.contains(&right) && e.contains("was expected") && e.contains("not imported"), "{e}");

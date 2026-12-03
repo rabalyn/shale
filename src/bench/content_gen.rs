@@ -317,7 +317,7 @@ mod tests {
         assert!(events.iter().any(|e| e.rrule.is_some()) && events.iter().any(|e| e.all_day));
         assert!(crate::social::mastodon::parse_status(&mastodon_status(3), "https://demo.social").is_some());
         assert!(crate::social::bluesky::parse_post_view(&bluesky_post(3)).is_some());
-        assert!(crate::social::markup::html_to_markdown(&post_html(1)).contains("example.org"));
+        assert!(crate::html_markdown::html_to_markdown(&post_html(1)).contains("example.org"));
         let w = wav(1);
         assert_eq!(w.len(), 44 + 44_100 * 4);
     }

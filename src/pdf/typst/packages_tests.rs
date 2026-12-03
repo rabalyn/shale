@@ -2,7 +2,7 @@
 //! would send, goes through the store with a fetcher that answers from memory.
 
 use super::packages::{Entry, Fetch, PackageRef, Store};
-use crate::pdf::tex::archive::sha256_hex;
+use crate::digest::sha256_hex;
 use crate::pdf::tex::archive_tests::{tar_entry, tar_gz};
 use std::sync::atomic::AtomicBool;
 use test_dir::TestDir;

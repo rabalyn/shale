@@ -23,6 +23,7 @@ use crate::busy::Cancel;
 use crate::fsutil;
 use crate::mail;
 use crate::mail::db::{self, FolderRow, IndexFields, MailError, MessageSummary, NewMessage, Op, Result, STATE_FULL, STATE_HEADER, STATE_TOO_LARGE};
+use crate::today::today_string;
 use rusqlite::Connection;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -43,12 +44,6 @@ const MAX_DIR_NAME: usize = 150;
 /// Where the mail store lives by default (`~/.local/share/shale/mail`).
 pub fn default_root() -> PathBuf {
     crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("mail")
-}
-
-/// Today as `YYYY-MM-DD` (local time), for names of backups and quarantined files.
-pub fn today_string() -> String {
-    let (y, m, d) = crate::calendar::time::civil_from_days(crate::calendar::time::today());
-    format!("{y:04}-{m:02}-{d:02}")
 }
 
 // ---------------------------------------------------------------- names on disk

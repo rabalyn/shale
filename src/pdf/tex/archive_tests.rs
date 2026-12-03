@@ -120,7 +120,6 @@ fn listing(dir: &Path) -> Vec<String> {
 #[test]
 fn the_checksums_are_the_standard_ones() {
     assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
-    assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 }
 
 // spec: TEX-006, TEX-025

@@ -160,7 +160,7 @@ pub fn show(ui: &mut Ui, item: &TimelineItem, cx: &mut Cx) {
 
 /// The colour of a sender's name and avatar: the same for the same user.
 fn hue(user: &str) -> Color32 {
-    let h = crate::social::images::fnv(user) % 360;
+    let h = crate::digest::fnv(user) % 360;
     egui::ecolor::Hsva::new(h as f32 / 360.0, 0.45, 0.62, 1.0).into()
 }
 
@@ -487,7 +487,7 @@ pub(crate) fn html_view(ui: &mut Ui, html: &str, size: f32, color: Color32) -> O
     for block in blocks {
         let hit = match block {
             Block::Html(h) => {
-                let md = crate::social::markup::html_to_markdown_blocks(h);
+                let md = crate::html_markdown::html_to_markdown_blocks(h);
                 if md.trim().is_empty() && !single {
                     continue;
                 }
@@ -584,7 +584,7 @@ fn table(ui: &mut Ui, rows: &[Vec<Cell>], size: f32, color: Color32) -> Option<S
     egui::Grid::new(ui.next_auto_id()).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
         for row in rows {
             for cell in row {
-                let md = crate::social::markup::html_to_markdown_blocks(cell.html);
+                let md = crate::html_markdown::html_to_markdown_blocks(cell.html);
                 let md = if cell.header && !md.trim().is_empty() { format!("**{}**", md.trim()) } else { md };
                 let hit = rich_text(ui, &md, size, color);
                 clicked = clicked.take().or(hit);

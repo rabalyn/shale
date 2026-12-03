@@ -1,11 +1,13 @@
-//! Pictures of the feed (avatars, previews): downloaded by a few worker threads into a cache
+//! Pictures of the feed, of the chat and of web notes (avatars, previews): downloaded by a few worker threads into a cache
 //! folder, then shown from the file (`media::texture`). The window never waits for the network.
 //!
 //! Each address is asked for once (`get` queues it); a file already in the cache folder is used
 //! without a download. An absolute file path instead of an address is used only when it lies in the
 //! cache folder or in the demo pictures' folder; any other path (a server may send one, and on
-//! Windows it may name another computer) is refused (SEC-036).
+//! Windows it may name another computer) is refused (SEC-036). Core service, EXT-040: the social feeds,
+//! the chat and the editor's web pictures share it.
 
+use crate::digest::fnv;
 use eframe::egui;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -14,6 +16,14 @@ use std::sync::{Arc, Mutex};
 
 const WORKERS: usize = 4;
 const EXTS: [&str; 5] = ["png", "jpg", "webp", "bmp", "gif"];
+/// The file types a clip is kept as (`video::sniff` names the type from the first bytes); the cache
+/// folder holds them too (SOC-076).
+pub const VIDEO_EXTS: [&str; 4] = ["mp4", "mov", "webm", "mpeg"];
+
+/// The folder of the demo pictures: the only place outside the cache folder a picture of the feed may be a local file (SEC-036).
+pub(crate) fn demo_picture_dir() -> PathBuf {
+    crate::userdirs::temp_dir().join("shale-social-demo")
+}
 
 #[derive(Clone, Debug, PartialEq)]
 enum Slot {
@@ -28,11 +38,6 @@ pub struct ImageCache {
     dir: PathBuf,
     slots: Slots,
     queue: Sender<String>,
-}
-
-/// FNV-1a, 64 bit: a short stable file name for an address.
-pub fn fnv(s: &str) -> u64 {
-    s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
 /// The picture type by its first bytes (the file name extension decides how it is opened).
@@ -68,7 +73,7 @@ pub(crate) fn fetch(dir: &Path, url: &str) -> Result<PathBuf, String> {
     if let Some(p) = cached(dir, url) {
         return Ok(p);
     }
-    let (data, _) = super::download(url)?;
+    let (data, _) = crate::media_download::download(url)?;
     let ext = sniff(&data).ok_or("not a picture")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{:016x}.{ext}", fnv(url)));
@@ -78,7 +83,7 @@ pub(crate) fn fetch(dir: &Path, url: &str) -> Result<PathBuf, String> {
 
 /// Whether a file name is one of the cache's own (`<16 hex digits>.<picture or video type>`).
 fn is_cache_file(name: &str) -> bool {
-    name.split_once('.').is_some_and(|(stem, ext)| stem.len() == 16 && stem.bytes().all(|b| b.is_ascii_hexdigit()) && (EXTS.contains(&ext) || super::clips::EXTS.contains(&ext)))
+    name.split_once('.').is_some_and(|(stem, ext)| stem.len() == 16 && stem.bytes().all(|b| b.is_ascii_hexdigit()) && (EXTS.contains(&ext) || VIDEO_EXTS.contains(&ext)))
 }
 
 /// The picture files in the cache folder, oldest fetch first (USE-010).
@@ -118,7 +123,7 @@ impl ImageCache {
         let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
         if url.starts_with(['/', '\\']) || Path::new(url).is_absolute() {
             let path = PathBuf::from(url);
-            if own_file(&path, &[&self.dir, &super::demo::picture_dir()]) {
+            if own_file(&path, &[&self.dir, &demo_picture_dir()]) {
                 return Some(path);
             }
             slots.insert(url.to_string(), Slot::Failed);
@@ -170,8 +175,6 @@ mod tests {
         let dir = test_dir::TestDir::new("img");
         let c = ImageCache::new(&ctx, dir.to_path_buf());
         assert_eq!(c.get(""), None);
-        assert_eq!(fnv("https://a.test/x.jpg"), fnv("https://a.test/x.jpg"));
-        assert_ne!(fnv("https://a.test/x.jpg"), fnv("https://a.test/y.jpg"));
         assert_eq!(sniff(b"\x89PNG\r\n"), Some("png"));
         assert_eq!(sniff(b"<html>"), None);
         // an address that is not allowed fails by itself (no network needed) and is asked only once
@@ -194,7 +197,7 @@ mod tests {
         let c = ImageCache::new(&ctx, dir.to_path_buf());
         let own = dir.join("0123456789abcdef.png");
         assert_eq!(c.get(&own.to_string_lossy()), Some(own.clone()), "a file of the cache folder");
-        let demo = super::super::demo::picture_dir().join("demo-a.png");
+        let demo = demo_picture_dir().join("demo-a.png");
         assert_eq!(c.get(&demo.to_string_lossy()), Some(demo));
         let outside = std::env::temp_dir().join("other-folder").join("x.png");
         for bad in [outside.to_string_lossy().into_owned(), format!("{}/../x.png", dir.display()), r"\\nas\share\x.png".to_string(), "/net/nas/x.png".to_string(), r"\\?\C:\x.png".to_string(), "/etc/passwd".to_string()] {

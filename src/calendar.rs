@@ -10,6 +10,7 @@ mod env_tests;
 pub(crate) mod ics;
 #[cfg(test)]
 mod ics_tests;
+mod passwords;
 pub(crate) mod sidebar_pane;
 pub(crate) mod store;
 #[cfg(test)]

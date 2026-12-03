@@ -10,7 +10,7 @@ use crate::media::MediaFolder;
 /// The block id of an event, as written at the end of the message (`m-` and 16 hex digits). Not the event
 /// id itself: that holds characters that no block id may (`$`, `:`, `!`).
 pub fn anchor(event_id: &str) -> String {
-    format!("m-{:016x}", crate::social::images::fnv(event_id))
+    format!("m-{:016x}", crate::digest::fnv(event_id))
 }
 
 /// The block id a line ends with, or is (the line starts at the left edge and is no quote). The id is
@@ -64,7 +64,7 @@ pub fn saved_attachment_line(block: &str, media: &MediaFolder) -> Option<String>
 /// The text of a message as Markdown: the formatted body as for a post, else the plain text.
 fn text_of(m: &Message) -> String {
     let md = match &m.formatted {
-        Some(html) => crate::social::markup::html_to_markdown(html),
+        Some(html) => crate::html_markdown::html_to_markdown(html),
         None => m.body.clone(),
     };
     md.lines().map(|l| crate::remote_text::neutralise(&super::transcript::defang(l))).collect::<Vec<_>>().join("\n").trim().to_string()

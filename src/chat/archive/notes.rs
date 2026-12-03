@@ -361,7 +361,7 @@ pub fn room_stem(room_name: &str) -> String {
 /// The same with a short code of the room's id, for a room whose name another room has already
 /// (`Development (3f9a)`); `len` hex digits of the id's hash.
 pub fn room_stem_with_id(room_name: &str, room_id: &str, len: usize) -> String {
-    let h = format!("{:016x}", crate::social::images::fnv(room_id));
+    let h = format!("{:016x}", crate::digest::fnv(room_id));
     format!("{} ({})", room_stem(room_name), &h[..len.clamp(4, 16)])
 }
 

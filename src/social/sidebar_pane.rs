@@ -15,7 +15,7 @@
 
 use super::feed_ui::{account_label, age_text, short};
 use super::state::{FeedsState, SocialState};
-use super::{markup, Feed, FeedRef, MediaKind, Post, SocialAccountEntry};
+use super::{Feed, FeedRef, MediaKind, Post, SocialAccountEntry};
 use crate::app::muted;
 use crate::clickable::ComboBoxPointer;
 use crate::theme;
@@ -167,7 +167,7 @@ fn media_words(p: &Post) -> String {
 fn row_text(p: &Post) -> String {
     match &p.content_warning {
         Some(cw) => format!("Content warning: {cw}"),
-        None => short(&markup::plain_text(&p.text_markdown), TEXT_CHARS),
+        None => short(&crate::html_markdown::plain_text(&p.text_markdown), TEXT_CHARS),
     }
 }
 

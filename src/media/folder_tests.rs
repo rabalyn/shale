@@ -116,7 +116,7 @@ fn vault_053_the_pictures_of_a_clip_go_to_the_folder_of_the_setting() {
         let mut png = Vec::new();
         image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 4, image::Rgb([3, 9, 9]))).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         let msg = serde_json::json!({"version": 1, "scope": "page", "url": "https://example.org/a", "title": "T", "html": "<p><img src=\"https://e.org/1.png\" alt=\"a\"></p>",
-            "images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": crate::mail::imap_client::base64_encode(&png)}]});
+            "images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": crate::encoding::base64_encode(&png)}]});
         let crate::clip::Message::Clip(clip) = crate::clip::parse_message(&serde_json::to_vec(&msg).unwrap()).unwrap() else { panic!("a clip") };
         let now = 1_790_000_000;
         let (_, images) = crate::clip::import::render_body(&d, &clip, now).unwrap();

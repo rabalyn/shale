@@ -222,8 +222,8 @@ fn upd_006_the_checksum_file_is_read_in_the_formats_of_sha256sum_and_shasum() {
 // spec: UPD-006
 #[test]
 fn upd_006_a_download_that_does_not_match_says_so_and_a_bad_checksum_file_is_an_error() {
-    let sum = format!("{}  shale.zip\n", crate::pdf::tex::archive::sha256_hex(b"the program"));
-    assert_eq!(verify_bytes(b"the program", &sum, "shale.zip").unwrap(), crate::pdf::tex::archive::sha256_hex(b"the program"));
+    let sum = format!("{}  shale.zip\n", crate::digest::sha256_hex(b"the program"));
+    assert_eq!(verify_bytes(b"the program", &sum, "shale.zip").unwrap(), crate::digest::sha256_hex(b"the program"));
     let e = verify_bytes(b"the program, damaged", &sum, "shale.zip").unwrap_err();
     assert!(e.contains("shale.zip is damaged") && e.contains("nothing was installed"), "{e}");
     // an unreadable checksum and a checksum of another file are errors too
@@ -837,7 +837,7 @@ fn upd_017_a_windows_zip_replaces_the_program_keeps_shale_exe_old_and_replaces_t
 /// A [`Staged`] whose archive `bytes` are written to `archive` and whose digest is right.
 fn staged_for(stage: &Path, archive: &Path, bytes: &[u8]) -> Staged {
     std::fs::write(archive, bytes).unwrap();
-    Staged { version: "9.9.9".into(), dir: stage.to_path_buf(), archive: archive.to_path_buf(), sha256: crate::pdf::tex::archive::sha256_hex(bytes) }
+    Staged { version: "9.9.9".into(), dir: stage.to_path_buf(), archive: archive.to_path_buf(), sha256: crate::digest::sha256_hex(bytes) }
 }
 
 // spec: UPD-028
@@ -1695,7 +1695,7 @@ fn upd_022_a_kept_download_is_checked_against_the_signature_again_and_a_swapped_
     // the account is taken over: another file, with a checksum that fits, and the old signature
     let evil = tarball(b"#!/bin/sh\necho evil\n");
     github.serve(&format!("/dl/{SIGNED_FILE}"), evil.clone());
-    github.serve(&format!("/dl/{SIGNED_FILE}.sha256"), format!("{}  {SIGNED_FILE}\n", crate::pdf::tex::archive::sha256_hex(&evil)));
+    github.serve(&format!("/dl/{SIGNED_FILE}.sha256"), format!("{}  {SIGNED_FILE}\n", crate::digest::sha256_hex(&evil)));
     std::fs::write(&staged.archive, &evil).unwrap();
     let e = (backend.fetch)(&release, &cancel).unwrap_err();
     assert!(e.contains("does not match the file"), "{e}");

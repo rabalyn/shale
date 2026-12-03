@@ -1054,7 +1054,7 @@ mod tests {
     #[cfg(feature = "typst")]
     #[test]
     fn typ_012_the_template_list_has_no_button_without_an_entry_and_an_install_runs_as_a_task_and_says_how_it_ended() {
-        use crate::pdf::tex::archive::sha256_hex;
+        use crate::digest::sha256_hex;
         use crate::pdf::typst::packages::Store;
         use crate::pdf::typst::packages_tests::{fixture_archive, fixture_entry, Fake};
         use std::sync::Arc;

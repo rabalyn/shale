@@ -78,7 +78,7 @@ impl Shipped {
         for (id, text) in self.kinds {
             put("kinds", &format!("{id}.toml"), text)?;
         }
-        let meta = SetMeta { name: self.name.into(), version: Some(self.version.into()), imported_at: crate::mail::store::today_string(), source: Source::Builtin, logo_file: None, catalogue: None, packages: vec![], accent: None };
+        let meta = SetMeta { name: self.name.into(), version: Some(self.version.into()), imported_at: crate::today::today_string(), source: Source::Builtin, logo_file: None, catalogue: None, packages: vec![], accent: None };
         crate::fsutil::create_new(&out.join("set.toml"), toml::to_string_pretty(&meta).map_err(|e| e.to_string())?.as_bytes()).map_err(|e| e.to_string())?;
         sets::save_settings(out, &self.settings())?;
         crate::fsutil::create_new(&out.join("README.md"), self.readme.as_bytes()).map_err(|e| e.to_string())?;
@@ -186,7 +186,7 @@ pub fn github_archive_url(repo: &str, reference: &str) -> String {
 
 /// The archive must be the one that was tested: refused when its SHA-256 is another.
 pub fn verify_sha256(bytes: &[u8], expected: &str) -> Result<(), String> {
-    let got = archive::sha256_hex(bytes);
+    let got = crate::digest::sha256_hex(bytes);
     if got == expected {
         Ok(())
     } else {
@@ -370,7 +370,7 @@ fn build(src: &Path, out: &Path, source: Source, derived_name: Option<String>, r
     let meta = SetMeta {
         name: name.clone(),
         version: version.clone(),
-        imported_at: crate::mail::store::today_string(),
+        imported_at: crate::today::today_string(),
         source,
         logo_file: logo_file.clone(),
         catalogue: asked.map(|e| e.id.clone()),

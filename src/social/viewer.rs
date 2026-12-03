@@ -6,8 +6,8 @@
 
 use super::clips::{Clip, Clips, Source};
 use super::feed_ui::open_web;
-use super::images::ImageCache;
 use super::{MediaKind, Post};
+use crate::image_cache::ImageCache;
 use crate::media::look::Pic;
 use crate::media::player::Start;
 use crate::media::widget::{self, Card, Keyboard};

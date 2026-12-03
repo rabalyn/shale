@@ -4,7 +4,7 @@
 //! - `mod.rs` (this file): the data model (`Account`, `Post`, `Feed`, `Page` …), the `Client` that
 //!   hides the difference between the two networks, and the helpers both share (HTTP, time,
 //!   the "self-thread" rule).
-//! - `mastodon`, `bluesky`: the two protocols. `markup`: Mastodon's HTML to Markdown.
+//! - `mastodon`, `bluesky`: the two protocols (the HTML to Markdown of a post is `html_markdown`, a core module).
 //! - `note`: `fetch_saved` (thread + media downloads) and `post_note` (the Markdown of the note).
 //!
 //! All functions that use the network are BLOCKING (they run the system `curl` program, see
@@ -30,9 +30,7 @@ mod extras_tests;
 #[cfg(test)]
 pub(crate) mod fake_server;
 pub mod feed_ui;
-pub mod images;
 pub mod language;
-pub mod markup;
 pub mod mastodon;
 pub mod note;
 pub mod notifications;
@@ -65,6 +63,7 @@ mod write_tests;
 
 use crate::calendar::time as t;
 use crate::http_curl::{self, check_url, Origin};
+use crate::media_download::download;
 use crate::secret::Secret;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -388,9 +387,8 @@ impl ApiError {
     }
 }
 
-/// Biggest JSON answer; the biggest media file Shale downloads.
+/// Biggest JSON answer.
 const MAX_JSON: u64 = 20_000_000;
-pub const MAX_MEDIA_BYTES: u64 = 64_000_000;
 
 fn no_login() -> http_curl::Account {
     http_curl::Account { url: String::new(), username: String::new(), password: Secret::default() }
@@ -499,26 +497,6 @@ fn answer_of(r: http_curl::BytesResponse) -> Result<Value, ApiError> {
         s => format!("the server answered with status {s}{}", if detail.is_empty() { String::new() } else { format!(": {detail}") }),
     };
     Err(ApiError { status, code, message, body: json })
-}
-
-/// Download a media file (no login is sent). At most `MAX_MEDIA_BYTES`. Returns the bytes and
-/// the content type, if the server named one.
-pub fn download(url: &str) -> Result<(Vec<u8>, Option<String>), String> {
-    download_up_to(url, MAX_MEDIA_BYTES)
-}
-
-/// Like `download`, with a smaller or larger limit (tests use a small one).
-pub(crate) fn download_up_to(url: &str, limit: u64) -> Result<(Vec<u8>, Option<String>), String> {
-    check_url(url)?;
-    // the address comes from a post or a note: only servers on the public internet (SEC-050)
-    let r = http_curl::request_bytes_public("GET", url, &[], limit)?;
-    if !(200..300).contains(&r.status) {
-        return Err(format!("the server answered with status {}", r.status));
-    }
-    if r.body.is_empty() {
-        return Err("the file is empty".into());
-    }
-    Ok((r.body, r.content_type))
 }
 
 /// A server address: https, no path, no trailing slash ("mastodon.social" works too).
@@ -937,24 +915,10 @@ pub(crate) mod tests {
         assert_eq!(file_name_from_url("https://files.m.test/", "x.jpg"), "x.jpg");
     }
 
-    // spec: SEC-050
-    #[test]
-    fn a_download_from_this_computer_or_its_network_is_refused_before_anything_is_asked() {
-        crate::netguard::ENFORCE.with(|e| e.set(true));
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let url = format!("http://127.0.0.1:{}/x.png", listener.local_addr().unwrap().port());
-        let e = download(&url).unwrap_err();
-        assert!(e.contains("not on the internet"), "{e}");
-        assert!(listener.accept().is_err(), "nothing connected to the server on this computer");
-        assert!(download("https://[::1]/x.png").unwrap_err().contains("not on the internet"));
-        assert!(download("https://192.168.1.5/x.png").unwrap_err().contains("not on the internet"));
-        crate::netguard::ENFORCE.with(|e| e.set(false));
-    }
-
     // spec: SOC-015
     #[test]
     fn downloads_and_answers_are_limited_and_a_download_is_refused_unless_it_is_https_or_local() {
+        use crate::media_download::{download_up_to, MAX_MEDIA_BYTES};
         assert_eq!((MAX_MEDIA_BYTES, MAX_JSON), (64_000_000, 20_000_000), "64 MB for downloads, 20 MB for answers");
         assert!(download("http://example.invalid/x.png").unwrap_err().contains("https"), "plain http to another computer");
         if std::process::Command::new("curl").arg("--version").output().is_err() {
