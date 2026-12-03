@@ -155,7 +155,7 @@ impl Names {
     fn field(self) -> &'static str {
         match self {
             Names::Users => "username",
-            _ => "name",
+            Names::Correspondents | Names::DocumentTypes | Names::Tags => "name",
         }
     }
 }
