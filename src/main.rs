@@ -49,6 +49,7 @@ mod code_box;
 mod colour_tags;
 mod config;
 mod conflict;
+mod connect;
 #[cfg(windows)]
 mod console;
 #[cfg(test)]
