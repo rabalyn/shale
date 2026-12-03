@@ -3,7 +3,7 @@
 A throwaway, stock **XWiki Standard 17.10.15** (the current LTS, DEV-100) with PostgreSQL 17, run with
 podman-compose, to test Shale's XWiki export (#869, `docs/xwiki-evaluation.md`) against a real server and
 to try it by hand. It has **no extension** beyond what the official image ships, because the office's XWiki
-may not get any. It listens on `127.0.0.1:18080` only, nothing leaves this computer, and all its pages are made up.
+may not get any. It listens on `127.0.0.1:18190` only, nothing leaves this computer, and all its pages are made up.
 
 The image `xwiki:17.10.15-postgres-tomcat` is the one the Docker tag `lts-postgres-tomcat` pointed to on
 2026-12-01 (checked at Docker Hub: both tags had the digest `sha256:6083d482…`). Move the pin in

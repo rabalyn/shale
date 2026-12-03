@@ -45,10 +45,12 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
+# the export draws the guide's diagrams, and the diagram helper keeps its fonts in the cache (MERM-021): that cache is this
+# run's own, not the caller's, so a check leaves no `shale` folder in the person's (or the landing's sandbox) cache (DEV-047)
 if [ -n "${SHALE:-}" ]; then
-  "$SHALE" export site "$tmp/site" --vault "$guide" > "$tmp/export.txt" 2> "$tmp/export.err" || { cat "$tmp/export.err" >&2; exit 1; }
+  XDG_CACHE_HOME="$tmp/cache" "$SHALE" export site "$tmp/site" --vault "$guide" > "$tmp/export.txt" 2> "$tmp/export.err" || { cat "$tmp/export.err" >&2; exit 1; }
 else
-  (cd "$root" && cargo run --locked -q -- export site "$tmp/site" --vault "$guide") > "$tmp/export.txt" 2> "$tmp/export.err" || { cat "$tmp/export.err" >&2; exit 1; }
+  (cd "$root" && XDG_CACHE_HOME="$tmp/cache" cargo run --locked -q -- export site "$tmp/site" --vault "$guide") > "$tmp/export.txt" 2> "$tmp/export.err" || { cat "$tmp/export.err" >&2; exit 1; }
 fi
 cat "$tmp/export.txt"
 echo "($(grep -c '^shale: warning' "$tmp/export.err" || true) warnings of the export, as for any export of this guide)"
