@@ -258,3 +258,21 @@ f. **Paperless-ngx (step 9, #1025)** is being built in the core today, so step 9
    rather than writing it fresh.
 g. **ADR-0065 is accepted.** Decision 3's host-opened connections are its protocol-channel transport
    (#1030).
+h. **Step 4, Zammad as the first add-on (#1020): the owner's twelve decisions.** Rows: EXT-094 to EXT-109.
+   (1) The host keeps password fields and OAuth codes in the keyring and tells the add-on only that they
+   are stored, for every add-on (EXT-094). (2) The host merges generically, the add-on never reads back
+   the person's text (no `vault/read`): the add-on proposes the parts it owns, the host keeps the
+   person's parts and the conflict copy of ZAM-037 to ZAM-039, in the core so mail, Paperless-ngx and
+   the Matrix archive can reuse it (EXT-095 to EXT-098). (3) Notes keep `zammad-id` and `zammad-account`
+   as declared identity keys, no rewrite (EXT-099). (4) The host owns `[[addons.<id>.accounts]]` from the
+   manifest's schema, with a "list of records" field kind (EXT-104). (5) Retention: the add-on decides,
+   the host carries out `vault/retire` (EXT-102). (6) Attachments: the host downloads into its spool, the
+   add-on lists the files, the host writes them with media dedup and the shared-file rule (EXT-101).
+   (7) The time zone is a POSIX TZ rule on the wire, `time/tzrule.rs` moves into the protocol crate
+   (EXT-099). (8) The add-on sends HTML and the host converts it with the core's converter (EXT-100).
+   (9) The env suite is on the host side, in process first, then the real helper in the Linux sandbox
+   (EXT-109). (10) The move of an existing install is automatic (EXT-108). (11) Windows and macOS run
+   Zammad in process until their sandboxes are verified, Linux out of process (EXT-107, #1046).
+   (12) The helper ships next to the `shale` binary, crate `crates/shale-addon-<id>/`, package
+   `shale-addon-<id>`, binary `shale-source-<id>` (EXT-106). Vault state and the scheduler are EXT-103
+   and EXT-105.
