@@ -135,12 +135,13 @@ suites_case "TeX code" "tex_env" src/pdf/tex/build.rs
 suites_case "TeX assets" "tex_env" assets/tex/sets/x.txt
 suites_case "TeX environment" "tex_env" tests/tex-env/tex-env.sh
 suites_case "the sync wizard" "forgejo_env" src/gitsync/wizard/ui.rs
-suites_case "the git credentials" "forgejo_env" src/gitsync/credentials.rs
+suites_case "the git hosts of the core" "forgejo_env" src/git/host/api.rs
+suites_case "the git credentials" "forgejo_env" src/git/credentials.rs
 suites_case "the Forgejo environment" "forgejo_env" tests/forgejo-env/forgejo-env.sh
 suites_case "the askpass fake keyring" "forgejo_env" tests/askpass/secret-tool
 suites_case "the publish of a vault" "forgejo_env" src/site_export/publish/env_tests.rs
-suites_case "the LFS code of git sync" "forgejo_env" src/gitsync/lfs.rs
-suites_case "other git sync code needs none" "" src/gitsync/detect.rs
+suites_case "the LFS code of git sync" "forgejo_env" src/git/lfs.rs
+suites_case "other git sync code needs none" "" src/git/detect.rs
 suites_case "CalDAV and TeX together, in a fixed order" "calendar::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
 suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i src/matrix/g.rs src/zammad/h.rs src/xwiki_export/i.rs src/dms/j.rs
 suites_case "the Zammad client code" "zammad::env_tests" src/zammad/client.rs

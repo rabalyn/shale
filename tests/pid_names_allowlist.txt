@@ -5,7 +5,7 @@
 src/calendar/dialog.rs | @shale", std::process::id() | production: the UID of a new event
 src/calendar/env_tests.rs | @shale.test", std::process::id() | test data: the UID of an event on the real CalDAV server, not a path
 src/env_lock/unix.rs | let token = format!("{}-{nanos:x}", std::process::id()) | production: the token of the lock file
-src/gitsync/wizard/forgejo_env_tests.rs | format!("{prefix}-{}-{n}", std::process::id()) | test data: the name of a repository on the real Forgejo server, not a path
+src/git/host/forgejo_fixture_tests.rs | format!("{prefix}-{}-{n}", std::process::id()) | test data: the name of a repository on the real Forgejo server, not a path
 src/import/docx.rs | .import-docx- | production: the scratch folder of an import
 src/mail/env_tests.rs | format!("pw{}", std::process::id()) | test data: a marker in a mail on the real server, not a path
 src/mail/env_tests.rs | format!("oauth{}", std::process::id()) | test data: a marker in a mail on the real server, not a path

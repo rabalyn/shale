@@ -1,0 +1,491 @@
+//! Taking deleted chat messages out of the history (the core's purge, `git::purge`, with the chat rules of the
+//! redaction registry, EXT-092; the git sync add-on's cycle carries the rewrite to the other device), against real `git` and local bare repositories only
+//! (CHAT-446…CHAT-449). Two clones of one bare repository are two devices.
+
+use crate::git::history::{self, Reason, Request};
+use crate::git::purge::*;
+use crate::git::tests::{read, write, Env};
+use crate::git::*;
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const NOTE: &str = "Chat/ada-x/Dev/2026-11/Dev 2026-11-27.md";
+const PIC: &str = "z_media/2026/11/pw.png";
+const EVENT: &str = "$secret:x";
+const SECRET: &str = "The password is hunter2";
+
+fn head() -> &'static str {
+    "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\ndate: 2026-11-27\n---\n\n# Dev\n\n#### 09:12 · ada:x\n\n*@ada:x*\n\nhello ^m-0000000000000001\n"
+}
+
+/// The note: hello, and the message of `EVENT` with its picture (the secret or the mark of a deleted one).
+fn note(body: &str) -> String {
+    format!("{}\n*09:13*\n\n{body} ^{}\n", head(), anchor(EVENT))
+}
+
+fn secret_note() -> String {
+    note(&format!("{SECRET}\n\n![[{PIC}]]"))
+}
+
+fn red() -> Redaction {
+    Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![PIC.into()] }
+}
+
+/// Every object of the repository (also those no ref reaches) as text.
+fn objects(env: &Env, dir: &Path) -> String {
+    let o = env.git.run(dir, &[OsStr::new("cat-file"), OsStr::new("--batch-all-objects"), OsStr::new("--batch")]).unwrap();
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn gc(env: &Env, dir: &Path) {
+    env.git(dir, &["reflog", "expire", "--expire=now", "--all"]);
+    env.git(dir, &["gc", "--prune=now", "--quiet"]);
+}
+
+fn files(env: &Env, vault: &Path, rev: &str) -> Vec<String> {
+    env.git(vault, &["ls-tree", "-r", "--name-only", rev]).lines().map(str::to_string).collect()
+}
+
+fn run_ok(repo: &history::Repo, env: &Env, reds: &[Redaction], consent: &Consent) -> Outcome {
+    run(repo, &env.opts("laptop"), &TreeLock::default(), reds, consent).unwrap()
+}
+
+// spec: CHAT-444
+#[test]
+fn a_deleted_message_is_replaced_in_every_version_of_its_note_and_its_files_are_dropped() {
+    let text = secret_note();
+    let done = crate::note_rules::redact(&text, EVENT).expect("the block is found in the layout the archive writes");
+    assert!(done.contains("*Message deleted*") && !done.contains("hunter2") && !done.contains(PIC) && done.contains("hello"), "{done}");
+    assert_eq!(crate::note_rules::redact(&done, EVENT), None, "a second time changes nothing");
+}
+
+// spec: CHAT-446
+#[test]
+fn the_local_file_history_loses_the_text_from_every_commit_and_every_object_and_keeps_the_versions() {
+    let env = Env::new("purge-local");
+    let vault = env.folder("vault");
+    let root = env.folder("data/history");
+    let repo = history::locate(&env.git, &vault, &root).unwrap();
+    history::ensure(&repo).unwrap();
+    let snap = |why: Reason| history::snapshot(&repo, &env.opts("laptop"), &Request::new(why, vec![PathBuf::from(NOTE)]), &TreeLock::default(), Duration::from_secs(5)).unwrap();
+    write(&vault, NOTE, head());
+    snap(Reason::Save);
+    write(&vault, NOTE, &secret_note());
+    snap(Reason::Save);
+    write(&vault, NOTE, &format!("{}\n*09:14*\n\nlater ^m-0000000000000009\n", secret_note().trim_end()));
+    snap(Reason::Save);
+    let log_before = repo.run_for_test(&["log", "--format=%H %an %ae %at %cn %ce %s"]);
+    assert!(repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]).contains("hunter2"));
+    // what is deleted on disk is deleted in the history too
+    scrub_tree(&vault, &[red()]).unwrap();
+    assert!(!read(&vault, NOTE).contains("hunter2"));
+    let Outcome::Purged { commits, pushed } = run_ok(&repo, &env, &[red()], &Consent::No) else { panic!("purged") };
+    assert_eq!((commits, pushed), (2, false), "the two versions with the text; the first one is untouched");
+    let all = repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]);
+    assert!(!all.contains("hunter2") && all.contains("Message deleted"), "no object holds the text any more");
+    let log_after = repo.run_for_test(&["log", "--format=%H %an %ae %at %cn %ce %s"]);
+    let (b, a): (Vec<&str>, Vec<&str>) = (log_before.lines().collect(), log_after.lines().collect());
+    assert_eq!(b.len(), a.len(), "every version stays");
+    let tail = |l: &[&str]| l.last().unwrap().to_string();
+    assert_eq!(tail(&b), tail(&a), "the oldest commit was not touched");
+    let strip = |l: &[&str]| l.iter().map(|x| x.split_once(' ').unwrap().1.to_string()).collect::<Vec<_>>();
+    assert_eq!(strip(&b), strip(&a), "authors, dates and subjects are kept");
+    let versions = history::versions(&repo, Path::new(NOTE), 10).unwrap();
+    for v in &versions[..2] {
+        let t = String::from_utf8(history::content_at(&repo, &v.commit, Path::new(NOTE)).unwrap()).unwrap();
+        assert!(!t.contains("hunter2") && t.contains("hello"), "{t}");
+    }
+    // nothing more to do: the second run finds nothing
+    assert_eq!(run_ok(&repo, &env, &[red()], &Consent::No), Outcome::Clean);
+}
+
+// spec: CHAT-447
+#[test]
+fn the_queue_of_deletions_is_kept_on_the_device_without_the_text_and_batched() {
+    let d = test_dir::TestDir::new("purge-queue");
+    let dir = d.join("purge").join("id");
+    assert!(pending(&dir).is_empty() && last_run(&dir) == 0);
+    queue(&dir, red()).unwrap();
+    queue(&dir, red()).unwrap();
+    assert_eq!(pending(&dir), vec![red()], "the same deletion once");
+    let kept = fs::read_to_string(dir.join("pending.json")).unwrap();
+    assert!(kept.contains(EVENT) && !kept.contains("hunter2"), "{kept}");
+    let other = Redaction { event_id: "$other:x".into(), ..red() };
+    queue(&dir, other.clone()).unwrap();
+    done(&dir, &[red()], 1_800_000_000).unwrap();
+    assert_eq!((pending(&dir), last_run(&dir)), (vec![other], 1_800_000_000));
+}
+
+struct Devices {
+    env: Env,
+    remote: PathBuf,
+    a: PathBuf,
+    b: PathBuf,
+}
+
+/// Device a archived the secret and synced it; b has it; a deleted it (the file and the text) and synced that too:
+/// the remote's history holds the text.
+fn devices(tag: &str) -> Devices {
+    let env = Env::new(tag);
+    let remote = env.bare();
+    let (a, b) = (env.vault("a", &remote), env.vault("b", &remote));
+    write(&a, NOTE, head());
+    env.sync(&a);
+    write(&a, NOTE, &secret_note());
+    write(&a, PIC, "picture of a password");
+    env.sync(&a);
+    env.sync(&b);
+    assert!(objects(&env, &b).contains("hunter2"), "b has it, too");
+    scrub_tree(&a, &[red()]).unwrap();
+    env.sync(&a);
+    let d = Devices { env, remote, a, b };
+    assert!(objects(&d.env, &d.remote).contains("hunter2"));
+    d
+}
+
+fn a_repo(d: &Devices) -> history::Repo {
+    history::locate(&d.env.git, &d.a, &d.env.folder("data/history")).unwrap()
+}
+
+// spec: CHAT-448
+#[test]
+fn a_purge_of_what_a_remote_has_asks_first_and_changes_nothing_without_the_consent() {
+    let d = devices("purge-ask");
+    let repo = a_repo(&d);
+    let remote_before = d.env.git(&d.remote, &["rev-parse", "main"]);
+    let local_before = d.env.git(&d.a, &["rev-parse", "HEAD"]);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    assert!(a.pushed && a.commits == 1 && a.branch == "main" && a.tip.as_deref() == Some(remote_before.as_str()), "{a:?}");
+    assert!(a.remote.is_some_and(|r| r.contains("remote.git")));
+    assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), remote_before);
+    assert_eq!(d.env.git(&d.a, &["rev-parse", "HEAD"]), local_before, "not a ref moved");
+    assert!(objects(&d.env, &d.a).contains("hunter2"));
+}
+
+// spec: CHAT-448, CHAT-449, SYNC-084
+#[test]
+fn a_confirmed_purge_rewrites_the_remote_with_a_lease_and_another_device_takes_it_in_keeping_its_own_work() {
+    let d = devices("purge-synced");
+    let repo = a_repo(&d);
+    // b has work of its own that is not synced: a commit and a file
+    write(&d.b, "Own.md", "b's own note\n");
+    d.env.git(&d.b, &["add", "-A"]);
+    d.env.git(&d.b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b's own commit"]);
+    write(&d.b, "Later.md", "written, not committed\n");
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    let Outcome::Purged { commits, pushed } = run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.clone().unwrap() }) else { panic!("purged") };
+    assert!(pushed && commits == 2, "the commit with the text and the one after it");
+    // the remote: rewritten, with the marker on top, and (after its own collection) without the text
+    assert!(d.env.git(&d.remote, &["show", "main:.shale/rewrites.json"]).contains(EVENT));
+    assert!(!files(&d.env, &d.a, "HEAD").contains(&PIC.to_string()) && !d.env.git(&d.remote, &["log", "--format=%s", "main"]).is_empty());
+    gc(&d.env, &d.remote);
+    assert!(!objects(&d.env, &d.remote).contains("hunter2"), "the server's copy, once it collects");
+    assert!(!objects(&d.env, &d.a).contains("hunter2"), "a's own repository");
+    assert_eq!(d.env.git(&d.a, &["rev-parse", "HEAD"]), d.env.git(&d.remote, &["rev-parse", "main"]), "a is on what it pushed");
+    assert!(read(&d.a, NOTE).contains("*Message deleted*"));
+    // b: its next sync takes the rewrite in, keeps what is its own, and ends up as the remote with its commit on top
+    d.env.sync(&d.b);
+    assert!(!objects(&d.env, &d.b).contains("hunter2"), "b's old objects are gone");
+    assert_eq!(read(&d.b, "Own.md"), "b's own note\n");
+    assert_eq!(read(&d.b, "Later.md"), "written, not committed\n");
+    assert!(!read(&d.b, NOTE).contains("hunter2") && !d.b.join(PIC).exists());
+    let log = d.env.git(&d.b, &["log", "--format=%s", "main"]);
+    assert!(log.contains("b's own commit"), "b's commit was replayed on the rewritten branch: {log}");
+    assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&d.b, &["rev-parse", "HEAD"]), "and pushed");
+    assert!(d.env.git(&d.b, &["config", "--get-all", "shale.rewriteApplied"]).len() >= 16);
+    // a takes b's work in without any trouble, and nothing brings the text back
+    d.env.sync(&d.a);
+    assert_eq!(read(&d.a, "Own.md"), "b's own note\n");
+    gc(&d.env, &d.remote);
+    assert!(!objects(&d.env, &d.remote).contains("hunter2") && !objects(&d.env, &d.a).contains("hunter2"));
+    // the rewrite is taken in once
+    assert!(!adopt(&history::Repo { git: d.env.git.clone(), vault: d.b.clone(), git_dir: None }, &d.env.opts("b"), &TreeLock::default(), None, &d.env.git(&d.remote, &["rev-parse", "main"])).unwrap());
+}
+
+// spec: CHAT-449
+#[test]
+fn a_device_whose_commit_cannot_be_replayed_keeps_its_files_and_loses_the_text() {
+    let d = devices("purge-adopt-fallback");
+    let repo = a_repo(&d);
+    // b changes the very message a deleted, in a commit of its own: replaying it onto the rewrite conflicts
+    write(&d.b, NOTE, &read(&d.b, NOTE).replace(SECRET, &format!("{SECRET} (b's edit)")));
+    write(&d.b, "Own.md", "b's own note\n");
+    d.env.git(&d.b, &["add", "-A"]);
+    d.env.git(&d.b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b edits the secret"]);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() });
+    d.env.sync(&d.b);
+    assert!(!objects(&d.env, &d.b).contains("hunter2"), "not one object of b has the text");
+    assert!(!read(&d.b, NOTE).contains("hunter2") && read(&d.b, NOTE).contains("*Message deleted*"));
+    assert_eq!(read(&d.b, "Own.md"), "b's own note\n", "b's work is not lost");
+    assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&d.b, &["rev-parse", "HEAD"]));
+    assert!(d.env.git(&d.b, &["status", "--porcelain"]).is_empty(), "nothing is left uncommitted");
+}
+
+// spec: CHAT-448, SYNC-084
+#[test]
+fn when_the_remote_moved_since_the_person_was_asked_nothing_is_pushed_and_nothing_is_changed() {
+    let d = devices("purge-lease");
+    let repo = a_repo(&d);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    // another device pushes while the question is open
+    d.env.sync(&d.b);
+    write(&d.b, "Moved.md", "the remote moved\n");
+    d.env.sync(&d.b);
+    let remote_now = d.env.git(&d.remote, &["rev-parse", "main"]);
+    let local_before = d.env.git(&d.a, &["rev-parse", "HEAD"]);
+    let marker_before = d.a.join(MARKER).exists();
+    let e = run(&repo, &d.env.opts("a"), &TreeLock::default(), &[red()], &Consent::Given { tip: a.tip.clone().unwrap() }).unwrap_err();
+    assert!(e.contains("nothing was changed"), "{e}");
+    assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), remote_now, "the remote is as b left it");
+    assert_eq!(d.env.git(&d.a, &["rev-parse", "HEAD"]), local_before, "a's branch is back");
+    assert_eq!(d.env.git(&d.a, &["rev-parse", "refs/remotes/origin/main"]), a.tip.unwrap());
+    assert_eq!(d.a.join(MARKER).exists(), marker_before, "no marker is left");
+    assert!(d.env.git(&d.a, &["status", "--porcelain"]).is_empty());
+    // and a run after a sync, with a fresh question, works
+    d.env.sync(&d.a);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks again") };
+    assert!(matches!(run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() }), Outcome::Purged { pushed: true, .. }));
+}
+
+// spec: CHAT-448
+#[test]
+fn a_purge_needs_a_device_that_has_taken_in_what_the_remote_has() {
+    let d = devices("purge-behind");
+    let repo = a_repo(&d);
+    let e = run(&repo, &d.env.opts("a"), &TreeLock::default(), &[red()], &Consent::Given { tip: "0".repeat(40) }).unwrap_err();
+    assert!(e.contains("sync first"), "{e}");
+}
+
+// spec: CHAT-446
+#[test]
+fn commits_that_never_left_the_device_are_rewritten_without_asking_even_in_a_synced_vault() {
+    let env = Env::new("purge-unpushed");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, NOTE, head());
+    env.sync(&a);
+    // the text is committed here and not pushed
+    write(&a, NOTE, &secret_note());
+    env.git(&a, &["add", "-A"]);
+    env.git(&a, &["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "local only"]);
+    scrub_tree(&a, &[red()]).unwrap();
+    let repo = history::locate(&env.git, &a, &env.folder("data/history")).unwrap();
+    let out = run_ok(&repo, &env, &[red()], &Consent::No);
+    let Outcome::Purged { commits, pushed } = out else { panic!("purged: {out:?}") };
+    assert_eq!((commits, pushed), (1, false));
+    assert!(!objects(&env, &a).contains("hunter2"));
+    assert!(env.git(&a, &["status", "--porcelain"]).is_empty(), "the files are as they were");
+    assert!(env.sync(&a).pushed, "and the next sync pushes it like any change");
+}
+
+// spec: CHAT-449
+#[test]
+fn a_device_with_nothing_unsynced_and_a_new_clone_take_the_rewrite_in_and_hold_no_text() {
+    let d = devices("purge-adopt-plain");
+    let repo = a_repo(&d);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() });
+    // b has no work of its own: it goes to the rewritten branch
+    d.env.sync(&d.b);
+    assert!(!objects(&d.env, &d.b).contains("hunter2") && !read(&d.b, NOTE).contains("hunter2") && !d.b.join(PIC).exists());
+    assert_eq!(d.env.git(&d.b, &["rev-parse", "HEAD"]), d.env.git(&d.remote, &["rev-parse", "main"]));
+    // a new clone has no old history to take in; the marker is noted and its files hold nothing
+    let c = d.env.vault("c", &d.remote);
+    d.env.sync(&c);
+    assert!(!objects(&d.env, &c).contains("hunter2") && !read(&c, NOTE).contains("hunter2"));
+    assert!(d.env.git(&c, &["config", "--get-all", "shale.rewriteApplied"]).len() >= 16);
+    // a vault without the marker is left alone
+    let e = Env::new("purge-no-marker");
+    let remote = e.bare();
+    let (x, y) = (e.vault("x", &remote), e.vault("y", &remote));
+    write(&x, "One.md", "one\n");
+    e.sync(&x);
+    write(&y, "Two.md", "two\n");
+    e.sync(&y);
+    e.sync(&x);
+    assert_eq!(read(&x, "Two.md"), "two\n");
+    assert!(!e.git.run(&x, &[OsStr::new("config"), OsStr::new("--get-all"), OsStr::new("shale.rewriteApplied")]).unwrap().ok, "nothing was taken in");
+}
+
+// spec: CHAT-446
+#[test]
+fn a_history_that_was_never_made_holds_nothing_to_purge() {
+    let env = Env::new("purge-no-history");
+    let vault = env.folder("vault");
+    let repo = history::locate(&env.git, &vault, &env.folder("data/history")).unwrap();
+    assert_eq!(run_ok(&repo, &env, &[red()], &Consent::No), Outcome::Clean);
+    assert!(!repo.git_dir.unwrap().join("HEAD").exists(), "nothing was made for it");
+}
+
+const OTHER: &str = "Chat/ada-x/Dev/2026-11/Dev 2026-11-28.md";
+
+/// A note of another day with a reply that quotes the message (the link carries its block id).
+fn reply_note() -> String {
+    format!("{}\n> ↩ **Ben**: [[Dev 2026-11-27#^{}|The password is hunter2]]\n\nthanks ^m-0000000000000009\n", head(), anchor(EVENT))
+}
+
+// spec: CHAT-444, CHAT-446
+#[test]
+fn the_quote_of_a_deleted_message_in_another_note_is_gone_from_the_note_and_from_every_object() {
+    let env = Env::new("purge-quote");
+    let vault = env.folder("vault");
+    let repo = history::locate(&env.git, &vault, &env.folder("data/history")).unwrap();
+    history::ensure(&repo).unwrap();
+    let snap = |p: &str| history::snapshot(&repo, &env.opts("laptop"), &Request::new(Reason::Save, vec![PathBuf::from(p)]), &TreeLock::default(), Duration::from_secs(5)).unwrap();
+    write(&vault, OTHER, head());
+    snap(OTHER);
+    write(&vault, OTHER, &reply_note());
+    snap(OTHER);
+    let red = Redaction { also: vec![OTHER.into()], files: vec![], ..red() };
+    scrub_tree(&vault, std::slice::from_ref(&red)).unwrap();
+    let now = read(&vault, OTHER);
+    assert!(!now.contains("hunter2") && now.contains("|message]]") && now.contains("thanks"), "{now}");
+    assert!(matches!(run_ok(&repo, &env, std::slice::from_ref(&red), &Consent::No), Outcome::Purged { commits: 1, pushed: false }));
+    assert!(!repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]).contains("hunter2"));
+}
+
+// spec: CHAT-448
+#[test]
+fn an_interrupted_synced_rewrite_is_rolled_back_by_the_next_sync_and_asks_again() {
+    let d = devices("purge-crash");
+    let repo = a_repo(&d);
+    let remote_before = d.env.git(&d.remote, &["rev-parse", "main"]);
+    let local_before = d.env.git(&d.a, &["rev-parse", "HEAD"]);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    // the program dies after the refs moved and the marker was committed, before the push
+    tests_crash::arm();
+    let e = run(&repo, &d.env.opts("a"), &TreeLock::default(), &[red()], &Consent::Given { tip: a.tip.clone().unwrap() }).unwrap_err();
+    assert_eq!(e, tests_crash::MESSAGE);
+    assert_ne!(d.env.git(&d.a, &["rev-parse", "HEAD"]), local_before, "a is left on the rewritten branch");
+    assert!(d.a.join(MARKER).exists());
+    // the next sync rolls it back before it does anything else, and pushes nothing of the rewrite
+    d.env.sync(&d.a);
+    assert_eq!(d.env.git(&d.a, &["rev-parse", "HEAD"]), local_before);
+    assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), remote_before);
+    assert!(!d.a.join(MARKER).exists() && d.env.git(&d.a, &["status", "--porcelain"]).is_empty());
+    assert!(!recover(&repo).unwrap(), "nothing more to roll back");
+    // the deletion is still queued: the person is asked again before any push
+    assert!(matches!(run_ok(&repo, &d.env, &[red()], &Consent::No), Outcome::NeedsConsent(_)));
+}
+
+// spec: SEC-032
+#[test]
+fn a_redaction_names_only_plain_notes_and_files_below_the_media_folder_or_the_trash() {
+    for ok in [NOTE, ".trash/2026-11-28/Chat/Day.md", "Day.md"] {
+        assert!(note_path(ok).is_some(), "{ok}");
+    }
+    let outside = Path::new("a").join("b").join("..").join("c.md").to_string_lossy().into_owned();
+    let absolute = std::env::temp_dir().join("x.md").to_string_lossy().into_owned();
+    for bad in ["", "../x.md", "a/../x.md", outside.as_str(), absolute.as_str(), "a\\b.md", "x.txt", ".git/config.md", ".shale/rewrites.md", "a\nb.md"] {
+        assert!(note_path(bad).is_none(), "{bad:?}");
+    }
+    for ok in [PIC, ".trash/2026-11-28/z_media/a.png"] {
+        assert!(file_path(ok, &crate::media::MediaFolder::default(), "addons").is_some(), "{ok}");
+    }
+    for bad in ["", "z_media", "z_media/../x", "../z_media/a.png", "Notes/a.png", "x.png", absolute.as_str(), ".git/HEAD"] {
+        assert!(file_path(bad, &crate::media::MediaFolder::default(), "addons").is_none(), "{bad:?}");
+    }
+}
+
+// spec: VAULT-053, SEC-032
+#[test]
+fn a_redaction_may_remove_files_below_the_chosen_media_folder_and_the_old_default_but_not_the_folder_itself() {
+    let media = crate::media::MediaFolder { dir: "Pics/chat".into(), dated: false };
+    for ok in ["Pics/chat/a.png", "Pics/chat/2026/a.png", "z_media/2026/11/a.png", ".trash/x/a.png"] {
+        assert!(file_path(ok, &media, "addons").is_some(), "{ok}");
+    }
+    for bad in ["Pics/chat", "Pics", "Pics/other.png", "z_media", "Pics/chat/../x.png", "Other/Pics/chat/a.png"] {
+        assert!(file_path(bad, &media, "addons").is_none(), "{bad:?}");
+    }
+}
+
+// spec: SEC-032
+#[test]
+fn a_redaction_of_paths_outside_the_allowed_folders_changes_nothing_in_the_vault_or_beside_it() {
+    let d = test_dir::TestDir::new("purge-paths");
+    let vault = d.join("vault");
+    fs::create_dir_all(vault.join("z_media")).unwrap();
+    let beside = d.join("beside.md");
+    fs::write(&beside, secret_note()).unwrap();
+    let keep = vault.join("Keep.txt");
+    fs::write(&keep, "keep").unwrap();
+    let escape = Path::new("..").join("beside.md").to_string_lossy().into_owned();
+    let hostile = Redaction { note: beside.to_string_lossy().into_owned(), event_id: EVENT.into(), also: vec![escape.clone()], files: vec![keep.to_string_lossy().into_owned(), "Keep.txt".into(), escape] };
+    scrub_tree(&vault, std::slice::from_ref(&hostile)).unwrap();
+    assert_eq!(fs::read_to_string(&beside).unwrap(), secret_note());
+    assert!(keep.exists());
+}
+
+// spec: SEC-032
+#[cfg(unix)]
+#[test]
+fn a_redaction_does_not_follow_a_link_out_of_the_vault() {
+    let d = test_dir::TestDir::new("purge-links");
+    let vault = d.join("vault");
+    let outside = d.join("outside");
+    fs::create_dir_all(vault.join("z_media")).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("a.png"), "keep").unwrap();
+    std::os::unix::fs::symlink(&outside, vault.join("z_media").join("2026")).unwrap();
+    std::os::unix::fs::symlink(outside.join("a.png"), vault.join("z_media").join("b.png")).unwrap();
+    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec!["z_media/2026/a.png".into(), "z_media/b.png".into()] };
+    scrub_tree(&vault, &[r]).unwrap();
+    assert!(outside.join("a.png").exists());
+}
+
+// spec: SEC-033
+#[test]
+fn a_marker_of_a_remote_that_was_not_rewritten_is_not_taken_in_and_deletes_nothing() {
+    let d = devices("purge-forged");
+    // a marker that names a file of the vault is committed on top of the history, which is not rewritten
+    let marker = serde_json::json!({"rewrites": [{"id": "feedfeed", "time": 1, "redactions": [{"note": NOTE, "event_id": EVENT, "also": [], "files": ["z_media/mine.png"]}]}]});
+    write(&d.a, MARKER, &marker.to_string());
+    d.env.sync(&d.a);
+    write(&d.b, "z_media/mine.png", "the device's own file");
+    d.env.sync(&d.b);
+    assert_eq!(read(&d.b, "z_media/mine.png"), "the device's own file");
+    let applied = d.env.git.run(&d.b, &[OsStr::new("config"), OsStr::new("--get-all"), OsStr::new("shale.rewriteApplied")]).unwrap();
+    assert!(!String::from_utf8_lossy(&applied.stdout).contains("feedfeed"), "the marker is not taken in");
+}
+
+// spec: SEC-032, CHAT-444, ADDON-019
+#[test]
+fn sec_032_chat_444_a_file_below_the_addons_folder_may_be_removed_by_a_redaction_and_one_outside_it_may_not() {
+    let media = crate::media::MediaFolder::default();
+    for ok in ["addons/Chat/data/2026/12/Day files/a.png", "addons/Mail/data/2026/12/x.pdf"] {
+        assert!(file_path(ok, &media, "addons").is_some(), "{ok}");
+    }
+    for bad in ["addons", "addons/../x.png", "Other/a.png", "addons-old/a.png", "Notes/a.png"] {
+        assert!(file_path(bad, &media, "addons").is_none(), "{bad:?}");
+    }
+    assert!(file_path("addons/Chat/data/a.png", &media, "").is_none(), "no usable addons folder: only z_media/ and the trash");
+    assert!(file_path("Quellen/Chat/data/a.png", &media, "Quellen").is_some(), "the setting names the folder");
+    // the vault's own setting is read, and the file is removed; a link below the folder is not followed
+    let d = test_dir::TestDir::new("purge-addons-file");
+    let vault = d.join("vault");
+    let file = "addons/Chat/data/2026/12/Day files/a.png";
+    fs::create_dir_all(vault.join("addons/Chat/data/2026/12/Day files")).unwrap();
+    fs::write(vault.join(file), "png").unwrap();
+    fs::write(vault.join("addons/Chat/data/2026/12/Day files/keep.png"), "png").unwrap();
+    assert_eq!(addons_of(&vault), "addons");
+    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![file.into()] };
+    scrub_tree(&vault, &[r]).unwrap();
+    assert!(!vault.join(file).exists() && vault.join("addons/Chat/data/2026/12/Day files/keep.png").exists());
+    // another addons folder from the vault's settings
+    fs::create_dir_all(vault.join(".shale")).unwrap();
+    fs::write(vault.join(".shale/settings.json"), "{\"version\": 1, \"addons_folder\": \"Quellen\"}").unwrap();
+    assert_eq!(addons_of(&vault), "Quellen");
+    fs::create_dir_all(vault.join("Quellen/Chat/data")).unwrap();
+    fs::write(vault.join("Quellen/Chat/data/b.png"), "png").unwrap();
+    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec!["Quellen/Chat/data/b.png".into(), file.into()] };
+    scrub_tree(&vault, &[r]).unwrap();
+    assert!(!vault.join("Quellen/Chat/data/b.png").exists());
+}
+
+/// The block id of a chat message, as the archive writes it (`m-` and 16 hex digits of the event id's hash).
+fn anchor(event_id: &str) -> String {
+    format!("m-{:016x}", crate::digest::fnv(event_id))
+}

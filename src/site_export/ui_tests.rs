@@ -9,7 +9,7 @@ use super::publish::{self, publish_tests::hermetic, Request};
 use super::test_support::Fixture;
 use crate::app::{Options, SettingsTab, ShaleApp};
 use crate::busy::Cancel;
-use crate::gitsync::Git;
+use crate::git::Git;
 use crate::publish_rules::lists::Lists;
 use crate::ui_test_support::Headless;
 use eframe::egui::PointerButton;
@@ -194,7 +194,7 @@ fn site_065_the_button_publishes_in_the_background_and_the_page_says_what_was_pu
     // git waits until the test lets it go, so "it runs" is checked while it surely does (a quick publish
     // on a loaded machine can be over before the test looks, #659)
     let mut gated = hermetic(false);
-    let gate = crate::gitsync::hold_git(&mut gated, &t.f.root.join("gate"));
+    let gate = crate::git::hold_git(&mut gated, &t.f.root.join("gate"));
     t.app.sync.git = gated;
     t.click("Publish");
     assert!(t.app.busy.is_running(&PUBLISH), "a task of the registry");
@@ -208,7 +208,7 @@ fn site_065_the_button_publishes_in_the_background_and_the_page_says_what_was_pu
     assert!(t.shows("1 warning:") && t.shows("A.md: @Gone/x.png"), "{:?}", t.hl.text);
     // the target holds one snapshot of this vault, and the page says from where and when (SITE-072)
     assert_eq!(git_ok(&hermetic(false), &t.remote, &["rev-list", "--count", "site"]), "1");
-    let host = crate::gitsync::host_name();
+    let host = crate::git::host_name();
     assert!(t.shows(&format!("Last published from {host} at ")), "{:?}", t.hl.text);
     assert!(t.shows("Last published from") && !t.shows("not this one"));
     // the toast and the button are back
@@ -306,7 +306,7 @@ fn site_065_cancel_stops_the_publish_and_leaves_the_target_as_it_was() {
     // git waits until the test lets it go, so the publish runs as long as the test wants
     let gate_dir = t.f.root.join("gate");
     let mut gated = hermetic(false);
-    let _gate = crate::gitsync::hold_git(&mut gated, &gate_dir);
+    let _gate = crate::git::hold_git(&mut gated, &gate_dir);
     t.app.sync.git = gated;
     t.click("Publish");
     // the publish runs on a thread: give it time (a loaded machine takes longer than a few frames) to get to its second step

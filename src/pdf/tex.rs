@@ -19,7 +19,7 @@ mod inline;
 pub mod install;
 pub mod newdoc;
 pub mod newdoc_ui;
-pub(crate) mod proc;
+pub(crate) use crate::proc_run as proc;
 pub mod sets;
 pub mod sets_ui;
 pub mod settings_ui;

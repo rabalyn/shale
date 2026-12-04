@@ -9,6 +9,7 @@
 //! - `save` (on request) and `auto` (by itself): what is written, through [`NoteIo`].
 //! - `follow`: the archive follows the server: messages that could not be read, edits and deletions of any age (CHAT-438…CHAT-441).
 //! - `purge`: what a deletion removes besides the block: the saved file, undo steps, trash copies, the clipboard, the history (CHAT-444…CHAT-449).
+//! - `rules`: the archive's text rules in the core's redaction registry (EXT-092): what its notes are, how a deleted message is taken out.
 //! - `consent`: the typed consent of an account and the rooms it archives by itself.
 //! - `state`: what the window keeps between frames (selection, a save that waits for its files).
 //! - `search`: the messages that are loaded, searched in memory.
@@ -25,6 +26,7 @@ pub mod index;
 pub mod notes;
 pub mod purge;
 pub mod render;
+pub mod rules;
 pub mod save;
 pub mod search;
 pub mod state;
@@ -68,7 +70,7 @@ pub trait NoteIo {
     fn forget_undo(&mut self, rel: &Path);
     /// The texts of a deleted message: whatever the window keeps of them besides notes (the clipboard) is emptied (CHAT-444).
     fn forget_text(&mut self, texts: &[String]);
-    /// The device-local folder that queues the deletions for the history (`gitsync::purge`, CHAT-446).
+    /// The device-local folder that queues the deletions for the history (`git::purge`, CHAT-446).
     fn purge_store(&self) -> io::Result<PathBuf>;
 }
 

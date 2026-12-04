@@ -17,7 +17,7 @@ use super::install::{download, Handle, Stage};
 use super::proc::{self, Ending};
 use super::sets::{self, SetMeta, SetSettings, Source};
 use super::tool_policy::Tool;
-use crate::gitsync::TreeLock;
+use crate::git::TreeLock;
 use crate::unpack as archive;
 use std::path::{Path, PathBuf};
 use std::time::Duration;

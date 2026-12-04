@@ -1,7 +1,8 @@
 //! The push check against real git and a real bare remote (#836, SYNC-092, SYNC-095, SYNC-096, ZAM-082).
 
-use super::tests::{write, Env};
-use super::*;
+use crate::git::tests::{write, Env};
+use crate::git::*;
+use crate::gitsync::{connect, sync, Report};
 use std::path::Path;
 
 fn opts(env: &Env) -> Options {
@@ -71,7 +72,7 @@ fn dms_063_the_record_of_downloaded_paperless_documents_is_held_back_like_a_pers
     let v = env.vault("vault", &remote);
     write(&v, "Note.md", "a note\n");
     write(&v, ".shale/paperless.json", "{\"version\": 1, \"files\": []}\n");
-    let o = Options { private_folders: vec![crate::dms::origin::RECORD.into()], ..env.opts("test") };
+    let o = Options { private_folders: vec![crate::git::ignore::PAPERLESS_RECORD.into()], ..env.opts("test") };
     let r = sync_with(&env, &v, &o);
     assert!(!r.pushed, "nothing is pushed while the record waits for the check");
     assert_eq!(r.blocked.len(), 1);

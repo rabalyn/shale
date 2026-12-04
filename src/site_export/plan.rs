@@ -194,7 +194,7 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
         let path = format!("static/{}", body::vault_media_path(rel));
         let abs = vault.abs(rel);
         // a pointer file is no picture: it is not written to the site, with a warning (SYNC-099)
-        if let Some(words) = crate::gitsync::lfs::not_downloaded_words(&abs) {
+        if let Some(words) = crate::git::lfs::not_downloaded_words(&abs) {
             st.warnings.push(format!("{}: {words}; it is left out of the site", rel_to_string(rel)));
             continue;
         }

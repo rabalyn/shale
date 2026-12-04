@@ -59,8 +59,8 @@ impl Source {
             Source::SocialImport => crate::source_folders::SOCIAL_FOLDER,
             Source::Chat => "Chat",
             Source::Clips => "Clips",
-            Source::ZammadTickets => crate::gitsync::ignore::ZAMMAD_TICKETS,
-            Source::ZammadContacts => crate::gitsync::ignore::ZAMMAD_CONTACTS,
+            Source::ZammadTickets => crate::git::ignore::ZAMMAD_TICKETS,
+            Source::ZammadContacts => crate::git::ignore::ZAMMAD_CONTACTS,
         }
     }
 

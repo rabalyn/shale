@@ -227,10 +227,10 @@ pub enum Saved {
 /// Write `bytes` as `Name (conflict YYYY-MM-DD HHMM).ext` next to `rel` (under `root`), with a
 /// number added when the name is taken. Never replaces a file. Returns the path (relative).
 pub fn write_conflict_copy(root: &Path, rel: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
-    let stamp = crate::gitsync::stamp_now();
+    let stamp = crate::git::stamp_now();
     let mut tried: Vec<PathBuf> = Vec::new();
     loop {
-        let copy = crate::gitsync::conflict_name(rel, &stamp, |p| fs::symlink_metadata(root.join(p)).is_ok() || tried.contains(&p.to_path_buf()));
+        let copy = crate::git::conflict_name(rel, &stamp, |p| fs::symlink_metadata(root.join(p)).is_ok() || tried.contains(&p.to_path_buf()));
         match fsutil::create_new(&root.join(&copy), bytes) {
             Ok(()) => return Ok(copy),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => tried.push(copy),
@@ -1105,7 +1105,7 @@ impl Vault {
         write_path(&self.root, self.abs(&want).parent().unwrap_or(&self.root))?;
         let mut tried: Vec<PathBuf> = Vec::new();
         loop {
-            let dest = crate::gitsync::numbered_name(&want, label, |p| fs::symlink_metadata(self.abs(p)).is_ok() || tried.contains(&p.to_path_buf()));
+            let dest = crate::git::numbered_name(&want, label, |p| fs::symlink_metadata(self.abs(p)).is_ok() || tried.contains(&p.to_path_buf()));
             if let Some(parent) = self.abs(&dest).parent() {
                 fs::create_dir_all(parent)?;
             }

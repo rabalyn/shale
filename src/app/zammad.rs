@@ -27,7 +27,7 @@ impl ShaleApp {
     /// This computer syncs the open vault (ZAM-044).
     pub(crate) fn zammad_here(&self) -> bool {
         let d = &self.vdata.settings.zammad.sync_device;
-        !d.is_empty() && *d == crate::gitsync::host_name()
+        !d.is_empty() && *d == crate::git::host_name()
     }
 
     fn vault_root(&self) -> Option<PathBuf> {
@@ -113,7 +113,7 @@ impl ShaleApp {
                 self.zammad.form = None;
                 // the first account makes this computer the one that syncs, unless another one was chosen
                 if self.vdata.settings.zammad.sync_device.is_empty() && self.vault.is_some() {
-                    self.vdata.settings.zammad.sync_device = crate::gitsync::host_name();
+                    self.vdata.settings.zammad.sync_device = crate::git::host_name();
                 }
                 self.save_config();
                 self.toast(format!("Saved the Zammad account “{name}”"));
@@ -225,7 +225,7 @@ impl ShaleApp {
             self.toast(format!("This computer has no token for {}: edit the account and type it, then try again", lacking.join(", ")));
             return false;
         }
-        self.vdata.settings.zammad.sync_device = crate::gitsync::host_name();
+        self.vdata.settings.zammad.sync_device = crate::git::host_name();
         true
     }
 
@@ -242,7 +242,7 @@ impl ShaleApp {
         self.cfg.zammad_accounts = vec![entry];
         self.zammad.form = Some(form);
         self.zammad.results.insert("Support".into(), crate::zammad::sync::RunResult { new: 3, changed: 12, unchanged: 487, files: 5, logos: 2, ..Default::default() });
-        self.vdata.settings.zammad = crate::vault_state::ZammadVault { sync_device: crate::gitsync::host_name(), last_sync: now - 900 };
+        self.vdata.settings.zammad = crate::vault_state::ZammadVault { sync_device: crate::git::host_name(), last_sync: now - 900 };
         self.open_settings(super::SettingsTab::Zammad);
     }
 

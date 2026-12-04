@@ -75,7 +75,7 @@ impl NoteIo for AppIo<'_> {
     }
 
     fn purge_store(&self) -> io::Result<PathBuf> {
-        crate::gitsync::purge::store_dir(&self.vault.root).map_err(io::Error::other)
+        crate::git::purge::store_dir(&self.vault.root).map_err(io::Error::other)
     }
 }
 

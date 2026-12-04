@@ -434,7 +434,7 @@ fn saved_lists_the_file_history_of_a_vault_without_git_and_not_of_one_with_git()
     assert_eq!(l.path.as_deref(), Some(p.history.join(id).as_path()));
     // a vault with .git: its history is in .git, which the vault's own list counts (USE-002)
     write(&v.join(".git/HEAD"), b"ref");
-    crate::gitsync::known::trust(&v).unwrap();
+    crate::git::known::trust(&v).unwrap();
     assert!(line(&p).is_none());
 }
 

@@ -4,7 +4,7 @@
 
 use super::ShaleApp;
 use crate::busy::{self, Key};
-use crate::gitsync::lfs::{self, Plain};
+use crate::git::lfs::{self, Plain};
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::mpsc::TryRecvError;

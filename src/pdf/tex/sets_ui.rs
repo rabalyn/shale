@@ -11,7 +11,7 @@ use super::sets::{self, SetEntry, SetInfo, SetMeta, Source};
 use super::settings_ui::{Notice, TaskKind, TexState};
 use crate::clickable::CollapsingPointer;
 use crate::file_picker::{browse_button, Filter, Request as PickRequest};
-use crate::gitsync::TreeLock;
+use crate::git::TreeLock;
 use crate::theme;
 use eframe::egui::{self, Context, Ui};
 use std::path::{Path, PathBuf};
@@ -474,7 +474,7 @@ pub(super) fn expand_home(text: &str) -> PathBuf {
 }
 
 /// The set of the page that a button of a logo asks for, and the vault's tree lock held for the write.
-fn locked_set<'a>(sets_state: &'a SetsState, entries: &'a [SetEntry], set: &str) -> Result<(&'a VaultRef, &'a SetInfo, crate::gitsync::TreeGuard), Notice> {
+fn locked_set<'a>(sets_state: &'a SetsState, entries: &'a [SetEntry], set: &str) -> Result<(&'a VaultRef, &'a SetInfo, crate::git::TreeGuard), Notice> {
     let (Some(vault), Some(info)) = (&sets_state.vault, entries.iter().find(|e| e.id == set).and_then(|e| e.info.as_ref().ok())) else {
         return Err(Notice::new("The set is not there any more.", false));
     };

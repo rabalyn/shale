@@ -1,10 +1,12 @@
 //! The holding window against real `git` (CHAT-443): sync commits and file history snapshots leave the young
 //! chat notes and their files out, and take them when they are old enough.
 
-use super::history::{self, Reason, Request};
-use super::holding::Holding;
-use super::tests::{read, write, Env};
-use super::*;
+use crate::git::history::{self, Reason, Request};
+use crate::git::holding::Holding;
+use crate::git::tests::{read, write, Env};
+use crate::git::*;
+use crate::gitsync::sync;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 const NOTE: &str = "Chat/ada-x/Dev/2026-11/Dev 2026-11-27.md";

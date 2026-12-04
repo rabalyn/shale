@@ -335,7 +335,7 @@ impl Ctx<'_> {
         // the person changed what the sync owns: their version is kept as a copy (ZAM-039)
         if let (Some(old), Some(e)) = (&old_text, &existing) {
             if e.edited() {
-                let copy = crate::gitsync::numbered_name(&path, &format!("my edit {}", crate::gitsync::stamp_now()), |p| p.exists());
+                let copy = crate::git::numbered_name(&path, &format!("my edit {}", crate::git::stamp_now()), |p| p.exists());
                 fsutil::create_new(&copy, old.as_bytes()).map_err(|e| Error::Setup(format!("could not keep your version as {}: {e}", copy.display())))?;
                 result.conflicts += 1;
             }

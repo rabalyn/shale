@@ -7,8 +7,8 @@
 use super::publish::{self, Failure, Last, Published, Request, Summary, Takeover};
 use crate::app::ShaleApp;
 use crate::busy::{self, Key};
-use crate::gitsync::wizard::diagnose::{self, Facts};
-use crate::gitsync::wizard::test_sync::Problem;
+use crate::git::host::diagnose::{self, Facts};
+use crate::git::host::test_sync::Problem;
 use crate::publish_rules::lists::Lists;
 use crate::vault_state::PublishSettings;
 use eframe::egui;
@@ -145,7 +145,7 @@ impl ShaleApp {
         }
         self.publishing.takeover = None;
         self.publishing.personal = None;
-        let (git, libraries, base, device) = (self.sync.git.clone(), self.cfg.media_libraries.clone(), self.publish_base(), crate::gitsync::host_name());
+        let (git, libraries, base, device) = (self.sync.git.clone(), self.cfg.media_libraries.clone(), self.publish_base(), crate::git::host_name());
         let (step, facts, home, ctx, job_root) = (self.publishing.step.clone(), self.publishing.facts.clone(), self.sync.setup.home().unwrap_or_default(), self.ctx.clone(), root.clone());
         if let Ok(mut s) = step.lock() {
             *s = "Starting…".into();

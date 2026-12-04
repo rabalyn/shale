@@ -2,7 +2,7 @@
 //! ADR-0029). A pretend `secret-tool` (tests/askpass/secret-tool) is the keyring and holds a token:
 //! a helper that was not started by a git run of a Shale (no channel, no nonce, a made-up one)
 //! never reads it. The answers of a Shale that started git are tested in
-//! `src/gitsync/askpass_channel_tests.rs`, which has the channel.
+//! `src/git/askpass_channel_tests.rs`, which has the channel.
 //!
 //! Linux only: `secret-tool` is the one keyring backend a separate process can fake.
 

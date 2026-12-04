@@ -49,8 +49,8 @@ would leave a mess (JOB-006).
 | Move existing pictures and PDFs to Git LFS: the count, then the one commit (SYNC-100) | thread | unsafe | spinner and the text, button off | **IS NOW** (JOB-011): "Counting the pictures and PDFs stored as plain files…", "Moving pictures and PDFs to Git LFS…" |
 | LFS download of a file or of the vault (SYNC-020) | thread, one at a time, a queue behind it | no (`git lfs pull` writes the files itself) | the player's busy card; spinner and text in Settings → Sync | **IS NOW** (JOB-026): "Downloading ‹file› from Git LFS…" |
 | File history: snapshot, thinning and queries (HIST) | thread (`app/history.rs`) | no (a snapshot waits for the tree lock) | the panel's "Reading the history…" with a spinner | **IS NOW** (JOB-025), listed in the indicator after 2 s (JOB-024) |
-| Turn-on wizard: detect, test sync, provider calls, move out, Advanced connect (SYNC-047…) | thread (`gitsync/wizard`) | dialog calls: yes, at the next safe point (before the token is kept, the key or repository made); the move out and Advanced connect: no | spinner and text on the wizard page and in Settings → Sync, Next off | **IS NOW** (JOB-027): closing the dialog stops its call (JOB-010) |
-| Managed git: detect, install, check for a newer one, remove (SYNC-023…) | thread (`gitsync/install_ui.rs`) | install, update and the check: yes (flag, what was downloaded is removed); removal: no | spinner, text, a progress bar and Cancel | **IS NOW** (JOB-028) |
+| Turn-on wizard: detect, test sync, provider calls, move out, Advanced connect (SYNC-047…) | thread (`git/wizard`) | dialog calls: yes, at the next safe point (before the token is kept, the key or repository made); the move out and Advanced connect: no | spinner and text on the wizard page and in Settings → Sync, Next off | **IS NOW** (JOB-027): closing the dialog stops its call (JOB-010) |
+| Managed git: detect, install, check for a newer one, remove (SYNC-023…) | thread (`git/install_ui.rs`) | install, update and the check: yes (flag, what was downloaded is removed); removal: no | spinner, text, a progress bar and Cancel | **IS NOW** (JOB-028) |
 
 ## Export
 

@@ -322,7 +322,7 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
             let target = name.strip_prefix(&w.image_prefix).unwrap_or(&name);
             let abs = vault.resolve(target, s.rel.as_deref()).map(|r| vault.abs(&r)).or_else(|| s.rel.as_deref().and_then(|r| vault.abs(r).parent().map(|p| p.join(target))));
             // an LFS pointer is no picture: Typst would fail on its text, so the export says what to do instead (SYNC-099)
-            if let Some(words) = abs.as_deref().and_then(crate::gitsync::lfs::not_downloaded_words) {
+            if let Some(words) = abs.as_deref().and_then(crate::git::lfs::not_downloaded_words) {
                 return Err(words);
             }
             match abs.map(crate::fsutil::read) {

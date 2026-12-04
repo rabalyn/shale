@@ -200,7 +200,7 @@ impl ShaleApp {
 
     /// Scan the vault folder here and now, and apply the result. For the places that have just
     /// changed files themselves; the frame uses [`ShaleApp::rescan_tick`].
-    pub(super) fn rescan(&mut self) {
+    pub(crate) fn rescan(&mut self) {
         let Some(v) = self.vault.as_ref() else { return };
         let outcome = scan(v.scan_input(), self.drawing_probes());
         self.apply_outcome(outcome);

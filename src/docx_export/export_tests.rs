@@ -1361,8 +1361,8 @@ fn the_note_and_the_dialog_say_whether_the_table_of_contents_is_followed_by_a_pa
 fn sync_099_a_picture_or_pdf_that_is_an_lfs_pointer_is_left_out_of_the_word_file_with_a_warning() {
     let dir = temp_dir("pointer");
     std::fs::write(dir.join("N.md"), "x").unwrap();
-    std::fs::write(dir.join("photo.png"), crate::gitsync::lfs::test_pointer(3_000_000)).unwrap();
-    std::fs::write(dir.join("plan.pdf"), crate::gitsync::lfs::test_pointer(1_000_000)).unwrap();
+    std::fs::write(dir.join("photo.png"), crate::git::lfs::test_pointer(3_000_000)).unwrap();
+    std::fs::write(dir.join("plan.pdf"), crate::git::lfs::test_pointer(1_000_000)).unwrap();
     put_picture(&dir, "real.png");
     let vault = Vault::open(&dir).unwrap();
     let text = "Before\n\n![[photo.png]]\n\nin a line ![[plan.pdf|300]] and ![[real.png]]\n\n```\n![[photo.png]]\n```\n";

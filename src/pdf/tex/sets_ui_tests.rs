@@ -387,7 +387,7 @@ fn remove_asks_first_and_moves_the_set_to_the_vault_trash() {
 #[test]
 fn the_sets_belong_to_the_vault_that_is_open() {
     let mut s = SetsState::default();
-    let tree = crate::gitsync::TreeLock::default();
+    let tree = crate::git::TreeLock::default();
     let a = VaultRef { root: PathBuf::from("/a"), tree: tree.clone() };
     s.bind(Some(a.clone()));
     s.sets = Some(vec![]);

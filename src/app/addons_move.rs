@@ -10,8 +10,8 @@
 use super::ShaleApp;
 use crate::addons::migrate::{self, journal, Inputs, Report};
 use crate::busy::{self, Key};
-use crate::gitsync;
-use crate::gitsync::history::{self, Outcome, Reason, Request};
+use crate::git;
+use crate::git::history::{self, Outcome, Reason, Request};
 use eframe::egui;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -137,7 +137,7 @@ impl ShaleApp {
                 let snapshot = match (&repo, &hist) {
                     // a vault with its own git: one commit that holds the old and the new places of everything that moved, the data files
                     // included, made before the next sync (ADDON-023)
-                    (Some(repo), Some((git, vault, _, opts))) if !paths.is_empty() && repo.git_dir.is_none() => gitsync::commit_move(git, vault, opts, &paths),
+                    (Some(repo), Some((git, vault, _, opts))) if !paths.is_empty() && repo.git_dir.is_none() => git::commit_move(git, vault, opts, &paths),
                     // without git: one snapshot of the notes in the history of its own
                     (Some(repo), Some((.., opts))) if !paths.is_empty() => history::snapshot_held(repo, opts, &Request::new(Reason::Move, paths)).map(|o| match o {
                         Outcome::Committed(id) => Some(id),

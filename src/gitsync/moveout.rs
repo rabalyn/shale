@@ -7,8 +7,8 @@
 //! `<vault>/.git` removed. Any failure before the last step removes the copy and leaves the vault
 //! as it was. It runs git, so it belongs in a background job (JOB-001).
 
-use super::history::{local_git_dir, WORKTREE_FILE};
-use super::{ensure_idle, Git, TreeLock};
+use crate::git::history::{local_git_dir, WORKTREE_FILE};
+use crate::git::{ensure_idle, Git, TreeLock};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
