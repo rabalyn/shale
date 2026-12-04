@@ -1,9 +1,44 @@
-//! The POSIX TZ rule in the footer of a TZif file ("CET-1CEST,M3.5.0,M10.5.0/3"): it describes
+//! The POSIX TZ rule (EXT-099, EXT-073: a wire-format helper without I/O, moved here from the core's `time/tzrule.rs`;
+//! the core's `time.rs` imports it from here, so there is one copy). On the wire the zone is such a rule string, and it is
+//! the one in the footer of a TZif file ("CET-1CEST,M3.5.0,M10.5.0/3"): it describes
 //! the offsets after the last listed transition. "Slim" zoneinfo files (the bundled database, and
 //! the system's on some distributions) list transitions only up to the last rule change and leave
 //! all later years to this rule.
 
-use crate::time::{civil_from_days, days_from_civil, days_in_month, weekday};
+/// Days since 1970-01-01 for a civil date (proleptic Gregorian).
+pub fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y } as i64;
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = m as i64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Civil date for a day number.
+pub fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    ((if m <= 2 { y + 1 } else { y }) as i32, m, d)
+}
+
+/// 0 = Monday ... 6 = Sunday.
+pub fn weekday(days: i64) -> u32 {
+    (days + 3).rem_euclid(7) as u32
+}
+
+pub fn days_in_month(y: i32, m: u32) -> u32 {
+    let next = if m == 12 { days_from_civil(y + 1, 1, 1) } else { days_from_civil(y, m + 1, 1) };
+    (next - days_from_civil(y, m, 1)) as u32
+}
 
 /// The day of a change in a year.
 #[derive(Debug, PartialEq)]
@@ -179,7 +214,7 @@ mod tests {
 
     const BERLIN: &str = "CET-1CEST,M3.5.0,M10.5.0/3";
 
-    // spec: CAL-023
+    // spec: CAL-023, EXT-099
     #[test]
     fn rules_are_read_in_all_their_forms() {
         let berlin = Rule::parse(BERLIN).unwrap();
@@ -216,7 +251,7 @@ mod tests {
         }
     }
 
-    // spec: CAL-023
+    // spec: CAL-023, EXT-099
     #[test]
     fn the_days_of_a_rule_are_found_in_every_form() {
         let ym = |y, m, d| days_from_civil(y, m, d);
@@ -235,7 +270,7 @@ mod tests {
         assert_eq!(rule("AAA0BBB,59,J1").1.day_number(2026), ym(2026, 3, 1));
     }
 
-    // spec: CAL-023
+    // spec: CAL-023, EXT-099
     #[test]
     fn the_offsets_follow_the_rule_for_every_hemisphere_and_sign() {
         let at = |y: i32, m: u32, d: u32, h: i64, mi: i64| days_from_civil(y, m, d) * 86_400 + h * 3600 + mi * 60;
@@ -271,5 +306,17 @@ mod tests {
         assert_eq!(edge.offset(at(2030, 12, 31, 21, 59)), 0);
         assert_eq!(edge.offset(at(2030, 12, 31, 22, 0)), 3600);
         assert_eq!(edge.offset(at(2031, 1, 1, 0, 0)), 3600);
+    }
+
+    // spec: EXT-099
+    #[test]
+    fn ext_099_the_calendar_helpers_round_trip_and_name_the_weekday() {
+        for days in [-800_000, -1, 0, 1, 59, 60, 11_016, 19_000, 2_932_896] {
+            let (y, m, d) = civil_from_days(days);
+            assert_eq!(days_from_civil(y, m, d), days, "{y}-{m}-{d}");
+        }
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(weekday(0), 3, "1970-01-01 was a Thursday (0 = Monday)");
+        assert_eq!((days_in_month(2028, 2), days_in_month(2026, 2), days_in_month(2026, 12)), (29, 28, 31));
     }
 }

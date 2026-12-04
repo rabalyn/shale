@@ -3,6 +3,8 @@
 
 use super::flow::FlowStep;
 use super::hello::ProtocolRange;
+use super::layout::NoteLayout;
+use super::schema::{AccountSchema, CredentialDecl};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -104,6 +106,15 @@ pub struct Manifest {
     /// The prefix of `[[` link completion fed by `remote_search` (ADR-0056, decision 7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_assist: Option<String>,
+    /// Which sign-in field is the secret and how the host presents it (feature `credential-stored`, EXT-094).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<CredentialDecl>,
+    /// How the add-on's notes are built (feature `vault-layout`, EXT-095).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_layout: Option<NoteLayout>,
+    /// The fields of an account besides the host's own (feature `account-schema`, EXT-104).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_schema: Option<AccountSchema>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -336,6 +347,9 @@ pub(crate) mod fixtures {
             actions: vec![Action { id: "delete".into(), label: "Delete".into(), applies_to: AppliesTo { family: Some(Family::Rfc5322), flags: vec!["unread".into()] }, params_schema: None, destructive: true, undoable: true }],
             targets: vec!["x86_64-unknown-linux-gnu".into()],
             link_assist: Some("mail".into()),
+            credential: None,
+            note_layout: None,
+            account_schema: None,
         }
     }
 }

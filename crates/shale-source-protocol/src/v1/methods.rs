@@ -15,6 +15,8 @@ pub const REMOTE_SEARCH: &str = "remote_search";
 pub const TASKS_CANCEL: &str = "tasks/cancel";
 pub const USAGE: &str = "usage";
 pub const USAGE_CLEAR: &str = "usage/clear";
+/// Feature `vault-retire` (EXT-102): the host's cleanup asks the add-on to retire what is older than the horizon.
+pub const USAGE_PRUNE: &str = "usage/prune";
 
 // extension to host, notifications
 pub const CHANGES: &str = "changes";
@@ -27,6 +29,12 @@ pub const VAULT_PROPOSE: &str = "vault/propose";
 pub const BLOB_PUT: &str = "blob/put";
 pub const NET_CONNECT: &str = "net/connect";
 pub const HTTP_REQUEST: &str = "http/request";
+/// Feature `vault-retire` (EXT-102): the notes of an account, as identity keys, list keys and dates.
+pub const VAULT_LIST: &str = "vault/list";
+/// Feature `vault-retire` (EXT-102): trash a note or replace its owned parts and anonymize the rest.
+pub const VAULT_RETIRE: &str = "vault/retire";
+/// Feature `vault-state` (EXT-103): `get` and `set` of small per-vault values.
+pub const VAULT_STATE: &str = "vault/state";
 
 // both ways, notifications: the bytes of a stream opened by `net/connect` (EXT-061)
 /// A chunk of the stream's bytes (`NetData`).
@@ -37,8 +45,33 @@ pub const NET_ACK: &str = "net/ack";
 pub const NET_CLOSE: &str = "net/close";
 
 /// Every method of the protocol, for the host's check of what an extension sends.
-pub const ALL: [&str; 21] =
-    [HELLO, PING, SYNC, FETCH, INVOKE, SEARCH, REMOTE_SEARCH, TASKS_CANCEL, USAGE, USAGE_CLEAR, CHANGES, PROGRESS, NOTIFY, OAUTH_START, VAULT_PROPOSE, BLOB_PUT, NET_CONNECT, HTTP_REQUEST, NET_DATA, NET_ACK, NET_CLOSE];
+pub const ALL: [&str; 25] = [
+    HELLO,
+    PING,
+    SYNC,
+    FETCH,
+    INVOKE,
+    SEARCH,
+    REMOTE_SEARCH,
+    TASKS_CANCEL,
+    USAGE,
+    USAGE_CLEAR,
+    USAGE_PRUNE,
+    CHANGES,
+    PROGRESS,
+    NOTIFY,
+    OAUTH_START,
+    VAULT_PROPOSE,
+    BLOB_PUT,
+    NET_CONNECT,
+    HTTP_REQUEST,
+    VAULT_LIST,
+    VAULT_RETIRE,
+    VAULT_STATE,
+    NET_DATA,
+    NET_ACK,
+    NET_CLOSE,
+];
 
 #[cfg(test)]
 mod tests {
@@ -46,7 +79,7 @@ mod tests {
 
     #[test]
     fn ext_003_the_method_names_are_the_agreed_ones() {
-        assert_eq!(ALL.len(), 21);
+        assert_eq!(ALL.len(), 25);
         for (m, name) in ALL.iter().zip([
             "ssp/hello",
             "ssp/ping",
@@ -58,6 +91,7 @@ mod tests {
             "tasks/cancel",
             "usage",
             "usage/clear",
+            "usage/prune",
             "changes",
             "progress",
             "notify",
@@ -66,6 +100,9 @@ mod tests {
             "blob/put",
             "net/connect",
             "http/request",
+            "vault/list",
+            "vault/retire",
+            "vault/state",
             "net/data",
             "net/ack",
             "net/close",
