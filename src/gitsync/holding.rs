@@ -35,10 +35,8 @@ impl Holding {
     /// The holding window of the settings (the chat archive's folder and `chat_hold_hours`); a folder that is no folder of the
     /// vault holds nothing. The window's sync and `shale sync now` (CLI-034) both ask this.
     pub fn of_config(vdata: &crate::vault_state::VaultData, cfg: &crate::config::Config) -> Option<Holding> {
-        let new = crate::addons::source_path(&vdata.root, &vdata.settings, crate::source_folders::Source::Chat, &cfg.chat_archive_folder).ok().map(|p| p.into_path_buf());
-        // the old folder is read as before while a vault has not been moved (ADDON-019); it goes with the move
-        let old = crate::import::clean_folder(&cfg.chat_archive_folder).ok();
-        let folders: Vec<PathBuf> = new.into_iter().chain(old).collect();
+        // the setting is always below the addons folder and names no old vault folder (ADDON-039)
+        let folders: Vec<PathBuf> = crate::addons::source_path(&vdata.root, &vdata.settings, crate::source_folders::Source::Chat, &cfg.chat_archive_folder).ok().map(|p| p.into_path_buf()).into_iter().collect();
         let addons = crate::addons::path::check_addons_name(&vdata.settings.addons_folder).ok().map(|p| crate::vault::rel_to_string(p.as_path())).unwrap_or_default();
         (!folders.is_empty()).then(|| Holding::new(folders, addons, cfg.chat_hold_hours))
     }

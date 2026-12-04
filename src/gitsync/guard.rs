@@ -2,7 +2,7 @@
 //!
 //! What counts as personal data: the files in the folders of Shale's default ignore rules (everything below the addons
 //! folder, the address books, and the old source folders of a vault not moved yet, ADDON-019) and the notes of a type that
-//! SITE-056 calls private (`email`, `person`, `post`, `zammad-ticket`, …; not the chats, which the addons folder covers).
+//! SITE-056 calls private (`email`, `person`, `post`, `zammad-ticket`, …). A saved chat is known by its folder below the addons folder; **a chat note (`chat-*`) outside every private folder is held by its type** (ADDON-039: a vault not moved yet may have its chats anywhere, since no setting names an old chat folder).
 //! A note dragged out of the addons folder is held by its type (ADDON-025). A media file that any such private note links is held too,
 //! wherever it lies (ADDON-036; the link index decides, not the folder). A file the person turned the rule off for, or that was committed before the rule, would reach
 //! the remote with the next push; the sync holds it back (it does not commit it) or, when it is committed already,
@@ -93,9 +93,9 @@ fn in_folder(path: &str, folder: &str) -> bool {
     path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The note types the push check knows by their type: SITE-056's private types without the chats. A saved chat is
-/// known by its folder (the chat archive, SYNC-089): a person who turned that rule off syncs chats on purpose (CHAT-443,
-/// CHAT-448), and a chat note changes with every message, so asking for each version would never end.
+/// The note types the push check knows by their type: SITE-056's private types without the chats. A saved chat below the
+/// addons folder is known by its folder (SYNC-089); one outside every private folder is held by its `chat-*` type (see `classify`,
+/// ADDON-039).
 const KINDS: [&str; 6] = ["email", "event", "post", "social-post", "person", "zammad-ticket"];
 
 /// How much of a note is read to find its type.
@@ -109,6 +109,13 @@ fn private_type(bytes: &[u8]) -> Option<String> {
     // a cut in the middle of a character is harmless: only the front matter is read for the type
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]);
     crate::site_export::rules::note_type(&head).filter(|t| KINDS.contains(&t.as_str()))
+}
+
+/// The `chat-*` type of a saved chat that its first bytes name (ADDON-039).
+fn chat_type(bytes: &[u8]) -> Option<String> {
+    // a cut in the middle of a character is harmless: only the front matter is read for the type
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]);
+    crate::site_export::rules::note_type(&head).filter(|t| t.starts_with("chat-"))
 }
 
 /// The files that a private note of the vault links (ADDON-036): a note in one of the private `folders`, or of a private
@@ -139,7 +146,8 @@ fn classify(git: &Git, vault: &Path, folders: &[String], path: &str, blob: &str,
         std::io::Read::read_to_end(&mut std::io::Read::take(crate::fsutil::open_read(vault.join(path)).ok()?, MAX_SCAN), &mut buf).ok()?;
         buf
     };
-    if let Some(t) = private_type(&bytes) {
+    // (the folders were looked at first: a chat note that gets here lies outside them, in a vault not moved yet, ADDON-039)
+    if let Some(t) = private_type(&bytes).or_else(|| chat_type(&bytes)) {
         return Some(Why::Kind(t));
     }
     // the check of #835 (SITE-090, ZAM-082): what the text says, locally; the first finding is named by kind and line

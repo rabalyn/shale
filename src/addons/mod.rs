@@ -5,6 +5,7 @@
 //! - this file: the per-vault setting (ADDON-001), the list of addons and their default folders
 //!   (ADDON-016), the path of an addon's setting (ADDON-002), and what is not an addon (ADDON-015);
 //! - [`path`]: the checks of the addons folder and of every path below it (ADDON-003 to ADDON-007);
+//! - [`global`]: the one-time conversion of the two global source settings, the chat archive and clip folders (ADDON-039);
 //! - [`layout`]: the dated folders and names (ADDON-009, ADDON-010, ADDON-013, ADDON-026);
 //! - [`setting`]: changing the setting in Settings → Vault (ADDON-008);
 //! - [`shared`]: the neutral `shared/` folder that a cleanup moves a still-linked file to (ADDON-032 to ADDON-034, ADDON-037);
@@ -12,6 +13,7 @@
 //!
 //! The list of the source folders of a vault (ADDON-019) is [`crate::source_folders`].
 
+pub mod global;
 pub mod layout;
 pub mod migrate;
 pub mod moved_out;
