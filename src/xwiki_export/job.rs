@@ -4,6 +4,7 @@
 //! the work of the two tasks, with no window in them, so the tests that need a server call them directly.
 
 use super::client::Client;
+use super::login::LoginKind;
 use super::{plan, publish};
 use crate::app::ShaleApp;
 use crate::busy::{self, Cancel, Key};
@@ -36,33 +37,56 @@ pub struct Summary {
     pub cancelled: bool,
 }
 
-/// The password of the user: the keyring, else the environment of this run (XWIKI-011); never a file.
+/// The password of the user (or the cookies of the session, XWIKI-048): the keyring, else the environment of this run (XWIKI-011); never a file.
 pub fn password_of(keyring: Option<Secret>, environment: Option<String>) -> Option<Secret> {
     keyring.filter(|s| !s.is_empty()).or_else(|| environment.filter(|e| !e.is_empty()).map(|e| Secret::new(&e)))
 }
 
-/// The server, the wiki and the client of the settings, with the password of the keyring (or `password`, or the environment of this run).
-fn client_of(xw: &XwikiSettings, password: Option<Secret>) -> Result<(Client, String, String), String> {
+/// The cookies of the browser session as `Secret`, cleaned to the one line that is sent (XWIKI-048): from a text that may be a pasted `Cookie:` header
+/// line (the environment of a run), or already the line of the keyring.
+pub fn clean_cookie(pasted: &Secret) -> Result<Secret, String> {
+    let line = zeroize::Zeroizing::new(super::login::cookie_line(pasted.expose())?);
+    Ok(Secret::new(&line))
+}
+
+/// The server, the wiki and the client of the settings, with the login the settings choose (XWIKI-047): the password of the keyring (or `secret`, or the
+/// environment of this run), or the cookies of the keyring (or `secret`, or `SHALE_XWIKI_COOKIE`).
+fn client_of(xw: &XwikiSettings, secret: Option<Secret>) -> Result<(Client, String, String), String> {
     let url = xw.url.trim().trim_end_matches('/').to_string();
     if url.is_empty() {
         return Err("no address of the XWiki is set".into());
     }
-    let user = xw.user.trim();
-    let password = password_of(password.or_else(|| crate::secrets::xwiki_lookup(&url, user)), std::env::var("SHALE_XWIKI_PASSWORD").ok())
-        .ok_or_else(|| "no password for the XWiki is stored: type it above and choose “Save the password”".to_string())?;
-    let client = Client::new(&url, &xw.wiki, user, password)?;
+    let client = match xw.login {
+        LoginKind::Basic => {
+            let user = xw.user.trim();
+            let password = password_of(secret.or_else(|| crate::secrets::xwiki_lookup(&url, user)), std::env::var("SHALE_XWIKI_PASSWORD").ok())
+                .ok_or_else(|| "no password for the XWiki is stored: type it above and choose “Save the password”".to_string())?;
+            Client::new(&url, &xw.wiki, user, password)?
+        }
+        LoginKind::Cookie => {
+            // the same order as the password: what was given, the keyring, the environment of this run
+            let cookie = password_of(secret.or_else(|| crate::secrets::xwiki_cookie_lookup(&url)), std::env::var("SHALE_XWIKI_COOKIE").ok())
+                .ok_or_else(|| "no session cookie for the XWiki is stored: paste it above and choose “Save the cookie”".to_string())?;
+            Client::with_cookie(&url, &xw.wiki, clean_cookie(&cookie)?)?
+        }
+    };
     let wiki = if xw.wiki.trim().is_empty() { "xwiki" } else { xw.wiki.trim() }.to_string();
     Ok((client, url, wiki))
 }
 
-/// The version of the XWiki at the address of the settings, asked with the stored login (XWIKI-012, XWIKI-045).
-pub fn check(xw: &XwikiSettings, password: Option<Secret>) -> Result<String, String> {
-    let (client, url, _) = client_of(xw, password)?;
-    client.check().map(|v| format!("XWiki {v} answers at {url}")).map_err(|e| e.message)
+/// The version of the XWiki at the address of the settings, asked with the stored login (XWIKI-012, XWIKI-045). A cookie login also says the user the
+/// session is of, or that it has expired (XWIKI-050).
+pub fn check(xw: &XwikiSettings, secret: Option<Secret>) -> Result<String, String> {
+    let (client, url, _) = client_of(xw, secret)?;
+    let version = client.check().map_err(|e| e.message)?;
+    Ok(match client.session_user() {
+        Some(user) => format!("XWiki {version} answers at {url}, signed in as {}", user.rsplit(':').next().unwrap_or(&user)),
+        None => format!("XWiki {version} answers at {url}"),
+    })
 }
 
-/// Push the vault at `root` as its `.shale/settings.json` says (XWIKI-046), as `shale publish xwiki` does. `password`: the one to use
-/// instead of the keyring's.
+/// Push the vault at `root` as its `.shale/settings.json` says (XWIKI-046), as `shale publish xwiki` does. `password`: the password (or, for a
+/// cookie login, the cookies) to use instead of the keyring's.
 pub fn push(root: &Path, password: Option<Secret>, cancel: &Cancel, say: &dyn Fn(&str)) -> Result<Summary, String> {
     let settings = rules::read_settings(root)?;
     say("Reading the notes…");
@@ -93,6 +117,12 @@ pub struct XwikiState {
     pub last: Option<(String, Result<Summary, String>)>,
     /// The password as typed; it goes to the keyring and nowhere else (XWIKI-011).
     pub(crate) password: Secret,
+    /// The session cookies as pasted; they are cleaned, go to the keyring and nowhere else (XWIKI-048).
+    pub(crate) cookie: Secret,
+    /// Why the pasted cookies were not kept.
+    pub(crate) cookie_problem: Option<String>,
+    /// The names of the cookies the keyring holds for this server: the address asked, the answer.
+    pub(crate) cookie_stored: Option<(String, Option<Vec<String>>)>,
     /// Whether the keyring holds a password for this server and user: the key asked, the answer.
     pub(crate) stored: Option<((String, String), bool)>,
     /// The address as typed, which may have a password in it that is not kept.

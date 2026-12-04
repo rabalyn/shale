@@ -408,7 +408,10 @@ pub struct XwikiSettings {
     pub wiki: String,
     /// The one space of this vault (empty: the vault's name).
     pub space: String,
-    /// The user name of the login (the password is in the keyring).
+    /// How Shale signs in (XWIKI-047): a user name and password (the default), or the cookies of a browser session. Neither secret is here:
+    /// both are in the keyring.
+    pub login: crate::xwiki_export::login::LoginKind,
+    /// The user name of the Basic login (the password is in the keyring).
     pub user: String,
     /// Which notes go: the rules of the Hugo site (SITE-053 to SITE-057), the `xwiki:` property of a note wins.
     pub rules: PublishSettings,

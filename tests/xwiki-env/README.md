@@ -47,3 +47,11 @@ HTTP client of Shale allows `http://` for localhost only, SEC-001).
 The space `ShaleEnvSeed`: a home page (`ShaleEnvSeed.WebHome`) with one attachment (`seed-note.txt`), and the
 nested pages `ShaleEnvSeed.Handbook` and `ShaleEnvSeed.Handbook.Printers` (XWiki 2.1 syntax, a link between
 them). The tests of the export make their own spaces and leave the seed alone.
+
+## Signing in like a browser
+
+The cookie-login tests of the export (`xwiki_env_tests/cookie.rs`, XWIKI-047 to XWIKI-052) get a session cookie the way a
+browser does: they post XWiki's own login form (`/bin/loginsubmit/XWiki/XWikiLogin` with `j_username`, `j_password`,
+`j_rememberme`) as the account `shale` and use the `Set-Cookie` answers as the pasted cookie. To try it by hand, sign in at
+`http://127.0.0.1:18190/` in a browser, copy `JSESSIONID` from its developer tools, and put it into Settings → Publishing →
+"Browser session cookie".
