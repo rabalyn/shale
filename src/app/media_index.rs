@@ -68,9 +68,8 @@ impl ShaleApp {
         }
         let root = v.root.clone();
         let label = "Reading the media of the vault…";
-        // the first read is listed at once; an update after a few changes only when it takes long
-        let task = if dedup::is_complete(&root) { self.busy.begin_listed_after(MEDIA_HASH_INDEX, label, super::rescan::LISTED_AFTER) } else { self.busy.begin(MEDIA_HASH_INDEX, label) };
-        let Some(mut task) = task else { return };
+        // work that happens on its own: listed only when it takes long (JOB-022), the first read too
+        let Some(mut task) = self.busy.begin_listed_after(MEDIA_HASH_INDEX, label, super::rescan::LISTED_AFTER) else { return };
         let cancel = task.cancellable();
         let labels = task.labeller();
         let ctx = ctx.clone();

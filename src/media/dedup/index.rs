@@ -292,6 +292,7 @@ pub(crate) fn wants_build(root: &Path) -> bool {
 }
 
 /// Whether the index has been built once over the whole vault.
+#[cfg(test)]
 pub(crate) fn is_complete(root: &Path) -> bool {
     with(root, |s| s.complete)
 }

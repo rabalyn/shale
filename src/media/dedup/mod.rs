@@ -23,7 +23,9 @@ mod tests;
 
 pub(crate) use eligible::display_text;
 pub use eligible::LinkStyle;
-pub(crate) use index::{build, file_in, flush, is_complete, observe, record, reset, wants_build, Built};
+#[cfg(test)]
+pub(crate) use index::is_complete;
+pub(crate) use index::{build, file_in, flush, observe, record, reset, wants_build, Built};
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
