@@ -14,7 +14,7 @@
 
 use crate::connect::Grant;
 use crate::http_redirect::{self, HttpError};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::process::Stdio;
 use zeroize::{Zeroize, Zeroizing};
@@ -466,7 +466,7 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     let mut child = curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
     child.stdin.take().unwrap().write_all(cfg.as_bytes()).map_err(|e| e.to_string())?;
     drop(cfg);
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let out = finish_capped(child, max_bytes)?;
     // curl failed: whatever status line was parsed (the last 302 of a redirect loop, the 200 of an answer
     // cut short) is not an answer, so the person gets the reason in words (CAL-030)
     match out.status.code() {
@@ -504,6 +504,51 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     let location = last_header(&head, "location").filter(|l| !l.is_empty() && !has_control(l));
     let plain_header = |name: &str| last_header(&head, name).filter(|v| !v.is_empty() && !has_control(v));
     Ok((BytesResponse { status, body, url: url.to_string(), etag: clean_etag(&etag), content_type, date: plain_header("date"), retry_after: plain_header("retry-after") }, location))
+}
+
+/// Room beyond the body for curl's header lines and the write-out mark in what it prints.
+const OUTPUT_ROOM: u64 = 1 << 20;
+/// The most of curl's error output that is kept; the rest is read and dropped so curl never blocks on it.
+const MAX_STDERR: u64 = 64 << 10;
+
+/// Read at most `cap` bytes of `from`; the flag says that there was more (SEC-059).
+fn read_capped(from: impl Read, cap: u64) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut buf = Vec::new();
+    from.take(cap.saturating_add(1)).read_to_end(&mut buf)?;
+    let over = buf.len() as u64 > cap;
+    if over {
+        buf.truncate(usize::try_from(cap).unwrap_or(usize::MAX));
+    }
+    Ok((buf, over))
+}
+
+/// Like `wait_with_output`, but what curl prints is read through a cap of `max_bytes` and room for the headers: `--max-filesize`
+/// does not hold for an answer with no length, so past the cap curl is killed and the answer is too big (SEC-059).
+fn finish_capped(mut child: std::process::Child, max_bytes: u64) -> Result<std::process::Output, String> {
+    let stderr = child.stderr.take();
+    let errors = std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        if let Some(mut e) = stderr {
+            let _ = (&mut e).take(MAX_STDERR).read_to_end(&mut kept);
+            let _ = std::io::copy(&mut e, &mut std::io::sink());
+        }
+        kept
+    });
+    let Some(stdout) = child.stdout.take() else {
+        return Err("curl has no output".into());
+    };
+    let read = read_capped(stdout, max_bytes.saturating_add(OUTPUT_ROOM));
+    if !matches!(read, Ok((_, false))) {
+        // too much, or unreadable: curl is stopped, and so is waiting for it
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|e| e.to_string());
+    let stderr = errors.join().unwrap_or_default();
+    let (stdout, over) = read.map_err(|e| e.to_string())?;
+    if over {
+        return Err(too_big(max_bytes));
+    }
+    Ok(std::process::Output { status: status?, stdout, stderr })
 }
 
 /// The words for a curl exit code other than 0 (CAL-030). Unknown codes say the number, so a report can name it.
@@ -969,6 +1014,17 @@ pub(crate) mod tests {
         }
         let odd_mime = Upload::Form { field: "file", path: &file, mime: "image/png;filename=x", fields: &[] };
         assert!(request_upload("POST", &format!("{base}/form"), &hs, odd_mime, &nobody, 1000).is_err());
+    }
+
+    // spec: SEC-059
+    #[test]
+    fn sec_059_curls_output_is_read_through_a_cap_and_an_endless_one_is_too_big() {
+        let (buf, over) = read_capped(std::io::repeat(b'x'), 1000).unwrap();
+        assert!(over && buf.len() == 1000);
+        let (buf, over) = read_capped(&b"abc"[..], 1000).unwrap();
+        assert!(!over && buf == b"abc");
+        let (buf, over) = read_capped(&[7u8; 1000][..], 1000).unwrap();
+        assert!(!over && buf.len() == 1000, "an answer exactly at the cap is not over it");
     }
 
     // spec: SEC-026

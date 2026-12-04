@@ -110,6 +110,8 @@ mod formula_menu;
 #[cfg(test)]
 mod formula_menu_tests;
 mod fsutil;
+#[cfg(test)]
+mod fuzz_tests;
 mod galley_index;
 mod gitsync;
 mod graph;

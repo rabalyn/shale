@@ -128,21 +128,32 @@ fn image_limits() -> image::Limits {
     limits
 }
 
-/// Decode a picture from memory the way `image::load_from_memory` does, but a picture with more than
-/// [`MAX_IMAGE_PIXELS`] pixels (or one that asks for more memory than that needs) is an error, not an allocation.
-pub fn decode_image(bytes: &[u8]) -> Option<image::DynamicImage> {
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+/// The picture formats Shale decodes: the ones its `image` build has on purpose. Another format that a dependency might switch
+/// on (TIFF through Typst's features) is refused before its decoder runs (SEC-059).
+pub fn is_allowed_image_format(format: Option<image::ImageFormat>) -> bool {
+    use image::ImageFormat::{Bmp, Gif, Jpeg, Png, WebP};
+    matches!(format, Some(Png | Jpeg | WebP | Gif | Bmp))
+}
+
+fn decode_with_limits<R: std::io::BufRead + std::io::Seek>(mut reader: image::ImageReader<R>) -> Option<image::DynamicImage> {
+    if !is_allowed_image_format(reader.format()) {
+        return None;
+    }
     reader.limits(image_limits());
     let img = reader.decode().ok()?;
     (u64::from(img.width()) * u64::from(img.height()) <= MAX_IMAGE_PIXELS).then_some(img)
 }
 
-/// Open a picture file the way `image::open` does, with the same limits as [`decode_image`].
+/// Decode a picture from memory the way `image::load_from_memory` does, but a picture with more than
+/// [`MAX_IMAGE_PIXELS`] pixels (or one that asks for more memory than that needs) is an error, not an allocation, and so is
+/// a format other than PNG, JPEG, WebP, GIF and BMP.
+pub fn decode_image(bytes: &[u8]) -> Option<image::DynamicImage> {
+    decode_with_limits(image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?)
+}
+
+/// Open a picture file the way `image::open` does, with the same limits and formats as [`decode_image`].
 pub fn open_image(path: &std::path::Path) -> Option<image::DynamicImage> {
-    let mut reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
-    reader.limits(image_limits());
-    let img = reader.decode().ok()?;
-    (u64::from(img.width()) * u64::from(img.height()) <= MAX_IMAGE_PIXELS).then_some(img)
+    decode_with_limits(image::ImageReader::open(path).ok()?.with_guessed_format().ok()?)
 }
 
 /// Whether a bitmap from the clipboard (`width` × `height` pixels, four bytes each, `len` bytes in all) may be taken in
@@ -173,6 +184,8 @@ pub const MAX_DOCX_FILE_BYTES: u64 = 256 << 20;
 pub const MAX_ICS_FILE_BYTES: usize = 32 << 20;
 /// Most events one iCalendar text gives.
 pub const MAX_ICS_EVENTS: usize = 100_000;
+/// Most `RDATE` values, and most `EXDATE` values, one event keeps; the rest are dropped with a log (SEC-059).
+pub const MAX_ICS_DATES_PER_EVENT: usize = 10_000;
 /// Most bytes of one `.canvas` file that is opened.
 pub const MAX_CANVAS_FILE_BYTES: usize = 32 << 20;
 /// Most elements (a canvas's nodes and edges, a drawing's elements) one drawing file has.
@@ -312,5 +325,26 @@ mod tests {
         let ok = dir.join("ok.png");
         std::fs::write(&ok, tiny_png(8, 8)).unwrap();
         assert!(open_image(&ok).is_some());
+    }
+
+    // spec: SEC-059
+    #[test]
+    fn sec_059_only_png_jpeg_webp_gif_and_bmp_are_decoded() {
+        use image::ImageFormat;
+        for ok in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP, ImageFormat::Gif, ImageFormat::Bmp] {
+            assert!(is_allowed_image_format(Some(ok)), "{ok:?}");
+        }
+        for no in [ImageFormat::Tiff, ImageFormat::Ico, ImageFormat::Tga, ImageFormat::Avif, ImageFormat::Pnm] {
+            assert!(!is_allowed_image_format(Some(no)), "{no:?}");
+        }
+        assert!(!is_allowed_image_format(None));
+        // a TIFF (little endian header) never reaches a decoder, from memory or from a file
+        let tiff: Vec<u8> = b"II*\0\x08\0\0\0\0\0\0\0\0\0\0\0".to_vec();
+        assert!(decode_image(&tiff).is_none());
+        let dir = test_dir::TestDir::new("limits-format");
+        let path = dir.join("a.tiff");
+        std::fs::write(&path, &tiff).unwrap();
+        assert!(open_image(&path).is_none());
+        assert!(decode_image(&tiny_png(4, 4)).is_some());
     }
 }
