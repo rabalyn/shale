@@ -1,0 +1,6 @@
+# The podman env suites of the add-on crates (BUILD-054, EXT-074, #1045), read by env-tests.sh `suites` and `packages`.
+# One line per add-on crate whose env suite stays in `tests/<stack>-env/`:
+#   <id> <env dir, with a trailing slash> <suite name as in env-tests.sh>
+# The crate is `crates/shale-addon-<id>/`. A change only in the crate and these dirs tests only that crate and suite.
+# No add-on crate exists yet; the first line comes with Zammad (#1020):
+#   zammad tests/zammad-env/ zammad::env_tests

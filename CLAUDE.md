@@ -37,7 +37,7 @@ Shale is a native Rust notes app. These rules are binding; the full versions are
 - **Your final report** lists the issues you opened, commented on or closed.
 - **Landing changes** (FORGE-010, FORGE-011, FORGE-033, [ADR-0016](docs/decisions/0016-local-landing.md)):
   `main` changes only through `scripts/land.sh <branch>…`, which merges each branch into the
-  current `origin/main`, runs fmt, clippy (Linux, and macOS and Windows via `scripts/cross-check.sh`), `cargo nextest run` (and the podman suites when CalDAV or mail
+  current `origin/main`, runs fmt, clippy (Linux, and macOS and Windows via `scripts/cross-check.sh`), `cargo nextest run` (the whole workspace, or only the add-on crates `.forgejo/scripts/env-tests.sh packages` names when a change touches nothing else, BUILD-055; `--release` and `--all-tests` test everything; a lane picks its targeted tests the same way) (and the podman suites when CalDAV or mail
   code changed) and pushes `main` when all pass; one landing at a time (its test runs hold the machine-wide test lock of FORGE-031: run your own tests as `scripts/test-lock.sh run -- cargo nextest run …` after compiling with `--no-run`, and never start a build slot while holding it). It then fast-forwards the
   local `main` (when its checkout is clean), so new sessions start from the landed state.
   **Only the main orchestrator** (one designated session, today the "Matrix lead / main

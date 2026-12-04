@@ -68,7 +68,7 @@ starts with no context, so its prompt says:
   slots across all agents and sessions, with `CARGO_BUILD_JOBS` of 6 or less; waiting is normal),
   its own `CARGO_TARGET_DIR` inside its worktree, a private `TMPDIR` for the full test run, and
   while developing only the targeted tests; before its commit once each `cargo fmt --check`,
-  clippy and the tests of what it touched (targeted nextest filters, script tests; the main
+  clippy and the tests of what it touched (targeted nextest filters, script tests; `sh .forgejo/scripts/env-tests.sh packages $(git merge-base origin/main HEAD) HEAD` names the packages, BUILD-055; the main
   orchestrator runs the full check on `dev/integration`);
 - commit with `Closes #N` (or `Refs #N` when the issue stays open), **do not run `land.sh`, do not
   push, do not comment on or close issues** (you do that), and report: the worktree path and

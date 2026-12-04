@@ -1,0 +1,227 @@
+//! The crate rules of the add-ons (BUILD-054, BUILD-056, EXT-072, EXT-074, ADR-0056): an add-on is the crate
+//! `crates/shale-addon-<id>/` and depends only on `shale-source-protocol` and external crates, never on `shale` or on
+//! another add-on; `shale-source-protocol` depends on no Shale crate. The checks read the manifests (the `toml` crate);
+//! they run on fixture manifests first, then on the real workspace.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const PROTOCOL: &str = "shale-source-protocol";
+const ADDON_PREFIX: &str = "shale-addon-";
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// A manifest as the checks need it: the package name, the names of the crates it depends on (the real package name when a
+/// dependency is renamed, in every kind of dependency table, also under `[target.*]`), and its binary names.
+struct Manifest {
+    name: String,
+    deps: Vec<String>,
+    bins: Vec<String>,
+}
+
+fn parse(text: &str) -> Manifest {
+    let doc: toml::Table = text.parse().expect("the manifest is TOML");
+    let name = doc.get("package").and_then(|p| p.get("name")).and_then(|n| n.as_str()).expect("the manifest has a package name").to_string();
+    let mut deps = Vec::new();
+    let mut collect = |tables: &toml::Table| {
+        for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+            if let Some(table) = tables.get(kind).and_then(|t| t.as_table()) {
+                for (key, value) in table {
+                    deps.push(value.get("package").and_then(|p| p.as_str()).unwrap_or(key).to_string());
+                }
+            }
+        }
+    };
+    collect(&doc);
+    if let Some(targets) = doc.get("target").and_then(|t| t.as_table()) {
+        for target in targets.values().filter_map(|t| t.as_table()) {
+            collect(target);
+        }
+    }
+    let bins = doc.get("bin").and_then(|b| b.as_array()).map(|a| a.iter().filter_map(|b| b.get("name")?.as_str().map(String::from)).collect()).unwrap_or_default();
+    Manifest { name, deps, bins }
+}
+
+/// A Shale crate: the core or any crate of the workspace named like one.
+fn is_shale_crate(name: &str) -> bool {
+    name == "shale" || name.starts_with("shale-")
+}
+
+/// The violations of BUILD-056 (and of the naming of BUILD-054) in the manifests of a workspace: `(folder name, manifest)`
+/// of every crate below `crates/`, plus the root manifest's `members` and `default-members` (BUILD-054).
+fn violations(crates: &[(String, Manifest)], members: &[String], default_members: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (folder, m) in crates {
+        if m.name == PROTOCOL {
+            for dep in m.deps.iter().filter(|d| is_shale_crate(d)) {
+                out.push(format!("{PROTOCOL} depends on the Shale crate {dep}: the protocol crate depends on no Shale crate (BUILD-056)"));
+            }
+            continue;
+        }
+        let Some(id) = m.name.strip_prefix(ADDON_PREFIX) else { continue };
+        if folder != &m.name {
+            out.push(format!("the add-on {} lives in crates/{folder}/, not crates/{}/ (BUILD-054)", m.name, m.name));
+        }
+        for bin in m.bins.iter().filter(|b| **b != format!("shale-source-{id}")) {
+            out.push(format!("the add-on {} has a binary {bin}: its helper is shale-source-{id} (BUILD-054)", m.name));
+        }
+        let path = format!("crates/{folder}");
+        if !members.contains(&path) {
+            out.push(format!("the add-on {} is no workspace member (BUILD-054)", m.name));
+        }
+        if !default_members.contains(&path) {
+            out.push(format!("the add-on {} is no default member of the workspace (BUILD-054)", m.name));
+        }
+        for dep in &m.deps {
+            if dep == "shale" {
+                out.push(format!("the add-on {} depends on the core crate shale: an add-on depends only on {PROTOCOL} and external crates (BUILD-056)", m.name));
+            } else if dep.starts_with(ADDON_PREFIX) {
+                out.push(format!("the add-on {} depends on the add-on {dep}: no add-on depends on another (BUILD-056, EXT-072)", m.name));
+            } else if dep.starts_with("shale-") && dep != PROTOCOL {
+                out.push(format!("the add-on {} depends on the Shale crate {dep}: only {PROTOCOL} is allowed (BUILD-056)", m.name));
+            }
+        }
+    }
+    out
+}
+
+fn string_list(doc: &toml::Table, key: &str) -> Vec<String> {
+    doc.get("workspace").and_then(|w| w.get(key)).and_then(|m| m.as_array()).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+/// The real workspace: the root manifest's member lists and the manifest of every folder of `crates/`.
+fn real_workspace(root: &Path) -> (Vec<(String, Manifest)>, Vec<String>, Vec<String>) {
+    let doc: toml::Table = fs::read_to_string(root.join("Cargo.toml")).unwrap().parse().unwrap();
+    let mut crates = BTreeMap::new();
+    for entry in fs::read_dir(root.join("crates")).unwrap().flatten().filter(|e| e.path().join("Cargo.toml").is_file()) {
+        let folder = entry.file_name().to_string_lossy().into_owned();
+        crates.insert(folder, parse(&fs::read_to_string(entry.path().join("Cargo.toml")).unwrap()));
+    }
+    (crates.into_iter().collect(), string_list(&doc, "members"), string_list(&doc, "default-members"))
+}
+
+fn addon(id: &str, deps: &str) -> (String, Manifest) {
+    let name = format!("{ADDON_PREFIX}{id}");
+    (name.clone(), parse(&format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}")))
+}
+
+fn protocol(deps: &str) -> (String, Manifest) {
+    (PROTOCOL.to_string(), parse(&format!("[package]\nname = \"{PROTOCOL}\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}")))
+}
+
+fn members(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|id| format!("crates/{ADDON_PREFIX}{id}")).chain(["crates/shale-source-protocol".to_string()]).collect()
+}
+
+// spec: BUILD-056
+#[test]
+fn build_056_an_addon_may_depend_on_the_protocol_and_external_crates() {
+    let crates = [protocol("serde = \"1\"\n"), addon("a", "shale-source-protocol = { path = \"../shale-source-protocol\" }\nserde = \"1\"\nreqwest = \"0.12\"\n")];
+    let m = members(&["a"]);
+    assert_eq!(violations(&crates, &m, &m), Vec::<String>::new());
+}
+
+// spec: BUILD-056
+#[test]
+fn build_056_an_addon_that_depends_on_the_core_crate_is_a_violation() {
+    let crates = [protocol(""), addon("a", "shale = { path = \"../..\" }\n")];
+    let m = members(&["a"]);
+    let found = violations(&crates, &m, &m);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("shale-addon-a depends on the core crate shale"), "{found:?}");
+}
+
+// spec: BUILD-056
+#[test]
+fn build_056_an_addon_that_depends_on_another_addon_is_a_violation() {
+    let crates = [protocol(""), addon("a", "shale-addon-b = { path = \"../shale-addon-b\" }\n"), addon("b", "")];
+    let m = members(&["a", "b"]);
+    let found = violations(&crates, &m, &m);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("shale-addon-a depends on the add-on shale-addon-b"), "{found:?}");
+}
+
+// spec: BUILD-056
+#[test]
+fn build_056_a_dev_dependency_a_target_dependency_and_a_rename_do_not_hide_a_forbidden_dependency() {
+    let mut dev = addon("a", "");
+    dev.1 = parse("[package]\nname = \"shale-addon-a\"\nversion = \"0.1.0\"\n\n[dev-dependencies]\nshale = { path = \"../..\" }\n");
+    let mut target = addon("b", "");
+    target.1 = parse("[package]\nname = \"shale-addon-b\"\nversion = \"0.1.0\"\n\n[target.'cfg(unix)'.dependencies]\nshale-addon-a = { path = \"../shale-addon-a\" }\n");
+    let renamed = addon("c", "core = { package = \"shale\", path = \"../..\" }\n");
+    let crates = [protocol(""), dev, target, renamed];
+    let m = members(&["a", "b", "c"]);
+    assert_eq!(violations(&crates, &m, &m).len(), 3, "{:?}", violations(&crates, &m, &m));
+}
+
+// spec: BUILD-056
+#[test]
+fn build_056_an_addon_may_not_use_another_shale_crate_than_the_protocol() {
+    let crates = [protocol(""), addon("a", "shale-other = \"0.1\"\n")];
+    let m = members(&["a"]);
+    let found = violations(&crates, &m, &m);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("only shale-source-protocol is allowed"), "{found:?}");
+}
+
+// spec: BUILD-056
+#[test]
+fn build_056_the_protocol_crate_depending_on_a_shale_crate_is_a_violation() {
+    for dep in ["shale = { path = \"../..\" }\n", "shale-addon-a = { path = \"../shale-addon-a\" }\n", "shale-util = \"0.1\"\n"] {
+        let crates = [protocol(dep), addon("a", "")];
+        let m = members(&["a"]);
+        let found = violations(&crates, &m, &m);
+        assert_eq!(found.len(), 1, "{dep}: {found:?}");
+        assert!(found[0].contains("the protocol crate depends on no Shale crate"), "{found:?}");
+    }
+}
+
+// spec: BUILD-054
+#[test]
+fn build_054_an_addon_is_a_member_and_a_default_member_in_its_own_folder_with_its_helper_binary() {
+    let good = [protocol(""), addon("a", "")];
+    let m = members(&["a"]);
+    assert_eq!(violations(&good, &m, &m), Vec::<String>::new());
+    // not a member, and not a default member
+    let only_protocol = vec!["crates/shale-source-protocol".to_string()];
+    let found = violations(&good, &only_protocol, &only_protocol);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.iter().any(|f| f.contains("no workspace member")) && found.iter().any(|f| f.contains("no default member")), "{found:?}");
+    // a member that is not a default member
+    let found = violations(&good, &m, &only_protocol);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("no default member"), "{found:?}");
+    // a folder that does not carry the package name
+    let moved = [protocol(""), ("zammad".to_string(), addon("a", "").1)];
+    let found = violations(&moved, &m, &m);
+    assert!(found.iter().any(|f| f.contains("lives in crates/zammad/")), "{found:?}");
+    // a helper binary with another name than shale-source-<id>
+    let mut odd = addon("a", "");
+    odd.1 = parse("[package]\nname = \"shale-addon-a\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"helper\"\npath = \"src/main.rs\"\n");
+    let found = violations(&[protocol(""), odd], &m, &m);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("its helper is shale-source-a"), "{found:?}");
+    let mut named = addon("a", "");
+    named.1 = parse("[package]\nname = \"shale-addon-a\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"shale-source-a\"\npath = \"src/main.rs\"\n");
+    assert_eq!(violations(&[protocol(""), named], &m, &m), Vec::<String>::new());
+}
+
+// spec: BUILD-054, BUILD-056
+#[test]
+fn build_054_build_056_the_real_workspace_follows_the_addon_crate_rules() {
+    let (crates, members, default_members) = real_workspace(&root());
+    assert!(crates.iter().any(|(_, m)| m.name == PROTOCOL), "the protocol crate is found below crates/");
+    let found = violations(&crates, &members, &default_members);
+    assert!(found.is_empty(), "the add-on crate rules are broken:\n{}", found.join("\n"));
+    // the map of env dirs (BUILD-054) names only add-on crates that exist and env dirs that exist
+    let map = fs::read_to_string(root().join(".forgejo/scripts/addon-envs.map")).unwrap();
+    for line in map.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let [id, dir, suite] = line.split_whitespace().collect::<Vec<_>>()[..] else { panic!("a map line is `<id> <env dir> <suite>`: {line}") };
+        assert!(crates.iter().any(|(_, m)| m.name == format!("{ADDON_PREFIX}{id}")), "the map names the add-on {id}, which has no crate");
+        assert!(dir.ends_with('/') && root().join(dir).is_dir(), "the map names the env dir {dir} of {id}, which does not exist (or lacks its trailing slash)");
+        assert!(!suite.is_empty());
+    }
+}
