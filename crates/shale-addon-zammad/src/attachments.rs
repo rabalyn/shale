@@ -62,6 +62,7 @@ pub fn files(client: &Client, ticket: u64, article: &Article, max_bytes: u64, ti
             key,
             section: section.clone(),
             name: file_name(article.id, a),
+            display: Some(shown.clone()),
             picture: is_image(a),
             content_id: (!a.content_id.is_empty()).then(|| cut(&one_line(&a.content_id), 500).to_string()),
             url_tail: Some(url_tail(ticket, article.id, a.id)),

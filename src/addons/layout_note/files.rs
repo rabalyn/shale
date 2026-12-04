@@ -153,7 +153,7 @@ pub fn run(fetch: Option<&dyn Fetch>, t: &Target, proposal: &LayoutProposal, sec
                     format!("[[{rel}]]")
                 }
             }
-            crate::media::dedup::Stored::Reused(rel) => style.link(&rel, &name, picture || crate::media::is_media(&rel), None),
+            crate::media::dedup::Stored::Reused(rel) => style.link(&rel, f.display.as_deref().map_or(name.as_str(), str::trim), picture || crate::media::is_media(&rel), None),
         };
         done.resolved.by_key.insert(f.key.clone(), Some(md));
     }
