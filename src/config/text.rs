@@ -4,9 +4,7 @@
 //! Every setting has a description, the keyboard layout of the keymap too (KEY-066, CFG-009).
 
 use super::Config;
-#[cfg(test)]
 use crate::addon_settings::{self, Section};
-#[cfg(test)]
 use crate::registry::Registry;
 use serde_json::{Map, Value};
 
@@ -368,10 +366,9 @@ pub fn described_keys() -> Vec<&'static str> {
 
 /// Where the description of a setting stands in the table: the order of the file; the settings of the
 /// registered extensions come after the core's, in the order they were registered.
-fn rank(#[cfg(test)] sections: &Registry<Section>, path: &[String]) -> usize {
+fn rank(sections: &Registry<Section>, path: &[String]) -> usize {
     let at = |p: &str| DESCRIPTIONS.iter().position(|(k, _)| *k == p);
     let core = at(&path.join(".")).or_else(|| path.split_last().and_then(|(_, parent)| at(&format!("{}.*", parent.join(".")))));
-    #[cfg(test)]
     let core = core.or_else(|| addon_settings::rank(sections, path).map(|i| DESCRIPTIONS.len() + i));
     core.unwrap_or(usize::MAX)
 }
@@ -432,15 +429,9 @@ fn comment(out: &mut String, text: &str) {
     }
 }
 
-/// The settings sections of the extensions (EXT-048); nothing registers one while no extension runs, so the app
-/// has none and only the tests have a registry.
-#[cfg(test)]
-type Sections<'a> = &'a Registry<Section>;
-#[cfg(not(test))]
-type Sections<'a> = std::marker::PhantomData<&'a ()>;
-
 struct Writer<'a> {
-    sections: Sections<'a>,
+    /// The settings sections of the extensions that are registered (EXT-048)
+    sections: &'a Registry<Section>,
     out: String,
     /// the settings without a description
     missing: Vec<String>,
@@ -464,7 +455,6 @@ impl Writer<'_> {
         #[cfg(test)]
         self.keys.push(path.join("."));
         let known = description(path);
-        #[cfg(test)]
         let known = known.or_else(|| addon_settings::describe(self.sections, path));
         match known {
             Some(d) => comment(&mut self.out, d),
@@ -482,11 +472,7 @@ impl Writer<'_> {
         let mut map: Vec<(&String, &Value)> = map.iter().collect();
         map.sort_by_cached_key(|(k, _)| {
             path.push((*k).clone());
-            let r = rank(
-                #[cfg(test)]
-                self.sections,
-                path,
-            );
+            let r = rank(self.sections, path);
             path.pop();
             (r, (*k).clone())
         });
@@ -533,16 +519,11 @@ impl Writer<'_> {
 
 /// `config` as the text of the settings file, the settings that had no description and (tests) every setting written.
 fn render(config: &Config) -> (String, Vec<String>, Vec<String>) {
-    render_with(
-        config,
-        #[cfg(test)]
-        addon_settings::sections(),
-    )
+    render_with(config, &addon_settings::sections())
 }
 
-/// [`render`] with the settings sections of the extensions that are registered in `sections` (tests only: nothing
-/// registers a section while no extension runs, EXT-048).
-fn render_with(config: &Config, #[cfg(test)] sections: &Registry<Section>) -> (String, Vec<String>, Vec<String>) {
+/// [`render`] with the settings sections of the extensions that are registered in `sections` (EXT-048).
+fn render_with(config: &Config, sections: &Registry<Section>) -> (String, Vec<String>, Vec<String>) {
     // through the JSON text, so that a number is what serde wrote (an f32 of 0.8 stays 0.8)
     let json = serde_json::to_string(config).unwrap_or_default();
     let mut map = match serde_json::from_str::<Value>(&json) {
@@ -560,7 +541,6 @@ fn render_with(config: &Config, #[cfg(test)] sections: &Registry<Section>) -> (S
         Some(Value::Object(m)) => m,
         _ => Map::new(),
     };
-    #[cfg(test)]
     let addons = {
         let mut addons = addons;
         addon_settings::normalize(sections, &mut addons);
@@ -569,8 +549,6 @@ fn render_with(config: &Config, #[cfg(test)] sections: &Registry<Section>) -> (S
     if !addons.is_empty() {
         map.insert("addons".into(), Value::Object(addons));
     }
-    #[cfg(not(test))]
-    let sections = Sections::default();
     let mut w = Writer {
         sections,
         out: String::new(),
@@ -842,10 +820,10 @@ mod tests {
         assert_eq!(back.addons["mail-extra"]["added_later"], Value::Bool(true));
         assert_eq!(back.addons["mail-extra"]["sync_minutes"], Value::from(60));
         // without the extension (no section registered) nothing is touched or added
-        let bare = to_toml(&c);
+        let bare = render_with(&c, &Registry::new()).0;
         assert!(bare.lines().any(|l| l == "sync_minutes = 99"), "{bare}");
         assert_eq!(Config::parse_text(&bare).unwrap().0.addons, c.addons);
-        assert!(!to_toml(&Config::default()).contains("[addons"), "a file without extensions has no table for them");
+        assert!(!render_with(&Config::default(), &Registry::new()).0.contains("[addons"), "a file without extensions has no table for them");
     }
 
     // spec: EXT-063

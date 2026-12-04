@@ -31,6 +31,13 @@ An add-on starts only when something needs it, and stops again by itself when it
 for an add-on that is on and not running) starts it now and asks it to answer; the line **Last start** says whether it did.
 **Stop** stops it. Nothing else ever starts an add-on.
 
+# The settings of an add-on
+
+An add-on that has settings of its own shows them below the list, under **Settings of** and its name: a box for a yes or no, a number
+in a range, a text or a choice, each with a line that says what it does. A change is saved at once into the settings file, in the table
+`[addons.<id>]`, and the settings search finds a field by its name or by the line under it. If an add-on's list of settings is one Shale
+cannot show, the page says why and leaves what is written for it in the file as it is; nothing is lost.
+
 # When an add-on keeps stopping
 
 Shale starts an add-on again by itself, waiting a little longer each time. When it has stopped too often in a short time, Shale stops

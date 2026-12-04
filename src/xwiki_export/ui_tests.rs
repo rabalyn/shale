@@ -129,7 +129,7 @@ fn xwiki_044_the_page_has_a_switch_that_shows_the_fields_and_they_are_the_vaults
     assert!(t.shows("Publishing is off for this vault"));
     // found by the search of the settings
     let keymap = crate::keys::Keymap::from_overrides_for(&Default::default(), false);
-    assert!(crate::settings::registry::search("xwiki", &keymap).iter().any(|h| h.tab == SettingsTab::Publishing));
+    assert!(crate::settings::registry::search("xwiki", &keymap, &[]).iter().any(|h| h.tab == SettingsTab::Publishing));
 }
 
 // spec: XWIKI-044, XWIKI-011, XWIKI-002, SEC-010

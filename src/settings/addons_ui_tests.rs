@@ -196,7 +196,7 @@ fn ext_039_the_page_and_its_tab_say_add_on_and_the_search_finds_it() {
     // the settings search finds the page by what is typed
     let keymap = crate::keys::Keymap::from_overrides_for(&w.app.cfg.keybindings, false);
     for query in ["add-ons", "addons", "zammad", "enable", "requires", "revoke"] {
-        let hits = super::registry::search(query, &keymap);
+        let hits = super::registry::search(query, &keymap, &[]);
         assert!(hits.iter().any(|h| h.tab == SettingsTab::Addons), "{query:?} finds the Add-ons tab: {:?}", hits.iter().map(|h| (&h.id, h.tab)).collect::<Vec<_>>());
     }
 }

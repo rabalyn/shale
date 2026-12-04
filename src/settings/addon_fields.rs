@@ -1,0 +1,133 @@
+//! The settings of an add-on, drawn on Settings → Add-ons (EXT-089, EXT-048): each field of the add-on's section with the
+//! app's own widget for its kind (a switch, a number in its range, a text, a choice) and its description, and the Settings
+//! search finding a field by its label and description. The values are the table `[addons.<id>]` of the settings file
+//! (`Config::addons`); a change is written into it and the normal settings save writes the file (the section is made whole
+//! there, EXT-048).
+
+use super::anchor::anchor;
+use super::registry::Extra;
+use crate::addon_settings::{Field, Kind, Section};
+use crate::clickable::ComboBoxPointer;
+use crate::extension::app::page::name_of;
+use crate::extension::app::AddonsApp;
+use crate::theme;
+use eframe::egui::{self, Ui};
+use serde_json::{Map, Value};
+
+/// The anchor of a field: `addons.<add-on id>.<field>`.
+pub fn anchor_id(addon: &str, field: &str) -> String {
+    format!("addons.{addon}.{field}")
+}
+
+/// The fields of every add-on that has a section, as rows of the search: the add-on's name and the label of the field,
+/// and the field's description.
+pub fn extras(app: &AddonsApp) -> Vec<Extra> {
+    let mut out = Vec::new();
+    for shipped in app.installed() {
+        let Some(section) = app.settings.section(&shipped.id) else { continue };
+        let name = name_of(&shipped.id);
+        out.extend(section.fields.iter().map(|f| Extra { id: anchor_id(&shipped.id, &f.name), label: format!("{name}: {}", f.label), help: f.description.clone() }));
+    }
+    out
+}
+
+/// What the file holds for a field of add-on `addon` now, or its default.
+fn current(addons: &Map<String, Value>, addon: &str, f: &Field) -> Value {
+    f.fix(addons.get(addon).and_then(Value::as_object).and_then(|t| t.get(&f.name)))
+}
+
+/// Writes `value` (made to fit the field: a number is moved into its range) as the setting `f` of add-on `addon`; whether
+/// that changed what the file holds.
+pub(super) fn store(addons: &mut Map<String, Value>, addon: &str, f: &Field, value: Value) -> bool {
+    let value = f.fix(Some(&value));
+    if current(addons, addon, f) == value && addons.get(addon).and_then(Value::as_object).is_some_and(|t| t.contains_key(&f.name)) {
+        return false;
+    }
+    let table = addons.entry(addon.to_string()).or_insert_with(|| Value::Object(Map::new()));
+    if !table.is_object() {
+        *table = Value::Object(Map::new());
+    }
+    if let Value::Object(fields) = table {
+        fields.insert(f.name.clone(), value);
+    }
+    true
+}
+
+/// One field with its widget and its description; the value the person made of it, when they changed it.
+fn widget(ui: &mut Ui, addon: &str, f: &Field, value: &Value) -> Option<Value> {
+    let mut out = None;
+    match (&f.kind, value) {
+        (Kind::Bool, Value::Bool(b)) => {
+            let mut on = *b;
+            if crate::clickable::pointer(ui.checkbox(&mut on, &f.label)).changed() {
+                out = Some(Value::Bool(on));
+            }
+        }
+        (Kind::Int { min, max }, Value::Number(n)) => {
+            let mut v = n.as_i64().unwrap_or(*min);
+            ui.horizontal(|ui| {
+                ui.label(&f.label);
+                if ui.add(egui::DragValue::new(&mut v).range(*min..=*max)).changed() {
+                    out = Some(Value::from(v));
+                }
+            });
+        }
+        (Kind::Text, Value::String(s)) => {
+            let mut text = s.clone();
+            ui.horizontal(|ui| {
+                ui.label(&f.label);
+                if ui.add(egui::TextEdit::singleline(&mut text).id_salt(("addon-field", addon, &f.name))).changed() {
+                    out = Some(Value::String(text));
+                }
+            });
+        }
+        (Kind::Choice(words), Value::String(s)) => {
+            ui.horizontal(|ui| {
+                ui.label(&f.label);
+                egui::ComboBox::from_id_salt(("addon-field", addon, &f.name)).selected_text(s.as_str()).show_pointer(ui, |ui| {
+                    for w in words {
+                        if crate::clickable::pointer(ui.selectable_label(w == s, w)).clicked() && w != s {
+                            out = Some(Value::String(w.clone()));
+                        }
+                    }
+                });
+            });
+        }
+        // (a value that does not fit its kind never comes out of `Field::fix`)
+        _ => {}
+    }
+    theme::hint(ui, &f.description);
+    out
+}
+
+/// Draws the fields of `section` for add-on `addon`; whether a setting changed.
+pub fn show(ui: &mut Ui, addon: &str, section: &Section, addons: &mut Map<String, Value>) -> bool {
+    let mut changed = false;
+    theme::hint(ui, &section.description);
+    for f in &section.fields {
+        let value = current(addons, addon, f);
+        let made = anchor(ui, &anchor_id(addon, &f.name), |ui| widget(ui, addon, f, &value));
+        if let Some(v) = made {
+            changed |= store(addons, addon, f, v);
+        }
+        ui.add_space(theme::ITEM_GAP);
+    }
+    changed
+}
+
+/// The page's part for the add-on settings: a heading and the fields of each add-on that has a section, and the reason for
+/// each one whose settings are not available. Whether a setting changed.
+pub fn page(ui: &mut Ui, app: &AddonsApp, addons: &mut Map<String, Value>) -> bool {
+    let mut changed = false;
+    for shipped in app.installed() {
+        let name = name_of(&shipped.id);
+        if let Some(section) = app.settings.section(&shipped.id) {
+            theme::section(ui, format!("Settings of {name}"));
+            changed |= show(ui, &shipped.id, section, addons);
+        } else if let Some(why) = app.settings.refusal(&shipped.id) {
+            theme::section(ui, format!("Settings of {name}"));
+            theme::problem(ui, format!("The settings of {name} are not available: {why}. What is written for it in the settings file is kept as it is."));
+        }
+    }
+    changed
+}

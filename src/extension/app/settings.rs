@@ -1,0 +1,55 @@
+//! The settings sections of the installed add-ons (EXT-089, EXT-048): the app state turns the `settings_schema` of each
+//! installed add-on's manifest into a section (`addon_settings::schema`) and registers it, so that the settings file is
+//! written whole for it and Settings → Add-ons draws its fields. An add-on whose manifest is not known (a shipped helper has
+//! none yet) or has no schema has no section, which is fine; one whose schema cannot be expressed has none either and the
+//! reason is kept to be said on the page. Nothing of its `[addons.<id>]` table is lost in any case.
+
+use crate::addon_settings::{self, schema, Section};
+use crate::extension::package::installer::Installer;
+use crate::registry::Registry;
+use std::collections::BTreeMap;
+
+/// The sections of the installed add-ons and the reasons of those that have none.
+#[derive(Default)]
+pub struct Settings {
+    sections: BTreeMap<String, Section>,
+    refused: BTreeMap<String, String>,
+}
+
+impl Settings {
+    /// Reads the manifests of what `installer` lists and registers their sections: the registry is published
+    /// (`addon_settings::publish`), which is what the settings file is written with.
+    pub fn load(installer: &dyn Installer) -> Settings {
+        let mut settings = Settings::default();
+        let mut reg = Registry::new();
+        for shipped in installer.installed() {
+            let Some(schema) = installer.manifest(&shipped.id).and_then(|m| m.settings_schema) else { continue };
+            match schema::section_of(&shipped.id, &schema).and_then(|section| {
+                addon_settings::register(&mut reg, section.clone()).map_err(|e| e.to_string())?;
+                Ok(section)
+            }) {
+                Ok(section) => {
+                    settings.sections.insert(shipped.id, section);
+                }
+                Err(why) => {
+                    settings.refused.insert(shipped.id, why);
+                }
+            }
+        }
+        addon_settings::publish(reg);
+        settings
+    }
+
+    /// The section of add-on `id`, when it has one.
+    pub fn section(&self, id: &str) -> Option<&Section> {
+        self.sections.get(id)
+    }
+
+    /// Why the settings of add-on `id` are not available: its schema cannot be expressed.
+    pub fn refusal(&self, id: &str) -> Option<&str> {
+        self.refused.get(id).map(String::as_str)
+    }
+}
+
+#[cfg(test)]
+mod tests;

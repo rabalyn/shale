@@ -118,7 +118,7 @@ fn site_051_the_publishing_tab_follows_sync_and_shows_the_rest_only_when_the_swi
     t.app.vdata.save().unwrap();
     assert!(std::fs::read_to_string(t.f.dir.join(".shale/settings.json")).unwrap().contains("\"enabled\": true"));
     // the tab and its rows are found by the search of the settings
-    assert!(crate::settings::registry::search("publish", &crate::keys::Keymap::from_overrides_for(&Default::default(), false)).iter().any(|h| h.tab == SettingsTab::Publishing));
+    assert!(crate::settings::registry::search("publish", &crate::keys::Keymap::from_overrides_for(&Default::default(), false), &[]).iter().any(|h| h.tab == SettingsTab::Publishing));
 }
 
 // spec: SITE-058, SITE-009

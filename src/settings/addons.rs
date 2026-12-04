@@ -102,6 +102,7 @@ impl ShaleApp {
         for a in actions {
             changed |= self.addons_apply(&ctx, a);
         }
+        changed |= super::addon_fields::page(ui, &self.addons_app, &mut self.cfg.addons);
         changed
     }
 }

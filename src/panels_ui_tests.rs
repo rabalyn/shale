@@ -858,7 +858,7 @@ fn cfg_080_the_vault_tab_has_the_fonts_of_the_exports_and_says_what_each_value_c
     // the settings search finds it
     let keymap = crate::keys::Keymap::default();
     for query in ["fonts of the exports", "print-font", "typeface"] {
-        assert!(crate::settings::registry::search(query, &keymap).iter().any(|h| h.id == "vault.fonts"), "{query}");
+        assert!(crate::settings::registry::search(query, &keymap, &[]).iter().any(|h| h.id == "vault.fonts"), "{query}");
     }
 }
 

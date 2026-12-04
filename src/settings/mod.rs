@@ -3,6 +3,9 @@
 //! Every page is a function of `ShaleApp` in its own file; this file holds the frame, the tab
 //! list and what a page can ask the dialog to do.
 
+mod addon_fields;
+#[cfg(test)]
+mod addon_fields_ui_tests;
 pub(crate) mod addons;
 #[cfg(test)]
 mod addons_ui_tests;
@@ -335,7 +338,7 @@ impl ShaleApp {
     pub fn settings_header(&mut self, ui: &mut Ui, tab: &mut SettingsTab, keys: &mut KeyDialog, find: &mut Find, asks: &mut Asks) {
         // while a key is recorded or asked about, the keys belong to that (KEY-006)
         let locked = keys.capturing() || self.keymap.recording;
-        find.show(ui, &self.keymap, tab, keys, locked);
+        find.show(ui, &self.keymap, tab, keys, locked, &addon_fields::extras(&self.addons_app));
         let tab = *tab;
         ui.horizontal(|ui| {
             crate::theme::hint(ui, tab.about());
