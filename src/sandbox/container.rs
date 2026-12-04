@@ -28,7 +28,10 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertStringSidToSidW, GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW, EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::Isolation::{CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName};
-use windows_sys::Win32::Security::{FreeSid, GetLengthSid, ACL, DACL_SECURITY_INFORMATION, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT};
+use windows_sys::Win32::Security::{
+    AclSizeInformation, EqualSid, FreeSid, GetAce, GetAclInformation, GetLengthSid, ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES,
+    SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+};
 use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_DELETE_CHILD, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE};
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
 use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, TerminateJobObject};
@@ -175,6 +178,61 @@ fn modify_dacl(path: &Path, sid: &OwnedSid, mode: i32, access: u32, inherit: u32
 
 fn apply(sid: &OwnedSid, g: &Grant) -> Result<(), String> {
     modify_dacl(&g.path, sid, GRANT_ACCESS, if g.write { MODIFY } else { READ }, if g.tree { SUB_CONTAINERS_AND_OBJECTS_INHERIT } else { NO_INHERITANCE })
+}
+
+/// The ACE type of an allow entry (`ACCESS_ALLOWED_ACE_TYPE`).
+const ACCESS_ALLOWED: u8 = 0;
+
+/// Whether the list of permissions of the folder `path` holds an allow entry of `sid` that gives `need` and passes it on to
+/// what is in the folder ([`appcontainer::entry_covers`]). A folder without a list (everyone may do everything) or with an
+/// unreadable one says no, and the entry is made again.
+fn has_entry(path: &Path, sid: &OwnedSid, need: u32) -> Result<bool, String> {
+    let name = wide(path.as_os_str())?;
+    let mut acl: *mut ACL = std::ptr::null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: `name` is NUL-terminated; the outputs are live locals; the descriptor is freed with `LocalFree` below
+    let code = unsafe { GetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, std::ptr::null_mut(), std::ptr::null_mut(), &mut acl, std::ptr::null_mut(), &mut descriptor) };
+    if code != ERROR_SUCCESS {
+        return Err(format!("GetNamedSecurityInfo {}: {}", path.display(), std::io::Error::from_raw_os_error(code as i32)));
+    }
+    let mut found = false;
+    if !acl.is_null() {
+        let mut size = ACL_SIZE_INFORMATION { AceCount: 0, AclBytesInUse: 0, AclBytesFree: 0 };
+        // SAFETY: `acl` points into `descriptor`, alive until the `LocalFree` below; `size` is a live struct of the length given
+        let got = unsafe { GetAclInformation(acl, std::ptr::from_mut(&mut size).cast::<c_void>(), std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32, AclSizeInformation) };
+        if got != 0 {
+            for index in 0..size.AceCount {
+                let mut ace: *mut c_void = std::ptr::null_mut();
+                // SAFETY: `index` is below the count of the list; `ace` is a live local that gets a pointer into the list
+                if unsafe { GetAce(acl, index, &mut ace) } == 0 || ace.is_null() {
+                    continue;
+                }
+                // SAFETY: every entry begins with the header; an allow entry is the header, the mask and then the SID (`SidStart` is its first word)
+                let (kind, flags, mask, trustee) = unsafe {
+                    let entry = ace.cast::<ACCESS_ALLOWED_ACE>();
+                    ((*entry).Header.AceType, (*entry).Header.AceFlags, (*entry).Mask, std::ptr::addr_of_mut!((*entry).SidStart).cast::<c_void>())
+                };
+                // SAFETY: both are valid SIDs (the entry's lies inside the list, ours inside `sid`)
+                if kind == ACCESS_ALLOWED && unsafe { EqualSid(trustee, sid.psid()) } != 0 && appcontainer::entry_covers(mask, u32::from(flags), need) {
+                    found = true;
+                    break;
+                }
+            }
+        }
+    }
+    // SAFETY: allocated by the call above with `LocalAlloc`
+    unsafe { LocalFree(descriptor) };
+    Ok(found)
+}
+
+/// Make sure the kept folder `path` (EXT-068) has the permission of `sid` for good: read, write and delete, passed on to
+/// what is in it. Checked first, so a folder that has it is not written to again (the change goes onto every file in it);
+/// one that lost it (restored from a backup, copied, reset) gets it back. The permission is never taken off by a run.
+fn ensure_kept(sid: &OwnedSid, path: &Path) -> Result<(), String> {
+    if has_entry(path, sid, MODIFY)? {
+        return Ok(());
+    }
+    modify_dacl(path, sid, GRANT_ACCESS, MODIFY, SUB_CONTAINERS_AND_OBJECTS_INHERIT)
 }
 
 /// Take the permissions of the SID off `path`; a path that is gone has none.
@@ -363,6 +421,7 @@ fn contained(inv: &Invocation) -> Result<i32, String> {
     }
     let profile = crate::userdirs::home_dir();
     appcontainer::check_grants(&spec.grants, profile.as_deref())?;
+    appcontainer::check_kept(&spec.keep, crate::userdirs::data_dir().as_deref())?;
     let sid = profile_sid()?;
     let mut caps: Vec<OwnedSid> = vec![];
     if spec.network {
@@ -373,9 +432,19 @@ fn contained(inv: &Invocation) -> Result<i32, String> {
     }
     let job = Job::new(spec, false)?;
     let held = Held::acquire(derived_sid()?, &spec.grants)?;
+    {
+        // the kept folders keep their permission after the run, so they are no part of `held`; the lock keeps two starts of one extension from doing it at once
+        let _lock = Lock::take()?;
+        for folder in &spec.keep {
+            ensure_kept(&held.sid, folder)?;
+        }
+    }
     let roots: Vec<PathBuf> = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
     let cwd = std::env::current_dir().map_err(|e| format!("the working directory: {e}"))?;
-    let cwd = appcontainer::child_cwd(&cwd, &spec.grants, &roots, &exe);
+    // a kept folder is as good as a permission of the run for the working directory (an extension starts in its own folder)
+    let mut places = spec.grants.clone();
+    places.extend(spec.keep.iter().map(|k| Grant { path: k.clone(), write: true, tree: true }));
+    let cwd = appcontainer::child_cwd(&cwd, &places, &roots, &exe);
     let code = start(&Request { exe: &exe, args: &inv.args, cwd: &cwd, job: &job }, &sid, &caps);
     // the program's processes end before the permissions come off: nothing of it may use them afterwards
     // SAFETY: the job handle is ours

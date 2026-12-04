@@ -128,7 +128,7 @@ fn build_035_land_sh_checks_the_benchmark_feature() {
     assert!(clippy < gate && gate < tests);
     assert!(land[..clippy].lines().last().unwrap().trim_start().starts_with("s "), "clippy is gated");
     assert!(land[gate - 40..gate].contains("\"$RELEASE\" = yes"));
-    assert!(land.contains("-- SKIPPED (the change touches neither the benchmark harness nor the build)"));
+    assert!(land.contains("-- SKIPPED (the change touches neither the benchmark harness nor its features)"));
 }
 
 /// A folder with a stand-in for the benchmark program and for `gh`: `--bench` writes a result,

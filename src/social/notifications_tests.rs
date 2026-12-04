@@ -332,7 +332,7 @@ fn on_page(tag: &str, page: Page, next: Option<Page>) -> W {
 #[test]
 fn soc_078_the_notifications_feed_shows_a_row_and_the_post_as_a_card_and_reads_what_it_shows() {
     let mut w = on_notifications("notif-feed");
-    assert_eq!(w.view(0), View::Social(Some(notifications_ref())));
+    assert_eq!(w.view(0), View::social(Some(notifications_ref())));
     assert_eq!(w.title(0), "Mastodon · Notifications");
     // a row above each card; a dot for the unread ones only
     for i in 0..3 {
@@ -357,7 +357,7 @@ fn soc_078_the_notifications_feed_shows_a_row_and_the_post_as_a_card_and_reads_w
     assert_eq!(*w.script.reacts.lock().unwrap(), [("own1".to_string(), Reaction::Like, true)]);
     // the conversation of the reply opens in this tab, as a step of its history
     w.click("thread:0");
-    assert_eq!(w.view(0), View::Social(Some(FeedRef { thread: Some("rep1".into()), ..notifications_ref() })));
+    assert_eq!(w.view(0), View::social(Some(FeedRef { thread: Some("rep1".into()), ..notifications_ref() })));
 }
 
 // spec: SOC-079, SOC-023, SOC-027
@@ -439,7 +439,7 @@ fn soc_075_a_saved_tab_names_the_new_feeds_and_a_removed_account_takes_them_with
     let mut w = on_notifications("notif-saved");
     // the tab is restored: the feed list has the feed again, so the tab shows it and not Home
     let mut again = W::new("notif-saved-2");
-    again.app.show_view(View::Social(Some(notifications_ref())), false);
+    again.app.show_view(View::social(Some(notifications_ref())), false);
     again.frames(4);
     assert_eq!(again.title(again.app.tabbar.active), "Mastodon · Notifications");
     assert!(matches!(again.app.social.feeds.get(&notifications_ref().account), Some(super::state::FeedsState::Ready(l)) if l.iter().any(|f: &Feed| f.id == NOTIFICATIONS)));

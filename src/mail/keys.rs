@@ -55,7 +55,7 @@ pub struct Kbd {
 impl MailView {
     /// Remember the keys of the registry as they are now (MAIL-072).
     pub(crate) fn note_hints(&mut self, keys: &crate::keys::Keymap) {
-        self.kbd.hints = crate::keys::DEFS.iter().filter(|d| d.scope == crate::keys::Scope::MailView).filter_map(|d| keys.hint(d.action).map(|h| (d.action, h))).collect();
+        self.kbd.hints = crate::keys::DEFS.iter().filter(|d| d.scope == crate::keys::Scope::MAIL_VIEW).filter_map(|d| keys.hint(d.action).map(|h| (d.action, h))).collect();
         self.kbd.mnemonics = BUTTON_KEYS
             .iter()
             .filter_map(|&a| {

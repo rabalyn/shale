@@ -614,9 +614,9 @@ fn vault_030_the_switcher_is_at_the_bottom_of_the_left_sidebar_with_every_pane_o
         ("Files", Box::new(|a: &mut ShaleApp| a.side.left = LeftPanel::Files) as Box<dyn Fn(&mut ShaleApp)>),
         ("Tags", Box::new(|a: &mut ShaleApp| a.side.left = LeftPanel::Tags)),
         ("Search", Box::new(|a: &mut ShaleApp| a.side.left = LeftPanel::Search)),
-        ("Mail", Box::new(|a: &mut ShaleApp| a.show_view(View::Mail, false))),
-        ("Calendar", Box::new(|a: &mut ShaleApp| a.show_view(View::Calendar, false))),
-        ("Feeds", Box::new(|a: &mut ShaleApp| a.show_view(View::Social(None), false))),
+        ("Mail", Box::new(|a: &mut ShaleApp| a.show_view(View::mail(), false))),
+        ("Calendar", Box::new(|a: &mut ShaleApp| a.show_view(View::calendar(), false))),
+        ("Feeds", Box::new(|a: &mut ShaleApp| a.show_view(View::social(None), false))),
     ] {
         setup(&mut w.app);
         w.settle();

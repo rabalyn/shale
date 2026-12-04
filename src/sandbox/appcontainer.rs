@@ -105,6 +105,9 @@ pub struct Facts<'a> {
     /// whether the person may change the list of permissions of a file (it is a file of theirs on a drive they can
     /// write the permissions of); a read-only share, another owner or a network drive without it says no
     pub can_grant: &'a dyn Fn(&Path) -> bool,
+    /// Shale's data folder (`userdirs::data_dir()`), which the folders of `Policy::kept` must lie in (see [`kept_refusal`]);
+    /// `None` when it is not known
+    pub data_root: Option<&'a Path>,
 }
 
 /// The most entries a tree permission may go onto (SEC-060): an install folder is a few thousand files, the
@@ -154,6 +157,56 @@ pub fn meaningful(paths: &[PathBuf]) -> Vec<PathBuf> {
 pub fn write_reason(write: &[PathBuf], temp: &Path) -> Option<String> {
     (!super::trampoline::labels_allowed(write, temp))
         .then(|| "not confined: its write folder is not a temporary folder, and the low integrity label that lets it write there would stay on that folder for every program of low integrity".to_string())
+}
+
+/// The write folders of `policy` that are kept folders (`Policy::kept`, EXT-068): the meaningful ones only.
+pub fn kept_of(policy: &Policy) -> Vec<PathBuf> {
+    meaningful(&policy.write).into_iter().filter(|w| policy.kept.contains(w)).collect()
+}
+
+/// Whether `id` is a folder name of an extension: `a-z`, `0-9`, `-` and `_` (the rule of `ProcessLauncher::new`).
+fn plain_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+/// Why `path` may not be a kept folder, when it may not (EXT-068). A kept folder keeps the AppContainer's permission for
+/// good (it is not taken off when the run ends), so it must be a folder that Shale itself made for one program and that
+/// holds nothing of the person's: exactly `<data>/shale/addons/<id>` below Shale's data folder `data_root`, compared by
+/// canonical paths (a link or junction out of it, a `..`, a sibling, a deeper folder and the `addons` folder itself all
+/// fail) and without regard to case.
+pub fn kept_refusal(path: &Path, data_root: Option<&Path>) -> Option<String> {
+    let no = |what: &str| Some(format!("its folder {} {what}", path.display()));
+    if !path.is_absolute() {
+        return no("is not an absolute path");
+    }
+    let Some(root) = data_root.filter(|r| r.components().next().is_some()) else { return no("cannot be checked: Shale's data folder is not known") };
+    let (Some(real), Some(addons)) = (resolve(path), resolve(&root.join("shale").join("addons"))) else { return no("cannot be resolved to a folder") };
+    let id = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let direct = real.parent().is_some_and(|p| under(p, &addons) && under(&addons, p));
+    if direct && plain_id(&id) {
+        None
+    } else {
+        no("is not a folder `shale/addons/<id>` of Shale's data folder, so it may not keep a permission")
+    }
+}
+
+/// The check the trampoline makes of the folders it is told to keep a permission on ([`kept_refusal`] of each).
+pub fn check_kept(keep: &[PathBuf], data_root: Option<&Path>) -> Result<(), String> {
+    keep.iter().try_for_each(|k| kept_refusal(k, data_root).map_or(Ok(()), Err))
+}
+
+/// The bits of an access entry's flags (`ACE_HEADER::AceFlags`): passed on to files, passed on to folders, and "for the
+/// children only".
+const ACE_OBJECT_INHERIT: u32 = 0x1;
+const ACE_CONTAINER_INHERIT: u32 = 0x2;
+const ACE_INHERIT_ONLY: u32 = 0x8;
+
+/// Whether an allow entry with the access `mask` and the flags `flags` already gives the permission `need` on the folder
+/// itself and passes it on to what is in it: every right of `need`, inherited by files and by folders, and not for the
+/// children only. A kept folder whose entry fails this is given the entry again at the next launch (EXT-068).
+pub fn entry_covers(mask: u32, flags: u32, need: u32) -> bool {
+    let both = ACE_OBJECT_INHERIT | ACE_CONTAINER_INHERIT;
+    mask & need == need && flags & both == both && flags & ACE_INHERIT_ONLY == 0
 }
 
 /// `path` is `root` or lies below it, compared by components without regard to case (file names on Windows).
@@ -237,10 +290,17 @@ fn known_profile(profile: Option<&Path>) -> Option<&Path> {
 
 /// The mode of a start of `policy` (the program is `facts.program`). In this order: a write folder that is not a
 /// temporary folder means no confinement (as before); then everything that an AppContainer cannot do means the low
-/// integrity level, each with its reason; else the AppContainer with the permissions it needs.
+/// integrity level, each with its reason; else the AppContainer with the permissions it needs. A kept folder (EXT-068) is
+/// not among those permissions, which come off when the run ends: the trampoline keeps its entry in place (`Spec::keep`).
 pub fn decide(policy: &Policy, f: &Facts) -> Mode {
-    let write = meaningful(&policy.write);
+    let kept = kept_of(policy);
+    let write: Vec<PathBuf> = meaningful(&policy.write).into_iter().filter(|w| !kept.contains(w)).collect();
     if let Some(why) = write_reason(&write, f.temp) {
+        return Mode::Unconfined { why };
+    }
+    // a kept folder is no temporary folder and gets no label: it keeps a permission of the container's SID instead, which
+    // only the extension's own data folder may have (EXT-068)
+    if let Some(why) = kept.iter().find_map(|k| kept_refusal(k, f.data_root)) {
         return Mode::Unconfined { why };
     }
     let low = |why: &str| Mode::LowIntegrity { why: why.to_string() };
@@ -264,6 +324,17 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     if policy.network && policy.ports.is_empty() {
         return low("it may connect to any port, which includes this computer itself, and an AppContainer cannot connect to it");
     }
+    let mut kept_real: Vec<PathBuf> = Vec::new();
+    for k in &kept {
+        let real = resolve(k).unwrap_or_else(|| k.clone());
+        if !(f.exists)(&real) || !(f.is_dir)(&real) {
+            return low(&format!("its folder {} is not there", real.display()));
+        }
+        if !(f.can_grant)(&real) {
+            return cannot_grant(&real);
+        }
+        kept_real.push(real);
+    }
     let mut grants: Vec<Grant> = Vec::new();
     let add = |grants: &mut Vec<Grant>, path: PathBuf, write: bool, tree: bool| match grants.iter_mut().find(|g| g.path == path && g.tree == tree) {
         Some(g) => g.write |= write,
@@ -286,7 +357,7 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     let mut reads: Vec<PathBuf> = exe_real.parent().map(Path::to_path_buf).into_iter().collect();
     reads.extend(meaningful(&policy.read).iter().filter(|r| (f.exists)(r)).filter_map(|r| resolve(r)));
     for real in reads {
-        let covered = system(&real) || grants.iter().any(|g| g.tree && under(&real, &g.path));
+        let covered = system(&real) || grants.iter().any(|g| g.tree && under(&real, &g.path)) || kept_real.iter().any(|k| under(&real, k));
         if covered {
             continue;
         }

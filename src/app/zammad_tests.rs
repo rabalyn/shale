@@ -67,6 +67,31 @@ fn zam_044_only_the_computer_that_the_vault_names_syncs_and_the_others_never_con
     assert_eq!(f.requests().len(), asked);
 }
 
+// spec: ZAM-060, ZAM-061
+#[test]
+fn zam_060_the_sync_adds_the_zammad_contacts_book_to_the_vault_once() {
+    let f = fake(2);
+    {
+        let mut g = f.state.lock().unwrap();
+        g.users.insert(5, json!({"id": 5, "firstname": "Max", "lastname": "Mustermann", "login": "max", "email": "max@kunde.example", "created_at": "2026-10-05T09:00:00.000Z"}));
+        for t in g.tickets.iter_mut() {
+            t["customer_id"] = json!(5);
+        }
+    }
+    let (mut app, _d) = test_app("zammad-book");
+    app.cfg.zammad_accounts = vec![entry(&f, "Work")];
+    app.vdata.settings.zammad.sync_device = crate::gitsync::host_name();
+    let own = app.vdata.settings.books();
+    assert!(own.iter().all(|b| b.kind == crate::vault_state::BookKind::Own));
+    let mut hl = Headless::new();
+    hl.settle(&mut app);
+    let books = app.vdata.settings.books();
+    assert_eq!(books.len(), own.len() + 1, "{books:?}");
+    assert_eq!(books.iter().filter(|b| b.kind == crate::vault_state::BookKind::Zammad).map(|b| b.folder.as_str()).collect::<Vec<_>>(), ["Zammad-Kontakte"]);
+    assert_eq!(books[..own.len()], own[..], "the person's own books stay as they were, first");
+    assert!(app.vault.as_ref().unwrap().root.join("addons/Zammad-Kontakte/2026/10/Max Mustermann.md").exists());
+}
+
 // spec: ZAM-030, ZAM-035
 #[test]
 fn zam_035_a_failed_run_is_told_once_in_a_message_and_a_run_without_a_query_does_not_start() {
@@ -139,6 +164,7 @@ fn zam_001_an_account_is_saved_with_its_token_in_the_keyring_and_the_first_one_m
     let form = app.zammad.form.as_mut().unwrap();
     form.token = Secret::new("tok-save");
     form.extra_text = "room, , vip_level".into();
+    (form.account.user_id_field, form.account.own_id_property) = (" employee_id ".into(), "personalnummer ".into());
     form.account.queries.push(Query { name: "vpn".into(), text: "tags:vpn".into(), paused: false });
     app.zammad_apply(&ctx, vec![Action::Save]);
     poll_until("the account is saved", || {
@@ -149,6 +175,8 @@ fn zam_001_an_account_is_saved_with_its_token_in_the_keyring_and_the_first_one_m
     let e = &app.cfg.zammad_accounts[0];
     assert_eq!((e.account.name.as_str(), e.account.url.as_str()), ("Work", "https://zammad-save.example"));
     assert_eq!(e.account.extra_fields, ["room", "vip_level"]);
+    // spec: ZAM-063 (the two settings of the first step of the matching are kept trimmed)
+    assert_eq!((e.account.user_id_field.as_str(), e.account.own_id_property.as_str()), ("employee_id", "personalnummer"));
     assert!(e.secret.is_empty(), "the keyring has the token, the entry has none");
     assert_eq!(crate::secrets::zammad_lookup("https://zammad-save.example", "Work").as_ref().map(|s| s.expose()), Some("tok-save"));
     assert_eq!(app.vdata.settings.zammad.sync_device, crate::gitsync::host_name(), "the first account: this computer syncs");
@@ -331,4 +359,46 @@ fn zam_049_the_retention_of_the_tickets_does_not_start_while_a_sync_runs_a_clear
     assert!(!app.usage.running(CacheId::ZAMMAD_TICKETS));
     assert!(app.usage.record.text(CacheId::ZAMMAD_TICKETS, now).contains("not now: a Zammad sync is running"));
     assert!(app.toasts.iter().any(|(m, _)| m.contains("not now: a Zammad sync is running")), "{:?}", app.toasts);
+}
+
+// spec: ZAM-065, ZAM-044
+#[test]
+fn zam_065_a_change_of_an_own_contact_note_matches_again_on_the_computer_that_syncs_and_nowhere_else() {
+    let f = fake(2);
+    {
+        let mut g = f.state.lock().unwrap();
+        g.users.insert(5, json!({"id": 5, "firstname": "Max", "lastname": "Mustermann", "login": "max", "email": "max@kunde.example", "created_at": "2026-10-05T09:00:00.000Z"}));
+        for t in g.tickets.iter_mut() {
+            t["customer_id"] = json!(5);
+        }
+    }
+    let (mut app, d) = test_app("zammad-rematch");
+    app.cfg.zammad_accounts = vec![entry(&f, "Work")];
+    app.vdata.settings.zammad.sync_device = crate::gitsync::host_name();
+    let mut hl = Headless::new();
+    hl.settle(&mut app);
+    let contact = d.join("addons/Zammad-Kontakte/2026/10/Max Mustermann.md");
+    let read = || std::fs::read_to_string(&contact).unwrap();
+    assert!(contact.is_file() && !read().contains("own-contact"), "the sync wrote the contact, and no own note fits it");
+    // the person writes an own contact note with the address: the window matches again, without another sync
+    std::fs::create_dir_all(d.join("People")).unwrap();
+    std::fs::write(d.join("People/Max M.md"), "---\ntype: person\nemail: max@kunde.example\n---\n\n# Max\n").unwrap();
+    app.vault.as_mut().unwrap().rescan();
+    let asked = f.requests().len();
+    // (the change must stay for a second before the window matches, REMATCH_AFTER)
+    hl.settle_until(&mut app, "the contact is matched with the new own note", |_, _| read().contains("own-contact:"));
+    assert!(read().contains("own-contact: \"[[People/Max M|Max M]]\"\nown-contact-match: email\n"), "{}", read());
+    assert_eq!(f.requests().len(), asked, "nothing was asked of Zammad");
+    assert_eq!(std::fs::read_to_string(d.join("People/Max M.md")).unwrap(), "---\ntype: person\nemail: max@kunde.example\n---\n\n# Max\n", "the own note is not written");
+    // another computer syncs this vault: this one never writes the Zammad notes
+    app.vdata.settings.zammad.sync_device = "some-other-computer".into();
+    let before = read();
+    std::fs::write(d.join("People/Max Privat.md"), "max@kunde.example\n").unwrap();
+    app.vault.as_mut().unwrap().rescan();
+    hl.settle(&mut app);
+    for _ in 0..3 {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        hl.frame(&mut app, vec![]);
+    }
+    assert_eq!(read(), before);
 }

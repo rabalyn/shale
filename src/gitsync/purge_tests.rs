@@ -7,7 +7,7 @@ use super::tests::{read, write, Env};
 use super::*;
 use std::fs;
 
-const NOTE: &str = "Chat/ada-x/Dev/2026-11/Dev 2026-11-27.md";
+const NOTE: &str = "addons/Chat/ada-x/Dev/2026/11/Dev 2026-11-27.md";
 const PIC: &str = "z_media/2026/11/pw.png";
 const EVENT: &str = "$secret:x";
 const SECRET: &str = "The password is hunter2";
@@ -316,7 +316,7 @@ fn a_history_that_was_never_made_holds_nothing_to_purge() {
     assert!(!repo.git_dir.unwrap().join("HEAD").exists(), "nothing was made for it");
 }
 
-const OTHER: &str = "Chat/ada-x/Dev/2026-11/Dev 2026-11-28.md";
+const OTHER: &str = "addons/Chat/ada-x/Dev/2026/11/Dev 2026-11-28.md";
 
 /// A note of another day with a reply that quotes the message (the link carries its block id).
 fn reply_note() -> String {

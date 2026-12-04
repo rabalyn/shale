@@ -148,7 +148,7 @@ fn the_open_day_action_selects_the_day_in_the_calendar_of_the_sidebar() {
     let day = crate::time::days_from_civil(2031, 3, 9);
     let mut actions = vec![];
     crate::app::handle_reader_action(&mut actions, ReaderAction::OpenDay(day), Path::new("a.md"));
-    assert!(matches!(actions.as_slice(), [crate::app::Action::OpenCalendarDay(d)] if *d == day));
+    assert!(matches!(actions.as_slice(), [a] if a.as_open_calendar_day() == Some(day)));
     app.cfg.show_right = false;
     app.actions = actions;
     app.process_actions();

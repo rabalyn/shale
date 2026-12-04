@@ -21,6 +21,7 @@ pub(crate) fn article(id: u64, body: &str) -> Article {
         cc: String::new(),
         subject: "VPN bricht ab".into(),
         created_by: "max".into(),
+        created_by_id: None,
         internal: false,
         content_type: "text/plain".into(),
         body: body.into(),
@@ -30,7 +31,7 @@ pub(crate) fn article(id: u64, body: &str) -> Article {
 }
 
 fn input<'a>(t: &'a Ticket, articles: Option<&'a [ArticleIn]>, tags: Option<&'a [String]>, queries: &'a [String]) -> TicketIn<'a> {
-    TicketIn { account: "Work", base_url: "https://zammad.example/", ticket: t, tags, queries, extra: &[], owner: Some("Julia Agent".into()), customer: Some("Max Mustermann".into()), articles }
+    TicketIn { account: "Work", base_url: "https://zammad.example/", ticket: t, tags, queries, extra: &[], owner: Some("Julia Agent".into()), customer: Some("Max Mustermann".into()), links: None, articles }
 }
 
 fn arts(list: &[(u64, &str)]) -> Vec<ArticleIn> {
@@ -344,4 +345,30 @@ proptest! {
         prop_assert_eq!(&text, &again);
         prop_assert!(again.ends_with("\n## My notes\n"));
     }
+}
+
+// spec: ZAM-056
+#[test]
+fn zam_056_the_people_of_a_note_are_links_to_their_contact_notes_when_zammad_knows_them_and_text_when_it_does_not() {
+    let t = ticket(1, "VPN");
+    let list = arts(&[(1, "Hallo")]);
+    let mut links = std::collections::HashMap::new();
+    links.insert("max mustermann".to_string(), "[[addons/Zammad-Kontakte/2026/10/Max|Max Mustermann]]".to_string());
+    let mut with = input(&t, Some(&list), None, &[]);
+    with.links = Some(&links);
+    let text = render(&with, None);
+    assert!(
+        text.contains("\nowner: Julia Agent\ncustomer: \"[[addons/Zammad-Kontakte/2026/10/Max|Max Mustermann]]\"\npeople: [\"[[addons/Zammad-Kontakte/2026/10/Max|Max Mustermann]]\", Julia Agent]\n"),
+        "the customer and the author of the article are one link, the owner Zammad has no note for stays text:\n{text}"
+    );
+    // the article's own heading keeps the name as text
+    assert!(text.contains("\n## 1. Max Mustermann, "), "{text}");
+    // a later pass that does not look at the people again (the names come from the note) keeps the links as they are
+    let existing = Existing::parse(&text).unwrap();
+    let mut again = input(&t, None, None, &[]);
+    again.owner = existing.first("owner");
+    again.customer = existing.first("customer");
+    assert_eq!(render(&again, Some(&existing)), text);
+    // without links the names stay text
+    assert!(render(&input(&t, Some(&list), None, &[]), None).contains("\ncustomer: Max Mustermann\npeople: [Max Mustermann, Julia Agent]\n"));
 }

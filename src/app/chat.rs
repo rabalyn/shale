@@ -41,16 +41,16 @@ impl ShaleApp {
 
     /// Show a room: in this tab (a step in its history) or in a new tab.
     pub fn open_chat(&mut self, chat: ChatRef, new_tab: bool) {
-        self.show_view(View::Chat(Some(chat)), new_tab);
+        self.show_view(View::chat(Some(chat)), new_tab);
         self.remember_open_files();
     }
 
     /// Show a room of the sidebar's Chat pane: in the active tab when it is a chat tab, else in a
     /// chat tab that already shows it, else in a new tab.
     pub fn open_chat_room(&mut self, chat: ChatRef, new_tab: bool) {
-        let is_chat = |t: &super::Tab| matches!(t.view, View::Chat(_));
+        let is_chat = |t: &super::Tab| t.view.is_chat();
         let bar = &self.tabbar;
-        let same = bar.tabs.iter().position(|t| t.view == View::Chat(Some(chat.clone())));
+        let same = bar.tabs.iter().position(|t| t.view == View::chat(Some(chat.clone())));
         match (new_tab, same) {
             (_, Some(i)) => self.tabbar.active = i,
             (false, None) if bar.tabs.get(bar.active).is_some_and(is_chat) => self.open_chat(chat, false),
@@ -166,15 +166,11 @@ impl ShaleApp {
     /// file only when exactly one file of the vault has that name; with no vault open, none does).
     fn chat_files_env(&mut self) {
         use crate::chat::composer::attach;
-        let mut private_folders: Vec<String> = crate::site_export::rules::private_folders(&self.vdata.settings).into_iter().map(|(dir, _)| dir).collect();
-        // the chat folder is below the addons folder (ADDON-002); a vault not moved yet may hold its notes in the folder the setting names as before
-        let old = crate::import::clean_folder(&self.cfg.chat_archive_folder).ok().map(|p| crate::vault::rel_to_string(&p));
+        let private_folders: Vec<String> = crate::site_export::rules::private_folders(&self.vdata.settings).into_iter().map(|(dir, _)| dir).collect();
+        // the chat folder is below the addons folder (ADDON-002, ADDON-039): the setting never names an old vault folder
         let archive_folder = match self.vault.as_ref().map(|v| crate::addons::source_path(&v.root, &self.vdata.settings, crate::source_folders::Source::Chat, &self.cfg.chat_archive_folder)) {
-            Some(Ok(p)) => {
-                private_folders.extend(old.filter(|o| !o.is_empty() && *o != crate::vault::rel_to_string(p.as_path())));
-                crate::vault::rel_to_string(p.as_path())
-            }
-            _ => old.unwrap_or_default(),
+            Some(Ok(p)) => crate::vault::rel_to_string(p.as_path()),
+            _ => String::new(),
         };
         self.chat.files.env = crate::chat::state::files::Env { busy: self.busy.clone(), root: self.vault.as_ref().map(|v| v.root.clone()), check: attach::CheckEnv { private_folders, archive_folder } };
         let vault = self.vault.as_ref();
@@ -204,7 +200,7 @@ impl ShaleApp {
         let id = fake::entry().id;
         if view == "chat-verify" || view == "chat-recovery" {
             self.chat.open_room(&id, "!design:demo.test");
-            self.show_view(View::Chat(Some(ChatRef { account: id, room: "!design:demo.test".into() })), false);
+            self.show_view(View::chat(Some(ChatRef { account: id, room: "!design:demo.test".into() })), false);
             return;
         }
         if view == "chat-compose" {
@@ -212,7 +208,7 @@ impl ShaleApp {
             let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
             self.chat.composer.draft(&chat).text =
                 "> [!note] Release\n> The plan is [[Release plan]], see ![[Plan diagram]].\n\n| Step | Who |\n|---|---|\n| Build | **Ben** |\n| Review | Carla |\n\n[not a link](javascript:alert(1))".into();
-            self.show_view(View::Chat(Some(chat)), false);
+            self.show_view(View::chat(Some(chat)), false);
             return;
         }
         if view == "chat-edit" || view == "chat-delete" {
@@ -225,7 +221,7 @@ impl ShaleApp {
             } else {
                 self.chat.ask_delete(&chat, &mine.event_id);
             }
-            self.show_view(View::Chat(Some(chat)), false);
+            self.show_view(View::chat(Some(chat)), false);
             return;
         }
         if view == "chat-reply" || view == "chat-thread-box" {
@@ -250,14 +246,14 @@ impl ShaleApp {
                 self.chat.open_room(&id, fake::DEV);
                 self.chat.open_thread(&id, fake::DEV, fake::THREAD_ROOT);
             }
-            self.show_view(View::Chat(Some(chat)), false);
+            self.show_view(View::chat(Some(chat)), false);
             return;
         }
         if view == "chat-emoji" {
             // the input box with a short draft; the recipe clicks the emoji button, which opens the picker (CHAT-519, CHAT-531)
             let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
             self.chat.composer.draft(&chat).text = "Shipping it today ".into();
-            self.show_view(View::Chat(Some(chat)), false);
+            self.show_view(View::chat(Some(chat)), false);
             return;
         }
         if view == "chat-confirm" {
@@ -273,21 +269,21 @@ impl ShaleApp {
             draft.links = Links { text: text.into(), items: vec![Resolved { range: start..text.len(), link: Link::Attach(cand.clone()) }] };
             let finding = crate::personal_data::Finding { path: cand.rel.clone(), kind: crate::personal_data::Kind::Email, line: 12, preview: "Questions to anna.beispiel@example.org".into(), id: "email:demo".into(), stamp: 0 };
             self.chat.files.demo(&chat, cand, Prepared { size: 4300, hash: 0, findings: vec![finding], guarded: None, scanned: true });
-            self.show_view(View::Chat(Some(chat)), false);
+            self.show_view(View::chat(Some(chat)), false);
             return;
         }
         if view == "chat-incoming" {
-            self.show_view(View::Chat(Some(ChatRef { account: id, room: fake::DEV.into() })), false);
+            self.show_view(View::chat(Some(ChatRef { account: id, room: fake::DEV.into() })), false);
             return;
         }
         if view == "chat-rooms" {
-            self.show_view(View::Chat(None), false);
+            self.show_view(View::chat(None), false);
             return;
         }
         if view == "chat-thread" {
             self.chat.open_room(&id, fake::DEV);
             self.chat.open_thread(&id, fake::DEV, fake::THREAD_ROOT);
         }
-        self.show_view(View::Chat(Some(ChatRef { account: id, room: fake::DEV.into() })), false);
+        self.show_view(View::chat(Some(ChatRef { account: id, room: fake::DEV.into() })), false);
     }
 }

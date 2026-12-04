@@ -207,7 +207,7 @@ impl MailView {
             return;
         }
         let (enter, esc) = ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::Enter), i.consume_key(Modifiers::NONE, Key::Escape)));
-        let action = ui.input_mut(|i| keys.poll(i, Scope::MailView));
+        let action = ui.input_mut(|i| keys.poll(i, Scope::MAIL_VIEW));
         if action.is_some() {
             // the letter that came with the key must not be typed into the field or window that opens
             ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));

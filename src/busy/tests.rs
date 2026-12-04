@@ -267,7 +267,7 @@ fn job_008_work_started_before_its_view_exists_is_shown_by_the_view_through_the_
 fn job_015_the_mail_view_shows_the_check_of_the_index_with_a_spinner_while_its_task_runs() {
     use crate::mail::ui::{StoreState, MAIL_INDEX as CHECK};
     let (mut app, mut h, _dir) = window("mail-index");
-    app.show_view(crate::app::View::Mail, false);
+    app.show_view(crate::app::View::mail(), false);
     app.mail.store = StoreState::Opening;
     let task = app.busy.begin(CHECK, "Checking the mail index…").expect("the registry of the window is the mail view's");
     h.frames(&mut app, 3);
@@ -288,7 +288,7 @@ fn job_015_the_store_opens_at_start_when_there_is_an_account_though_the_mail_vie
     // the window opens the first note of the vault; these tests start on the start note of the guide
     app.open(std::path::Path::new("Start here.md"), false);
     app.cfg.mail_accounts = vec![crate::config::MailAccount { id: "a".into(), ..Default::default() }];
-    assert!(!app.tabbar.tabs.iter().any(|t| t.view == crate::app::View::Mail));
+    assert!(!app.tabbar.tabs.iter().any(|t| t.view == crate::app::View::mail()));
     let mut h = Headless::new();
     h.frames(&mut app, 1);
     assert!(!matches!(app.mail.store, crate::mail::ui::StoreState::Closed), "the first frame starts the open");
@@ -299,7 +299,7 @@ fn job_015_the_store_opens_at_start_when_there_is_an_account_though_the_mail_vie
 fn job_016_the_mail_view_shows_the_rebuild_of_the_index_with_a_spinner_and_cancel_while_its_task_runs() {
     use crate::mail::ui::{StoreState, MAIL_REBUILD};
     let (mut app, mut h, dir) = window("mail-rebuild");
-    app.show_view(crate::app::View::Mail, false);
+    app.show_view(crate::app::View::mail(), false);
     let store = std::sync::Arc::new(crate::mail::store::MailStore::open(&dir.join("mail-test")).unwrap());
     app.mail.store = StoreState::Rebuilding(store);
     let mut task = app.busy.begin(MAIL_REBUILD, "Rebuilding the mail index…").expect("the registry of the window is the mail view's");
@@ -412,7 +412,7 @@ fn job_021_the_mail_view_lists_each_running_sync_with_its_own_cancel_and_says_a_
     use crate::mail::ui::{StoreState, SyncRun, MAIL_SYNC};
     use std::sync::atomic::AtomicBool;
     let (mut app, mut h, dir) = window("mail-sync");
-    app.show_view(crate::app::View::Mail, false);
+    app.show_view(crate::app::View::mail(), false);
     let store = std::sync::Arc::new(crate::mail::store::MailStore::open(&dir.join("mail-test")).unwrap());
     app.mail.store = StoreState::Ready(store);
     app.cfg.mail_accounts = vec![crate::config::MailAccount { id: "a".into(), name: "Work".into(), ..Default::default() }, crate::config::MailAccount { id: "b".into(), name: "Home".into(), ..Default::default() }];
@@ -539,4 +539,30 @@ fn job_041_a_step_changes_the_label_of_a_running_task_and_does_nothing_after_it_
     labeller.step("stale");
     assert_eq!(busy.info(&SYNC).unwrap().label, "Syncing…");
     drop(again);
+}
+
+// spec: DEV-117
+#[test]
+fn dev_117_a_slowed_task_starts_late_and_cancel_ends_the_wait_and_housekeeping_is_not_slowed() {
+    let busy = Busy::default();
+    // a task that is listed at once waits; its job has not run, the task is still listed
+    let mut task = busy.begin(SYNC, "Exporting…").unwrap();
+    let cancel = task.cancellable();
+    let seen = cancel.clone();
+    let job = task.run_slowed(Some(Duration::from_secs(60)), move || seen.is_cancelled(), || {});
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(matches!(job.try_recv(), Err(TryRecvError::Empty)) && busy.is_running(&SYNC), "the job waits");
+    // Cancel ends the wait, and the job runs and sees the request
+    job.cancel();
+    assert_eq!(result(&job), Ok(true));
+    assert!(!busy.is_running(&SYNC));
+    // no delay: no wait
+    assert_eq!(result(&busy.begin(OTHER, "x").unwrap().run_slowed(None, || 7, || {})), Ok(7));
+    // housekeeping that the indicator lists only after a while is not slowed
+    let quiet = busy.begin_listed_after(MAIL_INDEX, "Indexing…", LISTED_AFTER).unwrap();
+    assert_eq!(result(&quiet.run_slowed(Some(Duration::from_secs(60)), || 8, || {})), Ok(8));
+    // a task with a delay but no way to cancel waits its time
+    let start = Instant::now();
+    assert_eq!(result(&busy.begin(OTHER, "x").unwrap().run_slowed(Some(Duration::from_millis(150)), || 9, || {})), Ok(9));
+    assert!(start.elapsed() >= Duration::from_millis(150));
 }

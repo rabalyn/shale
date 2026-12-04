@@ -531,3 +531,23 @@ fn net_020_shales_own_save_is_not_an_outside_change() {
     assert_eq!(files, ["N.md"], "no conflict copy of an echo");
     assert!(!app.toasts.iter().any(|(t, _)| t.contains("onflict")), "nothing is said about a conflict");
 }
+
+// spec: IMP-100, JOB-022
+#[test]
+fn imp_100_the_first_read_of_the_media_is_listed_only_when_it_takes_two_seconds() {
+    use super::media_index::MEDIA_HASH_INDEX;
+    let pdf = vec![7u8; 8 * 1024];
+    let files: Vec<(String, Vec<u8>)> = (0..300u32).map(|i| (format!("f{i}.pdf"), [pdf.as_slice(), &i.to_le_bytes()].concat())).collect();
+    let refs: Vec<(&str, &[u8])> = files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+    let (mut app, d) = app_in("media-listed", &refs);
+    // the files lie in the vault root: the index lists all media, reuse is limited elsewhere (IMP-107)
+    assert!(!crate::media::dedup::is_complete(d.path()), "a new vault has no index yet");
+    app.media_index_tick(&egui::Context::default());
+    // the read runs on its own: right after it begins it is not in the indicator
+    let media = |list: Vec<crate::busy::TaskInfo>| list.into_iter().filter(|t| t.label.starts_with("Reading the media of the vault")).count();
+    assert_eq!(media(app.busy.list()), 0, "{:?}", app.busy.list());
+    if let Some(info) = app.busy.info(&MEDIA_HASH_INDEX) {
+        assert_eq!(media(app.busy.list_at(info.started + Duration::from_millis(1999))), 0);
+        assert_eq!(media(app.busy.list_at(info.started + Duration::from_secs(2))), 1, "listed once it takes two seconds");
+    }
+}

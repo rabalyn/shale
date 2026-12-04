@@ -229,6 +229,11 @@ is the parent's, because the trampoline's own environment is the program's (a pr
 cannot be given (the path is gone, the file system keeps no permissions: FAT, some network shares) **fails the start with
 125 and the program does not run**, as with every step of the trampoline (it does not run less confined).
 
+One exception, decided on 2026-12-03 (#1019, EXT-068): the data folder of an extension, exactly `<data>/shale/addons/<id>`
+(`Policy::kept`, `kept_refusal`), is written and stays after the run. It gets no label and no lease: the container's SID has an
+entry on it for good (read, write, delete, inherited), which the trampoline checks at each start and makes again when it is
+missing. Shale made that folder and nothing of the person's is in it, so the reason for the rule above does not apply to it.
+
 **Per policy**, as the policies are today (the caller table of SEC-062 names each):
 
 | Program | Windows | Why |

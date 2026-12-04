@@ -372,3 +372,48 @@ fn edit_182_a_value_that_does_not_read_as_the_chosen_type_is_left_and_the_row_sa
     w.hl.frames(&mut w.app, 3);
     assert!(w.hl.text.iter().any(|(t, _)| t.contains("it is not a number")), "{:?}", w.hl.text);
 }
+
+const OTTO: &str = "---\ntype: person\nsource: zammad\nzammad-account: Work\nname: Otto\ncreated: 2026-01-02T03:04:05+01:00\nown-contact-possible:\n  - \"[[Adressbuch/A/Otto|Otto]]\"\n  - \"[[Adressbuch/B/Otto|Otto]]\"\n---\n\n# Otto\n\n## My notes\nMeine Notiz.\n";
+const POSSIBLE: &str = "own-contact-possible:\n  - \"[[Adressbuch/A/Otto|Otto]]\"\n  - \"[[Adressbuch/B/Otto|Otto]]\"\n";
+const OWN_OTTO: &str = "---\ntype: person\n---\n\n# Otto\n";
+
+fn otto(tag: &str) -> W {
+    W::with(tag, OTTO, &[("Adressbuch/A/Otto.md", OWN_OTTO), ("Adressbuch/B/Otto.md", OWN_OTTO)])
+}
+
+fn painted(w: &W, shown: &str) -> bool {
+    w.hl.text.iter().any(|(t, _)| t == shown)
+}
+
+// spec: ZAM-064, ZAM-066, ZAM-065
+#[test]
+fn zam_064_confirm_on_a_possible_match_makes_the_link_manual_in_the_zammad_note_only_and_the_view_follows() {
+    let mut w = otto("zammad-confirm");
+    assert!(painted(&w, "Possible own contact:") && painted(&w, "Reject"));
+    w.click_text("Confirm");
+    w.hl.frames(&mut w.app, 10);
+    let want = OTTO.replace(POSSIBLE, "own-contact: \"[[Adressbuch/A/Otto|Otto]]\"\nown-contact-match: manual\n");
+    assert_eq!(w.text(), want, "the keys of the matching only; the text and the other keys stay, and `modified:` is not added");
+    poll_until("the note is saved", || w.file() == w.text());
+    assert!(painted(&w, "Own contact:") && painted(&w, "(linked by you)") && !painted(&w, "Confirm"), "{:?}", w.hl.text);
+    assert_eq!(std::fs::read_to_string(w.root.join("Adressbuch/A/Otto.md")).unwrap(), OWN_OTTO, "no own note was written (ZAM-067)");
+    // one undo step: back to the possible match
+    assert_eq!(w.undo(), OTTO);
+}
+
+// spec: ZAM-064, ZAM-066
+#[test]
+fn zam_064_reject_writes_own_contact_none_and_the_view_says_so() {
+    let mut w = otto("zammad-reject");
+    w.click_text("Reject");
+    w.hl.frames(&mut w.app, 10);
+    assert_eq!(w.text(), OTTO.replace(POSSIBLE, "own-contact: none\n"));
+    poll_until("the note is saved", || w.file() == w.text());
+    assert!(painted(&w, "Own contact: none (you rejected the match)") && !painted(&w, "Reject"), "{:?}", w.hl.text);
+    // a note that cannot be written is left as it is
+    let mut w = otto("zammad-unreadable");
+    w.app.notes.get_mut(Path::new(NOTE)).unwrap().unreadable = Some("no access".into());
+    w.app.match_contact(Path::new(NOTE), &crate::zammad::matching::Decision::Reject);
+    assert_eq!(w.text(), OTTO);
+    assert!(w.toasted());
+}

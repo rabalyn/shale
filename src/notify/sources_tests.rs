@@ -72,3 +72,73 @@ fn ext_044_the_settings_file_of_before_the_registry_still_loads_and_keeps_its_po
     let (again, _) = crate::config::Config::parse_text(&written).unwrap();
     assert_eq!(again.notifications, c.notifications, "written and read again");
 }
+
+const NOW: i64 = 1_800_000_000;
+
+fn kept_entry(id: u64, time: i64) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "source": "mail-extra/inbox", "place": {"account": null, "name": "Inbox"}, "who": null, "title": "A mail",
+        "count": 1, "target": {"kind": "extension", "source": "mail-extra/inbox", "data": {"uid": 7, "nested": [1, 2]}},
+        "time": time, "read": false
+    })
+}
+
+// spec: EXT-050
+#[test]
+fn ext_050_an_entry_of_a_source_that_is_not_installed_is_kept_and_written_back_unchanged() {
+    let dir = test_dir::TestDir::new("notify-kept");
+    let file = dir.join("shale").join("notifications.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let known = serde_json::json!({
+        "id": 1, "source": "tasks", "place": {"account": null, "name": "Plan"}, "who": null, "title": "Known",
+        "count": 1, "target": {"kind": "tasks"}, "time": NOW - 20, "read": true
+    });
+    let junk = serde_json::json!({"hello": [1, 2, 3], "time": NOW - 5});
+    let before = serde_json::json!({"version": 1, "next_id": 5, "entries": [known, kept_entry(2, NOW - 10), junk], "seen": {"k": NOW - 1}});
+    crate::fsutil::write_atomic(&file, serde_json::to_string(&before).unwrap().as_bytes()).unwrap();
+
+    let (mut n, problem) = Notifier::new_silent(Some(file.clone()));
+    n.set_clock(|| NOW);
+    assert_eq!(problem, None, "an entry of an extension that is not installed does not fail the file");
+    assert!(n.writable, "and the file is not locked");
+    assert_eq!((n.entries().count(), n.recent.kept_len()), (1, 2), "the known entry is listed, the two others are kept");
+    assert_eq!(n.entries().next().map(|e| e.source), Some(Source::TASKS));
+
+    // a new notification is written next to them; the kept entries come back as they were
+    n.post(Incoming { source: Source::CALENDAR, place: Place { account: None, name: "Work".into() }, who: None, title: Some("Meeting".into()), count: 1, target: Target::Calendar, keys: Vec::new() }, false);
+    n.tick();
+    let after: serde_json::Value = serde_json::from_slice(&crate::fsutil::read(&file).unwrap()).unwrap();
+    let entries = after["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 4);
+    assert!(entries.contains(&kept_entry(2, NOW - 10)) && entries.contains(&before["entries"][2]), "{entries:?}");
+    assert_eq!(after["seen"], before["seen"]);
+    assert_eq!(after["next_id"], 6);
+
+    // read again: still two kept, and they age out like the others
+    let (again, problem) = Notifier::new_silent(Some(file));
+    assert_eq!((problem, again.entries().count(), again.recent.kept_len()), (None, 2, 2));
+    let mut recent = again.recent.clone();
+    recent.prune(NOW + KEEP_SECS - 7);
+    assert_eq!(recent.kept_len(), 1, "the older entry is past its 30 days, the junk one is not yet");
+    recent.prune(NOW + KEEP_SECS + 100);
+    assert_eq!(recent.kept_len(), 0);
+}
+
+// spec: EXT-051
+#[test]
+fn ext_051_the_target_of_an_extension_source_is_stored_with_its_key_and_data_and_the_built_in_targets_keep_their_names() {
+    let key = Key::new("mail-extra", "inbox").unwrap();
+    let target = Target::Extension { source: key.clone(), data: serde_json::json!({"uid": 7}) };
+    let text = serde_json::to_string(&target).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(value, serde_json::json!({"kind": "extension", "source": "mail-extra/inbox", "data": {"uid": 7}}));
+    assert_eq!(serde_json::from_str::<Target>(&text).unwrap(), target);
+    for (target, stored) in [(Target::Tasks, r#"{"kind":"tasks"}"#), (Target::Timer, r#"{"kind":"timer"}"#), (Target::Calendar, r#"{"kind":"calendar"}"#)] {
+        assert_eq!(serde_json::to_string(&target).unwrap(), stored, "the stored name of a built-in target is as before");
+    }
+    let bad = serde_json::from_str::<Target>(r#"{"kind":"extension","source":"No Key","data":null}"#);
+    assert!(bad.is_err(), "the key of the source is checked when it is read");
+    let notification = Notification { id: 1, source: Source::TASKS, place: Place { account: None, name: "x".into() }, who: None, title: None, count: 1, target: target.clone(), time: NOW, read: false };
+    let back: Notification = serde_json::from_str(&serde_json::to_string(&notification).unwrap()).unwrap();
+    assert_eq!(back, notification);
+}

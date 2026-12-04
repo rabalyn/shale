@@ -149,7 +149,7 @@ fn window(tag: &str, events: Vec<Event>) -> (ShaleApp, Headless, test_dir::TestD
 #[test]
 fn notif_086_reminders_ring_while_the_calendar_view_is_closed_and_wake_at_the_exact_time() {
     let (mut app, mut hl, _d, clock) = window("closed", vec![event("u1", "Dentist", START, &[900])]);
-    assert!(!app.tabbar.tabs.iter().any(|t| t.view == crate::app::View::Calendar), "the Calendar view was never opened");
+    assert!(!app.tabbar.tabs.iter().any(|t| t.view == crate::app::View::calendar()), "the Calendar view was never opened");
     assert_eq!(app.notify.entries().count(), 0);
     // not due yet: the next look is at the exact time
     let now = START - 900 - 30;
@@ -197,27 +197,30 @@ fn notif_045_a_calendar_notification_opens_that_occurrence_and_a_moved_one_opens
     let id = app.calendar.sources[0].id.clone();
     assert_eq!(entry.target, Target::CalendarEvent { source: id.clone(), uid: "u1".into(), start: START });
     match app.notify_open_actions(&entry.target).as_slice() {
-        [Action::OpenCalendarEvent(o)] => assert_eq!((o.start, app.calendar.event(o).unwrap().uid.as_str()), (START, "u1")),
+        [a] if a.as_open_calendar_event().is_some() => {
+            let o = a.as_open_calendar_event().unwrap();
+            assert_eq!((o.start, app.calendar.event(o).unwrap().uid.as_str()), (START, "u1"))
+        }
         other => panic!("{} actions", other.len()),
     }
     // a click opens the Calendar view with the event's popup
     app.notify_open(entry.id);
     hl.frames(&mut app, 2);
-    assert_eq!(app.tabbar.tabs[app.tabbar.active].view, crate::app::View::Calendar);
+    assert_eq!(app.tabbar.tabs[app.tabbar.active].view, crate::app::View::calendar());
     assert!(app.notify.entry(entry.id).unwrap().read);
     // the event moved since: the view opens
     app.calendar.events.insert(id, vec![event("u1", "Dentist", START + 7200, &[900])]);
     app.calendar.generation += 1;
-    assert!(matches!(app.notify_open_actions(&entry.target).as_slice(), [Action::ShowView(crate::app::View::Calendar)]));
+    assert!(matches!(app.notify_open_actions(&entry.target).as_slice(), [Action::ShowView(v)] if v.is_calendar()));
     // a bundle opens the view
-    assert!(matches!(app.notify_open_actions(&Target::Calendar).as_slice(), [Action::ShowView(crate::app::View::Calendar)]));
+    assert!(matches!(app.notify_open_actions(&Target::Calendar).as_slice(), [Action::ShowView(v)] if v.is_calendar()));
 }
 
 // spec: NOTIF-008, NOTIF-086
 #[test]
 fn notif_086_the_calendar_view_active_in_the_focused_window_shows_the_reminder_so_it_is_not_posted() {
     let (mut app, mut hl, _d, clock) = window("showing", vec![event("u1", "Dentist", START, &[900]), event("u2", "Lunch", START + 3600, &[900])]);
-    app.show_view(crate::app::View::Calendar, false);
+    app.show_view(crate::app::View::calendar(), false);
     hl.frames(&mut app, 2);
     clock.store(START - 900, Ordering::SeqCst);
     hl.frames(&mut app, 2);

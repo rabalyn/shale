@@ -808,7 +808,7 @@ fn zammad_places(tag: &str) -> (Places, test_dir::TestDir) {
     write(&vault.join("Zammad-Tickets/data/2024/01/100 files/1-1-a.txt"), &[1; 60]);
     write(&vault.join("Zammad-Tickets/2026/11/200 New.md"), zammad_note(2, "200", "2026-11-15T10:00:00.000Z").as_bytes());
     p.vault = Some(vault);
-    p.zammad = ZammadPlaces { accounts: vec![crate::zammad::retention::Place { account: "Work".into(), folder: "Zammad-Tickets".into() }], months: Some(12), action: crate::config::ZammadAction::Delete };
+    p.zammad = ZammadPlaces { accounts: vec![crate::zammad::retention::Place { account: "Work".into(), folder: "Zammad-Tickets".into(), ..Default::default() }], months: Some(12), action: crate::config::ZammadAction::Delete };
     (p, d)
 }
 
@@ -874,7 +874,7 @@ fn dev_007_the_demo_of_the_data_usage_has_made_up_zammad_tickets_and_a_sync_stat
     // without an account there is nothing to seed
     seed_demo(&p).unwrap();
     assert!(!vault.join("Zammad-Tickets").exists());
-    p.zammad.accounts = vec![crate::zammad::retention::Place { account: "Support".into(), folder: "Zammad-Tickets".into() }];
+    p.zammad.accounts = vec![crate::zammad::retention::Place { account: "Support".into(), folder: "Zammad-Tickets".into(), ..Default::default() }];
     seed_demo(&p).unwrap();
     let now = 1_795_000_000; // 2026-11-18
     let s = crate::zammad::retention::survey(&vault, &p.zammad.accounts, Some((12, crate::config::ZammadAction::Delete)), now);

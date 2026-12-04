@@ -880,7 +880,7 @@ fn chat_461_the_menu_of_a_list_finds_the_rooms_folder_opens_it_and_opens_the_sea
     assert!(s.app.actions.iter().any(|a| matches!(a, Action::RevealInFileBrowser(p) if *p == dir)));
     // Search this room's history: the room is shown and its search is open with the keyboard in it
     s.app.chat_ask(Ask::Search(chat.clone()));
-    assert!(matches!(s.app.tabbar.tabs[s.app.tabbar.active].view, View::Chat(Some(ref c)) if *c == chat));
+    assert!(s.app.tabbar.tabs[s.app.tabbar.active].view.chat_ref() == Some(&chat));
     assert!(s.app.chat.archive.search_open && s.app.chat.archive.search_focus);
     // Archive settings…: Settings → Matrix
     s.app.chat_ask(Ask::Accounts);

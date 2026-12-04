@@ -26,6 +26,8 @@ mod feeds_tests;
 pub(crate) mod mail;
 #[cfg(test)]
 mod mail_tests;
+#[cfg(test)]
+mod policy_tests;
 mod sound;
 #[cfg(test)]
 mod sound_tests;
@@ -46,6 +48,7 @@ mod tests;
 mod ui;
 
 use crate::app::{ShaleApp, View};
+use crate::registry::Key;
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 pub use sound::{parse_clock, DndConfig, NotifySounds, SourceSound};
@@ -103,6 +106,27 @@ pub struct NotifyConfig {
     pub dnd: DndConfig,
     /// When the operating system is told too (NOTIF-151).
     pub system: SystemMode,
+    /// The policies of the sources that extensions registered, by their key `<addon-id>/<name>` (EXT-063). Each entry
+    /// is kept as it was read, so the policy of an extension that is not installed, or a field of a newer version of
+    /// Shale, is written back unchanged; [`NotifyConfig::extension_policy`] reads one.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub extensions: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+impl NotifyConfig {
+    /// The policy of the source of an extension: what its entry says, the default (on, no quiet time)
+    /// for a source without an entry, and for a field that has a wrong value.
+    pub fn extension_policy(&self, key: &crate::registry::Key) -> SourcePolicy {
+        let Some(v) = self.extensions.get(key.as_str()) else { return SourcePolicy::default() };
+        let mut policy = SourcePolicy::default();
+        if let Some(on) = v.get("enabled").and_then(serde_json::Value::as_bool) {
+            policy.enabled = on;
+        }
+        if let Some(min) = v.get("min_minutes").and_then(serde_json::Value::as_u64).and_then(|m| u32::try_from(m).ok()) {
+            policy.min_minutes = min;
+        }
+        policy
+    }
 }
 
 impl Default for NotifyConfig {
@@ -117,6 +141,7 @@ impl Default for NotifyConfig {
             sounds: NotifySounds::default(),
             dnd: DndConfig::default(),
             system: SystemMode::default(),
+            extensions: Default::default(),
         }
     }
 }
@@ -163,6 +188,11 @@ pub enum Target {
     MailFolder { account: String, folder: String },
     /// a room of a chat account; with `event` the message (and its thread's root) the room opens scrolled to (CHAT-419)
     Chat { account: String, room: String, event: Option<String>, thread: Option<String> },
+    /// an item of a source that is not built in (EXT-051): the key of the source, whose view a click
+    /// opens (EXT-047), and what the source keeps with the item, stored and given back as it was.
+    /// The built-in targets above keep their stored names; this is the one target a registered
+    /// source adds, so the enum does not grow with every extension.
+    Extension { source: Key, data: serde_json::Value },
 }
 
 /// What a source hands to the bus.
@@ -553,13 +583,13 @@ fn showing(app: &ShaleApp, inc: &Incoming) -> bool {
     match (&inc.target, &tab.view) {
         (Target::Tasks, View::Tasks) => true,
         // the Calendar view in the active tab shows every reminder (NOTIF-086)
-        (Target::Calendar | Target::CalendarEvent { .. }, View::Calendar) => true,
+        (Target::Calendar | Target::CalendarEvent { .. }, v) if v.is_calendar() => true,
         (Target::NoteLine { rel, .. }, View::Note(open)) => crate::vault::rel_to_string(open) == *rel,
         // the Feeds tab of that feed in the active tab shows its new posts (NOTIF-044)
-        (Target::Feed { account, feed } | Target::FeedPost { account, feed, .. }, View::Social(Some(f))) => f.account == *account && f.feed == *feed,
-        (Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }, View::Mail) => app.mail.shows_folder(account, folder),
+        (Target::Feed { account, feed } | Target::FeedPost { account, feed, .. }, v) => v.feed().is_some_and(|f| f.account == *account && f.feed == *feed),
+        (Target::Mail { account, folder, .. } | Target::MailFolder { account, folder }, v) if v.is_mail() => app.mail.shows_folder(account, folder),
         // the room in the active chat tab shows its new messages (CHAT-176)
-        (Target::Chat { account, room, .. }, View::Chat(Some(c))) => c.account == *account && c.room == *room,
+        (Target::Chat { account, room, .. }, v) => v.chat_ref().is_some_and(|c| c.account == *account && c.room == *room),
         // the timer is never "showing" in a tab: the break overlay and the status bar item are no
         // reason to keep the end of a phase from being told (FOCUS-016)
         _ => false,

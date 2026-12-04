@@ -43,7 +43,7 @@ found:
 
 Option 3, and nothing else: **helper programs over a protocol**. No WASM tier and no native dynamic
 libraries. The owner's answers of 2026-12-01 (listed in "Decisions of 2026-12-01" below) shape it as
-follows. In this record an installable package is an **extension**; the vault folder `addons/` keeps its
+follows. In this record an installable package is an **extension** (a technical term; user-facing text says **add-on**, see "Decisions of 2026-12-04"); the vault folder `addons/` keeps its
 name (ADR-0058).
 
 1. **The Shale Source Protocol (SSP).** Each extension is an executable `shale-source-<id>` (the
@@ -67,7 +67,7 @@ name (ADR-0058).
    keyring and **every write to the vault**. **v1 has no `secret/get`: an extension never gets a
    password.** The host opens the connections (TLS, IMAP, HTTP, ...) and hands the extension an open
    stream or does the authentication itself, and this is built **before the first extension ships**
-   (it is migration step 1). Blobs never travel in messages; they pass as handles to files in a host
+   (it is migration step 1). (Its transport is ADR-0065's protocol channel, accepted 2026-12-04, #1030.) Blobs never travel in messages; they pass as handles to files in a host
    spool.
 4. **Vault access goes only through the core.** An extension never opens vault files itself. Where it
    must link to or attach notes (mail, Matrix), it asks the core the usual way (search, the link picker,
@@ -79,7 +79,8 @@ name (ADR-0058).
    Matrix crypto store, `.eml` files) is the extension's, in `<data>/shale/addons/<id>/`. The host keeps
    a **search and list index per extension**, fed by batched, token-based `changes`, so lists, search
    and notifications work offline and while the helper is stopped; an extension may add `remote_search`.
-6. **Scope of v1: sources, engines and sinks.** Sources (mail, CalDAV, Matrix, Mastodon, Bluesky,
+6. **Scope of v1: sources, engines and sinks** (changed 2026-12-04, see below: git itself stays in the
+   core, and site publish uses it). Sources (mail, CalDAV, Matrix, Mastodon, Bluesky,
    Zammad, Paperless-ngx), **engines** (Typst, the LaTeX templates) and **sinks** (git sync, site
    publish). Typst (ADR-0053) therefore moves out into an extension. **Exception, kept in the core for
    good: Mermaid** (ADR-0057) is a small pure-Rust renderer that the reading view and the editor preview
@@ -95,15 +96,15 @@ name (ADR-0058).
 8. **Packages and installing.** `shale-addon-<id>-<ver>-<os>-<arch>.tar.gz` with `manifest.toml`,
    `.sha256` and an SSHSIG `.sig` (`update/sshsig.rs`, namespace `shale-addon/<id>/<ver>/<target>`),
    listed in a signed `addons.json` whose version only goes up and that expires. **Index-only install:**
-   Settings → Extensions lists the packages of the signed index; there is no install from a file or a URL.
+   Settings → Add-ons (changed 2026-12-04, was Extensions) lists the packages of the signed index; there is no install from a file or a URL.
    **First-party only:** only the owner's key signs packages; no third-party extensions for now.
    Extensions are built from the same tag as Shale and **update together with the app**.
 9. **A vault that needs a missing extension.** Archived notes stay plain Markdown. Deep links
    (`shale://source/<id>/...`) and saved tabs show "needs extension X" with an install button. The
    vault records the extensions it uses in a **`requires` list** in `.shale/settings.json`, so a second
    device offers them. Nothing installs without a click.
-10. **Naming.** The installable packages are called **"extensions"** in user-facing text (Settings →
-    Extensions) and in the specs and comments of this epic. The vault folder stays `addons/` (ADR-0058),
+10. **Naming (changed 2026-12-04, see below: user-facing text says "add-ons").** The installable packages
+    were called **"extensions"** in user-facing text (Settings → Extensions) and in the specs and comments of this epic. The vault folder stays `addons/` (ADR-0058),
     and so do the package file names and the `addons.json` index. The folder below it for a new extension
     comes from the manifest as the default and the person can rename it in Settings.
 11. **macOS.** There is no Apple Developer ID for now. On macOS the first-party helpers ship **only
@@ -127,8 +128,12 @@ name (ADR-0058).
     6. Mastodon and Bluesky;
     7. CalDAV;
     8. mail;
-    9. Paperless-ngx (#870) and other new sources are written against the protocol from the start;
-    10. the engines (Typst, LaTeX templates) and sinks (git sync, site publish).
+    9. Paperless-ngx (#870) and other new sources are written against the protocol from the start
+       (changed 2026-12-04: it is being built in the core today, so this step moves the existing code,
+       #1025);
+    10. the engines (Typst, LaTeX templates) and sinks (git sync, XWiki export, site publish); the
+       importer DokuWiki (changed 2026-12-04, see below). Each source becomes its own crate in the step
+       that moves it.
 
     There is **no size measurement before acceptance** (#842 measures later).
 15. **No code until the owner gives the go** (#810). This record and its rows change no behaviour.
@@ -169,7 +174,7 @@ record is about **how an extension's code is packaged, started and talked to**. 
 ## Decisions of 2026-12-01
 
 The owner's answers to the 20 open questions (the "Owner decision" comment on #810, 2026-12-01). This
-record stays **Proposed**; the owner accepts it separately. Where an answer differs from the
+record was **Proposed** then and is Accepted now. Where an answer differs from the
 recommendation, it says so.
 
 1. **Boundary:** helper programs over the protocol, and nothing else. No WASM tier and no native dynamic
@@ -220,3 +225,36 @@ recommendation, it says so.
 
 Also decided with the Mermaid record (ADR-0057, #738): Mermaid stays in the core for good and is never
 an extension.
+
+## Decisions of 2026-12-04
+
+The owner's decisions on #1044, #1045, #1026 and #1042. This record is **Accepted**. They change decisions 3, 6, 8, 10 and 14 above as marked there.
+
+a. **Wording (replaces decision 10).** In user-facing text the installable packages are **add-ons**
+   (Settings → Add-ons), matching the vault folder `addons/`, the package names `shale-addon-*` and
+   `addons.json`. The web clipper (the browser extension, #427) is called the **browser extension**.
+   This record's own prose may keep "extension" where it means the technical concept; user-facing text,
+   settings and messages say "add-on". Decision 8's "Settings → Extensions" is now Settings → Add-ons.
+b. **git is a core service.** File history (`src/history` uses `gitsync::history`), the PDF export, the
+   vault state and others use git. The core keeps running git (confined), file history, the ignore
+   rules, LFS pointers, the git lock (`hold_git`), credentials and askpass, trust, install and detect,
+   and the **history purge** (`gitsync::purge`). Moving the purge into the git sync add-on later needs
+   an argument for why the core may give up rewriting its own local history.
+c. **git sync is an add-on** (a sink) built on the core git service, because people with NFS or NAS
+   storage back up in other ways (#1026). **Site publish** is an add-on that uses the core git service,
+   not git sync. **XWiki export** (ADR-0062, #864) and **DokuWiki import** are add-ons (a sink and an
+   importer). Decision 6 (scope) and step 10 of decision 14 are adjusted accordingly.
+d. **No add-on depends on another add-on**, at run time or compile time (#1044). An add-on depends only
+   on the core's API and on `shale-source-protocol`. There is no general shared util crate. Shared code
+   is split three ways:
+   - UI helpers live in the host only, since Shale draws all UI;
+   - pure data and wire-format helpers (no I/O, no state) go into `shale-source-protocol`, which does no
+     I/O and depends on no Shale crate (a guard test checks this), or stay in the host;
+   - services with power or state go through the add-on API.
+e. **One crate per add-on**, with its own tests and test stacks. Landings test only the affected crates,
+   except that a change to the core or the protocol, a release, and the weekly run test everything
+   (#1045). Each source becomes a crate in the migration step that moves it.
+f. **Paperless-ngx (step 9, #1025)** is being built in the core today, so step 9 moves the existing code
+   rather than writing it fresh.
+g. **ADR-0065 is accepted.** Decision 3's host-opened connections are its protocol-channel transport
+   (#1030).

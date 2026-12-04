@@ -39,7 +39,7 @@ impl Vault {
 }
 
 fn place() -> Vec<Place> {
-    vec![Place { account: "Work".into(), folder: "Zammad-Tickets".into() }]
+    vec![Place { account: "Work".into(), folder: "Zammad-Tickets".into(), ..Default::default() }]
 }
 
 fn on(action: ZammadAction) -> CacheRetention {
@@ -112,6 +112,23 @@ fn zam_048_anonymize_keeps_the_ticket_and_replaces_the_people_by_stable_pseudony
     assert!(!v.root().join("Zammad-Tickets/data/2024/01/100 files").exists(), "its files went to the trash");
     // a second run has nothing left to anonymize, and the note is not due again
     assert_eq!(run(&v.root(), &place(), &v.state(), &on(ZammadAction::Anonymize), NOW), Ok(Freed::default()));
+}
+
+// spec: ZAM-048, ZAM-056
+#[test]
+fn zam_048_the_links_to_the_contact_notes_of_the_people_become_pseudonyms_too_and_no_link_stays() {
+    let max = "[[addons/Zammad-Kontakte/2026/10/Max Mustermann|Max Mustermann]]";
+    let julia = "[[addons/Zammad-Kontakte/2026/10/Julia Agent|Julia Agent]]";
+    let text = note_text(7, "100", "2024-01-06T10:00:00Z")
+        .replace("customer: Max Mustermann", &format!("customer: \"{max}\""))
+        .replace("owner: Julia Agent", &format!("owner: \"{julia}\""))
+        .replace("people: [Max Mustermann, Julia Agent]", &format!("people: [\"{max}\", \"{julia}\"]"));
+    let out = anonymize(&text, "salt", "2026-11-30");
+    for gone in ["Max Mustermann", "Julia Agent", "Zammad-Kontakte", "[[addons"] {
+        assert!(!out.contains(gone), "{gone} is still in:\n{out}");
+    }
+    let p = pseudonym("salt", "Max Mustermann");
+    assert!(out.contains(&format!("customer: \"{p}\"")) && out.contains(&format!("Hallo, ich bin {p}")), "{out}");
 }
 
 // spec: ZAM-049
@@ -216,7 +233,59 @@ fn zam_045_the_places_are_below_the_addons_folder_and_an_account_whose_folder_is
     let entry = |name: &str, folder: &str| crate::zammad::account::ZammadAccountEntry { account: crate::zammad::account::ZammadAccount { name: name.into(), folder: folder.into(), ..Default::default() }, secret: Default::default() };
     let accounts = [entry("A", ""), entry("B", "Tickets/B"), entry("C", "../out")];
     let got = places(&v.root(), &crate::vault_state::VaultSettings::default(), &accounts);
-    assert_eq!(got, [Place { account: "A".into(), folder: "addons/Zammad-Tickets".into() }, Place { account: "B".into(), folder: "addons/Tickets/B".into() }]);
+    assert_eq!(
+        got,
+        [Place { account: "A".into(), folder: "addons/Zammad-Tickets".into(), contacts: "addons/Zammad-Kontakte".into() }, Place { account: "B".into(), folder: "addons/Tickets/B".into(), contacts: "addons/Zammad-Kontakte".into() }]
+    );
+}
+
+// spec: ZAM-046, ZAM-048
+#[test]
+fn zam_048_a_contact_with_no_younger_ticket_goes_with_the_retention_and_one_with_a_younger_ticket_stays() {
+    let contact = |id: u64, name: &str| format!("---\ntype: person\nsource: zammad\nzammad-account: Work\nzammad-user-id: {id}\nname: {name}\nemail: x{id}@kunde.example\n---\n\n# {name}\n\n## My notes\n");
+    // the tickets: 100 is old (Max, Julia, linked), 200 is young and names only Julia by a link, 300 is young and names Hans as text
+    let link = |dir: &str, name: &str| format!("\"[[addons/Zammad-Kontakte/{dir}/{name}|{name}]]\"");
+    let ticket = |id: u64, number: &str, updated: &str, customer: &str, owner: &str| {
+        note_text(id, number, updated)
+            .replace("customer: Max Mustermann", &format!("customer: {customer}"))
+            .replace("owner: Julia Agent", &format!("owner: {owner}"))
+            .replace("people: [Max Mustermann, Julia Agent]", &format!("people: [{customer}, {owner}]"))
+    };
+    let setup = || {
+        let v = Vault::new();
+        v.write("addons/Zammad-Tickets/2024/01/100 Alt.md", ticket(1, "100", "2024-01-06T10:00:00.000Z", &link("2024/01", "Max Mustermann"), &link("2024/01", "Julia Agent")).as_bytes());
+        v.write("addons/Zammad-Tickets/2026/11/200 Neu.md", ticket(2, "200", "2026-11-15T10:00:00.000Z", &link("2024/01", "Julia Agent"), &link("2024/01", "Julia Agent")).as_bytes());
+        v.write("addons/Zammad-Tickets/2026/11/300 Neu.md", ticket(3, "300", "2026-11-16T10:00:00.000Z", "Hans Moved", "Hans Moved").as_bytes());
+        v.write("addons/Zammad-Kontakte/2024/01/Max Mustermann.md", contact(5, "Max Mustermann").as_bytes());
+        v.write("addons/Zammad-Kontakte/2024/01/Julia Agent.md", contact(7, "Julia Agent").as_bytes());
+        // a note the person moved: its link in the ticket is the old path, so it is named by its name
+        v.write("addons/Zammad-Kontakte/Mine/Hans.md", contact(9, "Hans Moved").as_bytes());
+        // another account's contact, and a contact note that is not a Zammad one, are not touched
+        v.write("addons/Zammad-Kontakte/2024/01/Other.md", contact(11, "Other Person").replace("zammad-account: Work", "zammad-account: Else").as_bytes());
+        v.write("addons/Zammad-Kontakte/2024/01/Mine.md", "---\ntype: person\nname: Mine\n---\n".as_bytes());
+        v
+    };
+    let places = vec![Place { account: "Work".into(), folder: "addons/Zammad-Tickets".into(), contacts: "addons/Zammad-Kontakte".into() }];
+    let book = |v: &Vault, rel: &str| v.root().join("addons/Zammad-Kontakte").join(rel).exists();
+    for action in [ZammadAction::Delete, ZammadAction::Anonymize] {
+        let v = setup();
+        // what it would touch is counted before the yes: ticket 100 and Max (3 tickets and 3 contacts of the account)
+        let s = survey(&v.root(), &places, Some((12, action)), NOW);
+        assert_eq!((s.entries, s.due), (3 + 3, 2), "{action:?}");
+        let freed = run(&v.root(), &places, &v.state(), &on(action), NOW).unwrap();
+        assert_eq!(freed.entries, 2, "{action:?}: the old ticket and the contact only it named");
+        assert!(!book(&v, "2024/01/Max Mustermann.md"), "{action:?}: no younger ticket names Max");
+        assert!(v.root().join(".trash").exists() && walk(&v.root().join(".trash")).iter().any(|p| p.ends_with("Max Mustermann.md")), "to the vault's trash");
+        assert!(book(&v, "2024/01/Julia Agent.md"), "a younger ticket links Julia");
+        assert!(book(&v, "Mine/Hans.md"), "a younger ticket names Hans, though the person moved the note");
+        assert!(book(&v, "2024/01/Other.md") && book(&v, "2024/01/Mine.md"), "another account's note and an own note stay");
+        // and nothing is left to do: the second run frees nothing
+        assert_eq!(run(&v.root(), &places, &v.state(), &on(action), NOW).unwrap().entries, 0);
+    }
+    // off or unconfirmed: no contact is touched
+    let v = setup();
+    assert_eq!(run(&v.root(), &places, &v.state(), &CacheRetention::default(), NOW), Ok(Freed::default()));
+    assert!(book(&v, "2024/01/Max Mustermann.md"));
 }
 
 const PNG: &str = "Zammad-Tickets/data/2024/01/100 files/1-2-plan.png";
