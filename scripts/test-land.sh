@@ -349,7 +349,7 @@ PASSED="$LANDDIR/passed-trees.tsv"
 branch f34a f34a.txt a
 bash "$LAND" --check-only f34a > "$TMP/f34.out" 2>&1
 check "forge_034: a passing --check-only ran the checks and recorded its tree, flags, time, branch and commit" 'f34_ran 1 && rec=$(tail -n 1 "$PASSED") && [ "$(printf "%s" "$rec" | cut -f1 | grep -Ec "^[0-9a-f]{40}$")" = 1 ] && [ "$(printf "%s" "$rec" | cut -f2,3,5 | tr "\t" " ")" = "no yes f34a" ] && [ "$(printf "%s" "$rec" | cut -f4 | grep -Ec "^[0-9]+$")" = 1 ] && [ "$(printf "%s" "$rec" | cut -f6 | grep -Ec "^[0-9a-f]{40}$")" = 1 ]'
-check "forge_034: a full --check-only wrote last-check.tsv" '[ "$(cat "$LANDDIR/last-check.tsv")" = "$(printf "f34a\tno\tyes")" ]'
+check "forge_034: a full --check-only wrote last-check.tsv" '[ "$(cut -f1-3 "$LANDDIR/last-check.tsv")" = "$(printf "f34a\tno\tyes")" ] && [ "$(cut -f4 "$LANDDIR/last-check.tsv" | grep -Ec "^[0-9a-f]{40}$")" = 1 ]'
 before=$(git rev-parse origin/main)
 expect "forge_034: the landing of the same tree skips the checks and says so" 0 "-- SKIPPED: the checks: the merged tree " f34a
 check "forge_034: the skipped landing ran no check, names the branch and the option, pushed, and has the step in its history" 'f34_ran 1 && printf "%s" "$OUT" | grep -Fq "passed --check-only of f34a 0 min ago (FORGE-034; --recheck runs them anyway)" && ! main_is $before && hist_is landed f34a "" && last_hist | tr "\t" "\n" | grep -Eq "^checks skipped: same tree passed \(FORGE-034\)=[0-9]+$"'
@@ -420,7 +420,7 @@ chmod +x "$FAKE4/cargo" "$FAKE4/real-server"
 branch f34r f34r.txt r
 PATH="$FAKE4:$PATH" LAND_CHECK_CMD=$'cargo nextest run\nreal-server suites podman' bash "$LAND" --check-only f34r > "$TMP/f34.out" 2>&1
 lines=$(grep -c "f34r" "$PASSED")
-check "forge_034: the failed check recorded no tree, but its flags" '[ "$lines" = 0 ] && [ "$(cat "$LANDDIR/last-check.tsv")" = "$(printf "f34r\tno\tyes")" ]'
+check "forge_034: the failed check recorded no tree, but its flags" '[ "$lines" = 0 ] && [ "$(cut -f1-3 "$LANDDIR/last-check.tsv")" = "$(printf "f34r\tno\tyes")" ]'
 : > "$FAKE_REC"
 PATH="$FAKE4:$PATH" FAKE_SUITE=pass LAND_ENV_TESTS_SH="$TMP/fake-env-tests.sh" expect "forge_034: --rerun-failed clears the records" 0 "all checks passed; nothing was pushed" --rerun-failed f34r
 check "forge_034: the rerun that left no record recorded the tree with the flags of the full check" '[ "$(grep -vc "^#" "$LANDDIR/failed-steps.txt")" = 0 ] && [ "$(tail -n 1 "$PASSED" | cut -f2,3,5 | tr "\t" " ")" = "no yes f34r" ]'
@@ -432,6 +432,15 @@ branch f34s f34s.txt s
 PATH="$FAKE4:$PATH" LAND_CHECK_CMD=$'cargo nextest run\nfalse' bash "$LAND" --check-only f34s > "$TMP/f34.out" 2>&1
 PATH="$FAKE4:$PATH" bash "$LAND" --rerun-failed f34s > "$TMP/f34.out" 2>&1
 check "forge_034: a rerun after which a failed step is still recorded records no tree" '! grep -Fq "f34s" "$PASSED"'
+# a rerun of another tree (origin/main moved after the full check) records nothing, so the landing runs its checks
+branch f34t f34t.txt t
+PATH="$FAKE4:$PATH" LAND_CHECK_CMD=$'cargo nextest run\nreal-server suites podman' bash "$LAND" --check-only f34t > "$TMP/f34.out" 2>&1
+git fetch -q origin && git checkout -q --detach origin/main && printf 'y\n' > f34y.txt && git add f34y.txt && git commit -qm "f34y (Refs #1)" && git push -q origin HEAD:main
+PATH="$FAKE4:$PATH" FAKE_SUITE=pass LAND_ENV_TESTS_SH="$TMP/fake-env-tests.sh" expect "forge_034: the rerun of another tree passes" 0 "all checks passed; nothing was pushed" --rerun-failed f34t
+check "forge_034: a rerun of another tree records nothing" '! grep -Fq "f34t" "$PASSED"'
+n=$(f34_runs)
+expect "forge_034: the landing after that rerun runs its checks" 0 "landed f34t" f34t
+check "forge_034: and did not skip them" 'f34_ran $((n + 1)) && ! printf "%s" "$OUT" | grep -Fq "SKIPPED: the checks"'
 unset F34_COUNT
 export LAND_CHECK_CMD=true
 

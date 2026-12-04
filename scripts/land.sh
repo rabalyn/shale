@@ -24,8 +24,8 @@
 # podman suites of `failed-suites.txt`, then updates the files; other failed steps (fmt, clippy, …) are
 # listed, not run again: fix them and run --check-only. It needs the record of the same branch.
 #
-# The same tree is not checked twice (FORGE-034, #1047): a passing --check-only (and a --rerun-failed after which no failure
-# is recorded any more) appends the merged tree's hash, its flags (--release, env tests) and the time to
+# The same tree is not checked twice (FORGE-034, #1047): a passing --check-only (and a --rerun-failed of the same merged tree after which
+# no failure is recorded any more) appends the merged tree's hash, its flags (--release, env tests) and the time to
 # `<git dir>/land/passed-trees.tsv` (last 50 lines). A landing whose merge has the same tree, flags at least as strict and a
 # record younger than LAND_PASSED_MAX_AGE seconds (default 43200, 12 h: some tests depend on the date) skips the checks, says so
 # and still makes the lines-of-code report, merges and pushes. --recheck runs the checks anyway.
@@ -736,14 +736,17 @@ record_passed_tree() { # branch release env
   } 2>/dev/null || true
 }
 # A --rerun-failed that passed and left no failure recorded makes the tree good as well, with the flags of the full check
-# that made the records (last-check.tsv: branch, release, env); nothing when that was another branch.
+# that made the records (last-check.tsv: branch, release, env, merged tree), but only when the rerun merged that same tree:
+# a rerun re-runs just the failed tests, so for another tree (origin/main or the branch moved) the rest was never checked.
+# Nothing is recorded for another branch, another tree or an old file without the tree.
 record_rerun_tree() { # branch
-  local lb lr le f
+  local lb lr le lt f
   for f in "$FAILED_TESTS" "$FAILED_SUITES" "$FAILED_STEPS"; do
     ! command grep -qv '^#' "$f" 2>/dev/null || return 0
   done
-  IFS=$'\t' read -r lb lr le < "$LAST_CHECK" 2>/dev/null || return 0
+  IFS=$'\t' read -r lb lr le lt < "$LAST_CHECK" 2>/dev/null || return 0
   [ "$lb" = "$1" ] || return 0
+  [ -n "$lt" ] && [ "$lt" = "$(git -C "$WT" rev-parse 'HEAD^{tree}' 2>/dev/null)" ] || return 0
   record_passed_tree "$1" "$lr" "$le"
 }
 # Whether the merged tree in $WT passed before, strictly enough and recently enough: prints "<age in seconds><TAB><branch>".
@@ -804,7 +807,7 @@ for b in "${BRANCHES[@]}"; do
       begin_step "checks skipped: same tree passed (FORGE-034)"
       end_step 0
     else
-      [ "$MODE" != check ] || { printf '%s\t%s\t%s\n' "$b" "$RELEASE" "$ENV_TESTS" > "$LAST_CHECK"; } 2>/dev/null || true
+      [ "$MODE" != check ] || { printf '%s\t%s\t%s\t%s\n' "$b" "$RELEASE" "$ENV_TESTS" "$(git -C "$WT" rev-parse 'HEAD^{tree}')" > "$LAST_CHECK"; } 2>/dev/null || true
       (cd "$WT" && checks "$base") || checks_ok=no
     fi
   fi
