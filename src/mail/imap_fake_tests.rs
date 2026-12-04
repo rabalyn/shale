@@ -976,7 +976,7 @@ mod tests {
         (cc.negotiated_key_exchange_group().unwrap().name(), sc.negotiated_key_exchange_group().unwrap().name(), cc.handshake_kind())
     }
 
-    // spec: MAIL-026
+    // spec: MAIL-250
     #[test]
     fn tls_prefers_the_hybrid_post_quantum_key_exchange() {
         let (c, s, kind) = handshake(test_tls_config(server_cert()), server_config());
@@ -986,7 +986,7 @@ mod tests {
         assert_eq!(s, rustls::NamedGroup::X25519MLKEM768);
     }
 
-    // spec: MAIL-026
+    // spec: MAIL-250
     #[test]
     fn tls_falls_back_to_x25519_when_the_server_lacks_the_hybrid_group() {
         let (cert, key) = certified();
