@@ -691,6 +691,8 @@ fn ext_068_the_helper_policy_keeps_its_data_folder_and_nothing_else() {
     assert_eq!(p.kept, vec![data.clone()], "the data folder alone is kept");
     assert!(p.kept.iter().all(|k| p.write.contains(k)), "a kept folder is a write folder too");
     assert!(!p.read.iter().any(|r| r == Path::new("/Volumes")), "no other drives");
+    assert!(p.macos_helper, "the macOS profile is the narrow one (EXT-079)");
+    assert!(!super::base(Path::new("tool")).macos_helper, "no other program has it");
 }
 
 // spec: EXT-069

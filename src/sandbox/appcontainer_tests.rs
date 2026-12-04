@@ -248,16 +248,87 @@ fn sec_060_a_command_line_is_quoted_so_the_program_reads_the_same_arguments_back
 // spec: SEC-060
 #[test]
 fn sec_060_the_lease_of_a_run_is_kept_until_no_live_run_holds_the_path_and_survives_its_file() {
-    let lease = Lease { pid: 4242, started: 133_000_000_000_000_000, paths: vec![PathBuf::from("/c/Users/ann/AppData/Local/Pandoc"), PathBuf::from("/c/temp/work")] };
+    let lease = Lease { profile: PROFILE.into(), pid: 4242, started: 133_000_000_000_000_000, paths: vec![PathBuf::from("/c/Users/ann/AppData/Local/Pandoc"), PathBuf::from("/c/temp/work")] };
     assert_eq!(Lease::parse(&lease.render()), Some(lease.clone()), "what is written is read back");
     assert_eq!(lease.file_name(), "4242-133000000000000000.lease");
-    for bad in ["", "shale-lease 2\npid 1\nstarted 1\n", "shale-lease 1\npid x\nstarted 1\n", "shale-lease 1\npid 1\nstarted 1\nfoo bar\n", "shale-lease 1\npid 1\n"] {
+    for bad in [
+        "",
+        "shale-lease 3\nprofile Shale.Confined\npid 1\nstarted 1\n",
+        "shale-lease 2\npid 1\nstarted 1\n",
+        "shale-lease 2\nprofile \npid 1\nstarted 1\n",
+        "shale-lease 1\npid x\nstarted 1\n",
+        "shale-lease 1\npid 1\nstarted 1\nfoo bar\n",
+        "shale-lease 1\npid 1\n",
+    ] {
         assert_eq!(Lease::parse(bad), None, "{bad:?}");
     }
-    let other = Lease { pid: 7, started: 1, paths: vec![PathBuf::from("/C/USERS/ann/appdata/local/pandoc/")] };
+    let other = Lease { profile: PROFILE.into(), pid: 7, started: 1, paths: vec![PathBuf::from("/C/USERS/ann/appdata/local/pandoc/")] };
     assert_eq!(releasable(&lease, &[]), lease.paths, "alone, everything comes off");
     assert_eq!(releasable(&lease, std::slice::from_ref(&other)), vec![PathBuf::from("/c/temp/work")], "a path another live run holds stays, however it is spelt");
-    assert!(releasable(&lease, &[other, Lease { pid: 8, started: 2, paths: vec![PathBuf::from("/c/temp/work")] }]).is_empty());
+    assert!(releasable(&lease, &[other, Lease { profile: PROFILE.into(), pid: 8, started: 2, paths: vec![PathBuf::from("/c/temp/work")] }]).is_empty());
+}
+
+// spec: EXT-078
+#[test]
+fn ext_078_a_lease_records_its_profile_and_only_a_lease_of_the_same_profile_keeps_a_permission() {
+    let paths = vec![PathBuf::from("/c/tools/bin")];
+    let mail = Lease { profile: "Shale.Addon.mail".into(), pid: 1, started: 1, paths: paths.clone() };
+    assert_eq!(Lease::parse(&mail.render()), Some(mail.clone()), "the profile comes back");
+    assert!(mail.render().contains("\nprofile Shale.Addon.mail\n"));
+    // a lease of before the profile per extension had the one profile
+    assert_eq!(Lease::parse("shale-lease 1\npid 5\nstarted 6\npath /c/x\n"), Some(Lease { profile: PROFILE.into(), pid: 5, started: 6, paths: vec![PathBuf::from("/c/x")] }));
+    let same = Lease { pid: 2, ..mail.clone() };
+    let other_addon = Lease { profile: "Shale.Addon.rss".into(), pid: 3, ..mail.clone() };
+    let shared = Lease { profile: PROFILE.into(), pid: 4, ..mail.clone() };
+    assert!(releasable(&mail, &[same]).is_empty(), "a live run of the same extension holds the permission");
+    assert_eq!(releasable(&mail, &[other_addon, shared]), paths, "the permissions of other SIDs on the same path do not keep this SID's: they come off");
+}
+
+// spec: EXT-078
+#[test]
+fn ext_078_every_extension_has_a_profile_of_its_own_and_other_programs_keep_the_shared_one() {
+    assert_eq!(addon_profile_name("mail").unwrap(), "Shale.Addon.mail");
+    assert_ne!(addon_profile_name("mail").unwrap(), addon_profile_name("rss").unwrap());
+    let longest = "a".repeat(PROFILE_NAME_MAX - ADDON_PROFILE_PREFIX.len());
+    assert_eq!(addon_profile_name(&longest).unwrap().len(), PROFILE_NAME_MAX, "the longest name the system takes");
+    assert!(addon_profile_name(&format!("{longest}a")).is_err(), "a longer one is refused, not cut short");
+    for bad in ["", "Mail", "a.b", "a b", "..", "a/b", "ä"] {
+        assert!(addon_profile_name(bad).is_err(), "{bad:?}");
+    }
+    assert!(addon_profile_name("mail").unwrap().chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)), "only what a profile name may have");
+    let data = Path::new("/d/shale/addons/mail");
+    assert_eq!(profile_of(&extension_policy(data, false, vec![])).unwrap(), "Shale.Addon.mail");
+    assert_eq!(profile_of(&Policy::default()).unwrap(), PROFILE, "a program without a kept folder keeps the shared profile");
+    let two = Policy { kept: vec![PathBuf::from("/d/shale/addons/mail"), PathBuf::from("/d/shale/addons/rss")], write: vec![PathBuf::from("/d/shale/addons/mail"), PathBuf::from("/d/shale/addons/rss")], ..Policy::default() };
+    assert!(profile_of(&two).is_err(), "two extensions in one program have no single profile");
+}
+
+// spec: EXT-078
+#[test]
+fn ext_078_the_trampoline_runs_only_in_the_profile_of_the_folder_it_keeps() {
+    let (mail, rss) = (vec![PathBuf::from("/d/shale/addons/mail")], vec![PathBuf::from("/d/shale/addons/rss")]);
+    assert_eq!(check_profile("Shale.Addon.mail", &mail).unwrap(), "Shale.Addon.mail");
+    assert!(check_profile("Shale.Addon.rss", &mail).is_err(), "another extension's profile for this folder");
+    assert!(check_profile("Shale.Addon.mail", &rss).is_err());
+    assert!(check_profile(PROFILE, &mail).is_err() && check_profile("", &mail).is_err(), "the shared profile for an extension's folder");
+    assert!(check_profile("Shale.Addon.mail", &[]).is_err(), "an extension's profile with no folder of it");
+    assert_eq!(check_profile("", &[]).unwrap(), PROFILE, "no profile named means the shared one");
+    assert_eq!(check_profile(PROFILE, &[]).unwrap(), PROFILE);
+    assert!(check_profile("", &[mail[0].clone(), rss[0].clone()]).is_err());
+}
+
+// spec: EXT-078
+#[test]
+fn ext_078_a_policy_that_has_no_profile_is_refused_by_the_decision() {
+    let pc = Pc::new("ac-addon-profile");
+    let root = pc.p("data");
+    let long = format!("data/shale/addons/{}", "a".repeat(60));
+    let (data, long_data) = (pc.p("data/shale/addons/mail"), pc.p(&long));
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&long_data).unwrap();
+    let exe = pc.file("tools/ffmpeg/bin/shale-source-mail.exe");
+    let mode = mode_in(&pc, &extension_policy(&long_data, false, vec![]), &exe, Some(&root), &|_| true);
+    assert!(matches!(&mode, Mode::Unconfined { why } if why.contains("too long")), "{mode:?}");
 }
 
 // spec: SEC-060

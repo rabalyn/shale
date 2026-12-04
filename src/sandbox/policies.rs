@@ -296,6 +296,8 @@ pub fn extension_helper(exe: &Path, data: &Path, network: bool, ports: &[u16]) -
     p.write.push(data.clone());
     // on Windows the container's permission on this folder is kept for good, not given and taken off per run (EXT-068)
     p.kept.push(data);
+    // on macOS the narrow profile: a list of Mach services and the network outbound only (EXT-079)
+    p.macos_helper = true;
     p.network = network;
     p.ports = if network { ports.to_vec() } else { Vec::new() };
     p.env = Env::Clean(Vec::new());
