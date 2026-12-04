@@ -166,7 +166,7 @@ impl ShaleApp {
     /// file only when exactly one file of the vault has that name; with no vault open, none does).
     fn chat_files_env(&mut self) {
         use crate::chat::composer::attach;
-        let mut private_folders: Vec<String> = crate::site_export::rules::private_folders(&self.vdata.settings).into_iter().map(|(dir, _)| dir).collect();
+        let mut private_folders: Vec<String> = crate::publish_rules::rules::private_folders(&self.vdata.settings).into_iter().map(|(dir, _)| dir).collect();
         // the chat folder is below the addons folder (ADDON-002); a vault not moved yet may hold its notes in the folder the setting names as before
         let old = crate::import::clean_folder(&self.cfg.chat_archive_folder).ok().map(|p| crate::vault::rel_to_string(&p));
         let archive_folder = match self.vault.as_ref().map(|v| crate::addons::source_path(&v.root, &self.vdata.settings, crate::source_folders::Source::Chat, &self.cfg.chat_archive_folder)) {

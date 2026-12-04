@@ -578,7 +578,7 @@ fn every_kind_of_the_tuda_set_writes_the_rich_note() {
 // spec: TEX-008
 #[test]
 fn blocks_are_found_line_by_line_by_the_rules_of_the_reading_view() {
-    use super::blocks::{parse, Block, Item, QuoteLine};
+    use crate::pdf::blocks::{parse, Block, Item, QuoteLine};
     let blocks = parse("---\nfront: matter\n---\n# H\npara one\npara two\n\n\t- tabbed\n    - four spaces\n> > deep\n>shallow\n***\n``` js\ncode\n```\n![[a.png]]\ntext ![[b.png]] inline\n");
     assert!(matches!(&blocks[0], Block::Heading { level: 1, text, line: 3 } if text == "H"), "{blocks:?}");
     assert_eq!(blocks[1], Block::Para(vec!["para one".into(), "para two".into()]));
@@ -847,7 +847,7 @@ fn a_page_break_marker_is_a_newpage_once_and_the_html_is_not_written() {
         assert!(!t.contains("\\newpage") && !t.contains("<div"), "{kind}: {t}");
     }
     // the block is a block of its own that ends a paragraph
-    use super::blocks::{parse, Block};
+    use crate::pdf::blocks::{parse, Block};
     let blocks = parse(&format!("a\n{BREAK}\nb\n"));
     assert_eq!(blocks, [Block::Para(vec!["a".into()]), Block::PageBreak, Block::Para(vec!["b".into()])]);
 }
@@ -875,8 +875,8 @@ fn an_alignment_wrapper_is_a_center_or_flushright_environment_and_the_html_is_no
         assert!(!t.contains("\\begin{center}") && !t.contains("flushright") && !t.contains("<div"), "{kind}: {t}");
     }
     // the blocks
-    use super::blocks::{parse, Block};
     use crate::markdown::Align;
+    use crate::pdf::blocks::{parse, Block};
     let blocks = parse("a\n<div align=\"center\">\nb\n</div>\nc\n");
     assert_eq!(blocks, [Block::Para(vec!["a".into()]), Block::AlignStart(Align::Center), Block::Para(vec!["b".into()]), Block::AlignEnd(Align::Center), Block::Para(vec!["c".into()])]);
 }

@@ -3,7 +3,7 @@
 
 use super::packages::{Entry, Fetch, PackageRef, Store};
 use crate::digest::sha256_hex;
-use crate::pdf::tex::archive_tests::{tar_entry, tar_gz};
+use crate::unpack_tests::{tar_entry, tar_gz};
 use std::sync::atomic::AtomicBool;
 use test_dir::TestDir;
 

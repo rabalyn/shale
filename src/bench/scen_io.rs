@@ -108,8 +108,8 @@ fn pdf_render(fx: &mut Fixtures) -> Body {
 fn tex_blocks(fx: &mut Fixtures) -> Body {
     let text = fx.long_text(Size::Large);
     Box::new(move || {
-        black_box(crate::pdf::tex::blocks::parse(&text));
-        black_box(crate::pdf::tex::blocks::footnote_texts(&text));
+        black_box(crate::pdf::blocks::parse(&text));
+        black_box(crate::pdf::blocks::footnote_texts(&text));
     })
 }
 

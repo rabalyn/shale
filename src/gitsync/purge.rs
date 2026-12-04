@@ -96,7 +96,7 @@ pub fn file_path(p: &str, media: &MediaFolder, addons: &str) -> Option<PathBuf> 
 /// The addons folder of the vault at `vault` as a vault-relative path (what [`file_path`] takes), from its settings; empty when
 /// the setting is no usable folder name.
 pub fn addons_of(vault: &Path) -> String {
-    let settings = crate::site_export::rules::read_settings(vault).unwrap_or_default();
+    let settings = crate::publish_rules::rules::read_settings(vault).unwrap_or_default();
     crate::addons::path::check_addons_name(&settings.addons_folder).ok().map(|p| crate::vault::rel_to_string(p.as_path())).unwrap_or_default()
 }
 

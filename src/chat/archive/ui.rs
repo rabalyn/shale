@@ -79,7 +79,7 @@ pub fn message_menu(ui: &mut Ui, e: &EventItem, in_thread: bool, menu: &MenuCx, 
         acts.push(if whole { Act::SaveSelection } else { Act::Save { event: e.event_id.clone(), in_thread } });
     }
     if let Some(a) = super::save::attachment_of(e) {
-        if item(ui, "menu-attachment", &format!("Save {} to vault", crate::social::feed_ui::short(&a.name, 30))) {
+        if item(ui, "menu-attachment", &format!("Save {} to vault", crate::ui_text::short(&a.name, 30))) {
             acts.push(Act::Attachment { event: e.event_id.clone(), in_thread });
         }
     }

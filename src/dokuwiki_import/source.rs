@@ -5,7 +5,7 @@
 //! limit. Nothing here writes to the vault.
 
 use super::names::Names;
-use crate::pdf::tex::archive::{self, Limits};
+use crate::unpack::{self as archive, Limits};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

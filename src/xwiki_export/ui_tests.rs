@@ -189,7 +189,7 @@ fn xwiki_044_the_page_counts_the_notes_the_rules_choose_lists_them_and_says_what
     assert!(!t.shows("Hidden.md"), "the note's own xwiki: false wins");
     // the list is the plan's: the same notes
     let listed: Vec<String> = t.app.xwiki_choice().chosen.iter().map(|p| crate::vault::rel_to_string(p)).collect();
-    let settings = crate::site_export::rules::read_settings(&t.vault).unwrap();
+    let settings = crate::publish_rules::rules::read_settings(&t.vault).unwrap();
     let vault = crate::vault::Vault::open(&t.vault).unwrap();
     let planned: Vec<String> = super::plan::build(&vault, &settings).unwrap().pages.iter().map(|p| crate::vault::rel_to_string(&p.note)).collect();
     assert_eq!(listed, planned);

@@ -281,7 +281,7 @@ pub fn mime_of(name: &str, head: &[u8]) -> String {
 /// How the personal-data check is told about the vault (CHAT-526).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CheckEnv {
-    /// the vault's folders of personal data (the address books, the Zammad folder): [`crate::site_export::rules::private_folders`]
+    /// the vault's folders of personal data (the address books, the Zammad folder): [`crate::publish_rules::rules::private_folders`]
     pub private_folders: Vec<String>,
     /// `chat_archive_folder` below the addons folder (and as the setting says, for a vault not moved yet): every note below it is the chat archive
     pub archive_folder: String,

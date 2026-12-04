@@ -69,7 +69,7 @@ pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions) 
     let flat = markdown::export_prep::prepare_for_export(&web.text);
     let mut warnings = web.warnings;
     // the bibliography of the note, else the vault's default: the files are one `.bib` for the compile
-    let (bib, messages) = crate::pdf::tex::thesis::load_bib(vault, Some((rel, text)), &opts.thesis.default_bibliography, false);
+    let (bib, messages) = crate::bibliography::load::load_bib(vault, Some((rel, text)), &opts.thesis.default_bibliography, false);
     warnings.extend(messages);
     let bib_text = bib.as_ref().map(|b| b.files().iter().map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned()).collect::<Vec<_>>().join("\n"));
     let dir = vault.abs(rel).parent().map(Path::to_path_buf).unwrap_or_else(|| vault.root.clone());

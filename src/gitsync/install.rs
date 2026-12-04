@@ -9,9 +9,9 @@ use super::managed::{self, Installed, MANIFEST};
 use super::sources::{self, Kind, Part, Plan, Platform, Sources};
 use crate::digest::sha256_hex;
 use crate::download::{self, Request};
-use crate::pdf::tex::archive::{extract_with, Limits};
 use crate::pdf::tex::compile::WorkDir;
 use crate::pdf::tex::proc::{self, Ending};
+use crate::unpack::{extract_with, Limits};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,7 +25,7 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// What an archive may unpack to (MinGit is 96 MB in 378 files).
-const LIMITS: Limits = Limits { total: 512 << 20, file: 128 << 20, entries: crate::pdf::tex::archive::MAX_ENTRIES };
+const LIMITS: Limits = Limits { total: 512 << 20, file: 128 << 20, entries: crate::unpack::MAX_ENTRIES };
 
 /// What a running job tells the window.
 #[derive(Clone, Debug, Default, PartialEq)]

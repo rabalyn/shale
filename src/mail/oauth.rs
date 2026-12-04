@@ -708,7 +708,8 @@ impl crate::mail::imap_sync::AuthFactory for OAuthFactory {
 mod tests {
     use super::*;
     use crate::encoding::base64_encode;
-    use crate::mail::oauth_fake_tests::{http_get, FakeOAuth};
+    use crate::http_test_client::http_get;
+    use crate::mail::oauth_fake_tests::FakeOAuth;
 
     use std::sync::atomic::AtomicBool;
 

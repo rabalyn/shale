@@ -50,7 +50,7 @@ pub(super) fn sample_vault(tag: &str) -> (crate::vault::Vault, test_dir::TestDir
 pub(super) fn guide_sample_vault(tag: &str) -> (crate::vault::Vault, test_dir::TestDir) {
     let (_, dir) = temp_vault(tag, &[]);
     std::fs::create_dir_all(dir.join("Thesis sample")).unwrap();
-    super::archive::copy_folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide/Thesis sample"), &dir.join("Thesis sample")).unwrap();
+    crate::unpack::copy_folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide/Thesis sample"), &dir.join("Thesis sample")).unwrap();
     (crate::vault::Vault::open(&dir).unwrap(), dir)
 }
 

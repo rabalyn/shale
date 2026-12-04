@@ -8,7 +8,7 @@
 //! Wildcards (NAV-023): in notes the whole query is one pattern matched inside a line
 //! (`*` any run of characters, `?` one character, case ignored); in mail and posts each word is
 //! one term of the FTS5 query and every plain word is a prefix, a "phrase" is exact
-//! (`db::fts_query_wild`).
+//! (`fts_query::fts_query_wild`).
 //! Everything is bounded (NAV-024): at most [`Query::limit`] hits per group, and a note search
 //! stops scanning when its group is full.
 //!

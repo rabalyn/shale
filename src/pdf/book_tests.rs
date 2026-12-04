@@ -909,7 +909,7 @@ fn pdf_041_the_built_in_book_has_one_list_of_the_abbreviations_of_all_its_chapte
 fn guide_sample(tag: &str) -> (Vault, test_dir::TestDir) {
     let dir = test_dir::TestDir::with_name(&format!("guide-sample-{tag}"), "vault");
     std::fs::create_dir_all(dir.join("Thesis sample")).unwrap();
-    crate::pdf::tex::archive::copy_folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide/Thesis sample"), &dir.join("Thesis sample")).unwrap();
+    crate::unpack::copy_folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide/Thesis sample"), &dir.join("Thesis sample")).unwrap();
     (Vault::open(&dir).unwrap(), dir)
 }
 

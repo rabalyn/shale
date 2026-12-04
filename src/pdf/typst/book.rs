@@ -11,11 +11,11 @@ use super::writer::{self, BookLinks, Options, Writer};
 use crate::fonts::resolve::Values;
 use crate::markdown::labels::{self, Role as Part};
 use crate::markdown::{self, citations};
+use crate::pdf::blocks::{self, Block, Marker};
 use crate::pdf::book::{self, Item, Nested, Plan};
 use crate::pdf::book_export::Progress;
 use crate::pdf::export::ExportOptions;
 use crate::pdf::export_fonts::Made;
-use crate::pdf::tex::blocks::{self, Block, Marker};
 use crate::thesis::glossary::Glossary;
 use crate::thesis::Lang;
 use crate::vault::{FileKind, Vault};
@@ -160,7 +160,7 @@ fn bibliography(vault: &Vault, plan: &Plan, secs: &[Section], tops: &[Option<Pat
         if !secs.iter().any(|s| s.seg == seg && s.text.contains('@')) {
             continue;
         }
-        let (bib, messages) = crate::pdf::tex::thesis::load_bib_in(vault, top, &opts.thesis.default_bibliography, true, seg);
+        let (bib, messages) = crate::bibliography::load::load_bib_in(vault, top, &opts.thesis.default_bibliography, true, seg);
         warnings.extend(messages);
         for (_, bytes) in bib.iter().flat_map(|b| b.files()) {
             if seen.contains(bytes) {

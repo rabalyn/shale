@@ -7,9 +7,9 @@ use super::client::Client;
 use super::{plan, publish};
 use crate::app::ShaleApp;
 use crate::busy::{self, Cancel, Key};
+use crate::publish_rules::lists::Lists;
+use crate::publish_rules::rules;
 use crate::secret::Secret;
-use crate::site_export::job::Lists;
-use crate::site_export::{plan as site_plan, rules};
 use crate::vault::Vault;
 use crate::vault_state::{PublishSettings, XwikiSettings};
 use std::path::{Path, PathBuf};
@@ -99,7 +99,7 @@ pub struct XwikiState {
     pub(crate) url_text: Option<String>,
     /// The four lists of the rules as text, for the vault `lists.vault`.
     pub lists: Lists,
-    chosen: Option<(ChoiceKey, site_plan::Choice)>,
+    chosen: Option<(ChoiceKey, crate::publish_rules::choice::Choice)>,
     /// The list of the chosen notes is open.
     pub list_open: bool,
 }
@@ -128,12 +128,12 @@ fn now_hhmm() -> String {
 
 impl ShaleApp {
     /// The notes and the held-back notes the XWiki rules choose now (XWIKI-044), worked out again only when the vault or the rules change.
-    pub(crate) fn xwiki_choice(&mut self) -> &site_plan::Choice {
-        static NONE: std::sync::OnceLock<site_plan::Choice> = std::sync::OnceLock::new();
+    pub(crate) fn xwiki_choice(&mut self) -> &crate::publish_rules::choice::Choice {
+        static NONE: std::sync::OnceLock<crate::publish_rules::choice::Choice> = std::sync::OnceLock::new();
         let Some(v) = self.vault.as_ref() else { return NONE.get_or_init(Default::default) };
         let key = (v.uid, v.generation, self.vdata.settings.xwiki.rules.clone(), self.vdata.settings.book_folders());
         if self.xwiki.chosen.as_ref().is_none_or(|(k, _)| *k != key) {
-            let choice = site_plan::choice_by(v, &self.vdata.settings, &self.vdata.settings.xwiki.rules, "xwiki");
+            let choice = crate::publish_rules::choice::choice_by(v, &self.vdata.settings, &self.vdata.settings.xwiki.rules, "xwiki");
             self.xwiki.chosen = Some((key, choice));
         }
         self.xwiki.chosen.as_ref().map_or_else(|| NONE.get_or_init(Default::default), |(_, c)| c)

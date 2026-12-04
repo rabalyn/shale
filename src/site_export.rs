@@ -20,7 +20,6 @@ pub(crate) mod personal;
 pub(crate) mod personal_ui;
 pub(crate) mod plan;
 pub(crate) mod publish;
-pub(crate) mod rules;
 pub(crate) mod slug;
 pub(crate) mod svg;
 pub(crate) mod theme;
@@ -46,7 +45,7 @@ mod hugo_tests;
 #[cfg(test)]
 mod svg_tests;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 #[cfg(test)]
 mod thesis_tests;
 #[cfg(all(test, unix))]

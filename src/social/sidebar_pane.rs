@@ -13,12 +13,13 @@
 //! older pages and never checks for new posts: that is the tab's, and the timer checks only the
 //! feeds that are open in a tab.
 
-use super::feed_ui::{account_label, age_text, short};
+use super::feed_ui::{account_label, age_text};
 use super::state::{FeedsState, SocialState};
 use super::{Feed, FeedRef, MediaKind, Post, SocialAccountEntry};
 use crate::app::muted;
 use crate::clickable::ComboBoxPointer;
 use crate::theme;
+use crate::ui_text::short;
 use eframe::egui::{self, text::LayoutJob, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 /// The height of a post row, in points: the author line and two lines of text.

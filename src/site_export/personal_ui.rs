@@ -2,10 +2,10 @@
 //! (what, where, a preview), and three ways on: open the note, exclude the note or its folder from
 //! publishing, or publish anyway because the person checked.
 
-use super::job::Lists;
 use super::personal::SCOPE;
 use crate::app::ShaleApp;
 use crate::personal_data::{Finding, Memory};
+use crate::publish_rules::lists::Lists;
 use eframe::egui;
 use std::path::Path;
 

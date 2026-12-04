@@ -251,6 +251,9 @@ d. **No add-on depends on another add-on**, at run time or compile time (#1044).
    - pure data and wire-format helpers (no I/O, no state) go into `shale-source-protocol`, which does no
      I/O and depends on no Shale crate (a guard test checks this), or stay in the host;
    - services with power or state go through the add-on API.
+
+   Inside the binary a guard test keeps the add-on modules apart (EXT-075), and another scans the
+   protocol crate for I/O (EXT-076).
 e. **One crate per add-on**, with its own tests and test stacks. Landings test only the affected crates,
    except that a change to the core or the protocol, a release, and the weekly run test everything
    (#1045). Each source becomes a crate in the migration step that moves it.

@@ -1,5 +1,5 @@
 //! A note as Typst markup (TYP-001, ADR-0053, #705): the same blocks the LaTeX writer reads
-//! (`pdf::tex::blocks::parse_anchored`), written as Typst instead of TeX. Headings, emphasis, lists,
+//! (`pdf::blocks::parse_anchored`), written as Typst instead of TeX. Headings, emphasis, lists,
 //! quotes, code, tables, equations with labels, figures, citations through a `.bib` file, references
 //! and callouts; what a kind of template needs around them comes from `template`.
 //!
@@ -12,7 +12,7 @@ use super::template::{Kind, Template};
 use crate::callout::palette;
 use crate::markdown::citations::{self, Group, Kind as RefKind, Target, Token};
 use crate::markdown::{self, Align};
-use crate::pdf::tex::blocks::{self, Block, Item, ListLine, Marker, QuoteLine};
+use crate::pdf::blocks::{self, Block, Item, ListLine, Marker, QuoteLine};
 use crate::table::Col;
 use crate::thesis::glossary::Glossary;
 use crate::thesis::Lang;

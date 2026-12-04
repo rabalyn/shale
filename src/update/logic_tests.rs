@@ -7,7 +7,7 @@ use super::fake_github::{FakeGithub, Sign};
 use super::install::*;
 use super::kind::*;
 use super::*;
-use crate::pdf::tex::archive_tests::{tar_entry, tar_gz, z, zip};
+use crate::unpack_tests::{tar_entry, tar_gz, z, zip};
 use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;

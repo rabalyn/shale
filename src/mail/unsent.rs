@@ -105,7 +105,7 @@ impl MailView {
                             m.scroll_to_me(None);
                         }
                         ui.label(RichText::new(subject).strong());
-                        let when = c.date.map(full_date).unwrap_or_default();
+                        let when = c.date.map(crate::time::full_date).unwrap_or_default();
                         let name = self.account_names.get(&c.account).cloned().unwrap_or_else(|| c.account.clone());
                         crate::theme::hint(ui, format!("to {} · {when} · {name}", c.to_addr));
                     });

@@ -7,7 +7,7 @@ use super::anchor::anchor;
 use super::publishing::{list_edit, plural, PRIVATE};
 use crate::app::ShaleApp;
 use crate::busy;
-use crate::site_export::job::Lists;
+use crate::publish_rules::lists::Lists;
 use crate::theme;
 use crate::xwiki_export::job::{XWIKI_CHECK, XWIKI_PUSH};
 use eframe::egui::{self, Ui};
@@ -37,7 +37,7 @@ impl ShaleApp {
     fn xwiki_server_ui(&mut self, ui: &mut Ui) -> bool {
         theme::section(ui, "Server");
         let mut changed = false;
-        let space_hint = self.vault.as_ref().map(crate::site_export::plan::vault_name).unwrap_or_default();
+        let space_hint = self.vault.as_ref().map(crate::publish_rules::choice::vault_name).unwrap_or_default();
         let s = &mut self.vdata.settings.xwiki;
         // what is typed is kept apart: an address with a password in it never reaches the settings file, which travels with the vault
         let typed = self.xwiki.url_text.get_or_insert_with(|| s.url.clone());
@@ -141,9 +141,9 @@ impl ShaleApp {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Also push");
                 for (kind, label) in PRIVATE {
-                    let mut on = s.private_types.iter().any(|t| crate::site_export::rules::kind_of(&t.trim().to_lowercase()) == kind);
+                    let mut on = s.private_types.iter().any(|t| crate::publish_rules::rules::kind_of(&t.trim().to_lowercase()) == kind);
                     if crate::clickable::pointer(ui.checkbox(&mut on, label)).changed() {
-                        s.private_types.retain(|t| crate::site_export::rules::kind_of(&t.trim().to_lowercase()) != kind);
+                        s.private_types.retain(|t| crate::publish_rules::rules::kind_of(&t.trim().to_lowercase()) != kind);
                         if on {
                             s.private_types.push(kind.to_string());
                         }

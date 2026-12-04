@@ -7,7 +7,7 @@ use super::install::*;
 use super::managed::*;
 use super::sources::*;
 use crate::digest::sha256_hex;
-use crate::pdf::tex::archive_tests::{tar_entry, tar_gz, z, zip};
+use crate::unpack_tests::{tar_entry, tar_gz, z, zip};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};

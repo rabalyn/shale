@@ -423,7 +423,7 @@ impl MailView {
                 let status = if c.unsaved() {
                     "Not saved yet".to_string()
                 } else if let Some(t) = c.saved_at {
-                    format!("Draft saved {}", crate::mail::ui::full_date(t).split(' ').nth(1).unwrap_or(""))
+                    format!("Draft saved {}", crate::time::full_date(t).split(' ').nth(1).unwrap_or(""))
                 } else {
                     String::new()
                 };
@@ -848,7 +848,7 @@ impl MailView {
                                 "{}\n{}  ·  saved {}",
                                 if d.subject.trim().is_empty() { "(no subject)" } else { d.subject.as_str() },
                                 if d.to.trim().is_empty() { "(no recipient)" } else { d.to.as_str() },
-                                crate::mail::ui::full_date(d.saved)
+                                crate::time::full_date(d.saved)
                             ))
                             .size(13.0),
                         )

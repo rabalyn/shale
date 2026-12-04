@@ -4,14 +4,14 @@
 //! scanned: it does not leave the computer.
 
 use super::plan::{Content, Export};
-use super::rules;
 use crate::personal_data::{self, Finding, Memory};
+use crate::publish_rules::rules;
 use crate::vault::Vault;
 use crate::vault_state::VaultSettings;
 use std::path::{Path, PathBuf};
 
 /// What the memory of decisions calls this check.
-pub const SCOPE: &str = "publish";
+pub const SCOPE: &str = crate::publish_rules::PERSONAL_SCOPE;
 
 /// The files of the vault that `export` publishes: the chosen notes and the files of the vault the
 /// site copies (media and other files; those from a library outside the vault are not the vault's).

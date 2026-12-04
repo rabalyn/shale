@@ -4,12 +4,13 @@
 //! and its result, who published last, and the question when another vault published to the
 //! target. The jobs and git are the real ones; the target is a bare repository in a temporary folder.
 
-use super::job::{Lists, PUBLISH};
+use super::job::PUBLISH;
 use super::publish::{self, publish_tests::hermetic, Request};
 use super::test_support::Fixture;
 use crate::app::{Options, SettingsTab, ShaleApp};
 use crate::busy::Cancel;
 use crate::gitsync::Git;
+use crate::publish_rules::lists::Lists;
 use crate::ui_test_support::Headless;
 use eframe::egui::PointerButton;
 use std::path::{Path, PathBuf};

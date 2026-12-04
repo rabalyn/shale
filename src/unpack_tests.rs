@@ -2,7 +2,7 @@
 //! nothing that could write outside the folder, link out of it or fill the disk is accepted.
 //! The archives are built here, byte by byte, so hostile ones can be made too.
 
-use super::archive::*;
+use crate::unpack::*;
 use std::path::Path;
 use test_dir::TestDir;
 

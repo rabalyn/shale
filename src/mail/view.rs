@@ -887,8 +887,8 @@ impl MailView {
                 }
             };
             let (from, to, cc, date) = match &self.open.as_ref().map(|o| &o.body) {
-                Some(Body::Ready(l)) if !l.mail.from.is_empty() || !l.mail.to.is_empty() => (l.mail.from.clone(), l.mail.to.clone(), l.mail.cc.clone(), l.mail.date.map(full_date).unwrap_or_else(|| l.mail.date_raw.clone())),
-                _ => (msg.from.clone(), msg.to.clone(), msg.cc.clone(), msg.date.map(full_date).unwrap_or_default()),
+                Some(Body::Ready(l)) if !l.mail.from.is_empty() || !l.mail.to.is_empty() => (l.mail.from.clone(), l.mail.to.clone(), l.mail.cc.clone(), l.mail.date.map(crate::time::full_date).unwrap_or_else(|| l.mail.date_raw.clone())),
+                _ => (msg.from.clone(), msg.to.clone(), msg.cc.clone(), msg.date.map(crate::time::full_date).unwrap_or_default()),
             };
             line(ui, "From", &from);
             line(ui, "To", &to);

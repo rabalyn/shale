@@ -123,7 +123,7 @@ impl MailDialog {
         if !self.phrase_ok() {
             return false;
         }
-        self.consent = Some(crate::mail::ui::full_date(now));
+        self.consent = Some(crate::time::full_date(now));
         self.consent_phrase.clear();
         true
     }

@@ -6,9 +6,9 @@
 //! the redirector names again is not asked again, but the try counts. An address that does not
 //! redirect is its own mirror and is tried once.
 
-use super::archive;
 use super::install::{download, Handle, Stage, MIRROR_TRIES};
 use super::proc::{self, Ending};
+use crate::unpack as archive;
 use std::path::Path;
 use std::time::Duration;
 

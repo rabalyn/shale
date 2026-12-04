@@ -25,7 +25,7 @@ pub struct ReplyOf {
 
 /// The first line of a message's text, shortened (CHAT-535).
 pub fn first_line(body: &str) -> String {
-    crate::social::feed_ui::short(body.lines().find(|l| !l.trim().is_empty()).unwrap_or(""), PREVIEW)
+    crate::ui_text::short(body.lines().find(|l| !l.trim().is_empty()).unwrap_or(""), PREVIEW)
 }
 
 /// What the strip says: "Replying to Ben: the first line".
