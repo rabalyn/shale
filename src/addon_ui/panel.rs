@@ -134,7 +134,7 @@ impl ShaleApp {
 
     /// Asks the add-on for its panel (it is shown and was not asked for yet).
     pub(crate) fn addon_panel_ask(&mut self, ctx: &Context, addon: &str) {
-        let params = InvokeParams { account: self.addon_account(addon), action: PANEL_ACTION.into(), items: vec![], params: json!({}) };
+        let params = InvokeParams { account: self.addon_account(addon), action: PANEL_ACTION.into(), items: vec![], params: json!({}), record: None };
         match self.addon_invoke(ctx, addon, &params) {
             Ok(pending) => self.addon_ui.wait_for(addon, What::Panel, pending),
             Err(why) => self.addon_ui.panels.entry(addon.to_string()).or_default().error = Some(why),

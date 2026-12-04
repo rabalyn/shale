@@ -61,6 +61,7 @@ fn front(keys: &[LayoutKey]) -> Vec<String> {
                 KeyValue::Text(s) => scalar(s),
                 KeyValue::Quoted(s) => format!("\"{s}\""),
                 KeyValue::Number(n) => n.to_string(),
+                KeyValue::Bool(b) => b.to_string(),
                 KeyValue::List(l) => flow_list(l),
                 KeyValue::Unknown => String::new(),
             };
@@ -81,8 +82,29 @@ fn zam_050_the_keys_are_in_the_order_of_the_adr_with_the_values_the_front_matter
     let p = proposal(&input(&t, Some(&a), Some(&names(&["vpn", "Zertifikat Fehler"])), &names(&["vpn"])));
     assert_eq!(
         key_names(&p.keys),
-        ["type", "zammad-account", "zammad-id", "zammad-url", "number", "title", "state", "priority", "group", "owner", "customer", "people", "organization", "tags", "created", "updated", "closed", "zammad-queries", "zammad-updated-at"],
-        "the order of ADR-0054 §4.2; the count `articles` and the hash are the host's"
+        [
+            "type",
+            "zammad-account",
+            "zammad-id",
+            "zammad-url",
+            "number",
+            "title",
+            "state",
+            "priority",
+            "group",
+            "owner",
+            "customer",
+            "people",
+            "organization",
+            "tags",
+            "created",
+            "updated",
+            "closed",
+            "articles",
+            "zammad-queries",
+            "zammad-updated-at"
+        ],
+        "the order of ADR-0054 §4.2; the number of `articles` and the hash are the host's"
     );
     let lines = front(&p.keys);
     assert_eq!(
@@ -94,6 +116,7 @@ fn zam_050_the_keys_are_in_the_order_of_the_adr_with_the_values_the_front_matter
     assert!(lines.contains(&"people: [Max Mustermann, Julia Agent]".to_string()) && lines.contains(&"owner: Julia Agent".to_string()) && lines.contains(&"created: 2026-10-14T08:00:00Z".to_string()), "{lines:?}");
     assert!(lines.contains(&"zammad-updated-at: 2026-10-20T09:30:00.000Z".to_string()) && lines.contains(&"zammad-queries: [vpn]".to_string()), "{lines:?}");
     assert!(!lines.iter().any(|l| l.starts_with("closed:")), "`closed` is null in Zammad, so the key is empty and the host leaves it out");
+    assert_eq!(p.keys.iter().find(|k| k.key == "articles").unwrap().value, KeyValue::Number(0.into()), "only the place of the count: the host writes the number");
     assert_eq!(p.keys.iter().find(|k| k.key == "closed").unwrap().value, KeyValue::Text(String::new()));
     assert_eq!(p.title, "VPN bricht ab");
     p.validate().unwrap();
@@ -202,8 +225,12 @@ fn zam_057_custom_attributes_named_in_the_account_are_late_keys_and_others_are_n
     let mut i = input(&t, None, None, &[]);
     i.extra = &extra;
     let late = proposal(&i).late_keys;
-    assert_eq!(front(&late), ["zammad-seats: 12", "zammad-areas: [a, b c]", "zammad-urgent: \"true\""], "a truth value goes as text: the proposal has no such type");
+    assert_eq!(front(&late), ["zammad-seats: 12", "zammad-areas: [a, b c]", "zammad-urgent: true"], "a truth value stays the bare `true` as before (ZAM-057)");
     assert_eq!(extra_key("Vip Level").as_deref(), Some("zammad-vip-level"));
+    t.raw["urgent"] = json!(false);
+    let mut i = input(&t, None, None, &[]);
+    i.extra = &extra;
+    assert_eq!(proposal(&i).late_keys.iter().find(|k| k.key == "zammad-urgent").unwrap().value, KeyValue::Bool(false), "a false is a value too, not an empty key");
 }
 
 // spec: ZAM-016
@@ -228,7 +255,7 @@ fn zam_053_the_files_are_requests_in_the_proposal_and_the_block_lists_their_name
     a[0].files = attachments::files(&c, 1, &a[0].article, 25_000_000, &ticket_url("https://zammad.example", 1));
     let p = proposal(&input(&t, Some(&a), None, &[]));
     assert!(p.sections[0].block.contains(&"attachments: [bild.png, log.txt, \"big: one.csv\"]".to_string()), "{:?}", p.sections[0].block);
-    assert_eq!(p.files.iter().map(|f| (f.key.as_str(), f.name.as_str(), f.picture)).collect::<Vec<_>>(), [("1-2", "bild.png", true), ("1-3", "log.txt", false)]);
+    assert_eq!(p.files.iter().map(|f| (f.key.as_str(), f.name.as_str(), f.picture)).collect::<Vec<_>>(), [("1-2", "1-2-bild.png", true), ("1-3", "1-3-log.txt", false)]);
     assert_eq!(p.too_big, [TooBigFile { key: "1-4".into(), section: "1".into(), name: "big: one.csv".into(), size: 31_200_000, url: "https://zammad.example/#ticket/zoom/1".into() }]);
     p.validate().unwrap();
 }
@@ -354,16 +381,16 @@ fn ext_096_a_long_header_or_name_is_cut_to_what_a_line_of_the_proposal_may_hold(
     assert!(p.title.len() <= 1000);
 }
 
-// spec: EXT-096
+// spec: EXT-096, EXT-097
 #[test]
-fn ext_096_a_note_too_big_for_one_message_is_sent_in_parts_of_whole_sections_with_their_files() {
+fn ext_096_a_note_too_big_for_one_message_is_sent_in_parts_and_a_part_after_the_first_carries_only_additional_sections() {
     let t = ticket(1, "x");
     let c = client::Client::new("Work", "https://zammad.example").unwrap();
     let body = "ä".repeat(400_000);
     let mut a: Vec<ArticleIn> = (1..=5).map(|id| ArticleIn { article: article(id, &body), files: ArticleFiles::default() }).collect();
     a[3].article.attachments = vec![file(9, "a.txt", 1, false, "")];
     a[3].files = attachments::files(&c, 1, &a[3].article, 1000, "u");
-    let whole = proposal(&input(&t, Some(&a), None, &[]));
+    let whole = proposal(&input(&t, Some(&a), Some(&names(&["vpn"])), &names(&["q"])));
     let small = proposal(&input(&t, Some(&arts(&[(1, "x"), (2, "y")])), None, &[]));
     assert_eq!(parts(small.clone()), [small], "a note that fits is one message");
     let sent = parts(whole.clone());
@@ -371,9 +398,30 @@ fn ext_096_a_note_too_big_for_one_message_is_sent_in_parts_of_whole_sections_wit
     assert_eq!(sent.iter().flat_map(|p| p.sections.iter().map(|s| s.id.clone())).collect::<Vec<_>>(), ["1", "2", "3", "4", "5"], "every section once, in order");
     for p in &sent {
         p.validate().unwrap();
-        assert_eq!((&p.keys, &p.title, &p.name), (&whole.keys, &whole.title, &whole.name), "each part carries the keys and the title");
         assert!(serde_json::to_vec(p).unwrap().len() < shale_source_protocol::framing::MAX_LINE);
         assert!(p.files.iter().all(|f| p.sections.iter().any(|s| s.id == f.section)), "a file goes with its section");
+        assert_eq!((&p.name, &p.month), (&whole.name, &whole.month), "the name and the month are checked in every part, the host uses them for a new note only");
     }
+    // the first part: the keys (but the sync stamp), the title and sections; a later part: sections and files only, the keys and the title empty
+    let stamp = |p: &LayoutProposal| p.keys.iter().any(|k| k.key == UPDATED_AT);
+    let first = &sent[0];
+    assert_eq!((&first.title, first.keys.len() + 1), (&whole.title, whole.keys.len()));
+    assert!(!stamp(first), "a run that stops after the first part is not taken for done");
+    for later in &sent[1..sent.len() - 1] {
+        assert!(later.keys.is_empty() && later.late_keys.is_empty() && later.title.is_empty());
+    }
+    let last = sent.last().unwrap();
+    assert!(last.late_keys.is_empty() && last.title.is_empty());
+    assert_eq!(last.keys.iter().map(|k| k.key.as_str()).collect::<Vec<_>>(), [UPDATED_AT], "the last part carries only the stamp besides its sections");
+    assert_eq!(last.keys[0], *whole.keys.iter().find(|k| k.key == UPDATED_AT).unwrap());
     assert_eq!(sent.iter().map(|p| p.files.len()).sum::<usize>(), 1);
+}
+
+// spec: ZAM-055
+#[test]
+fn zam_055_the_tags_of_the_prefix_list_are_sent_sorted_as_the_btreeset_of_the_note_did() {
+    let t = ticket(1, "x");
+    let p = proposal(&input(&t, None, Some(&names(&["zz", "Beta", "alpha", "Alpha", "beta"])), &[]));
+    let KeyValue::List(l) = &p.keys.iter().find(|k| k.key == "tags").unwrap().value else { panic!() };
+    assert_eq!(l, &names(&["zammad/Alpha", "zammad/Beta", "zammad/alpha", "zammad/beta", "zammad/zz"]), "by their bytes, once each");
 }

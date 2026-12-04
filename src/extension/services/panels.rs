@@ -235,7 +235,7 @@ impl PanelState {
             };
             values.insert(id.to_string(), v);
         }
-        Ok(InvokeParams { account: account.to_string(), action, items: vec![], params: json!({"panel": self.panel.id, "values": values}) })
+        Ok(InvokeParams { account: account.to_string(), action, items: vec![], params: json!({"panel": self.panel.id, "values": values}), record: None })
     }
 
     /// The `invoke` that tells the extension the person chose an entry of one of the panel's lists.
@@ -243,7 +243,7 @@ impl PanelState {
         if !has_item(&self.panel.nodes, list, item) {
             return Err(format!("the panel has no entry {item:?} in {list:?}"));
         }
-        Ok(InvokeParams { account: account.to_string(), action: "panel_select".into(), items: vec![item.to_string()], params: json!({"panel": self.panel.id, "list": list}) })
+        Ok(InvokeParams { account: account.to_string(), action: "panel_select".into(), items: vec![item.to_string()], params: json!({"panel": self.panel.id, "list": list}), record: None })
     }
 }
 

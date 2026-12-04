@@ -115,6 +115,7 @@ impl Existing {
     }
 
     /// The first value of a key of the front matter.
+    #[cfg(test)]
     pub fn first(&self, key: &str) -> Option<String> {
         self.values(key).into_iter().next()
     }

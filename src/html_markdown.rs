@@ -5,7 +5,6 @@
 //! [`document`] is the converter of a document section's body (EXT-100): the quote levels, the escapes and the
 //! pictures of a mail that the layout notes of the host need.
 
-#[cfg(test)]
 pub mod document;
 
 /// Decode HTML entities: the common named ones and `&#NN;` / `&#xNN;`. Unknown ones stay as written.

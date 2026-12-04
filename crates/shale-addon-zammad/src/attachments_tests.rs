@@ -44,7 +44,7 @@ fn zam_053_a_file_is_a_lazy_request_with_its_name_its_size_and_the_download_path
     let got = files(&client(), 5, &a, 1000, URL);
     assert!(got.too_big.is_empty());
     let [f] = &got.files[..] else { panic!("{got:?}") };
-    assert_eq!((f.key.as_str(), f.section.as_str(), f.name.as_str(), f.size, f.picture), ("11-2", "11", "vpn client.log", Some(8), false));
+    assert_eq!((f.key.as_str(), f.section.as_str(), f.name.as_str(), f.size, f.picture), ("11-2", "11", "11-2-vpn client.log", Some(8), false));
     assert_eq!(f.url_tail.as_deref(), Some("/ticket_attachment/5/11/2"));
     assert_eq!(f.skip_repeat_below, None, "a file that is no inline picture is never taken for a logo");
     assert!(f.request.to_blob && f.request.method == "GET" && f.request.url == "http://127.0.0.1:3000/api/v1/ticket_attachment/5/11/2", "{:?}", f.request);
@@ -88,8 +88,8 @@ fn zam_053_pictures_are_told_by_their_type_or_their_name_and_a_file_without_a_na
     assert!(!is_image(&att(1, "a.pdf", 1, false)));
     let a = article(11, vec![att(7, "  ", 3, false), att(8, "two\nlines.txt", 3, false)]);
     let got = files(&client(), 5, &a, 100, URL);
-    assert_eq!(got.files[0].name, "file-7");
-    assert_eq!(got.files[1].name, "two lines.txt", "a name is one line");
+    assert_eq!(got.files[0].name, "11-7-file-7");
+    assert_eq!(got.files[1].name, "11-8-two-lines.txt", "a name is one link-safe line");
 }
 
 // spec: ZAM-058
@@ -115,4 +115,18 @@ fn ext_101_the_request_of_a_listed_file_answers_the_bytes_when_the_host_runs_it(
     host.zammad.forbid_attachments = true;
     let answer: HttpResponse = serde_json::from_value(host.call(methods::HTTP_REQUEST, serde_json::to_value(&got.files[0].request).unwrap()).unwrap()).unwrap();
     assert_eq!(answer.status, 403);
+}
+
+// spec: ZAM-053
+#[test]
+fn zam_053_a_file_is_named_article_attachment_name_as_before_so_the_files_of_an_existing_note_keep_matching() {
+    let a = att(2, "vpn client.log", 8, false);
+    assert_eq!(file_name(11, &a), "11-2-vpn client.log");
+    assert_eq!(file_name(11, &att(3, "a/b:c?.txt", 1, false)), "11-3-a-b-c-.txt", "no character a system forbids");
+    assert_eq!(file_name(11, &att(4, "", 1, false)), "11-4-file-4");
+    assert_eq!(file_name(11, &att(5, "CON", 1, false)), "11-5-CON", "the prefix keeps a device name from being one");
+    assert!(file_name(11, &att(6, &"n".repeat(300), 1, false)).len() <= "11-6-".len() + 90);
+    // the name shown for a file that is too big stays as Zammad has it
+    let got = files(&client(), 5, &article(11, vec![att(2, "big.csv", 101, false)]), 100, URL);
+    assert_eq!(got.too_big[0].name, "big.csv");
 }

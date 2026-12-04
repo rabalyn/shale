@@ -91,6 +91,7 @@ fn text_of(v: &KeyValue) -> String {
     match v {
         KeyValue::Text(s) | KeyValue::Quoted(s) => s.clone(),
         KeyValue::Number(n) => n.to_string(),
+        KeyValue::Bool(b) => b.to_string(),
         KeyValue::List(l) => l.join(", "),
         KeyValue::Unknown => String::new(),
     }

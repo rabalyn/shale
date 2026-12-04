@@ -3,12 +3,12 @@
 //! secrets and tells the add-on, and the question of a big first sync is answered through the state. The helpers are the
 //! in-process source of `testkit`; the add-ons are `zammad` (shipped, no manifest) and `paper` (downloaded, with accounts).
 
-use super::accounts::ACCOUNT_REMOVED;
 use super::scheduler::Outcome;
 use super::testkit::{plain, wait_for, waker, with_settings, PAPER_ACCOUNTS};
 use crate::extension::accounts::{model, Account};
 use serde_json::{json, Map, Value};
-use shale_source_protocol::{methods, AccountSchema};
+use shale_source_protocol::methods::{self, ACCOUNT_REMOVED};
+use shale_source_protocol::AccountSchema;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use test_dir::TestDir;
@@ -48,7 +48,13 @@ fn ext_105_only_the_computer_that_syncs_the_vault_starts_the_due_syncs_and_one_a
     assert!(f.app.syncs_here(&root, "zammad", "laptop") && !f.app.syncs_here(&root, "zammad", "desktop"));
     assert_eq!(f.app.schedule(&addons, &enabled, Some(&root), "laptop", &w, Instant::now()), ["zammad"]);
     wait_for("the sync request", || !f.script.seen(methods::SYNC).is_empty());
-    assert_eq!(f.script.seen(methods::SYNC)[0], json!({"account": "a1", "collection": "*"}));
+    let sent = f.script.seen(methods::SYNC)[0].clone();
+    assert_eq!((sent["account"].as_str(), sent["collection"].as_str()), (Some("a1"), Some("*")));
+    // the run says which vault and which zone it is for and carries the account's record, never its path or a secret (EXT-099, EXT-103, EXT-104)
+    assert_eq!(sent["vault"], json!(crate::extension::app::target::vault_id(&root)));
+    assert!(shale_source_protocol::tzrule::Rule::parse(sent["time_zone"].as_str().unwrap()).is_some(), "{sent}");
+    assert_eq!(sent["record"], json!({"name": "Account a1", "url": "https://helpdesk.example.com", "folder": ""}));
+    assert!(!sent.to_string().contains(root.to_str().unwrap()), "the vault is named by an opaque id: {sent}");
     // not again at once: it ran at the start, and the interval is an hour
     assert!(f.app.schedule(&addons, &enabled, Some(&root), "laptop", &w, Instant::now()).is_empty());
     let mut done = Vec::new();
@@ -79,7 +85,7 @@ fn ext_105_a_question_of_a_big_first_sync_is_answered_through_the_state() {
     f.app.scheduler.asks.insert(("zammad".into(), "a1".into()), shale_source_protocol::NeedsConfirm { count: 3, what: None });
     f.app.answer_sync(&addons, "zammad", "a1", true, Some(&root), &enabled, &w).unwrap();
     wait_for("the confirmed sync", || !f.script.seen(methods::SYNC).is_empty());
-    assert_eq!(f.script.seen(methods::SYNC)[0], json!({"account": "a1", "collection": "*", "confirmed": true}));
+    assert_eq!(f.script.seen(methods::SYNC)[0]["confirmed"], json!(true));
     // an answer to no question does nothing
     assert!(f.app.answer_sync(&addons, "zammad", "a1", true, Some(&root), &enabled, &w).is_ok());
     assert_eq!(f.script.seen(methods::SYNC).len(), 1);
@@ -153,4 +159,30 @@ fn ext_104_the_page_lists_the_add_ons_that_describe_accounts_with_their_accounts
     assert!(f.app.form().is_some_and(|f| f.editing && f.account.id == "v1"));
     f.app.close_form();
     assert!(f.app.form().is_none());
+}
+
+// spec: ZAM-049, EXT-104
+#[test]
+fn zam_049_the_horizon_of_the_fetch_travels_with_the_run_and_the_record_never_holds_a_secret() {
+    let mut f = with_settings("horizon", PAPER_ACCOUNTS);
+    let (vault, enabled, mut addons) = (TestDir::new("horizon-vault"), vec!["paper".to_string()], addons_with("paper", "h1"));
+    let root = vault.to_path_buf();
+    // a value of a secret field in the file (an old entry) never reaches the add-on, and the other values do
+    let mut a = account("h1");
+    a.values.insert("token".into(), json!("never-sent"));
+    a.values.insert("note".into(), json!("hello"));
+    model::upsert(&mut addons, "paper", a);
+    f.app.set_horizon("paper", Some(6));
+    f.app.sync_now(&addons, "paper", "h1", &root, true, &enabled, &waker()).unwrap();
+    wait_for("the sync request", || !f.script.seen(methods::SYNC).is_empty());
+    let sent = f.script.seen(methods::SYNC)[0].clone();
+    assert_eq!(sent["horizon_months"], json!(6));
+    assert_eq!(sent["record"]["note"], json!("hello"));
+    assert!(!sent.to_string().contains("never-sent"), "{sent}");
+    wait_for("the run to end", || !f.app.poll_syncs().is_empty());
+    // no limit: the field is left out
+    f.app.set_horizon("paper", None);
+    f.app.sync_now(&addons, "paper", "h1", &root, true, &enabled, &waker()).unwrap();
+    wait_for("the second sync request", || f.script.seen(methods::SYNC).len() == 2);
+    assert!(f.script.seen(methods::SYNC)[1].get("horizon_months").is_none());
 }

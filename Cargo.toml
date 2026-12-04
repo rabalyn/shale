@@ -124,6 +124,9 @@ matrix = ["dep:matrix-sdk", "dep:matrix-sdk-base", "dep:matrix-sdk-ui", "dep:fut
 [dev-dependencies]
 # unique temp folders for tests (DEV-052)
 test-dir = { path = "crates/test-dir" }
+# the Zammad add-on, run in process with its pretend server by the host-side suite `addon_zammad` (EXT-109, BUILD-056 allows this
+# direction only: the add-on never depends on `shale`)
+shale-addon-zammad = { path = "crates/shale-addon-zammad", features = ["fake"] }
 # the time zone database that Windows builds bundle (below): the tests read it on every system
 jiff-tzdb = "1"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }

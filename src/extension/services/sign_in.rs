@@ -25,7 +25,7 @@ const NOT_STORED: &str = "this add-on cannot have its secrets kept by Shale (it 
 
 /// The `invoke` that asks the add-on for the first step of the sign-in of `account` (an answer with nothing in it).
 pub fn start_request(account: &str) -> InvokeParams {
-    InvokeParams { account: account.to_string(), action: ACTION.into(), items: vec![], params: serde_json::to_value(FlowAnswer::default()).unwrap_or(Value::Null) }
+    InvokeParams { account: account.to_string(), action: ACTION.into(), items: vec![], params: serde_json::to_value(FlowAnswer::default()).unwrap_or(Value::Null), record: None }
 }
 
 /// What the UI draws for a step.
@@ -217,7 +217,7 @@ impl SignIn {
 
     /// The `invoke` params that carry `answer` to the extension (EXT-056).
     pub fn request(&self, answer: &FlowAnswer) -> InvokeParams {
-        InvokeParams { account: self.account.clone(), action: ACTION.into(), items: vec![], params: serde_json::to_value(answer).unwrap_or(Value::Null) }
+        InvokeParams { account: self.account.clone(), action: ACTION.into(), items: vec![], params: serde_json::to_value(answer).unwrap_or(Value::Null), record: None }
     }
 
     /// The same answer for a log: the password fields of the current step are `***`.

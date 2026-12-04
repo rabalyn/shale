@@ -4,16 +4,13 @@
 //! written or refused the file, the spool is **bounded** (a request that would pass the limit is refused) and **cleaned**
 //! (what a crash left is removed at the start and by [`Spool::clean`]).
 
-#[cfg(test)]
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::BlobHandle;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-#[cfg(test)]
 use std::time::{Duration, SystemTime};
 
-#[cfg(test)]
 /// The most bytes the spool holds at once.
 pub const MAX_SPOOL_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -23,19 +20,16 @@ pub struct Spool {
     limit: u64,
 }
 
-#[cfg(test)]
 fn io_err(why: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why.into())
 }
 
 impl Spool {
-    #[cfg(test)]
     /// The spool below `dir` (made when missing); what an earlier run left in it is removed.
     pub fn new(dir: &Path) -> io::Result<Spool> {
         Spool::with_limit(dir, MAX_SPOOL_BYTES)
     }
 
-    #[cfg(test)]
     pub fn with_limit(dir: &Path, limit: u64) -> io::Result<Spool> {
         std::fs::create_dir_all(dir)?;
         let spool = Spool { dir: dir.to_path_buf(), next: AtomicU64::new(0), limit };
@@ -63,13 +57,11 @@ impl Spool {
         Ok(BlobHandle { path, size: bytes.len() as u64, sha256 })
     }
 
-    #[cfg(test)]
     fn abs(&self, handle: &BlobHandle) -> io::Result<PathBuf> {
         handle.validate().map_err(|e| io_err(e.to_string()))?;
         Ok(self.dir.join(&handle.path))
     }
 
-    #[cfg(test)]
     /// The bytes of a blob, after the checks of its size (at most `max`) and its hash; the blob is dropped either way.
     pub fn take(&self, handle: &BlobHandle, max: u64) -> io::Result<Vec<u8>> {
         let abs = self.abs(handle)?;
@@ -87,7 +79,6 @@ impl Spool {
         result
     }
 
-    #[cfg(test)]
     /// Remove every file of the spool older than `age`; returns how many.
     pub fn clean(&self, age: Duration) -> usize {
         let now = SystemTime::now();

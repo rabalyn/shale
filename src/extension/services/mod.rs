@@ -5,7 +5,10 @@
 //!   for every request an extension sends; a [`Dispatch`] routes by method, and a route of a protocol 1.1 feature
 //!   (`vault/list`, `vault/retire`, `vault/state`) answers only an add-on that negotiated that feature (EXT-094).
 //! * [`vault`] and [`state`] (EXT-102, EXT-103): the add-on's own notes (list, retire) and the per-vault state.
-//! * [`spool`] (EXT-101): the host's folder for the blobs of `http/request` with `to_blob`.
+//! * [`propose`] (EXT-057, EXT-096): `vault/propose`, queued for the UI thread that owns the vault; [`folders`] are the folders of the
+//!   accounts' notes, shared by `propose` and `vault`.
+//! * [`net`] and [`spool`] (EXT-101): the files of a proposal through the add-on's own connection, and the host's folder for the
+//!   blobs of `http/request` with `to_blob`.
 //!
 //! The other modules are plain values and functions that the UI thread (or a worker) drives, so each is tested on
 //! its own against a [`FakeSource`](shale_source_protocol::testing::FakeSource) or a scripted in-process source.
@@ -15,27 +18,25 @@ use shale_source_protocol::framing::{Request, RpcError};
 use std::collections::HashSet;
 
 // Built for tests only, per module, until the step that makes it live (EXT-001): the banner is drawn by the app (EXT-002); the
-// index, notifications, tasks and usage are wired to the app's registries by `app::wired` (EXT-091); the panels, the actions
-// and the sign-in steps are drawn by `addon_ui` (EXT-012, EXT-013, EXT-017, EXT-059, EXT-090); each of the others when the
-// first add-on needs that service (#1020 and the steps after it).
+// index, notifications, tasks and usage are wired to the app's registries by `app::wired` (EXT-091); `propose`, `vault`, `state`,
+// `net`, the spool and the router are served to a started add-on by `app::services` (#1020); the panels, the actions and the
+// sign-in steps are drawn by `addon_ui` (EXT-012, EXT-013, EXT-017, EXT-059, EXT-090); each of the others when the first
+// add-on needs that service (the steps after it).
 pub mod actions;
 #[cfg(test)]
 pub mod adapter;
 pub mod banner;
+pub mod folders;
 pub mod index;
-#[cfg(test)]
 pub mod net;
 pub mod notify;
 pub mod panels;
-#[cfg(test)]
 pub mod propose;
 pub mod sign_in;
 pub mod spool;
-#[cfg(test)]
 pub mod state;
 pub mod tasks;
 pub mod usage;
-#[cfg(test)]
 pub mod vault;
 
 #[cfg(test)]
@@ -52,8 +53,6 @@ pub trait ServiceHandler: Send + Sync {
     fn handle(&self, request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<Value, RpcError>;
 }
 
-// the router is used by the tests of the services until the first service is wired to the app (EXT-001)
-#[cfg(test)]
 mod route {
     use super::ServiceHandler;
     use serde_json::Value;
@@ -126,5 +125,4 @@ mod route {
     }
 }
 
-#[cfg(test)]
 pub use route::Dispatch;

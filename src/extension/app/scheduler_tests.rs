@@ -42,17 +42,21 @@ fn ext_105_a_run_asks_for_everything_of_the_account_until_there_is_no_more_and_o
     let again = s.start(host.requester(), "ext105run", "a1", vault, &Target::default(), false, || {});
     assert!(again.unwrap_err().contains("running already"), "a second start of the same account is told so");
     let done = finished(&mut s);
-    assert_eq!(done, Done { addon: "ext105run".into(), account: "a1".into(), outcome: Outcome::Done });
+    assert_eq!(done, Done { addon: "ext105run".into(), account: "a1".into(), outcome: Outcome::Done, counts: None });
     assert!(!s.is_running("ext105run", "a1") && s.last("ext105run", "a1") == Some(&Outcome::Done));
     assert_eq!(s.last("ext105run", "a1").unwrap().text(), "The last sync finished.");
     // `more` made a second call, both for everything of the account and with no token and nothing else
     let calls = script.seen(methods::SYNC);
     assert_eq!(calls, vec![json!({"account": "a1", "collection": "*"}); 2]);
-    // the vault and the time zone are sent when the caller has them
-    let target = Target { vault: Some("v1".into()), time_zone: Some("UTC0".into()) };
+    // the vault, the time zone, the account's record and the horizon are sent when the caller has them (EXT-099, EXT-103, EXT-104)
+    let record = AccountRecord { name: "Work".into(), url: "https://zammad.example".into(), folder: "Tickets".into(), values: serde_json::Map::from_iter([("max_file_mb".to_string(), json!(25))]) };
+    let target = Target { vault: Some("v1".into()), time_zone: Some("UTC0".into()), record: Some(record), horizon_months: Some(6) };
     s.start(host.requester(), "ext105run", "a2", vault, &target, false, || {}).unwrap();
     finished(&mut s);
-    assert_eq!(script.seen(methods::SYNC).last().unwrap(), &json!({"account": "a2", "collection": "*", "vault": "v1", "time_zone": "UTC0"}));
+    assert_eq!(
+        script.seen(methods::SYNC).last().unwrap(),
+        &json!({"account": "a2", "collection": "*", "vault": "v1", "time_zone": "UTC0", "horizon_months": 6, "record": {"name": "Work", "url": "https://zammad.example", "folder": "Tickets", "max_file_mb": 25}})
+    );
 }
 
 // spec: EXT-105
@@ -148,4 +152,34 @@ fn ext_105_an_account_is_due_at_the_start_and_every_so_many_hours_in_each_vault(
     assert!(!s.due("x", &a, vault, hour(100)));
     s.forget("x", "a1");
     assert!(s.ask("x", "a1").is_none() && s.due("x", &a, vault, hour(100)), "forgotten: never run in this vault again");
+}
+
+// spec: ZAM-035, EXT-105
+#[test]
+fn zam_035_the_counts_of_a_run_are_the_line_of_the_account_that_the_sync_of_today_wrote() {
+    let c = SyncCounts { new: 7, changed: 2, unchanged: 1, gone: 1, failed: 1, files: 3, too_big: 1, skipped: 4, conflicts: 1, lacked: vec!["users".into(), "tags".into()] };
+    let today = crate::zammad::sync::RunResult { new: 7, changed: 2, unchanged: 1, vanished: 1, failed: 1, files: 3, too_big: 1, skipped: 4, conflicts: 3, logos: 5, lacked: vec!["users".into(), "tags".into()], ..Default::default() };
+    // the conflict copies and the repeated logos are what the host counted when it wrote the notes
+    assert_eq!(counts_line(&c, 2, 5), today.line(), "the same words in the same order");
+    assert_eq!(counts_line(&SyncCounts::default(), 0, 0), crate::zammad::sync::RunResult::default().line());
+}
+
+// spec: ZAM-035, EXT-105
+#[test]
+fn zam_035_the_last_result_of_an_account_says_what_the_run_counted_and_what_the_host_wrote() {
+    let mut s = Scheduler::default();
+    let k = ("x".to_string(), "a1".to_string());
+    s.last.insert(k.clone(), (Outcome::Done, Some(SyncCounts { new: 1, ..SyncCounts::default() })));
+    assert_eq!(s.last_text("x", "a1").unwrap(), "The last sync finished. 1 new, 0 changed, 0 unchanged");
+    s.wrote("x", "a1", 2, 1);
+    assert_eq!(s.last_text("x", "a1").unwrap(), "The last sync finished. 1 new, 0 changed, 0 unchanged, 1 repeated logos left out, 2 conflict copies");
+    s.last.insert(k.clone(), (Outcome::Failed("no network".into()), Some(SyncCounts { failed: 1, ..SyncCounts::default() })));
+    assert_eq!(s.last_text("x", "a1").unwrap(), "The last sync failed: no network. 0 new, 0 changed, 0 unchanged, 1 repeated logos left out, 2 conflict copies, 1 failed");
+    // a run that said nothing has the sentence only, and an account that never ran has none
+    s.last.insert(k, (Outcome::Cancelled, None));
+    assert_eq!(s.last_text("x", "a1").unwrap(), "The last sync was cancelled.");
+    assert!(s.last_text("x", "other").is_none());
+    // forgetting the account forgets what was counted
+    s.forget("x", "a1");
+    assert!(s.last_text("x", "a1").is_none() && !s.written.contains_key(&("x".to_string(), "a1".to_string())));
 }

@@ -162,6 +162,8 @@ struct Zone {
     transitions: Vec<(i64, i64)>,
     initial: i64,
     footer: Option<Rule>,
+    /// the footer as the file wrote it (a POSIX TZ rule), which is what [`local_tz_rule`] hands on
+    footer_text: Option<String>,
 }
 
 impl Zone {
@@ -229,14 +231,16 @@ fn parse_tzif(data: &[u8]) -> Option<Zone> {
     }
     let transitions = times.into_iter().zip(idx).map(|(t, i)| (t, *types.get(i).unwrap_or(&0))).collect();
     // after the abbreviations, leap seconds and indicators of the 64-bit section: "\n<TZ rule>\n"
-    let footer = (tsize == 8)
+    let footer_text = (tsize == 8)
         .then(|| {
             let end = o + charcnt + leap * 12 + isstd + isutc;
             let tail = data.get(end..)?.strip_prefix(b"\n")?;
-            Rule::parse(std::str::from_utf8(&tail[..tail.iter().position(|b| *b == b'\n')?]).ok()?)
+            Some(std::str::from_utf8(&tail[..tail.iter().position(|b| *b == b'\n')?]).ok()?.to_string())
         })
         .flatten();
-    Some(Zone { transitions, initial: *types.first().unwrap_or(&0), footer })
+    let footer = footer_text.as_deref().and_then(Rule::parse);
+    let footer_text = footer.is_some().then_some(footer_text).flatten();
+    Some(Zone { transitions, initial: *types.first().unwrap_or(&0), footer, footer_text })
 }
 
 fn zone(tzid: &str) -> Option<std::sync::Arc<Zone>> {
@@ -317,6 +321,30 @@ pub fn local_zone_name() -> Option<String> {
         s.rfind("zoneinfo/").map(|p| s[p + "zoneinfo/".len()..].to_string())
     };
     from_env.or_else(from_link).filter(|n| zone_known(n))
+}
+
+/// The computer's time zone as a POSIX TZ rule (`CET-1CEST,M3.5.0,M10.5.0/3`), which a source in another process evaluates with the
+/// same code as this one (EXT-099): the rule of the zone's file when the zone is known (see [`local_zone_name`]), else a fixed
+/// offset of the offset in force now (`<+0100>-1`; no summer time then, which a computer that cannot name its zone does not tell).
+pub fn local_tz_rule() -> String {
+    if let Some(rule) = local_zone_name().and_then(|n| zone(&n)).and_then(|z| z.footer_text.clone()) {
+        return rule;
+    }
+    fixed_rule(local_offset(now()))
+}
+
+/// The POSIX TZ rule of a fixed offset `east` of UTC in seconds: `<+0100>-1`, `<-0330>3:30`, `<+0000>0`.
+fn fixed_rule(east: i64) -> String {
+    let (sign, abs) = (if east < 0 { '-' } else { '+' }, east.abs());
+    let (h, m) = (abs / 3600, abs % 3600 / 60);
+    let name = format!("<{sign}{h:02}{m:02}>");
+    // (POSIX counts the offset west of UTC)
+    let west = if east > 0 { "-" } else { "" };
+    if m == 0 {
+        format!("{name}{west}{h}")
+    } else {
+        format!("{name}{west}{h}:{m:02}")
+    }
 }
 
 /// "14:05"

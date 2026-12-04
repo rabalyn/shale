@@ -5,6 +5,7 @@
 //! writes the files (name, folder, media dedup) and links them; the add-on never sees a byte of them.
 
 use crate::client::{Article, Attachment, Client};
+use crate::names::portable_name;
 use crate::note::{cut, file_name_of, one_line, ArticleFiles};
 use shale_source_protocol::{FileRequest, TooBigFile};
 
@@ -27,23 +28,40 @@ pub fn url_tail(ticket: u64, article: u64, attachment: u64) -> String {
     format!("/ticket_attachment/{ticket}/{article}/{attachment}")
 }
 
+/// A file name that works on every system and holds no path.
+fn safe_name(name: &str) -> String {
+    let n = portable_name(name.trim(), 90);
+    if n.is_empty() {
+        "file".into()
+    } else {
+        n
+    }
+}
+
+/// The name of the file as the host saves it: `<article>-<attachment>-<name>` (link-safe), as before the move, so that the files of
+/// an existing note keep matching (ZAM-053).
+pub fn file_name(article: u64, a: &Attachment) -> String {
+    let name = if a.filename.trim().is_empty() { format!("file-{}", a.id) } else { a.filename.trim().to_string() };
+    format!("{article}-{}-{}", a.id, safe_name(&name))
+}
+
 /// The files of one article: requests, and the entries of the files over the cap (`max_bytes`, ZAM-053).
 pub fn files(client: &Client, ticket: u64, article: &Article, max_bytes: u64, ticket_url: &str) -> ArticleFiles {
     let mut out = ArticleFiles::default();
     let section = article.id.to_string();
     for a in &article.attachments {
         // (a name is cut to what a line of the proposal may hold; Zammad's own are far shorter)
-        let name = cut(&one_line(&file_name_of(a)), 250).to_string();
-        let name = if name.is_empty() { format!("file-{}", a.id) } else { name };
+        let shown = cut(&one_line(&file_name_of(a)), 250).to_string();
+        let shown = if shown.is_empty() { format!("file-{}", a.id) } else { shown };
         let key = file_key(article.id, a.id);
         if a.size > max_bytes {
-            out.too_big.push(TooBigFile { key, section: section.clone(), name, size: a.size, url: ticket_url.to_string() });
+            out.too_big.push(TooBigFile { key, section: section.clone(), name: shown, size: a.size, url: ticket_url.to_string() });
             continue;
         }
         out.files.push(FileRequest {
             key,
             section: section.clone(),
-            name,
+            name: file_name(article.id, a),
             picture: is_image(a),
             content_id: (!a.content_id.is_empty()).then(|| cut(&one_line(&a.content_id), 500).to_string()),
             url_tail: Some(url_tail(ticket, article.id, a.id)),

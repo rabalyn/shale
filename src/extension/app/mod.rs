@@ -11,6 +11,8 @@
 //! * [`grant`]: the write grant of an add-on in a vault, as the page shows it (EXT-033).
 //! * [`accounts`] (methods of [`AddonsApp`]), [`scheduler`] and [`device`]: the accounts of the add-ons, the form of one, and the
 //!   host's scheduler that runs their syncs on the one computer that syncs the vault (EXT-104, EXT-105, #1020).
+//! * [`services`]: the services a started add-on is served (`vault/propose`, `vault/list`, `vault/retire`, `vault/state`, the files of a
+//!   proposal through the spool), bound to the open vault; [`target`]: what a run says about the vault and the account.
 //! * [`wired`]: what a running add-on reports (its index, notifications, long tasks and caches) reaches the search, the
 //!   notification bus, the busy list and the data usage, through registries that grow while the app runs (EXT-091).
 //!
@@ -23,9 +25,13 @@ pub mod grant;
 pub mod page;
 pub mod requires;
 pub mod scheduler;
+pub mod services;
+pub mod target;
 mod wired;
 
 pub use accounts::AddonAccounts;
+#[cfg(test)]
+pub use accounts::Prune;
 
 pub use wired::{IndexHandle, Post};
 pub mod settings;
@@ -48,12 +54,15 @@ use super::package::plain_id;
 use super::package::store::Store;
 use super::package::target::{Arch, Target};
 use super::services::banner::banner;
+use super::services::spool::Spool;
+use super::services::ServiceHandler;
 use super::supervise::Timing;
 use crate::busy::Busy;
 use crate::chat::Waker;
 use crate::update::kind::Os;
 use scheduler::Scheduler;
 use serde_json::{json, Value};
+use services::Services;
 use shale_source_protocol::{feature, methods, Capabilities};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -150,6 +159,8 @@ struct Running {
     net: Arc<NetService>,
     /// The accounts the add-on was told last: the list as the settings file held it (none: not told yet).
     registered: Option<Option<Value>>,
+    /// The services of this add-on, bound to the open vault (EXT-057, EXT-101 to EXT-103).
+    services: Arc<Services>,
 }
 
 /// The add-ons of the window.
@@ -170,12 +181,16 @@ pub struct AddonsApp {
     scheduler: Scheduler,
     /// The computers that sync the add-ons of the open vault, with the vault's folder (EXT-105).
     devices: Option<(PathBuf, device::Devices)>,
+    /// The open vault and its addons folder setting, which the services of every started add-on are bound to.
+    vault: Option<(PathBuf, String)>,
+    /// The horizon of the fetch of each add-on in months (ZAM-049), which the data usage settings name.
+    horizons: BTreeMap<String, u32>,
 }
 
 impl AddonsApp {
     pub fn new(env: Env) -> AddonsApp {
         let settings = settings::Settings::load(env.installer.as_ref());
-        AddonsApp { env, hosts: BTreeMap::new(), wired: BTreeMap::new(), busy: Busy::default(), missing_views: BTreeSet::new(), settings, form: None, scheduler: Scheduler::default(), devices: None }
+        AddonsApp { env, hosts: BTreeMap::new(), wired: BTreeMap::new(), busy: Busy::default(), missing_views: BTreeSet::new(), settings, form: None, scheduler: Scheduler::default(), devices: None, vault: None, horizons: BTreeMap::new() }
     }
 
     /// The window's busy list: the long tasks that add-ons report are listed in it. Set before the first [`AddonsApp::pump`].
@@ -246,13 +261,20 @@ impl AddonsApp {
         let mut config = Config::new(id, waker.clone());
         config.allow_experimental = self.env.allow_experimental;
         config.timing = self.env.timing.clone();
-        // the host serves the accounts' features (EXT-094, EXT-104, EXT-105) and answers `http/request` for its accounts (EXT-062)
-        config.features = super::accounts::FEATURES.iter().map(|f| (*f).to_string()).collect();
+        // the host serves the accounts' features (EXT-094, EXT-104, EXT-105) and the services (EXT-101 to EXT-103), and answers
+        // `http/request` for its accounts (EXT-062)
         let net = Arc::new(NetService::new());
+        let spool = Spool::new(&super::launch::work_dir(&self.env.data_root, id).join("spool")).map_err(|e| format!("{name} could not be started: its spool folder: {e}"))?;
+        let services = Services::new(id, self.env.installer.manifest(id).as_ref(), Arc::clone(&net), Arc::new(spool));
+        if let Some((root, addons_folder)) = &self.vault {
+            services.bind(Some(root), addons_folder);
+        }
+        config.features = super::accounts::FEATURES.iter().copied().chain(services.features()).map(str::to_string).collect();
         config.net = Some(Arc::clone(&net));
+        config.services = Some(Arc::clone(&services) as Arc<dyn ServiceHandler>);
         let host = Host::new(config, launcher).map_err(|e| format!("{name} could not be started: {e}"))?;
         host.ensure_started();
-        self.hosts.insert(id.to_string(), Running { host, announced: false, ping: None, check: None, net, registered: None });
+        self.hosts.insert(id.to_string(), Running { host, announced: false, ping: None, check: None, net, registered: None, services });
         Ok(())
     }
 

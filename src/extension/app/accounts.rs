@@ -3,19 +3,31 @@
 //! computer that syncs the vault. [`AddonsApp`] owns the state; this file is its methods, so `mod.rs` stays what it was.
 
 use super::device::{self, Devices};
-use super::scheduler::{Done, Outcome, Target};
+use super::grant::WriteGrant;
+use super::page::name_of;
+use super::scheduler::{Done, Outcome};
+use super::target::target_of;
 use super::AddonsApp;
 use crate::chat::Waker;
 use crate::extension::accounts::form::{secret_fields, Form};
 use crate::extension::accounts::{self, credential, model, Account};
+use crate::extension::services::propose::{Grant, Outcome as Written};
+use crate::vault::Vault;
 use serde_json::{json, Map, Value};
 use shale_source_protocol::{methods, InvokeParams, Manifest, NeedsConfirm};
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 use std::time::Instant;
 
-/// The action of the `invoke` that tells an add-on an account was removed, so it drops what it kept for it (ZAM-010).
-pub const ACCOUNT_REMOVED: &str = "account_removed";
+/// What a scheduled cleanup asks of an add-on's cache (USE-029, EXT-102): which cache, how old a note may be and what happens to an older one.
+#[cfg(test)]
+pub struct Prune<'a> {
+    pub addon: &'a str,
+    pub cache: &'a str,
+    pub months: u32,
+    pub action: shale_source_protocol::PruneAction,
+}
 
 /// One account as Settings → Add-ons lists it.
 #[derive(Clone, Debug, PartialEq)]
@@ -62,8 +74,44 @@ impl AddonsApp {
             let reg = accounts::registration(addons, id, manifest.as_ref());
             running.host.set_accounts(reg.ids);
             running.net.set_built(reg.built);
+            running.services.set_account_folders(model::read(addons, id).into_iter().map(|a| (a.id, a.folder)).collect());
             running.registered = Some(table.cloned());
         }
+    }
+
+    // ---------------------------------------------------------------- the vault the services are bound to
+
+    /// Every frame: the open vault (none: no vault is open) and its addons folder setting, which the services of every started add-on
+    /// are bound to (EXT-057, EXT-102, EXT-103); nothing changes while they stay the same.
+    pub fn bind_vault(&mut self, root: Option<&Path>, addons_folder: &str) {
+        self.vault = root.map(|r| (r.to_path_buf(), addons_folder.to_string()));
+        for running in self.hosts.values() {
+            running.services.bind(root, addons_folder);
+        }
+    }
+
+    /// Every frame, on the UI thread that owns `vault`: writes the notes the started add-ons proposed, each add-on within what the
+    /// person granted it (`grants` is the vault's `addon_grants`, EXT-033; an add-on with no entry may write nothing and its
+    /// proposals are held). What the writes counted (conflict copies, repeated files left out) is added to the account's last result
+    /// (ZAM-035); every outcome is returned, so the window can say why a note was refused.
+    pub fn apply_proposals(&mut self, vault: &mut Vault, grants: &BTreeMap<String, WriteGrant>) -> Vec<(String, Written)> {
+        let mut out = Vec::new();
+        for (id, running) in &self.hosts {
+            let grant = grants.get(id).map(|g| Grant { allowed: true, folders: g.folders.clone() }).unwrap_or_default();
+            for outcome in running.services.apply(vault, grant) {
+                if let Written::Layout { account, conflicts, files_skipped, .. } = &outcome {
+                    self.scheduler.wrote(id, account, *conflicts, *files_skipped);
+                }
+                out.push((id.clone(), outcome));
+            }
+        }
+        out
+    }
+
+    /// An add-on wrote a value of its per-vault state since the last call: the window reads the vault's settings again, so it does
+    /// not write the old values back with its own next change.
+    pub fn take_state_changed(&mut self) -> bool {
+        self.hosts.values().fold(false, |any, r| r.services.take_changed() | any)
     }
 
     // ---------------------------------------------------------------- the form
@@ -147,7 +195,7 @@ impl AddonsApp {
             crate::jobs::run(move || credential::clear(&addon, &acct, &fields), |_| {});
         }
         if self.start(id, enabled, waker).is_ok() {
-            if let (Some(r), Ok(params)) = (self.hosts.get(id), serde_json::to_value(InvokeParams { account: account.to_string(), action: ACCOUNT_REMOVED.to_string(), items: vec![], params: json!({}) })) {
+            if let (Some(r), Ok(params)) = (self.hosts.get(id), serde_json::to_value(InvokeParams { account: account.to_string(), action: methods::ACCOUNT_REMOVED.to_string(), items: vec![], params: json!({}), record: None })) {
                 // (the answer is not waited for: an add-on that does not know the action says so and nothing is lost)
                 let _ = r.host.request(methods::INVOKE, params);
             }
@@ -188,13 +236,19 @@ impl AddonsApp {
     /// Starts a sync of account `account` of add-on `id` into the vault at `vault` (by hand, or after a yes). The add-on is started
     /// first when it is not running. An error says why not: no such account, the add-on cannot start, or a run is going.
     pub fn sync_now(&mut self, addons: &Map<String, Value>, id: &str, account: &str, vault: &Path, confirmed: bool, enabled: &[String], waker: &Waker) -> Result<(), String> {
-        if model::read(addons, id).iter().all(|a| a.id != account) {
-            return Err("there is no such account".to_string());
-        }
+        let Some(record) = model::read(addons, id).into_iter().find(|a| a.id == account) else { return Err("there is no such account".to_string()) };
+        // the folder of the account's notes is below the addons folder and is checked on every run, on the resolved path: a folder that
+        // escapes it (a name with `..`, a link that leads out) stops the run, names the setting and writes nothing (ZAM-045, ADDON-006)
+        let addons_folder = self.vault.as_ref().filter(|(root, _)| root == vault).map_or(crate::addons::DEFAULT_FOLDER.to_string(), |(_, f)| f.clone());
+        let folder = Some(record.folder.trim()).filter(|f| !f.is_empty()).map_or_else(|| name_of(id), str::to_string);
+        crate::addons::path::addon_path(vault, &addons_folder, "Account folder", &folder).map_err(|e| e.to_string())?;
         self.start(id, enabled, waker)?;
-        let requester = self.hosts.get(id).map(|r| r.host.requester()).ok_or("the add-on did not start")?;
+        let running = self.hosts.get(id).ok_or("the add-on did not start")?;
+        running.services.bind(Some(vault), &addons_folder);
+        let requester = running.host.requester();
+        let target = target_of(vault, &record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied());
         let waker = waker.clone();
-        self.scheduler.start(requester, id, account, vault, &Target::default(), confirmed, move || waker())
+        self.scheduler.start(requester, id, account, vault, &target, confirmed, move || waker())
     }
 
     /// Every frame: starts the syncs that are due (EXT-105): of the accounts of add-ons that are installed and switched on, in the
@@ -219,6 +273,53 @@ impl AddonsApp {
     /// Every frame: the syncs that ended (the window tells a failure once, ZAM-035).
     pub fn poll_syncs(&mut self) -> Vec<Done> {
         self.scheduler.poll()
+    }
+
+    /// The age limit of the fetch of add-on `id` in months (ZAM-049): the narrower of the data-collection window and a confirmed
+    /// retention, as the data usage settings say; none: no limit. Built for tests only until the app switch passes the setting.
+    #[cfg(test)]
+    pub fn set_horizon(&mut self, id: &str, months: Option<u32>) {
+        match months {
+            Some(m) => self.horizons.insert(id.to_string(), m),
+            None => self.horizons.remove(id),
+        };
+    }
+
+    /// The scheduled cleanup of add-on `id`'s cache `cache` (USE-029, EXT-102): one `usage/prune` for each account of the add-on, with the
+    /// account, the opaque vault id and the account's record, so the add-on decides which notes are older than `months` and carries it
+    /// out through `vault/retire`. It never runs together with a sync of the account (`Scheduler::is_running`, ZAM-049): an account whose
+    /// run is going is told so and the next cleanup tries again. Each account's start result is returned; how many notes were retired
+    /// comes to [`AddonsApp::poll_prunes`]. Built for tests only until the data usage's prune of an add-on cache calls it (the app switch).
+    #[cfg(test)]
+    pub fn prune(&mut self, addons: &Map<String, Value>, job: &Prune, vault: &Path, enabled: &[String], waker: &Waker) -> Vec<(String, Result<(), String>)> {
+        let id = job.addon;
+        self.start(id, enabled, waker).ok();
+        let manifest = self.env.installer.manifest(id);
+        let mut out = Vec::new();
+        for account in model::read(addons, id) {
+            let Some(requester) = self.hosts.get(id).map(|r| r.host.requester()) else {
+                out.push((account.id, Err(format!("{} is not running", name_of(id)))));
+                continue;
+            };
+            let params = shale_source_protocol::UsagePrune {
+                id: job.cache.to_string(),
+                months: job.months,
+                action: job.action.clone(),
+                account: Some(account.id.clone()),
+                vault: Some(super::target::vault_id(vault)),
+                record: Some(super::target::record_of(&account, manifest.as_ref())),
+            };
+            let waker = waker.clone();
+            let started = self.scheduler.prune(requester, id, params, move || waker());
+            out.push((account.id, started));
+        }
+        out
+    }
+
+    /// The cleanups that ended, with how many notes each retired (or why it stopped).
+    #[cfg(test)]
+    pub fn poll_prunes(&mut self) -> Vec<super::scheduler::PruneDone> {
+        self.scheduler.poll_prunes()
     }
 
     /// Cancel on an account's sync.
@@ -247,7 +348,7 @@ impl AddonsApp {
                 .into_iter()
                 .map(|account| AccountRow {
                     syncing: self.scheduler.is_running(&shipped.id, &account.id),
-                    result: self.scheduler.last(&shipped.id, &account.id).filter(|o| !matches!(o, Outcome::NeedsConfirm(_))).map(Outcome::text),
+                    result: self.scheduler.last(&shipped.id, &account.id).filter(|o| !matches!(o, Outcome::NeedsConfirm(_))).and_then(|_| self.scheduler.last_text(&shipped.id, &account.id)),
                     ask: self.scheduler.ask(&shipped.id, &account.id).cloned(),
                     account,
                 })

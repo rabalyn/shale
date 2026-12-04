@@ -1,0 +1,190 @@
+//! The sync of the Zammad add-on end to end (ZAM-013 to ZAM-053, EXT-094 to EXT-105): the add-on runs in process behind the real host,
+//! and its notes are compared with the ones today's sync writes for the same server data.
+
+use super::kit::{note_of, same_server, seed, touch, Rig, ACCOUNT};
+use super::old::Old;
+use crate::addons::layout_note::write::Change;
+use crate::extension::app::scheduler::Outcome as Ran;
+use crate::extension::app::testkit::{wait_for, waker};
+use crate::extension::services::propose::Outcome;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+/// The attachments of the first article of tickets 1 and 2 (ZAM-053): a text and a picture, one over the cap of 1 MB, and a file of
+/// ticket 2 that has the bytes of the text of ticket 1.
+fn attachments(articles: &mut HashMap<u64, Vec<Value>>, files: &mut HashMap<(u64, u64, u64), Vec<u8>>) {
+    articles.get_mut(&1).unwrap()[0]["attachments"] = json!([
+        {"id": 1, "filename": "vpn client.log", "size": 9, "preferences": {"Mime-Type": "text/plain"}},
+        {"id": 2, "filename": "shot.png", "size": 4, "preferences": {"Mime-Type": "image/png", "Content-ID": "<x>"}},
+        {"id": 3, "filename": "big.csv", "size": 2_000_000}]);
+    articles.get_mut(&2).unwrap()[0]["attachments"] = json!([{"id": 1, "filename": "same log.txt", "size": 9, "preferences": {"Mime-Type": "text/plain"}}]);
+    files.insert((1, 100, 1), b"log bytes".to_vec());
+    files.insert((1, 100, 2), b"PNGX".to_vec());
+    files.insert((2, 200, 1), b"log bytes".to_vec());
+}
+
+// spec: ZAM-031, ZAM-035, ZAM-050, EXT-097, EXT-105, EXT-109
+#[test]
+fn zam_031_a_big_first_sync_asks_then_the_seed_writes_the_notes_of_today_byte_for_byte_and_the_account_shows_the_counts() {
+    let Some(mut rig) = Rig::new("seed") else { return };
+    let old = Old::new("seed");
+    rig.server(|z| seed(z, 7));
+    old.server(|s| seed(s, 7));
+    rig.set_account(|a| {
+        a.values.insert("ask_above".into(), json!(3));
+    });
+    // the first run counts the tickets, asks and writes nothing
+    let asked = rig.run(false);
+    assert!(matches!(&asked.outcome, Ran::NeedsConfirm(n) if n.count == 7), "{:?}", asked.outcome);
+    assert!(rig.files().is_empty() && rig.written.is_empty(), "nothing is written before the yes");
+    // a no ends it
+    rig.answer(false);
+    assert!(rig.files().is_empty());
+    // a yes runs it again with `confirmed` and the seed is written
+    rig.run(false);
+    rig.answer(true);
+    let done = rig.finish();
+    assert_eq!(done.outcome, Ran::Done);
+    let counts = done.counts.expect("a run says what it did (ZAM-035)");
+    assert_eq!((counts.new, counts.changed, counts.unchanged, counts.failed), (7, 0, 0, 0), "{counts:?}");
+    assert!(rig.result_line().unwrap().contains("7 new, 0 changed, 0 unchanged"), "the counts of the run are shown on the account");
+    old.run();
+    let (ours, theirs) = (same_server(rig.all_notes(), &rig.base), same_server(old.notes(), &old.base()));
+    assert_eq!(ours.len(), 7);
+    assert!(ours.keys().next().unwrap().ends_with("addons/Zammad-Tickets/2026/11/10001 Ticket 1 about printers.md"), "the creation month of the ticket, below the account's folder: {:?}", ours.keys().next());
+    assert_eq!(ours, theirs, "the same names and the same bytes as the notes of today");
+    assert!(rig.written.iter().all(|o| matches!(o, Outcome::Layout { change: Change::New, .. })) && rig.written.len() == 7);
+}
+
+// spec: ZAM-034, ZAM-037, ZAM-038, ZAM-039, EXT-097, EXT-098
+#[test]
+fn zam_037_a_changed_ticket_updates_its_note_and_the_persons_text_and_keys_stay_and_an_edit_of_an_owned_part_is_kept_as_a_copy() {
+    let Some(mut rig) = Rig::new("update") else { return };
+    let old = Old::new("update");
+    rig.server(|z| seed(z, 3));
+    old.server(|s| seed(s, 3));
+    assert_eq!(rig.sync().outcome, Ran::Done);
+    old.run();
+    // a run without a change writes nothing
+    let again = rig.sync().counts.unwrap();
+    assert_eq!((again.new, again.changed, again.failed), (0, 0, 0), "{again:?}");
+    assert!(rig.written.is_empty(), "the notes are not proposed again: {:?}", rig.written);
+    // the person writes under My notes and adds a key of their own: not an edit of an owned part
+    let edit = |text: String| text.replacen("zammad-hash", "rating: 5\nzammad-hash", 1) + "Meine Notiz.\n";
+    let (path, text) = note_of(&rig.all_notes(), 1);
+    rig.write(&path, &edit(text));
+    let (old_path, old_text) = note_of(&old.notes(), 1);
+    old.write(&old_path, &edit(old_text));
+    rig.server(|z| touch(z, 1, 1, "closed"));
+    old.server(|s| touch(s, 1, 1, "closed"));
+    let r = rig.sync().counts.unwrap();
+    old.run();
+    assert_eq!((r.changed, r.failed), (1, 0), "{r:?}");
+    assert!(matches!(&rig.written[..], [Outcome::Layout { change: Change::Changed, conflicts: 0, .. }]), "{:?}", rig.written);
+    let now = rig.note(1);
+    assert!(now.contains("rating: 5\n") && now.ends_with("## My notes\nMeine Notiz.\n") && now.contains("state: closed\n"), "{now}");
+    assert_eq!(same_server(rig.all_notes(), &rig.base), same_server(old.notes(), &old.base()), "the update is the one of today");
+    assert_eq!(rig.files().len(), 3, "no copy");
+    // the person corrects a word in an article: an owned part
+    let fix = |text: String| text.replace("Hello from ticket 1", "Hello, I changed this");
+    rig.write(&path, &fix(rig.note(1)));
+    old.write(&old_path, &fix(note_of(&old.notes(), 1).1));
+    rig.server(|z| touch(z, 1, 2, "open"));
+    old.server(|s| touch(s, 1, 2, "open"));
+    rig.sync();
+    old.run();
+    assert!(matches!(&rig.written[..], [Outcome::Layout { conflicts: 1, .. }]), "{:?}", rig.written);
+    assert!(rig.result_line().unwrap().contains("1 conflict copies"), "{:?}", rig.result_line());
+    let files = rig.files();
+    assert_eq!(files.len(), 4);
+    let copy = files.iter().find(|f| f.contains("(my edit ")).expect("a conflict copy");
+    assert!(std::fs::read_to_string(rig.root.join(copy)).unwrap().contains("Hello, I changed this"), "their version is kept");
+    let fresh = rig.note(1);
+    assert!(fresh.contains("Hello from ticket 1") && !fresh.contains("I changed this") && fresh.contains("state: open\n") && fresh.contains("rating: 5\n") && fresh.ends_with("## My notes\nMeine Notiz.\n"), "{fresh}");
+    let main_notes = |notes: std::collections::BTreeMap<String, String>| notes.into_iter().filter(|(p, _)| !p.contains("(my edit ")).collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(same_server(main_notes(rig.all_notes()), &rig.base), same_server(main_notes(old.notes()), &old.base()));
+}
+
+// spec: ZAM-053, ZAM-054, ZAM-121, EXT-101
+#[test]
+fn zam_053_the_host_fetches_the_files_of_a_new_section_only_stores_a_file_the_vault_has_once_and_links_a_big_one_back() {
+    let Some(mut rig) = Rig::new("files") else { return };
+    let mut old = Old::new("files");
+    rig.server(|z| seed(z, 2));
+    old.server(|s| seed(s, 2));
+    rig.set_account(|a| {
+        a.values.insert("max_file_mb".into(), json!(1));
+    });
+    old.account.max_file_mb = 1;
+    rig.server(|z| attachments(&mut z.articles, &mut z.attachments));
+    old.server(|s| attachments(&mut s.articles, &mut s.attachments));
+    assert_eq!(rig.sync().outcome, Ran::Done);
+    old.run();
+    let n = rig.note(1);
+    assert!(n.contains("attachments: [vpn client.log, shot.png, big.csv]\n"), "{n}");
+    assert!(
+        n.contains("- [[addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-1-vpn client.log]]\n- ![[addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-2-shot.png]]\n- Not downloaded: big.csv, 2.0 MB, [open in Zammad]("),
+        "{n}"
+    );
+    let log = rig.root.join("addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-1-vpn client.log");
+    assert_eq!(std::fs::read(log).unwrap(), b"log bytes");
+    assert!(!rig.root.join("addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-3-big.csv").exists(), "a file over the cap is not downloaded");
+    // the same bytes in another ticket are linked, not stored again (ZAM-121): one file of these bytes, here as in the notes of today
+    let of_bytes = |files: Vec<String>, read: &dyn Fn(&str) -> Vec<u8>| files.into_iter().filter(|f| read(f) == b"log bytes").count();
+    assert_eq!(of_bytes(rig.files(), &|f| std::fs::read(rig.root.join(f)).unwrap()), 1, "{:?}", rig.files());
+    assert_eq!(rig.files(), old.files(), "the same files as today's sync stores");
+    for f in rig.files().iter().filter(|f| !f.ends_with(".md")) {
+        assert_eq!(std::fs::read(rig.root.join(f)).unwrap(), old.read(f), "{f}");
+    }
+    assert_eq!(same_server(rig.all_notes(), &rig.base), same_server(old.notes(), &old.base()), "the notes with their links are those of today");
+    // the ticket changes: its article is the same, so the host does not ask for its files again
+    let mark = rig.server(|z| z.requests.len());
+    rig.server(|z| touch(z, 1, 1, "closed"));
+    let r = rig.sync().counts.unwrap();
+    assert_eq!((r.changed, r.files), (1, 0), "{r:?}");
+    let asked = rig.server(|z| z.requests[mark..].to_vec());
+    assert!(asked.iter().all(|q| !q.contains("ticket_attachment")), "{asked:?}");
+    assert!(rig.note(1).contains("state: closed\n") && rig.note(1).contains("- [[addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-1-vpn client.log]]"));
+}
+
+// spec: ZAM-045, EXT-099, ADDON-006
+#[test]
+fn zam_045_the_notes_of_an_account_go_below_its_own_folder_and_a_folder_that_leaves_the_addons_folder_stops_the_run() {
+    let Some(mut rig) = Rig::new("folder") else { return };
+    rig.server(|z| seed(z, 2));
+    rig.set_account(|a| a.folder = "Support/Tickets".into());
+    assert_eq!(rig.sync().outcome, Ran::Done);
+    let files = crate::addon_zammad::kit::files_below(&rig.root, &rig.root.join("addons"));
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert!(files.iter().all(|f| f.starts_with("addons/Support/Tickets/2026/11/")), "below the account's own folder, not the add-on's: {files:?}");
+    // a folder that escapes is told when the run is asked for, on the resolved path, and nothing is written
+    for bad in ["../outside", "/abs", "a/../../b"] {
+        rig.set_account(|a| a.folder = bad.into());
+        let why = rig.try_start().unwrap_err();
+        assert!(why.contains("Account folder"), "{bad}: {why}");
+    }
+    assert!(!rig.root.join("outside").exists() && !rig.root.parent().unwrap().join("outside").exists());
+    // an account that names no folder has the add-on's own
+    rig.set_account(|a| a.folder = String::new());
+    rig.server(|z| touch(z, 1, 1, "closed"));
+    rig.sync();
+    assert!(crate::addon_zammad::kit::files_below(&rig.root, &rig.root.join("addons/Zammad")).iter().any(|f| f.contains("Ticket 1")), "the add-on's own folder");
+}
+
+// spec: ZAM-010, EXT-104
+#[test]
+fn zam_010_removing_the_account_tells_the_add_on_to_drop_its_state_and_the_notes_stay() {
+    let Some(mut rig) = Rig::new("remove") else { return };
+    rig.server(|z| seed(z, 2));
+    assert_eq!(rig.sync().outcome, Ran::Done);
+    let state_files = |rig: &Rig| -> Vec<String> {
+        let dir = crate::extension::launch::work_dir(&rig.data, "zammad");
+        std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("Work-")).collect()
+    };
+    assert!(!state_files(&rig).is_empty(), "the add-on keeps its state of the account in its data folder");
+    let notes_before = rig.files();
+    let (enabled, mut addons) = (rig.enabled.clone(), std::mem::take(&mut rig.addons));
+    assert!(rig.app.remove_account(&mut addons, "zammad", ACCOUNT, &enabled, &waker()));
+    wait_for("the add-on to drop its state", || state_files(&rig).is_empty());
+    assert_eq!(rig.files(), notes_before, "the notes stay in the vault (ZAM-010)");
+}
