@@ -177,7 +177,7 @@ pub fn prepare(account: &str, action: &Action, items: &[String], values: &Value)
         let undo = if action.undoable { "You can undo this." } else { "This cannot be undone." };
         format!("{}{what}? {undo}", action.label.trim().trim_end_matches('?'))
     });
-    Ok(Prepared { invoke: InvokeParams { account: account.to_string(), action: action.id.clone(), items: items.to_vec(), params }, confirm })
+    Ok(Prepared { invoke: InvokeParams { account: account.to_string(), action: action.id.clone(), items: items.to_vec(), params, record: None }, confirm })
 }
 
 /// The undo token in the result of an undoable action (`{"undo": "<token>"}`).
@@ -221,7 +221,7 @@ impl UndoLog {
     /// Takes the newest step as the `invoke` that undoes it.
     pub fn undo(&mut self) -> Option<InvokeParams> {
         let s = self.steps.pop()?;
-        Some(InvokeParams { account: s.account, action: UNDO_ACTION.into(), items: vec![], params: json!({"token": s.undo_token}) })
+        Some(InvokeParams { account: s.account, action: UNDO_ACTION.into(), items: vec![], params: json!({"token": s.undo_token}), record: None })
     }
 }
 

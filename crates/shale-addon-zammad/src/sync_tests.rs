@@ -443,9 +443,10 @@ fn zam_053_attachments_are_requests_and_a_big_one_a_link_back_and_a_second_run_a
     rig.host.zammad.articles.get_mut(&1).unwrap()[0]["attachments"] = json!([{"id": 9, "filename": "a.log", "size": 3}, {"id": 10, "filename": "big.csv", "size": 5_000_000}]);
     rig.host.zammad.attachments.insert((1, 100, 9), b"abc".to_vec());
     let r = rig.run();
-    assert_eq!((r.new, r.too_big), (1, 1), "{r:?}");
+    assert_eq!((r.new, r.too_big, r.files), (1, 1, 1), "{r:?}");
     let p = rig.proposal(1);
     assert_eq!(p.files.len(), 1);
+    assert_eq!(p.files[0].name, "100-9-a.log", "named as it was before the move");
     assert!(p.files[0].request.to_blob && p.files[0].request.url.ends_with("/api/v1/ticket_attachment/1/100/9"));
     assert_eq!(p.too_big[0].url, "http://127.0.0.1:3000/#ticket/zoom/1");
     assert!(rig.host.zammad.requests().iter().all(|r| !r.contains("ticket_attachment")), "the add-on downloads nothing: the host does, and only for a new or changed section (EXT-101)");

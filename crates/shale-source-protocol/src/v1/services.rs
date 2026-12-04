@@ -69,11 +69,21 @@ pub const MAX_RETENTION_MONTHS: u32 = 120;
 
 /// The params of `usage/prune` (feature `vault-retire`, EXT-102): the add-on decides which items are older than
 /// `months` and carries it out through `vault/retire`; the host never names an item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UsagePrune {
     pub id: String,
     pub months: u32,
     pub action: PruneAction,
+    /// Feature `account-schema` (EXT-102, EXT-104): the account the cleanup is for. The host runs it per account, so the add-on keeps
+    /// no list of the accounts it served.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// The opaque id of the vault the cleanup is for (EXT-103), which names the add-on's own state of the account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault: Option<String>,
+    /// The account's record (EXT-104), for an add-on that needs its settings to retire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<super::schema::AccountRecord>,
 }
 
 /// The result of `usage/prune`.
@@ -92,6 +102,14 @@ impl Validate for UsagePrune {
         }
         if let PruneAction::Other(a) = &self.action {
             return Err(fail("usage.action", format!("{a:?} is not an action of this protocol version")));
+        }
+        for (field, v) in [("usage.account", &self.account), ("usage.vault", &self.vault)] {
+            if let Some(v) = v {
+                check_id(field, v)?;
+            }
+        }
+        if let Some(r) = &self.record {
+            r.validate()?;
         }
         Ok(())
     }
@@ -150,7 +168,7 @@ mod tests {
         let old = Usage { retention: false, ..u };
         assert!(serde_json::to_value(&old).unwrap().get("retention").is_none(), "a 1.0 usage is unchanged on the wire");
         assert!(!serde_json::from_value::<Usage>(json!({"id": "i", "label": "l", "bytes": 1})).unwrap().retention);
-        let p = UsagePrune { id: "tickets".into(), months: 6, action: PruneAction::Anonymize };
+        let p = UsagePrune { id: "tickets".into(), months: 6, action: PruneAction::Anonymize, account: None, vault: None, record: None };
         assert_eq!(serde_json::to_value(&p).unwrap(), json!({"id": "tickets", "months": 6, "action": "anonymize"}));
         assert_eq!(serde_json::from_value::<UsagePrune>(serde_json::to_value(&p).unwrap()).unwrap(), p);
         assert_eq!(serde_json::from_value::<UsagePrune>(json!({"id": "i", "months": 1, "action": "shred"})).unwrap().action, PruneAction::Other("shred".into()));
@@ -161,11 +179,24 @@ mod tests {
     // spec: EXT-102
     #[test]
     fn ext_102_a_prune_is_checked() {
-        let ok = UsagePrune { id: "t".into(), months: 120, action: PruneAction::Delete };
+        let ok = UsagePrune { id: "t".into(), months: 120, action: PruneAction::Delete, account: Some("w".into()), vault: Some("9f2c".into()), record: None };
         ok.validate().unwrap();
         assert_eq!(UsagePrune { months: 0, ..ok.clone() }.validate().unwrap_err().field, "usage.months");
         assert!(UsagePrune { months: 121, ..ok.clone() }.validate().is_err());
         assert!(UsagePrune { id: String::new(), ..ok.clone() }.validate().is_err());
         assert_eq!(UsagePrune { action: PruneAction::Other("x".into()), ..ok }.validate().unwrap_err().field, "usage.action");
+    }
+
+    // spec: EXT-102, EXT-104
+    #[test]
+    fn ext_102_a_prune_names_the_account_and_the_vault_and_may_carry_the_record() {
+        let p: UsagePrune = serde_json::from_value(json!({"id": "tickets", "months": 6, "action": "delete", "account": "Work", "vault": "9f2c4a1b07", "record": {"url": "https://z.example"}})).unwrap();
+        p.validate().unwrap();
+        assert_eq!((p.account.as_deref(), p.vault.as_deref(), p.record.as_ref().map(|r| r.url.as_str())), (Some("Work"), Some("9f2c4a1b07"), Some("https://z.example")));
+        assert_eq!(serde_json::from_value::<UsagePrune>(serde_json::to_value(&p).unwrap()).unwrap(), p);
+        let old: UsagePrune = serde_json::from_value(json!({"id": "i", "months": 1, "action": "delete"})).unwrap();
+        assert!(old.account.is_none() && serde_json::to_value(&old).unwrap().get("account").is_none(), "a prune without them is unchanged on the wire");
+        assert_eq!(UsagePrune { account: Some(String::new()), ..p.clone() }.validate().unwrap_err().field, "usage.account");
+        assert_eq!(UsagePrune { vault: Some("v\u{0}".into()), ..p }.validate().unwrap_err().field, "usage.vault");
     }
 }

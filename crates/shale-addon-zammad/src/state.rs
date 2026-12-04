@@ -1,6 +1,6 @@
 //! What the add-on remembers on this computer (ADR-0054 §3, ZAM-031, ZAM-032, EXT-103): per query whether its seed is done,
 //! the cursor of a seed that stopped, and the start time of the last good run; the ids of the tickets that the retention
-//! deleted; and the accounts it has served (for the retention, which the host asks for without naming one). All of it lives in the
+//! deleted; and what it knows of the people of each ticket (so that the retention anonymizes without asking Zammad, ZAM-048). All of it lives in the
 //! add-on's own data folder `<data>/shale/addons/zammad/` (the helper's working directory, EXT-022; ADR-0005: a clock and a
 //! cursor belong to one computer) and is a cache: without it the next run is a seed, which proposes every ticket and
 //! rewrites nothing that is equal (ZAM-085).
@@ -8,7 +8,6 @@
 //! **This is the only module of the crate that touches a file** (EXT-102: the add-on has no path into the vault; a guard
 //! in `tests/crate_rules.rs` reads the source). Every function takes the data folder.
 
-use crate::account::AccountConfig;
 use crate::names::portable_name;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -18,8 +17,8 @@ use std::path::{Path, PathBuf};
 
 /// The ending of the file of the retired ids, which sits next to the sync state of the account.
 pub const RETIRED_END: &str = ".retired.json";
-/// The file of the accounts the add-on has served.
-const ACCOUNTS_FILE: &str = "accounts.json";
+/// The ending of the file of the people of the tickets, which sits next to the sync state of the account.
+pub const PEOPLE_END: &str = ".people.json";
 
 /// One query's place in its sync.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,20 +48,28 @@ pub struct Retired {
     pub ids: BTreeSet<u64>,
 }
 
-/// An account the add-on has served: its settings of the last run and the vault of that run.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// What the add-on knows of the people of one ticket, kept so that the retention anonymizes without asking Zammad again (ZAM-048):
+/// the names the note names, the addresses and the phone numbers its texts hold, as they are written there.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Remembered {
-    pub settings: AccountConfig,
-    pub vault: String,
+pub struct TicketPeople {
+    pub title: String,
+    pub owner: String,
+    pub customer: String,
+    /// the value of the note's `people`
+    pub people: Vec<String>,
+    /// the names to replace (three characters or more)
+    pub names: Vec<String>,
+    pub addresses: Vec<String>,
+    pub phones: Vec<String>,
 }
 
-/// The accounts the add-on has served.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// The people of the tickets of one account in one vault, by ticket id; an entry goes when its ticket is retired.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Accounts {
+pub struct PeopleStore {
     pub version: u64,
-    pub accounts: BTreeMap<String, Remembered>,
+    pub tickets: BTreeMap<String, TicketPeople>,
 }
 
 /// The version of every file this module writes.
@@ -113,6 +120,11 @@ pub fn retired_path(state_path: &Path) -> PathBuf {
     state_path.with_extension("retired.json")
 }
 
+/// The file of the people of the tickets that belongs to a sync state file (`<name>.json`: `<name>.people.json`).
+pub fn people_path(state_path: &Path) -> PathBuf {
+    state_path.with_extension("people.json")
+}
+
 /// The file name of the first format (the portable name and the vault's id only), still read, then moved to `path_of`.
 fn old_path_of(dir: &Path, account: &str, vault: &str) -> PathBuf {
     dir.join(format!("{}-{}.json", portable_name(account, 60), portable_name(vault, 64)))
@@ -133,7 +145,7 @@ pub fn path_for_run(dir: &Path, account: &str, vault: &str) -> PathBuf {
 /// (ZAM-010), or the first format `<portable name>-<10 hex digits>.json`, or the retired ids of either. The state of `a-b`
 /// is never the state of `a`.
 pub fn is_state_of(file_name: &str, account: &str) -> bool {
-    let file_name = file_name.strip_suffix(RETIRED_END).map_or_else(|| file_name.to_string(), |n| format!("{n}.json"));
+    let file_name = [RETIRED_END, PEOPLE_END].iter().find_map(|end| file_name.strip_suffix(end)).map_or_else(|| file_name.to_string(), |n| format!("{n}.json"));
     let hex10 = |rest: &str| rest.strip_suffix(".json").is_some_and(|h| h.len() == 10 && h.bytes().all(|b| b.is_ascii_hexdigit()));
     [account_part(account), portable_name(account, 60)].iter().any(|p| file_name.strip_prefix(p.as_str()).and_then(|r| r.strip_prefix('-')).is_some_and(hex10))
 }
@@ -146,20 +158,37 @@ fn files_of(dir: &Path, account: &str) -> Vec<PathBuf> {
     out
 }
 
-/// The bytes of an account's state, for the cache row of the data usage (EXT-058).
-pub fn size_of(dir: &Path, account: &str) -> u64 {
-    files_of(dir, account).iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum()
+/// Every file of the data folder that is state of some account: the sync states, the retired ids and the people.
+fn all_files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
+    let mut out: Vec<PathBuf> = rd.flatten().filter(|e| e.file_name().to_str().is_some_and(|n| n.ends_with(".json"))).map(|e| e.path()).collect();
+    out.sort();
+    out
 }
 
-/// Forget an account: its state files, the retired ids and its entry of the accounts served (ZAM-010: the host tells the
-/// add-on to drop its state when an account is removed). The notes are the host's and stay.
+/// The bytes of everything the add-on keeps, for the cache row of the data usage (EXT-058).
+pub fn size_all(dir: &Path) -> u64 {
+    all_files(dir).iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum()
+}
+
+/// Clear the cache: the sync states, so that the next run of every account is a seed (ZAM-031). The retired ids and the people are
+/// data, not cache: they stay (a ticket the retention deleted must not come back, and an anonymize needs the people).
+pub fn clear_cache(dir: &Path) -> Result<(), String> {
+    for p in all_files(dir) {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.ends_with(RETIRED_END) || name.ends_with(PEOPLE_END) {
+            continue;
+        }
+        std::fs::remove_file(&p).map_err(|e| format!("could not remove {}: {e}", p.display()))?;
+    }
+    Ok(())
+}
+
+/// Forget an account: its state files, the retired ids and the people of its tickets (ZAM-010: the host tells the add-on with
+/// `account_removed` when an account is removed). The notes are the host's and stay.
 pub fn forget(dir: &Path, account: &str) -> Result<(), String> {
     for p in files_of(dir, account) {
         std::fs::remove_file(&p).map_err(|e| format!("could not remove {}: {e}", p.display()))?;
-    }
-    let mut accounts = Accounts::read(dir);
-    if accounts.accounts.remove(account).is_some() {
-        accounts.write(dir)?;
     }
     Ok(())
 }
@@ -184,24 +213,13 @@ impl Retired {
     }
 }
 
-impl Accounts {
-    pub fn read(dir: &Path) -> Accounts {
-        load(&dir.join(ACCOUNTS_FILE))
+impl PeopleStore {
+    pub fn load(path: &Path) -> PeopleStore {
+        load(path)
     }
 
-    fn write(&self, dir: &Path) -> Result<(), String> {
-        save(&dir.join(ACCOUNTS_FILE), self, "the accounts served")
-    }
-
-    /// Remember that an account was served with these settings in this vault (the retention has no account of its own).
-    pub fn remember(dir: &Path, account: &str, settings: &AccountConfig, vault: &str) -> Result<(), String> {
-        let mut accounts = Accounts::read(dir);
-        let now = Remembered { settings: settings.clone(), vault: vault.to_string() };
-        if accounts.accounts.get(account) == Some(&now) {
-            return Ok(());
-        }
-        accounts.accounts.insert(account.to_string(), now);
-        accounts.write(dir)
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        save(path, self, "the people of the tickets")
     }
 }
 

@@ -240,9 +240,9 @@ fn text_of(v: &Value, key: &str) -> String {
 }
 
 /// The people the note names: the customer, the owner and the authors of the articles (by name).
-fn people(t: &TicketIn, authors: &[String]) -> Vec<String> {
+pub(crate) fn people_of(customer: Option<&str>, owner: Option<&str>, authors: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for p in [t.customer.clone().flatten(), t.owner.clone().flatten()].into_iter().flatten().chain(authors.iter().cloned()) {
+    for p in [customer, owner].into_iter().flatten().map(str::to_string).chain(authors.iter().cloned()) {
         // an agent's reply says "Julia Agent via Support"
         let p = cut(p.split(" via ").next().unwrap_or("").trim(), 200).to_string();
         // a bare address or a login is not a name worth a property
@@ -298,7 +298,7 @@ fn keys(t: &TicketIn, authors: Option<&[String]>) -> Vec<LayoutKey> {
     out.extend(person("owner", &t.owner));
     out.extend(person("customer", &t.customer));
     if let Some(authors) = authors {
-        let names = people(t, authors);
+        let names = people_of(t.customer.clone().flatten().as_deref(), t.owner.clone().flatten().as_deref(), authors);
         if !names.is_empty() {
             out.push(key("people", KeyValue::List(names)));
         }
@@ -328,8 +328,7 @@ fn late_keys(t: &TicketIn, taken: &[LayoutKey]) -> Vec<LayoutKey> {
         let value = match &t.ticket.raw[name.as_str()] {
             Value::String(s) if !s.is_empty() => KeyValue::Text(cut(&one_line(s), 4000).to_string()),
             Value::Number(n) => KeyValue::Number(n.clone()),
-            // (the proposal has no truth value: it is written as the text `true`)
-            Value::Bool(b) => KeyValue::Text(b.to_string()),
+            Value::Bool(b) => KeyValue::Bool(*b),
             Value::Array(a) if !a.is_empty() => KeyValue::List(a.iter().filter_map(|x| x.as_str().map(|s| cut(&one_line(s), 4000).to_string())).collect()),
             _ => continue,
         };
@@ -375,16 +374,24 @@ fn size<T: serde::Serialize + ?Sized>(v: &T) -> usize {
     serde_json::to_vec(v).map_or(0, |b| b.len())
 }
 
-/// The proposal as the messages that carry it: one, or, when a note's sections would not fit in one line of the protocol,
-/// several in order, each with the keys and the title and a run of whole sections with their files. The host appends the
-/// sections of a later part to the note of the earlier one (EXT-097: a section the proposal does not name stays).
+/// The key that `vault/list` shows the sync by (EXT-102): a ticket whose note has the ticket's `updated_at` is as the note has it.
+pub const UPDATED_AT: &str = "zammad-updated-at";
+
+/// The proposal as the messages that carry it (EXT-096): one, or, when a note's sections would not fit in one line of the
+/// protocol, several in order. **The first part carries the keys, the title and the first sections; a part after the first carries
+/// only additional sections with their files**, which the host appends to the note (EXT-097 c: a section the proposal does not name
+/// stays, a new one is appended with the next number); its keys and its title are empty, which keep the note's. The last part
+/// also carries `zammad-updated-at`, which the first one leaves out, so that a run that stopped between two parts is proposed again
+/// by the next run instead of being taken for done.
 pub fn parts(p: LayoutProposal) -> Vec<LayoutProposal> {
     if p.sections.is_empty() || size(&p) <= PART_LIMIT {
         return vec![p];
     }
-    let head = LayoutProposal { sections: vec![], files: vec![], too_big: vec![], ..p.clone() };
+    let stamp: Vec<LayoutKey> = p.keys.iter().filter(|k| k.key == UPDATED_AT).cloned().collect();
+    let first = LayoutProposal { keys: p.keys.iter().filter(|k| k.key != UPDATED_AT).cloned().collect(), sections: vec![], files: vec![], too_big: vec![], ..p.clone() };
+    let later = LayoutProposal { keys: vec![], late_keys: vec![], title: String::new(), sections: vec![], files: vec![], too_big: vec![], ..p.clone() };
     let mut out: Vec<LayoutProposal> = Vec::new();
-    let mut used = size(&head);
+    let mut used = size(&first);
     for s in p.sections {
         let files: Vec<FileRequest> = p.files.iter().filter(|f| f.section == s.id).cloned().collect();
         let too_big: Vec<TooBigFile> = p.too_big.iter().filter(|f| f.section == s.id).cloned().collect();
@@ -395,10 +402,16 @@ pub fn parts(p: LayoutProposal) -> Vec<LayoutProposal> {
             out[last].files.extend(files);
             out[last].too_big.extend(too_big);
             used += weight;
+        } else if out.is_empty() {
+            out.push(LayoutProposal { sections: vec![s], files, too_big, ..first.clone() });
+            used += weight;
         } else {
-            out.push(LayoutProposal { sections: vec![s], files, too_big, ..head.clone() });
-            used = size(&head) + weight;
+            out.push(LayoutProposal { sections: vec![s], files, too_big, ..later.clone() });
+            used = size(&later) + weight;
         }
+    }
+    if let Some(last) = out.last_mut() {
+        last.keys.extend(stamp);
     }
     out
 }

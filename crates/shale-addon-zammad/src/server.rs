@@ -8,15 +8,14 @@ use crate::account::{check, failure_text, AccountConfig};
 use crate::client::Client;
 use crate::clock::{now, Zone};
 use crate::host::Host;
-use crate::state::{self, Accounts};
-use crate::sync::{self, Run};
+use crate::state;
+use crate::sync::{self, Run, RunResult};
 use crate::{query, retention};
-use serde::Deserialize;
 use serde_json::{json, Value};
 use shale_source_protocol::framing::{FrameError, Id, Message, Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, NO_COMMON_VERSION};
 use shale_source_protocol::transport::Endpoint;
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{feature, methods, negotiate, ExtensionInfo, Hello, InvokeParams, NeedsConfirm, Negotiated, ProtocolVersion, SyncParams, SyncResult, TaskCancel, UsageClear, UsagePrune, UsagePruned};
+use shale_source_protocol::{feature, methods, negotiate, AccountRecord, ExtensionInfo, Hello, InvokeParams, NeedsConfirm, Negotiated, ProtocolVersion, SyncCounts, SyncParams, SyncResult, TaskCancel, UsageClear, UsagePrune, UsagePruned};
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -29,7 +28,7 @@ const NEEDED: [&str; 4] = [feature::VAULT_LAYOUT, feature::VAULT_RETIRE, feature
 /// Our `ssp/hello`: protocol 1.0 and 1.1, the features of 1.1 (EXT-004).
 pub fn hello() -> Hello {
     let mut h = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1)], &feature::V1_1);
-    h.extension = Some(ExtensionInfo { id: crate::ID.into(), version: env!("CARGO_PKG_VERSION").into(), manifest_hash: String::new() });
+    h.extension = Some(ExtensionInfo { id: crate::ID.into(), version: env!("CARGO_PKG_VERSION").into(), manifest_hash: state::sha256_hex(crate::MANIFEST) });
     h
 }
 
@@ -106,22 +105,15 @@ impl<R: Read, W: Write> Host for Session<'_, R, W> {
     }
 }
 
-/// The params of `sync` as this add-on reads them: the protocol's, and the account's settings (without the token) that the
-/// host sends with a request that needs them. The host owns the account (EXT-104); the add-on keeps only what it needs.
-#[derive(Deserialize)]
-struct SyncRequest {
-    #[serde(flatten)]
-    params: SyncParams,
-    #[serde(default)]
-    settings: Value,
+/// The settings the host sent in the account's record (EXT-104), or the reason there are none. The record holds no secret.
+fn settings_of(record: Option<&AccountRecord>) -> Result<AccountConfig, RpcError> {
+    let record = record.ok_or_else(|| RpcError::new(INVALID_PARAMS, "the request carries no `record` of the account"))?;
+    Ok(AccountConfig::from_json(&serde_json::to_value(record).unwrap_or(Value::Null)))
 }
 
-/// The settings the host sent, or the reason there are none.
-fn settings_of(v: &Value) -> Result<AccountConfig, RpcError> {
-    if !v.is_object() {
-        return Err(RpcError::new(INVALID_PARAMS, "the request carries no `settings` of the account"));
-    }
-    Ok(AccountConfig::from_json(v))
+/// What a run did, for the host to show as before (ZAM-035): counts and the rights the token lacked; no title and no name.
+fn counts_of(r: &RunResult) -> SyncCounts {
+    SyncCounts { new: r.new, changed: r.changed, unchanged: r.unchanged, gone: r.vanished, failed: r.failed, files: r.files, too_big: r.too_big, skipped: r.skipped, conflicts: r.conflicts, lacked: r.lacked.clone() }
 }
 
 fn invalid(e: impl std::fmt::Display) -> RpcError {
@@ -160,32 +152,38 @@ impl Server {
 
     fn sync<R: Read, W: Write>(&mut self, endpoint: &mut Endpoint<R, W>, params: Value) -> Result<Value, RpcError> {
         self.check_features()?;
-        let req: SyncRequest = serde_json::from_value(params).map_err(invalid)?;
-        req.params.validate().map_err(invalid)?;
-        let settings = settings_of(&req.settings)?;
-        let vault = req.params.vault.clone().ok_or_else(|| RpcError::new(INVALID_PARAMS, "the request carries no vault id"))?;
-        let account = req.params.account.clone();
-        let zone = Zone::of(req.params.time_zone.as_deref());
+        let req: SyncParams = serde_json::from_value(params).map_err(invalid)?;
+        req.validate().map_err(invalid)?;
+        let mut settings = settings_of(req.record.as_ref())?;
+        settings.horizon_months = req.horizon_months;
+        let vault = req.vault.clone().ok_or_else(|| RpcError::new(INVALID_PARAMS, "the request carries no vault id"))?;
+        // (the collection is the add-on's own: Zammad has no collections, so the scheduler's `*` and any other name run every query of the
+        // account, EXT-105)
+        let account = req.account.clone();
+        let zone = Zone::of(req.time_zone.as_deref());
         let (mut host, dir) = self.session(endpoint, Some(format!("sync-{account}")));
-        // (what the retention needs to know of the account; a failure to remember it does not stop the run)
-        let _ = Accounts::remember(dir, &account, &settings, &vault);
         let state_path = state::path_for_run(dir, &account, &vault);
-        let result = sync::run(&mut host, &Run { account: &account, settings: &settings, state_path: &state_path, zone: &zone, confirmed: req.params.confirmed, now: now() });
+        let result = sync::run(&mut host, &Run { account: &account, settings: &settings, state_path: &state_path, zone: &zone, confirmed: req.confirmed, now: now() });
         if let Some(count) = result.ask {
-            return serde_json::to_value(SyncResult { more: false, needs_confirm: Some(NeedsConfirm { count, what: Some("tickets".into()) }) }).map_err(io_error);
+            return serde_json::to_value(SyncResult { more: false, needs_confirm: Some(NeedsConfirm { count, what: Some("tickets".into()) }), counts: None }).map_err(io_error);
         }
-        if let Some(why) = &result.stopped {
-            return Err(RpcError::new(INTERNAL_ERROR, why.clone()));
+        // a run that failed still says what it did: the counts travel in the error's data
+        let counts = serde_json::to_value(counts_of(&result)).ok();
+        let failure = result.stopped.clone().or_else(|| result.failed_run().then(|| result.errors.join(" ")));
+        if let Some(why) = failure {
+            return Err(RpcError { code: INTERNAL_ERROR, message: why, data: counts });
         }
-        if result.failed_run() {
-            return Err(RpcError::new(INTERNAL_ERROR, result.errors.join(" ")));
-        }
-        serde_json::to_value(SyncResult::default()).map_err(io_error)
+        serde_json::to_value(SyncResult { more: false, needs_confirm: None, counts: Some(counts_of(&result)) }).map_err(io_error)
     }
 
     fn invoke<R: Read, W: Write>(&mut self, endpoint: &mut Endpoint<R, W>, params: Value) -> Result<Value, RpcError> {
         let p: InvokeParams = serde_json::from_value(params).map_err(invalid)?;
-        let settings = settings_of(&p.params["settings"])?;
+        // the account was removed (ZAM-010, EXT-104): what the add-on kept of it goes; the notes are the host's and stay
+        if p.action == methods::ACCOUNT_REMOVED {
+            state::forget(&self.data_dir, &p.account).map_err(io_error)?;
+            return Ok(json!({}));
+        }
+        let settings = settings_of(p.record.as_ref())?;
         let client = Client::new(&p.account, &settings.url).map_err(|e| RpcError::new(INTERNAL_ERROR, failure_text(&e)))?;
         let (mut host, _) = self.session(endpoint, None);
         let failed = |e: crate::client::Error| RpcError::new(INTERNAL_ERROR, failure_text(&e));
@@ -214,8 +212,11 @@ impl Server {
 
     fn usage_clear(&self, params: Value) -> Result<Value, RpcError> {
         let p: UsageClear = serde_json::from_value(params).map_err(invalid)?;
-        let account = retention::account_of_cache(&p.id).ok_or_else(|| RpcError::new(INVALID_PARAMS, format!("{:?} is not a cache of this add-on", p.id)))?;
-        state::forget(&self.data_dir, account).map_err(io_error)?;
+        if p.id != retention::CACHE_ID {
+            return Err(RpcError::new(INVALID_PARAMS, format!("{:?} is not a cache of this add-on", p.id)));
+        }
+        // the cache is the cursors: the next run of every account is a seed; what the add-on keeps as data stays
+        state::clear_cache(&self.data_dir).map_err(io_error)?;
         Ok(json!({}))
     }
 
@@ -223,8 +224,15 @@ impl Server {
         self.check_features()?;
         let p: UsagePrune = serde_json::from_value(params).map_err(invalid)?;
         p.validate().map_err(invalid)?;
+        if p.id != retention::CACHE_ID {
+            return Err(RpcError::new(INVALID_PARAMS, format!("{:?} is not a cache of this add-on", p.id)));
+        }
+        let account = p.account.as_deref().ok_or_else(|| RpcError::new(INVALID_PARAMS, "the request names no account"))?;
+        let vault = p.vault.as_deref().ok_or_else(|| RpcError::new(INVALID_PARAMS, "the request names no vault id"))?;
+        let settings = p.record.as_ref().map(|r| settings_of(Some(r))).transpose()?.unwrap_or_default();
         let (mut host, dir) = self.session(endpoint, None);
-        let done = retention::prune(&mut host, dir, &p.id, p.months, &p.action, now()).map_err(io_error)?;
+        let job = retention::Prune { account, vault, settings: &settings, months: p.months, action: &p.action, now: now() };
+        let done = retention::prune(&mut host, dir, &job).map_err(io_error)?;
         match done.first_error {
             Some(e) => Err(RpcError::new(INTERNAL_ERROR, format!("{} retired; {e}", done.retired))),
             None => serde_json::to_value(UsagePruned { retired: done.retired }).map_err(io_error),

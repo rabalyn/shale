@@ -67,9 +67,9 @@ fn zam_010_a_state_file_of_the_first_format_is_still_read_and_removed_with_exact
     assert!(!is_state_of("Work-x-0123456789.json", "Work") && !is_state_of("Work-0123456789.json.bak", "Work") && !is_state_of("accounts.json", "accounts"));
 }
 
-// spec: ZAM-010
+// spec: ZAM-010, EXT-104
 #[test]
-fn zam_010_forgetting_an_account_removes_its_state_in_every_vault_and_its_retired_ids_and_no_other_files() {
+fn zam_010_forgetting_an_account_removes_its_state_in_every_vault_its_retired_ids_and_its_people_and_no_other_files() {
     let dir = test_dir::TestDir::new("zammad-forget");
     let work = path_of(dir.path(), "Work", "9f2c4a1b07");
     let work2 = path_of(dir.path(), "Work", "1111111111");
@@ -78,26 +78,57 @@ fn zam_010_forgetting_an_account_removes_its_state_in_every_vault_and_its_retire
         AccountState::default().save(p).unwrap();
     }
     Retired { version: 1, ids: [1].into() }.save(&retired_path(&work)).unwrap();
-    Accounts::remember(dir.path(), "Work", &AccountConfig::default(), "9f2c4a1b07").unwrap();
-    Accounts::remember(dir.path(), "Home", &AccountConfig::default(), "9f2c4a1b07").unwrap();
-    assert!(size_of(dir.path(), "Work") > 0 && size_of(dir.path(), "Nobody") == 0);
+    PeopleStore { version: 0, tickets: [("7".to_string(), TicketPeople { owner: "Julia Agent".into(), ..TicketPeople::default() })].into() }.save(&people_path(&work)).unwrap();
+    PeopleStore::default().save(&people_path(&home)).unwrap();
+    assert!(!files_of(dir.path(), "Work").is_empty() && files_of(dir.path(), "Nobody").is_empty());
     forget(dir.path(), "Work").unwrap();
-    assert!(!work.exists() && !work2.exists() && !retired_path(&work).exists());
-    assert!(home.exists(), "another account keeps its state");
-    assert_eq!(size_of(dir.path(), "Work"), 0);
-    assert_eq!(Accounts::read(dir.path()).accounts.keys().collect::<Vec<_>>(), ["Home"]);
+    assert!(!work.exists() && !work2.exists() && !retired_path(&work).exists() && !people_path(&work).exists());
+    assert!(home.exists() && people_path(&home).exists(), "another account keeps its state");
+    assert!(files_of(dir.path(), "Work").is_empty());
     forget(dir.path(), "Work").unwrap();
 }
 
-// spec: EXT-103
+// spec: EXT-058, ZAM-031
 #[test]
-fn ext_103_the_accounts_served_are_remembered_with_their_settings_and_vault() {
-    let dir = test_dir::TestDir::new("zammad-accounts");
-    assert!(Accounts::read(dir.path()).accounts.is_empty());
-    let settings = AccountConfig { url: "https://zammad.example".into(), ..AccountConfig::default() };
-    Accounts::remember(dir.path(), "Work", &settings, "9f2c4a1b07").unwrap();
-    Accounts::remember(dir.path(), "Work", &settings, "9f2c4a1b07").unwrap();
-    let got = Accounts::read(dir.path());
-    assert_eq!(got.accounts["Work"], Remembered { settings, vault: "9f2c4a1b07".into() });
-    assert_eq!(got.version, 1);
+fn ext_058_clearing_the_cache_removes_the_cursors_of_every_account_and_keeps_the_retired_ids_and_the_people() {
+    let dir = test_dir::TestDir::new("zammad-clear");
+    let work = path_of(dir.path(), "Work", "9f2c4a1b07");
+    let home = path_of(dir.path(), "Home", "9f2c4a1b07");
+    for p in [&work, &home] {
+        AccountState::default().save(p).unwrap();
+    }
+    Retired { version: 1, ids: [1].into() }.save(&retired_path(&work)).unwrap();
+    PeopleStore::default().save(&people_path(&home)).unwrap();
+    std::fs::write(dir.path().join("notes.txt"), b"not ours").unwrap();
+    let before = size_all(dir.path());
+    assert!(before > 0);
+    clear_cache(dir.path()).unwrap();
+    assert!(!work.exists() && !home.exists(), "the next run of each account is a seed");
+    assert!(retired_path(&work).exists() && people_path(&home).exists(), "data, not cache: a deleted ticket must not come back and an anonymize needs the people");
+    assert!(dir.path().join("notes.txt").exists());
+    assert!(size_all(dir.path()) < before);
+    clear_cache(&dir.path().join("nothing-here")).unwrap();
+}
+
+// spec: ZAM-048
+#[test]
+fn zam_048_the_people_of_the_tickets_are_saved_next_to_the_state_and_read_back() {
+    let dir = test_dir::TestDir::new("zammad-people");
+    let state = path_of(dir.path(), "Work", "9f2c4a1b07");
+    let path = people_path(&state);
+    assert_eq!(path.file_name().unwrap().to_string_lossy(), format!("{}.people.json", state.file_stem().unwrap().to_string_lossy()));
+    assert!(PeopleStore::load(&path).tickets.is_empty());
+    let people = TicketPeople {
+        title: "VPN".into(),
+        owner: "Julia Agent".into(),
+        customer: "Max Mustermann".into(),
+        people: vec!["Max Mustermann".into()],
+        names: vec!["Max Mustermann".into()],
+        addresses: vec!["max@kunde.example".into()],
+        phones: vec!["+49 170 1234567".into()],
+    };
+    PeopleStore { version: 0, tickets: [("7".to_string(), people.clone())].into() }.save(&path).unwrap();
+    let back = PeopleStore::load(&path);
+    assert_eq!((back.version, back.tickets["7"].clone()), (1, people));
+    assert!(is_state_of(path.file_name().unwrap().to_str().unwrap(), "Work") && !is_state_of(path.file_name().unwrap().to_str().unwrap(), "Wor"));
 }

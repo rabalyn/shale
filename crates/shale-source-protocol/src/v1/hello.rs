@@ -92,9 +92,10 @@ pub mod feature {
     pub const HTTP_BLOB: &str = "http-blob";
     /// The manifest's `credential` and the `{"stored": true}` answer of a sign-in field (EXT-094).
     pub const CREDENTIAL_STORED: &str = "credential-stored";
-    /// The manifest's `account_schema`, with the `secret` and `list` field kinds (EXT-104).
+    /// The manifest's `account_schema`, with the `secret` and `list` field kinds, and the account's record in the params of `sync`,
+    /// `invoke` and `usage/prune` (EXT-104).
     pub const ACCOUNT_SCHEMA: &str = "account-schema";
-    /// `confirmed` in the sync params and `needs_confirm` in its result (EXT-105).
+    /// `confirmed` in the sync params, and `needs_confirm` and `counts` in its result (EXT-105, ZAM-035).
     pub const SYNC_CONFIRM: &str = "sync-confirm";
 
     /// Every feature of 1.1, in the order of the rows.

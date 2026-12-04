@@ -5,7 +5,7 @@
 use super::flow::FieldKind;
 use crate::validate::{check_id, check_len, check_text, fail, Validate, ValidationError, MAX_SMALL_LIST, MAX_TEXT};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 open_enum! {
     /// How the host puts a stored credential on a request (EXT-094).
@@ -61,6 +61,41 @@ pub struct SchemaField {
     /// The most records of a `list` field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_records: Option<u32>,
+}
+
+/// The longest the values of an account record may be, as JSON text, in bytes.
+pub const MAX_RECORD_VALUES: usize = 64 * 1024;
+
+/// The account as the host sends it with a request that needs it (EXT-104, feature `account-schema`): the host's fields `name`, `url`
+/// and `folder`, and the values of the manifest's `account_schema` fields by their ids (a list field is an array of records), flat in
+/// the same object. **Never a secret**: a field of the kind `secret` is the host's, the add-on gets only its own credentials through
+/// `http/request` (EXT-094).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AccountRecord {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub folder: String,
+    #[serde(flatten)]
+    pub values: Map<String, Value>,
+}
+
+impl Validate for AccountRecord {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_text("account.name", &self.name, MAX_TEXT)?;
+        check_text("account.url", &self.url, MAX_TEXT)?;
+        check_text("account.folder", &self.folder, MAX_TEXT)?;
+        if self.url.chars().any(char::is_control) {
+            return Err(fail("account.url", "has a control character"));
+        }
+        let size = serde_json::to_string(&self.values).map_or(usize::MAX, |s| s.len());
+        if size > MAX_RECORD_VALUES {
+            return Err(fail("account.values", format!("are more than {MAX_RECORD_VALUES} bytes")));
+        }
+        Ok(())
+    }
 }
 
 /// The manifest's `account_schema` (EXT-104): the fields of an account besides the host's own.
@@ -203,6 +238,22 @@ mod tests {
     }
 
     // spec: EXT-094
+    // spec: EXT-104
+    #[test]
+    fn ext_104_an_account_record_is_the_host_fields_and_the_schema_values_in_one_flat_object_and_is_checked() {
+        let r: AccountRecord = serde_json::from_value(json!({"name": "Work", "url": "https://z.example", "folder": "Zammad", "max_file_mb": 25, "queries": [{"name": "a", "text": "*", "paused": false}]})).unwrap();
+        assert_eq!((r.name.as_str(), r.url.as_str(), r.folder.as_str()), ("Work", "https://z.example", "Zammad"));
+        assert_eq!(r.values.len(), 2, "the schema values are kept flat: {:?}", r.values);
+        r.validate().unwrap();
+        assert_eq!(serde_json::from_value::<AccountRecord>(serde_json::to_value(&r).unwrap()).unwrap(), r);
+        assert_eq!(serde_json::to_value(AccountRecord::default()).unwrap(), json!({"name": "", "url": "", "folder": ""}));
+        assert!(AccountRecord { url: "https://z/\n".into(), ..r.clone() }.validate().is_err());
+        assert!(AccountRecord { name: "n".repeat(MAX_TEXT + 1), ..r.clone() }.validate().is_err());
+        let mut big = r;
+        big.values.insert("blob".into(), json!("x".repeat(MAX_RECORD_VALUES)));
+        assert_eq!(big.validate().unwrap_err().field, "account.values");
+    }
+
     #[test]
     fn ext_094_a_credential_declaration_names_field_scheme_and_hosts_and_round_trips() {
         let c = credential();
