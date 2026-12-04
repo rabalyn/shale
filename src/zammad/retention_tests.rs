@@ -243,11 +243,13 @@ impl Vault {
         assert_eq!(std::fs::read(self.root().join(&shared)).unwrap(), vec![1; 50], "the picture is kept in the shared folder");
         let rel = crate::vault::rel_to_string(&shared);
         let (mail, max) = (std::fs::read_to_string(self.root().join("Mail/Hello.md")).unwrap(), std::fs::read_to_string(self.root().join("Max.md")).unwrap());
-        assert!(mail.contains(&format!("![[{rel}]]")) && !mail.contains(PNG), "{mail}");
+        assert!(mail.contains(&format!("![[{rel}|1-2-plan.png]]")) && !mail.contains(PNG), "{mail}");
         assert!(max.contains(&format!("[[{rel}|plan of the printer]]")) && !max.contains(PNG), "the display text stays: {max}");
         assert!(!self.root().join(PNG).exists());
         let vault = crate::vault::Vault::open(&self.root()).unwrap();
-        assert!(vault.notes.values().all(|n| n.resolved.iter().all(Option::is_some)), "a link was left red");
+        // the young ticket was never given its picture by the seed: its link is red before the retention too
+        let red: Vec<_> = vault.notes.iter().filter(|(p, _)| !p.ends_with("200 Neu.md")).flat_map(|(p, n)| n.links.iter().zip(&n.resolved).filter(|(_, r)| r.is_none()).map(move |(l, _)| format!("{}: {l:?}", p.display()))).collect();
+        assert!(red.is_empty(), "a link was left red: {red:?}");
     }
 }
 

@@ -1019,7 +1019,6 @@ fn disguised(name: &str, head: &[u8]) -> Option<(String, String)> {
 #[derive(Debug)]
 pub struct Reused {
     pub link: String,
-    pub path: PathBuf,
 }
 
 /// What an import made.
@@ -1130,7 +1129,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
             match saved {
                 Ok(media::intake::Taken::Reused { rel, name }) => {
                     let link = media::dedup::LinkStyle::of(&root).link(&rel, &name, media::is_image(&rel) || media::is_media(&rel), None);
-                    reused.push(Reused { link, path: rel });
+                    reused.push(Reused { link });
                 }
                 Ok(media::intake::Taken::Linked { link, path }) => linked.push(Linked { link, path }),
                 Ok(media::intake::Taken::InVault(rel) | media::intake::Taken::Copied(rel)) => files.push(rel),

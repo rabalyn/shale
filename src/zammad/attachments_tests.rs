@@ -144,7 +144,7 @@ fn zam_053_the_longest_file_name_of_the_articles_is_what_the_windows_limit_count
     assert_eq!(longest_file(&[]), 0);
 }
 
-// spec: ZAM-121, IMP-102, IMP-103
+// spec: ZAM-121, ADDON-031, IMP-102, IMP-103
 #[test]
 fn zam_121_an_attachment_whose_bytes_the_vault_holds_is_linked_with_its_name_and_a_second_run_finds_the_same_link() {
     let (fake, client, vault) = setup();

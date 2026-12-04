@@ -12,7 +12,7 @@ use crate::dialog::Dialog;
 use crate::media::folder::MediaFolder;
 use crate::vault::rel_to_string;
 use crate::vault_cache::Mentions;
-use eframe::egui::{self, Context};
+use eframe::egui::Context;
 use std::path::{Path, PathBuf};
 
 /// The notes (and drawings) that link to a file, sorted as the backlinks are (VAULT-063).
@@ -31,9 +31,9 @@ pub fn delete_needs_question(file: &Path, linkers: &[PathBuf]) -> bool {
     !linkers.is_empty() && !file.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"))
 }
 
-/// The linkers that are Markdown notes, the ones whose link "Make a copy" can rewrite (VAULT-064).
+/// The linkers that are Markdown notes (not drawings), the ones whose link "Make a copy" can rewrite (VAULT-064).
 pub fn copyable_for(linkers: &[PathBuf]) -> Vec<PathBuf> {
-    linkers.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"))).cloned().collect()
+    linkers.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) && !crate::drawing::excalidraw_md::is_drawing_path(p)).cloned().collect()
 }
 
 /// The note a copy is made for when the edit was opened from one of its linkers: the one the person

@@ -40,7 +40,7 @@ fn find_bytes(root: &Path, data: &[u8]) -> Option<PathBuf> {
     find(root, &sha256_hex(data), data.len() as u64)
 }
 
-// spec: IMP-099, IMP-100
+// spec: IMP-099, IMP-100, IMP-105
 #[test]
 fn imp_099_the_build_lists_the_media_of_the_vault_and_no_note_and_the_cache_file_is_read_again() {
     let d = vault("build");
@@ -110,7 +110,7 @@ fn imp_102_a_file_that_is_copied_is_hashed_in_pieces_and_not_copied_when_the_vau
     assert_eq!(hash_file(&outside.path().join(&src)).unwrap(), (sha256_hex(&data), data.len() as u64));
 }
 
-// spec: IMP-101
+// spec: IMP-101, CLIP-091
 #[test]
 fn imp_101_bytes_that_changed_between_the_index_and_the_import_are_not_linked() {
     let d = vault("changed");

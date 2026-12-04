@@ -166,10 +166,11 @@ pub(crate) fn flush(root: &Path) -> io::Result<()> {
     });
     let Some(bytes) = bytes else { return Ok(()) };
     let file = file_in(root);
+    crate::fsutil::ensure_no_links(root, &file)?;
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
-    crate::fsutil::write_atomic(&file, &bytes)
+    crate::fsutil::write_atomic_in(root, &file, &bytes)
 }
 
 fn mtime_ns(meta: &fs::Metadata) -> u64 {

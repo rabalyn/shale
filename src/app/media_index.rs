@@ -20,7 +20,8 @@ pub struct MediaIndex {
 }
 
 impl MediaIndex {
-    /// A read is running.
+    /// A read is running (DEV-055).
+    #[cfg(test)]
     pub(crate) fn running(&self) -> bool {
         self.job.is_some()
     }

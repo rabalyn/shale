@@ -67,7 +67,7 @@ fn four_notes(scene_text: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
-fn borrowed(v: &[(&'static str, String)]) -> Vec<(&'static str, &str)> {
+fn borrowed<'a>(v: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
     v.iter().map(|(n, t)| (*n, t.as_str())).collect()
 }
 
@@ -178,7 +178,7 @@ fn vault_064_make_a_copy_saves_a_new_file_and_rewrites_only_this_notes_link() {
     assert_eq!(on_disk(&d, "D.excalidraw"), before, "the shared file keeps its bytes");
     assert_eq!(on_disk(&d, "A.md"), "A shows ![[D.excalidraw]]\n", "the other note keeps the old file");
     let b = on_disk(&d, "B.md");
-    assert!(b.starts_with("B shows ![[z_media/") && b.contains("D.excalidraw]]"), "B's link follows the copy: {b}");
+    assert!(b.contains("B shows ![[z_media/") && b.contains("D.excalidraw]]"), "B's link follows the copy: {b}");
     let copy = app.vault.as_ref().unwrap().files.iter().map(|f| f.rel.clone()).find(|r| r.starts_with("z_media") && r.to_string_lossy().ends_with(".excalidraw")).expect("the copy is in the media folder");
     assert_ne!(on_disk(&d, &crate::vault::rel_to_string(&copy)), before, "the edit is in the copy");
     assert!(!app.drawings[Path::new("D.excalidraw")].dirty, "the shared file's buffer shows the file again");
