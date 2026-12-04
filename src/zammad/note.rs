@@ -53,7 +53,7 @@ impl Att {
             Att::Saved { rel, image: true, .. } => format!("![[{rel}]]"),
             Att::Saved { rel, .. } => format!("[[{rel}]]"),
             Att::Shared { link, .. } => link.clone(),
-            Att::TooBig { name, size, .. } => format!("{NOT_DOWNLOADED}{name}, {}, {OPEN_IN_ZAMMAD}({ticket_url})", megabytes(*size)),
+            Att::TooBig { name, size, .. } => format!("{NOT_DOWNLOADED}{}, {}, {OPEN_IN_ZAMMAD}({ticket_url})", crate::remote_text::neutralise(&crate::remote_text::plain_name(name)), megabytes(*size)),
         }
     }
 }
