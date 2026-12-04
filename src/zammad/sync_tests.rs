@@ -366,8 +366,8 @@ fn zam_053_attachments_are_saved_linked_and_a_big_one_is_a_link_back_and_a_secon
     assert_eq!((r.files, r.too_big, r.logos), (2, 1, 0), "{r:?}");
     let n = rig.note(1);
     assert!(n.contains("attachments: [vpn client.log, shot.png, big.csv]\n"), "{n}");
-    assert!(n.contains("- [[addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-1-vpn client.log]]\n- ![[addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-2-shot.png]]\n- Not downloaded: big.csv, 2.0 MB, [open in Zammad]("), "{n}");
-    assert_eq!(std::fs::read(rig.root().join("addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-1-vpn client.log")).unwrap(), b"log bytes");
+    assert!(n.contains("- [[addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-1-vpn client.log.download]]\n- ![[addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-2-shot.png]]\n- Not downloaded: big.csv, 2.0 MB, [open in Zammad]("), "{n}");
+    assert_eq!(std::fs::read(rig.root().join("addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-1-vpn client.log.download")).unwrap(), b"log bytes");
     assert!(!rig.root().join("addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-3-big.csv").exists());
     // the ticket changes: the article is the same, its files are not looked at again
     rig.touch(1, |t| t["state"] = json!("closed"));
@@ -375,7 +375,7 @@ fn zam_053_attachments_are_saved_linked_and_a_big_one_is_a_link_back_and_a_secon
     let r = rig.run();
     assert_eq!((r.changed, r.files), (1, 0), "{r:?}");
     assert!(rig.requests_since(mark).iter().all(|q| !q.contains("ticket_attachment")), "{:?}", rig.requests_since(mark));
-    assert!(rig.note(1).contains("state: closed\n") && rig.note(1).contains("- [[addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-1-vpn client.log]]"));
+    assert!(rig.note(1).contains("state: closed\n") && rig.note(1).contains("- [[addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-1-vpn client.log.download]]"));
 }
 
 // spec: ZAM-038, ZAM-039
@@ -543,8 +543,8 @@ fn zam_050_a_note_and_its_files_are_in_the_month_the_ticket_was_created_and_stay
     assert_eq!((r.new, r.files), (2, 1), "{r:?}");
     let root = rig.root().join("addons/Zammad-Tickets");
     assert!(root.join("2026/11/10001 Ticket 1 about printers.md").is_file() && root.join("2025/03/10002 Ticket 2 about printers.md").is_file());
-    assert!(rig.note(2).contains("- [[addons/Zammad-Tickets/data/2025/03/10002 Ticket 2 about printers files/200-1-a.log]]"), "{}", rig.note(2));
-    assert_eq!(std::fs::read(root.join("data/2025/03/10002 Ticket 2 about printers files/200-1-a.log")).unwrap(), b"abc");
+    assert!(rig.note(2).contains("- [[addons/Zammad-Tickets/data/2025/03/10002 Ticket 2 about printers files/200-1-a.log.download]]"), "{}", rig.note(2));
+    assert_eq!(std::fs::read(root.join("data/2025/03/10002 Ticket 2 about printers files/200-1-a.log.download")).unwrap(), b"abc");
     // the notes are found below the folder, the files of `data/` are no notes: a markdown file there is not looked at
     std::fs::write(root.join("data/2025/03/10002 Ticket 2 about printers files/other.md"), "---\ntype: zammad-ticket\nzammad-account: Work\nzammad-id: 9\n---\n").unwrap();
     assert_eq!(index(&root, "Work").len(), 2);
@@ -726,7 +726,7 @@ fn zam_053_the_files_folder_is_named_like_the_note_and_a_renamed_note_keeps_it_f
     assert_eq!(names(&data), ["10001 Ticket 1 about printers files"], "no second files folder");
     let mut files = names(&data.join("10001 Ticket 1 about printers files"));
     files.sort();
-    assert_eq!(files, ["100-1-a.log", "150-7-b.log"]);
+    assert_eq!(files, ["100-1-a.log.download", "150-7-b.log.download"]);
 }
 
 // spec: ZAM-050, ADDON-013

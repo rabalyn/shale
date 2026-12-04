@@ -41,8 +41,8 @@ fn zam_053_a_file_is_saved_next_to_the_note_under_its_ids_and_not_downloaded_twi
     let a = article(11, vec![att(2, "vpn client.log", 8, false)]);
     let got = files.article(5, &a, &mut HashSet::new()).unwrap();
     assert_eq!(got.files, 1);
-    assert_eq!(got.atts, [Att::Saved { id: 2, rel: "Zammad-Tickets/data/2026/11/20260005 Hello files/11-2-vpn client.log".into(), name: "vpn client.log".into(), image: false }]);
-    assert_eq!(std::fs::read(vault.path().join("Zammad-Tickets/data/2026/11/20260005 Hello files/11-2-vpn client.log")).unwrap(), b"log text");
+    assert_eq!(got.atts, [Att::Saved { id: 2, rel: "Zammad-Tickets/data/2026/11/20260005 Hello files/11-2-vpn client.log.download".into(), name: "vpn client.log".into(), image: false }]);
+    assert_eq!(std::fs::read(vault.path().join("Zammad-Tickets/data/2026/11/20260005 Hello files/11-2-vpn client.log.download")).unwrap(), b"log text");
     // the same article again: the file is there with its size, nothing is written and nothing is fetched twice
     let before = fake.requests().len();
     let again = files.article(5, &a, &mut HashSet::new()).unwrap();
@@ -140,7 +140,7 @@ fn names_are_safe_and_the_folder_is_named_like_the_note_or_is_the_one_found_by_t
 fn zam_053_the_longest_file_name_of_the_articles_is_what_the_windows_limit_counts() {
     let a = article(11, vec![att(2, "a.log", 1, false), att(3, "a-much-longer-name.log", 1, false)]);
     let b = article(12, vec![]);
-    assert_eq!(longest_file(&[a, b]), "11-3-a-much-longer-name.log".len());
+    assert_eq!(longest_file(&[a, b]), "11-3-a-much-longer-name.log.download".len());
     assert_eq!(longest_file(&[]), 0);
 }
 

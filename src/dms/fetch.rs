@@ -68,7 +68,9 @@ fn save_inner(root: &Path, blob: &Blob, base: &str, id: u64, now: i64, date: (i3
         return Ok(Saved { rel: PathBuf::from(o.file), reused: true });
     }
     let bytes = crate::limits::read_capped(&blob.path, MAX_FILE_BYTES)?;
-    let rel = crate::media::save_bytes(root, &blob.name, &bytes, date)?;
+    // the name always ends in `.pdf` (`vault_name`); the file is marked as coming from the server (SEC-091)
+    let rel = crate::media::save_bytes(root, &crate::opener::remote_file_name(&blob.name), &bytes, date)?;
+    let _ = crate::opener::mark_downloaded(&root.join(&rel), Some(base));
     origin::record(root, Origin { file: crate::vault::rel_to_string(&rel), id, base: base.to_string(), downloaded: now, sha256: blob.sha256.clone() })?;
     Ok(Saved { rel, reused: false })
 }

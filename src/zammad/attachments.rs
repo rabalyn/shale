@@ -52,10 +52,11 @@ fn safe_name(name: &str) -> String {
     }
 }
 
-/// The name of the saved file of an attachment: `<article>-<attachment>-<name>` (link-safe).
+/// The name of the saved file of an attachment: `<article>-<attachment>-<name>` (link-safe). A type that does not
+/// open at once gets the harmless `.download` suffix (SEC-091).
 fn file_name(article: u64, a: &Attachment) -> String {
     let name = if a.filename.trim().is_empty() { format!("file-{}", a.id) } else { a.filename.trim().to_string() };
-    format!("{article}-{}-{}", a.id, safe_name(&name))
+    format!("{article}-{}-{}", a.id, safe_name(&crate::opener::remote_file_name(&name)))
 }
 
 /// The length in UTF-16 units (what Windows counts) of the longest file name the articles bring (ADDON-026).
@@ -145,7 +146,11 @@ impl Files<'_> {
                 if !path.exists() {
                     std::fs::create_dir_all(&dir)?;
                     match crate::fsutil::create_new(&path, &bytes) {
-                        Ok(()) => out.files += 1,
+                        Ok(()) => {
+                            out.files += 1;
+                            // marked as coming from the server, so the system asks before it runs anything (SEC-091)
+                            let _ = crate::opener::mark_downloaded(&path, Some(self.client.base()));
+                        }
                         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                         Err(e) => return Err(e),
                     }

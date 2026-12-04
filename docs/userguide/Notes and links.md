@@ -122,6 +122,20 @@ location for new attachments", stored in `.obsidian/app.json`), the page offers 
 current file" or a subfolder of it, have no counterpart in Shale, which has one media folder for the vault, and are not
 offered.
 
+# Opening a file with another program
+
+A file that is not a note, picture, sound or video opens in your system's program when you open it from the file list, a
+link or the text tab's **Open in default program** button. A document, picture, sound or video (PDF, `.docx`, `.xlsx`,
+`.pptx`, OpenDocument, text, mp3, mp4 and the like) opens at once. **Every other type asks first**, whoever wrote the
+file: "Open this file?" names the file and its type, **Cancel** is the default (Esc is No, Enter does not confirm), and
+**Open anyway** goes on; Shale does not remember the answer, so the next time asks again. A program or script (`.exe`,
+`.bat`, `.sh`, a shortcut, a disk image, an Office file with macros or an add-in, …) is never opened, and neither is a
+file that is a program inside whatever its name says.
+
+A file that Shale saves from a server (a chat, a ticket, a mail, a post, a Paperless document) is marked as coming from the
+internet on Windows and macOS, and a type that does not open at once gets `.download` added to its name
+(`setup.pyz` becomes `setup.pyz.download`), so the system never treats it as something to run.
+
 # Moving and renaming
 
 ![[tree-drag.png]]

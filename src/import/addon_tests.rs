@@ -243,6 +243,19 @@ fn addon_011_a_saved_file_is_never_a_note_or_a_name_clash_and_stays_below_its_fo
     assert_eq!(std::fs::read(d.join(&b)).unwrap(), b"2");
 }
 
+// spec: SEC-091
+#[test]
+fn sec_091_a_file_of_a_mail_or_post_of_a_type_that_does_not_open_at_once_gets_the_download_suffix() {
+    let d = test_dir::TestDir::new("import-addon-save-suffix");
+    let dir = Path::new("addons/Mail/data/2026/11/x files");
+    let a = addon::save(&d, dir, "setup.pyz", b"1", false).unwrap();
+    assert_eq!(rel_to_string(&a), "addons/Mail/data/2026/11/x files/setup.pyz.download");
+    let again = addon::save(&d, dir, "setup.pyz", b"2", true).unwrap();
+    assert_eq!(again, a, "a re-import replaces the same file");
+    let pdf = addon::save(&d, dir, "report.pdf", b"3", false).unwrap();
+    assert_eq!(rel_to_string(&pdf), "addons/Mail/data/2026/11/x files/report.pdf");
+}
+
 /// The bytes of a file of the vault above the 4 KiB limit of the index (IMP-106).
 fn big_bytes(seed: u8) -> Vec<u8> {
     (0..6000u32).map(|i| (i as u8).wrapping_mul(seed.wrapping_mul(2).wrapping_add(1)).wrapping_add(seed)).collect()

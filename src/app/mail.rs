@@ -166,10 +166,10 @@ impl ShaleApp {
                     self.toast("Open a vault first to save the attachment into it.");
                     return;
                 };
-                match crate::media::save_bytes(&v.root, &att.name, &att.data, crate::media::local_date()) {
+                match crate::media::save_bytes(&v.root, &crate::opener::remote_file_name(&att.name), &att.data, crate::media::local_date()) {
                     Ok(rel) => {
                         // marked as coming from outside, so the system asks before it runs anything (SEC-035)
-                        let _ = crate::opener::mark_downloaded(&v.root.join(&rel));
+                        let _ = crate::opener::mark_downloaded(&v.root.join(&rel), None);
                         self.toast(format!("Saved as {}", rel_to_string(&rel)));
                         self.actions.push(super::Action::Rescan);
                     }
