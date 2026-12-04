@@ -4,26 +4,23 @@
 //! of the core (`global.*`, `note.*`, ...) stay variants of `keys::Action`.
 //!
 //! An entry is the row the keymap needs (`keys::Def`: the stored id, the label, the scope, the default
-//! keys) and what the action does when the app itself reads its keys (`run`; the built-in ones have none,
-//! their view reads its own scope and matches the handle, like `Action::MAIL_REPLY`).
+//! keys) and the core row it is listed after (the order of the list of the keybindings, the keyboard view and the
+//! export is the one the rows had in `keys::DEFS` before). The view of a built-in source reads its own scope and
+//! matches the handle, like `Action::MAIL_REPLY`.
 //!
 //! What does not change: the stored name of an action is its id in the keymap file (`mail.reply`,
 //! `chat.bold`), for an action of an extension its key (`<addon-id>/<name>`).
 
 use super::{Action, Binding, Def, Scope};
-use crate::app::ShaleApp;
 use crate::registry::{Error, Key, Registry};
 use std::sync::OnceLock;
-
-/// What the app does when the keys of a registered action are pressed in a scope it reads itself.
-pub type ActionRun = fn(&mut ShaleApp);
 
 /// An action of a source as the registry holds it.
 #[derive(Clone)]
 pub struct ActionEntry {
     pub def: Def,
-    /// what the action does; none: the view of the source reads its scope and does it
-    pub run: Option<ActionRun>,
+    /// the id of the core row the action is listed after; none: at the end of the list
+    pub after: Option<&'static str>,
 }
 
 /// What a source gives to register an action.
@@ -35,7 +32,7 @@ pub struct ActionDesc {
     pub label: &'static str,
     pub scope: Scope,
     pub defaults: &'static [&'static str],
-    pub run: Option<ActionRun>,
+    pub after: Option<&'static str>,
 }
 
 /// Add an action to a registry; a key or an id that is there already (also among the actions of the core), a missing
@@ -56,7 +53,7 @@ pub fn register(reg: &mut Registry<ActionEntry>, desc: ActionDesc) -> Result<Sou
     }
     let handle = SourceAction(reg.len() as u16);
     let def = Def { action: Action::Source(handle), id: desc.id, label: desc.label, scope: desc.scope, defaults: desc.defaults };
-    reg.register(key, ActionEntry { def, run: desc.run })?;
+    reg.register(key, ActionEntry { def, after: desc.after })?;
     Ok(handle)
 }
 
@@ -138,7 +135,7 @@ pub fn builtin() -> Registry<ActionEntry> {
     for row in ROWS {
         // `mail.reply` is `shale/mail_reply`
         let key = Key::core(&row.id.replace('.', "_")).expect("a built-in key is valid");
-        register(&mut reg, ActionDesc { key, id: row.id, label: row.label, scope: row.scope, defaults: row.defaults, run: None }).expect("the built-in actions do not clash");
+        register(&mut reg, ActionDesc { key, id: row.id, label: row.label, scope: row.scope, defaults: row.defaults, after: (row.scope == Scope::CHAT_BOX).then_some("note.replace") }).expect("the built-in actions do not clash");
     }
     reg
 }
@@ -149,9 +146,21 @@ pub fn actions() -> &'static Registry<ActionEntry> {
     ACTIONS.get_or_init(builtin)
 }
 
-/// The rows of every action of the keymap: those of the core, then those of the sources, each in the order of its table.
+/// The rows of every action of the keymap in the order the list shows them: the core's rows, each source action after the core row it names.
 pub fn all_defs() -> impl Iterator<Item = &'static Def> {
-    super::DEFS.iter().chain(actions().iter().map(|(_, e)| &e.def))
+    static ORDER: OnceLock<Vec<&'static Def>> = OnceLock::new();
+    ORDER
+        .get_or_init(|| {
+            let mut all = Vec::new();
+            for d in super::DEFS {
+                all.push(d);
+                all.extend(actions().iter().filter(|(_, e)| e.after == Some(d.id)).map(|(_, e)| &e.def));
+            }
+            all.extend(actions().iter().filter(|(_, e)| e.after.is_none()).map(|(_, e)| &e.def));
+            all
+        })
+        .iter()
+        .copied()
 }
 
 /// A registered key action of a source.

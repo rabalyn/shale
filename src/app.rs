@@ -3619,12 +3619,6 @@ impl ShaleApp {
             // the focus timer (FOCUS-014)
             Some(KeyAction::FocusToggle) => self.focus_toggle(),
             Some(KeyAction::FocusSkip) => self.focus_skip(),
-            // a key action a source registered with what it does (EXT-067)
-            Some(KeyAction::Source(s)) => {
-                if let Some(run) = s.entry().run {
-                    run(self);
-                }
-            }
             _ => {}
         }
         self.notify_keys(action);

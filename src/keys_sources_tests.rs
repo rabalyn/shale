@@ -74,7 +74,7 @@ fn ext_067_the_stored_names_of_the_mail_and_chat_keys_still_load() {
 fn action_desc(addon: &str, name: &str) -> actions::ActionDesc {
     let key = Key::new(addon, name).unwrap();
     let id: &'static str = if addon == "shale" { Box::leak(format!("{addon}.{name}").into_boxed_str()) } else { Box::leak(key.to_string().into_boxed_str()) };
-    actions::ActionDesc { key, id, label: "Archive", scope: Scope::Global, defaults: &["Ctrl+Alt+7"], run: None }
+    actions::ActionDesc { key, id, label: "Archive", scope: Scope::Global, defaults: &["Ctrl+Alt+7"], after: None }
 }
 
 // spec: EXT-067
@@ -88,10 +88,14 @@ fn ext_067_the_actions_of_mail_and_chat_are_registered_from_inside_the_binary_un
     // none is a variant of the core's enum any more: the handle is the whole action
     assert!(matches!(Action::MAIL_REPLY, Action::Source(_)) && matches!(Action::CHAT_BOLD, Action::Source(_)));
     assert!(!matches!(Action::Save, Action::Source(_)), "the actions of the core stay variants");
-    // the list of the keymap shows them: the rows of the core, then those of the sources
+    // the list of the keymap shows them where the rows of the table were: the chat keys after note.replace, the mail keys last
     let all: Vec<&str> = defs().map(|d| d.id).collect();
     assert_eq!(all.len(), crate::keys::DEFS.len() + keys.len());
-    assert_eq!(all[crate::keys::DEFS.len()], "chat.bold");
+    let at = |id: &str| all.iter().position(|i| *i == id).unwrap();
+    assert_eq!(at("chat.bold"), at("note.replace") + 1);
+    assert_eq!(at("chat.link") + 1, at("normal.alternate_view"));
+    assert_eq!(at("list.filter_form") + 1, at("mail.reply_all"));
+    assert_eq!(all.last(), Some(&"mail.menu"));
     assert_eq!(all.iter().filter(|id| id.starts_with("mail.") || id.starts_with("chat.")).count(), keys.len());
     assert!(!crate::keys::DEFS.iter().any(|d| d.id.starts_with("mail.") || d.id.starts_with("chat.")), "the table of the core has none");
 }
