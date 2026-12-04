@@ -381,18 +381,19 @@ fn zam_065_a_change_of_an_own_contact_note_matches_again_on_the_computer_that_sy
     let read = || std::fs::read_to_string(&contact).unwrap();
     assert!(contact.is_file() && !read().contains("own-contact"), "the sync wrote the contact, and no own note fits it");
     // the person writes an own contact note with the address: the window matches again, without another sync
-    std::fs::create_dir_all(d.join("Adressbuch")).unwrap();
-    std::fs::write(d.join("Adressbuch/Max M.md"), "---\ntype: person\nemail: max@kunde.example\n---\n\n# Max\n").unwrap();
+    std::fs::create_dir_all(d.join("People")).unwrap();
+    std::fs::write(d.join("People/Max M.md"), "---\ntype: person\nemail: max@kunde.example\n---\n\n# Max\n").unwrap();
     app.vault.as_mut().unwrap().rescan();
     let asked = f.requests().len();
-    hl.settle(&mut app);
-    assert!(read().contains("own-contact: \"[[Adressbuch/Max M|Max M]]\"\nown-contact-match: email\n"), "{}", read());
+    // (the change must stay for a second before the window matches, REMATCH_AFTER)
+    hl.settle_until(&mut app, "the contact is matched with the new own note", |_, _| read().contains("own-contact:"));
+    assert!(read().contains("own-contact: \"[[People/Max M|Max M]]\"\nown-contact-match: email\n"), "{}", read());
     assert_eq!(f.requests().len(), asked, "nothing was asked of Zammad");
-    assert_eq!(std::fs::read_to_string(d.join("Adressbuch/Max M.md")).unwrap(), "---\ntype: person\nemail: max@kunde.example\n---\n\n# Max\n", "the own note is not written");
+    assert_eq!(std::fs::read_to_string(d.join("People/Max M.md")).unwrap(), "---\ntype: person\nemail: max@kunde.example\n---\n\n# Max\n", "the own note is not written");
     // another computer syncs this vault: this one never writes the Zammad notes
     app.vdata.settings.zammad.sync_device = "some-other-computer".into();
     let before = read();
-    std::fs::write(d.join("Adressbuch/Max Privat.md"), "max@kunde.example\n").unwrap();
+    std::fs::write(d.join("People/Max Privat.md"), "max@kunde.example\n").unwrap();
     app.vault.as_mut().unwrap().rescan();
     hl.settle(&mut app);
     for _ in 0..3 {

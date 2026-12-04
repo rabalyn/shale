@@ -182,7 +182,7 @@ fn zam_063_the_user_id_attribute_of_the_account_is_read_from_the_user_record_int
     assert!(std::fs::read_to_string(&path).unwrap().contains("organization: Kunde GmbH\norg-user-id: P-4711\nzammad-role: customer\n"));
     v["employee_id"] = json!(4712);
     book.write(&v, "Max Mustermann", &mut n).unwrap();
-    assert!(std::fs::read_to_string(&path).unwrap().contains("\norg-user-id: 4712\n"));
+    assert!(std::fs::read_to_string(&path).unwrap().contains("\norg-user-id: \"4712\"\n"));
     // the user has none any more (null): the key leaves the note, the person's own keys stay
     v["employee_id"] = Value::Null;
     book.write(&v, "Max Mustermann", &mut n).unwrap();

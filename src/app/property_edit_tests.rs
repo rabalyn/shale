@@ -373,7 +373,7 @@ fn edit_182_a_value_that_does_not_read_as_the_chosen_type_is_left_and_the_row_sa
     assert!(w.hl.text.iter().any(|(t, _)| t.contains("it is not a number")), "{:?}", w.hl.text);
 }
 
-const OTTO: &str = "---\ntype: person\nsource: zammad\nzammad-account: Work\nname: Otto\nown-contact-possible:\n  - \"[[Adressbuch/A/Otto|Otto]]\"\n  - \"[[Adressbuch/B/Otto|Otto]]\"\n---\n\n# Otto\n\n## My notes\nMeine Notiz.\n";
+const OTTO: &str = "---\ntype: person\nsource: zammad\nzammad-account: Work\nname: Otto\ncreated: 2026-01-02T03:04:05+01:00\nown-contact-possible:\n  - \"[[Adressbuch/A/Otto|Otto]]\"\n  - \"[[Adressbuch/B/Otto|Otto]]\"\n---\n\n# Otto\n\n## My notes\nMeine Notiz.\n";
 const POSSIBLE: &str = "own-contact-possible:\n  - \"[[Adressbuch/A/Otto|Otto]]\"\n  - \"[[Adressbuch/B/Otto|Otto]]\"\n";
 const OWN_OTTO: &str = "---\ntype: person\n---\n\n# Otto\n";
 
