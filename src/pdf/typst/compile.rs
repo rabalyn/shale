@@ -17,7 +17,7 @@ use typst::{Library, LibraryExt, World};
 use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
 
-/// The longest a compile may take before the export stops waiting for it and fails (SEC-082).
+/// The longest a compile may take before the export stops waiting for it and fails (SEC-089).
 pub const COMPILE_LIMIT: Wall = Wall::from_secs(60);
 
 /// How often the wait looks at the cancel flag.
@@ -41,7 +41,7 @@ struct Shale {
     /// the packages of Typst Universe that are installed (TYP-010): the only ones a document may import
     store: Option<Store>,
     /// when the compile has to be over: after it, every file and font the compiler asks for is refused, so that a document that keeps
-    /// loading things stops by itself (SEC-082)
+    /// loading things stops by itself (SEC-089)
     deadline: Instant,
 }
 
@@ -112,7 +112,7 @@ impl World for Shale {
 /// Compile `source` (the file `main.typ`) with `files` next to it to a PDF. The errors are the messages of the compiler. `fonts` are the
 /// font files an export chose (`fonts::choose`), which come before the bundled ones; `store` holds the packages of Typst Universe
 /// that a template of the catalogue imports (none: a package is a file that is not found). The compile stops being waited for after
-/// [`COMPILE_LIMIT`] or when `cancel` is set (SEC-082).
+/// [`COMPILE_LIMIT`] or when `cancel` is set (SEC-089).
 pub fn pdf(source: String, files: HashMap<String, Vec<u8>>, fonts: &[Vec<u8>], store: Option<&Store>, cancel: Option<&Cancel>) -> Result<Compiled, Vec<String>> {
     pdf_within(source, files, fonts, store, cancel, COMPILE_LIMIT)
 }

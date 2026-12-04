@@ -1,4 +1,4 @@
-//! The files the Typst export puts into its compile (SEC-080): the pictures of the vault, the pictures from the web that the export
+//! The files the Typst export puts into its compile (SEC-087): the pictures of the vault, the pictures from the web that the export
 //! fetched itself, and nothing else. The compile has no file system of its own (`compile.rs`), so what is read here is all it can
 //! ever load, by name or by `read`.
 
@@ -8,7 +8,7 @@ use crate::limits;
 use std::path::{Path, PathBuf};
 
 /// Where the export may read from: the vault folder, and the `file://` addresses of the pictures it downloaded (`web_images::Included::files`);
-/// and the cancel of the export, which ends the wait for the compile (SEC-082).
+/// and the cancel of the export, which ends the wait for the compile (SEC-089).
 pub struct Reads<'a> {
     pub root: &'a Path,
     pub web: &'a [String],

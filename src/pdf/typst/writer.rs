@@ -541,7 +541,7 @@ impl<'a> Writer<'a> {
                 return None;
             }
             let used = close + 2 + url_end + 1;
-            // only a web, mail or phone address, or a place of the document, is a link in the PDF (SEC-081): any other target is text
+            // only a web, mail or phone address, or a place of the document, is a link in the PDF (SEC-088): any other target is text
             if !is_link_target(url) {
                 self.warn(format!("The link to {url} is printed as text: only http, https, mailto, tel and in-document addresses are links in the PDF"));
                 return Some((self.inline(label), used));
@@ -563,7 +563,7 @@ impl<'a> Writer<'a> {
 }
 
 /// Whether a link destination may become a link of the PDF: `http:`, `https:`, `mailto:` and `tel:` addresses and `#` places of the
-/// document (SEC-081). A `file:` address, a UNC path, `javascript:` and every other scheme are not.
+/// document (SEC-088). A `file:` address, a UNC path, `javascript:` and every other scheme are not.
 fn is_link_target(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     ["http://", "https://", "mailto:", "tel:", "#"].iter().any(|p| lower.starts_with(p)) && !url.chars().any(char::is_control)

@@ -234,9 +234,9 @@ fn sync_099_a_picture_that_is_an_lfs_pointer_stops_the_typst_export_and_says_wha
     assert!(errors[0].contains("“plot.png” is not downloaded (3 MB)") && errors[0].contains("download it in Shale"), "{errors:?}");
 }
 
-// spec: SEC-082
+// spec: SEC-089
 #[test]
-fn sec_082_a_cancel_stops_the_wait_for_the_compile() {
+fn sec_089_a_cancel_stops_the_wait_for_the_compile() {
     let cancel = crate::busy::Cancel::default();
     cancel.cancel();
     let errors = super::compile::pdf("= A\n".into(), Default::default(), &[], None, Some(&cancel)).err().expect("cancelled");
@@ -245,9 +245,9 @@ fn sec_082_a_cancel_stops_the_wait_for_the_compile() {
     assert!(super::compile::pdf("= A\n".into(), Default::default(), &[], None, None).is_ok());
 }
 
-// spec: SEC-082
+// spec: SEC-089
 #[test]
-fn sec_082_a_compile_that_takes_longer_than_its_limit_fails_instead_of_hanging() {
+fn sec_089_a_compile_that_takes_longer_than_its_limit_fails_instead_of_hanging() {
     // 10^8 steps of a loop: Typst cannot be interrupted, so the export stops waiting and the thread ends by itself later
     let source = "#for i in range(10000) { for j in range(10000) { } }\n";
     let started = std::time::Instant::now();

@@ -1,4 +1,4 @@
-//! What a note's text can never become in the Typst export (SEC-079): code. A formula and a line of text are parsed again by Typst's
+//! What a note's text can never become in the Typst export (SEC-086): code. A formula and a line of text are parsed again by Typst's
 //! own parser, and no `#` of code mode may be in what comes out of them.
 
 use super::writer::{escape, math_of};
@@ -96,17 +96,17 @@ fn pieces() -> impl Strategy<Value = Vec<&'static str>> {
 proptest! {
     #![proptest_config(config())]
 
-    // spec: SEC-079
+    // spec: SEC-086
     #[test]
-    fn sec_079_no_formula_becomes_typst_code(parts in pieces()) {
+    fn sec_086_no_formula_becomes_typst_code(parts in pieces()) {
         let tex = parts.concat();
         let (typst, _) = math_of(&tex);
         prop_assert_eq!(math_problem(&typst), None, "from {:?}", tex);
     }
 
-    // spec: SEC-079
+    // spec: SEC-086
     #[test]
-    fn sec_079_no_text_becomes_typst_code(parts in pieces()) {
+    fn sec_086_no_text_becomes_typst_code(parts in pieces()) {
         let text = parts.concat();
         let mut all = Vec::new();
         kinds(&parse(&escape(&text)), &mut all);
@@ -115,9 +115,9 @@ proptest! {
     }
 }
 
-// spec: SEC-079
+// spec: SEC-086
 #[test]
-fn sec_079_the_regressions_of_the_math_writer_parse_as_math_without_code() {
+fn sec_086_the_regressions_of_the_math_writer_parse_as_math_without_code() {
     for tex in ["\\sqrt[#\"x\"]{y}", "\\sqrt[#let x = 1]{y}", "a \" b \\text{ \" } c", "\\left# x \\right#", "\\left\" x \\right\"", "\\left\\{ x \\right\\}", "\\left( x \\right.", "a^\\\\", "\\frac{(}{)}", "\\sqrt[", "\\left"] {
         let (typst, _) = math_of(tex);
         assert_eq!(math_problem(&typst), None, "{tex}: {typst}");

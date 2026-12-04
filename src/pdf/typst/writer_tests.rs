@@ -277,9 +277,9 @@ fn typ_007_abbreviations_and_terms_are_written_out_at_the_first_use_and_the_list
     assert!(body(&de).contains("#heading(numbering: none)[Abkürzungsverzeichnis]"), "{}", body(&de));
 }
 
-// spec: SEC-079
+// spec: SEC-086
 #[test]
-fn sec_079_the_index_of_a_root_a_quote_and_a_delimiter_are_text_and_never_code() {
+fn sec_086_the_index_of_a_root_a_quote_and_a_delimiter_are_text_and_never_code() {
     // the index of `\sqrt[…]` is math like any argument: a `#` is a quoted character, not code mode
     assert_eq!(math_of("\\sqrt[#\"x\"]{y}").0, "root(\"#\" \"\\\"\" x \"\\\"\", y)");
     // a quote is a string with its quote escaped, so the quotes that follow keep their meaning
@@ -297,9 +297,9 @@ fn sec_079_the_index_of_a_root_a_quote_and_a_delimiter_are_text_and_never_code()
     assert_eq!(math_of("\\frac{a}").0, "frac(a, \"\")");
 }
 
-// spec: SEC-081
+// spec: SEC-088
 #[test]
-fn sec_081_only_web_mail_phone_and_in_document_targets_are_links() {
+fn sec_088_only_web_mail_phone_and_in_document_targets_are_links() {
     let o = typst("# T\n\nSee [a](https://example.org/x), [b](mailto:ada@example.org), [c](tel:+4912), [d](#sec:one).\n", &template::PUB, None);
     let b = body(&o);
     for url in ["https://example.org/x", "mailto:ada@example.org", "tel:+4912", "#sec:one"] {
@@ -314,9 +314,9 @@ fn sec_081_only_web_mail_phone_and_in_document_targets_are_links() {
     }
 }
 
-// spec: SEC-079
+// spec: SEC-086
 #[test]
-fn sec_079_a_citation_key_and_a_code_language_never_end_what_they_are_in() {
+fn sec_086_a_citation_key_and_a_code_language_never_end_what_they_are_in() {
     let o = typst("# T\n\nSee [@a/b] here.\n", &template::THESIS, Some(&keys(&["a/b"])));
     assert!(body(&o).contains("#cite(label(\"a/b\"))"), "{}", body(&o));
     let o = typst("# T\n\n~~~ rust```x\ncode\n~~~\n", &template::THESIS, None);

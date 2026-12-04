@@ -18,8 +18,8 @@ use std::path::Path;
 
 /// A note as a PDF: written as Typst for `template`, with its pictures read from `dir` and the `.bib` text `bib`, compiled. Set in the
 /// fonts `fonts` chose (TYP-008, `Selection::default()` for none): their files go into the compile and their rules behind the template's.
-/// `store` is where the packages of a template of the catalogue are (TYP-010). Pictures are read only as `reads` allows (SEC-080), and the
-/// compile stops at the wall-clock limit or when `reads.cancel` is set (SEC-082).
+/// `store` is where the packages of a template of the catalogue are (TYP-010). Pictures are read only as `reads` allows (SEC-087), and the
+/// compile stops at the wall-clock limit or when `reads.cancel` is set (SEC-089).
 pub fn export(text: &str, template: &Template, bib: Option<&str>, dir: &Path, reads: &Reads, fonts: &fonts::Selection, store: Option<&Store>) -> Result<Compiled, Vec<String>> {
     let keys: Option<HashSet<String>> = bib.map(|b| crate::bibliography::reader::parse(b).entries.into_iter().map(|e| e.key).collect());
     let out = writer::write(text, &Options { template, bib_file: "refs.bib", bib_keys: keys.as_ref() });
@@ -34,7 +34,7 @@ pub fn export(text: &str, template: &Template, bib: Option<&str>, dir: &Path, re
         files.insert(name, svg.into_bytes());
     }
     for name in &out.files {
-        // only a file inside the vault is opened, and only after that is it looked at (SEC-080)
+        // only a file inside the vault is opened, and only after that is it looked at (SEC-087)
         let path = match reads::vault_file(reads.root, &dir.join(name)) {
             Ok(p) => p,
             Err(e) => {
@@ -53,7 +53,7 @@ pub fn export(text: &str, template: &Template, bib: Option<&str>, dir: &Path, re
             Err(e) => warnings.push(format!("The picture {name} could not be read ({e})")),
         }
     }
-    // the pictures from the web that were fetched into the cache (EDIT-186): only those, and not as PDF or SVG (SEC-080)
+    // the pictures from the web that were fetched into the cache (EDIT-186): only those, and not as PDF or SVG (SEC-087)
     for (name, uri) in &out.web {
         match reads::web_picture(uri, reads.web) {
             Ok(bytes) => {

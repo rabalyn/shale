@@ -1,4 +1,4 @@
-//! What the Typst export reads from the disk (SEC-080): the pictures of the vault inside it, the pictures it fetched itself, with a cap,
+//! What the Typst export reads from the disk (SEC-087): the pictures of the vault inside it, the pictures it fetched itself, with a cap,
 //! and nothing else.
 
 use super::export::export;
@@ -23,9 +23,9 @@ fn layout(tag: &str) -> (TestDir, std::path::PathBuf, std::path::PathBuf) {
     (base, root, notes)
 }
 
-// spec: SEC-080
+// spec: SEC-087
 #[test]
-fn sec_080_a_picture_is_read_only_from_inside_the_vault() {
+fn sec_087_a_picture_is_read_only_from_inside_the_vault() {
     let (_base, root, notes) = layout("typst-reads-inside");
     let own = reads::vault_file(&root, &notes.join("own.png")).unwrap_or_else(|e| panic!("{e}"));
     assert!(reads::read(&own).is_ok());
@@ -36,10 +36,10 @@ fn sec_080_a_picture_is_read_only_from_inside_the_vault() {
     assert!(reads::read(&notes).is_err());
 }
 
-// spec: SEC-080
+// spec: SEC-087
 #[cfg(unix)]
 #[test]
-fn sec_080_a_link_in_the_vault_that_leads_out_of_it_is_not_followed() {
+fn sec_087_a_link_in_the_vault_that_leads_out_of_it_is_not_followed() {
     // (Windows: a link needs a privilege there, and the check is the same `ensure_no_links` for a reparse point)
     let (base, root, notes) = layout("typst-reads-link");
     std::os::unix::fs::symlink(base.path().join("secret.png"), notes.join("link.png")).unwrap();
@@ -48,17 +48,17 @@ fn sec_080_a_link_in_the_vault_that_leads_out_of_it_is_not_followed() {
     assert!(reads::vault_file(&root, &notes.join("up").join("secret.png")).is_err());
 }
 
-// spec: SEC-080
+// spec: SEC-087
 #[cfg(unix)]
 #[test]
-fn sec_080_a_device_is_no_picture() {
+fn sec_087_a_device_is_no_picture() {
     // (a device file exists on Unix only)
     assert!(reads::read(std::path::Path::new("/dev/zero")).is_err());
 }
 
-// spec: SEC-080
+// spec: SEC-087
 #[test]
-fn sec_080_a_picture_over_the_cap_is_not_read() {
+fn sec_087_a_picture_over_the_cap_is_not_read() {
     let dir = TestDir::new("typst-reads-cap");
     let big = dir.path().join("big.png");
     let file = std::fs::File::create(&big).unwrap();
@@ -68,9 +68,9 @@ fn sec_080_a_picture_over_the_cap_is_not_read() {
     assert!(why.contains("larger"), "{why}");
 }
 
-// spec: SEC-080
+// spec: SEC-087
 #[test]
-fn sec_080_a_web_picture_is_read_only_when_the_export_fetched_it_and_never_as_pdf_or_svg() {
+fn sec_087_a_web_picture_is_read_only_when_the_export_fetched_it_and_never_as_pdf_or_svg() {
     let dir = TestDir::new("typst-reads-web");
     let write = |name: &str, bytes: &[u8]| {
         let p = dir.path().join(name);
@@ -90,9 +90,9 @@ fn sec_080_a_web_picture_is_read_only_when_the_export_fetched_it_and_never_as_pd
     }
 }
 
-// spec: SEC-080
+// spec: SEC-087
 #[test]
-fn sec_080_the_export_leaves_out_a_picture_outside_the_vault_and_prints_one_inside() {
+fn sec_087_the_export_leaves_out_a_picture_outside_the_vault_and_prints_one_inside() {
     let (_base, root, notes) = layout("typst-reads-export");
     let allow = Reads { root: &root, web: &[], cancel: None };
     let inside = export("# T\n\n![[own.png]]\n", &template::THESIS, None, &notes, &allow, &Default::default(), None).unwrap_or_else(|e| panic!("{e:?}"));

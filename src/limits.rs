@@ -26,7 +26,7 @@ pub const MAX_BIB_BRACE_DEPTH: usize = 256;
 pub const MAX_TEXTURE_SIDE: usize = 4096;
 /// Most pixels of a picture decoded from a file (a PDF export, the focus timer's picture).
 pub const MAX_IMAGE_PIXELS: u64 = 64_000_000;
-/// Largest picture file the Typst export reads into its compile (SEC-080); a larger one is left out with a warning.
+/// Largest picture file the Typst export reads into its compile (SEC-087); a larger one is left out with a warning.
 pub const MAX_TYPST_PICTURE_BYTES: u64 = 64 << 20;
 /// Largest PDF file opened for viewing or export.
 pub const MAX_PDF_FILE_BYTES: u64 = 256 << 20;
