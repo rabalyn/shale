@@ -2124,14 +2124,14 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   sync, and the last result on the account. Removing an account clears its secrets, tells the add-on and keeps its notes. The add-on's own sign-in steps are drawn
   (see below, #1027); not built yet: the retention, and the move of the Zammad accounts (later steps of #1020).
 - **Shale draws what an add-on describes** (#1027, EXT-090, EXT-017, EXT-012, EXT-013, EXT-059, ADR-0056 decision 2): an add-on never draws or gets a webview; Shale
-  does, with its own widgets, keymap and theme. For each family an add-on has items of (messages, events, contacts, conversations, posts, tickets, documents, or
+  does, with its own widgets, keymap and theme. For each family an add-on has items of (each family shares one list and detail with its own title and lines, own layouts are #1049; messages, events, contacts, conversations, posts, tickets, documents, or
   any other, which gets the generic list and detail) Settings → Add-ons has an **Open** button for a main view: a list of the items from the copy Shale keeps (newest
   first, with a filter) next to the detail of the one that is open, and a click on a search hit or on a notification of the add-on opens that item there. A
   panel the add-on describes (text, lists, buttons, fields) is drawn in the right sidebar (**Show panel**), and a press or a choice goes to the add-on. The
   actions of the add-on's manifest are buttons on the items they fit; each opens a form drawn from its schema that refuses a value that does not fit, a destructive
   one asks first, an undoable one offers **Undo**, and an add-on that composes has a **New** button. Signing in is a dialog (**Sign in** on an account of an add-on
   that signs in through the browser): a form with the password masked and kept in the system keyring (the add-on is told only that it is stored), the browser
-  page opened and waited for, a code, a QR code (shown as its text for now) or emoji to confirm, done or failed. Switching an add-on off removes all of it and keeps
+  page opened and waited for, a code, a QR code (shown as its text for now, #1050) or emoji to confirm, done or failed. Switching an add-on off removes all of it and keeps
   a saved tab of its view.
 
 ## Updates
