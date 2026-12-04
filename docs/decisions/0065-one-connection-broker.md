@@ -54,13 +54,27 @@ The broker speaks only: SOCKS5 version byte, **no authentication** (the endpoint
 ### 3. Extensions: over the protocol channel, no socket
 
 (The add-on lead session owns this part, #1030; this ADR names the shared core only.) An extension gets **no network and
-no socket rights at all**. After `net/connect` the host opens the connection through the same core (grant, check, pin)
-and answers `{stream}`; the bytes then travel over the extension's existing JSON-RPC pipe: `net/data {stream,
-data_base64}` both ways (at most 48 KiB per chunk), `net/ack {stream, bytes}` for flow control with a 256 KiB window,
-`net/close {stream}` (`shale-source-protocol` `v1/net.rs`, not yet in `dev/integration`). `src/connect/relay.rs` of #1030
-is a generic copy loop over any duplex stream with a sink for outgoing events; the Unix-socket transport of curl and git
-reuses that loop with another sink. TLS and logins for extensions stay in the host (IMAP and SMTP sign in only to the
-account's own server, SEC-070). This also works where the Windows AppContainer refuses loopback, which a socket might not.
+no socket rights at all**. Two things reach the network for it, both made by the host:
+
+- **A stream: `net/connect`.** It does not take a free host. Its parameters are `{account, kind, host, port}`: it **names
+  an account and a stream kind**. The kind is `imap`, `smtp` or `tls`; there is **no raw-TCP kind** (any other kind is
+  refused). The host must be in that account's grant, and the kinds that sign in (`imap`, `smtp`) go only to the
+  account's **own server** (`grant.is_own`, SEC-070). The host opens the connection and answers `{stream}`; the bytes
+  then travel over the extension's existing JSON-RPC pipe: `net/data {stream, data_base64}` both ways (at most 48 KiB per
+  chunk), `net/ack {stream, bytes}` for flow control with a 256 KiB window, `net/close {stream}` (`shale-source-protocol`
+  `v1/net.rs`, not yet in `dev/integration`; it arrives with `dev/addon-api-810b`). TLS and logins stay in the host.
+- **An HTTP request: `http/request`** (EXT-042). It is not a stream: the host makes the request itself
+  (`connect::http::request`) and returns the reply (body capped at 512 KiB, URL at 8 KiB).
+
+`src/connect/relay.rs` of #1030 is a copy loop over a `Duplex` stream (`connect::stream::Stream` wraps the `Duplex`
+trait: `Read + Write + Send + set_read_timeout`, implemented for `TcpStream` and the TLS stream). One thread serves both
+directions in turns, because a TLS stream cannot be split. The Unix-socket transport of curl and git reuses that loop by
+implementing `Duplex` for `UnixStream`. This also works where the Windows AppContainer refuses loopback, which a socket
+might not.
+
+**What exists today and what comes with the core.** Today `stream::open` does only `grant.check(host, port)` by name and
+the own-server rule. Resolve once, the check of every address, pinning (section 4, SEC-073), the limits of 5.5 and the
+connection log (5.12) are **not there yet**: they arrive with the broker core and apply to both transports (SEC-078).
 
 ### 4. Addresses: one set of rules (SEC-073)
 
@@ -114,7 +128,10 @@ account's own server, SEC-070). This also works where the Windows AppContainer r
    parser to attack (the channel is JSON-RPC, parsed by the existing code).
 5. **Limits per sandbox:** at most **8 parallel connections**, a connect timeout of 10 s, an idle timeout of 120 s, a
    handshake timeout of 5 s, and a **byte budget** per run (default 2 GiB; a caller that asked for a known large download
-   names more). A limit closes the connection and logs the reason. The numbers are proposals.
+   names more). A limit closes the connection and logs the reason. The numbers are proposals. **One model for both
+   transports:** an extension gets at most 8 parallel connections (streams; today's `MAX_OPEN_STREAMS` is 16 and is
+   lowered to 8 with the core), plus today's 8 requests at once (`MAX_AT_ONCE`) and the flow-control window of section 3,
+   with the same timeouts and byte budget.
 6. **Fail closed.** If the broker is not there (not started, crashed, a path too long, a refused peer), the program has
    **no network**, never a fallback to its old rules. The endpoint's life is tied to the sandbox: when the program ends,
    the endpoint and its open connections are closed and the folder is removed; a crashed broker takes its sandboxes'
