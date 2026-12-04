@@ -949,6 +949,60 @@ mod tests {
         Client::connect_test(&server.settings(), server_cert(), &mut auth)
     }
 
+    /// Runs a TLS handshake between two in-memory ends; returns the groups the client and the server negotiated.
+    fn handshake(client_cfg: Arc<rustls::ClientConfig>, server_cfg: Arc<ServerConfig>) -> (rustls::NamedGroup, rustls::NamedGroup, Option<rustls::HandshakeKind>) {
+        let c = rustls::ClientConnection::new(client_cfg, "localhost".try_into().unwrap()).unwrap();
+        let s = ServerConnection::new(server_cfg).unwrap();
+        fn pump(from_conn: &mut rustls::Connection, to_conn: &mut rustls::Connection) {
+            let mut buf = Vec::new();
+            while from_conn.wants_write() {
+                from_conn.write_tls(&mut buf).unwrap();
+            }
+            let mut rd = &buf[..];
+            while !rd.is_empty() {
+                to_conn.read_tls(&mut rd).unwrap();
+                to_conn.process_new_packets().unwrap();
+            }
+        }
+        let (mut cc, mut sc) = (rustls::Connection::Client(c), rustls::Connection::Server(s));
+        for _ in 0..20 {
+            pump(&mut cc, &mut sc);
+            pump(&mut sc, &mut cc);
+            if !cc.is_handshaking() && !sc.is_handshaking() {
+                break;
+            }
+        }
+        assert!(!cc.is_handshaking() && !sc.is_handshaking(), "handshake did not finish");
+        (cc.negotiated_key_exchange_group().unwrap().name(), sc.negotiated_key_exchange_group().unwrap().name(), cc.handshake_kind())
+    }
+
+    // spec: MAIL-250
+    #[test]
+    fn tls_prefers_the_hybrid_post_quantum_key_exchange() {
+        let (c, s, kind) = handshake(test_tls_config(server_cert()), server_config());
+        // The hybrid key share is sent first, so the server needs no HelloRetryRequest.
+        assert_eq!(kind, Some(rustls::HandshakeKind::Full));
+        assert_eq!(c, rustls::NamedGroup::X25519MLKEM768);
+        assert_eq!(s, rustls::NamedGroup::X25519MLKEM768);
+    }
+
+    // spec: MAIL-250
+    #[test]
+    fn tls_falls_back_to_x25519_when_the_server_lacks_the_hybrid_group() {
+        let (cert, key) = certified();
+        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+        provider.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::X25519];
+        let cfg = ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.clone()], PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.clone())))
+            .unwrap();
+        let (c, s, _) = handshake(test_tls_config(server_cert()), Arc::new(cfg));
+        assert_eq!(c, rustls::NamedGroup::X25519);
+        assert_eq!(s, rustls::NamedGroup::X25519);
+    }
+
     // spec: MAIL-020, MAIL-022
     #[test]
     fn implicit_tls_signs_in_lists_examines_searches_and_fetches() {

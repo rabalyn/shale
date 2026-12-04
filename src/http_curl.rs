@@ -467,7 +467,10 @@ fn request_hop(method: &str, url: &str, headers: &[&str], body: &str, acct: &Acc
     // cut short) is not an answer, so the person gets the reason in words (CAL-030)
     match out.status.code() {
         Some(0) => {}
-        Some(code) => return Err(curl_failure(code, max_bytes)),
+        Some(code) => {
+            return Err(local_network_hint(code, hint_target(&origin, target, crate::sandbox::curl::proxy_for(&|n| std::env::var(n).ok(), origin.scheme == "https", &origin.host)), cfg!(target_os = "macos"))
+                .unwrap_or_else(|| curl_failure(code, max_bytes)))
+        }
         None => return Err("curl was stopped before it got an answer".into()),
     }
     // the answer can hold a token (the OAuth2 endpoint): wiped when this function is done
@@ -514,6 +517,30 @@ fn curl_failure(code: i32, max_bytes: u64) -> String {
         63 => too_big(max_bytes),
         c => format!("the connection to the server failed (curl error {c})"),
     }
+}
+
+/// The words for a connection that failed on macOS to an address of the local network (SEC-068): macOS 15 and newer
+/// ask once before a program connects to the local network and give a program that was refused no error of its own, only a
+/// connection that does not come (curl exit 7, or 28 when nothing answered), so the message names both causes. `None`
+/// for every other code, for a public or loopback address and for every system but macOS (`macos`), where the message of
+/// [`curl_failure`] stays.
+fn local_network_hint(code: i32, target: crate::sandbox::Target, macos: bool) -> Option<String> {
+    if !macos || target != crate::sandbox::Target::Private || !matches!(code, 7 | 28) {
+        return None;
+    }
+    let what = if code == 7 { "could not connect to the server" } else { "the server did not answer" };
+    Some(format!("{what} — it may be switched off, or macOS has not allowed Shale to reach the local network (System Settings → Privacy & Security → Local Network, then turn Shale on)"))
+}
+
+/// The kind of address a failed request went to, for [`local_network_hint`]: the kind curl was pinned to when it is
+/// known (Windows), otherwise the first address the system resolves the server's name (or the proxy's) to, classified. Only
+/// for the message: it changes nothing about how curl connects.
+fn hint_target(origin: &Origin, known: crate::sandbox::Target, proxy: Option<(String, u16)>) -> crate::sandbox::Target {
+    if known != crate::sandbox::Target::Public {
+        return known;
+    }
+    let (host, port) = proxy.unwrap_or_else(|| (origin.host.clone(), origin.port));
+    crate::netguard::pinned_target_system(&host, port).map_or(known, |(_, t)| t)
 }
 
 /// The address without a `user:password@` part in its authority.
@@ -575,6 +602,28 @@ pub(crate) mod tests {
             assert!(!text.contains("status"), "{code}: {text}");
         }
         assert!(curl_failure(63, 20_000_000).contains("20 MB"));
+    }
+
+    // spec: SEC-068
+    #[test]
+    fn sec_068_a_failed_connection_to_the_local_network_on_macos_names_both_causes() {
+        use crate::sandbox::Target;
+        for code in [7, 28] {
+            let text = local_network_hint(code, Target::Private, true).unwrap();
+            assert!(text.contains("switched off") && text.contains("Privacy & Security → Local Network"), "{code}: {text}");
+            // elsewhere, for a public or loopback address and for other codes the plain message stays
+            assert_eq!(local_network_hint(code, Target::Private, false), None);
+            assert_eq!(local_network_hint(code, Target::Public, true), None);
+            assert_eq!(local_network_hint(code, Target::Loopback, true), None);
+        }
+        assert_eq!(local_network_hint(6, Target::Private, true), None);
+        assert_eq!(local_network_hint(60, Target::Private, true), None);
+        // the address class is the pinned one when known, else the resolved one (a literal address needs no resolver)
+        let at = |url: &str| Origin::parse(url).unwrap();
+        assert_eq!(hint_target(&at("http://192.168.1.20/"), Target::Public, None), Target::Private);
+        assert_eq!(hint_target(&at("http://93.184.216.34/"), Target::Public, None), Target::Public);
+        assert_eq!(hint_target(&at("http://127.0.0.1/"), Target::Public, None), Target::Loopback);
+        assert_eq!(hint_target(&at("http://93.184.216.34/"), Target::Private, None), Target::Private);
     }
 
     // spec: SEC-060
@@ -662,7 +711,7 @@ pub(crate) mod tests {
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         // (on macOS the sandbox's own arguments and the program come before)
         let q = args.iter().position(|a| a == "-q").expect("-q is there");
-        assert!(q == 0 || args[q - 1] == "curl", "-q is the first argument of curl: {args:?}");
+        assert!(q == 0 || args[q - 1] == "curl" || std::path::Path::new(&args[q - 1]).file_name().is_some_and(|n| n == "curl"), "-q is the first argument of curl: {args:?}");
         let k = args.iter().position(|a| a == "-K").expect("the configuration is read with -K");
         assert_eq!(args[k + 1], "-", "{args:?}");
         for banned in ["--user", "-u", "--data", "-d", "--data-binary", "-H", "--header", "--form", "-F"] {
