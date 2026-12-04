@@ -336,7 +336,7 @@ fn chat_109_without_a_room_the_tab_lists_the_rooms_and_a_click_opens_one() {
     assert!(h.has("This room is not in the list any more. Choose another."));
 }
 
-// spec: CHAT-171, CHAT-173
+// spec: CHAT-171, CHAT-173, CHAT-544
 #[test]
 fn chat_171_a_muted_room_has_no_count_but_a_mute_icon_and_a_mentions_only_room_counts_its_mentions() {
     let mut h = H::demo("chat-notify", None);

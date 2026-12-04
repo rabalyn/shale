@@ -1496,7 +1496,7 @@ mod tests {
         assert!(got.iter().any(|u| matches!(u, ChatUpdate::NotifyModeFailed { room, why } if room == "!nope:demo.test" && why.contains("There is no room"))), "{got:?}");
     }
 
-    // spec: CHAT-543, CHAT-545
+    // spec: CHAT-542, CHAT-543, CHAT-545
     #[test]
     fn chat_543_the_made_up_source_follows_a_favourite_through_the_list_of_rooms_and_fails_for_an_unknown_room_or_a_space() {
         let mut s = source(Duration::ZERO);

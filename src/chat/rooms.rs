@@ -174,7 +174,7 @@ mod tests {
         assert!(RoomList::default().tree("").is_empty());
     }
 
-    // spec: CHAT-171
+    // spec: CHAT-171, CHAT-541
     #[test]
     fn muted_rooms_add_nothing_to_their_groups_or_the_account() {
         use crate::chat::notify::{Badge, NotifyMode};
@@ -240,7 +240,7 @@ mod tests {
                 pair("Unread", &["!dm", "!all", "!men", "!fu"]),
                 pair("Favourites", &["!fav", "!favmuted", "!favdm"]),
                 // a muted room and a mentions-only room without a mention stay where they were
-                pair("work", &["!muted", "!quiet"]),
+                pair("!work", &["!muted", "!quiet"]),
                 // (no direct messages are left: no group)
                 pair("Rooms", &["!plain"]),
             ],
