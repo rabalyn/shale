@@ -7,7 +7,7 @@
 //! from an archive or synced from another computer arrives with a `.git` that has another
 //! identity, so it asks again, and a mark that came with the folder is never read.
 //!
-//! A trust is tied to the risky settings of the repository (SEC-080): the record also holds the digest of the settings that
+//! A trust is tied to the risky settings of the repository (SEC-084): the record also holds the digest of the settings that
 //! make git start a program ([`super::scan::risk_digest`]), and a repository whose digest is another is asked about
 //! again. A record from before the digest counts as changed.
 //!
@@ -44,7 +44,7 @@ struct Entry {
     git: String,
     /// True: use this repository. False: the person said not to.
     trusted: bool,
-    /// The digest of the risky settings when the answer was given (SEC-080). None: a record from before the digest.
+    /// The digest of the risky settings when the answer was given (SEC-084). None: a record from before the digest.
     #[serde(default)]
     risk: Option<String>,
 }
@@ -85,7 +85,7 @@ fn raw_entry(vault: &Path) -> Option<Entry> {
 }
 
 /// The record, unless it trusts a repository whose risky settings are not the ones that were trusted: that is no
-/// answer any more (SEC-080).
+/// answer any more (SEC-084).
 fn entry(vault: &Path) -> Option<Entry> {
     let e = raw_entry(vault)?;
     (!e.trusted || e.risk.as_deref() == Some(risk_of(vault).as_str())).then_some(e)
@@ -96,7 +96,7 @@ pub(super) enum Standing {
     /// Not trusted (no answer, or the answer was no).
     Untrusted,
     /// The person trusted it, but its risky settings are not what they were then, or the record has no digest (from
-    /// before): git does not run in it until the person answers again (SEC-080).
+    /// before): git does not run in it until the person answers again (SEC-084).
     Changed,
     Trusted,
 }

@@ -109,6 +109,15 @@ mod real {
         vault
     }
 
+    /// `git args…` in `vault` inside the sandbox of Shale's policy, without the checks of `Git::command` (which refuse this repository).
+    fn sandboxed(env: &Env, vault: &Path, args: &[&str]) -> std::process::Output {
+        let os: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        let mut c = crate::program::confined(&env.git.program, &policy(&env.git, vault, &os));
+        c.arg("-C").arg(vault).args(args).envs(env.git.env.iter().cloned());
+        c.stdin(std::process::Stdio::null());
+        c.output().unwrap()
+    }
+
     fn plain(env: &Env, vault: &Path, args: &[&str]) -> std::process::Output {
         std::process::Command::new("git").arg("-C").arg(vault).args(args).envs(env.git.env.iter().cloned()).output().unwrap()
     }
@@ -128,16 +137,19 @@ mod real {
         assert!(String::from_utf8_lossy(&plain(&env, &loose, &["leak"]).stdout).contains(CANARY), "the alias reads the canary without the sandbox");
         assert!(plain(&env, &loose, &["add", "note.md"]).status.success());
         assert!(String::from_utf8_lossy(&plain(&env, &loose, &["cat-file", "-p", ":note.md"]).stdout).contains(CANARY), "so does the filter");
-        // the same through Shale's git: nothing is read
+        // Shale's git no longer starts in such a repository at all (SEC-084, SEC-085)
         let vault = hostile(&env, "vault", &canary);
-        let alias = env.git.run(&vault, &[OsStr::new("leak")]).unwrap();
-        assert!(!alias.ok && !String::from_utf8_lossy(&alias.stdout).contains(CANARY) && !alias.stderr.contains(CANARY), "the alias cannot read it: {alias:?}");
-        let _ = env.git.run(&vault, &[OsStr::new("add"), OsStr::new("note.md")]).unwrap();
-        let staged = env.git.run(&vault, &[OsStr::new("cat-file"), OsStr::new("-p"), OsStr::new(":note.md")]).unwrap();
-        assert!(!staged.text().contains(CANARY), "the filter cannot read it: {staged:?}");
+        let refused = env.git.run(&vault, &[OsStr::new("leak")]).unwrap_err();
+        assert!(refused.contains("changed since you trusted") || refused.contains("program git would start"), "{refused}");
+        // what the sandbox still guarantees when something does start git there: the same command line through Shale's policy reads nothing
+        let alias = sandboxed(&env, &vault, &["leak"]);
+        assert!(!alias.status.success() && !String::from_utf8_lossy(&alias.stdout).contains(CANARY) && !String::from_utf8_lossy(&alias.stderr).contains(CANARY), "the alias cannot read it: {alias:?}");
+        let _ = sandboxed(&env, &vault, &["add", "note.md"]);
+        let staged = plain(&env, &vault, &["cat-file", "-p", ":note.md"]);
+        assert!(!String::from_utf8_lossy(&staged.stdout).contains(CANARY), "the filter cannot read it: {staged:?}");
         // and a vault file is still read and written
-        env.git(&vault, &["add", "--", ".gitattributes"]);
-        assert!(env.git(&vault, &["ls-files"]).contains(".gitattributes"));
+        assert!(sandboxed(&env, &vault, &["add", "--", ".gitattributes"]).status.success());
+        assert!(String::from_utf8_lossy(&plain(&env, &vault, &["ls-files"]).stdout).contains(".gitattributes"));
     }
 
     // spec: SEC-060

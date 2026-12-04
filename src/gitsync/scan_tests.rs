@@ -1,4 +1,4 @@
-//! The reader of git's configuration and the digest of the risky settings (SEC-080, SEC-081).
+//! The reader of git's configuration and the digest of the risky settings (SEC-084, SEC-085).
 
 use super::scan::{self, Setting};
 use std::fs;
@@ -13,9 +13,9 @@ fn write(dir: &Path, name: &str, text: &str) {
     fs::write(dir.join(name), text).unwrap();
 }
 
-// spec: SEC-080
+// spec: SEC-084
 #[test]
-fn sec_080_a_line_continued_with_a_backslash_is_one_value_and_a_comment_is_not_continued() {
+fn sec_084_a_line_continued_with_a_backslash_is_one_value_and_a_comment_is_not_continued() {
     // the continued line is part of the value, as git reads it: `sshCommand` below is no key
     let hidden = scan::parse_config("[core]\n\tname = a \\\n\tsshCommand = evil\n");
     assert_eq!(hidden.len(), 1, "{hidden:?}");
@@ -29,9 +29,9 @@ fn sec_080_a_line_continued_with_a_backslash_is_one_value_and_a_comment_is_not_c
     assert_eq!(risky("[core]\r\nsshCommand = ssh \\\r\n-i key\r\n"), [("core.sshcommand".to_string(), "ssh -i key".to_string())]);
 }
 
-// spec: SEC-080
+// spec: SEC-084
 #[test]
-fn sec_080_quotes_and_escapes_in_a_value_are_read_the_way_git_reads_them() {
+fn sec_084_quotes_and_escapes_in_a_value_are_read_the_way_git_reads_them() {
     let one = |text: &str| scan::parse_config(text).into_iter().find(|s| s.key == "k").map(|s| s.value);
     assert_eq!(one("[s]\nk = \"!f() { echo \\\"a\\\"; }; f\"\n").as_deref(), Some("!f() { echo \"a\"; }; f"));
     assert_eq!(one("[s]\nk = a\" b \"c\n").as_deref(), Some("a b c"), "a quote may start inside a value");
@@ -47,9 +47,9 @@ fn sec_080_quotes_and_escapes_in_a_value_are_read_the_way_git_reads_them() {
     assert_eq!((s[1].section.as_str(), s[1].sub.as_deref()), ("old", Some("sub")));
 }
 
-// spec: SEC-080
+// spec: SEC-084
 #[test]
-fn sec_080_syntax_the_reader_does_not_know_counts_as_risky() {
+fn sec_084_syntax_the_reader_does_not_know_counts_as_risky() {
     for text in ["[core]\n\tsshCommand evil\n", "sshCommand = x\n", "[core\nsshCommand = x\n", "[core]\nk = \"not closed\nsshCommand = x\n", "[core]\nk = a\\qb\n", "[core \"sub]\n", "[core]\n= x\n", "[core]\n9k = x\n"] {
         assert!(scan::parse_config(text).iter().any(|s| s.section == "unparsed" && scan::is_risky(s)), "{text:?} is risky");
     }
@@ -57,9 +57,9 @@ fn sec_080_syntax_the_reader_does_not_know_counts_as_risky() {
     assert!(scan::parse_config("[core]\n\tbare = false\n[user]\n\tname = a\n").iter().all(|s| !scan::is_risky(s)));
 }
 
-// spec: SEC-080
+// spec: SEC-084
 #[test]
-fn sec_080_the_settings_of_a_linked_worktree_include_those_of_its_common_directory() {
+fn sec_084_the_settings_of_a_linked_worktree_include_those_of_its_common_directory() {
     let dir = test_dir::TestDir::new("scan-commondir");
     let (common, wt) = (dir.join("shared").join(".git"), dir.join("shared").join(".git").join("worktrees").join("w"));
     write(&common, "config", "[core]\n\tsshCommand = from-common\n");
@@ -79,9 +79,9 @@ fn sec_080_the_settings_of_a_linked_worktree_include_those_of_its_common_directo
     assert!(scan::settings(&wt).iter().any(|s| s.name() == "core.fsmonitor"));
 }
 
-// spec: SEC-080
+// spec: SEC-084
 #[test]
-fn sec_080_an_included_file_counts_and_a_loop_of_includes_ends() {
+fn sec_084_an_included_file_counts_and_a_loop_of_includes_ends() {
     let dir = test_dir::TestDir::new("scan-include");
     let git = dir.join("git");
     write(&git, "config", "[include]\n\tpath = extra\n");
@@ -93,9 +93,9 @@ fn sec_080_an_included_file_counts_and_a_loop_of_includes_ends() {
     assert_ne!(before, scan::risk_digest(&git), "a change in the included file changes the digest");
 }
 
-// spec: SEC-080
+// spec: SEC-084
 #[test]
-fn sec_080_the_digest_changes_with_a_risky_setting_and_not_with_a_harmless_one() {
+fn sec_084_the_digest_changes_with_a_risky_setting_and_not_with_a_harmless_one() {
     let dir = test_dir::TestDir::new("scan-digest");
     let git = dir.join("git");
     write(&git, "config", "[core]\n\tbare = false\n");
@@ -107,9 +107,9 @@ fn sec_080_the_digest_changes_with_a_risky_setting_and_not_with_a_harmless_one()
     assert_eq!(scan::risk_digest(&dir.join("none")), scan::risk_digest(&dir.join("also-none")), "no config, nothing risky");
 }
 
-// spec: SEC-079
+// spec: SEC-083
 #[test]
-fn sec_079_the_credential_helpers_are_listed_as_git_builds_its_list() {
+fn sec_083_the_credential_helpers_are_listed_as_git_builds_its_list() {
     let s = scan::parse_config("[credential]\n\thelper = a\n\thelper =\n\thelper = b\n[credential \"https://h.example\"]\n\thelper = c\n[core]\n\tsshCommand = one\n\tsshCommand = two\n");
     assert_eq!(scan::credential_helpers(&s), [("credential.helper".to_string(), "b".to_string()), ("credential.https://h.example.helper".to_string(), "c".to_string())]);
     assert_eq!(scan::last_value(&s, "core", "sshcommand").as_deref(), Some("two"));
@@ -118,9 +118,9 @@ fn sec_079_the_credential_helpers_are_listed_as_git_builds_its_list() {
     assert!(scan::credential_helpers(&s).is_empty());
 }
 
-// spec: SEC-081
+// spec: SEC-085
 #[test]
-fn sec_081_settings_that_name_a_program_other_than_lfs_block_a_run() {
+fn sec_085_settings_that_name_a_program_other_than_lfs_block_a_run() {
     let blocked = |text: &str| scan::blocked_by_settings(&scan::parse_config(text));
     for text in [
         "[remote \"origin\"]\n\tuploadpack = prog\n",
@@ -140,9 +140,9 @@ fn sec_081_settings_that_name_a_program_other_than_lfs_block_a_run() {
     assert_eq!(blocked("[remote \"origin\"]\n\turl = https://example.com/a.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[credential]\n\thelper = store\n"), None);
 }
 
-// spec: SEC-081
+// spec: SEC-085
 #[test]
-fn sec_081_attributes_that_name_a_driver_other_than_lfs_block_a_run() {
+fn sec_085_attributes_that_name_a_driver_other_than_lfs_block_a_run() {
     let dir = test_dir::TestDir::new("scan-attributes");
     let (work, git) = (dir.join("work"), dir.join("work").join(".git"));
     write(&git, "config", "");

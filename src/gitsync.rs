@@ -72,7 +72,7 @@ impl Git {
     }
 
     /// [`Git::command`], and when the call is refused for a reason the person can act on (the repository's settings changed
-    /// since it was trusted, or it names a program git would start), that reason in words (SEC-080, SEC-081).
+    /// since it was trusted, or it names a program git would start), that reason in words (SEC-084, SEC-085).
     fn prepare(&self, dir: &Path, args: &[&OsStr]) -> (GitCommand, Option<String>) {
         // SEC-060: git, and whatever a repository's own configuration makes it start, runs inside a sandbox
         let mut c = crate::program::confined(&self.program, &confine::policy(self, dir, args));
@@ -106,7 +106,7 @@ impl Git {
         self.env.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.clone()).or_else(|| std::env::var_os(name))
     }
 
-    /// What the command line of a run pins (SEC-079): the ssh command, and the credential helpers of the person's own
+    /// What the command line of a run pins (SEC-083): the ssh command, and the credential helpers of the person's own
     /// configuration, never those of the repository.
     fn pins(&self, vetted: &Vetted) -> Pins {
         let person = scan::person_settings(&|name| self.env_value(name));
@@ -141,7 +141,7 @@ impl Git {
         for (k, v) in &self.env {
             c.env(k, v);
         }
-        // SEC-079: no empty or relative entry in `PATH`: it would mean the vault, where git runs
+        // SEC-083: no empty or relative entry in `PATH`: it would mean the vault, where git runs
         if let Some(path) = self.env_value("PATH") {
             c.env("PATH", crate::program::clean_path(&path));
         }
@@ -152,7 +152,7 @@ impl Git {
         // a repository that Shale makes itself is one it trusts (SYNC-004, SYNC-076)
         let makes = args.first().is_some_and(|a| *a == "init") && !is_repo(dir);
         // a setting that Shale itself writes into the repository it trusts (the ssh key of the wizard, the LFS filter, the removal of
-        // `core.worktree`) is Shale's, not a change that asks the person again (SEC-080)
+        // `core.worktree`) is Shale's, not a change that asks the person again (SEC-084)
         let rewrites = rewrites_config(args) && uses_repo(dir);
         let (mut cmd, denied) = self.prepare(dir, args);
         if let Some(why) = denied {
@@ -224,7 +224,7 @@ fn hooks_blocker() -> &'static Path {
     })
 }
 
-/// What a run pins on its command line besides the fixed settings (SEC-079).
+/// What a run pins on its command line besides the fixed settings (SEC-083).
 struct Pins {
     /// `core.sshCommand`: the repository's own as the run checked it, else the person's, else plain `ssh`. None: leave it
     /// alone (`GIT_SSH` names the program and `core.sshCommand` would override it).
@@ -234,7 +234,7 @@ struct Pins {
 }
 
 /// Settings every git call gets on its command line, which beat those of a repository's own
-/// `config` (SEC-029, SEC-079): no file system monitor, no hooks, no signing, no untracked cache, and no symbolic
+/// `config` (SEC-029, SEC-083): no file system monitor, no hooks, no signing, no untracked cache, and no symbolic
 /// links (one in the repository is checked out as a plain file holding its target, SEC-056); no pager and no editor;
 /// the credential helpers of the person's own configuration and none of the repository's (an empty `credential.helper`
 /// clears the list, the person's are then set again); the ssh command pinned; and only the protocols a remote of Shale can
@@ -298,7 +298,7 @@ enum Denial {
 
 /// The checks before every call in a folder that has its own `.git` and does not name another git directory (the
 /// separate history store does): the repository is trusted (SEC-029), its risky settings are the ones that were trusted
-/// (SEC-080), and neither its settings nor its attributes name a program git would start (SEC-081). Reads only the small
+/// (SEC-084), and neither its settings nor its attributes name a program git would start (SEC-085). Reads only the small
 /// files of the git directory.
 fn vet(dir: &Path, args: &[&OsStr]) -> Result<Vetted, Denial> {
     let named = args.first().is_some_and(|a| a.to_string_lossy().starts_with("--git-dir"));

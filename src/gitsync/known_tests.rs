@@ -111,9 +111,9 @@ fn sync_076_connect_trusts_the_repository_it_makes_and_refuses_the_one_it_finds_
     assert_eq!(super::remote_url(&env.git, &found).as_deref(), Some("git@example.com:me/notes.git"));
 }
 
-// spec: SEC-080
+// spec: SEC-084
 #[test]
-fn sec_080_trust_is_lost_when_a_risky_key_is_added_and_kept_after_a_harmless_change() {
+fn sec_084_trust_is_lost_when_a_risky_key_is_added_and_kept_after_a_harmless_change() {
     let env = Env::new("sec-080-trust");
     let v = env.folder("vault");
     init(&env, &v);
@@ -141,9 +141,9 @@ fn sec_080_trust_is_lost_when_a_risky_key_is_added_and_kept_after_a_harmless_cha
     assert!(known::is_known(&v) && !known::is_trusted(&v));
 }
 
-// spec: SEC-080
+// spec: SEC-084
 #[test]
-fn sec_080_a_record_without_a_digest_asks_again() {
+fn sec_084_a_record_without_a_digest_asks_again() {
     let env = Env::new("sec-080-old-record");
     let v = env.folder("vault");
     init(&env, &v);
@@ -166,9 +166,9 @@ fn sec_080_a_record_without_a_digest_asks_again() {
     assert!(known::is_known(&v) && !known::is_trusted(&v));
 }
 
-// spec: SEC-079
+// spec: SEC-083
 #[test]
-fn sec_079_every_git_call_resets_the_credential_helpers_and_pins_the_ssh_command_and_the_protocols() {
+fn sec_083_every_git_call_resets_the_credential_helpers_and_pins_the_ssh_command_and_the_protocols() {
     let mut env = Env::new("sec-079-args");
     let global = env.root.join("global-config");
     std::fs::write(&global, "[credential]\n\thelper = store\n[credential \"https://example.com\"]\n\thelper = cache\n[core]\n\tsshCommand = ssh -F /x/config\n").unwrap();
@@ -213,9 +213,9 @@ fn sec_079_every_git_call_resets_the_credential_helpers_and_pins_the_ssh_command
     }
 }
 
-// spec: SEC-081
+// spec: SEC-085
 #[test]
-fn sec_081_a_run_refuses_a_driver_in_the_attributes_or_a_program_in_the_settings() {
+fn sec_085_a_run_refuses_a_driver_in_the_attributes_or_a_program_in_the_settings() {
     let env = Env::new("sec-081-run");
     let v = env.folder("vault");
     connect(&env.git, &v, "git@example.com:me/notes.git").unwrap();
@@ -236,9 +236,9 @@ fn sec_081_a_run_refuses_a_driver_in_the_attributes_or_a_program_in_the_settings
     assert!(e.contains("program git would start"), "{e}");
 }
 
-// spec: SEC-079
+// spec: SEC-083
 #[test]
-fn sec_079_git_gets_a_path_without_empty_or_relative_entries() {
+fn sec_083_git_gets_a_path_without_empty_or_relative_entries() {
     let mut env = Env::new("sec-079-path");
     let v = env.folder("vault");
     let good = env.folder("bin");

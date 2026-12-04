@@ -130,7 +130,7 @@ fn config_paths(file: &Path, home: Option<&Path>, depth: u8, out: &mut Vec<PathB
 
 /// The files of the person's own git configuration for a run with this environment, in the order git reads them: the system
 /// file (unless `GIT_CONFIG_NOSYSTEM`), `$XDG_CONFIG_HOME/git/config` and `~/.gitconfig`, or only `GIT_CONFIG_GLOBAL`
-/// when that is set (SEC-079). The repository's own file is not among them.
+/// when that is set (SEC-083). The repository's own file is not among them.
 pub(crate) fn person_config_files(env: &dyn Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     let mut files = vec![];
     let no_system = env("GIT_CONFIG_NOSYSTEM").is_some_and(|v| !matches!(v.to_string_lossy().to_ascii_lowercase().as_str(), "" | "0" | "false" | "no" | "off"));
@@ -353,12 +353,12 @@ pub fn remote(run: &GitRun, remote: &Remote) -> Policy {
     p.ports.sort_unstable();
     p.ports.dedup();
     if let Some(home) = home(run.env) {
-        // the whole folder, not a list of its files (SEC-079): what ssh reads there is named by `~/.ssh/config` (`Include` with
+        // the whole folder, not a list of its files (SEC-083): what ssh reads there is named by `~/.ssh/config` (`Include` with
         // patterns, `IdentityFile` and `CertificateFile` with `%` tokens, `ControlPath`), by the `core.sshCommand` that the
         // wizard stores in the repository for the key it made, and by the default key names; a list that misses one makes a
         // sync fail to sign in with no sign of why. What bounds the exposure is that the only programs a run starts
         // are now git, ssh and git-lfs: no credential helper, ssh command or remote program named by the repository
-        // (SEC-029, SEC-080, SEC-081).
+        // (SEC-029, SEC-084, SEC-085).
         let ssh = home.join(".ssh");
         p.read.push(ssh.clone());
         p.write.push(ssh.join("known_hosts"));

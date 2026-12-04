@@ -143,7 +143,7 @@ impl Engine {
         let mut c = if self.confine { crate::program::confined(file, policy) } else { crate::program::unconfined(file, crate::program::Why::TestOnly) };
         #[cfg(not(test))]
         let mut c = crate::program::confined(file, policy);
-        // SEC-079: no empty or relative entry in the `PATH` of a TeX run, whose folder is the document's
+        // SEC-083: no empty or relative entry in the `PATH` of a TeX run, whose folder is the document's
         if self.bin_dir.as_os_str().is_empty() {
             c.env("PATH", crate::program::clean_path(&std::env::var_os("PATH").unwrap_or_default()));
         } else {
@@ -153,7 +153,7 @@ impl Engine {
     }
 }
 
-/// `PATH` with `dir` in front, and without its empty and relative entries (SEC-079).
+/// `PATH` with `dir` in front, and without its empty and relative entries (SEC-083).
 pub fn path_with(dir: &Path) -> OsString {
     path_with_in(dir, &std::env::var_os("PATH").unwrap_or_default())
 }

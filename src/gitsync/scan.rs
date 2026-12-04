@@ -1,4 +1,4 @@
-//! A look into the git directory of a repository (SYNC-076, SEC-029, SEC-080). It only reads files: no git is
+//! A look into the git directory of a repository (SYNC-076, SEC-029, SEC-084). It only reads files: no git is
 //! started, so nothing in the repository can run.
 //!
 //! The trust question shows what it finds: the address of `origin`, the settings that make git
@@ -38,7 +38,7 @@ const UNPARSED: &str = "unparsed";
 /// goes on in the next one (not inside a comment), `"` quotes and the escapes `\n`, `\t`, `\b`, `\\` and `\"` in a
 /// value, `#` and `;` start a comment outside quotes, `[section "sub"]` and the old `[section.sub]`. Git itself stops at
 /// a line it cannot read; here such a line becomes a setting of the section `unparsed`, which [`is_risky`] counts as
-/// risky, so syntax this reader does not know can never hide a setting (SEC-080).
+/// risky, so syntax this reader does not know can never hide a setting (SEC-084).
 pub fn parse_config(text: &str) -> Vec<Setting> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text).replace("\r\n", "\n");
     let chars: Vec<char> = text.chars().collect();
@@ -346,7 +346,7 @@ pub fn credential_helpers(settings: &[Setting]) -> Vec<(String, String)> {
     out
 }
 
-/// The digest (SHA-256, in hex) of the risky settings of the repository, with their full values (SEC-080): the
+/// The digest (SHA-256, in hex) of the risky settings of the repository, with their full values (SEC-084): the
 /// trust record keeps it, and a repository whose digest changed is not the one the person trusted. It reads only
 /// the small configuration files.
 pub fn risk_digest(git_dir: &Path) -> String {
@@ -385,7 +385,7 @@ pub fn scan(git_dir: &Path) -> Scan {
 const LFS: &str = "lfs";
 
 /// Why a run must not start, from the repository's own settings: a program git would start that is not Git LFS's own
-/// (a remote's `uploadpack`, `receivepack` or `vcs`, a filter, merge or diff driver, a pager) (SEC-081).
+/// (a remote's `uploadpack`, `receivepack` or `vcs`, a filter, merge or diff driver, a pager) (SEC-085).
 pub fn blocked_by_settings(settings: &[Setting]) -> Option<String> {
     settings.iter().find_map(|s| {
         let other = s.sub.as_deref().is_some_and(|d| d != LFS) || s.sub.is_none();
@@ -408,7 +408,7 @@ const BUILT_IN_MERGE: [&str; 4] = [LFS, "union", "text", "binary"];
 const ATTRIBUTES_LIMIT: usize = 256 * 1024;
 
 /// Why a run must not start, from the attributes of the repository: `.gitattributes` in the root of the work tree and
-/// `info/attributes` name a filter other than LFS's, or a merge driver that is not built in (SEC-081). An attribute only names a
+/// `info/attributes` name a filter other than LFS's, or a merge driver that is not built in (SEC-085). An attribute only names a
 /// driver: its program comes from a setting, which [`blocked_by_settings`] covers for the repository's own
 /// configuration; this is the second line for a driver defined in the person's configuration that a repository
 /// should not pick. The attributes files of sub-folders are not read: that needs a walk of the vault on each run.
