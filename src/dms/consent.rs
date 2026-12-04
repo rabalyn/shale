@@ -44,7 +44,7 @@ pub(crate) fn give_in(file: &Path, root: &Path) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    crate::fsutil::write_atomic(file, text.as_bytes())
+    crate::fsutil::write_atomic_follow(file, text.as_bytes())
 }
 
 #[cfg(test)]

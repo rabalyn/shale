@@ -220,8 +220,10 @@ fn salt(root: &Path) -> Result<String, String> {
     }
     let fresh = crate::random::random_hex(16);
     if let Some(dir) = file.parent() {
+        crate::device_local::write_path(root, dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
         std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
     }
+    crate::device_local::write_path(root, &file).map_err(|e| format!("could not save the salt of the pseudonyms {}: {e}", file.display()))?;
     crate::fsutil::write_atomic(&file, fresh.as_bytes()).map_err(|e| format!("could not save the salt of the pseudonyms {}: {e}", file.display()))?;
     Ok(fresh)
 }
@@ -367,7 +369,7 @@ fn anonymize_note(root: &Path, place: &Place, n: &TicketNote, salt: &str, date: 
     // (read after the move: the rewrite of the links changed the note)
     let text = crate::fsutil::read_to_string(&n.path).map_err(|e| format!("could not read {}: {e}", n.path.display()))?;
     let text = anonymize(&text, salt, date);
-    crate::fsutil::write_atomic(&n.path, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", n.path.display()))?;
+    crate::fsutil::write_atomic_in(root, &n.path, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", n.path.display()))?;
     for d in n.file_dirs(root, place) {
         to_trash(root, &d)?;
     }

@@ -30,6 +30,17 @@ pub fn local_dir(root: &Path) -> PathBuf {
     map.as_ref().and_then(|m| m.get(root)).cloned().unwrap_or_else(|| root.join(".shale"))
 }
 
+/// `path` for a file of the local folder ([`local_dir`]) of the vault at `root`, checked for links when that folder is
+/// in the vault (`.shale/`): an error when it, or a folder of it below `root`, is a link, so a write never leaves the
+/// vault (SEC-047). A local folder outside the vault is Shale's own and is not looked at.
+pub fn write_path(root: &Path, path: &Path) -> std::io::Result<PathBuf> {
+    if path.starts_with(root) {
+        crate::vault::write_path(root, path)
+    } else {
+        Ok(path.to_path_buf())
+    }
+}
+
 fn register(root: &Path, dir: Option<PathBuf>) {
     let mut map = OUTSIDE.lock().unwrap_or_else(|e| e.into_inner());
     let map = map.get_or_insert_with(HashMap::new);
@@ -67,7 +78,7 @@ pub fn place(root: &Path, synced: bool, base: &Path) -> Option<String> {
     }
     // only the first placement on this device moves: later, a state.json in the vault belongs to another device
     let marker = dir.join(MIGRATED);
-    let moved = if marker.exists() { Ok(()) } else { migrate(&root.join(".shale"), &dir).and_then(|()| crate::fsutil::write_atomic(&marker, b"").map_err(|e| format!("could not write {}: {e}", marker.display()))) };
+    let moved = if marker.exists() { Ok(()) } else { migrate(&root.join(".shale"), &dir).and_then(|()| crate::fsutil::write_atomic_follow(&marker, b"").map_err(|e| format!("could not write {}: {e}", marker.display()))) };
     register(root, Some(dir));
     moved.err()
 }
@@ -77,7 +88,7 @@ pub fn place(root: &Path, synced: bool, base: &Path) -> Option<String> {
 fn migrate(from: &Path, to: &Path) -> Result<(), String> {
     let mut first_error = None;
     let mut one = |src: &Path, dst: &Path| {
-        let r = if dst.exists() { Ok(()) } else { crate::fsutil::read(src).and_then(|b| crate::fsutil::write_atomic(dst, &b)) };
+        let r = if dst.exists() { Ok(()) } else { crate::fsutil::read(src).and_then(|b| crate::fsutil::write_atomic_follow(dst, &b)) };
         if let Err(e) = r.and_then(|()| std::fs::remove_file(src)) {
             first_error.get_or_insert_with(|| format!("could not move {}: {e}", src.display()));
         }

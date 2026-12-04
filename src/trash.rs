@@ -55,10 +55,10 @@ struct Manifest {
 }
 
 /// A `/`-separated path of plain names only (no `..`, no root, no empty part, no `\`): what a manifest
-/// may name, as it is read from a file that may have been made by anything (SEC-047).
+/// may name (never git's or Shale's own folder), as it is read from a file that may have been made by anything (SEC-047).
 fn plain_rel(s: &str) -> Option<PathBuf> {
     let parts: Vec<&str> = s.split('/').collect();
-    let ok = parts.iter().all(|p| !p.is_empty() && *p != "." && *p != ".." && !p.contains(['\\', ':', '\0']));
+    let ok = parts.iter().all(|p| !p.is_empty() && *p != "." && *p != ".." && !p.contains(['\\', ':', '\0']) && !crate::vault::is_reserved_name(p));
     ok.then(|| parts.iter().collect())
 }
 

@@ -94,7 +94,7 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let (kind, warnings) = if from.is_dir() {
         if engine == Engine::Latex {
             let made = export_tex::export(ctx, &root, &rel, None, web_images, template)?;
-            crate::pdf::book_export::write_file(&file, &made.pdf)?;
+            crate::pdf::book_export::write_file(&root, &file, &made.pdf)?;
             ("folder", made.warnings)
         } else {
             ("folder", crate::pdf::book_export::export_folder(&root, &rel, &file, web_images, typst)?)
@@ -103,13 +103,13 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         let text = crate::fsutil::read_to_string(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
         if engine == Engine::Latex {
             let made = export_tex::export(ctx, &root, &rel, Some(&text), web_images, template)?;
-            crate::pdf::book_export::write_file(&file, &made.pdf)?;
+            crate::pdf::book_export::write_file(&root, &file, &made.pdf)?;
             ("note", made.warnings)
         } else {
             let name = from.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let work = Work { root, rel, name, opts: ExportOptions { web_images, typst, ..ExportOptions::for_note() }, what: What::Note(text) };
             let made = note_export::make(&work, &ctx.cancel)?;
-            crate::pdf::book_export::write_file(&file, &made.bytes)?;
+            crate::pdf::book_export::write_file(&work.root, &file, &made.bytes)?;
             ("note", made.warnings)
         }
     } else {
@@ -151,7 +151,7 @@ pub fn docx(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     job.web_images = inv.flag("web-images");
     (ctx.say)(&format!("writing {}", file.display()));
     let bytes = crate::docx_export::export(&job, &ctx.cancel.flag()).map_err(|e| if ctx.cancel.is_cancelled() { Failure::new(Exit::Interrupted, "interrupted") } else { Failure::failed(e) })?;
-    crate::pdf::book_export::write_file(&file, &bytes)?;
+    crate::pdf::book_export::write_file(&root, &file, &bytes)?;
     let mut warnings = job.warnings.clone();
     warnings.extend(job.web_warnings.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
     Ok(Outcome { warnings, ..Outcome::new(format!("Wrote {}.", file.display()), json!({ "file": file, "source": "note" })) })

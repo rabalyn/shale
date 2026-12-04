@@ -647,3 +647,22 @@ fn tex_110_plain_templates_without_class_or_package_are_imported_with_the_images
     let req = Request { what: What::Local(empty.to_path_buf()), ..req };
     assert!(import(&req, &Handle::default(), &|| {}).unwrap_err().contains("no class or package files"));
 }
+
+// spec: SEC-047, SEC-056
+#[test]
+fn sec_056_a_linked_templates_folder_gets_no_set_placed_behind_it() {
+    use super::install::Handle;
+    use super::sets_tests::vault;
+    use crate::gitsync::TreeLock;
+    use std::time::Duration;
+    let src = vault("imp-link-src");
+    std::fs::write(src.join("main.tex"), b"\\documentclass{article}\n").unwrap();
+    let v = vault("imp-link");
+    let behind = vault("imp-link-behind");
+    if !crate::test_links::link_dir(&behind, &v.join("templates")) {
+        return;
+    }
+    let req = Request { vault: v.to_path_buf(), what: What::Local(src.to_path_buf()), engine: None, tree: TreeLock::default(), tree_wait: Duration::from_millis(200) };
+    assert!(import(&req, &Handle::default(), &|| {}).is_err());
+    assert_eq!(std::fs::read_dir(&*behind).unwrap().count(), 0, "nothing was made behind the link");
+}

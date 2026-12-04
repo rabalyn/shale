@@ -222,7 +222,7 @@ pub fn apply(repo: &Repo, plan: &Plan) -> Result<(), String> {
 fn write_stamp(repo: &Repo, now: u64) {
     if let Some(gd) = &repo.git_dir {
         // a stamp that cannot be written only makes the next run come sooner
-        let _ = crate::fsutil::write_atomic(&gd.join(STAMP_FILE), format!("{now}\n").as_bytes());
+        let _ = crate::fsutil::write_atomic_follow(&gd.join(STAMP_FILE), format!("{now}\n").as_bytes());
     }
 }
 

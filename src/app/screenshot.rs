@@ -95,7 +95,7 @@ pub(super) fn save_png(img: &egui::ColorImage, path: &Path) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let saved = encode_png(w as u32, h as u32, &bytes).and_then(|png| crate::fsutil::write_atomic(path, &png).map_err(|e| e.to_string()));
+    let saved = encode_png(w as u32, h as u32, &bytes).and_then(|png| crate::fsutil::write_atomic_follow(path, &png).map_err(|e| e.to_string()));
     if let Err(e) = saved {
         eprintln!("could not save screenshot: {e}");
     }
@@ -174,7 +174,7 @@ impl ShaleApp {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Err(e) = crate::fsutil::write_atomic(path, self.script.report.to_json().as_bytes()) {
+        if let Err(e) = crate::fsutil::write_atomic_follow(path, self.script.report.to_json().as_bytes()) {
             eprintln!("shale: could not write the result {}: {e}", path.display());
             std::process::exit(1);
         }

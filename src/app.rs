@@ -3129,10 +3129,9 @@ impl ShaleApp {
         if out.as_os_str().is_empty() {
             return Err(format!("Choose where to save the {what}"));
         }
-        if let Some(dir) = out.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("Could not create the folder: {e}"))?;
-        }
-        crate::fsutil::write_atomic(&out, bytes).map_err(|e| format!("Could not save the {what}: {e}"))?;
+        // the folder of the vault is checked for links, a place outside it is the person's own (SEC-047)
+        let root = self.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
+        crate::vault::write_export(&root, &out, bytes).map_err(|e| format!("Could not save the {what}: {e}"))?;
         if let Some(v) = self.vault.as_mut() {
             v.rescan();
         }

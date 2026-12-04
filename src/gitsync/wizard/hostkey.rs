@@ -197,5 +197,5 @@ pub fn trust(known_hosts: &Path, keys: &[HostKey]) -> Result<(), String> {
             let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
         }
     }
-    crate::fsutil::write_atomic(known_hosts, text.as_bytes()).map_err(|e| format!("Shale could not write {}: {e}", known_hosts.display()))
+    crate::fsutil::write_atomic_follow(known_hosts, text.as_bytes()).map_err(|e| format!("Shale could not write {}: {e}", known_hosts.display()))
 }

@@ -143,6 +143,8 @@ impl Files<'_> {
             let stored = crate::media::dedup::store(self.root, &bytes, || {
                 let (path, file) = free_path(&dir, &file, bytes.len() as u64);
                 if !path.exists() {
+                    // the folders of the date and the ticket may not be links that lead out of the vault (SEC-047)
+                    crate::vault::write_path(self.root, &dir)?;
                     std::fs::create_dir_all(&dir)?;
                     match crate::fsutil::create_new(&path, &bytes) {
                         Ok(()) => out.files += 1,

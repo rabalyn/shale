@@ -50,7 +50,9 @@ pub fn write(root: &Path, left: &[Retry]) -> io::Result<()> {
     }
     let text: String = left.iter().map(|r| format!("{}\t{}\t{}\t{}\n", crate::vault::rel_to_string(&r.note), crate::vault::rel_to_string(&r.files_dir), crate::vault::rel_to_string(&r.from), if r.copy { "copy" } else { "move" })).collect();
     if let Some(dir) = file.parent() {
+        crate::device_local::write_path(root, dir)?;
         fs::create_dir_all(dir)?;
     }
+    crate::device_local::write_path(root, &file)?;
     crate::fsutil::write_atomic(&file, text.as_bytes())
 }

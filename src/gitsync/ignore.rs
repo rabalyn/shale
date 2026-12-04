@@ -118,11 +118,12 @@ pub struct DefaultRule {
 }
 
 /// A folder as a vault-relative path with `/`, no slash at the ends; None for an empty or
-/// unsafe name (a `..` part, an absolute path, a line break).
+/// unsafe name (a `..` part, an absolute path, a line break, a character a shell reads: `$`, a backtick,
+/// `;`, `|`, `&`, `<`, `>` or a quote, SEC-047).
 pub fn clean_folder(folder: &str) -> Option<String> {
     let f = folder.trim().replace('\\', "/");
     let f = f.trim_matches('/');
-    let bad = f.is_empty() || f == ".git" || f.starts_with(".git/") || f.split('/').any(|p| p.is_empty() || p == ".." || p == ".") || f.contains(['\n', '\r', '\0']) || f.contains(':');
+    let bad = f.is_empty() || f == ".git" || f.starts_with(".git/") || f.split('/').any(|p| p.is_empty() || p == ".." || p == ".") || f.contains(['\n', '\r', '\0', '$', '`', ';', '|', '&', '<', '>', '"', '\'']) || f.contains(':');
     (!bad).then(|| f.to_string())
 }
 
@@ -291,7 +292,12 @@ impl Doc {
 
 /// The vault's `.gitignore` as text; empty when there is none.
 pub fn read_raw(vault: &Path) -> Result<String, String> {
-    match crate::fsutil::read_to_string(vault.join(FILE)) {
+    let p = vault.join(FILE);
+    // a link is neither read nor written: its target is somebody else's file (SEC-047)
+    if std::fs::symlink_metadata(&p).is_ok_and(|m| crate::fsutil::is_link(&m)) {
+        return Err(format!("The .gitignore is a link, and Shale does not read or write through links in a vault ({})", p.display()));
+    }
+    match crate::fsutil::read_to_string(&p) {
         Ok(t) => Ok(t),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(format!("The .gitignore could not be read: {e}")),
@@ -304,7 +310,7 @@ pub fn write_raw(vault: &Path, text: &str) -> Result<(), String> {
     if text.is_empty() && !p.exists() {
         return Ok(());
     }
-    crate::fsutil::write_atomic(&p, text.as_bytes()).map_err(|e| format!("The .gitignore could not be saved: {e}"))
+    crate::fsutil::write_atomic_in(vault, &p, text.as_bytes()).map_err(|e| format!("The .gitignore could not be saved: {e}"))
 }
 
 pub fn read(vault: &Path) -> Result<Doc, String> {

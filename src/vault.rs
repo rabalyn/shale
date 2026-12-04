@@ -392,6 +392,19 @@ pub fn sort_key(p: &Path) -> String {
     rel_to_string(p).to_lowercase()
 }
 
+/// Is this one name git's or Shale's own folder (`.git`, `.shale`), or what Windows reads as git's (`GIT~1`, and a name
+/// with trailing dots or spaces, which Windows drops)? ASCII case-insensitive, as macOS and Windows compare names.
+/// Something restored from the trash is never put there (SEC-047).
+pub(crate) fn is_reserved_name(name: &str) -> bool {
+    let t = name.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+    matches!(t.as_str(), ".git" | ".shale" | "git~1")
+}
+
+/// The first part of `rel` that [`is_reserved_name`] names.
+pub(crate) fn reserved_part(rel: &Path) -> Option<String> {
+    rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).find(|p| is_reserved_name(p))
+}
+
 pub fn rel_to_string(p: &Path) -> String {
     p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
 }
@@ -435,6 +448,25 @@ pub fn trash_origin(trash_rel: &Path) -> Option<PathBuf> {
 pub fn write_path(root: &Path, path: &Path) -> io::Result<PathBuf> {
     fsutil::ensure_no_links(root, path)?;
     Ok(path.to_path_buf())
+}
+
+/// Write the bytes of an export to `file`, with its folders, all or nothing. `file` is where the person
+/// said (the default is `<vault>/exports/<name>`): inside the vault at `root` no link in its path is
+/// followed (an error, nothing is made or written behind it, SEC-047); outside the vault it is the person's
+/// own place, and a link at the file itself, which they may keep there, is followed.
+pub fn write_export(root: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
+    let inside = !root.as_os_str().is_empty() && file.starts_with(root);
+    if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
+        if inside {
+            write_path(root, dir)?;
+        }
+        fs::create_dir_all(dir).map_err(|e| io::Error::new(e.kind(), format!("Could not create the folder: {e}")))?;
+    }
+    if inside {
+        fsutil::write_atomic_in(root, file, bytes)
+    } else {
+        fsutil::write_atomic_follow(file, bytes)
+    }
 }
 
 /// [`Vault::trash`] for a vault folder that is not held as a `Vault` (a background job of the TeX
@@ -2158,6 +2190,10 @@ impl Vault {
     pub fn restore_to(&mut self, trash_rel: &Path, orig: &Path) -> io::Result<PathBuf> {
         trash_origin(trash_rel).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "that is not an entry of the dated trash"))?;
         let orig = orig.to_path_buf();
+        // git's and Shale's own folders are never a place to restore to: a restored hook or setting would be run (SEC-047)
+        if let Some(part) = reserved_part(&orig) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("“{}” cannot be restored into “{part}”: that folder is git's or Shale's own", rel_to_string(&orig))));
+        }
         self.abs_checked(trash_rel)?;
         let to = self.abs_checked(&orig)?;
         if fs::symlink_metadata(self.abs(trash_rel)).is_err() {
@@ -3790,6 +3826,39 @@ mod tests {
         assert!(crate::media::save_bytes(&d, "a.png", b"x", (2026, 1, 2)).is_err());
         assert_eq!(fs::read_dir(&*outside).unwrap().count(), 0);
         assert!(d.join("Plain.md").exists());
+    }
+
+    // spec: SEC-047, VAULT-057
+    #[test]
+    fn sec_047_a_restore_never_goes_into_git_or_shale_folders() {
+        let d = temp_vault("sec-047-restore");
+        fs::write(d.join("Hook.md"), "x\n").unwrap();
+        let mut v = Vault::open(&d).unwrap();
+        let in_trash = v.trash(Path::new("Hook.md")).unwrap();
+        for bad in [".git/hooks/pre-commit", "sub/.GIT/hooks/x", "GIT~1/hooks/x", ".Shale/settings.json", ".git./x", ".git /x"] {
+            let e = v.restore_to(&in_trash, Path::new(bad)).unwrap_err();
+            assert_eq!(e.kind(), io::ErrorKind::InvalidInput, "{bad}: {e}");
+        }
+        assert!(d.join(&in_trash).exists(), "it stays in the trash");
+        assert!(!d.join(".git").exists());
+        assert_eq!(v.restore_to(&in_trash, Path::new("sub/Hook.md")).unwrap(), Path::new("sub/Hook.md"));
+        assert!(is_reserved_name("GiT~1") && is_reserved_name(".shale") && !is_reserved_name(".github") && !is_reserved_name("git"));
+    }
+
+    // spec: SEC-047, SEC-056
+    #[test]
+    fn sec_056_an_export_inside_the_vault_is_not_written_through_a_linked_folder_but_one_outside_is_the_persons_own() {
+        let d = temp_vault("sec-056-export");
+        let behind = temp_vault("sec-056-export-behind");
+        if !crate::test_links::link_dir(&behind, &d.join("exports")) {
+            return;
+        }
+        let e = write_export(&d, &d.join("exports").join("a.pdf"), b"pdf").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{e}");
+        assert_eq!(fs::read_dir(&*behind).unwrap().count(), 0, "nothing reached the folder behind the link");
+        // a place the person chose outside the vault is theirs, links and all
+        write_export(&d, &behind.join("b.pdf"), b"pdf").unwrap();
+        assert_eq!(fs::read(behind.join("b.pdf")).unwrap(), b"pdf");
     }
 
     // spec: VAULT-010
