@@ -159,5 +159,8 @@ fn ext_106_the_hello_of_the_helper_lists_the_features_of_1_1_and_the_manifests_i
     assert_eq!(h.features, feature::V1_1.map(String::from));
     let e = h.extension.unwrap();
     assert_eq!((e.id.as_str(), e.version.as_str()), (manifest().id.as_str(), manifest().version.as_str()));
+    // EXT-004: the hash of the manifest text, which the host compares with the manifest it read
+    assert_eq!(e.manifest_hash, shale_addon_zammad::state::sha256_hex(&fs::read_to_string(root().join("manifest.toml")).unwrap()));
+    assert_eq!(e.manifest_hash.len(), 64);
     assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join("manifest.toml").is_file());
 }

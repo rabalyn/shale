@@ -1,20 +1,23 @@
 //! The retention of the Zammad tickets (ZAM-046 to ZAM-049, EXT-102): the **decision half**. The host's scheduled cleanup asks
-//! with `usage/prune {id, months, action}`; the add-on lists its notes with `vault/list` (identity keys and `zammad-updated-at`,
-//! never any text), decides which are older than the limit, and asks the host to act with `vault/retire`: `trash` for delete
-//! (ZAM-047), `replace` for anonymize (ZAM-048) with the anonymized owned parts and the `[from, to]` pairs that the host
-//! applies to the person's part too. The host trashes, moves a file another note links to into `addons/shared/` (ZAM-119,
-//! ZAM-120) and merges; **this crate has no path into the vault, so `vault/retire` is the only way it removes anything**
-//! (ZAM-036, ZAM-122). The ids of deleted tickets are kept on this computer so that no run fetches them again (ZAM-047, ZAM-049).
+//! with `usage/prune {id, months, action, account, vault}`; the add-on lists the account's notes with `vault/list` (identity keys and
+//! `zammad-updated-at`, never any text), decides which are older than the limit, and asks the host to act with `vault/retire`:
+//! `trash` for delete (ZAM-047), `replace` for anonymize (ZAM-048) with the anonymized owned keys and the `[from, to]` pairs that
+//! the host applies to the whole note. **This crate has no path into the vault, so `vault/retire` is the only way it removes
+//! anything** (ZAM-036, ZAM-122). The ids of deleted tickets are kept on this computer so that no run fetches them again (ZAM-047,
+//! ZAM-049).
 //!
-//! An anonymized note needs the names of the people of the ticket, and the add-on never reads the person's text, so it asks Zammad
-//! for the ticket again (its articles and the two users) and works the anonymized parts and the pairs out of that.
+//! The add-on never reads the person's text, and the retention does not need Zammad: at each sync the add-on keeps, in its own data
+//! folder, what it knows of the people of each ticket (the names, the addresses and the phone numbers its texts hold, `state::PeopleStore`),
+//! and anonymizes from that, as the note did before. An entry goes when its ticket is retired. Only a ticket synced before this store
+//! existed has no entry; for it the retention asks Zammad once.
 
 use crate::account::AccountConfig;
 use crate::client::{Article, Client, Ticket};
-use crate::clock::{iso_utc, months_before, parse_iso_utc, Zone};
+use crate::clock::{iso_utc, months_before, parse_iso_utc};
 use crate::host::{request, Host};
-use crate::note::{self, name_of, ArticleFiles, ArticleIn, TicketIn};
-use crate::state::{path_of, retired_path, sha256_hex, Accounts, Retired};
+use crate::note::PersonName;
+use crate::note::{self, name_of, one_line};
+use crate::state::{path_of, people_path, retired_path, sha256_hex, size_all, PeopleStore, Retired, TicketPeople};
 use crate::sync::{known_of, list_notes, People};
 use serde_json::json;
 use shale_source_protocol::{methods, BodyKind, KeyValue, LayoutKey, LayoutProposal, PruneAction, RetireMode, Usage, VaultRetire, VaultRetired, VaultState, VaultStateValue};
@@ -25,20 +28,12 @@ use std::path::Path;
 pub const ANONYMIZED: &str = "zammad-anonymized";
 /// The key of the vault's salt of the pseudonyms in `vault/state` (EXT-103).
 const SALT_KEY: &str = "salt";
-/// The id of the cache of an account's tickets in the host's data usage (EXT-058): `tickets:<account>`.
-const CACHE_PREFIX: &str = "tickets:";
-/// The keys of a ticket that carry nothing of a person: they are not in the anonymized parts, so the note keeps them as they are
-/// (a key that the proposal does not name keeps the note's value, EXT-096).
-const PLAIN_KEYS: [&str; 13] = ["type", "zammad-account", "zammad-id", "zammad-url", "number", "state", "priority", "group", "zammad-queries", "zammad-updated-at", "created", "updated", "closed"];
+/// The id of the cache of the tickets in the host's data usage (EXT-058), which `usage/prune` and `usage/clear` name.
+pub const CACHE_ID: &str = "tickets";
 
-/// The cache rows of the data usage (EXT-016, EXT-058): one per account served, with the retention the host's cleanup drives.
+/// The cache row of the data usage (EXT-016, EXT-058): what the add-on keeps, with the retention the host's cleanup drives.
 pub fn usage(dir: &Path) -> Vec<Usage> {
-    Accounts::read(dir).accounts.keys().map(|account| Usage { id: format!("{CACHE_PREFIX}{account}"), label: format!("Zammad tickets of {account}"), bytes: crate::state::size_of(dir, account), retention: true }).collect()
-}
-
-/// The account a cache id of [`usage`] names.
-pub fn account_of_cache(id: &str) -> Option<&str> {
-    id.strip_prefix(CACHE_PREFIX).filter(|a| !a.is_empty())
+    vec![Usage { id: CACHE_ID.into(), label: "Zammad tickets".into(), bytes: size_all(dir), retention: true }]
 }
 
 // ---------------------------------------------------------------- the decision
@@ -88,38 +83,68 @@ fn vault_salt(host: &mut dyn Host) -> Result<String, String> {
     Ok(fresh)
 }
 
-/// Run the retention of the account that the cache id `cache` names: every ticket note older than `months` is deleted (moved to
-/// the trash by the host) or anonymized as `action` says (ZAM-046 to ZAM-048). The first error is kept after every note was tried.
-pub fn prune(host: &mut dyn Host, dir: &Path, cache: &str, months: u32, action: &PruneAction, now: i64) -> Result<Pruned, String> {
-    if !matches!(action, PruneAction::Delete | PruneAction::Anonymize) {
-        return Err(format!("{:?} is not something the retention does", action.as_str()));
+fn fail(out: &mut Pruned, e: String) {
+    out.first_error.get_or_insert(e);
+}
+
+/// What one run of the retention is for.
+pub struct Prune<'a> {
+    pub account: &'a str,
+    /// the opaque id of the vault, which names the add-on's state of the account (EXT-103)
+    pub vault: &'a str,
+    /// the account's settings, for a ticket that has to be asked for in Zammad
+    pub settings: &'a AccountConfig,
+    pub months: u32,
+    pub action: &'a PruneAction,
+    pub now: i64,
+}
+
+/// Run the retention of one account: every ticket note older than `months` is deleted (moved to the trash by the host) or anonymized
+/// as `action` says (ZAM-046 to ZAM-048). The first error is kept after every note was tried.
+pub fn prune(host: &mut dyn Host, dir: &Path, job: &Prune) -> Result<Pruned, String> {
+    if !matches!(job.action, PruneAction::Delete | PruneAction::Anonymize) {
+        return Err(format!("{:?} is not something the retention does", job.action.as_str()));
     }
-    let account = account_of_cache(cache).ok_or_else(|| format!("{cache:?} is not a cache of this add-on"))?.to_string();
-    let remembered = Accounts::read(dir).accounts.remove(&account).ok_or_else(|| format!("this add-on has not served an account called {account:?}"))?;
-    let cutoff = months_before(now, months);
-    let date = iso_utc(now)[..10].to_string();
-    let due: Vec<Candidate> = candidates(host, &account)?.into_iter().filter(|c| c.due(cutoff, action)).collect();
+    let cutoff = months_before(job.now, job.months);
+    let date = iso_utc(job.now)[..10].to_string();
+    let due: Vec<Candidate> = candidates(host, job.account)?.into_iter().filter(|c| c.due(cutoff, job.action)).collect();
     let mut out = Pruned::default();
     if due.is_empty() {
         return Ok(out);
     }
-    let retired_file = retired_path(&path_of(dir, &account, &remembered.vault));
-    let mut retired = Retired::load(&retired_file);
-    let ctx = match action {
-        PruneAction::Anonymize => Some(Anonymizing { client: Client::new(&account, &remembered.settings.url).map_err(|e| e.to_string())?, settings: &remembered.settings, salt: vault_salt(host)?, date, zone: Zone::utc() }),
-        _ => None,
-    };
+    let state_path = path_of(dir, job.account, job.vault);
+    let (retired_file, people_file) = (retired_path(&state_path), people_path(&state_path));
+    let (mut retired, mut store) = (Retired::load(&retired_file), PeopleStore::load(&people_file));
+    let salt = if *job.action == PruneAction::Anonymize { vault_salt(host)? } else { String::new() };
+    let mut asked: Option<Result<Client, String>> = None;
     let mut people = People::default();
     for c in due {
-        let params = match &ctx {
-            Some(ctx) => match anonymized(host, ctx, &mut people, c.id) {
-                Ok((text, replace_pairs)) => VaultRetire { account: account.clone(), id: c.id.to_string(), mode: RetireMode::Replace, text: Some(text), replace_pairs },
-                Err(e) => {
-                    fail(&mut out, format!("Ticket {}: {e}", c.id));
-                    continue;
+        let key = c.id.to_string();
+        let params = match job.action {
+            PruneAction::Anonymize => {
+                let known = match store.tickets.get(&key) {
+                    Some(k) => Ok(k.clone()),
+                    // a ticket synced before the add-on kept the people of its tickets: Zammad is asked once
+                    None => {
+                        let client = asked.get_or_insert_with(|| Client::new(job.account, &job.settings.url).map_err(|e| e.to_string()));
+                        match client {
+                            Ok(client) => ask_people(host, client, &mut people, c.id),
+                            Err(e) => Err(format!("nothing is known of its people and Zammad cannot be asked: {e}")),
+                        }
+                    }
+                };
+                match known {
+                    Ok(k) => {
+                        let (text, replace_pairs) = anonymized(&k, &salt, &date);
+                        VaultRetire { account: job.account.to_string(), id: key.clone(), mode: RetireMode::Replace, text: Some(text), replace_pairs }
+                    }
+                    Err(e) => {
+                        fail(&mut out, format!("Ticket {}: {e}", c.id));
+                        continue;
+                    }
                 }
-            },
-            None => VaultRetire { account: account.clone(), id: c.id.to_string(), mode: RetireMode::Trash, text: None, replace_pairs: vec![] },
+            }
+            _ => VaultRetire { account: job.account.to_string(), id: key.clone(), mode: RetireMode::Trash, text: None, replace_pairs: vec![] },
         };
         match request::<VaultRetired>(host, methods::VAULT_RETIRE, &params) {
             Ok(done) => {
@@ -128,21 +153,61 @@ pub fn prune(host: &mut dyn Host, dir: &Path, cache: &str, months: u32, action: 
                     if matches!(params.mode, RetireMode::Trash) {
                         retired.ids.insert(c.id);
                     }
+                    // the ticket is retired: what is kept of its people goes
+                    store.tickets.remove(&key);
                 }
             }
             Err(e) => fail(&mut out, format!("Ticket {}: {}", c.id, e.message)),
         }
     }
-    if let Err(e) = retired.save(&retired_file) {
-        fail(&mut out, e);
+    for saved in [retired.save(&retired_file), store.save(&people_file)] {
+        if let Err(e) = saved {
+            fail(&mut out, e);
+        }
     }
     Ok(out)
 }
 
-fn fail(out: &mut Pruned, e: String) {
-    out.first_error.get_or_insert(e);
+// ---------------------------------------------------------------- what is known of the people
+
+/// What the add-on keeps of the people of a ticket (ZAM-048): the names the note names, and the addresses and phone numbers that
+/// the texts of the ticket hold as they are written, so that the retention replaces them without reading a note or asking Zammad.
+/// `owner` and `customer` as the sync read them (`None`: not readable, the entry keeps what it had in `previous`).
+pub fn scan_people(ticket: &Ticket, articles: &[Article], owner: &PersonName, customer: &PersonName, previous: Option<&TicketPeople>) -> TicketPeople {
+    let pick = |now: &PersonName, before: &str| match now {
+        Some(n) => n.clone().unwrap_or_default(),
+        None => before.to_string(),
+    };
+    let owner = pick(owner, previous.map_or("", |p| p.owner.as_str()));
+    let customer = pick(customer, previous.map_or("", |p| p.customer.as_str()));
+    let authors: Vec<String> = articles.iter().map(|a| name_of(&a.from)).collect();
+    let people = note::people_of(Some(&customer).filter(|c| !c.is_empty()).map(String::as_str), Some(&owner).filter(|o| !o.is_empty()).map(String::as_str), &authors);
+    let named: Vec<String> = people.iter().cloned().chain([owner.clone(), customer.clone()]).filter(|n| !n.is_empty()).collect();
+    let names: Vec<String> = known_names(&named, articles).into_iter().collect();
+    let title = one_line(&ticket.title);
+    let (mut addresses, mut phones) = (BTreeSet::new(), BTreeSet::new());
+    replace_addresses(&title, "", &mut addresses);
+    replace_phones(&title, "", &mut phones);
+    for a in articles {
+        for text in [&a.from, &a.to, &a.cc, &a.subject, &a.body] {
+            replace_addresses(text, "", &mut addresses);
+        }
+        replace_phones_in(&a.body, &note::body_kind(&a.content_type), "", &mut phones);
+    }
+    TicketPeople { title, owner, customer, people, names, addresses: addresses.into_iter().collect(), phones: phones.into_iter().collect() }
 }
 
+/// The people of a ticket from Zammad: for a ticket that has no entry (it was synced before the add-on kept them).
+fn ask_people(host: &mut dyn Host, client: &Client, people: &mut People, id: u64) -> Result<TicketPeople, String> {
+    let ticket = client.ticket(host, id).map_err(|e| format!("nothing is known of its people and it could not be read in Zammad: {e}"))?;
+    let articles = client.articles(host, id).map_err(|e| format!("nothing is known of its people and its articles could not be read in Zammad: {e}"))?;
+    let mut lacked = Vec::new();
+    let owner = people.name(client, host, ticket.raw["owner_id"].as_u64(), &mut lacked).map_err(|e| e.to_string())?;
+    let customer = people.name(client, host, ticket.raw["customer_id"].as_u64(), &mut lacked).map_err(|e| e.to_string())?;
+    Ok(scan_people(&ticket, &articles, &owner, &customer, None))
+}
+
+// ---------------------------------------------------------------- anonymizing
 // ---------------------------------------------------------------- anonymizing
 
 /// The pseudonym of a name, an address or a number: `Person-` and six hex digits of a hash with the vault's salt, the same
@@ -311,57 +376,33 @@ impl Anon<'_> {
     }
 }
 
-/// What the anonymizing of a run needs besides the ticket.
-struct Anonymizing<'a> {
-    client: Client,
-    settings: &'a AccountConfig,
-    salt: String,
-    /// the day, `YYYY-MM-DD`, that `zammad-anonymized` carries
-    date: String,
-    zone: Zone,
-}
-
-/// The anonymized owned parts of a ticket and the pairs for the rest of its note (ZAM-048): the ticket is read from Zammad again
-/// for the people it names. Names, addresses and phone numbers become stable pseudonyms; the files are dropped (the host removes the
-/// note's own links to them, ZAM-120); `zammad-anonymized: <date>` marks the note so that no run touches it again.
-fn anonymized(host: &mut dyn Host, ctx: &Anonymizing, people: &mut People, id: u64) -> Result<(LayoutProposal, Vec<[String; 2]>), String> {
-    let (client, salt) = (&ctx.client, ctx.salt.as_str());
-    let ticket: Ticket = client.ticket(host, id).map_err(|e| format!("it could not be read in Zammad to anonymize it: {e}"))?;
-    let articles = client.articles(host, id).map_err(|e| format!("its articles could not be read in Zammad to anonymize it: {e}"))?;
-    let mut lacked = Vec::new();
-    let owner = people.name(client, host, ticket.raw["owner_id"].as_u64(), &mut lacked).map_err(|e| e.to_string())?;
-    let customer = people.name(client, host, ticket.raw["customer_id"].as_u64(), &mut lacked).map_err(|e| e.to_string())?;
-    let ins: Vec<ArticleIn> = articles.iter().map(|a| ArticleIn { article: a.clone(), files: ArticleFiles::default() }).collect();
-    let base = client.base().to_string();
-    let input = TicketIn { account: "", base_url: &base, ticket: &ticket, tags: None, queries: &[], extra: &ctx.settings.extra_fields, owner: owner.clone(), customer: customer.clone(), articles: Some(&ins), zone: &ctx.zone };
-    let mut p = note::proposal(&input);
-    p.keys.retain(|k| !PLAIN_KEYS.contains(&k.key.as_str()));
-    // the names of the people: those the note names in `people`, the owner and the customer, and the headers of the articles
-    let named: Vec<String> = p.keys.iter().filter_map(|k| (k.key == "people").then_some(&k.value)).flat_map(|v| if let KeyValue::List(l) = v { l.clone() } else { vec![] }).chain(owner.flatten()).chain(customer.flatten()).collect();
-    let mut names: Vec<String> = known_names(&named, &articles).into_iter().collect();
+/// The anonymized owned parts of a ticket and the pairs for the note (ZAM-048), from what is kept of its people: the owned keys
+/// that name a person (`owner`, `customer`, `people`) and the title become pseudonyms, `zammad-anonymized: <date>` marks the note so
+/// that no run touches it again, and the pairs (the names, the links to them, the addresses and the phone numbers, longest first)
+/// are what the host applies to **the whole note**, the article sections and the person's part alike (EXT-102): the add-on does not
+/// keep the text of the articles, so it cannot send them anonymized. The files go with the note's own links (the host, ZAM-120).
+pub fn anonymized(k: &TicketPeople, salt: &str, date: &str) -> (LayoutProposal, Vec<[String; 2]>) {
+    let mut names = k.names.clone();
     names.sort_by_key(|n| std::cmp::Reverse(n.chars().count()));
-    let mut anon = Anon { salt, names, addresses: BTreeSet::new(), phones: BTreeSet::new() };
-    for k in &mut p.keys {
-        match &mut k.value {
-            KeyValue::Text(t) => *t = if k.key == "title" { anon.line(t) } else { anon.text(t) },
-            KeyValue::List(l) => l.iter_mut().for_each(|t| *t = anon.text(t)),
-            _ => {}
-        }
+    let mut anon = Anon { salt, names, addresses: k.addresses.iter().cloned().collect(), phones: k.phones.iter().cloned().collect() };
+    let mut p = LayoutProposal::default();
+    let mut key = |name: &str, value: KeyValue| p.keys.push(LayoutKey { key: name.into(), value });
+    if !k.title.is_empty() {
+        key("title", KeyValue::Text(anon.line(&k.title)));
     }
-    p.keys.push(LayoutKey { key: ANONYMIZED.into(), value: KeyValue::Text(ctx.date.clone()) });
-    p.late_keys.clear();
-    p.title = anon.line(&p.title);
-    for s in &mut p.sections {
-        s.heading = anon.line(&s.heading);
-        // the block: the names and addresses go; the files of the article go with its `attachments` line
-        s.block = s.block.iter().enumerate().filter(|(_, l)| !l.starts_with("attachments:")).map(|(i, l)| if i == 0 { l.clone() } else { anon.text(l) }).collect();
-        let text = anon.text(&s.body.text);
-        s.body.text = replace_phones_in(&text, &s.body.kind, salt, &mut anon.phones);
+    if !k.owner.is_empty() {
+        key("owner", KeyValue::Text(anon.text(&k.owner)));
     }
-    p.name = String::new();
-    p.month = String::new();
+    if !k.customer.is_empty() {
+        key("customer", KeyValue::Text(anon.text(&k.customer)));
+    }
+    if !k.people.is_empty() {
+        key("people", KeyValue::List(k.people.iter().map(|n| anon.text(n)).collect()));
+    }
+    key(ANONYMIZED, KeyValue::Text(date.into()));
+    p.title = anon.line(&k.title);
     let pairs = anon.pairs();
-    Ok((p, pairs))
+    (p, pairs)
 }
 
 #[cfg(test)]

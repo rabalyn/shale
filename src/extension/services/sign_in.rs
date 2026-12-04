@@ -211,7 +211,7 @@ impl SignIn {
 
     /// The `invoke` params that carry `answer` to the extension (EXT-056).
     pub fn request(&self, answer: &FlowAnswer) -> InvokeParams {
-        InvokeParams { account: self.account.clone(), action: ACTION.into(), items: vec![], params: serde_json::to_value(answer).unwrap_or(Value::Null) }
+        InvokeParams { account: self.account.clone(), action: ACTION.into(), items: vec![], params: serde_json::to_value(answer).unwrap_or(Value::Null), record: None }
     }
 
     /// The same answer for a log: the password fields of the current step are `***`.

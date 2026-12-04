@@ -47,6 +47,8 @@ pub fn render(value: &KeyValue) -> Option<String> {
         KeyValue::Text(s) => scalar(s),
         KeyValue::Quoted(s) => quoted(s),
         KeyValue::Number(n) => n.to_string(),
+        // (the bare `true` or `false`, ZAM-057)
+        KeyValue::Bool(b) => b.to_string(),
         KeyValue::List(l) => flow_list(l),
         KeyValue::Unknown => return None,
     };

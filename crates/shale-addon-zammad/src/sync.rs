@@ -17,7 +17,8 @@ use crate::clock::{months_before, now, parse_iso_utc, Zone};
 use crate::host::{notify, request, Host};
 use crate::note::{self, ArticleIn, PersonName, TicketIn};
 use crate::query::{self, Hit};
-use crate::state::{retired_path, AccountState, QueryState, Retired};
+use crate::retention::scan_people;
+use crate::state::{people_path, retired_path, AccountState, PeopleStore, QueryState, Retired};
 use serde_json::Value;
 use shale_source_protocol::{methods, KeyValue, ListedNote, TaskProgress, VaultList, VaultListed, VaultPropose, VaultProposed};
 use std::collections::{BTreeSet, HashMap};
@@ -42,6 +43,8 @@ pub struct RunResult {
     /// tickets as the note has them: not fetched again
     pub unchanged: u32,
     pub failed: u32,
+    /// files the run listed for the host to fetch
+    pub files: u32,
     /// attachments over the cap, linked back to Zammad
     pub too_big: u32,
     /// repeated signature logos the host left out
@@ -111,6 +114,7 @@ fn text_of(v: &KeyValue) -> String {
     match v {
         KeyValue::Text(s) | KeyValue::Quoted(s) => s.clone(),
         KeyValue::Number(n) => n.to_string(),
+        KeyValue::Bool(b) => b.to_string(),
         KeyValue::List(l) => l.join(", "),
         KeyValue::Unknown => String::new(),
     }
@@ -200,6 +204,8 @@ struct Ctx<'a> {
     run: &'a Run<'a>,
     client: &'a Client,
     people: People,
+    /// what is kept of the people of each ticket, for the retention (ZAM-048)
+    store: PeopleStore,
 }
 
 impl Ctx<'_> {
@@ -237,15 +243,20 @@ impl Ctx<'_> {
                 Err(Error::Status { code: 404, .. } | Error::Removed) => return Ok(Outcome::Vanished),
                 Err(e) => return Err(e),
             };
+            input.owner = self.people.name(self.client, host, id_of(t, "owner_id"), &mut result.lacked)?;
+            input.customer = self.people.name(self.client, host, id_of(t, "customer_id"), &mut result.lacked)?;
+            // what the retention will need to anonymize this ticket without asking Zammad again (ZAM-048)
+            let key = t.id.to_string();
+            let known = scan_people(t, &list, &input.owner, &input.customer, self.store.tickets.get(&key));
+            self.store.tickets.insert(key, known);
             let mut built = Vec::new();
             for a in list {
                 let files = attachments::files(self.client, t.id, &a, settings.max_file_bytes(), &url);
+                result.files += files.files.len() as u32;
                 result.too_big += files.too_big.len() as u32;
                 built.push(ArticleIn { article: a, files });
             }
             articles = built;
-            input.owner = self.people.name(self.client, host, id_of(t, "owner_id"), &mut result.lacked)?;
-            input.customer = self.people.name(self.client, host, id_of(t, "customer_id"), &mut result.lacked)?;
             input.tags = tags.as_deref();
             input.articles = Some(&articles);
         }
@@ -323,7 +334,8 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     hits.sort_by_key(|h| h.ticket.id);
     // what the host holds of the account's notes: only needed when there is a ticket to look at
     let notes: HashMap<u64, Known> = if hits.is_empty() { HashMap::new() } else { list_notes(host, run.account).unwrap_or_default().iter().filter_map(known_of).collect() };
-    let mut ctx = Ctx { run, client: &client, people: People::default() };
+    let people_file = people_path(run.state_path);
+    let mut ctx = Ctx { run, client: &client, people: People::default(), store: PeopleStore::load(&people_file) };
     let total = hits.len();
     let retired = Retired::load(&retired_path(run.state_path)).ids;
     let horizon = settings.horizon_months.map(|m| months_before(run.now, m));
@@ -367,7 +379,7 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
         }
         if (i + 1) % SAVE_EVERY == 0 {
             apply_cursors(&mut state, &cursors);
-            if let Err(e) = state.save(run.state_path) {
+            if let Err(e) = state.save(run.state_path).and(ctx.store.save(&people_file)) {
                 result.error(e);
             }
         }
@@ -386,7 +398,7 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
         }
     }
     result.clean = ended && frozen.is_empty();
-    if let Err(e) = state.save(run.state_path) {
+    if let Err(e) = state.save(run.state_path).and(ctx.store.save(&people_file)) {
         result.error(e);
     }
     result

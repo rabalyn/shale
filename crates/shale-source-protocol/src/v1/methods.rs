@@ -17,6 +17,9 @@ pub const USAGE: &str = "usage";
 pub const USAGE_CLEAR: &str = "usage/clear";
 /// Feature `vault-retire` (EXT-102): the host's cleanup asks the add-on to retire what is older than the horizon.
 pub const USAGE_PRUNE: &str = "usage/prune";
+/// The action of `invoke` (not a method) that the host sends when an account is removed (ZAM-010, EXT-104): the add-on drops what it
+/// kept of the account (its state, the retired ids, what it knows of the people of its tickets). The notes are the host's and stay.
+pub const ACCOUNT_REMOVED: &str = "account_removed";
 
 // extension to host, notifications
 pub const CHANGES: &str = "changes";

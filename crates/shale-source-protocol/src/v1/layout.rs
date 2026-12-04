@@ -95,6 +95,8 @@ pub enum KeyValue {
     /// Text that is always quoted (the ticket number).
     Quoted(String),
     Number(Number),
+    /// A truth value, written as the bare `true` or `false` (a custom attribute of a ticket, ZAM-057).
+    Bool(bool),
     List(Vec<String>),
     /// A type this version does not know; refused by validation.
     #[serde(other)]
@@ -107,7 +109,7 @@ impl KeyValue {
         match self {
             KeyValue::Text(s) | KeyValue::Quoted(s) => s.is_empty(),
             KeyValue::List(l) => l.is_empty(),
-            KeyValue::Number(_) | KeyValue::Unknown => false,
+            KeyValue::Number(_) | KeyValue::Bool(_) | KeyValue::Unknown => false,
         }
     }
 }
@@ -153,7 +155,8 @@ pub struct FileRequest {
     pub key: String,
     /// The id of the section the file belongs to.
     pub section: String,
-    /// The name as the source has it.
+    /// The name the host saves the file under, link-safe: the add-on's choice (Zammad: `<article>-<attachment>-<name>`, so the files of
+    /// an existing note keep matching, ZAM-053).
     pub name: String,
     #[serde(default)]
     pub picture: bool,
@@ -299,7 +302,7 @@ impl Validate for KeyValue {
     fn validate(&self) -> Result<(), ValidationError> {
         match self {
             KeyValue::Text(s) | KeyValue::Quoted(s) => check_text("layout.value", s, MAX_KEY_TEXT),
-            KeyValue::Number(_) => Ok(()),
+            KeyValue::Number(_) | KeyValue::Bool(_) => Ok(()),
             KeyValue::List(l) => {
                 check_len("layout.value", l.len(), MAX_KEY_LIST)?;
                 l.iter().try_for_each(|s| check_text("layout.value", s, MAX_KEY_TEXT))
@@ -537,6 +540,10 @@ mod tests {
         assert_eq!(p2.keys[0].value, KeyValue::Unknown);
         assert_eq!(p2.sections[0].body.kind, BodyKind::Other("rtf".into()));
         assert!(p2.validate().is_err(), "but validation refuses them");
+        let b: LayoutKey = serde_json::from_value(json!({"key": "zammad-urgent", "value": {"type": "bool", "value": true}})).unwrap();
+        assert_eq!(b.value, KeyValue::Bool(true));
+        assert_eq!(serde_json::to_value(&b).unwrap()["value"], json!({"type": "bool", "value": true}));
+        assert!(!KeyValue::Bool(false).is_empty() && KeyValue::Bool(false).validate().is_ok(), "a false is a value, not an empty key");
         assert!(KeyValue::Text(String::new()).is_empty() && KeyValue::List(vec![]).is_empty() && !KeyValue::Number(0.into()).is_empty());
     }
 
