@@ -1,0 +1,275 @@
+//! A fake host that records what the add-on asks of it (EXT-109) and answers as the real host does: `http/request` from the
+//! pretend Zammad server with the token added the way EXT-094 says (the add-on sends none), `vault/propose` accepted
+//! after the same checks the host makes (`Validate`) and kept as the note's identity, list keys and dates that
+//! `vault/list` then answers (the add-on learns nothing else of a note, EXT-102), `vault/retire` carried out on that list,
+//! and `vault/state`. It stands in for the host in the crate's tests and, behind the `fake` feature, in the host-side suite.
+
+use crate::fake_server::{FakeZammad, TOKEN};
+use crate::host::Host;
+use serde_json::{json, Value};
+use shale_source_protocol::framing::{Id, Message, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
+use shale_source_protocol::transport::Endpoint;
+use shale_source_protocol::validate::Validate;
+use shale_source_protocol::{
+    methods, Header, HttpRequest, KeyValue, LayoutKey, LayoutProposal, ListedNote, ProposeStatus, RetireMode, TaskProgress, VaultList, VaultListed, VaultPropose, VaultProposed, VaultRetire, VaultRetired, VaultState, VaultStateValue,
+};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::time::Duration;
+
+/// How many notes a page of `vault/list` holds, unless a test says otherwise.
+const PAGE: usize = 1000;
+
+/// The host as the add-on's tests and the host-side suite see it.
+pub struct FakeHost {
+    /// the pretend server that answers `http/request`
+    pub zammad: FakeZammad,
+    /// the token the real host would add as `Authorization: Token token=…` (EXT-094)
+    pub token: String,
+    /// every `http/request` as the add-on sent it, before the host added the credentials
+    pub sent: Vec<HttpRequest>,
+    /// every request and notification the add-on made, in order: `(method, params)`
+    pub calls: Vec<(String, Value)>,
+    /// the notes of the account as `vault/list` shows them
+    pub notes: Vec<ListedNote>,
+    /// the proposals the add-on made, in order
+    pub proposals: Vec<VaultPropose>,
+    /// the retirements the add-on asked for, in order
+    pub retired: Vec<VaultRetire>,
+    /// what `vault/state` holds
+    pub state: HashMap<String, Value>,
+    /// the progress notifications, in order
+    pub progress: Vec<TaskProgress>,
+    /// how long the add-on waited between tries
+    pub waits: Vec<Duration>,
+    /// the task is cancelled once a progress notification with this `step` arrives
+    pub cancel_at_step: Option<String>,
+    /// `conflicts` and `files_skipped` of every `vault/propose` answer
+    pub conflicts: u32,
+    pub files_skipped: u32,
+    /// how many notes a page of `vault/list` holds
+    pub page_size: usize,
+    /// a refusal to answer for a method (a host that does not know it, a failure)
+    pub refuse: HashMap<String, RpcError>,
+    /// the running task is cancelled (a `tasks/cancel` arrived)
+    pub cancelled: bool,
+}
+
+impl Default for FakeHost {
+    fn default() -> FakeHost {
+        FakeHost {
+            zammad: FakeZammad::new(),
+            token: TOKEN.into(),
+            sent: Vec::new(),
+            calls: Vec::new(),
+            notes: Vec::new(),
+            proposals: Vec::new(),
+            retired: Vec::new(),
+            state: HashMap::new(),
+            progress: Vec::new(),
+            waits: Vec::new(),
+            cancel_at_step: None,
+            conflicts: 0,
+            files_skipped: 0,
+            page_size: PAGE,
+            refuse: HashMap::new(),
+            cancelled: false,
+        }
+    }
+}
+
+fn bad(method: &str, e: impl std::fmt::Display) -> RpcError {
+    RpcError::new(INVALID_PARAMS, format!("{method}: {e}"))
+}
+
+fn key<'a>(keys: &'a [LayoutKey], name: &str) -> Option<&'a KeyValue> {
+    keys.iter().find(|k| k.key == name).map(|k| &k.value)
+}
+
+/// The text of a key as the host reads it back from a note.
+fn text_of(v: &KeyValue) -> String {
+    match v {
+        KeyValue::Text(s) | KeyValue::Quoted(s) => s.clone(),
+        KeyValue::Number(n) => n.to_string(),
+        KeyValue::List(l) => l.join(", "),
+        KeyValue::Unknown => String::new(),
+    }
+}
+
+impl FakeHost {
+    pub fn new() -> FakeHost {
+        FakeHost::default()
+    }
+
+    /// The `vault/list` entry of the ticket `id`.
+    pub fn note(&self, id: u64) -> Option<&ListedNote> {
+        self.notes.iter().find(|n| key(&n.keys, "zammad-id").is_some_and(|v| text_of(v) == id.to_string()))
+    }
+
+    /// The last proposal made for the ticket `id`.
+    pub fn last_proposal(&self, id: u64) -> Option<&LayoutProposal> {
+        self.proposals.iter().rev().find(|p| p.id == id.to_string()).and_then(|p| p.layout.as_ref())
+    }
+
+    /// Every `vault/propose` made for the ticket `id`.
+    pub fn proposals_of(&self, id: u64) -> Vec<&VaultPropose> {
+        self.proposals.iter().filter(|p| p.id == id.to_string()).collect()
+    }
+
+    /// A note as `vault/list` shows it: the identity keys and the list keys (EXT-102).
+    pub fn add_note(&mut self, account: &str, id: u64, updated_at: &str, queries: &[&str]) {
+        let keys = vec![
+            LayoutKey { key: "zammad-account".into(), value: KeyValue::Text(account.into()) },
+            LayoutKey { key: "zammad-id".into(), value: KeyValue::Number(id.into()) },
+            LayoutKey { key: "zammad-updated-at".into(), value: KeyValue::Text(updated_at.into()) },
+            LayoutKey { key: "zammad-queries".into(), value: KeyValue::List(queries.iter().map(|q| q.to_string()).collect()) },
+        ];
+        self.notes.push(ListedNote { keys, created: None, modified: None });
+    }
+
+    /// What the host does with a layout proposal: it finds the note by its identity keys, makes it when it is new, and from now on
+    /// lists its updated-at and its queries (the union of the note's and the proposal's, compared without case).
+    fn apply(&mut self, account: &str, p: &VaultPropose) {
+        let Some(layout) = &p.layout else { return };
+        let all: Vec<&LayoutKey> = layout.keys.iter().chain(&layout.late_keys).collect();
+        let id = p.id.clone();
+        let at = self.notes.iter().position(|n| key(&n.keys, "zammad-id").is_some_and(|v| text_of(v) == id));
+        let at = at.unwrap_or_else(|| {
+            let keys = vec![LayoutKey { key: "zammad-account".into(), value: KeyValue::Text(account.into()) }, LayoutKey { key: "zammad-id".into(), value: KeyValue::Number(id.parse::<u64>().unwrap_or(0).into()) }];
+            self.notes.push(ListedNote { keys, created: None, modified: None });
+            self.notes.len() - 1
+        });
+        let note = &mut self.notes[at];
+        for k in all {
+            if !matches!(k.key.as_str(), "zammad-updated-at" | "zammad-queries" | "zammad-anonymized") {
+                continue;
+            }
+            let value = match (&k.value, note.keys.iter().find(|n| n.key == k.key)) {
+                (KeyValue::List(new), Some(LayoutKey { value: KeyValue::List(old), .. })) => {
+                    let mut union = old.clone();
+                    union.extend(new.iter().filter(|n| !old.iter().any(|o| o.eq_ignore_ascii_case(n))).cloned());
+                    KeyValue::List(union)
+                }
+                (v, _) => v.clone(),
+            };
+            note.keys.retain(|n| n.key != k.key);
+            note.keys.push(LayoutKey { key: k.key.clone(), value });
+        }
+    }
+
+    fn answer(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
+        if let Some(e) = self.refuse.get(method) {
+            return Err(e.clone());
+        }
+        match method {
+            methods::HTTP_REQUEST => {
+                let mut request: HttpRequest = serde_json::from_value(params).map_err(|e| bad(method, e))?;
+                request.validate().map_err(|e| bad(method, e))?;
+                self.sent.push(request.clone());
+                request.headers.push(Header { name: "Authorization".into(), value: format!("Token token={}", self.token) });
+                let answer = self.zammad.handle(&request).map_err(|e| RpcError::new(INTERNAL_ERROR, e))?;
+                Ok(serde_json::to_value(answer).unwrap_or(Value::Null))
+            }
+            methods::VAULT_LIST => {
+                let p: VaultList = serde_json::from_value(params).map_err(|e| bad(method, e))?;
+                p.validate().map_err(|e| bad(method, e))?;
+                let from = p.cursor.as_deref().and_then(|c| c.parse::<usize>().ok()).unwrap_or(0);
+                let size = self.page_size.max(1);
+                let notes: Vec<ListedNote> = self.notes.iter().filter(|n| key(&n.keys, "zammad-account").is_none_or(|a| text_of(a) == p.account)).skip(from).take(size).cloned().collect();
+                let next = (from + size < self.notes.iter().filter(|n| key(&n.keys, "zammad-account").is_none_or(|a| text_of(a) == p.account)).count()).then(|| (from + size).to_string());
+                let listed = VaultListed { notes, next };
+                listed.validate().map_err(|e| bad(method, e))?;
+                Ok(serde_json::to_value(listed).unwrap_or(Value::Null))
+            }
+            methods::VAULT_PROPOSE => {
+                let p: VaultPropose = serde_json::from_value(params).map_err(|e| bad(method, e))?;
+                p.validate().map_err(|e| bad(method, e))?;
+                self.apply(&p.account.clone(), &p);
+                self.proposals.push(p);
+                Ok(serde_json::to_value(VaultProposed { status: ProposeStatus::Queued, conflicts: self.conflicts, files_skipped: self.files_skipped }).unwrap_or(Value::Null))
+            }
+            methods::VAULT_RETIRE => {
+                let p: VaultRetire = serde_json::from_value(params).map_err(|e| bad(method, e))?;
+                p.validate().map_err(|e| bad(method, e))?;
+                let at = self.notes.iter().position(|n| key(&n.keys, "zammad-id").is_some_and(|v| text_of(v) == p.id));
+                if let Some(at) = at {
+                    match &p.mode {
+                        RetireMode::Trash => {
+                            self.notes.remove(at);
+                        }
+                        _ => {
+                            let mark = p.text.as_ref().and_then(|t| key(&t.keys, "zammad-anonymized").cloned());
+                            if let Some(mark) = mark {
+                                self.notes[at].keys.retain(|k| k.key != "zammad-anonymized");
+                                self.notes[at].keys.push(LayoutKey { key: "zammad-anonymized".into(), value: mark });
+                            }
+                        }
+                    }
+                }
+                self.retired.push(p);
+                Ok(serde_json::to_value(VaultRetired { found: at.is_some() }).unwrap_or(Value::Null))
+            }
+            methods::VAULT_STATE => {
+                let p: VaultState = serde_json::from_value(params).map_err(|e| bad(method, e))?;
+                p.validate().map_err(|e| bad(method, e))?;
+                match p {
+                    VaultState::Get { key } => Ok(serde_json::to_value(VaultStateValue { value: self.state.get(&key).cloned() }).unwrap_or(Value::Null)),
+                    VaultState::Set { key, value } => {
+                        self.state.insert(key, value);
+                        Ok(json!({}))
+                    }
+                    VaultState::Unknown => Err(bad(method, "an operation this host does not know")),
+                }
+            }
+            other => Err(RpcError::new(METHOD_NOT_FOUND, format!("no method {other}"))),
+        }
+    }
+
+    /// The host's side of a real connection to the helper: sends `method` and answers what the helper asks meanwhile, until its answer comes.
+    pub fn request_over<R: Read, W: Write>(&mut self, endpoint: &mut Endpoint<R, W>, id: i64, method: &str, params: Value) -> Result<Value, RpcError> {
+        endpoint.send(&Message::request(id, method, params)).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string()))?;
+        loop {
+            match endpoint.recv() {
+                Ok(Some(Message::Response(r))) if r.id == Id::Number(id) => return r.outcome,
+                Ok(Some(Message::Request(r))) => {
+                    let reply = match self.call(&r.method, r.params) {
+                        Ok(v) => Message::ok(r.id, v),
+                        Err(e) => Message::err(r.id, e),
+                    };
+                    endpoint.send(&reply).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string()))?;
+                }
+                Ok(Some(Message::Notification(n))) => self.notify(&n.method, n.params),
+                Ok(Some(Message::Response(_))) => {}
+                Ok(None) => return Err(RpcError::new(INTERNAL_ERROR, "the helper closed the connection")),
+                Err(e) => return Err(RpcError::new(INTERNAL_ERROR, e.to_string())),
+            }
+        }
+    }
+}
+
+impl Host for FakeHost {
+    fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
+        self.calls.push((method.to_string(), params.clone()));
+        self.answer(method, params)
+    }
+
+    fn notify(&mut self, method: &str, params: Value) {
+        self.calls.push((method.to_string(), params.clone()));
+        if method == methods::PROGRESS {
+            if let Ok(p) = serde_json::from_value::<TaskProgress>(params) {
+                if self.cancel_at_step.as_deref().is_some_and(|s| p.step.as_deref() == Some(s)) {
+                    self.cancelled = true;
+                }
+                self.progress.push(p);
+            }
+        }
+    }
+
+    fn cancelled(&mut self) -> bool {
+        self.cancelled
+    }
+
+    fn wait(&mut self, duration: Duration) {
+        self.waits.push(duration);
+    }
+}
