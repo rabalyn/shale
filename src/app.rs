@@ -4166,7 +4166,7 @@ impl ShaleApp {
         self.trash_tick(&ctx);
         self.mail_tick(&ctx);
         self.zammad_tick(&ctx);
-        self.addons_tick();
+        self.addons_tick(&ctx);
         self.dms_tick(&ctx);
         self.notify_tick(&ctx);
         if self.calendar.poll() {

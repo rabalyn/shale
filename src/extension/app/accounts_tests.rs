@@ -1,0 +1,156 @@
+//! The accounts in the add-on state (EXT-104, EXT-105): a started add-on is told its accounts and how a request for each is
+//! answered, the scheduler starts the due syncs only on the computer that syncs the vault, an account that is removed takes its
+//! secrets and tells the add-on, and the question of a big first sync is answered through the state. The helpers are the
+//! in-process source of `testkit`; the add-ons are `zammad` (shipped, no manifest) and `paper` (downloaded, with accounts).
+
+use super::accounts::ACCOUNT_REMOVED;
+use super::scheduler::Outcome;
+use super::testkit::{plain, wait_for, waker, with_settings, PAPER_ACCOUNTS};
+use crate::extension::accounts::{model, Account};
+use serde_json::{json, Map, Value};
+use shale_source_protocol::{methods, AccountSchema};
+use std::path::Path;
+use std::time::{Duration, Instant};
+use test_dir::TestDir;
+
+fn account(id: &str) -> Account {
+    let mut a = Account::new(&AccountSchema::default());
+    a.id = id.to_string();
+    a.name = format!("Account {id}");
+    a.url = "https://helpdesk.example.com".to_string();
+    a
+}
+
+fn addons_with(addon: &str, id: &str) -> Map<String, Value> {
+    let mut addons = Map::new();
+    model::upsert(&mut addons, addon, account(id));
+    addons
+}
+
+// spec: EXT-105
+#[test]
+fn ext_105_only_the_computer_that_syncs_the_vault_starts_the_due_syncs_and_one_at_a_time() {
+    let mut f = plain("sched");
+    let (vault, enabled, addons) = (TestDir::new("sched-vault"), vec!["zammad".to_string()], addons_with("zammad", "a1"));
+    let root = vault.to_path_buf();
+    let w = waker();
+    // no computer is named: nothing starts, not even the add-on
+    assert!(f.app.schedule(&addons, &enabled, Some(&root), "laptop", &w, Instant::now()).is_empty());
+    assert_eq!(f.app.status("zammad"), None);
+    // no vault: nothing either
+    assert!(f.app.schedule(&addons, &enabled, None, "laptop", &w, Instant::now()).is_empty());
+    // another computer is named
+    f.app.claim(&root, "zammad", "desktop").unwrap();
+    assert!(f.app.schedule(&addons, &enabled, Some(&root), "laptop", &w, Instant::now()).is_empty());
+    assert_eq!(f.app.status("zammad"), None, "this is not the computer that syncs");
+    // this computer: the add-on is started and a sync of the account is asked of it
+    f.app.claim(&root, "zammad", "laptop").unwrap();
+    assert!(f.app.syncs_here(&root, "zammad", "laptop") && !f.app.syncs_here(&root, "zammad", "desktop"));
+    assert_eq!(f.app.schedule(&addons, &enabled, Some(&root), "laptop", &w, Instant::now()), ["zammad"]);
+    wait_for("the sync request", || !f.script.seen(methods::SYNC).is_empty());
+    assert_eq!(f.script.seen(methods::SYNC)[0], json!({"account": "a1", "collection": "*"}));
+    // not again at once: it ran at the start, and the interval is an hour
+    assert!(f.app.schedule(&addons, &enabled, Some(&root), "laptop", &w, Instant::now()).is_empty());
+    let mut done = Vec::new();
+    wait_for("the run to end", || {
+        done.extend(f.app.poll_syncs());
+        !done.is_empty()
+    });
+    assert_eq!(done[0].outcome, Outcome::Done);
+    assert!(f.app.schedule(&addons, &enabled, Some(&root), "laptop", &w, Instant::now()).is_empty(), "a minute later is not an hour later");
+    assert!(f.app.schedule(&addons, &enabled, Some(&root), "laptop", &w, Instant::now() + Duration::from_secs(3601)).contains(&"zammad".to_string()), "an hour later it is due again");
+    // an add-on that is switched off, or an account that is not there, is never synced
+    assert!(f.app.schedule(&addons, &[], Some(&root), "laptop", &w, Instant::now() + Duration::from_secs(9000)).is_empty());
+    assert!(f.app.sync_now(&addons, "zammad", "ghost", &root, false, &enabled, &w).unwrap_err().contains("no such account"));
+}
+
+// spec: EXT-105
+#[test]
+fn ext_105_a_question_of_a_big_first_sync_is_answered_through_the_state() {
+    let mut f = plain("answer");
+    let (vault, enabled, addons) = (TestDir::new("answer-vault"), vec!["zammad".to_string()], addons_with("zammad", "a1"));
+    let root = vault.to_path_buf();
+    let w = waker();
+    f.app.scheduler.asks.insert(("zammad".into(), "a1".into()), shale_source_protocol::NeedsConfirm { count: 3, what: Some("tickets".into()) });
+    // a no: the question is gone and nothing is asked of the add-on
+    f.app.answer_sync(&addons, "zammad", "a1", false, Some(&root), &enabled, &w).unwrap();
+    assert!(f.app.scheduler.ask("zammad", "a1").is_none() && f.script.seen(methods::SYNC).is_empty());
+    // a yes: the sync runs again, with `confirmed`
+    f.app.scheduler.asks.insert(("zammad".into(), "a1".into()), shale_source_protocol::NeedsConfirm { count: 3, what: None });
+    f.app.answer_sync(&addons, "zammad", "a1", true, Some(&root), &enabled, &w).unwrap();
+    wait_for("the confirmed sync", || !f.script.seen(methods::SYNC).is_empty());
+    assert_eq!(f.script.seen(methods::SYNC)[0], json!({"account": "a1", "collection": "*", "confirmed": true}));
+    // an answer to no question does nothing
+    assert!(f.app.answer_sync(&addons, "zammad", "a1", true, Some(&root), &enabled, &w).is_ok());
+    assert_eq!(f.script.seen(methods::SYNC).len(), 1);
+}
+
+// spec: EXT-104, EXT-094, EXT-062, EXT-005
+#[test]
+fn ext_104_a_started_add_on_is_told_its_accounts_and_the_connection_of_each_when_they_change() {
+    let mut f = with_settings("tell", PAPER_ACCOUNTS);
+    let enabled = vec!["paper".to_string()];
+    let mut addons = addons_with("paper", "p1");
+    f.app.sync_accounts(&addons);
+    assert!(f.app.hosts.is_empty(), "an add-on that is not started is told nothing");
+    f.app.start("paper", &enabled, &waker()).unwrap();
+    f.app.sync_accounts(&addons);
+    let net = std::sync::Arc::clone(&f.app.hosts["paper"].net);
+    assert!(net.knows("p1") && !net.knows("p2"), "the manifest declares a credential: the account has a connection made by the host");
+    // an account added in the settings, one removed
+    model::upsert(&mut addons, "paper", account("p2"));
+    model::remove(&mut addons, "paper", "p1");
+    f.app.sync_accounts(&addons);
+    assert!(!net.knows("p1") && net.knows("p2"));
+    // the same list is not told again
+    let seen = f.app.hosts["paper"].registered.clone();
+    f.app.sync_accounts(&addons);
+    assert_eq!(f.app.hosts["paper"].registered, seen);
+}
+
+// spec: EXT-104, EXT-094
+#[test]
+fn ext_104_removing_an_account_clears_its_secrets_tells_the_add_on_and_keeps_the_rest() {
+    let mut f = with_settings("remove", PAPER_ACCOUNTS);
+    let enabled = vec!["paper".to_string()];
+    let mut addons = addons_with("paper", "r1");
+    model::upsert(&mut addons, "paper", account("r2"));
+    addons.insert("other".into(), json!({"x": 1}));
+    for id in ["r1", "r2"] {
+        assert!(crate::secrets::set_addon_secret("paper", id, "token", "tok-remove"));
+    }
+    assert!(f.app.remove_account(&mut addons, "paper", "r1", &enabled, &waker()));
+    assert_eq!(model::read(&addons, "paper").iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["r2"]);
+    assert_eq!(addons["other"], json!({"x": 1}));
+    wait_for("the add-on to be told", || !f.script.seen(methods::INVOKE).is_empty());
+    let told = &f.script.seen(methods::INVOKE)[0];
+    assert_eq!((told["account"].as_str(), told["action"].as_str()), (Some("r1"), Some(ACCOUNT_REMOVED)));
+    wait_for("the keyring entries to go", || crate::secrets::addon_secret("paper", "r1", "token").is_none());
+    assert!(crate::secrets::addon_secret("paper", "r2", "token").is_some(), "another account keeps its secret");
+    assert!(!f.app.remove_account(&mut addons, "paper", "r1", &enabled, &waker()), "an account that is not there changes nothing");
+}
+
+// spec: EXT-104
+#[test]
+fn ext_104_the_page_lists_the_add_ons_that_describe_accounts_with_their_accounts() {
+    let mut f = with_settings("view", PAPER_ACCOUNTS);
+    let addons = addons_with("paper", "v1");
+    let vault = TestDir::new("view-vault");
+    let root_buf = vault.to_path_buf();
+    let root: &Path = root_buf.as_path();
+    let view = f.app.accounts_view(&addons, Some(root), "laptop");
+    assert_eq!(view.len(), 1, "zammad ships with no manifest and paper has one that describes accounts");
+    assert_eq!((view[0].id.as_str(), view[0].rows.len(), view[0].here), ("paper", 1, Some(false)));
+    assert!(view[0].rows[0].result.is_none() && view[0].rows[0].ask.is_none() && !view[0].rows[0].syncing);
+    f.app.claim(root, "paper", "laptop").unwrap();
+    assert_eq!(f.app.accounts_view(&addons, Some(root), "laptop")[0].here, Some(true));
+    assert_eq!(f.app.accounts_view(&addons, None, "laptop")[0].here, None, "no vault: no computer to name");
+    assert!(plain("view-plain").app.accounts_view(&addons, None, "laptop").is_empty(), "no manifest with accounts: none to draw");
+    // a form for a new account is made from the manifest, one for an add-on without accounts is not
+    assert!(f.app.add_account("paper") && f.app.form().is_some_and(|f| !f.editing));
+    assert!(!f.app.add_account("zammad"));
+    f.app.edit_account(&addons, "paper", "v1");
+    assert!(f.app.form().is_some_and(|f| f.editing && f.account.id == "v1"));
+    f.app.close_form();
+    assert!(f.app.form().is_none());
+}

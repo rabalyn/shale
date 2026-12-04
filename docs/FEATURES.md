@@ -2115,6 +2115,14 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   of the data usage, named after the add-on, with a Clear that asks it. The registries of the search sources, notification sources, data usage caches
   and key actions grow and shrink while the app runs; switching an add-on off takes its entries out, keeps what was stored for them and gives each
   its place back when it is switched on again.
+- **Accounts and syncing of add-ons** (#1020, EXT-094, EXT-104, EXT-105): Settings → Add-ons has, for an add-on whose manifest describes accounts, the list of its
+  accounts and an account form drawn from the manifest's `account_schema` (the host's fields name, address, folder, sync at start and every N hours, then
+  texts, numbers, boxes, secrets and lists of entries as a small table), saved as `[[addons.<id>.accounts]]` (kept as it is for an add-on that is not
+  installed). A token or password goes into the keyring (`shale-addon/<id>/<account>/<field>`), never into the file or to the add-on: the host builds the
+  account's grant and credentials from the manifest's `credential` and adds the login to the add-on's `http/request`. The host schedules the syncs: at
+  start, every N hours and by Sync now, only on the one computer that syncs the vault, one run per account, with Cancel, a question before a big first
+  sync, and the last result on the account. Removing an account clears its secrets, tells the add-on and keeps its notes. Not drawn yet: the add-on's own
+  sign-in steps (OAuth), the retention, and the move of the Zammad accounts (later steps of #1020).
 
 ## Updates
 

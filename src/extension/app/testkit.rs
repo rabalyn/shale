@@ -62,7 +62,7 @@ pub(crate) fn hello_of(id: &str) -> Hello {
 }
 
 /// What a fake add-on does besides answering the `hello` and the pings (EXT-091): it sends `on_invoke` when it is invoked, answers
-/// `usage` with `usage`, and writes down every `usage/clear` and `tasks/cancel` it gets.
+/// `usage` with `usage`, and writes down every `invoke`, `sync`, `usage/clear` and `tasks/cancel` it gets (EXT-105).
 #[derive(Default)]
 pub(crate) struct Script {
     pub(crate) on_invoke: Mutex<Vec<Message>>,
@@ -91,13 +91,14 @@ pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, m
             methods::HELLO => Message::ok(r.id, &hello_of(&id)),
             methods::PING => Message::ok(r.id, json!({})),
             methods::INVOKE => {
+                script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
                 for m in script.on_invoke.lock().unwrap().iter() {
                     let _ = end.send(m);
                 }
                 Message::ok(r.id, json!("done"))
             }
             methods::USAGE => Message::ok(r.id, script.usage.lock().unwrap().clone()),
-            methods::USAGE_CLEAR | methods::TASKS_CANCEL => {
+            methods::USAGE_CLEAR | methods::TASKS_CANCEL | methods::SYNC => {
                 script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
                 Message::ok(r.id, json!({}))
             }
@@ -159,6 +160,33 @@ pub(crate) fn folders(dir: &TestDir) -> (PathBuf, PathBuf) {
     std::fs::write(data.join("shale").join("addons-state.json"), "{\"index_version\": 3, \"installed\": {\"paper\": \"1.2.0\"}}").unwrap();
     (data, shipped)
 }
+
+/// A `credential` and an `account_schema` for the manifest of `paper` in [`with_settings`] (EXT-094, EXT-104): a token the host
+/// keeps, a list of records and a text.
+pub(crate) const PAPER_ACCOUNTS: &str = "
+[credential]
+field = \"token\"
+scheme = \"token\"
+[account_schema]
+[[account_schema.fields]]
+id = \"queries\"
+label = \"Queries\"
+kind = \"list\"
+max_records = 5
+[[account_schema.fields.fields]]
+id = \"name\"
+label = \"Query name\"
+kind = \"text\"
+required = true
+[[account_schema.fields.fields]]
+id = \"paused\"
+label = \"Paused\"
+kind = \"checkbox\"
+[[account_schema.fields]]
+id = \"note\"
+label = \"Note\"
+kind = \"text\"
+";
 
 /// The `settings_schema` of the manifest of `paper` in [`with_settings`]: one field of each kind (EXT-089).
 pub(crate) const PAPER_SETTINGS: &str = "

@@ -45,6 +45,17 @@ pub struct NetAccount {
     pub streams: Option<StreamAccount>,
 }
 
+impl std::fmt::Debug for NetAccount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NetAccount").field("connect", &self.connect).field("streams", &self.streams.is_some()).finish()
+    }
+}
+
+/// How the host makes the [`NetAccount`] of an account when a request names it (EXT-094): its credentials are read from the
+/// keyring then, on the thread that answers the request, so a changed or renewed secret is used and the UI thread never waits
+/// for a keyring.
+pub type Builder = Arc<dyn Fn() -> Result<NetAccount, String> + Send + Sync>;
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -69,6 +80,7 @@ fn checked(r: Result<(), shale_source_protocol::validate::ValidationError>) -> R
 #[derive(Default)]
 pub struct NetService {
     accounts: Mutex<HashMap<String, NetAccount>>,
+    built: Mutex<HashMap<String, Builder>>,
     relays: Mutex<HashMap<u64, Relay>>,
     next: AtomicU64,
     active: AtomicUsize,
@@ -81,15 +93,30 @@ impl NetService {
         NetService::default()
     }
 
+    /// Built for tests only until the host serves `to_blob` in the app.
+    #[cfg(test)]
     /// The spool that the body of a request with `to_blob` goes into, and the cap of such a body (EXT-101); without it a
     /// request with `to_blob` is refused.
     pub fn set_spool(&self, spool: Arc<Spool>, max_bytes: u64) {
         *lock(&self.spool) = Some((spool, max_bytes));
     }
 
-    /// An account the extension may name: its grant and the credentials the host adds.
+    /// An account the extension may name, made once: its grant and the credentials the host adds. The app registers its
+    /// accounts with [`NetService::set_built`]; this is for the tests of the service.
+    #[cfg(test)]
     pub fn add_account(&self, id: &str, account: NetAccount) {
         lock(&self.accounts).insert(id.to_string(), account);
+    }
+
+    /// The accounts the host makes when a request names them, exactly these (EXT-094): what an earlier call set is dropped.
+    pub fn set_built(&self, accounts: HashMap<String, Builder>) {
+        *lock(&self.built) = accounts;
+    }
+
+    /// Whether a request for account `id` would be answered with a connection made by the host (tests).
+    #[cfg(test)]
+    pub fn knows(&self, id: &str) -> bool {
+        lock(&self.accounts).contains_key(id) || lock(&self.built).contains_key(id)
     }
 
     /// Whether the host answers `method` with this service (the other services are not here yet).
@@ -106,7 +133,14 @@ impl NetService {
 
     fn account(&self, id: &str) -> Result<NetAccount, RpcError> {
         checked(check_id("account", id))?;
-        lock(&self.accounts).get(id).cloned().ok_or_else(|| invalid("is an account this extension has no connection for"))
+        if let Some(a) = lock(&self.accounts).get(id) {
+            return Ok(a.clone());
+        }
+        let builder = lock(&self.built).get(id).cloned();
+        match builder {
+            Some(build) => build().map_err(failed),
+            None => Err(invalid("is an account this extension has no connection for")),
+        }
     }
 
     /// What the extension said about one of its streams (EXT-061). Never waits: the bytes are queued for the relay's

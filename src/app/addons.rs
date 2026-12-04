@@ -5,10 +5,14 @@
 use super::ShaleApp;
 use crate::chat::Waker;
 use crate::extension::app::page::Page;
+use crate::extension::app::scheduler::Outcome;
 use crate::extension::app::{grant, requires};
+use crate::settings::addon_accounts::Action as AccountAction;
 use crate::settings::addons::Action;
 use eframe::egui::Context;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// A waker that repaints the window, for the hosts' threads.
 fn waker_of(ctx: &Context) -> Waker {
@@ -17,10 +21,39 @@ fn waker_of(ctx: &Context) -> Waker {
 }
 
 impl ShaleApp {
-    /// Every frame: an add-on that is switched off is stopped, and a crash loop is told once (EXT-002).
-    pub(crate) fn addons_tick(&mut self) {
+    /// The folder of the open vault.
+    fn addons_vault(&self) -> Option<PathBuf> {
+        self.vault.as_ref().map(|v| v.root.clone())
+    }
+
+    /// Every frame: an add-on that is switched off is stopped, and a crash loop is told once (EXT-002). The started add-ons are told
+    /// their accounts (EXT-104), the account that was saved is taken in, and the syncs that are due start and the ones that ended are
+    /// taken in (EXT-105).
+    pub(crate) fn addons_tick(&mut self, ctx: &Context) {
         for notice in self.addons_app.tick(&self.cfg.enabled_addons) {
             self.toast(notice);
+        }
+        let (waker, root, me) = (waker_of(ctx), self.addons_vault(), crate::git::host_name());
+        if self.addons_app.form().is_some_and(crate::extension::accounts::form::Form::busy) {
+            ctx.request_repaint_after(Duration::from_millis(150));
+        }
+        if self.addons_app.poll_form(&mut self.cfg.addons, root.as_deref(), &me) {
+            self.save_config();
+            self.toast("Saved the account".to_string());
+        }
+        self.addons_app.sync_accounts(&self.cfg.addons);
+        let started = self.addons_app.schedule(&self.cfg.addons, &self.cfg.enabled_addons, root.as_deref(), &me, &waker, Instant::now());
+        if started.into_iter().fold(false, |any, id| requires::record(&mut self.vdata.settings, &id) | any) {
+            self.save_config();
+        }
+        for done in self.addons_app.poll_syncs() {
+            let name = crate::extension::app::page::name_of(&done.addon);
+            match done.outcome {
+                Outcome::Failed(why) => self.toast(format!("The {name} sync stopped: {why}")),
+                Outcome::NeedsConfirm(_) => self.toast(format!("{name}: the first sync is big and waits for your yes in Settings → Add-ons")),
+                Outcome::Done | Outcome::Cancelled => {}
+            }
+            ctx.request_repaint();
         }
         // what the running add-ons reported goes to the search, the busy list, the notification bus and the data usage (EXT-091)
         for post in self.addons_app.pump(&self.cfg.enabled_addons) {
@@ -81,6 +114,66 @@ impl ShaleApp {
         let page = Page::build(&self.addons_app, &self.cfg.enabled_addons, Some(&self.vdata.settings));
         if let Some(notice) = requires::notice(&page.needs) {
             self.toast(notice);
+        }
+    }
+
+    /// What the person did with the accounts on the page of Settings → Add-ons; whether a setting changed (it is then saved).
+    pub(crate) fn addon_accounts_apply(&mut self, ctx: &Context, action: AccountAction) -> bool {
+        let (waker, root, me) = (waker_of(ctx), self.addons_vault(), crate::git::host_name());
+        match action {
+            AccountAction::Add(id) => {
+                self.addons_app.add_account(&id);
+                false
+            }
+            AccountAction::Edit(id, account) => {
+                self.addons_app.edit_account(&self.cfg.addons, &id, &account);
+                false
+            }
+            AccountAction::CancelForm => {
+                self.addons_app.close_form();
+                false
+            }
+            AccountAction::Save => {
+                let c = ctx.clone();
+                self.addons_app.save_form(&self.cfg.addons, move || c.request_repaint());
+                false
+            }
+            AccountAction::Remove(id, account) => {
+                let removed = self.addons_app.remove_account(&mut self.cfg.addons, &id, &account, &self.cfg.enabled_addons, &waker);
+                if removed {
+                    self.toast("Removed the account. Its notes stay in the vault; its stored secrets are gone from the keyring.".to_string());
+                }
+                removed
+            }
+            AccountAction::SyncNow(id, account) => {
+                let Some(root) = root else {
+                    self.toast("Open a vault to sync into.".to_string());
+                    return false;
+                };
+                let started = self.addon_start(ctx, &id).and_then(|()| self.addons_app.sync_now(&self.cfg.addons, &id, &account, &root, false, &self.cfg.enabled_addons, &waker));
+                if let Err(why) = started {
+                    self.toast(why);
+                }
+                false
+            }
+            AccountAction::CancelSync(id, account) => {
+                self.addons_app.cancel_sync(&id, &account);
+                false
+            }
+            AccountAction::Answer(id, account, yes) => {
+                if let Err(why) = self.addons_app.answer_sync(&self.cfg.addons, &id, &account, yes, root.as_deref(), &self.cfg.enabled_addons, &waker) {
+                    self.toast(why);
+                }
+                false
+            }
+            AccountAction::SyncHere(id) => {
+                if let Some(root) = root {
+                    if let Err(e) = self.addons_app.claim(&root, &id, &me) {
+                        self.toast(format!("This computer could not be made the one that syncs: {e}"));
+                    }
+                }
+                false
+            }
         }
     }
 }

@@ -12,12 +12,10 @@
 //! The built-in sources use this too (the social accounts' API requests, `social::api_with`, the Zammad client, the
 //! CalDAV client, EXT-084), and so does the mail code for its own connections (the sync and the sender, EXT-085), so it
 //! is code that runs, not an API for tests. A stream goes to another process as `net/data` messages of the protocol,
-//! copied by [`relay`] (EXT-061); that half is built for tests only until the extension host answers `net/connect` (the
-//! extension host is `#[cfg(test)]` too, #992).
+//! copied by [`relay`] (EXT-061), which the extension host's connection service uses (`extension::net`, EXT-062).
 
 mod grant;
 pub mod http;
-#[cfg(test)]
 pub(crate) mod relay;
 pub(crate) mod stream;
 #[cfg(test)]

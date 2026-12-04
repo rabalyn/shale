@@ -524,6 +524,27 @@ pub fn clear_matrix_secret(account_id: &str, kind: MatrixSecret) {
     }
 }
 
+// ---------------------------------------------------------------- the secrets of add-ons (EXT-094, EXT-104)
+
+/// The secret `field` of account `account` of add-on `addon` (`shale-addon/<addon>/<account>/<field>`, EXT-049), if the
+/// keyring has it. Only the host reads it (EXT-018): it goes onto a connection, never to the add-on.
+pub fn addon_secret(addon: &str, account: &str, field: &str) -> Option<Secret> {
+    addon::get(&addon::Name::new(addon, account, field).ok()?, None)
+}
+
+/// Put the secret `field` of an add-on's account into the keyring (read back). False when that did not work (no keyring,
+/// the unlock was refused, or a name that is not valid): the secret is then not kept anywhere, never in a file (EXT-104).
+pub fn set_addon_secret(addon: &str, account: &str, field: &str, secret: &str) -> bool {
+    addon::Name::new(addon, account, field).is_ok_and(|name| addon::put(&name, None, secret))
+}
+
+/// Remove the secret `field` of an add-on's account (the account was removed).
+pub fn clear_addon_secret(addon: &str, account: &str, field: &str) {
+    if let Ok(name) = addon::Name::new(addon, account, field) {
+        addon::remove(&name, None);
+    }
+}
+
 // ---------------------------------------------------------------- password fields and the key recording
 
 thread_local! {
@@ -815,6 +836,24 @@ mod tests {
         SERIAL.lock().unwrap_or_else(|e| e.into_inner())
     }
     use super::*;
+
+    // spec: EXT-094, EXT-049
+    #[test]
+    fn ext_094_the_secret_of_an_add_ons_account_is_the_entry_shale_addon_id_account_field() {
+        let _serial = serial();
+        assert!(set_addon_secret("ext094keys", "acct 1", "token", "tok-1"));
+        // in the keyring the app is `shale-addon/<id>`, the server is the account and the user is the field
+        assert_eq!(backend::lookup("shale-addon/ext094keys", "acct 1", "token").as_ref().map(|s| s.expose()), Some("tok-1"));
+        assert_eq!(addon_secret("ext094keys", "acct 1", "token").as_ref().map(|s| s.expose()), Some("tok-1"));
+        let name = addon::Name::new("ext094keys", "acct 1", "token").unwrap();
+        assert_eq!(name.keyring_name(), "shale-addon/ext094keys/acct 1/token");
+        // another account, another field and another add-on never share the entry
+        assert!(addon_secret("ext094keys", "acct 2", "token").is_none() && addon_secret("ext094keys", "acct 1", "code").is_none() && addon_secret("ext094other", "acct 1", "token").is_none());
+        // a name that is not valid is no entry
+        assert!(!set_addon_secret("Bad Id", "acct 1", "token", "x") && !set_addon_secret("ext094keys", "", "token", "x") && addon_secret("ext094keys", "acct 1", "no/field").is_none());
+        clear_addon_secret("ext094keys", "acct 1", "token");
+        assert!(addon_secret("ext094keys", "acct 1", "token").is_none() && backend::lookup("shale-addon/ext094keys", "acct 1", "token").is_none());
+    }
 
     // spec: SOC-003
     // spec: SEC-003

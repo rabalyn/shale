@@ -3,15 +3,25 @@
 //! loopback listener of an `open_url_and_wait` step (the generic one of `oauth_loopback.rs`, EXT-040), so the
 //! extension never opens a port or a browser. The password fields of a step are typed into the host and are never
 //! logged ([`SignIn::loggable`]); drawing the steps is the UI's, from [`View`].
+//!
+//! **A secret never reaches the add-on** (EXT-094, EXT-018, EXT-019): the value of a password field and the OAuth `code` come
+//! out of an answer as [`Answer::secrets`], which the host keeps in the keyring ([`SignIn::keep`], under
+//! `shale-addon/<id>/<account>/<field>`), and the answer that is sent holds `{"stored": true}` in their place. An add-on that did not
+//! negotiate `credential-stored` is not sent a secret in any form: the field is refused.
 
+use crate::extension::accounts::credential;
 use crate::oauth_loopback::{parse_callback, Loopback, LoopbackError};
+use crate::secret::Secret;
 use serde_json::{json, Map, Value};
-use shale_source_protocol::{FieldKind, FlowAnswer, FlowField, FlowStep, InvokeParams};
+use shale_source_protocol::{stored_marker, FieldKind, FlowAnswer, FlowField, FlowStep, InvokeParams};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 /// The action of the `invoke` that carries an answer.
 pub const ACTION: &str = "sign_in";
+
+/// Why a secret is not taken from an add-on that did not negotiate `credential-stored` (EXT-094).
+const NOT_STORED: &str = "this add-on cannot have its secrets kept by Shale (it does not offer credential-stored), and Shale never hands a password or a code to an add-on";
 
 /// What the UI draws for a step.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,8 +51,19 @@ struct Listener {
     state: String,
 }
 
+/// What an answer of the person comes to: the answer for the add-on, without a secret, and the secrets the host keeps.
+#[derive(Debug)]
+pub struct Answer {
+    pub send: FlowAnswer,
+    /// The secrets by the id of the field they were typed in (`code` for the code of a browser step).
+    pub secrets: Vec<(String, Secret)>,
+}
+
 /// One sign-in of one account.
 pub struct SignIn {
+    addon: String,
+    /// The add-on negotiated `credential-stored`: it understands that a secret is stored.
+    stored: bool,
     account: String,
     step: FlowStep,
     listener: Option<Listener>,
@@ -63,8 +84,11 @@ fn percent(text: &str) -> String {
 
 /// Binds the listener of a browser step; the URL must be a web address (a `file:` or `javascript:` address is never
 /// opened for an extension).
-fn listen(step: &FlowStep) -> Result<Option<Listener>, String> {
+fn listen(step: &FlowStep, stored: bool) -> Result<Option<Listener>, String> {
     let FlowStep::OpenUrlAndWait { url } = step else { return Ok(None) };
+    if !stored {
+        return Err(NOT_STORED.into());
+    }
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("the add-on asked to open an address that is not a web address".into());
     }
@@ -75,9 +99,9 @@ fn listen(step: &FlowStep) -> Result<Option<Listener>, String> {
 
 impl SignIn {
     /// Starts at `first` (the `login` step of an account that needs one, or the first result of the sign-in action).
-    pub fn start(account: &str, first: FlowStep) -> Result<SignIn, String> {
-        let listener = listen(&first)?;
-        Ok(SignIn { account: account.to_string(), step: first, listener })
+    pub fn start(addon: &str, account: &str, first: FlowStep, stored: bool) -> Result<SignIn, String> {
+        let listener = listen(&first, stored)?;
+        Ok(SignIn { addon: addon.to_string(), stored, account: account.to_string(), step: first, listener })
     }
 
     pub fn step(&self) -> &FlowStep {
@@ -108,9 +132,10 @@ impl SignIn {
 
     /// The answer to an `input` step: every declared field checked (a required one is there, a number is a number, a
     /// required checkbox is ticked) and nothing else passes. The problems are in words for the form, one per field.
-    pub fn answer_input(&self, values: &Value) -> Result<FlowAnswer, Vec<String>> {
+    pub fn answer_input(&self, values: &Value) -> Result<Answer, Vec<String>> {
         let FlowStep::Input { fields } = &self.step else { return Err(vec!["this step takes no input".into()]) };
         let mut out = Map::new();
+        let mut secrets = Vec::new();
         let mut problems = Vec::new();
         for f in fields {
             let given = values.get(&f.id).filter(|v| !v.is_null());
@@ -135,12 +160,16 @@ impl SignIn {
                     _ => problems.push(format!("{} must be a number", f.label)),
                 },
                 (_, Some(v)) => match text {
-                    // a password is passed as typed, any other text without the spaces around it
+                    // a password is kept as typed and never sent (EXT-094); any other text goes without the spaces around it
                     Some(t) if f.kind == FieldKind::Password => {
-                        if f.required && t.is_empty() {
+                        if !self.stored {
+                            problems.push(format!("{}: {NOT_STORED}", f.label));
+                        } else if f.required && t.is_empty() {
                             problems.push(format!("{} is required", f.label));
+                        } else if !t.is_empty() {
+                            secrets.push((f.id.clone(), Secret::new(t)));
+                            out.insert(f.id.clone(), stored_marker());
                         }
-                        out.insert(f.id.clone(), json!(t));
                     }
                     Some(t) => {
                         if f.required && t.trim().is_empty() {
@@ -153,7 +182,7 @@ impl SignIn {
             }
         }
         if problems.is_empty() {
-            Ok(FlowAnswer { values: Some(Value::Object(out)), confirmed: true })
+            Ok(Answer { send: FlowAnswer { values: Some(Value::Object(out)), confirmed: true }, secrets })
         } else {
             Err(problems)
         }
@@ -165,13 +194,19 @@ impl SignIn {
     }
 
     /// Waits for the browser's redirect on the loopback listener (a worker thread does this, not the UI): the answer
-    /// carries the `code` and the `redirect_uri` the extension needs. The state in the redirect must be the one the
-    /// host made; anything else is answered with an error page and ignored (EXT-040).
-    pub fn wait_redirect(&self, cancel: &AtomicBool, timeout: Duration) -> Result<FlowAnswer, LoopbackError> {
+    /// keeps the `code` (a secret, EXT-094) and tells the extension that it is stored, with the `redirect_uri` it needs. The
+    /// state in the redirect must be the one the host made; anything else is answered with an error page and ignored (EXT-040).
+    pub fn wait_redirect(&self, cancel: &AtomicBool, timeout: Duration) -> Result<Answer, LoopbackError> {
         let Some(l) = self.listener.as_ref() else { return Err(LoopbackError::Local("this step does not wait for a browser".into())) };
         let (port, state) = (l.loopback.port, l.state.as_str());
         let code = l.loopback.wait(cancel, timeout, &|head| parse_callback(head, port, state))?;
-        Ok(FlowAnswer { values: Some(json!({"code": code, "redirect_uri": l.redirect_uri})), confirmed: true })
+        Ok(Answer { send: FlowAnswer { values: Some(json!({"code": stored_marker(), "redirect_uri": l.redirect_uri})), confirmed: true }, secrets: vec![("code".to_string(), Secret::new(&code))] })
+    }
+
+    /// Keeps the secrets of an answer in the keyring (`shale-addon/<id>/<account>/<field>`), or says why they were not kept;
+    /// blocking, so a worker thread does it before the answer is sent (EXT-094).
+    pub fn keep(&self, secrets: &[(String, Secret)]) -> Result<(), String> {
+        secrets.iter().try_for_each(|(field, value)| credential::store(&self.addon, &self.account, field, value.expose()))
     }
 
     /// The `invoke` params that carry `answer` to the extension (EXT-056).
@@ -195,7 +230,7 @@ impl SignIn {
     /// The extension's result of `sign_in` is the next step. A result that is not a step ends the flow as failed.
     pub fn advance(&mut self, result: &Value) -> Result<(), String> {
         let next: FlowStep = serde_json::from_value(result.clone()).map_err(|e| format!("the add-on's answer is not a sign-in step: {e}"))?;
-        self.listener = listen(&next)?;
+        self.listener = listen(&next, self.stored)?;
         self.step = next;
         Ok(())
     }
@@ -204,7 +239,9 @@ impl SignIn {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extension::accounts::testkit::{self, Script};
     use crate::extension::services::testkit::{host_answering, invoke_with};
+    use shale_source_protocol::{feature, methods};
     use std::io::{Read, Write};
     use std::net::TcpStream;
     use std::sync::atomic::Ordering;
@@ -216,7 +253,7 @@ mod tests {
     fn form() -> SignIn {
         let fields =
             vec![field("user", FieldKind::Text, true), field("password", FieldKind::Password, true), field("port", FieldKind::Number, false), field("agree", FieldKind::Checkbox, true), field("note", FieldKind::Other("x".into()), false)];
-        SignIn::start("acct", FlowStep::Input { fields }).unwrap()
+        SignIn::start("zammad", "acct", FlowStep::Input { fields }, true).unwrap()
     }
 
     fn get(port: u16, target: &str) -> u16 {
@@ -234,16 +271,17 @@ mod tests {
         let s = form();
         assert!(matches!(s.view(), View::Form(f) if f.len() == 5));
         let ok = s.answer_input(&json!({"user": "  ann ", "password": " pw ", "port": "993", "agree": true, "note": "n", "stray": 1})).unwrap();
-        assert_eq!(ok.values.unwrap(), json!({"user": "ann", "password": " pw ", "port": 993.0, "agree": true, "note": "n"}), "text is trimmed, a password is not, a stray value is dropped");
+        assert_eq!(ok.send.values.unwrap(), json!({"user": "ann", "password": {"stored": true}, "port": 993.0, "agree": true, "note": "n"}), "text is trimmed, a password is kept and never sent, a stray value is dropped");
+        assert_eq!(ok.secrets.iter().map(|(f, v)| (f.as_str(), v.expose())).collect::<Vec<_>>(), [("password", " pw ")], "a password is kept as typed");
         let problems = s.answer_input(&json!({"user": " ", "port": "many", "agree": false})).unwrap_err();
         assert_eq!(problems, ["USER is required", "PASSWORD is required", "PORT must be a number", "AGREE must be ticked"]);
         assert_eq!(s.answer_input(&json!({"user": 5, "password": "x", "agree": true})).unwrap_err().len(), 1);
         assert_eq!(s.answer_input(&json!({"user": "u", "password": "", "agree": true})).unwrap_err(), ["PASSWORD is required"], "an empty password is none");
         // the optional fields may be left out; an unticked optional checkbox is false
-        let optional = SignIn::start("a", FlowStep::Input { fields: vec![field("c", FieldKind::Checkbox, false), field("t", FieldKind::Text, false)] }).unwrap();
-        assert_eq!(optional.answer_input(&json!({})).unwrap().values.unwrap(), json!({"c": false}));
+        let optional = SignIn::start("zammad", "a", FlowStep::Input { fields: vec![field("c", FieldKind::Checkbox, false), field("t", FieldKind::Text, false)] }, true).unwrap();
+        assert_eq!(optional.answer_input(&json!({})).unwrap().send.values.unwrap(), json!({"c": false}));
         // a step that takes no input refuses an input answer
-        assert!(SignIn::start("a", FlowStep::Done).unwrap().answer_input(&json!({})).is_err());
+        assert!(SignIn::start("zammad", "a", FlowStep::Done, true).unwrap().answer_input(&json!({})).is_err());
     }
 
     // spec: EXT-056
@@ -251,17 +289,17 @@ mod tests {
     fn ext_056_a_password_is_never_in_what_is_logged() {
         let s = form();
         let answer = s.answer_input(&json!({"user": "ann", "password": "hunter2", "agree": true})).unwrap();
-        let logged = s.loggable(&answer).to_string();
+        let logged = s.loggable(&answer.send).to_string();
         assert!(!logged.contains("hunter2") && logged.contains("***") && logged.contains("ann"), "{logged}");
-        assert_eq!(s.request(&answer).action, "sign_in");
-        assert_eq!(s.request(&answer).params["values"]["user"], json!("ann"));
+        assert_eq!(s.request(&answer.send).action, "sign_in");
+        assert_eq!(s.request(&answer.send).params["values"]["user"], json!("ann"));
         assert_eq!(s.loggable(&FlowAnswer::default()), json!({"confirmed": false}));
     }
 
     // spec: EXT-056, EXT-012
     #[test]
     fn ext_056_every_step_has_a_view_and_an_unknown_step_ends_the_flow() {
-        let at = |step| SignIn::start("a", step).unwrap();
+        let at = |step| SignIn::start("zammad", "a", step, true).unwrap();
         assert_eq!(at(FlowStep::ShowCode { code: "AB".into(), hint: Some("h".into()) }).view(), View::Code { code: "AB".into(), hint: Some("h".into()) });
         assert_eq!(at(FlowStep::ShowQr { data: "q".into() }).view(), View::Qr("q".into()));
         assert_eq!(at(FlowStep::ConfirmEmoji { emoji: vec!["a".into()] }).view(), View::Emoji(vec!["a".into()]));
@@ -277,9 +315,9 @@ mod tests {
     // spec: EXT-056
     #[test]
     fn ext_056_the_browser_step_is_a_web_address_with_the_placeholders_filled_and_the_host_listens() {
-        assert!(SignIn::start("a", FlowStep::OpenUrlAndWait { url: "file:///etc/passwd".into() }).is_err());
-        assert!(SignIn::start("a", FlowStep::OpenUrlAndWait { url: "javascript:alert(1)".into() }).is_err());
-        let s = SignIn::start("a", FlowStep::OpenUrlAndWait { url: "https://idp.example/auth?redirect_uri={redirect_uri}&state={state}".into() }).unwrap();
+        assert!(SignIn::start("zammad", "a", FlowStep::OpenUrlAndWait { url: "file:///etc/passwd".into() }, true).is_err());
+        assert!(SignIn::start("zammad", "a", FlowStep::OpenUrlAndWait { url: "javascript:alert(1)".into() }, true).is_err());
+        let s = SignIn::start("zammad", "a", FlowStep::OpenUrlAndWait { url: "https://idp.example/auth?redirect_uri={redirect_uri}&state={state}".into() }, true).unwrap();
         let View::Browser { url } = s.view() else { panic!("a browser view") };
         let l = s.listener.as_ref().unwrap();
         assert!(url.contains(&format!("redirect_uri=http%3A%2F%2F127.0.0.1%3A{}%2F", l.loopback.port)), "{url}");
@@ -292,14 +330,15 @@ mod tests {
     // spec: EXT-056
     #[test]
     fn ext_056_the_redirect_with_the_hosts_state_gives_the_code_and_a_wrong_state_is_ignored() {
-        let s = SignIn::start("a", FlowStep::OpenUrlAndWait { url: "https://idp.example/auth?s={state}".into() }).unwrap();
+        let s = SignIn::start("zammad", "a", FlowStep::OpenUrlAndWait { url: "https://idp.example/auth?s={state}".into() }, true).unwrap();
         let l = s.listener.as_ref().unwrap();
         let (port, state) = (l.loopback.port, l.state.clone());
         let t = std::thread::spawn(move || (get(port, "/?code=evil&state=wrong"), get(port, &format!("/?code=good%2F1&state={state}"))));
         let answer = s.wait_redirect(&AtomicBool::new(false), Duration::from_secs(10)).unwrap();
         assert_eq!(t.join().unwrap(), (400, 200));
-        assert_eq!(answer.values.unwrap(), json!({"code": "good/1", "redirect_uri": format!("http://127.0.0.1:{port}/")}));
-        assert!(answer.confirmed);
+        assert_eq!(answer.send.values.unwrap(), json!({"code": {"stored": true}, "redirect_uri": format!("http://127.0.0.1:{port}/")}), "the code is kept, the add-on is told it is stored");
+        assert_eq!(answer.secrets.iter().map(|(f, v)| (f.as_str(), v.expose())).collect::<Vec<_>>(), [("code", "good/1")]);
+        assert!(answer.send.confirmed);
         // cancelling and a timeout end the wait
         let cancel = AtomicBool::new(true);
         assert_eq!(s.wait_redirect(&cancel, Duration::from_secs(10)).unwrap_err(), LoopbackError::Cancelled);
@@ -315,7 +354,7 @@ mod tests {
         let (host, _rx) = host_answering("zammad", None, vec![], next);
         let mut s = form();
         let answer = s.answer_input(&json!({"user": "ann", "password": "pw", "agree": true})).unwrap();
-        let params = serde_json::to_value(s.request(&answer)).unwrap();
+        let params = serde_json::to_value(s.request(&answer.send)).unwrap();
         let result = invoke_with(&host, params);
         s.advance(&result).unwrap();
         assert_eq!(s.view(), View::Code { code: "WXYZ".into(), hint: None });
@@ -326,5 +365,63 @@ mod tests {
         assert!(s.advance(&json!("done")).is_err());
         assert!(s.advance(&json!({"step": "open_url_and_wait", "url": "ftp://x"})).is_err());
         assert!(s.finished(), "a refused step leaves the flow where it was");
+    }
+
+    // spec: EXT-094, EXT-018, EXT-019
+    #[test]
+    fn ext_094_a_password_never_reaches_the_add_on_it_is_kept_in_the_keyring_and_the_add_on_is_told_it_is_stored() {
+        let script = Script::new(&[feature::CREDENTIAL_STORED]);
+        let host = testkit::host("ext094signin", &script, None);
+        let fields = vec![field("user", FieldKind::Text, true), field("token", FieldKind::Password, true)];
+        let s = SignIn::start("ext094signin", "acct-1", FlowStep::Input { fields }, true).unwrap();
+        let answer = s.answer_input(&json!({"user": "ann", "token": "tok-PASSWORD-094"})).unwrap();
+        s.keep(&answer.secrets).unwrap();
+        assert_eq!(crate::secrets::addon_secret("ext094signin", "acct-1", "token").unwrap().expose(), "tok-PASSWORD-094", "kept under shale-addon/<id>/<account>/<field>");
+        let params = serde_json::to_value(s.request(&answer.send)).unwrap();
+        testkit::invoke(&host, params);
+        let seen = script.seen(methods::INVOKE);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0]["params"]["values"], json!({"user": "ann", "token": {"stored": true}}), "the add-on got a marker, not the password");
+        assert!(!script.everything().contains("tok-PASSWORD-094"), "{}", script.everything());
+        // a failed keyring keeps nothing and says so; the answer is then not sent
+        crate::secrets::pretend_no_keyring(true);
+        let kept = s.keep(&answer.secrets);
+        crate::secrets::pretend_no_keyring(false);
+        assert!(kept.unwrap_err().contains("no system keyring"));
+    }
+
+    // spec: EXT-094, EXT-056
+    #[test]
+    fn ext_094_the_oauth_code_is_kept_in_the_keyring_and_never_sent_to_the_add_on() {
+        let script = Script::new(&[feature::CREDENTIAL_STORED]);
+        let host = testkit::host("ext094oauth", &script, None);
+        let s = SignIn::start("ext094oauth", "acct-2", FlowStep::OpenUrlAndWait { url: "https://idp.example/auth?s={state}".into() }, true).unwrap();
+        let l = s.listener.as_ref().unwrap();
+        let (port, state) = (l.loopback.port, l.state.clone());
+        let t = std::thread::spawn(move || get(port, &format!("/?code=code-OAUTH-094&state={state}")));
+        let answer = s.wait_redirect(&AtomicBool::new(false), Duration::from_secs(10)).unwrap();
+        assert_eq!(t.join().unwrap(), 200);
+        s.keep(&answer.secrets).unwrap();
+        assert_eq!(crate::secrets::addon_secret("ext094oauth", "acct-2", "code").unwrap().expose(), "code-OAUTH-094");
+        testkit::invoke(&host, serde_json::to_value(s.request(&answer.send)).unwrap());
+        let sent = script.everything();
+        assert!(!sent.contains("code-OAUTH-094") && sent.contains("\"code\":{\"stored\":true}") && sent.contains("redirect_uri"), "{sent}");
+    }
+
+    // spec: EXT-094
+    #[test]
+    fn ext_094_an_add_on_that_did_not_negotiate_credential_stored_is_sent_no_secret_in_any_form() {
+        let fields = vec![field("user", FieldKind::Text, true), field("token", FieldKind::Password, true)];
+        let s = SignIn::start("old", "a", FlowStep::Input { fields }, false).unwrap();
+        let problems = s.answer_input(&json!({"user": "ann", "token": "hunter2"})).unwrap_err();
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].starts_with("TOKEN:") && problems[0].contains("credential-stored") && !problems[0].contains("hunter2"), "{problems:?}");
+        // a form with no password still passes, and a browser step is refused before a port is opened
+        let plain = SignIn::start("old", "a", FlowStep::Input { fields: vec![field("user", FieldKind::Text, true)] }, false).unwrap();
+        assert!(plain.answer_input(&json!({"user": "ann"})).is_ok());
+        let e = SignIn::start("old", "a", FlowStep::OpenUrlAndWait { url: "https://idp.example/auth".into() }, false).err().unwrap();
+        assert!(e.contains("credential-stored"), "{e}");
+        let mut at_form = SignIn::start("old", "a", FlowStep::Done, false).unwrap();
+        assert!(at_form.advance(&json!({"step": "open_url_and_wait", "url": "https://idp.example/auth"})).is_err() && at_form.finished(), "the flow stays where it was");
     }
 }

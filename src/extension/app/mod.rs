@@ -9,20 +9,29 @@
 //! * [`requires`]: the vault's `requires` list and the "needs add-on X" model (EXT-088, EXT-029).
 //! * [`settings`]: the settings sections of the installed add-ons, from their manifests (EXT-089, EXT-048).
 //! * [`grant`]: the write grant of an add-on in a vault, as the page shows it (EXT-033).
+//! * [`accounts`] (methods of [`AddonsApp`]), [`scheduler`] and [`device`]: the accounts of the add-ons, the form of one, and the
+//!   host's scheduler that runs their syncs on the one computer that syncs the vault (EXT-104, EXT-105, #1020).
 //! * [`wired`]: what a running add-on reports (its index, notifications, long tasks and caches) reaches the search, the
 //!   notification bus, the busy list and the data usage, through registries that grow while the app runs (EXT-091).
 //!
 //! Nothing here draws (`settings/addons.rs` does) and nothing blocks the UI thread: a host answers from its own threads and
 //! calls the waker when its status changes.
 
+mod accounts;
+mod device;
 pub mod grant;
 pub mod page;
 pub mod requires;
+pub mod scheduler;
 mod wired;
+
+pub use accounts::AddonAccounts;
 
 pub use wired::Post;
 pub mod settings;
 
+#[cfg(test)]
+mod accounts_tests;
 #[cfg(test)]
 pub(crate) mod testkit;
 #[cfg(test)]
@@ -30,8 +39,10 @@ mod tests;
 #[cfg(test)]
 mod wired_tests;
 
+use super::accounts::form::Form;
 use super::host::{Config, Host, Pending, Status};
 use super::launch::{Launcher, ProcessLauncher};
+use super::net::NetService;
 use super::package::installer::{installer, Installer, Kind, Shipped};
 use super::package::plain_id;
 use super::package::store::Store;
@@ -41,11 +52,13 @@ use super::supervise::Timing;
 use crate::busy::Busy;
 use crate::chat::Waker;
 use crate::update::kind::Os;
-use serde_json::json;
+use scheduler::Scheduler;
+use serde_json::{json, Value};
 use shale_source_protocol::{methods, Capabilities};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wired::Wired;
 
@@ -133,6 +146,10 @@ struct Running {
     /// The ping of the last check that waits for its answer.
     ping: Option<Pending>,
     check: Option<Check>,
+    /// The connection service of this add-on (EXT-062): the accounts' connections are made from it.
+    net: Arc<NetService>,
+    /// The accounts the add-on was told last: the list as the settings file held it (none: not told yet).
+    registered: Option<Option<Value>>,
 }
 
 /// The add-ons of the window.
@@ -147,12 +164,18 @@ pub struct AddonsApp {
     pub missing_views: BTreeSet<String>,
     /// The settings sections of the installed add-ons (EXT-089).
     pub settings: settings::Settings,
+    /// The form of the account that is added or edited on Settings → Add-ons (EXT-104).
+    form: Option<Form>,
+    /// The syncs of the accounts (EXT-105).
+    scheduler: Scheduler,
+    /// The computers that sync the add-ons of the open vault, with the vault's folder (EXT-105).
+    devices: Option<(PathBuf, device::Devices)>,
 }
 
 impl AddonsApp {
     pub fn new(env: Env) -> AddonsApp {
         let settings = settings::Settings::load(env.installer.as_ref());
-        AddonsApp { env, hosts: BTreeMap::new(), wired: BTreeMap::new(), busy: Busy::default(), missing_views: BTreeSet::new(), settings }
+        AddonsApp { env, hosts: BTreeMap::new(), wired: BTreeMap::new(), busy: Busy::default(), missing_views: BTreeSet::new(), settings, form: None, scheduler: Scheduler::default(), devices: None }
     }
 
     /// The window's busy list: the long tasks that add-ons report are listed in it. Set before the first [`AddonsApp::pump`].
@@ -223,9 +246,13 @@ impl AddonsApp {
         let mut config = Config::new(id, waker.clone());
         config.allow_experimental = self.env.allow_experimental;
         config.timing = self.env.timing.clone();
+        // the host serves the accounts' features (EXT-094, EXT-104, EXT-105) and answers `http/request` for its accounts (EXT-062)
+        config.features = super::accounts::FEATURES.iter().map(|f| (*f).to_string()).collect();
+        let net = Arc::new(NetService::new());
+        config.net = Some(Arc::clone(&net));
         let host = Host::new(config, launcher).map_err(|e| format!("{name} could not be started: {e}"))?;
         host.ensure_started();
-        self.hosts.insert(id.to_string(), Running { host, announced: false, ping: None, check: None });
+        self.hosts.insert(id.to_string(), Running { host, announced: false, ping: None, check: None, net, registered: None });
         Ok(())
     }
 

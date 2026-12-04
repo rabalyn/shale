@@ -32,7 +32,6 @@ pub mod panels;
 pub mod propose;
 #[cfg(test)]
 pub mod sign_in;
-#[cfg(test)]
 pub mod spool;
 #[cfg(test)]
 pub mod state;
