@@ -19,9 +19,9 @@ from Zammad; it never writes to it. Back to [[Start here]]; every setting is in 
    (`https://…`), the token and, if you do not want `Zammad-Tickets`, a folder name below the addons folder of the vault (`addons/` unless you changed it in Settings → Vault). The token goes
    to the system
 keyring (never to a file: without a keyring Shale tells you so and does not save it). If your organisation has a user ID that both Zammad and your own contacts carry, name the two
-   places in **User ID attribute (Zammad)** (a custom attribute of the Zammad user, such as `employee_id`) and **User ID
-   property (own contacts)** (a property of your contact notes): the matching below tries it first. Leave both empty to match by
-   address and name only.
+   places: **User ID attribute** here in the account (a custom attribute of the Zammad user, such as `employee_id`), and in
+   **Settings → Vault → Address books** the **ID property** of your own address book (a property of your contact notes). The matching
+   below tries it first. Leave both empty to match by address and name only.
 
 3. Add at least one **query**. Only tickets that a query finds are synced: there is no "everything I can see".
    A query is written the way you write it in Zammad's search box, for example `tags:vpn`,
@@ -105,7 +105,7 @@ A person can be in your own address book (the first one of Settings → Vault �
 After every sync, and again when you change a note of your own address book, Shale looks for the own contact of each Zammad
 contact, in this order, the first step that finds anything deciding, upper and lower case ignored:
 
-1. the **organisation's user ID**, when the account names the two places (User ID attribute and User ID property),
+1. the **organisation's user ID**, when the two places are named (the account's User ID attribute and the ID property of your own address book),
 2. **any e-mail address** of the Zammad contact (`email`, `emails`) that is in the own note,
 3. the **full name** (the note's file name or its `name` property; `Müller, Hans` is read as `Hans Müller`).
 

@@ -282,3 +282,21 @@ h. **Step 4, Zammad as the first add-on (#1020): the owner's twelve decisions.**
    (12) The helper ships next to the `shale` binary, crate `crates/shale-addon-<id>/`, package
    `shale-addon-<id>`, binary `shale-source-<id>` (EXT-106). Vault state and the scheduler are EXT-103
    and EXT-105.
+i. **Family layouts and contacts (#1049, #1017, #1020), decided 2026-12-04.** The Zammad contacts move with
+   Zammad into the add-on, and the add-on needs more than one kind of note for it. Rows: EXT-111 to EXT-117.
+   (1) A manifest declares **several note layouts**, each a **family** with its own folder, identity,
+   hash, frozen and owned keys and dating; `note_layout` stays as the main family so nothing existing
+   changes, and the protocol feature `vault-families` carries the rest (EXT-111, EXT-112).
+   (2) The **host** turns a reference to a note of a family into a link, when exactly one note matches, at
+   the time it writes the note that holds the link; the add-on never sees a path (EXT-113, ZAM-056).
+   (3) A family may be an **address book**: the host adds the book once and checks its folder on every use;
+   no import and no add-on writes the keys of the matching (EXT-114, ZAM-060, ZAM-067).
+   (4) **Matching is generic host code**, run after each add-on run and when an own note changes, on the
+   computer that syncs; `user_id_field` is a field of the add-on's account, `own_id_property` is the
+   `id_property` of an own address book, because the own notes belong to the person and to every source
+   of contacts, not to one add-on (EXT-115, ZAM-063 to ZAM-065).
+   (5) The **host makes every text an add-on proposes inert** (SEC-041, SEC-042): add-ons are untrusted,
+   and the check lives once in the host, not in each crate (EXT-116). A retired or anonymized note loses
+   its links to the add-on's family notes in the host (EXT-117).
+   Why not a second add-on for the contacts: the contacts and the tickets share one account, one token and
+   one sync run, and decision d forbids one add-on to depend on another.
