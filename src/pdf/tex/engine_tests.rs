@@ -269,3 +269,16 @@ fn a_file_that_tex_could_not_find_is_traced_to_the_package_of_the_list_that_brin
     assert_eq!(package_of_file("main.aux"), None);
     assert!(BOARD_NEEDS.iter().all(|p| CHECKED.iter().any(|(c, _)| c == p)), "what a board needs is looked for by detection, or the dialog could not know it is missing");
 }
+
+// spec: SEC-083
+#[test]
+fn sec_083_the_path_of_a_tex_run_has_no_empty_or_relative_entry() {
+    let dir = test_dir::TestDir::new("tex-path");
+    let (bin, other) = (dir.join("bin"), dir.join("other"));
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    let mut dirty = other.clone().into_os_string();
+    dirty.push(format!("{sep}{sep}.{sep}texlive{sep}"));
+    dirty.push(other.as_os_str());
+    let path = path_with_in(&bin, &dirty);
+    assert_eq!(std::env::split_paths(&path).collect::<Vec<_>>(), vec![bin, other.clone(), other], "the engine's folder first, the absolute entries after it, nothing else");
+}
