@@ -13,14 +13,13 @@
 //!
 //! Shale itself registers no section (its settings are typed fields of `Config`); an extension
 //! host registers the sections of the extensions it runs. Nothing starts an extension yet
-//! (EXT-001), so the registration (`register`) is built by the tests only.
+//! (EXT-001), so this whole module is built by the tests only (`main.rs`), and the app writes the
+//! tables of `addons` as it read them, without a section. When a host runs, the module becomes part
+//! of the app and the manifest's `settings_schema` is turned into a section there.
 
-use crate::registry::{Key, Registry};
+use crate::registry::{Error, Key, Registry};
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
-
-#[cfg(test)]
-use crate::registry::Error;
 
 /// What a field holds.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,7 +69,6 @@ pub struct Section {
     pub fields: Vec<Field>,
 }
 
-#[cfg(test)]
 impl Section {
     /// A section of the addon `addon`; a field name that is not valid or is there twice, a default that
     /// does not fit its kind, a range that is empty, a choice without words or a missing description is refused.
@@ -93,7 +91,13 @@ impl Section {
                 Kind::Choice(words) if words.is_empty() => return bad("has no choice"),
                 _ => {}
             }
-            if f.fix(Some(&f.default)) != f.default {
+            let fits = match (&f.kind, &f.default) {
+                (Kind::Bool, Value::Bool(_)) | (Kind::Text, Value::String(_)) => true,
+                (Kind::Int { .. }, Value::Number(n)) => n.as_i64().is_some(),
+                (Kind::Choice(words), Value::String(s)) => words.contains(s),
+                _ => false,
+            };
+            if !fits || f.fix(Some(&f.default)) != f.default {
                 return bad("has a default that does not fit it");
             }
         }
@@ -102,7 +106,6 @@ impl Section {
 }
 
 /// Add a section to a registry; one of an addon that has a section already is refused.
-#[cfg(test)]
 pub fn register(reg: &mut Registry<Section>, section: Section) -> Result<(), Error> {
     let key = section.key.clone();
     reg.register(key, section)?;
