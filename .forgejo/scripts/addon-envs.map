@@ -2,6 +2,6 @@
 # One line per add-on crate whose env suite stays in `tests/<stack>-env/`:
 #   <id> <env dir, with a trailing slash> <suite name as in env-tests.sh> [<nextest filterset of the add-on's host-side tests in `shale`>]
 # The crate is `crates/shale-addon-<id>/`. A change only in the crate and these dirs tests only that crate and suite.
-# No add-on crate exists yet; the first line comes with Zammad (#1020):
-#   zammad tests/zammad-env/ zammad::env_tests package(shale) & test(/^addon_zammad::/)
-# (the filterset is the rest of the line; `shale` dev-depends on the add-on and runs it in process and as the helper, EXT-109)
+# Zammad (#1020): the suite `zammad::env_tests` of `tests/zammad-env/` (the host-side tests of the add-on, which `shale`
+# dev-depends on and runs in process and as the helper, EXT-109, are the module `addon_zammad` of the `shale` crate).
+zammad tests/zammad-env/ zammad::env_tests package(shale) & test(/^addon_zammad::/)

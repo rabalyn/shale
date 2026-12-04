@@ -219,7 +219,8 @@ fn build_054_build_056_the_real_workspace_follows_the_addon_crate_rules() {
     // the map of env dirs (BUILD-054) names only add-on crates that exist and env dirs that exist
     let map = fs::read_to_string(root().join(".forgejo/scripts/addon-envs.map")).unwrap();
     for line in map.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-        let [id, dir, suite] = line.split_whitespace().collect::<Vec<_>>()[..] else { panic!("a map line is `<id> <env dir> <suite>`: {line}") };
+        // (`<id> <env dir> <suite>` and, optionally, the rest of the line: the filterset of the host-side tests in `shale`)
+        let [id, dir, suite, ..] = line.split_whitespace().collect::<Vec<_>>()[..] else { panic!("a map line is `<id> <env dir> <suite> [<filterset>]`: {line}") };
         assert!(crates.iter().any(|(_, m)| m.name == format!("{ADDON_PREFIX}{id}")), "the map names the add-on {id}, which has no crate");
         assert!(dir.ends_with('/') && root().join(dir).is_dir(), "the map names the env dir {dir} of {id}, which does not exist (or lacks its trailing slash)");
         assert!(!suite.is_empty());
