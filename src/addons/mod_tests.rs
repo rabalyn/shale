@@ -22,9 +22,9 @@ fn addon_001_the_addons_folder_is_a_vault_setting_that_defaults_to_addons_and_is
     assert_eq!(again.settings.addons_folder, "Quellen");
 }
 
-// spec: ADDON-037
+// spec: ADDON-039
 #[test]
-fn addon_037_the_two_global_folders_are_converted_once_at_start_a_nested_value_becomes_its_last_name_and_the_default_stays() {
+fn addon_039_the_two_global_folders_are_converted_once_at_start_a_nested_value_becomes_its_last_name_and_the_default_stays() {
     use crate::config::Config;
     let old = "version = 3\nchat_archive_folder = \"Archive/Chat\"\n\n[clipper]\nfolder = \"/Old/webclipper/\"\nrev = 4\n";
     let (c, newer) = Config::parse_text(old).unwrap();

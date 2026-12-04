@@ -5,7 +5,7 @@
 //!
 //! A note is found **by type** wherever it lies: `chat-*`, `social-post`, a `web-clip` with a `url`, an
 //! `email` or `event` with the mark `imported` (IMP-076). **No global setting names an old folder** (the
-//! chat archive and clip folders are always below the addons folder, ADDON-037); only the saved posts have
+//! chat archive and clip folders are always below the addons folder, ADDON-039); only the saved posts have
 //! an old folder, the one of the vault's own `last_social_folder`. Never found: anything in the person's own folders (the people folder,
 //! `z_media/`, ADDON-015), anything already below the addons folder, hidden folders, and Zammad
 //! (ADDON-029). A mail or event without the mark, or in the Import dialog's folder, is the person's own.
@@ -106,7 +106,7 @@ struct Found {
     data_value: String,
 }
 
-/// The folders the notes of a source go to, relative to the addons folder: the global settings, as they are (ADDON-037).
+/// The folders the notes of a source go to, relative to the addons folder: the global settings, as they are (ADDON-039).
 struct Values {
     chat: String,
     clips: String,
@@ -124,7 +124,7 @@ fn setting_value(source: Source, value: &str) -> String {
 fn classify(values: &Values, fm: &[(String, Vec<String>)]) -> Option<Found> {
     let kind = front(fm, "type")?;
     if kind.starts_with("chat-") {
-        // the room's folder comes from the note's own account and room: no old chat folder is known (ADDON-037)
+        // the room's folder comes from the note's own account and room: no old chat folder is known (ADDON-039)
         let part = |k: &str, fallback: &str| front(fm, k).map(|v| v.trim_start_matches('@').to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| fallback.to_string());
         let room = rel_to_string(&crate::chat::archive::room_dir(Path::new(""), &part("account", "account"), &part("room", "room")));
         return Some(Found { source: Source::Chat, notes_value: format!("{}/{room}", values.chat), data_value: values.chat.clone() });
@@ -158,7 +158,7 @@ pub fn make(vault: &Vault, inputs: &Inputs) -> Plan {
     };
     // the one source with an old folder of the vault: the posts, in the folder named by the last saved post (or `Social`); it takes
     // its posts by their type. The mail import has none (the dialog's folder is the person's own), and neither have the chat archive
-    // and the clips (global settings, always below the addons folder, ADDON-037).
+    // and the clips (global settings, always below the addons folder, ADDON-039).
     want(Source::SocialImport, if inputs.social.trim().is_empty() { crate::source_folders::SOCIAL_FOLDER } else { &inputs.social });
     let values = Values { chat: setting_value(Source::Chat, &inputs.chat), clips: setting_value(Source::Clips, inputs.clips.as_deref().unwrap_or("")) };
 

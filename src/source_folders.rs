@@ -9,7 +9,7 @@
 //! move of existing vaults has run, the folder the vault's own settings name today (the Zammad folders and the
 //! saved posts' folder, vault-relative, outside the addons folder) is listed too. **The two global
 //! settings, the chat archive folder and the clip folder, are always below the addons folder** and name no old
-//! vault folder (ADDON-037): a vault not moved yet finds its old chat and clip notes by type only.
+//! vault folder (ADDON-039): a vault not moved yet finds its old chat and clip notes by type only.
 //!
 //! A person's own folders are never in it: the notes of their own address book (the people folder)
 //! and `z_media/` are theirs (ADDON-015). **Imported mails and events are not found by a folder**
@@ -53,7 +53,7 @@ pub struct SourceFolder {
 /// The source folders of the vault `vdata` is the data of, from its settings and the global ones,
 /// in a fixed order, each folder once (the first source that names it wins). For every source
 /// the folder below the addons folder comes first, then the folder the setting names today
-/// outside it (until the move has run, ADDON-019, ADDON-027; not for the global chat and clip settings, ADDON-037). A folder that is not a usable vault folder
+/// outside it (until the move has run, ADDON-019, ADDON-027; not for the global chat and clip settings, ADDON-039). A folder that is not a usable vault folder
 /// (empty, `..`, absolute, a name a platform cannot hold) is left out, and so is one that is the
 /// person's own (the people folder, `z_media/`, ADDON-015). Reads settings only; the disk is
 /// touched only to tell whether the clip vault is this one.
@@ -75,7 +75,7 @@ pub fn source_folders(vdata: &VaultData, config: &Config) -> Vec<SourceFolder> {
             push(folder, source);
         }
     };
-    // the chat archive and clip folders are global and always below the addons folder: no vault reads them as an old vault folder (ADDON-037)
+    // the chat archive and clip folders are global and always below the addons folder: no vault reads them as an old vault folder (ADDON-039)
     add(&config.chat_archive_folder, Source::Chat, false);
     add(ZAMMAD_TICKETS, Source::ZammadTickets, true);
     for e in &config.zammad_accounts {
@@ -156,7 +156,7 @@ mod tests {
     fn nav_076_the_default_settings_name_the_chat_the_zammad_and_the_social_folders_and_not_the_people_folder() {
         let dir = test_dir::TestDir::new("srcfolders-default");
         let list = source_folders(&data(&dir), &Config::default());
-        // the chat folder is below the addons folder only (ADDON-037); the others are listed outside it as well until the move
+        // the chat folder is below the addons folder only (ADDON-039); the others are listed outside it as well until the move
         let want: Vec<(String, Source)> = [(format!("{}/Chat", crate::addons::DEFAULT_FOLDER), Source::Chat)]
             .into_iter()
             .chain(both("Zammad-Tickets", Source::ZammadTickets))
@@ -199,7 +199,7 @@ mod tests {
         config.clipper.change(dir.to_path_buf(), "Clips".into());
         let with_clips = source_folders(&vdata, &config);
         assert!(with_clips.contains(&SourceFolder { folder: "addons/Clips".into(), source: Source::Clips }));
-        assert!(!with_clips.iter().any(|f| f.folder == "Clips" || f.folder == "Chat"), "the two global settings name no old vault folder (ADDON-037): {with_clips:?}");
+        assert!(!with_clips.iter().any(|f| f.folder == "Clips" || f.folder == "Chat"), "the two global settings name no old vault folder (ADDON-039): {with_clips:?}");
     }
 
     // spec: NAV-076

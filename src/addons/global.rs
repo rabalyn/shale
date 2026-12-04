@@ -1,4 +1,4 @@
-//! The two global source settings, the chat archive folder and the web clipper's clip folder (ADDON-037, #1015).
+//! The two global source settings, the chat archive folder and the web clipper's clip folder (ADDON-039, #1015).
 //!
 //! Before the addons folder (#890) both named a vault-relative folder; now both are **relative to the addons folder** of
 //! the vault. They are global and the move of existing vaults runs per vault, so they are converted **once, at the first start
@@ -17,7 +17,7 @@ pub fn addons_relative(value: &str) -> String {
     }
 }
 
-/// Migration 3 → 4 of the settings file (ADDON-037): `chat_archive_folder` and `clipper.folder` become the last folder name
+/// Migration 3 → 4 of the settings file (ADDON-039): `chat_archive_folder` and `clipper.folder` become the last folder name
 /// of their old value. It runs once, because the file then says version 4.
 pub fn convert_json(json: &mut Map<String, Value>) {
     if let Some(Value::String(chat)) = json.get_mut("chat_archive_folder") {

@@ -470,7 +470,7 @@ pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
 
 #[cfg(test)]
 thread_local! {
-    /// How many times [`Vault::rescan`] ran on this thread, for the tests that bound it (ADDON-036).
+    /// How many times [`Vault::rescan`] ran on this thread, for the tests that bound it (ADDON-038).
     pub(crate) static RESCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -478,7 +478,7 @@ thread_local! {
 /// that resolved with the file it must point to after the change.
 type RewritePlan = (PathBuf, String, Vec<(LinkSpan, PathBuf)>);
 
-/// The links of a vault noted before a batch of moves ([`Vault::link_snapshot`], ADDON-036).
+/// The links of a vault noted before a batch of moves ([`Vault::link_snapshot`], ADDON-038).
 pub struct LinkSnapshot(Vec<RewritePlan>);
 
 /// Does a link target start with `./` or `../` (relative to the linking note)?
@@ -1893,13 +1893,13 @@ impl Vault {
     }
 
     /// The links of the vault as they are now, to be rewritten after a batch of moves ([`Vault::move_only`],
-    /// [`Vault::finish_moves`], ADDON-036): taken before the first file moves.
+    /// [`Vault::finish_moves`], ADDON-038): taken before the first file moves.
     pub fn link_snapshot(&self) -> LinkSnapshot {
         LinkSnapshot(self.plan_rewrites(&|_| None))
     }
 
     /// Move the file or folder `from` to `to` on disk, never replacing anything, and touch nothing else: no scan, no link
-    /// rewritten, the index stays as it was. The caller ends the batch with [`Vault::finish_moves`] (ADDON-036).
+    /// rewritten, the index stays as it was. The caller ends the batch with [`Vault::finish_moves`] (ADDON-038).
     pub fn move_only(&mut self, from: &Path, to: &Path) -> io::Result<()> {
         self.abs_checked(from)?;
         self.abs_checked(to)?;
@@ -1915,7 +1915,7 @@ impl Vault {
     /// End a batch of [`Vault::move_only`] calls: scan the vault once, then rewrite, in one pass with the routine of
     /// VAULT-016, every link of the `snapshot` that pointed at a path of `moves` (from, to) so it points at the new place, and
     /// let the formula SVGs follow their notes (VAULT-049). What a link looked like and where it pointed was noted before the
-    /// first move, so this is the same result as one rename after the other with one scan, not one per file (ADDON-036).
+    /// first move, so this is the same result as one rename after the other with one scan, not one per file (ADDON-038).
     pub fn finish_moves(&mut self, mut snapshot: LinkSnapshot, moves: &[(PathBuf, PathBuf)], update_links: bool) -> LinkUpdate {
         let map: HashMap<&Path, &Path> = moves.iter().map(|(f, t)| (f.as_path(), t.as_path())).collect();
         let formulas = self.formulas_to_follow(&|p| map.get(p).map(|t| t.to_path_buf()));
@@ -1942,7 +1942,7 @@ impl Vault {
         done
     }
 
-    /// After an interrupted batch of moves (ADDON-036): rewrite the links that name a path of `done` (from, to) by that old path, so they
+    /// After an interrupted batch of moves (ADDON-038): rewrite the links that name a path of `done` (from, to) by that old path, so they
     /// point at the file that is at `to` now. A red link names an old place literally (a path from the vault's top, or one relative to
     /// the note's old folder, as the note may have moved too); a link that still resolves to a `from` that is still a file (a copy was made, its
     /// original not removed yet) goes to `to` as well. Two files of one name in different old folders are told apart, which the repair by file name

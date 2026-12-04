@@ -2,7 +2,7 @@
 //!
 //! What counts as personal data: the files in the folders of Shale's default ignore rules (everything below the addons
 //! folder, the address books, and the old source folders of a vault not moved yet, ADDON-019) and the notes of a type that
-//! SITE-056 calls private (`email`, `person`, `post`, `zammad-ticket`, …). A saved chat is known by its folder below the addons folder; **a chat note (`chat-*`) outside every private folder is held by its type** (ADDON-037: a vault not moved yet may have its chats anywhere, since no setting names an old chat folder).
+//! SITE-056 calls private (`email`, `person`, `post`, `zammad-ticket`, …). A saved chat is known by its folder below the addons folder; **a chat note (`chat-*`) outside every private folder is held by its type** (ADDON-039: a vault not moved yet may have its chats anywhere, since no setting names an old chat folder).
 //! A note dragged out of the addons folder is held by its type (ADDON-025). A file the person turned the rule off for, or that was committed before the rule, would reach
 //! the remote with the next push; the sync holds it back (it does not commit it) or, when it is committed already,
 //! does not push, and lists it. The person chooses **exclude** (an ignore rule, SYNC-088) or **push anyway (I
@@ -91,7 +91,7 @@ fn in_folder(path: &str, folder: &str) -> bool {
 
 /// The note types the push check knows by their type: SITE-056's private types without the chats. A saved chat below the
 /// addons folder is known by its folder (SYNC-089); one outside every private folder is held by its `chat-*` type (see `classify`,
-/// ADDON-037).
+/// ADDON-039).
 const KINDS: [&str; 6] = ["email", "event", "post", "social-post", "person", "zammad-ticket"];
 
 /// How much of a note is read to find its type.
@@ -119,7 +119,7 @@ fn classify(git: &Git, vault: &Path, folders: &[String], path: &str, blob: &str,
     };
     // a cut in the middle of a character is harmless: only the front matter is read for the type
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]);
-    // (the folders were looked at first: a chat note that gets here lies outside them, in a vault not moved yet, ADDON-037)
+    // (the folders were looked at first: a chat note that gets here lies outside them, in a vault not moved yet, ADDON-039)
     if let Some(t) = crate::site_export::rules::note_type(&head).filter(|t| KINDS.contains(&t.as_str()) || t.starts_with("chat-")) {
         return Some(Why::Kind(t));
     }

@@ -716,7 +716,7 @@ impl Versioned for Config {
             1 => move_font_size(json),
             // 2 → 3: the recent list became the known vaults (CFG-075).
             2 => crate::known_vaults::migrate_recent(json),
-            // 3 → 4: the chat archive folder and the clip folder became relative to the addons folder (ADDON-037).
+            // 3 → 4: the chat archive folder and the clip folder became relative to the addons folder (ADDON-039).
             3 => crate::addons::global::convert_json(json),
             _ => unreachable!("no migration from version {from}"),
         }

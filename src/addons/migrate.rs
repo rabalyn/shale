@@ -7,7 +7,7 @@
 //! - this file runs the plan: each note to `<source>/<YYYY>/<MM>/`, each file to `<source>/data/<YYYY>/<MM>/<note> files/`,
 //!   a file another note embeds copied, never an overwrite (DATA-013), a failed step named and tried again. The files move
 //!   one by one, each with its line in the journal, and the vault is scanned and **every link rewritten once at the end** with the
-//!   routine of rename (VAULT-013, VAULT-016), not once per note (ADDON-036). A crash before that pass leaves red path links that the
+//!   routine of rename (VAULT-013, VAULT-016), not once per note (ADDON-038). A crash before that pass leaves red path links that the
 //!   next run repairs first.
 //!
 //! The run is a function of the vault's folder ([`run`]), made for a background job (JOB-001): it
@@ -43,9 +43,9 @@ pub const COMMIT_SUBJECT: &str = "Move source folders into addons/";
 #[derive(Clone, Debug)]
 pub struct Inputs {
     pub settings: VaultSettings,
-    /// `chat_archive_folder`: always below the addons folder, never an old vault folder (ADDON-037).
+    /// `chat_archive_folder`: always below the addons folder, never an old vault folder (ADDON-039).
     pub chat: String,
-    /// The web clipper's folder below the addons folder, when the clip target is this vault (ADDON-037).
+    /// The web clipper's folder below the addons folder, when the clip target is this vault (ADDON-039).
     pub clips: Option<String>,
     /// The folder of the last saved post (`last_social_folder`), vault-relative until the move.
     pub social: String,
@@ -160,7 +160,7 @@ pub fn run(root: &Path, inputs: &Inputs, skip: &HashSet<PathBuf>, cancel: &Cance
     if !left.done.is_empty() || !left.copies.is_empty() {
         repair_links(&mut vault, &left.done, &left.copies);
     }
-    // the links as they are before the first file moves; the one pass at the end rewrites them (ADDON-036)
+    // the links as they are before the first file moves; the one pass at the end rewrites them (ADDON-038)
     let snapshot = vault.link_snapshot();
     let mut batch = Batch::default();
     // the files that the last run could not move, with the notes that did: tried again first
@@ -204,7 +204,7 @@ pub fn run(root: &Path, inputs: &Inputs, skip: &HashSet<PathBuf>, cancel: &Cance
     }
     finish(&mut vault, snapshot, batch, &mut report);
     // the old folder of a source that has one (the saved posts), once nothing of it is left outside the addons folder; the chat
-    // and clip settings are global and always below the addons folder, so they name no old folder (ADDON-037)
+    // and clip settings are global and always below the addons folder, so they name no old folder (ADDON-039)
     let after = plan::make(&vault, inputs);
     for old in &plan.olds {
         if after.items.iter().any(|i| i.source == old.source) {
@@ -224,7 +224,7 @@ pub fn run(root: &Path, inputs: &Inputs, skip: &HashSet<PathBuf>, cancel: &Cance
     Ok(report)
 }
 
-/// What the run moved on disk and has not told the links of yet (ADDON-036).
+/// What the run moved on disk and has not told the links of yet (ADDON-038).
 #[derive(Default)]
 struct Batch {
     /// Notes and files that changed their path: (from, to). Every link to `from` is made to point at `to`.
@@ -236,7 +236,7 @@ struct Batch {
 }
 
 /// The one pass after the files moved: scan the vault once, rewrite every link to a moved note or file (VAULT-016), point the moved
-/// notes at the copies of the files others embed, and only then remove the originals of files that crossed a mount (ADDON-036).
+/// notes at the copies of the files others embed, and only then remove the originals of files that crossed a mount (ADDON-038).
 fn finish(vault: &mut Vault, snapshot: LinkSnapshot, batch: Batch, report: &mut Report) {
     if batch.moves.is_empty() && batch.copies.is_empty() && batch.removals.is_empty() {
         return;
@@ -267,7 +267,7 @@ fn finish(vault: &mut Vault, snapshot: LinkSnapshot, batch: Batch, report: &mut 
 }
 
 /// After an interrupted run (the files moved, the links may not have followed): every link that names a moved path by its old place is
-/// pointed at the new place with the journal's pairs, so two files of the same name in different notes keep their own (ADDON-036); what is
+/// pointed at the new place with the journal's pairs, so two files of the same name in different notes keep their own (ADDON-038); what is
 /// still red then is fixed with the file's name (LINK-012), as the window does when it opens such a note.
 /// A file that crossed a mount (copied, checked, `done` written, original not removed yet) has both places after a crash: once its
 /// links point at the copy and the bytes are the same, the original is removed here, as the run would have done. A file that was copied
@@ -440,7 +440,7 @@ fn rename_is_forced_to_fail() -> bool {
 
 #[cfg(test)]
 thread_local! {
-    /// A test stops the run after the files moved and before the links are rewritten, as a crash would (ADDON-036).
+    /// A test stops the run after the files moved and before the links are rewritten, as a crash would (ADDON-038).
     pub(super) static CRASH_BEFORE_LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 

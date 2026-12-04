@@ -25,7 +25,7 @@ fn there(root: &Path, rel: &str) -> bool {
 }
 
 fn inputs() -> Inputs {
-    // the two global settings are below the addons folder, whatever folder the old notes lie in (ADDON-037)
+    // the two global settings are below the addons folder, whatever folder the old notes lie in (ADDON-039)
     Inputs { settings: VaultSettings::default(), chat: "Chat".into(), clips: Some("webclipper".into()), social: String::new() }
 }
 
@@ -231,9 +231,9 @@ fn addon_021_a_note_found_by_its_type_outside_every_folder_goes_to_the_source_an
     assert!(r.forget_import_folders);
 }
 
-// spec: ADDON-037, ADDON-019, SYNC-089
+// spec: ADDON-039, ADDON-019, SYNC-089
 #[test]
-fn addon_037_a_vault_not_moved_yet_with_a_folder_named_like_the_global_chat_folder_keeps_it_and_its_chat_notes_are_found_by_type() {
+fn addon_039_a_vault_not_moved_yet_with_a_folder_named_like_the_global_chat_folder_keeps_it_and_its_chat_notes_are_found_by_type() {
     let d = test_dir::TestDir::new("addons-037-vault-b");
     // the vault's own folder `Chat/` (another vault converted `Archive/Chat` to `Chat` already) and a chat note somewhere else
     put(&d, "Chat/Plain.md", "# Mine\n\nplain\n");
@@ -254,9 +254,9 @@ fn addon_037_a_vault_not_moved_yet_with_a_folder_named_like_the_global_chat_fold
     assert!(!there(&d, "Elsewhere/Some chat.md") && there(&d, &format!("addons/Chat/{}/2026/11/Some chat.md", crate::vault::rel_to_string(&crate::chat::archive::room_dir(Path::new(""), "@ada:test", "Dev")))));
 }
 
-// spec: ADDON-037, ADDON-021
+// spec: ADDON-039, ADDON-021
 #[test]
-fn addon_037_a_clip_note_is_found_by_its_type_and_url_wherever_it_lies_and_one_without_a_url_stays() {
+fn addon_039_a_clip_note_is_found_by_its_type_and_url_wherever_it_lies_and_one_without_a_url_stays() {
     let d = test_dir::TestDir::new("addons-037-clips");
     let bare = CLIP.replace("![[z_media/2026/09/h1.png]]\n", "").replace("![[z_media/2026/09/h2.png]]\n", "");
     put(&d, "Web/2026-09-01 Page.md", &bare);
@@ -331,9 +331,9 @@ fn addon_022_where_a_file_cannot_be_renamed_it_is_copied_checked_and_its_source_
     assert!(v.notes.values().all(|n| n.resolved.iter().all(Option::is_some)), "a link was left red");
 }
 
-// spec: ADDON-036, ADDON-021
+// spec: ADDON-038, ADDON-021
 #[test]
-fn addon_036_the_vault_is_scanned_a_bounded_number_of_times_however_many_notes_move() {
+fn addon_038_the_vault_is_scanned_a_bounded_number_of_times_however_many_notes_move() {
     let d = test_dir::TestDir::new("addons-move-bounded");
     let mut home = String::from("# Home\n\n");
     for i in 0..60 {
@@ -358,9 +358,9 @@ fn addon_036_the_vault_is_scanned_a_bounded_number_of_times_however_many_notes_m
     assert!(r.rewritten.iter().any(|p| p == Path::new("Home.md")));
 }
 
-// spec: ADDON-036, ADDON-023
+// spec: ADDON-038, ADDON-023
 #[test]
-fn addon_036_a_crash_between_the_moves_and_the_link_pass_loses_nothing_and_the_next_run_finishes_the_links() {
+fn addon_038_a_crash_between_the_moves_and_the_link_pass_loses_nothing_and_the_next_run_finishes_the_links() {
     let d = old_vault("addons-move-crash-links");
     migrate::CRASH_BEFORE_LINKS.with(|f| f.set(true));
     let crashed = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
@@ -380,9 +380,9 @@ fn addon_036_a_crash_between_the_moves_and_the_link_pass_loses_nothing_and_the_n
     assert!(read(&d, "addons/Chat/ada.test/Dev/2026/11/Dev 2026-11-27.md").contains("![[addons/Chat/data/2026/11/Dev 2026-11-27 files/chat.png]]"));
 }
 
-// spec: ADDON-036, ADDON-023
+// spec: ADDON-038, ADDON-023
 #[test]
-fn addon_036_after_a_crash_two_attachments_of_one_name_are_told_apart_by_the_journal() {
+fn addon_038_after_a_crash_two_attachments_of_one_name_are_told_apart_by_the_journal() {
     let d = test_dir::TestDir::new("addons-move-crash-same-name");
     let mail = |n: &str, day: &str| format!("---\ntype: email\nsubject: \"{n}\"\ndate: {day} 10:00\nimported: 2026-12-01\n---\n\n# {n}\n\n![[z_media/{n}/image.png]]\n");
     put(&d, "Mail/2026-12-01 A.md", &mail("A", "2026-12-01"));
@@ -408,9 +408,9 @@ fn addon_036_after_a_crash_two_attachments_of_one_name_are_told_apart_by_the_jou
     assert_eq!((target("Linker.md", 0), target("Linker.md", 1)), (a, b));
 }
 
-// spec: ADDON-036, ADDON-022
+// spec: ADDON-038, ADDON-022
 #[test]
-fn addon_036_a_crash_after_a_file_crossed_a_mount_loses_nothing_and_the_next_run_removes_the_original() {
+fn addon_038_a_crash_after_a_file_crossed_a_mount_loses_nothing_and_the_next_run_removes_the_original() {
     let d = old_vault("addons-move-crash-fallback");
     migrate::FORCE_COPY_FALLBACK.with(|f| f.set(true));
     migrate::CRASH_BEFORE_LINKS.with(|f| f.set(true));

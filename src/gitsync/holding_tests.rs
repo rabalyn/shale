@@ -99,7 +99,7 @@ fn the_holding_window_of_the_settings_is_the_one_of_the_window_and_of_the_comman
     let vdata = crate::vault_state::VaultData::load(&dir).0;
     let mut cfg = crate::config::Config { chat_archive_folder: "Chat".into(), chat_hold_hours: 6, ..Default::default() };
     let h = Holding::of_config(&vdata, &cfg).expect("a folder of the vault holds");
-    // the folder below the addons folder only: the setting names no old vault folder (ADDON-037)
+    // the folder below the addons folder only: the setting names no old vault folder (ADDON-039)
     assert_eq!((h.folders, h.addons, h.window), (vec![std::path::PathBuf::from("addons/Chat")], "addons".to_string(), Duration::from_secs(6 * 3600)));
     cfg.chat_archive_folder = "../outside".into();
     assert!(Holding::of_config(&vdata, &cfg).is_none(), "a folder that is no folder of the vault holds nothing");

@@ -42,9 +42,9 @@ fn addon_025_a_note_below_the_addons_folder_is_held_by_its_place_and_one_taken_o
     assert_eq!(env.git(&v, &["ls-files"]).lines().collect::<Vec<_>>(), vec!["Note.md"]);
 }
 
-// spec: ADDON-037, SYNC-092
+// spec: ADDON-039, SYNC-092
 #[test]
-fn addon_037_a_chat_note_outside_the_addons_folder_is_held_from_the_push_until_it_is_moved() {
+fn addon_039_a_chat_note_outside_the_addons_folder_is_held_from_the_push_until_it_is_moved() {
     let env = Env::new("guard-chat-outside");
     let remote = env.bare();
     let v = env.vault("vault", &remote);
