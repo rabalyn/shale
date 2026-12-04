@@ -53,7 +53,7 @@ impl Mailbox {
 #[test]
 fn notif_095_new_mail_posts_without_the_mail_tab_and_the_old_inbox_posts_nothing() {
     let mut m = mailbox("post");
-    assert!(m.app.tabbar.tabs.iter().all(|t| t.view != crate::app::View::Mail), "the Mail tab was never open");
+    assert!(m.app.tabbar.tabs.iter().all(|t| t.view != crate::app::View::mail()), "the Mail tab was never open");
     assert_eq!(m.app.notify.entries().count(), 0, "NOTIF-097: the old unseen mail of the start is not announced");
     m.arrives(2, "Lunch");
     let got: Vec<&Notification> = m.app.notify.entries().collect();
@@ -102,7 +102,7 @@ fn notif_043_mail_in_the_quiet_time_becomes_one_bundle_of_the_folder_and_a_click
     let tabs = m.app.tabbar.tabs.len();
     m.app.notify_open(newest.id);
     m.hl.frames(&mut m.app, 3);
-    assert_eq!(m.app.tabbar.tabs[m.app.tabbar.active].view, crate::app::View::Mail);
+    assert_eq!(m.app.tabbar.tabs[m.app.tabbar.active].view, crate::app::View::mail());
     assert_eq!(m.app.tabbar.tabs.len(), tabs + 1);
     assert!(m.app.mail.shows_folder("a", "INBOX"));
 }
@@ -115,16 +115,16 @@ fn notif_043_a_mail_notification_opens_that_message_and_falls_back_to_its_folder
     let n = m.app.notify.entries().next().unwrap().clone();
     let Target::Mail { message, .. } = n.target.clone() else { panic!("{:?}", n.target) };
     let none_open = m.app.notify_open_actions(&n.target);
-    assert!(matches!(none_open.as_slice(), [crate::app::Action::ShowViewInNewTab(crate::app::View::Mail), crate::app::Action::OpenMail(x)] if x.id == message && x.subject == "OpenMe"), "{} actions", none_open.len());
+    assert!(matches!(none_open.as_slice(), [crate::app::Action::ShowViewInNewTab(v), open] if v.is_mail() && open.as_open_mail().is_some_and(|x| x.id == message && x.subject == "OpenMe")), "{} actions", none_open.len());
     m.app.notify_open(n.id);
     m.hl.frames(&mut m.app, 3);
-    assert_eq!(m.app.tabbar.tabs[m.app.tabbar.active].view, crate::app::View::Mail);
+    assert_eq!(m.app.tabbar.tabs[m.app.tabbar.active].view, crate::app::View::mail());
     assert_eq!(m.app.mail.open.as_ref().map(|o| o.msg.subject.as_str()), Some("OpenMe"));
     // the Mail tab is open now: reused
-    assert!(matches!(m.app.notify_open_actions(&n.target).as_slice(), [crate::app::Action::OpenMail(_)]));
+    assert!(matches!(m.app.notify_open_actions(&n.target).as_slice(), [a] if a.as_open_mail().is_some()));
     // a message the index does not have any more: its folder
     let gone = Target::Mail { account: "a".into(), folder: "INBOX".into(), message: 99_999 };
-    assert!(matches!(m.app.notify_open_actions(&gone).as_slice(), [crate::app::Action::OpenMailFolder { folder, .. }] if folder == "INBOX"));
+    assert!(matches!(m.app.notify_open_actions(&gone).as_slice(), [a] if a.as_open_mail_folder().is_some_and(|f| f.folder == "INBOX")));
 }
 
 // spec: NOTIF-008, NOTIF-095
@@ -132,7 +132,7 @@ fn notif_043_a_mail_notification_opens_that_message_and_falls_back_to_its_folder
 fn notif_008_mail_of_the_folder_that_is_open_in_the_active_mail_tab_gets_no_ping() {
     let mut m = mailbox("focus");
     m.store.ensure_folder("a", "Work", "Other", Some("/"), None, true).unwrap();
-    m.app.show_view(crate::app::View::Mail, true);
+    m.app.show_view(crate::app::View::mail(), true);
     m.app.mail.refresh();
     let cfg = m.app.cfg.clone();
     m.app.mail.show_folder_named(&cfg, "a", "INBOX");

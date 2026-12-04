@@ -5,7 +5,7 @@ use crate::sidebar::Item;
 use crate::sidebar_sources::*;
 
 fn desc(addon: &str, name: &'static str, after: &'static str) -> SidebarSourceDesc {
-    SidebarSourceDesc { key: Key::new(addon, name).unwrap(), icon: Icon::Mail, name, tip: "a source", movable: true, hidden_by_default: false, after, view: || View::Mail, shows: |v| *v == View::Mail, pane: Pane::Mail }
+    SidebarSourceDesc { key: Key::new(addon, name).unwrap(), icon: Icon::Mail, name, tip: "a source", movable: true, hidden_by_default: false, after, view: || View::mail(), shows: |v| *v == View::mail(), pane: Pane::Mail }
 }
 
 // spec: EXT-047
@@ -26,10 +26,10 @@ fn ext_047_the_four_sources_are_registered_from_inside_the_binary_under_core_key
 // spec: EXT-047
 #[test]
 fn ext_047_a_click_opens_the_view_of_the_source_and_that_view_marks_its_icon() {
-    assert_eq!(SidebarSource::SOCIAL.view(), View::Social(None));
-    assert_eq!(SidebarSource::CHAT.view(), View::Chat(None));
-    assert!(SidebarSource::SOCIAL.shows(Some(&View::Social(None))));
-    assert!(!SidebarSource::SOCIAL.shows(Some(&View::Mail)) && !SidebarSource::MAIL.shows(None));
+    assert_eq!(SidebarSource::SOCIAL.view(), View::social(None));
+    assert_eq!(SidebarSource::CHAT.view(), View::chat(None));
+    assert!(SidebarSource::SOCIAL.shows(Some(&View::social(None))));
+    assert!(!SidebarSource::SOCIAL.shows(Some(&View::mail())) && !SidebarSource::MAIL.shows(None));
     assert!(SidebarSource::CHAT.descriptor().hidden_by_default && !SidebarSource::MAIL.descriptor().hidden_by_default);
 }
 
@@ -71,5 +71,5 @@ fn ext_047_the_ids_the_settings_file_stored_before_the_registry_still_load() {
         assert_eq!(item.id(), id);
     }
     assert_eq!(Item::from_id("shale/mail"), Some(Item::MAIL), "the whole key reads too");
-    assert_eq!(Item::from_id("panel:calendar"), Some(Item::Panel(crate::app::RightPanel::Calendar)));
+    assert_eq!(Item::from_id("panel:calendar"), Some(Item::Panel(crate::app::RightPanel::CALENDAR)));
 }

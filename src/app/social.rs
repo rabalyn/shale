@@ -37,7 +37,7 @@ impl ShaleApp {
     /// Show a feed the user chose: in this tab (a step in its history) or in a new tab.
     pub fn open_feed(&mut self, feed: FeedRef, new_tab: bool) {
         self.note_feed(&feed);
-        self.show_view(View::Social(Some(feed)), new_tab);
+        self.show_view(View::social(Some(feed)), new_tab);
         self.remember_open_files();
     }
 
@@ -53,9 +53,9 @@ impl ShaleApp {
     /// else any Feeds tab; with none a new tab is opened. In a tab that is open the conversation
     /// is a step of its history, so Back returns to what it showed.
     pub fn open_feed_post(&mut self, feed: FeedRef, post: &crate::social::Post) {
-        let is_feeds = |t: &super::Tab| matches!(t.view, View::Social(_));
+        let is_feeds = |t: &super::Tab| t.view.is_social();
         let bar = &self.tabbar;
-        let same_feed = |t: &super::Tab| matches!(&t.view, View::Social(Some(f)) if f.account == feed.account && f.feed == feed.feed);
+        let same_feed = |t: &super::Tab| t.view.feed().is_some_and(|f| f.account == feed.account && f.feed == feed.feed);
         let at = if bar.tabs.get(bar.active).is_some_and(is_feeds) { Some(bar.active) } else { bar.tabs.iter().position(same_feed).or_else(|| bar.tabs.iter().position(is_feeds)) };
         match at {
             Some(i) => {
@@ -124,8 +124,8 @@ impl ShaleApp {
     /// The tab named no feed (or one that is gone): this is the one it shows. No history step.
     fn set_tab_feed(&mut self, feed: FeedRef) {
         self.note_feed(&feed);
-        if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active).filter(|t| matches!(t.view, View::Social(_))) {
-            t.view = View::Social(Some(feed));
+        if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active).filter(|t| t.view.is_social()) {
+            t.view = View::social(Some(feed));
         }
         self.remember_open_files();
     }
@@ -162,11 +162,11 @@ impl ShaleApp {
 
     /// The feeds of the open Feeds tabs, in tab order (for the state file).
     pub fn open_feed_refs(&self) -> Vec<FeedRef> {
-        self.all_tabs().filter_map(|t| if let View::Social(Some(f)) = &t.view { Some(f.feed_only()) } else { None }).filter(|f| !f.feed.is_empty()).collect()
+        self.all_tabs().filter_map(|t| t.view.feed().map(|f| f.feed_only())).filter(|f| !f.feed.is_empty()).collect()
     }
 
     pub fn open_social_accounts(&mut self) {
-        self.modal = Some(Modal::Social(Box::new(crate::social::accounts_ui::SocialDialog::new().with_busy(&self.busy))));
+        self.modal = Some(Modal::social(crate::social::accounts_ui::SocialDialog::new().with_busy(&self.busy)));
     }
 
     /// Every frame: collect finished jobs, show their messages, and open the Import dialog for
@@ -187,13 +187,15 @@ impl ShaleApp {
                 self.save_config();
             }
             let account = self.cfg.social_accounts.iter().find(|e| e.account.id == id).map(|e| e.account.clone());
-            if let (Some(a), true) = (account, self.modal.is_none() || matches!(self.modal, Some(Modal::Social(_)))) {
-                let mut d = match self.modal.take() {
-                    Some(Modal::Social(d)) => d,
-                    _ => Box::new(crate::social::accounts_ui::SocialDialog::new().with_busy(&self.busy)),
-                };
-                d.start_edit(&a);
-                self.modal = Some(Modal::Social(d));
+            if let (Some(a), true) = (account, self.modal.is_none() || self.modal.as_ref().is_some_and(Modal::is_social)) {
+                match self.modal.as_mut().and_then(Modal::as_social_mut) {
+                    Some(d) => d.start_edit(&a),
+                    None => {
+                        let mut d = crate::social::accounts_ui::SocialDialog::new().with_busy(&self.busy);
+                        d.start_edit(&a);
+                        self.modal = Some(Modal::social(d));
+                    }
+                }
             }
         }
         // the language of the posts that went out is kept with their account (SOC-065)
@@ -242,7 +244,7 @@ impl ShaleApp {
                 self.cfg.social_accounts.push(e);
                 self.social.forget(&id);
                 // the tab that is open shows the new account
-                if matches!(self.tabbar.tabs.get(self.tabbar.active).map(|t| &t.view), Some(View::Social(_))) {
+                if self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.view.is_social()) {
                     self.open_feed(FeedRef::new(id, String::new()), false);
                 }
                 self.save_config();

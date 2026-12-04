@@ -106,6 +106,7 @@ pub fn retention_ui(ui: &mut Ui, id: CacheId, r: &mut CacheRetention) -> bool {
         let text = match id {
             CacheId::TYPST_PACKAGES => "Downloaded on request: kept until you clear it",
             CacheId::MERMAID_FONTS => "Made again from the system fonts when a diagram is drawn: kept until you clear it",
+            CacheId::MEDIA_HASHES => "Read again from the vault's media files when an import needs it: kept until you clear it",
             CacheId::ZAMMAD_STATE => "Kept current: no retention setting (it mirrors the sync of this computer)",
             _ => "Kept current: no retention setting",
         };

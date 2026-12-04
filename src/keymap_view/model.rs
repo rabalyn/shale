@@ -310,12 +310,11 @@ impl From<Scope> for Where {
             Scope::FileList => Where::FileList,
             Scope::SearchResults => Where::SearchResults,
             Scope::ListWindow => Where::ListWindow,
-            Scope::MailView => Where::MailView,
+            Scope::Source(s) => s.descriptor().shown_as,
             Scope::MainViews => Where::MainViews,
             Scope::NoteView => Where::NoteView,
             Scope::Editor => Where::Editor,
             Scope::EditorNormal => Where::EditorNormal,
-            Scope::ChatBox => Where::ChatBox,
         }
     }
 }

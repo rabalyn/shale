@@ -1731,6 +1731,45 @@ pub fn replace_target(text: &str, link: &LinkSpan, new_target: &str) -> String {
     }
 }
 
+/// [`replace_target`] for a move that gives a file a name that says nothing (a hash, ADDON-033): the byte range to
+/// replace and its new text, which also give a link without display text the file's old `name` as its text, so the
+/// reader keeps seeing the name. A wikilink gets `|name` (an embed's size stays last: `|name|300`, as IMP-103 writes
+/// it), a Markdown link with an empty label gets the label `name`; a link that has display text keeps it. The range
+/// starts at the label for a Markdown link and ends before the closing brackets for a wikilink, never beyond the link.
+pub fn replace_target_showing(text: &str, link: &LinkSpan, new_target: &str, name: &str) -> (Range<usize>, String) {
+    let plain = (link.target_range.clone(), replace_target(text, link, new_target));
+    let name = crate::media::dedup::display_text(name);
+    if name.is_empty() {
+        return plain;
+    }
+    let tr = link.target_range.clone();
+    let t = &plain.1;
+    if link.markdown_style {
+        let label_start = link.range.start + usize::from(link.embed) + 1;
+        let open = text.get(label_start - 1..label_start) == Some("[");
+        let bare = match link.alias.as_deref() {
+            None => true,
+            // `![|300](pic.png)`: the label holds only the size
+            Some(a) => link.embed && a.starts_with('|'),
+        };
+        return match text.get(label_start..tr.start) {
+            Some(between) if open && bare => (label_start..tr.end, format!("{name}{between}{t}")),
+            _ => plain,
+        };
+    }
+    let close = link.range.end.saturating_sub(2);
+    let (Some(tail), Some("]]")) = (text.get(tr.end..close), text.get(close..link.range.end)) else { return plain };
+    match link.alias.as_deref() {
+        None => (tr.start..close, format!("{t}{tail}|{name}")),
+        // `![[pic.png|300]]`: the alias is only the size
+        Some(a) if link.embed && link.embed_width().is_some() && !a.contains('|') => match tail.find('|') {
+            Some(p) => (tr.start..close, format!("{t}{}{name}|{}", &tail[..=p], &tail[p + 1..])),
+            None => plain,
+        },
+        Some(_) => plain,
+    }
+}
+
 /// Point every link of `text` whose target is `target` (as [`LinkSpan::target`]: no `.md`, case
 /// ignored) at the note `new_stem` in the same place (the last part of the path is replaced), so a
 /// red link still reaches the note made for it under a name with a date prefix (CFG-043):

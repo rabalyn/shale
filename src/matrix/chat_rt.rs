@@ -432,6 +432,15 @@ impl ChatRt {
                     }
                 });
             }
+            // the favourite mark (CHAT-543): the answer is the changed list of rooms (the tag is account data, so the sync
+            // changes the room's info, which wakes the list), or the failure
+            ChatCommand::SetFavourite { room, on } => {
+                tokio::spawn(async move {
+                    if let Err(why) = super::chat_send::set_favourite(&rt.client, &room, on).await {
+                        rt.tell(ChatUpdate::FavouriteFailed { room, why });
+                    }
+                });
+            }
         }
     }
 

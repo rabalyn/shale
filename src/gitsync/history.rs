@@ -189,10 +189,10 @@ fn glob_match(pattern: &str, text: &str) -> bool {
 }
 
 /// A path no snapshot takes: a skipped name (SYNC-034) anywhere in it, or a device-local file of
-/// `.shale/` (`state.json`, `undo/`).
+/// `.shale/` (`state.json`, `undo/`, `media-hashes.json`).
 pub fn skipped(rel: &Path) -> bool {
     let names: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-    if names.first().is_some_and(|n| n == ".shale") && names.get(1).is_some_and(|n| n == "undo" || n == "state.json") {
+    if names.first().is_some_and(|n| n == ".shale") && names.get(1).is_some_and(|n| n == "undo" || n == "state.json" || n == "media-hashes.json") {
         return true;
     }
     names.iter().any(|n| SKIPPED.iter().any(|p| glob_match(p, n)))

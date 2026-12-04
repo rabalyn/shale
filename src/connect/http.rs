@@ -1,16 +1,16 @@
 //! An HTTP request of an account with the credentials added by the host (EXT-042). The caller describes the request
 //! without a login; the host checks the grant for the address and for every redirect, adds the account's Basic or Bearer
 //! credentials (only for the account's own server), sends it through `http_curl` and returns status, headers and body.
+//! The redirects are followed by the one core of `http_redirect` (SEC-066): a redirect to another granted host goes on
+//! without the login, one to a host that is not granted is a question for the person ([`crate::http_redirect::HttpError`]).
 
 use super::{ConnectAccount, Credentials};
 use crate::http_curl::{self, Account};
+use crate::http_redirect::{self, HttpError};
 use zeroize::Zeroizing;
 
 /// Headers that carry a login: the host adds them, a caller may not (case does not matter).
 const CREDENTIAL_HEADERS: [&str; 3] = ["authorization", "cookie", "proxy-authorization"];
-
-/// The most redirects one request follows.
-const MAX_REDIRECTS: usize = 5;
 
 /// The biggest answer the host returns when the caller names no limit.
 const MAX_REPLY: u64 = 50 * 1024 * 1024;
@@ -68,6 +68,13 @@ pub struct HttpReply {
     pub url: String,
 }
 
+impl HttpReply {
+    /// The first header called `name` (case does not matter).
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+}
+
 /// The name of a header the caller may not send, when `name` is one: a login, or a name that is not a header name.
 fn refused_header(name: &str) -> Option<String> {
     let n = name.trim();
@@ -87,40 +94,17 @@ pub fn request(account: &ConnectAccount, req: &HttpRequest) -> Result<HttpReply,
             return Err(format!("the header {} holds a line break or control character", name.trim()));
         }
     }
-    let (mut url, mut method, mut body) = (req.url.clone(), req.method.clone(), req.body.as_str());
-    let mut hops = 0;
-    loop {
-        let origin = http_curl::check_url(&url)?;
-        account.grant.check(&origin.host, origin.port)?;
-        let own = account.grant.is_own(&origin.host, origin.port);
-        if !own && !body.is_empty() {
-            return Err(format!("a request with a body goes only to the account's own server, not to {}", origin.host));
-        }
-        let (login, bearer) = login_for(account, own)?;
+    let plan = http_redirect::Plan { method: &req.method, url: &req.url, body: req.body.as_str(), upload: None, grant: &account.grant, follow: req.follow };
+    let mut send = |hop: &http_redirect::Hop| -> Result<http_redirect::Sent, HttpError> {
+        let (login, bearer) = login_for(account, hop.credentials)?;
         let mut lines: Vec<Zeroizing<String>> = req.headers.iter().map(|(k, v)| crate::secret::concat(&[k.trim(), ": ", v])).collect();
         lines.extend(bearer);
         let lines: Vec<&str> = lines.iter().map(|l| l.as_str()).collect();
-        let (r, location) = http_curl::request_once(&method, &url, &lines, body, &login, req.max_bytes, !own)?;
-        let redirect = matches!(r.status, 301 | 302 | 303 | 307 | 308);
-        let Some(next) = location.clone().filter(|_| req.follow && redirect) else {
-            return Ok(reply(r, &url, location));
-        };
-        if hops == MAX_REDIRECTS {
-            return Err("the server sent the request on too many times (a redirect loop) — check the address".into());
-        }
-        hops += 1;
-        let next = http_curl::resolve(&url, &next);
-        let to = http_curl::check_url(&next).map_err(|e| format!("the server redirected to an address that is not allowed: {e}"))?;
-        account.grant.check(&to.host, to.port)?;
-        if own && !matches!(account.credentials, Credentials::None) && !http_curl::same_server(&next, &url) {
-            return Err(format!("the server sent the request on to {}; Shale does not send your login to another server", http_curl::host_of(&next)));
-        }
-        if r.status == 303 || (matches!(r.status, 301 | 302) && method == "POST") {
-            method = "GET".into();
-            body = "";
-        }
-        url = next;
-    }
+        Ok(http_curl::request_hop(hop, &lines, &login, req.max_bytes)?)
+    };
+    let (r, location) = http_redirect::follow(&plan, &http_redirect::SYSTEM, &mut send)?;
+    let url = r.url.clone();
+    Ok(reply(r, &url, location))
 }
 
 /// The user name and password for curl's own input (Basic) and the `Authorization` line (Bearer) the host adds, for a
@@ -134,14 +118,17 @@ fn login_for(account: &ConnectAccount, own: bool) -> Result<(Account, Option<Zer
         Credentials::None => Ok((none, None)),
         #[cfg(test)]
         Credentials::Basic { user, password } => Ok((Account { url: String::new(), username: user.clone(), password: password.clone() }, None)),
-        Credentials::Bearer(token) => {
-            let token = token()?;
-            if token.chars().any(char::is_control) {
-                return Err("the access token contains line breaks or control characters".into());
-            }
-            Ok((none, Some(crate::secret::concat(&["Authorization: Bearer ", &token]))))
-        }
+        Credentials::Bearer(token) => Ok((none, Some(authorization("Authorization: Bearer ", &token()?)?))),
+        Credentials::Token(token) => Ok((none, Some(authorization("Authorization: Token token=", &token()?)?))),
     }
+}
+
+/// The `Authorization` line for `token`, which may not hold a line break.
+fn authorization(prefix: &str, token: &str) -> Result<Zeroizing<String>, String> {
+    if token.chars().any(char::is_control) {
+        return Err("the access token contains line breaks or control characters".into());
+    }
+    Ok(crate::secret::concat(&[prefix, token]))
 }
 
 fn reply(r: http_curl::BytesResponse, url: &str, location: Option<String>) -> HttpReply {

@@ -26,6 +26,7 @@ impl ShaleApp {
             Ask::Auto { chat, on } => self.archive_auto(&chat, on),
             Ask::Attachments { chat, value } => self.archive_attachments(&chat, value),
             Ask::Notify { chat, mode } => self.chat.set_notify_mode(&chat.account, &chat.room, mode),
+            Ask::Favourite(chat, on) => self.chat.set_favourite(&chat.account, &chat.room, on),
             Ask::Search(chat) => {
                 self.open_chat_room(chat, false);
                 self.chat.archive.search_open = true;
@@ -40,16 +41,16 @@ impl ShaleApp {
 
     /// Show a room: in this tab (a step in its history) or in a new tab.
     pub fn open_chat(&mut self, chat: ChatRef, new_tab: bool) {
-        self.show_view(View::Chat(Some(chat)), new_tab);
+        self.show_view(View::chat(Some(chat)), new_tab);
         self.remember_open_files();
     }
 
     /// Show a room of the sidebar's Chat pane: in the active tab when it is a chat tab, else in a
     /// chat tab that already shows it, else in a new tab.
     pub fn open_chat_room(&mut self, chat: ChatRef, new_tab: bool) {
-        let is_chat = |t: &super::Tab| matches!(t.view, View::Chat(_));
+        let is_chat = |t: &super::Tab| t.view.is_chat();
         let bar = &self.tabbar;
-        let same = bar.tabs.iter().position(|t| t.view == View::Chat(Some(chat.clone())));
+        let same = bar.tabs.iter().position(|t| t.view == View::chat(Some(chat.clone())));
         match (new_tab, same) {
             (_, Some(i)) => self.tabbar.active = i,
             (false, None) if bar.tabs.get(bar.active).is_some_and(is_chat) => self.open_chat(chat, false),
@@ -203,7 +204,7 @@ impl ShaleApp {
         let id = fake::entry().id;
         if view == "chat-verify" || view == "chat-recovery" {
             self.chat.open_room(&id, "!design:demo.test");
-            self.show_view(View::Chat(Some(ChatRef { account: id, room: "!design:demo.test".into() })), false);
+            self.show_view(View::chat(Some(ChatRef { account: id, room: "!design:demo.test".into() })), false);
             return;
         }
         if view == "chat-compose" {
@@ -211,7 +212,7 @@ impl ShaleApp {
             let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
             self.chat.composer.draft(&chat).text =
                 "> [!note] Release\n> The plan is [[Release plan]], see ![[Plan diagram]].\n\n| Step | Who |\n|---|---|\n| Build | **Ben** |\n| Review | Carla |\n\n[not a link](javascript:alert(1))".into();
-            self.show_view(View::Chat(Some(chat)), false);
+            self.show_view(View::chat(Some(chat)), false);
             return;
         }
         if view == "chat-edit" || view == "chat-delete" {
@@ -224,7 +225,7 @@ impl ShaleApp {
             } else {
                 self.chat.ask_delete(&chat, &mine.event_id);
             }
-            self.show_view(View::Chat(Some(chat)), false);
+            self.show_view(View::chat(Some(chat)), false);
             return;
         }
         if view == "chat-reply" || view == "chat-thread-box" {
@@ -249,14 +250,14 @@ impl ShaleApp {
                 self.chat.open_room(&id, fake::DEV);
                 self.chat.open_thread(&id, fake::DEV, fake::THREAD_ROOT);
             }
-            self.show_view(View::Chat(Some(chat)), false);
+            self.show_view(View::chat(Some(chat)), false);
             return;
         }
         if view == "chat-emoji" {
             // the input box with a short draft; the recipe clicks the emoji button, which opens the picker (CHAT-519, CHAT-531)
             let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
             self.chat.composer.draft(&chat).text = "Shipping it today ".into();
-            self.show_view(View::Chat(Some(chat)), false);
+            self.show_view(View::chat(Some(chat)), false);
             return;
         }
         if view == "chat-confirm" {
@@ -272,21 +273,21 @@ impl ShaleApp {
             draft.links = Links { text: text.into(), items: vec![Resolved { range: start..text.len(), link: Link::Attach(cand.clone()) }] };
             let finding = crate::personal_data::Finding { path: cand.rel.clone(), kind: crate::personal_data::Kind::Email, line: 12, preview: "Questions to anna.beispiel@example.org".into(), id: "email:demo".into(), stamp: 0 };
             self.chat.files.demo(&chat, cand, Prepared { size: 4300, hash: 0, findings: vec![finding], guarded: None, scanned: true });
-            self.show_view(View::Chat(Some(chat)), false);
+            self.show_view(View::chat(Some(chat)), false);
             return;
         }
         if view == "chat-incoming" {
-            self.show_view(View::Chat(Some(ChatRef { account: id, room: fake::DEV.into() })), false);
+            self.show_view(View::chat(Some(ChatRef { account: id, room: fake::DEV.into() })), false);
             return;
         }
         if view == "chat-rooms" {
-            self.show_view(View::Chat(None), false);
+            self.show_view(View::chat(None), false);
             return;
         }
         if view == "chat-thread" {
             self.chat.open_room(&id, fake::DEV);
             self.chat.open_thread(&id, fake::DEV, fake::THREAD_ROOT);
         }
-        self.show_view(View::Chat(Some(ChatRef { account: id, room: fake::DEV.into() })), false);
+        self.show_view(View::chat(Some(ChatRef { account: id, room: fake::DEV.into() })), false);
     }
 }

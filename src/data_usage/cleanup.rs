@@ -25,19 +25,64 @@ pub struct Last {
     pub error: Option<String>,
 }
 
+///
+/// An entry of `caches` that names a cache this Shale does not have (the cache of an extension that
+/// is not installed, or of a newer Shale), or that does not read, does not fail the file (EXT-050):
+/// it is kept as it was and written back unchanged, like a saved tab of an unknown view (EXT-046).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "Stored", into = "Stored")]
 pub struct Record {
     pub version: u64,
     /// when the scheduled cleanup last ran (seconds since 1970)
     pub last_run: Option<i64>,
     pub caches: BTreeMap<CacheId, Last>,
+    /// the entries of `caches` of caches that are not registered, as the file had them
+    kept: BTreeMap<String, Value>,
     /// fields of a newer Shale, written back unchanged
-    #[serde(flatten)]
     pub other: Map<String, Value>,
     /// the file may not be written (from a newer Shale, or unreadable)
-    #[serde(skip)]
     pub read_only: bool,
+}
+
+/// The file's own shape: the caches by the text that names them, each as the JSON it is.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Stored {
+    version: u64,
+    last_run: Option<i64>,
+    caches: BTreeMap<String, Value>,
+    #[serde(flatten)]
+    other: Map<String, Value>,
+}
+
+impl From<Stored> for Record {
+    fn from(s: Stored) -> Record {
+        let mut caches = BTreeMap::new();
+        let mut kept = BTreeMap::new();
+        for (name, value) in s.caches {
+            match (CacheId::from_stored(&name), Last::deserialize(&value)) {
+                (Some(id), Ok(last)) => {
+                    caches.insert(id, last);
+                }
+                _ => {
+                    kept.insert(name, value);
+                }
+            }
+        }
+        Record { version: s.version, last_run: s.last_run, caches, kept, other: s.other, read_only: false }
+    }
+}
+
+impl From<Record> for Stored {
+    fn from(r: Record) -> Stored {
+        let mut caches = r.kept;
+        for (id, last) in &r.caches {
+            if let Ok(v) = serde_json::to_value(last) {
+                caches.insert(id.stored().to_string(), v);
+            }
+        }
+        Stored { version: r.version, last_run: r.last_run, caches, other: r.other }
+    }
 }
 
 impl Versioned for Record {
