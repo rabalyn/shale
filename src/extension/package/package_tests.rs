@@ -9,7 +9,7 @@ use super::state::AddonsState;
 use super::store::{Outcome, Store};
 use super::target::{Arch, Target};
 use crate::digest::sha256_hex;
-use crate::pdf::tex::archive_tests::{tar_entry, tar_gz};
+use crate::unpack_tests::{tar_entry, tar_gz};
 use crate::update::kind::Os;
 use crate::update::sshsig::testing::{public, sign};
 use shale_source_protocol::{Capabilities, ProtocolRange, ProtocolVersion};

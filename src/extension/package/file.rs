@@ -5,7 +5,7 @@
 use super::compat;
 use super::target::Target;
 use crate::digest::sha256_hex;
-use crate::pdf::tex::archive::{self, Limits};
+use crate::unpack::{self as archive, Limits};
 use crate::update::check::{parse_checksum, safe_name, Version};
 use crate::update::sshsig;
 use shale_source_protocol::{Manifest, ProtocolVersion};
