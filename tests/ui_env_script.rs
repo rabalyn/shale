@@ -63,7 +63,8 @@ fn dev_084_the_container_is_on_the_internal_network_only_and_can_do_nothing_else
     let at = |flag: &str| l.iter().position(|x| x == flag).unwrap_or_else(|| panic!("{flag} missing in {l:?}"));
     assert_eq!(l[at("--network") + 1], "shale-ui-net", "on the internal network and no other");
     assert_eq!(l.iter().filter(|x| x.as_str() == "--network").count(), 1, "{l:?}");
-    for flag in ["--read-only", "--http-proxy=false", "--cap-drop=all", "--pull=never"] {
+    // spec: DEV-108 (the container runs as the host user: the confinement of git needs a process that can write its id maps)
+    for flag in ["--read-only", "--http-proxy=false", "--cap-drop=all", "--pull=never", "--userns=keep-id"] {
         assert!(l.iter().any(|x| x == flag), "{flag} missing in {l:?}");
     }
     assert!(l.iter().any(|x| x == "no-new-privileges"), "{l:?}");

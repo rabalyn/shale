@@ -17,7 +17,7 @@ tests/ui-env/ui-env.sh down                   # network and helper containers go
 `shale-ui-net` is made with `podman network create --internal`: the containers on it have a route to the
 other containers of the network and to nothing else (no default route, no masquerading, no address of
 the host on the subnet). The program's container is on this network only, with the root file system
-read-only, no capabilities, no proxy variables, and no published port. A wrong URL in a scenario fails
+read-only, no capabilities, no proxy variables, and no published port. It runs as the host user (`--userns=keep-id`, the profile folder is made over to it): a root user without capabilities cannot write its own id maps, which the confinement of every program Shale starts (git, pandoc) needs (DEV-108). A wrong URL in a scenario fails
 with "no route" / "name not known" instead of reaching a real host.
 
 `check` proves it from a container on the network: a stand-in stack container (`probe`) is reached by

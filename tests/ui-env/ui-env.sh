@@ -192,8 +192,9 @@ run_container() {
         --name "shale-ui-run-$$"
         --network "$NET" --http-proxy=false
         --read-only --cap-drop=all --security-opt no-new-privileges --security-opt label=disable --pids-limit 1024
+        --userns=keep-id
         --tmpfs /tmp:rw,mode=1777,size=512m
-        --tmpfs /profile:rw,mode=0700,size=1g,nosuid,nodev
+        --tmpfs /profile:rw,mode=0700,size=1g,nosuid,nodev,U
         --hostname shale-ui
         -v "$shale:/usr/local/bin/shale:ro"
         -e HOME=/profile/home -e XDG_CONFIG_HOME=/profile/config -e XDG_DATA_HOME=/profile/data
