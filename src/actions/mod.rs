@@ -21,7 +21,7 @@ use crate::cli::exit::Exit;
 use crate::cli::parse::{Global, Invocation};
 use crate::cli::vault::{absolute, resolve, same_folder};
 use crate::config::Config;
-use crate::gitsync::Git;
+use crate::git::Git;
 use crate::update::check::Source;
 use serde_json::Value;
 use std::io::Write;

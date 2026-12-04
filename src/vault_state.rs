@@ -1063,7 +1063,7 @@ mod tests {
         // a value this Shale does not know acts as the default, keeps the file readable and is written back as it was
         let (odd, _) = parse::<VaultSettings>(br#"{"version": 1, "sync": {"lfs_download": "when_on_wifi", "interval_minutes": 9}}"#).unwrap();
         assert_eq!((&odd.sync.lfs_download, odd.sync.interval_minutes), (&LfsDownload::Other("when_on_wifi".into()), 9));
-        assert!(!crate::gitsync::lfs::pull_after_sync(&odd.sync.lfs_download, std::path::Path::new("/nonexistent")));
+        assert!(!crate::git::lfs::pull_after_sync(&odd.sync.lfs_download, std::path::Path::new("/nonexistent")));
         let back: Value = serde_json::from_slice(&serde_json::to_vec(&odd).unwrap()).unwrap();
         assert_eq!(back["sync"]["lfs_download"], "when_on_wifi");
         // ... also through a save of the vault's files

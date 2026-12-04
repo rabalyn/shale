@@ -11,7 +11,7 @@
 //! a slow disk makes pictures neither flicker nor wait. Jobs (exports, copy-in, the vault check)
 //! have no frames to protect and ask the disk themselves (`outside::resolve`).
 
-use crate::gitsync::lfs;
+use crate::git::lfs;
 use eframe::egui;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};

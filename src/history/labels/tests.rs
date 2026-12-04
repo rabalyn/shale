@@ -1,5 +1,5 @@
 use super::*;
-use crate::gitsync::history::Meta;
+use crate::git::history::Meta;
 use crate::time::{days_from_civil, local_to_utc};
 use std::path::PathBuf;
 

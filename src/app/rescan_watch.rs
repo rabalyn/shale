@@ -3,7 +3,7 @@
 //! and the poll of 3 s remains where no watcher can run (a network share, a watcher that cannot
 //! start or that fails). The scan itself is the one of NET-013.
 
-use crate::gitsync::detect;
+use crate::git::detect;
 use crate::jobs;
 use crate::vault_watch::{self, Signal, Sink, StartError};
 use eframe::egui;

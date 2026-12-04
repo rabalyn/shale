@@ -174,7 +174,7 @@ pub fn parse(text: &str, hint: Kind) -> Result<Parsed, String> {
     }
     let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
     let plain = format!("{scheme}://{authority}");
-    super::super::check_url(&plain)?;
+    crate::git::check_url(&plain)?;
     let origin = crate::http_curl::Origin::parse(&plain).map_err(|_| "That does not look like a server address".to_string())?;
     let port = match (origin.scheme.as_str(), origin.port) {
         ("https", 443) | ("http", 80) => String::new(),

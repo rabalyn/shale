@@ -6,7 +6,7 @@
 use super::content_gen as gen;
 use super::scenarios::{Body, Fixtures, Prep, Scenario};
 use super::vault_gen::Size;
-use crate::gitsync::{self, Git, Options, TreeLock};
+use crate::git::{self, Git, Options, TreeLock};
 use crate::vault::Vault;
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
@@ -169,15 +169,15 @@ fn copy_tree(from: &Path, to: &Path) {
 pub fn connect_repository(vault: &Path) -> Result<(), String> {
     git_available()?;
     let remote = bare_remote(vault.parent().ok_or("no parent folder")?);
-    gitsync::connect(&hermetic(), vault, remote.to_str().ok_or("a path that is no text")?)
+    git::connect(&hermetic(), vault, remote.to_str().ok_or("a path that is no text")?)
 }
 
 fn sync_options() -> Options {
     Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "bench".into(), stamp: "2026-11-18 1200".into(), holding: None, private_folders: vec![] }
 }
 
-fn sync(git: &Git, vault: &Path) -> gitsync::Report {
-    gitsync::sync(git, vault, &sync_options(), &TreeLock::default()).expect("the sync works")
+fn sync(git: &Git, vault: &Path) -> git::Report {
+    git::sync(git, vault, &sync_options(), &TreeLock::default()).expect("the sync works")
 }
 
 /// A copy of the large vault, connected to a new bare remote (`sync` of it commits everything).
@@ -186,7 +186,7 @@ fn git_vault(fx: &mut Fixtures, git: &Git, size: Size) -> (PathBuf, PathBuf) {
     let dir = fx.scratch("git");
     let (vault, remote) = (dir.join("vault"), bare_remote(&dir));
     copy_tree(&g.root, &vault);
-    gitsync::connect(git, &vault, remote.to_str().expect("a path")).expect("the vault connects");
+    git::connect(git, &vault, remote.to_str().expect("a path")).expect("the vault connects");
     (vault, remote)
 }
 
@@ -226,7 +226,7 @@ fn git_pull(fx: &mut Fixtures) -> Prep {
     sync(&git, &vault);
     let other = fx.scratch("git-other").join("vault");
     std::fs::create_dir_all(&other).expect("a folder");
-    gitsync::connect(&git, &other, remote.to_str().expect("a path")).expect("the second vault connects");
+    git::connect(&git, &other, remote.to_str().expect("a path")).expect("the second vault connects");
     Ok(Box::new(move || {
         black_box(sync(&git, &other));
     }))

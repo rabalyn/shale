@@ -524,9 +524,9 @@ fn sec_060_the_policy_of_a_remote_operation_reaches_the_askpass_channel_and_the_
     }
     use crate::sandbox::policies::git::{self, GitRun, Remote};
     let d = desktop("sandbox-remote-sockets");
-    let _only = crate::gitsync::askpass_channel_tests::GLOBAL_CHANNEL.lock().unwrap_or_else(|e| e.into_inner());
-    let lease = crate::gitsync::askpass_channel::lease().expect("this process can make the askpass channel");
-    let channel = lease.env().into_iter().find(|(k, _)| k == crate::gitsync::askpass_channel::CHANNEL_ENV).map(|(_, v)| PathBuf::from(v)).unwrap();
+    let _only = crate::git::askpass_channel_tests::GLOBAL_CHANNEL.lock().unwrap_or_else(|e| e.into_inner());
+    let lease = crate::git::askpass_channel::lease().expect("this process can make the askpass channel");
+    let channel = lease.env().into_iter().find(|(k, _)| k == crate::git::askpass_channel::CHANNEL_ENV).map(|(_, v)| PathBuf::from(v)).unwrap();
     let socket = std::fs::read_dir(&channel).unwrap().next().expect("the channel has its socket").unwrap().path();
     let (vault, tmp) = (d.dir.join("vault"), d.dir.join("tmp"));
     let agent = d.allowed.clone();

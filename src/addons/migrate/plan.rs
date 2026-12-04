@@ -11,7 +11,7 @@
 
 use super::Inputs;
 use crate::addons::layout::{self, Month};
-use crate::gitsync::ignore::clean_folder;
+use crate::git::ignore::clean_folder;
 use crate::source_folders::Source;
 use crate::vault::{kind_of, rel_to_string, FileKind, Vault};
 use std::collections::{HashMap, HashSet};

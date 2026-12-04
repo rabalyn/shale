@@ -120,7 +120,7 @@ the GPU upload and drawing are left out. A frame has 16.7 ms at 60 Hz.
 | `ui.frame.mail.large` | the mail view with the 20,000-message inbox |
 | `calendar.ics.parse.large`, `.write.large`, `calendar.store.load.large`, `calendar.occurrences.year.large`, `ui.frame.calendar.large` | 5000 events (a third repeating): parse, write, load a calendar, expand a year, the calendar view |
 | `social.markup.html.large`, `social.mastodon.parse.large`, `social.bluesky.parse.large`, `social.index.add.large`, `social.index.search.large`, `ui.frame.social.large` | 3000 posts: HTML to Markdown; parsing both services' JSON; the local post index (add, search); the feed view |
-| `git.sync.initial.large`, `git.sync.incremental.large`, `git.sync.pull.large` | `gitsync::sync` of L against a local bare repository: the first commit and push of 5000 notes; 50 edited notes; another computer pulling all of it |
+| `git.sync.initial.large`, `git.sync.incremental.large`, `git.sync.pull.large` | `git::sync` of L against a local bare repository: the first commit and push of 5000 notes; 50 edited notes; another computer pulling all of it |
 | `git.lfs.sync.media` | six 4 MB files stored with git-LFS and uploaded (skipped without `git-lfs`) |
 | `media.audio.decode` | decode and resample 60 s of audio (symphonia, rubato) |
 | `recorder.encode` | 30 frames through the ffmpeg encoder of `--record` (skipped without `ffmpeg`) |

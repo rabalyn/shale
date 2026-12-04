@@ -93,7 +93,7 @@ pub const ADDON_KIND: &str = "addon";
 pub fn private_folders(settings: &VaultSettings) -> Vec<(String, &'static str)> {
     let addons = crate::addons::path::check_addons_name(&settings.addons_folder).ok().map(|p| (crate::vault::rel_to_string(p.as_path()), ADDON_KIND));
     // the old folder goes with the move (ADR-0058 §6)
-    let old = (crate::gitsync::ignore::ZAMMAD_TICKETS.to_string(), "zammad-ticket");
+    let old = (crate::git::ignore::ZAMMAD_TICKETS.to_string(), "zammad-ticket");
     addons.into_iter().chain(settings.book_folders().into_iter().map(|b| (b, "person"))).chain(std::iter::once(old)).collect()
 }
 

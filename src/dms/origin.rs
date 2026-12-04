@@ -6,8 +6,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// The record, below the vault's `.shale/` folder (vault-relative, with `/`).
-pub const RECORD: &str = ".shale/paperless.json";
 /// The most entries one record keeps: a bigger file is not read (a hostile or damaged one).
 const MAX_ENTRIES: usize = 50_000;
 /// The biggest record that is read.

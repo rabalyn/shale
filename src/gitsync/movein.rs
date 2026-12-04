@@ -8,9 +8,9 @@
 //! removes the copy and leaves the vault without `.git` and the local history as it was. It runs
 //! git, so it belongs in a background job (JOB-001).
 
-use super::history::{local_git_dir, vault_id, WORKTREE_FILE};
 use super::moveout::{copy_dir, fingerprint, lock_file_in};
-use super::{Git, TreeLock};
+use crate::git::history::{local_git_dir, vault_id, WORKTREE_FILE};
+use crate::git::{Git, TreeLock};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -18,7 +18,7 @@ use std::time::Duration;
 /// The git directory of the vault's local-only history, if there is one (it has a `HEAD`) and the
 /// vault has no `.git` yet. Writes nothing into the vault.
 pub fn local_history_of(vault: &Path, history_root: &Path) -> Option<PathBuf> {
-    if super::is_repo(vault) {
+    if crate::git::is_repo(vault) {
         return None;
     }
     // a vault without an ID has no history; looking must not give it one
@@ -68,7 +68,7 @@ fn copy_check_and_place(git: &Git, vault: &Path, source: &Path, moving: &Path) -
     copy_dir(source, moving)?;
     // what belongs to the local place only
     let _ = std::fs::remove_file(moving.join(WORKTREE_FILE));
-    let _ = std::fs::remove_file(moving.join(super::history::thin::STAMP_FILE));
+    let _ = std::fs::remove_file(moving.join(crate::git::history::thin::STAMP_FILE));
     let want = fingerprint(git, vault, Some(source))?;
     let got = fingerprint(git, vault, Some(moving))?;
     if want != got {
@@ -79,7 +79,7 @@ fn copy_check_and_place(git: &Git, vault: &Path, source: &Path, moving: &Path) -
     git.ok(vault, &[dir_arg.as_os_str(), OsStr::new("fsck"), OsStr::new("--no-dangling")]).map_err(|e| format!("the copy of the history did not pass the check ({e}), so nothing was moved"))?;
     crate::fsutil::rename_noreplace(moving, &vault.join(".git")).map_err(|e| format!("could not put the history into the vault ({}): {e}", vault.join(".git").display()))?;
     // the history is Shale's own, moved: trusted before any git runs in it (SEC-029)
-    super::known::trust(vault).map_err(|e| e.to_string())?;
+    crate::git::known::trust(vault).map_err(|e| e.to_string())?;
     // now it is the vault's own repository: git finds the work tree by itself
     git.ok(vault, &[OsStr::new("config"), OsStr::new("core.bare"), OsStr::new("false")])?;
     let unset = git.run(vault, &[OsStr::new("config"), OsStr::new("--unset"), OsStr::new("core.worktree")])?;

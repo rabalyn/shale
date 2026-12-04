@@ -303,7 +303,7 @@ impl<'a> Body<'a> {
             return Ok(vec![frame(&name, "", share)]);
         }
         // a picture or PDF that is still an LFS pointer is not in the document: its placeholder says why (SYNC-099)
-        if (crate::media::is_image(&rel) || crate::pdf::view::is_pdf(&rel)) && crate::gitsync::lfs::pointer_of(&abs).is_some() {
+        if (crate::media::is_image(&rel) || crate::pdf::view::is_pdf(&rel)) && crate::git::lfs::pointer_of(&abs).is_some() {
             return Err(self.placeholder(&format!("not downloaded: {}", link.target)));
         }
         if crate::media::is_image(&rel) {

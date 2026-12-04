@@ -66,7 +66,7 @@ pub fn held(vault: &Path, h: &Holding) -> Vec<PathBuf> {
             continue;
         }
         let Ok(text) = crate::fsutil::read_to_string(&abs) else { continue };
-        if crate::chat::archive::notes::kind_of(&text).is_none() {
+        if !crate::note_rules::is_note(&text) {
             continue;
         }
         for file in media_links(&text, &media, &h.addons) {

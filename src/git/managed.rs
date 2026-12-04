@@ -4,7 +4,7 @@
 //! (`git --version`), so [`detect`] belongs in a background job and never in a frame.
 
 use super::Git;
-use crate::pdf::tex::engine::{exe_name, find_in_path, folder_bytes};
+use crate::exe_paths::{exe_name, find_in_path, folder_bytes};
 use serde::{Deserialize, Serialize};
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};

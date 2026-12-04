@@ -336,7 +336,7 @@ pub fn prepare(root: &Path, c: &Candidate, env: &CheckEnv, cap: u64, cancel: &At
         return Err("The check was stopped.".into());
     }
     // a file that is still an LFS pointer would be sent as a few lines of text named like the picture (SYNC-099)
-    if let Some(p) = crate::gitsync::lfs::parse_pointer(&bytes) {
+    if let Some(p) = crate::git::lfs::parse_pointer(&bytes) {
         let name = Path::new(&c.rel).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         return Err(format!("“{name}” is not downloaded ({}): download it in Shale first, so it is not sent as a pointer file", crate::media::download::size_text(p.size)));
     }
@@ -584,7 +584,7 @@ mod tests {
     // spec: SYNC-099
     #[test]
     fn sync_099_a_file_that_is_an_lfs_pointer_is_not_sent_as_the_picture() {
-        let pointer = crate::gitsync::lfs::test_pointer(2_000_000);
+        let pointer = crate::git::lfs::test_pointer(2_000_000);
         let (d, _v) = vault_with("sync099-chat", &[("Photo.png", pointer.as_bytes()), ("Real.png", b"\x89PNG....")]);
         let no = AtomicBool::new(false);
         let why = prepare(d.path(), &cand(d.path(), "Photo.png"), &env(), FALLBACK_CAP, &no).unwrap_err();

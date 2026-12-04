@@ -193,7 +193,7 @@ pub fn delete_dialog(ctx: &egui::Context, st: &mut ChatState) {
         ui.set_max_width(440.0);
         let w = ui.label(delete_words(&room));
         st.rects.push(("delete-words".into(), w.rect));
-        ui.label(RichText::new(crate::gitsync::purge::LIMITS).size(12.0).color(pal.faint));
+        ui.label(RichText::new(crate::git::purge::LIMITS).size(12.0).color(pal.faint));
         ui.add_space(4.0);
         ui.label("Reason (optional, the room sees it)");
         let r = ui.add(egui::TextEdit::singleline(&mut ask.reason).desired_width(f32::INFINITY));
@@ -327,7 +327,7 @@ mod tests {
         let words = delete_words("Development");
         assert!(words.starts_with("Delete this message for everyone in Development? Other clients will show it as deleted."), "{words}");
         assert!(words.contains("Shale also removes its own copies of the text") && words.contains("Copies that Shale cannot reach are listed below"), "{words}");
-        assert!(crate::gitsync::purge::LIMITS.contains("other chat clients") && crate::gitsync::purge::LIMITS.contains("the Matrix server itself"));
+        assert!(crate::git::purge::LIMITS.contains("other chat clients") && crate::git::purge::LIMITS.contains("the Matrix server itself"));
         assert_eq!((reason_of(""), reason_of("  \n"), reason_of(" spam ")), (None, None, Some("spam".to_string())));
         assert_eq!(DELETING_FOR, 120.0);
     }

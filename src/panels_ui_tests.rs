@@ -1449,7 +1449,7 @@ fn zam_012_the_zammad_tab_lists_the_accounts_with_their_last_result_says_where_t
         assert!(p.shows(Show::Modals, text), "{text}");
     }
     // the sync button waits for this computer to be the one; then it is there and the line says so
-    p.app.vdata.settings.zammad.sync_device = crate::gitsync::host_name();
+    p.app.vdata.settings.zammad.sync_device = crate::git::host_name();
     assert!(p.shows(Show::Modals, "This computer syncs the tickets of this vault, last at "));
     assert!(!p.shows(Show::Modals, "Sync on this computer"), "this computer is the one already");
     // a seed that waits for a yes

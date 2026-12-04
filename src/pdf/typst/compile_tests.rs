@@ -227,7 +227,7 @@ fn typ_010_an_archive_of_the_registry_with_dot_slash_names_installs_and_compiles
 #[test]
 fn sync_099_a_picture_that_is_an_lfs_pointer_stops_the_typst_export_and_says_what_to_do() {
     let dir = TestDir::new("typst-pointer");
-    std::fs::write(dir.path().join("plot.png"), crate::gitsync::lfs::test_pointer(3_000_000)).unwrap();
+    std::fs::write(dir.path().join("plot.png"), crate::git::lfs::test_pointer(3_000_000)).unwrap();
     let errors = export("# T\n\n![[plot.png|The plot]]\n", &template::THESIS, None, dir.path()).err().expect("refused");
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].contains("“plot.png” is not downloaded (3 MB)") && errors[0].contains("download it in Shale"), "{errors:?}");

@@ -1554,7 +1554,7 @@ impl<'a> Writer<'a> {
 
     /// Say once that the file at `abs`, embedded in the note `rel`, is a Git LFS pointer that is not downloaded and so left out (SYNC-099).
     fn warn_pointer(&mut self, rel: &Path, abs: &Path) {
-        if let Some(words) = crate::gitsync::lfs::not_downloaded_words(abs) {
+        if let Some(words) = crate::git::lfs::not_downloaded_words(abs) {
             let warning = format!("{}: {words}; it is left out", crate::vault::rel_to_string(rel));
             if !self.warnings.contains(&warning) {
                 self.warnings.push(warning);
@@ -2925,8 +2925,8 @@ pub(crate) mod tests {
     #[test]
     fn sync_099_pictures_and_pdfs_that_are_lfs_pointers_are_left_out_of_the_pdf_with_one_warning_each() {
         let (mut v, d) = media_vault();
-        std::fs::write(d.join("photo.png"), crate::gitsync::lfs::test_pointer(4_000_000)).unwrap();
-        std::fs::write(d.join("plan.pdf"), crate::gitsync::lfs::test_pointer(2_000_000)).unwrap();
+        std::fs::write(d.join("photo.png"), crate::git::lfs::test_pointer(4_000_000)).unwrap();
+        std::fs::write(d.join("plan.pdf"), crate::git::lfs::test_pointer(2_000_000)).unwrap();
         v.rescan();
         let note = "![[photo.png]]\n\n![[plan.pdf]]\n\nan icon ![[photo.png]] in a line\n\n![[pic.png]]\n";
         let made = export_note_until(&v, Path::new("Start here.md"), note, &ExportOptions::for_note(), None).unwrap();

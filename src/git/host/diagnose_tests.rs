@@ -5,7 +5,7 @@
 use super::diagnose::{self, agent_holds, key_of_command, Agent, Facts};
 use super::test_sync::{Problem, GUIDE_NOTE};
 use super::{ssh, ui_git};
-use crate::gitsync::Git;
+use crate::git::Git;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

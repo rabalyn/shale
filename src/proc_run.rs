@@ -1,4 +1,5 @@
-//! Running a program for the TeX export (TEX-002, TEX-004): without a shell, in a process group of
+//! Running a program for the TeX export and the managed installs (TEX-002, TEX-004, a core helper so the git
+//! service needs no add-on, EXT-093): without a shell, in a process group of
 //! its own, with a timeout and a cancel flag. A program that is stopped takes its children with
 //! it (a `sh` that started `sleep`, `install-tl` that started `perl`, a container client), so no
 //! pipe stays open and nothing is left running.

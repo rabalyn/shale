@@ -2,7 +2,7 @@
 //! line under the vault lock, and what a sync would do, read without a git lock (CLI-014).
 
 use super::{Ctx, Failure, Outcome};
-use crate::gitsync::{self, TreeLock};
+use crate::git::{self, TreeLock};
 use serde_json::json;
 
 fn commits(n: usize) -> String {
@@ -14,30 +14,24 @@ fn commits(n: usize) -> String {
 /// exit 6, or with `--wait` waits for the lock.
 pub fn now(ctx: &Ctx) -> Result<Outcome, Failure> {
     let vault = ctx.vault(None)?;
-    if !gitsync::uses_repo(&vault) {
+    if !git::uses_repo(&vault) {
         return Err(Failure::failed(format!("{} is not a git repository: there is nothing to sync.", vault.display())));
     }
     let lock = ctx.exclusive_lock(&vault)?;
     let vdata = crate::vault_state::VaultData::load(&vault).0;
-    let private_folders = gitsync::ignore::Sources::of(&vdata, &ctx.env.config).folders();
+    let private_folders = git::ignore::Sources::of(&vdata, &ctx.env.config).folders();
     let settings = vdata.settings.sync.clone();
-    let opts = gitsync::Options {
-        commit_prefix: settings.commit_prefix,
-        commit_suffix: settings.commit_suffix,
-        host: gitsync::host_name(),
-        stamp: gitsync::stamp_now(),
-        holding: gitsync::holding::Holding::of_config(&vdata, &ctx.env.config),
-        private_folders,
-    };
+    let opts =
+        git::Options { commit_prefix: settings.commit_prefix, commit_suffix: settings.commit_suffix, host: git::host_name(), stamp: git::stamp_now(), holding: git::holding::Holding::of_config(&vdata, &ctx.env.config), private_folders };
     (ctx.say)(&format!("syncing {}", vault.display()));
-    let report = gitsync::sync(&ctx.env.git, &vault, &opts, &TreeLock::default()).map_err(Failure::failed)?;
+    let report = git::sync(&ctx.env.git, &vault, &opts, &TreeLock::default()).map_err(Failure::failed)?;
     drop(lock);
     Ok(outcome_of_report(&vault, &report))
 }
 
 /// What a finished sync of `vault` says: the same for the command in this process and for the window's own sync that
 /// a command sent to the window waits for (CLI-035).
-pub fn outcome_of_report(vault: &std::path::Path, report: &gitsync::Report) -> Outcome {
+pub fn outcome_of_report(vault: &std::path::Path, report: &git::Report) -> Outcome {
     let updated = report.changed.len() - report.conflicts.len();
     let data = json!({ "vault": vault, "committed": report.committed, "updated": updated, "conflicts": report.conflicts.len(), "remote": report.remote, "pushed": report.pushed });
     Outcome::new(report.summary(), data)
@@ -45,10 +39,10 @@ pub fn outcome_of_report(vault: &std::path::Path, report: &gitsync::Report) -> O
 
 pub fn status(ctx: &Ctx) -> Result<Outcome, Failure> {
     let vault = ctx.vault(None)?;
-    if !gitsync::uses_repo(&vault) {
+    if !git::uses_repo(&vault) {
         return Ok(Outcome::new(format!("{} is not a git repository: a sync would not do anything.", vault.display()), json!({ "vault": vault, "repository": false })));
     }
-    let s = gitsync::status::status(&ctx.env.git, &vault)?;
+    let s = git::status::status(&ctx.env.git, &vault)?;
     let mut text = format!("{}: branch {}", vault.display(), s.branch.as_deref().unwrap_or("(none)"));
     match &s.remote {
         Some(url) => text.push_str(&format!(", remote {url}")),

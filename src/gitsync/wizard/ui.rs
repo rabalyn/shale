@@ -8,10 +8,11 @@ use super::{api, hostkey, ssh, Choice, Method, Msg, Step, Test, Wizard, CONNECT,
 use crate::app::sync::GIT_SYNC;
 use crate::app::{Modal, ShaleApp};
 use crate::busy::{self, Busy};
-use crate::gitsync::detect::{self, Finding};
-use crate::gitsync::install_ui::{self, ManagedState};
-use crate::gitsync::managed::GitConfig;
-use crate::gitsync::{self, moveout};
+use crate::git;
+use crate::git::detect::{self, Finding};
+use crate::git::install_ui::{self, ManagedState};
+use crate::git::managed::GitConfig;
+use crate::gitsync::moveout;
 use crate::theme;
 use eframe::egui::{self, Ui};
 use std::path::PathBuf;
@@ -68,7 +69,7 @@ impl ShaleApp {
         let cx = Cx {
             git_ok,
             findings: root.as_deref().map(|r| self.sync.setup.findings(r).to_vec()).unwrap_or_default(),
-            has_dot_git: root.as_deref().is_some_and(gitsync::is_repo),
+            has_dot_git: root.as_deref().is_some_and(git::is_repo),
             has_remote: self.sync.remote.is_some(),
             busy: self.busy.clone(),
             moved: self.sync.setup.moveout.result.clone(),
@@ -132,7 +133,7 @@ impl ShaleApp {
                     if self.vdata.settings_writable() {
                         self.vdata.settings.sync.enabled = true;
                     }
-                    self.sync.remote = self.vault.as_ref().and_then(|v| gitsync::remote_url(&self.sync.git, &v.root)).map(|u| gitsync::hide_passwords(&u));
+                    self.sync.remote = self.vault.as_ref().and_then(|v| git::remote_url(&self.sync.git, &v.root)).map(|u| git::hide_passwords(&u));
                     self.save_config();
                     self.toast("Sync is on: Shale keeps this vault in step with the server");
                 } else {
@@ -175,13 +176,13 @@ impl ShaleApp {
                     let git = self.sync.git.clone();
                     self.wizard_job(&mut w, "Making an SSH key…", ctx, move |c| {
                         super::stop_point(c)?;
-                        ssh::generate(&git, &home, &server.host, &gitsync::host_name()).map(Msg::Key)
+                        ssh::generate(&git, &home, &server.host, &git::host_name()).map(Msg::Key)
                     });
                 }
             }
             Ask::CreateRepo => {
                 if let (Some(server), true) = (w.server.clone(), w.signed_in) {
-                    let (token, name) = (crate::secrets::git_token(&gitsync::credentials::server_key(&server.base()).unwrap_or_default(), &w.user).unwrap_or_else(|| w.token.clone()), w.new_name.trim().to_string());
+                    let (token, name) = (crate::secrets::git_token(&git::credentials::server_key(&server.base()).unwrap_or_default(), &w.user).unwrap_or_else(|| w.token.clone()), w.new_name.trim().to_string());
                     self.wizard_job(&mut w, "Creating the repository…", ctx, move |c| {
                         super::stop_point(c)?;
                         api::create(&server, &token, &name, "Notes, kept by Shale").map(Msg::Created).map_err(|e| e.message())
@@ -209,7 +210,7 @@ impl ShaleApp {
         let text = w.address.trim().to_string();
         w.message = None;
         if super::is_local_remote(&text) {
-            if let Err(e) = gitsync::check_url(&text) {
+            if let Err(e) = git::check_url(&text) {
                 w.say(e, false);
                 return;
             }
@@ -390,7 +391,7 @@ impl ShaleApp {
             }
             Test::Running if !self.sync.running() => {
                 w.test = match &self.sync.last {
-                    Some((_, Ok(_))) => Test::Worked(test_sync::worked(self.sync.last_report.as_ref().unwrap_or(&gitsync::Report::default()))),
+                    Some((_, Ok(_))) => Test::Worked(test_sync::worked(self.sync.last_report.as_ref().unwrap_or(&git::Report::default()))),
                     Some((_, Err(e))) => Test::Failed(super::diagnose::diagnose(e, &self.sync.facts.lock().map(|f| *f).unwrap_or_default())),
                     None => Test::Running,
                 };
@@ -445,7 +446,7 @@ impl ShaleApp {
             "Connecting the vault to the remote…",
             move || {
                 let _guard = guard;
-                gitsync::connect_moving(&git, &job_root, &job_url, &history_root, &tree)
+                crate::gitsync::connect_moving(&git, &job_root, &job_url, &history_root, &tree)
             },
             move || {
                 if let Some(c) = ctx {
@@ -765,7 +766,7 @@ fn body(ui: &mut Ui, w: &mut Wizard, cx: &Cx, managed: &mut ManagedState, gitcfg
             ui.label(egui::RichText::new("Test the sync").strong().size(15.0));
             ui.add_space(4.0);
             if let Some(r) = w.remote.as_ref() {
-                theme::hint(ui, format!("Server: {}", gitsync::hide_passwords(r)));
+                theme::hint(ui, format!("Server: {}", git::hide_passwords(r)));
             }
             if let Some(remote) = w.inspected {
                 theme::paragraph(ui, test_sync::what_happens(remote, w.vault_has_notes));

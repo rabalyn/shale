@@ -6,7 +6,7 @@
 //! set's `PATH`.
 
 use super::ssh;
-use crate::gitsync::Git;
+use crate::git::Git;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

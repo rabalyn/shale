@@ -30,7 +30,7 @@ pub(crate) fn hermetic(lfs: bool) -> Git {
     ];
     let mut git = Git { program: "git".into(), env: env.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))).collect() };
     if !lfs {
-        crate::gitsync::hide_lfs(&mut git);
+        crate::git::hide_lfs(&mut git);
     }
     git
 }
@@ -282,7 +282,7 @@ fn site_065_a_cancelled_or_failed_publish_leaves_the_remote_as_it_was() {
         let mut git = st.git.clone();
         let dir = st.f.root.join("gate");
         std::fs::create_dir_all(&dir).unwrap();
-        let _gate = crate::gitsync::hold_git(&mut git, &dir);
+        let _gate = crate::git::hold_git(&mut git, &dir);
         let started = std::time::Instant::now();
         assert_eq!(process::run(&git, &st.f.root, &[OsStr::new("status")], &slow).unwrap_err(), Failure::Cancelled);
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
@@ -444,7 +444,7 @@ fn site_066_the_command_publishes_prints_the_summary_and_stops_at_a_target_of_an
 // spec: SITE-075, SITE-064, SITE-052
 #[test]
 fn site_075_targets_on_one_server_and_user_share_one_keyring_entry_and_the_command_uses_the_askpass_helper() {
-    use crate::gitsync::credentials::{parse_prompt, server_key, user_of, ASKPASS_ENV};
+    use crate::git::credentials::{parse_prompt, server_key, user_of, ASKPASS_ENV};
     let a = "https://shale@Git.Example.org/me/site.git";
     let b = "https://shale@git.example.org:443/other/place.git";
     assert_eq!((server_key(a), user_of(a)), (server_key(b), user_of(b)));
@@ -456,7 +456,7 @@ fn site_075_targets_on_one_server_and_user_share_one_keyring_entry_and_the_comma
     let (pa, pb) = (parse_prompt(&format!("Password for '{a}': ")).unwrap(), parse_prompt(&format!("Password for '{b}': ")).unwrap());
     assert_eq!(pa, pb);
     // the program of the command line asks Shale for passwords, like the one of the window
-    let program = crate::site_export::cli::device_git(crate::gitsync::managed::GitChoice::Auto);
+    let program = crate::site_export::cli::device_git(crate::git::managed::GitChoice::Auto);
     assert!(program.env.iter().any(|(k, v)| k == "GIT_ASKPASS" && !v.is_empty()) && program.env.iter().any(|(k, v)| k == ASKPASS_ENV && v == "1"));
 }
 
@@ -545,7 +545,7 @@ fn sec_030_settings_that_came_with_the_vault_publish_nowhere_until_this_computer
 #[test]
 fn sec_030_a_vault_whose_id_cannot_be_read_or_made_is_not_confirmed() {
     let st = Stack::new("confirm-no-id", false, &[("A.md", "a\n")]).unwrap();
-    let id = st.f.dir.join(crate::gitsync::history::ID_FILE);
+    let id = st.f.dir.join(crate::git::history::ID_FILE);
     let _ = std::fs::remove_file(&id);
     // a folder where the ID file should be: nothing to read, and nothing can be written there
     std::fs::create_dir_all(&id).unwrap();

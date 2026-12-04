@@ -14,7 +14,7 @@ struct Fx {
     /// Holds the sync tree lock for the fixture's life, so the 0.8 s autosave does nothing: on a
     /// loaded machine it would otherwise save the note mid-test and stamp `created:`/`modified:`
     /// into the buffer, which moves the text and the char offsets the tests select by.
-    _tree: Option<crate::gitsync::TreeGuard>,
+    _tree: Option<crate::git::TreeGuard>,
 }
 
 impl Fx {

@@ -3,7 +3,7 @@
 
 use super::askpass_channel::*;
 #[cfg(target_os = "linux")]
-use super::wizard::forgejo_env_tests::shale_binary;
+use super::host::forgejo_fixture_tests::shale_binary;
 use super::{credentials, Git};
 use crate::secret::Secret;
 use std::ffi::OsStr;

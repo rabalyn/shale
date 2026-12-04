@@ -50,7 +50,7 @@ pub fn leave_out_pointers<'a>(vault: &Vault, rel: &Path, text: &'a str) -> (Cow<
                 if !(crate::media::is_image(&p) || crate::pdf::view::is_pdf(&p)) {
                     continue;
                 }
-                let Some(words) = crate::gitsync::lfs::not_downloaded_words(&abs) else { continue };
+                let Some(words) = crate::git::lfs::not_downloaded_words(&abs) else { continue };
                 let warning = format!("{words}; it is left out");
                 out.replace_range(l.range.clone(), &format!("*{warning}*"));
                 changed = true;

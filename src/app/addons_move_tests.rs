@@ -3,8 +3,8 @@
 
 use super::{Options, ShaleApp, View};
 use crate::addons::migrate::{self, journal};
-use crate::gitsync::history::{self, Reason};
-use crate::gitsync::Git;
+use crate::git::history::{self, Reason};
+use crate::git::Git;
 use eframe::egui;
 use std::ffi::OsString;
 use std::path::Path;
@@ -15,7 +15,7 @@ const MAIL: &str = "---\ntype: email\nsubject: \"Hello\"\ndate: 2026-11-30 10:00
 fn hermetic() -> Git {
     let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "init.defaultBranch"), ("GIT_CONFIG_VALUE_0", "main")];
     let mut git = Git { program: "git".into(), env: env.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))).collect() };
-    crate::gitsync::hide_lfs(&mut git);
+    crate::git::hide_lfs(&mut git);
     git
 }
 
@@ -143,7 +143,7 @@ fn addon_023_in_a_vault_with_git_the_move_is_one_commit_of_all_moved_paths_data_
     let _cfg = crate::config::testing::TestConfig::new("addons-move-history");
     let d = old_vault("addons-move-history");
     assert!(std::process::Command::new("git").arg("-C").arg(&*d).args(["init", "--quiet"]).envs(hermetic().env.iter().cloned()).status().unwrap().success());
-    crate::gitsync::known::trust(&d).unwrap();
+    crate::git::known::trust(&d).unwrap();
     let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&*d).args(["-c", "user.name=T", "-c", "user.email=t@t"]).args(args).envs(hermetic().env.iter().cloned()).status().unwrap().success());
     git(&["add", "-A"]);
     git(&["commit", "--quiet", "-m", "before"]);

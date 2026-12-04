@@ -86,6 +86,7 @@ mod encoding;
 mod env_lock;
 #[cfg(all(test, unix))]
 mod env_lock_tests;
+mod exe_paths;
 mod file_drag;
 // the host of the extension API (EXT-001, ADR-0056): nothing starts an extension yet, so only the tests build it
 #[cfg(test)]
@@ -117,6 +118,7 @@ mod formula_menu_tests;
 mod fsutil;
 mod fts_query;
 mod galley_index;
+mod git;
 mod gitsync;
 mod graph;
 mod graph_tree;
@@ -175,6 +177,7 @@ mod netguard;
 #[cfg(test)]
 mod netshare_env_tests;
 mod note_props;
+mod note_rules;
 #[cfg(test)]
 mod notes_vault_tests;
 mod notify;
@@ -200,6 +203,7 @@ mod personal_data;
 mod picker;
 #[cfg(test)]
 mod preview_ui_tests;
+mod proc_run;
 mod program;
 mod properties;
 mod properties_ui;
@@ -327,6 +331,7 @@ mod view_sources_tests;
 mod vim;
 mod virtual_list;
 mod web_images;
+mod work_dir;
 mod xml_limits;
 #[cfg(test)]
 mod xml_limits_tests;
@@ -515,8 +520,8 @@ fn main() -> eframe::Result {
     // git's askpass helper (SYNC-054): answers one prompt from the keyring, opens nothing
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
-        if gitsync::credentials::askpass_requested(std::env::var_os(gitsync::credentials::ASKPASS_ENV).as_deref(), &args) {
-            std::process::exit(gitsync::credentials::run_askpass(&args[0]));
+        if git::credentials::askpass_requested(std::env::var_os(git::credentials::ASKPASS_ENV).as_deref(), &args) {
+            std::process::exit(git::credentials::run_askpass(&args[0]));
         }
     }
     // the Matrix client's first command: a server's versions, no window, no instance lock (CHAT-006)

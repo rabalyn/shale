@@ -9,9 +9,9 @@ use super::managed::{self, Installed, MANIFEST};
 use super::sources::{self, Kind, Part, Plan, Platform, Sources};
 use crate::digest::sha256_hex;
 use crate::download::{self, Request};
-use crate::pdf::tex::compile::WorkDir;
-use crate::pdf::tex::proc::{self, Ending};
+use crate::proc_run::{self as proc, Ending};
 use crate::unpack::{extract_with, Limits};
+use crate::work_dir::WorkDir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -151,7 +151,7 @@ fn check_program(part: &Part, partial: &Path, handle: &Handle) -> Result<(), Str
     let mut c = crate::program::confined(&program, &crate::sandbox::policies::git::probe(&program, Some(partial)));
     c.arg(if r.kind == Kind::Git { "--version" } else { "version" }).current_dir(partial);
     if let Some(first) = r.path.first() {
-        c.env("PATH", crate::pdf::tex::engine::path_with(&partial.join(first)));
+        c.env("PATH", crate::exe_paths::path_with(&partial.join(first)));
     }
     let run = proc::run(c, CHECK_TIMEOUT, Some(&handle.cancel), |_| {}).map_err(|e| format!("{} could not be started ({e})", r.program))?;
     match run.ending {

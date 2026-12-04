@@ -5,9 +5,9 @@ use super::lfs_convert::LFS_CONVERT;
 use super::{muted, ShaleApp};
 use crate::busy::{self, Key};
 use crate::drawing::DrawingDoc;
-use crate::gitsync::wizard::diagnose;
-use crate::gitsync::wizard::test_sync::{self, Problem};
-use crate::gitsync::{self, lfs, Git, Report, TreeGuard, TreeLock};
+use crate::git::host::diagnose;
+use crate::git::host::test_sync::{self, Problem};
+use crate::git::{self, lfs, Git, Report, TreeGuard, TreeLock};
 use crate::theme;
 use crate::vault::rel_to_string;
 use crate::vault_state::LfsDownload;
@@ -41,7 +41,7 @@ struct PullJob {
 pub struct SyncState {
     pub git: Git,
     /// The managed git and the choice of git (SYNC-023…SYNC-029).
-    pub managed: crate::gitsync::install_ui::ManagedState,
+    pub managed: crate::git::install_ui::ManagedState,
     /// A running sync: its vault and where its result arrives.
     job: Option<(PathBuf, busy::Job<Result<Report, String>>)>,
     /// Held by the job while it changes files in the vault, and by the window while it writes
@@ -65,7 +65,7 @@ pub struct SyncState {
     git_version: Option<Option<String>>,
     /// What the cheap checks found when the last sync failed for an SSH key (SYNC-077): written by the
     /// sync job, read where the error is shown.
-    pub(crate) facts: std::sync::Arc<std::sync::Mutex<crate::gitsync::wizard::diagnose::Facts>>,
+    pub(crate) facts: std::sync::Arc<std::sync::Mutex<crate::git::host::diagnose::Facts>>,
     /// The report of the last sync that worked (the wizard's test sync tells it in words, SYNC-058).
     pub last_report: Option<Report>,
     /// The "Turn on sync" wizard, the detection of shared folders and the move out (SYNC-047…SYNC-063).
@@ -92,7 +92,7 @@ pub struct SyncState {
 
 impl SyncState {
     /// A state with this managed git (the window's, SYNC-023).
-    pub fn with_managed(managed: crate::gitsync::install_ui::ManagedState) -> SyncState {
+    pub fn with_managed(managed: crate::git::install_ui::ManagedState) -> SyncState {
         SyncState { managed, ..Default::default() }
     }
 
@@ -141,7 +141,7 @@ impl ShaleApp {
         self.sync.last_start = None;
         self.sync.last = None;
         self.sync.setup.forget_vault();
-        self.sync.remote = self.vault.as_ref().and_then(|v| gitsync::remote_url(&self.sync.git, &v.root)).map(|u| gitsync::hide_passwords(&u));
+        self.sync.remote = self.vault.as_ref().and_then(|v| git::remote_url(&self.sync.git, &v.root)).map(|u| git::hide_passwords(&u));
         self.sync.url = self.sync.remote.clone().unwrap_or_default();
         self.refresh_lfs();
     }
@@ -155,11 +155,11 @@ impl ShaleApp {
         };
     }
 
-    pub(crate) fn sync_options(&self) -> gitsync::Options {
+    pub(crate) fn sync_options(&self) -> git::Options {
         let s = &self.vdata.settings.sync;
         // the young chat notes wait before they are committed (CHAT-443); a folder that is no folder of the vault holds nothing
-        let holding = gitsync::holding::Holding::of_config(&self.vdata, &self.cfg);
-        gitsync::Options { commit_prefix: s.commit_prefix.clone(), commit_suffix: s.commit_suffix.clone(), host: gitsync::host_name(), stamp: gitsync::stamp_now(), holding, private_folders: self.ignore_sources().folders() }
+        let holding = git::holding::Holding::of_config(&self.vdata, &self.cfg);
+        git::Options { commit_prefix: s.commit_prefix.clone(), commit_suffix: s.commit_suffix.clone(), host: git::host_name(), stamp: git::stamp_now(), holding, private_folders: self.ignore_sources().folders() }
     }
 
     /// "Store pictures, PDFs and media with Git LFS": set the repository up in the background, then sync (SYNC-017).
@@ -343,7 +343,7 @@ impl ShaleApp {
             ctx.request_repaint_after(interval.saturating_sub(self.sync.last_start.map(|t| t.elapsed()).unwrap_or_default()).max(Duration::from_secs(1)));
             return;
         }
-        if !gitsync::uses_repo(&root) || self.git_version().is_none() {
+        if !git::uses_repo(&root) || self.git_version().is_none() {
             self.sync.last_start = Some(Instant::now());
             return;
         }
@@ -400,7 +400,7 @@ impl ShaleApp {
                     held => held.is_some(),
                 };
                 // a failed sign-in with an SSH key is looked at here, off the frame (SYNC-077)
-                let r = gitsync::sync(&git, &job_root, &opts, &tree);
+                let r = git::sync(&git, &job_root, &opts, &tree);
                 if let Some(l) = vault_lock.as_ref().filter(|_| exclusive) {
                     // (a failure to take the shared lock back is not the sync's)
                     let _ = l.convert(true);
@@ -454,7 +454,7 @@ impl ShaleApp {
         if self.vault.as_ref().map(|v| v.root.as_path()) != Some(root) {
             return; // another vault was opened meanwhile
         }
-        self.sync.remote = self.vault.as_ref().and_then(|v| gitsync::remote_url(&self.sync.git, &v.root)).map(|u| gitsync::hide_passwords(&u));
+        self.sync.remote = self.vault.as_ref().and_then(|v| git::remote_url(&self.sync.git, &v.root)).map(|u| git::hide_passwords(&u));
         let mut copies: Vec<PathBuf> = vec![];
         let mut failures: Vec<String> = vec![];
         for rel in &report.changed {
@@ -575,8 +575,8 @@ impl ShaleApp {
             }
             return changed;
         }
-        let repo = gitsync::uses_repo(&root);
-        if !repo && gitsync::is_repo(&root) {
+        let repo = git::uses_repo(&root);
+        if !repo && git::is_repo(&root) {
             crate::theme::paragraph(ui, "This folder has a git repository of its own that Shale does not use: nothing is synced, and the versions of your notes are kept outside the vault.");
             let b = ui.button("Review and use it…");
             self.sync.rects.push(("trust-repo", b.rect));
@@ -626,7 +626,7 @@ impl ShaleApp {
                         // the versions kept on this computer move into the vault first: a job (SYNC-072)
                         self.start_join(root.clone(), url);
                     } else {
-                        match gitsync::connect(&self.sync.git, &root, &url) {
+                        match git::connect(&self.sync.git, &root, &url) {
                             Ok(()) => {
                                 self.sync.remote = Some(url);
                                 self.sync.last_start = None;
@@ -670,7 +670,7 @@ impl ShaleApp {
                 changed |= ui.add(egui::TextEdit::singleline(&mut s.commit_suffix).desired_width(120.0)).changed();
             });
             crate::settings::anchor::mark(ui, "sync.commit_message", commit.response.rect);
-            crate::theme::hint(ui, format!("Commits look like: {}Sync from {}: 3 file(s){}", s.commit_prefix, gitsync::host_name(), s.commit_suffix));
+            crate::theme::hint(ui, format!("Commits look like: {}Sync from {}: 3 file(s){}", s.commit_prefix, git::host_name(), s.commit_suffix));
             let mut rects = vec![("enabled", enabled_rect), ("prefix", prefix_rect)];
             if lfs_installed {
                 // SYNC-020: `sync.lfs_download`
@@ -765,7 +765,7 @@ mod tests {
     /// without git-lfs on the machine.
     fn hermetic() -> Git {
         let mut git = hermetic_with_lfs();
-        crate::gitsync::hide_lfs(&mut git);
+        crate::git::hide_lfs(&mut git);
         git
     }
 
@@ -813,7 +813,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        git::connect(&git, &v, remote.to_str().unwrap()).unwrap();
         let mut app = app_on(&v);
         app.persist_config = true;
         let ctx = egui::Context::default();
@@ -863,13 +863,13 @@ mod tests {
         let b = root.join("b");
         for v in [&a, &b] {
             std::fs::create_dir_all(v).unwrap();
-            gitsync::connect(&git, v, remote.to_str().unwrap()).unwrap();
+            git::connect(&git, v, remote.to_str().unwrap()).unwrap();
         }
         crate::fsutil::write_atomic(&a.join("Clean.md"), b"base\n").unwrap();
         crate::fsutil::write_atomic(&a.join("Busy.md"), b"base\n").unwrap();
         let busy = TreeLock::default();
-        let opts = gitsync::Options { host: "a".into(), stamp: "2026-11-14 1200".into(), ..Default::default() };
-        gitsync::sync(&git, &a, &opts, &busy).unwrap();
+        let opts = git::Options { host: "a".into(), stamp: "2026-11-14 1200".into(), ..Default::default() };
+        git::sync(&git, &a, &opts, &busy).unwrap();
 
         let mut app = app_on(&b);
         app.start_sync();
@@ -882,10 +882,10 @@ mod tests {
         // the other machine changes both notes
         crate::fsutil::write_atomic(&a.join("Clean.md"), b"remote clean\n").unwrap();
         crate::fsutil::write_atomic(&a.join("Busy.md"), b"remote busy\n").unwrap();
-        gitsync::sync(&git, &a, &opts, &busy).unwrap();
+        git::sync(&git, &a, &opts, &busy).unwrap();
 
         // a sync whose result arrives while "Busy.md" has unsaved edits
-        let rep = gitsync::sync(&git, &b, &opts, &busy).unwrap();
+        let rep = git::sync(&git, &b, &opts, &busy).unwrap();
         let doc = app.notes.get_mut(Path::new("Busy.md")).unwrap();
         doc.text = "typed during the sync\n".into();
         doc.dirty = true;
@@ -904,7 +904,7 @@ mod tests {
         // the copy reaches the other machine with the next sync
         app.start_sync();
         wait(&mut app);
-        gitsync::sync(&git, &a, &opts, &busy).unwrap();
+        git::sync(&git, &a, &opts, &busy).unwrap();
         assert_eq!(crate::fsutil::read_to_string(a.join(&copies[0])).unwrap(), "typed during the sync\n");
     }
 
@@ -919,18 +919,18 @@ mod tests {
         let (a, b) = (root.join("a"), root.join("b"));
         for v in [&a, &b] {
             std::fs::create_dir_all(v).unwrap();
-            gitsync::connect(&git, v, remote.to_str().unwrap()).unwrap();
+            git::connect(&git, v, remote.to_str().unwrap()).unwrap();
         }
         crate::fsutil::write_atomic(&a.join("N.md"), b"base\n").unwrap();
         let busy = TreeLock::default();
-        let opts = gitsync::Options { host: "a".into(), stamp: "2026-11-14 1200".into(), ..Default::default() };
-        gitsync::sync(&git, &a, &opts, &busy).unwrap();
+        let opts = git::Options { host: "a".into(), stamp: "2026-11-14 1200".into(), ..Default::default() };
+        git::sync(&git, &a, &opts, &busy).unwrap();
         let mut app = app_on(&b);
         app.start_sync();
         wait(&mut app);
         app.open(Path::new("N.md"), false);
         crate::fsutil::write_atomic(&a.join("N.md"), b"remote edit\n").unwrap();
-        gitsync::sync(&git, &a, &opts, &busy).unwrap();
+        git::sync(&git, &a, &opts, &busy).unwrap();
 
         // typing, then the pull lands in the folder (the sync result is not collected yet) and
         // the autosave of the buffer runs first
@@ -938,7 +938,7 @@ mod tests {
         doc.text = "typed edit\n".into();
         doc.dirty = true;
         doc.last_edit = Instant::now() - Duration::from_secs(5);
-        let rep = gitsync::sync(&git, &b, &opts, &busy).unwrap();
+        let rep = git::sync(&git, &b, &opts, &busy).unwrap();
         app.autosave();
         assert_eq!(crate::fsutil::read_to_string(b.join("N.md")).unwrap(), "remote edit\n", "the pulled file is not overwritten");
         let copies: Vec<_> = std::fs::read_dir(&b).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("N (conflict ")).collect();
@@ -998,7 +998,7 @@ mod tests {
             let t = Instant::now();
             loop {
                 self.frame(app, vec![]);
-                let jobs = [&crate::gitsync::install_ui::GIT_DETECT, &crate::gitsync::install_ui::GIT_CHECK, &crate::gitsync::wizard::VAULT_PLACE];
+                let jobs = [&crate::git::install_ui::GIT_DETECT, &crate::git::install_ui::GIT_CHECK, &crate::gitsync::wizard::VAULT_PLACE];
                 if !jobs.iter().any(|k| app.busy.is_running(k)) {
                     let before = app.sync.rects.clone();
                     self.frame(app, vec![]);
@@ -1051,8 +1051,8 @@ mod tests {
         h.click(&mut app, "advanced");
         h.typ(&mut app, "url", remote.to_str().unwrap());
         h.click(&mut app, "connect");
-        assert!(gitsync::is_repo(&v));
-        assert_eq!(gitsync::remote_url(&git, &v).as_deref(), remote.to_str());
+        assert!(git::is_repo(&v));
+        assert_eq!(git::remote_url(&git, &v).as_deref(), remote.to_str());
         wait(&mut app);
         assert!(matches!(&app.sync.last, Some((_, Ok(s))) if s.contains("up to date")), "{:?}", app.sync.last);
         let o = std::process::Command::new("git").arg("-C").arg(&remote).args(["show", "main:Note.md"]).envs(git.env.iter().cloned()).output().unwrap();
@@ -1083,7 +1083,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        git::connect(&git, &v, remote.to_str().unwrap()).unwrap();
         crate::fsutil::write_atomic(&v.join("Note.md"), b"hi\n").unwrap();
         let mut app = app_on(&v);
         let mut h = H { ctx: egui::Context::default(), t: 0.0 };
@@ -1117,7 +1117,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        git::connect(&git, &v, remote.to_str().unwrap()).unwrap();
         // the commit of the sync waits in a hook until the test opens the gate, so the sync runs as long as the test wants
         let hooks = root.join("hooks");
         std::fs::create_dir_all(&hooks).unwrap();
@@ -1211,7 +1211,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        git::connect(&git, &v, remote.to_str().unwrap()).unwrap();
         let data = root.join("data");
         let mut app = app_on(&v);
         app.vault_lock = Some(VaultLock::acquire(&data, &v, true, None).unwrap().unwrap());
@@ -1277,7 +1277,7 @@ mod tests {
         crate::fsutil::write_atomic(&root.join("Note.md"), b"hi\n").unwrap();
         let git = hermetic();
         assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
-        gitsync::known::trust(&root).unwrap();
+        git::known::trust(&root).unwrap();
         let mut app = app_on(&root);
         let mut h = H { ctx: egui::Context::default(), t: 0.0 };
         h.frame(&mut app, vec![]);
@@ -1298,9 +1298,9 @@ mod tests {
         std::fs::create_dir_all(&v).unwrap();
         // a vault that was a repository before Shale knew about LFS, with a song in its history
         assert!(std::process::Command::new("git").arg("-C").arg(&v).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
-        gitsync::known::trust(&v).unwrap();
+        git::known::trust(&v).unwrap();
         crate::fsutil::write_atomic(&v.join("Song.mp3"), &[200u8; 50]).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        git::connect(&git, &v, remote.to_str().unwrap()).unwrap();
         let mut app = app_on(&v);
         app.sync.git = git.clone();
         app.start_sync();
@@ -1332,14 +1332,14 @@ mod tests {
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
         assert!(std::process::Command::new("git").arg("-C").arg(&v).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
-        gitsync::known::trust(&v).unwrap();
+        git::known::trust(&v).unwrap();
         crate::fsutil::write_atomic(&v.join("Photo.png"), &[201u8; 50]).unwrap();
         crate::fsutil::write_atomic(&v.join("Plan.pdf"), &[202u8; 70]).unwrap();
         // old files, as in a vault that has been used for a while (git re-reads a file whose time is not older than its index, and the filter would store it)
         for old in ["Photo.png", "Plan.pdf"] {
             std::fs::File::options().write(true).open(v.join(old)).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000)).unwrap();
         }
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        git::connect(&git, &v, remote.to_str().unwrap()).unwrap();
         let mut app = app_on(&v);
         app.sync.git = git.clone();
         app.start_sync();
@@ -1402,7 +1402,7 @@ mod tests {
         crate::fsutil::write_atomic(&root.join(".gitattributes"), b"*.mp3 filter=lfs diff=lfs merge=lfs -text\n").unwrap();
         let git = hermetic();
         assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
-        gitsync::known::trust(&root).unwrap();
+        git::known::trust(&root).unwrap();
         let mut app = app_on(&root);
         // on demand, the default: nothing is pulled
         assert_eq!(app.vdata.settings.sync.lfs_download, LfsDownload::OnDemand);
@@ -1434,12 +1434,12 @@ mod tests {
         let (a, b) = (root.join("a"), root.join("b"));
         for v in [&a, &b] {
             std::fs::create_dir_all(v).unwrap();
-            gitsync::connect(&git, v, remote.to_str().unwrap()).unwrap();
+            git::connect(&git, v, remote.to_str().unwrap()).unwrap();
         }
         let song = vec![77u8; 3000];
         crate::fsutil::write_atomic(&a.join("Song.mp3"), &song).unwrap();
-        let opts = gitsync::Options { host: "a".into(), stamp: "2026-11-14 1200".into(), ..Default::default() };
-        gitsync::sync(&git, &a, &opts, &TreeLock::default()).unwrap();
+        let opts = git::Options { host: "a".into(), stamp: "2026-11-14 1200".into(), ..Default::default() };
+        git::sync(&git, &a, &opts, &TreeLock::default()).unwrap();
         let mut app = app_on(&b);
         app.sync.git = git.clone();
         app.start_sync();
@@ -1465,7 +1465,7 @@ mod tests {
         let root = test_dir::TestDir::new("app-lfs-task");
         let git = hermetic();
         assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
-        gitsync::known::trust(&root).unwrap();
+        git::known::trust(&root).unwrap();
         let mut app = app_on(&root);
         let ctx = egui::Context::default();
         // the download waits for the tree lock, so it runs as long as the test wants

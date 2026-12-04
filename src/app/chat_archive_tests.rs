@@ -754,7 +754,7 @@ fn chat_444_a_deletion_changes_the_open_note_and_drops_its_undo_steps_so_no_undo
     let mut text = doc_text.clone();
     assert_eq!(s.app.undo.of(&rel).undo(&mut text), None, "no step of the note is left, so no undo brings the text back");
     assert_eq!(text, doc_text);
-    let queued = crate::gitsync::purge::pending(&crate::gitsync::purge::store_dir(&s._dir).unwrap());
+    let queued = crate::git::purge::pending(&crate::git::purge::store_dir(&s._dir).unwrap());
     assert!(queued.iter().any(|q| q.event_id == id), "the history is to be purged of it: {queued:?}");
 }
 
@@ -798,7 +798,7 @@ fn chat_448_the_purge_of_the_synced_history_is_turned_on_only_by_the_typed_sente
     run(&mut s, vec![]);
     click(&mut s, &mut run, "archive-purge-on");
     assert!(!s.app.cfg.chat_purge_synced, "another sentence does not turn it on");
-    s.app.chat.archive.purge_typed = format!("  {}  ", crate::gitsync::purge::PHRASE);
+    s.app.chat.archive.purge_typed = format!("  {}  ", crate::git::purge::PHRASE);
     run(&mut s, vec![]);
     assert!(click(&mut s, &mut run, "archive-purge-on"), "the settings changed");
     assert!(s.app.cfg.chat_purge_synced && s.app.chat.archive.purge_typed.is_empty());

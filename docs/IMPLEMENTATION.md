@@ -10,7 +10,7 @@ _Last updated: 2026-11-19 (dataflow diagrams recorded from real runs, raba/shale
 `src/main.rs` declares only top-level modules (DEV-008). A feature with several files has a
 folder: `src/<feature>.rs` is the parent module (its `mod` list and shared types) and the children
 are `src/<feature>/<child>.rs`, with their tests next to them. The feature folders are `calendar/`,
-`mail/`, `drawing/`, `import/` and `pdf/`; `app/`, `social/`, `data_usage/`, `secrets/` and `gitsync/`
+`mail/`, `drawing/`, `import/` and `pdf/`; `app/`, `social/`, `data_usage/`, `secrets/` and `git/`
 are folders of the same kind. `ShaleApp` (`src/app.rs`, 34 fields) owns its sub-states, each defined
 beside its feature: `drag: DragState` (`app/drops.rs`), `cal: CalendarUi` (`calendar/ui.rs`),
 `tag_learner: TagLearner` (`import/tagwords.rs`), `bib: Bibliographies` (`bibliography/state.rs`), `script: ScriptRun` (`script.rs`),
@@ -159,7 +159,7 @@ Dependencies of the whole app are only `eframe`/egui (window and UI), `serde`/`s
   few places, each with a `cfg` and a test: `fsutil.rs` (no-replace rename: `renameat2` / `renamex_np` /
   `MoveFileExW`, DATA-013; locks through `File::try_lock`; owner-only files, DATA-014; on Windows a protected access list, `fsutil/winacl.rs`), `secret.rs`
   (`mlock` / `VirtualLock`, hardening, SEC-023), `opener.rs` (`xdg-open` / `open` / `ShellExecuteW`,
-  SEC-022), `time.rs` (local zone, CAL-018), `gitsync.rs` (computer name), `secrets.rs` (keyring: `secret-tool`,
+  SEC-022), `time.rs` (local zone, CAL-018), `git.rs` (computer name), `secrets.rs` (keyring: `secret-tool`,
   Keychain, Credential Manager, SEC-003, SEC-024, SEC-025) and the Wayland-only drop code (`import/wl_drop.rs`, `import/tb_store.rs`,
   `import/from_programs.rs`, IMP-011).
 - `windows-sys` (only for Windows, also for the Credential Manager) and `security-framework` (only for macOS, the Keychain) are the extra dependencies; `jiff-tzdb` (only for Windows, the bundled time zone database); everything else is `libc` (Unix) or std.

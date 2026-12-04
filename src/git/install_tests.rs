@@ -540,5 +540,5 @@ fn real_mingit_zip_has_the_pinned_checksum_and_unpacks_with_its_program() {
     std::fs::create_dir_all(&partial).unwrap();
     unpack(&part, &bytes, &partial, 0).unwrap();
     assert!(partial.join("cmd/git.exe").is_file() && partial.join("etc/gitconfig").is_file(), "{:?}", std::fs::read_dir(&partial).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());
-    assert!(crate::pdf::tex::engine::folder_bytes(&partial) > 90_000_000, "about {} bytes on disk", part.disk);
+    assert!(crate::exe_paths::folder_bytes(&partial) > 90_000_000, "about {} bytes on disk", part.disk);
 }

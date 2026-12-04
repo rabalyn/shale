@@ -2,14 +2,14 @@
 
 use super::*;
 use crate::app::Options;
-use crate::gitsync::Git;
+use crate::git::Git;
 use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
 fn hermetic() -> Git {
     let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "init.defaultBranch"), ("GIT_CONFIG_VALUE_0", "main")];
     let mut git = Git { program: "git".into(), env: env.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))).collect() };
-    crate::gitsync::hide_lfs(&mut git);
+    crate::git::hide_lfs(&mut git);
     git
 }
 
@@ -30,7 +30,7 @@ fn app_with_remote(tag: &str) -> (ShaleApp, test_dir::TestDir, std::path::PathBu
     std::fs::create_dir_all(v.join("Adressbuch")).unwrap();
     crate::fsutil::write_atomic(&v.join("Note.md"), b"hi\n").unwrap();
     crate::fsutil::write_atomic(&v.join("Adressbuch/Max.md"), b"---\ntype: person\n---\nMax\n").unwrap();
-    gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+    git::connect(&git, &v, remote.to_str().unwrap()).unwrap();
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(v.clone()), view: None, keys: None }, false);
     app.sync.git = git.clone();
     (app, root, v, remote, git)

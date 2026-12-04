@@ -362,8 +362,8 @@ pub fn outside(p: &Places) -> Vec<Line> {
     lines.push(folder_line("Recovered notes", &p.recovery, |_| true));
     lines.push(folder_line(ZAMMAD_RETIRED_LABEL, &p.zammad_state, |rel| rel.to_string_lossy().ends_with(crate::zammad::retention::RETIRED_END)));
     // a vault with `.git` keeps its history there, which is counted with the vault (USE-002)
-    if let Some(v) = p.vault.as_ref().filter(|v| !crate::gitsync::uses_repo(v)) {
-        lines.push(match crate::gitsync::history::vault_id(v) {
+    if let Some(v) = p.vault.as_ref().filter(|v| !crate::git::uses_repo(v)) {
+        lines.push(match crate::git::history::vault_id(v) {
             Some(id) => folder_line("File history of this vault", &p.history.join(id), |_| true),
             None => Line { label: "File history of this vault".into(), path: Some(p.history.clone()), ..Default::default() },
         });

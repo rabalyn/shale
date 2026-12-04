@@ -1,7 +1,7 @@
 //! Tests of the file history engine, against real `git` in temporary folders.
 
 use super::*;
-use crate::gitsync::tests::{read, write, Env};
+use crate::git::tests::{read, write, Env};
 use std::fs;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -317,7 +317,7 @@ fn the_syncs_own_commits_carry_trailers_after_prefix_and_suffix() {
     let b = env.vault("b", &remote);
     write(&a, "N.md", "one\n");
     let opts = Options { commit_prefix: "[n] ".into(), commit_suffix: " (auto)".into(), ..env.opts("laptop") };
-    crate::gitsync::sync(&env.git, &a, &opts, &TreeLock::default()).unwrap();
+    crate::git::sync(&env.git, &a, &opts, &TreeLock::default()).unwrap();
     let msg = env.git(&a, &["log", "-1", "--format=%B"]);
     let meta = parse_message(&msg);
     assert_eq!(meta.subject, "[n] Sync from laptop: 1 file(s) (auto)");
@@ -326,7 +326,7 @@ fn the_syncs_own_commits_carry_trailers_after_prefix_and_suffix() {
     write(&b, "N.md", "two\n");
     write(&a, "M.md", "m\n");
     env.sync(&b);
-    crate::gitsync::sync(&env.git, &a, &opts, &TreeLock::default()).unwrap();
+    crate::git::sync(&env.git, &a, &opts, &TreeLock::default()).unwrap();
     let merge = env.git(&a, &["log", "-1", "--merges", "--format=%B"]);
     assert_eq!(parse_message(&merge).reason, Some(Reason::Merge), "{merge}");
 }

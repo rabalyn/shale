@@ -12,7 +12,7 @@
 //! - [`thin`] and [`run_if_due`]: both under the tree lock; the second at most once a day ([`due`]).
 
 use super::{parse_message, Reason, Repo};
-use crate::gitsync::TreeLock;
+use crate::git::TreeLock;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::time::Duration;

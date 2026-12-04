@@ -2899,7 +2899,7 @@ fn read_for_attachment(path: &std::path::Path) -> Result<compose::Att, String> {
         return Err(format!("{} is bigger than {} MB", path.display(), compose::MAX_ATTACHMENTS_TOTAL >> 20));
     }
     // a file that is still an LFS pointer would go out as a few lines of text named like the picture (SYNC-099)
-    if let Some(words) = crate::gitsync::lfs::not_downloaded_words(path) {
+    if let Some(words) = crate::git::lfs::not_downloaded_words(path) {
         return Err(format!("{words}; it cannot be attached"));
     }
     let data = crate::fsutil::read(path).map_err(|e| e.to_string())?;
@@ -3062,7 +3062,7 @@ mod tests {
     #[test]
     fn sync_099_a_file_that_is_an_lfs_pointer_is_not_attached_and_a_real_one_is() {
         let dir = test_dir::TestDir::new("mail-pointer");
-        std::fs::write(dir.join("photo.png"), crate::gitsync::lfs::test_pointer(3_000_000)).unwrap();
+        std::fs::write(dir.join("photo.png"), crate::git::lfs::test_pointer(3_000_000)).unwrap();
         std::fs::write(dir.join("real.png"), [0x89, b'P', b'N', b'G', 1, 2, 3]).unwrap();
         let e = read_for_attachment(&dir.join("photo.png")).expect_err("refused");
         assert!(e.contains("“photo.png” is not downloaded (3 MB)") && e.contains("cannot be attached"), "{e}");

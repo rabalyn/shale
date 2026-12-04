@@ -80,7 +80,7 @@ fn sec_060_a_run_never_gets_the_temp_folder_of_the_process_only_its_own_private_
 #[cfg(target_os = "linux")]
 mod real {
     use super::*;
-    use crate::gitsync::tests::{write, Env};
+    use crate::git::tests::{write, Env};
     use std::fs;
 
     const CANARY: &str = "SHALE-GIT-CANARY-91ac";

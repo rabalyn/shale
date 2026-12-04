@@ -5,9 +5,10 @@
 use super::compile::WorkDir;
 use super::proc;
 use super::tool_policy::{self, Tool};
+pub use crate::exe_paths::{exe_name, find_in_path, folder_bytes, path_with};
 use crate::sandbox::Policy;
 use serde::{Deserialize, Serialize};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -150,13 +151,6 @@ impl Engine {
     }
 }
 
-/// `PATH` with `dir` in front.
-pub fn path_with(dir: &Path) -> OsString {
-    let old = std::env::var_os("PATH").unwrap_or_default();
-    let all = std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&old));
-    std::env::join_paths(all).unwrap_or(old)
-}
-
 /// What is looked for, to see whether a TeX has what the templates need: the TeX Live package
 /// and one file it brings (`kpsewhich` finds it or not). Not every package of `packages.txt`:
 /// the ones the templates and the fonts stand on.
@@ -281,11 +275,6 @@ pub fn partial_root(data: &Path) -> PathBuf {
     data.join("shale").join("texlive.partial")
 }
 
-/// The name of a program file (`lualatex.exe` on Windows).
-pub fn exe_name(program: &str) -> String {
-    format!("{program}{}", std::env::consts::EXE_SUFFIX)
-}
-
 /// The folder with the programs of a TeX Live tree: the `bin/<platform>` that has a `lualatex`.
 pub fn managed_bin_dir(root: &Path) -> Option<PathBuf> {
     bin_dir_with(root, &exe_name("lualatex"))
@@ -297,29 +286,6 @@ pub fn bin_dir_with(root: &Path, file: &str) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(root.join("bin")).ok()?.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.is_dir()).collect();
     dirs.sort();
     dirs.into_iter().find(|d| d.join(file).is_file())
-}
-
-/// The folder in `path_var` (a `PATH`) that has this program.
-pub fn find_in_path(program: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
-    let name = exe_name(program);
-    std::env::split_paths(path_var?).filter(|d| d.is_absolute()).find(|d| d.join(&name).is_file())
-}
-
-/// The size of all files below a folder; links are not followed.
-pub(crate) fn folder_bytes(dir: &Path) -> u64 {
-    let mut total = 0;
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
-            let Ok(t) = e.file_type() else { continue };
-            if t.is_dir() {
-                stack.push(e.path());
-            } else if t.is_file() {
-                total += e.metadata().map_or(0, |m| m.len());
-            }
-        }
-    }
-    total
 }
 
 /// The kernel date in the output of the probe (`SHALE-KERNEL 2025-11-01`), normalised to `YYYY-MM-DD`.

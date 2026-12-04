@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 /// The folder of the ticket notes when the account names none (ZAM-001), **below the addons folder** (ZAM-045,
 /// ADR-0058): the notes below it (`<YYYY>/<MM>/`, ZAM-050) and the files (`data/<YYYY>/<MM>/`, ZAM-053) are
 /// derived from it (`sync.rs`, `attachments::dir_of`) through `addons::source_path`, the ignore, guard and usage
-/// rules take it from here (`gitsync::ignore::Sources`).
-pub const DEFAULT_FOLDER: &str = "Zammad-Tickets";
+/// rules take it from here (`git::ignore::Sources`).
+pub const DEFAULT_FOLDER: &str = crate::git::ignore::ZAMMAD_TICKETS;
 
 /// The settings of one Zammad account. The token is not part of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

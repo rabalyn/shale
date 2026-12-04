@@ -1,7 +1,7 @@
 //! SSH keys for the wizard (SYNC-056): the keys that are there, a new one made with
 //! `ssh-keygen`, and the `ssh` command git runs with it.
 
-use crate::gitsync::Git;
+use crate::git::Git;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 

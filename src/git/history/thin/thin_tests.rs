@@ -3,8 +3,8 @@
 //! `GIT_COMMITTER_DATE`, so nothing sleeps and nothing depends on the clock.
 
 use super::*;
-use crate::gitsync::history::{content_at, deleted, deleted_content, ensure, locate, snapshot, versions, Request};
-use crate::gitsync::tests::{write, Env};
+use crate::git::history::{content_at, deleted, deleted_content, ensure, locate, snapshot, versions, Request};
+use crate::git::tests::{write, Env};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};

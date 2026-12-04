@@ -36,7 +36,7 @@ pub(super) fn managed_folder(data: &Path, git: bool, lfs: bool) -> PathBuf {
 /// A folder with a file called `git` (the system git) to put in a fake `PATH`.
 fn system_path(dir: &Path) -> OsString {
     std::fs::create_dir_all(dir).unwrap();
-    std::fs::write(dir.join(crate::pdf::tex::engine::exe_name("git")), "").unwrap();
+    std::fs::write(dir.join(crate::exe_paths::exe_name("git")), "").unwrap();
     dir.as_os_str().to_os_string()
 }
 
@@ -92,7 +92,7 @@ fn auto_takes_the_system_git_first_then_the_managed_one_and_system_and_managed_t
     let data = temp("select");
     let sys = system_path(&data.join("sys-bin"));
     let root = managed_folder(&data, true, true);
-    let system_program = data.join("sys-bin").join(crate::pdf::tex::engine::exe_name("git"));
+    let system_program = data.join("sys-bin").join(crate::exe_paths::exe_name("git"));
 
     // Auto, both there: the system git; its git-lfs wins, the managed one is the fallback behind it
     let g = selected_git(GitChoice::Auto, Some(&data), Some(&sys));
@@ -149,7 +149,9 @@ fn the_managed_git_runs_under_the_rules_of_a_git_run() {
 #[cfg(unix)]
 mod fake {
     use super::*;
-    use crate::pdf::tex::compile_tests::fake::script;
+    fn script(dir: &Path, name: &str, body: &str) {
+        crate::test_exec::write_script(&dir.join(name), &format!("#!/bin/sh\n{body}\n"));
+    }
 
     /// A fake git that answers `--version`; for `lfs version` it runs the `git-lfs` next to itself or the
     /// first one in its `PATH` below `data` (so a git-lfs the computer has does not change a test).

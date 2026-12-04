@@ -1,7 +1,7 @@
 //! The last step of the wizard (SYNC-057, SYNC-058): what the remote holds before the first sync,
 //! and the result of the test sync in plain words.
 
-use crate::gitsync::{Git, Report, REMOTE};
+use crate::git::{Git, Report, REMOTE};
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -40,7 +40,7 @@ pub fn vault_has_notes(vault: &Path) -> bool {
                 if walk(&e.path(), budget) {
                     return true;
                 }
-            } else if crate::gitsync::history::tracked(Path::new(&name)) {
+            } else if crate::git::history::tracked(Path::new(&name)) {
                 return true;
             }
         }

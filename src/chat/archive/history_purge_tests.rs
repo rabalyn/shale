@@ -1,11 +1,15 @@
-//! Taking deleted chat messages out of the history, against real `git` and local bare repositories only
+//! Taking deleted chat messages out of the history (the core's purge, `git::purge`, with the chat rules of the
+//! redaction registry, EXT-092), against real `git` and local bare repositories only
 //! (CHAT-446…CHAT-449). Two clones of one bare repository are two devices.
 
-use super::history::{self, Reason, Request};
-use super::purge::*;
-use super::tests::{read, write, Env};
-use super::*;
+use crate::git::history::{self, Reason, Request};
+use crate::git::purge::*;
+use crate::git::tests::{read, write, Env};
+use crate::git::*;
+use std::ffi::OsStr;
 use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const NOTE: &str = "Chat/ada-x/Dev/2026-11/Dev 2026-11-27.md";
 const PIC: &str = "z_media/2026/11/pw.png";
@@ -18,7 +22,7 @@ fn head() -> &'static str {
 
 /// The note: hello, and the message of `EVENT` with its picture (the secret or the mark of a deleted one).
 fn note(body: &str) -> String {
-    format!("{}\n*09:13*\n\n{body} ^{}\n", head(), crate::chat::archive::render::anchor(EVENT))
+    format!("{}\n*09:13*\n\n{body} ^{}\n", head(), super::render::anchor(EVENT))
 }
 
 fn secret_note() -> String {
@@ -52,9 +56,9 @@ fn run_ok(repo: &history::Repo, env: &Env, reds: &[Redaction], consent: &Consent
 #[test]
 fn a_deleted_message_is_replaced_in_every_version_of_its_note_and_its_files_are_dropped() {
     let text = secret_note();
-    let done = crate::chat::archive::follow::redact_text(&text, EVENT).expect("the block is found in the layout the archive writes");
+    let done = super::follow::redact_text(&text, EVENT).expect("the block is found in the layout the archive writes");
     assert!(done.contains("*Message deleted*") && !done.contains("hunter2") && !done.contains(PIC) && done.contains("hello"), "{done}");
-    assert_eq!(crate::chat::archive::follow::redact_text(&done, EVENT), None, "a second time changes nothing");
+    assert_eq!(super::follow::redact_text(&done, EVENT), None, "a second time changes nothing");
 }
 
 // spec: CHAT-446
@@ -320,7 +324,7 @@ const OTHER: &str = "Chat/ada-x/Dev/2026-11/Dev 2026-11-28.md";
 
 /// A note of another day with a reply that quotes the message (the link carries its block id).
 fn reply_note() -> String {
-    format!("{}\n> ↩ **Ben**: [[Dev 2026-11-27#^{}|The password is hunter2]]\n\nthanks ^m-0000000000000009\n", head(), crate::chat::archive::render::anchor(EVENT))
+    format!("{}\n> ↩ **Ben**: [[Dev 2026-11-27#^{}|The password is hunter2]]\n\nthanks ^m-0000000000000009\n", head(), super::render::anchor(EVENT))
 }
 
 // spec: CHAT-444, CHAT-446

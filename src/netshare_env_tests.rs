@@ -280,9 +280,9 @@ fn nfs_env_storage_checks() {
 
 /// The detection of SYNC-059 on a mounted share: a network file system, by the mount table.
 fn detect_network_on(dir: &Path, fs_names: &[&str]) {
-    let found = crate::gitsync::detect::detect_real(dir);
+    let found = crate::git::detect::detect_real(dir);
     let net: Vec<_> = found.iter().filter(|f| f.is_network()).collect();
-    assert!(net.iter().any(|f| matches!(&f.kind, crate::gitsync::detect::Kind::Network { fs, sure: true } if fs_names.contains(&fs.as_str()))), "no network file system among {found:?} (wanted one of {fs_names:?})");
+    assert!(net.iter().any(|f| matches!(&f.kind, crate::git::detect::Kind::Network { fs, sure: true } if fs_names.contains(&fs.as_str()))), "no network file system among {found:?} (wanted one of {fs_names:?})");
     observe("detect", &format!("{} is {}", dir.display(), net[0].what()));
 }
 
@@ -497,7 +497,7 @@ fn syncthing_env_device_local_state_of_a_synced_vault_leaves_no_conflict_file() 
     let bases = (test_dir::TestDir::new("net016-a"), test_dir::TestDir::new("net016-b"));
     // the ID file of A reaches B, so both devices name the same vault; each keeps its own folder
     assert_eq!(crate::device_local::place(&p.a, true, &bases.0), None);
-    wait_until(60, "the vault ID to reach B", || p.b.join(crate::gitsync::history::ID_FILE).is_file());
+    wait_until(60, "the vault ID to reach B", || p.b.join(crate::git::history::ID_FILE).is_file());
     assert_eq!(crate::device_local::place(&p.b, true, &bases.1), None);
     st("pause");
     let mut da = VaultData::load(&p.a).0;
@@ -521,7 +521,7 @@ fn syncthing_env_device_local_state_of_a_synced_vault_leaves_no_conflict_file() 
 #[test]
 #[ignore = "needs the Syncthing pair: tests/syncthing-env/syncthing-env.sh up"]
 fn syncthing_env_detect_sees_a_synced_folder_by_its_marker_and_warns_that_a_repository_does_not_belong_there() {
-    use crate::gitsync::detect::{detect_real, repo_warning, Cloud, Kind};
+    use crate::git::detect::{detect_real, repo_warning, Cloud, Kind};
     crate::env_lock::hold();
     let (a, b) = pair();
     for dir in [&a, &b] {

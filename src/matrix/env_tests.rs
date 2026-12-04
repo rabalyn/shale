@@ -2065,7 +2065,7 @@ fn matrix_env_send_alice_deletes_her_message_bob_sees_it_deleted_and_the_archive
     let note = archive.text();
     assert!(note.contains("*Message deleted*") && !note.contains("hunter2"), "{note}");
     assert!(duo.wa.touched.iter().any(|(r, e)| r == &group && e == &event), "the sync told the archive of the redaction: {:?}", duo.wa.touched);
-    let queued = crate::gitsync::purge::pending(&crate::chat::archive::NoteIo::purge_store(&archive.vault).unwrap());
+    let queued = crate::git::purge::pending(&crate::chat::archive::NoteIo::purge_store(&archive.vault).unwrap());
     assert_eq!(queued.len(), 1, "queued for the history rewrite: {queued:?}");
     assert!(!serde_json::to_string(&queued).unwrap().contains("hunter2"), "no text is queued");
     let (a, b) = (duo.alice.id.clone(), duo.bob.id.clone());

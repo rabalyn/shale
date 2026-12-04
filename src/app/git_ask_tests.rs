@@ -4,7 +4,7 @@
 use super::vault_load::After;
 use super::{Options, ShaleApp};
 use crate::config::testing::TestConfig;
-use crate::gitsync;
+use crate::git;
 use crate::ui_test_support::Headless;
 use eframe::egui::{Event, Key, Modifiers, PointerButton};
 use std::path::PathBuf;
@@ -37,14 +37,14 @@ impl W {
             std::fs::create_dir_all(base.join(name)).unwrap();
             std::fs::write(base.join(name).join("Welcome.md"), format!("# {name}\n")).unwrap();
         }
-        let git = gitsync::Git { program: "git".into(), env: vec![("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()), ("GIT_CONFIG_NOSYSTEM".into(), "1".into())] };
+        let git = git::Git { program: "git".into(), env: vec![("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()), ("GIT_CONFIG_NOSYSTEM".into(), "1".into())] };
         for name in ["repo", "parent"] {
             assert!(std::process::Command::new("git").arg("-C").arg(base.join(name)).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
         }
         let remote = base.join("remote.git");
         std::fs::create_dir_all(&remote).unwrap();
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
-        gitsync::connect(&git, &base.join("made"), remote.to_str().unwrap()).unwrap();
+        git::connect(&git, &base.join("made"), remote.to_str().unwrap()).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: None, view: None, keys: None }, false);
         app.persist_config = true;
         let mut w = W { app, hl: Headless::new(), base, _cfg: cfg };
@@ -117,7 +117,7 @@ fn sync_076_use_git_sync_keeps_sync_on_remembers_the_answer_and_syncs() {
     w.click("Use git sync");
     assert!(!w.asking() && !w.painted("Use git sync?") && !w.app.shortcuts_blocked());
     assert!(w.app.vdata.settings.sync.enabled && !w.settings_on_disk("repo").contains("\"enabled\": false"));
-    assert!(gitsync::known::is_known(&w.dir("repo")));
+    assert!(git::known::is_known(&w.dir("repo")));
     // the sync is due again at once
     assert!(w.app.sync.last_start.is_some(), "the sync was tried: {:?}", w.app.sync.last);
     // the next open does not ask again
@@ -134,7 +134,7 @@ fn sync_076_dont_sync_turns_sync_off_in_the_vault_settings_and_the_next_open_doe
     w.click("Don't sync");
     assert!(!w.asking() && !w.app.vdata.settings.sync.enabled);
     assert!(w.settings_on_disk("repo").contains("\"enabled\": false"), "{}", w.settings_on_disk("repo"));
-    assert!(gitsync::known::is_known(&w.dir("repo")));
+    assert!(git::known::is_known(&w.dir("repo")));
     assert!(w.no_sync_runs());
     w.open("plain", After::Nothing);
     w.open("repo", After::Nothing);
@@ -149,7 +149,7 @@ fn sync_076_esc_decides_later_nothing_syncs_and_the_next_open_asks_again() {
     w.esc();
     assert!(w.asking() && !w.painted("Use git sync?"), "the dialog is gone");
     assert!(!w.app.shortcuts_blocked());
-    assert!(!gitsync::known::is_known(&w.dir("repo")) && w.app.vdata.settings.sync.enabled, "nothing was decided");
+    assert!(!git::known::is_known(&w.dir("repo")) && w.app.vdata.settings.sync.enabled, "nothing was decided");
     assert!(w.no_sync_runs() && !w.app.start_sync_with(w.app.sync.git.clone()), "still no sync without an answer");
     w.open("plain", After::Nothing);
     assert!(!w.asking(), "another vault is not asked about");
@@ -167,7 +167,7 @@ fn sync_076_no_question_without_a_git_of_its_own_or_for_one_shale_made() {
     assert!(!w.asking() && w.app.vault.is_some(), "a .git Shale made (SYNC-004)");
     w.open("parent/child", After::Nothing);
     assert!(!w.asking() && w.app.vault.is_some(), "a repository in a parent folder is not used (SYNC-002)");
-    assert!(!gitsync::is_repo(&w.dir("parent/child")));
+    assert!(!git::is_repo(&w.dir("parent/child")));
 }
 
 // spec: SYNC-076, VAULT-029

@@ -11,7 +11,7 @@ cargo test -- --ignored forgejo_env      # the suite (one test thread is enough)
 tests/forgejo-env/forgejo-env.sh reset   # stop and delete the data
 ```
 
-What the suite checks (`src/gitsync/wizard/forgejo_env_tests.rs`):
+What the suite checks (`src/gitsync/wizard/forgejo_env_tests.rs`, fixtures in `src/git/host/forgejo_fixture_tests.rs`):
 
 - the API calls of the wizard: who the token belongs to, create a private repository, list, the clash of a second create,
   a wrong token;

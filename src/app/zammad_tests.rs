@@ -51,7 +51,7 @@ fn zam_044_only_the_computer_that_the_vault_names_syncs_and_the_others_never_con
     hl.settle(&mut app);
     assert!(f.requests().is_empty() && notes(&app) == 0, "{:?}", f.requests());
     // this one is named: it syncs at once ("at start"), the busy list names it, and the time of the run goes into the vault's settings
-    app.vdata.settings.zammad.sync_device = crate::gitsync::host_name();
+    app.vdata.settings.zammad.sync_device = crate::git::host_name();
     hl.frame(&mut app, vec![]);
     assert!(app.busy_jobs().contains(&"the Zammad accounts") || notes(&app) == 3, "the window waits for the sync");
     hl.settle(&mut app);
@@ -75,7 +75,7 @@ fn zam_035_a_failed_run_is_told_once_in_a_message_and_a_run_without_a_query_does
     let mut e = entry(&f, "Work");
     e.secret = Secret::new("wrong token");
     app.cfg.zammad_accounts = vec![e];
-    app.vdata.settings.zammad.sync_device = crate::gitsync::host_name();
+    app.vdata.settings.zammad.sync_device = crate::git::host_name();
     let mut hl = Headless::new();
     hl.settle(&mut app);
     assert!(app.toasts.iter().any(|(m, _)| m.starts_with("Zammad “Work”: ") && m.contains("refused the token")), "{:?}", app.toasts);
@@ -98,7 +98,7 @@ fn zam_031_a_big_first_sync_waits_in_the_settings_until_the_person_says_yes() {
     let mut e = entry(&f, "Work");
     e.account.ask_above = 3;
     app.cfg.zammad_accounts = vec![e];
-    app.vdata.settings.zammad.sync_device = crate::gitsync::host_name();
+    app.vdata.settings.zammad.sync_device = crate::git::host_name();
     let mut hl = Headless::new();
     hl.settle(&mut app);
     assert_eq!(app.zammad.asks, [("Work".to_string(), 5)]);
@@ -151,7 +151,7 @@ fn zam_001_an_account_is_saved_with_its_token_in_the_keyring_and_the_first_one_m
     assert_eq!(e.account.extra_fields, ["room", "vip_level"]);
     assert!(e.secret.is_empty(), "the keyring has the token, the entry has none");
     assert_eq!(crate::secrets::zammad_lookup("https://zammad-save.example", "Work").as_ref().map(|s| s.expose()), Some("tok-save"));
-    assert_eq!(app.vdata.settings.zammad.sync_device, crate::gitsync::host_name(), "the first account: this computer syncs");
+    assert_eq!(app.vdata.settings.zammad.sync_device, crate::git::host_name(), "the first account: this computer syncs");
     // the same name twice is refused
     app.zammad_apply(&ctx, vec![Action::Add]);
     let form = app.zammad.form.as_mut().unwrap();
@@ -188,7 +188,7 @@ fn zam_010_removing_an_account_keeps_its_notes_and_clears_its_token_and_its_stat
     e.secret = Secret::default();
     crate::secrets::zammad_store(&e.account.base(), "Gone", TOKEN);
     app.cfg.zammad_accounts = vec![e.clone()];
-    app.vdata.settings.zammad.sync_device = crate::gitsync::host_name();
+    app.vdata.settings.zammad.sync_device = crate::git::host_name();
     let mut hl = Headless::new();
     hl.settle(&mut app);
     assert_eq!(notes(&app), 2);
@@ -217,7 +217,7 @@ fn zam_044_sync_on_this_computer_needs_the_token_of_every_account() {
     assert!(app.toasts.iter().any(|(m, _)| m.contains("no token for NoToken")), "{:?}", app.toasts);
     app.cfg.zammad_accounts[0].secret = Secret::new("t");
     assert!(app.zammad_apply(&ctx, vec![Action::SyncHere]));
-    assert_eq!(app.vdata.settings.zammad.sync_device, crate::gitsync::host_name());
+    assert_eq!(app.vdata.settings.zammad.sync_device, crate::git::host_name());
     assert!(app.zammad_here());
 }
 
@@ -294,7 +294,7 @@ fn zam_049_a_sync_does_not_start_while_the_retention_of_the_tickets_runs_and_the
     let f = fake(2);
     let (mut app, _d) = test_app("zammad-excl-a");
     app.cfg.zammad_accounts = vec![entry(&f, "Work")];
-    app.vdata.settings.zammad.sync_device = crate::gitsync::host_name();
+    app.vdata.settings.zammad.sync_device = crate::git::host_name();
     let ctx = Context::default();
     // the retention job of the tickets runs (it is listed until its result is taken in)
     app.usage_start(crate::data_usage::CacheId::ZAMMAD_TICKETS, crate::data_usage::Kind::Prune);
@@ -315,7 +315,7 @@ fn zam_049_the_retention_of_the_tickets_does_not_start_while_a_sync_runs_a_clear
     let f = fake(2);
     let (mut app, _d) = test_app("zammad-excl-b");
     app.cfg.zammad_accounts = vec![entry(&f, "Work")];
-    app.vdata.settings.zammad.sync_device = crate::gitsync::host_name();
+    app.vdata.settings.zammad.sync_device = crate::git::host_name();
     let ctx = Context::default();
     app.zammad_start(&ctx, "Work", false);
     assert!(app.zammad.any_running(), "the sync runs until its result is taken in");

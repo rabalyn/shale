@@ -5,7 +5,7 @@
 //! (Shale neither asks for nor keeps one, like MAIL-171 for GnuPG).
 
 use super::test_sync::{classify, Problem};
-use crate::gitsync::Git;
+use crate::git::Git;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 

@@ -4,7 +4,7 @@
 use super::labels::{full_time, group_by_day, size_hover, size_text, source_label, ticks, time_label};
 use super::place::{self, Place};
 use crate::app::{muted, SettingsTab, ShaleApp, View};
-use crate::gitsync::history::Version;
+use crate::git::history::Version;
 use crate::layout::{icon_button, Icon};
 use crate::theme;
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Ui, Vec2};
@@ -67,7 +67,7 @@ impl ShaleApp {
 
     /// The list, or the reason there is none.
     fn history_list(&mut self, ui: &mut Ui) {
-        let rel = match self.current_path().filter(|p| crate::gitsync::history::tracked(p)) {
+        let rel = match self.current_path().filter(|p| crate::git::history::tracked(p)) {
             Some(rel) if self.vault.is_some() => rel,
             _ => {
                 ui.label(muted("Open a note to see its history."));
@@ -86,7 +86,7 @@ impl ShaleApp {
         }
         self.history.panel.want = Some(rel.clone());
         let now = crate::time::now();
-        let this_device = crate::gitsync::host_name();
+        let this_device = crate::git::host_name();
         let mut asked: Option<Do> = None;
         let mut deleted = false;
         let panel = &mut self.history.panel;

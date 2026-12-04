@@ -342,7 +342,7 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
             let Some(Ok(text)) = blobs.get(blob).map(|b| String::from_utf8(b.clone())) else { continue };
             let mut now = text.clone();
             for r in &t.notes[path] {
-                if let Some(next) = crate::chat::archive::follow::redact_text(&now, &r.event_id) {
+                if let Some(next) = crate::note_rules::redact(&now, &r.event_id) {
                     now = next;
                 }
             }
@@ -735,7 +735,7 @@ pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
         for p in r.note_paths() {
             let Some(abs) = note_path(p).and_then(|rel| confined(vault, &rel)) else { continue };
             let Ok(text) = crate::fsutil::read_to_string(&abs) else { continue };
-            if let Some(new) = crate::chat::archive::follow::redact_text(&text, &r.event_id) {
+            if let Some(new) = crate::note_rules::redact(&text, &r.event_id) {
                 crate::fsutil::write_atomic_in(vault, &abs, new.as_bytes())?;
             }
         }

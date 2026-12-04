@@ -17,7 +17,7 @@
 
 use crate::addons::path::{check_addons_name, check_relative};
 use crate::config::Config;
-use crate::gitsync::ignore::{clean_folder, ZAMMAD_CONTACTS, ZAMMAD_TICKETS};
+use crate::git::ignore::{clean_folder, ZAMMAD_CONTACTS, ZAMMAD_TICKETS};
 use crate::vault_state::{BookKind, VaultData};
 use std::path::Path;
 
