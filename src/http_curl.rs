@@ -106,7 +106,7 @@ impl Origin {
 /// A host in its one canonical form, for [`Origin`] and for the grants of `connect::Grant` (SEC-065): lower case, a name
 /// in its IDNA punycode form (`bücher.example` is `xn--bcher-kva.example`), one trailing dot removed, an IPv4 address in
 /// dotted decimal and an IPv6 address in its shortest form in brackets (also when it came without them). Text that is no
-/// host (an empty name, `a..b`, a number such as `0x7f.1` or `2130706433` that a resolver would read as an address, a
+/// host (an empty name, `a..b`, a name ending in a number such as `0x7f.1` or `2130706433` that a resolver would read as an address, a
 /// name IDNA refuses) is an error.
 pub fn normalize_host(host: &str) -> Result<String, String> {
     let h = host.trim();
@@ -124,7 +124,10 @@ pub fn normalize_host(host: &str) -> Result<String, String> {
     if let Ok(a) = h.parse::<Ipv4Addr>() {
         return Ok(a.to_string());
     }
-    if h.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | 'x' | 'X')) {
+    // a name whose last label is a number (`127.1`, `0x7f.1`, `2130706433`) is an address to a resolver, not a name
+    let last = h.rsplit('.').next().unwrap_or("");
+    let hex = last.strip_prefix("0x").or_else(|| last.strip_prefix("0X"));
+    if last.chars().all(|c| c.is_ascii_digit()) || hex.is_some_and(|r| r.chars().all(|c| c.is_ascii_hexdigit())) {
         return Err(bad());
     }
     let ascii = idna::domain_to_ascii(h).map_err(|_| bad())?.to_ascii_lowercase();

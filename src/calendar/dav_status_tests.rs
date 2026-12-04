@@ -285,13 +285,13 @@ fn a_delete_sent_to_another_server_by_a_redirect_asks_for_the_right_address() {
     if !has_curl() {
         return;
     }
-    let (other, ho) = answering(1, 401, "");
-    let target = format!("{other}/cal/ev1.ics");
+    // another server is not on the account's list: it is a question and is not asked (nothing listens there)
+    let other = closed_port();
+    let target = format!("http://127.0.0.1:{}/cal/ev1.ics", other.port);
     let (base, h) = mock_http_with(1, move |_, _, _, _| redirect(301, &target));
     let err = dav::delete_event(&format!("{base}/cal/ev1.ics"), &acct(&format!("{base}/cal/")), Some("\"v1\""), &[]).unwrap_err();
-    assert!(err.contains("does not send your password to another server"), "{err}");
+    assert!(err.contains("approve") && err.contains("the server's address"), "{err}");
     h.join().unwrap();
-    ho.join().unwrap();
     // on the same server a redirect is followed with the method kept
     let (base, h) = mock_http_with(2, |_, path, _, _| if path == "/cal/ev1.ics" { redirect(308, "/moved/ev1.ics") } else { (204, String::new(), String::new()) });
     dav::delete_event(&format!("{base}/cal/ev1.ics"), &acct(&format!("{base}/cal/")), Some("\"v1\""), &[]).unwrap();
