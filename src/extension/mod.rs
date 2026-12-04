@@ -18,7 +18,7 @@
 //!
 //! The app runs the host. What it does not use yet stays built for tests only, per submodule, until the step that
 //! makes it live (EXT-001): [`net`] (the first add-on that opens a connection, #1020), and in [`services`] every module
-//! but the banner (each service when an add-on needs it).
+//! but the banner, the index, notifications, tasks and usage, which [`app`] wires to the registries (EXT-091).
 
 pub mod app;
 pub mod check;

@@ -19,14 +19,22 @@ use super::{files, CacheStats, Freed, Kind, Places};
 use crate::busy::Cancel;
 use crate::config::CacheRetention;
 use crate::mail::store::MailStore;
-use crate::registry::{Error, Key, Registry};
+use crate::registry::{Error, Key, Live, Registry};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::path::PathBuf;
-use std::sync::OnceLock;
 
 /// What a clear needs besides the places: the open mail store and the token that Cancel sets (the
 /// rebuild of the mail index, USE-012).
 pub type MailCtx<'a> = Option<(&'a MailStore, &'a Cancel)>;
+
+/// What measures and clears a cache that an add-on reports (EXT-016, EXT-091): its size is what the add-on said last, and
+/// Clear asks the add-on. Both run on a worker, never on the UI thread.
+pub trait AddonCache: Send + Sync {
+    /// The size the add-on reported last.
+    fn stats(&self) -> Result<CacheStats, String>;
+    /// Asks the add-on to clear the cache; what it freed.
+    fn clear(&self) -> Result<Freed, String>;
+}
 
 /// What the data usage knows about a cache.
 #[derive(Clone)]
@@ -53,19 +61,60 @@ pub struct CacheDesc {
     pub clear: fn(&Places, MailCtx) -> Result<Freed, String>,
     /// remove what the retention settings no longer allow
     pub prune: fn(&Places, &CacheRetention, i64) -> Result<Freed, String>,
+    /// the cache of an add-on: `stats` and `clear` above are not used, this is asked instead (EXT-016, EXT-091)
+    pub addon: Option<&'static dyn AddonCache>,
+}
+
+/// What a cache must be by itself and next to the others: a name and a label for its button, and a name that is not another's.
+fn fits(others: &[(&Key, &CacheDesc)], cache: &CacheDesc) -> Result<(), Error> {
+    if cache.name.is_empty() || cache.clear_label.is_empty() {
+        return Err(Error::Refused(format!("{} needs a name and a label for its button.", cache.key)));
+    }
+    if let Some((k, _)) = others.iter().find(|(_, o)| o.name == cache.name) {
+        return Err(Error::Refused(format!("{} has the name of {k}.", cache.key)));
+    }
+    Ok(())
 }
 
 /// Add a cache to a registry; a key that is there or a name that is empty or there is refused.
 pub fn register(reg: &mut Registry<CacheDesc>, cache: CacheDesc) -> Result<(), Error> {
-    if cache.name.is_empty() || cache.clear_label.is_empty() {
-        return Err(Error::Refused(format!("{} needs a name and a label for its button.", cache.key)));
-    }
-    if let Some((k, _)) = reg.iter().find(|(_, o)| o.name == cache.name) {
-        return Err(Error::Refused(format!("{} has the name of {k}.", cache.key)));
-    }
+    fits(&reg.iter().collect::<Vec<_>>(), &cache)?;
     let key = cache.key.clone();
     reg.register(key, cache)?;
     Ok(())
+}
+
+/// The descriptor of a cache that an add-on reports (EXT-016): kept current (no retention setting, EXT-045), cleared by
+/// the add-on on request.
+pub fn addon_cache(key: Key, name: &'static str, handle: &'static dyn AddonCache) -> CacheDesc {
+    CacheDesc {
+        key,
+        name,
+        clear_label: "Clear",
+        confirm_text: None,
+        kept_current: true,
+        clear_is_prune: false,
+        task: None,
+        location: |_| PathBuf::from("kept by the add-on"),
+        stats: |_| Ok(Default::default()),
+        clear: |_, _| Ok(Freed::default()),
+        prune: no_prune,
+        addon: Some(handle),
+    }
+}
+
+/// Register the cache of an add-on while the app runs (EXT-091): the same checks against the caches that are registered now.
+/// The [`CacheId`] it returns is the place the cache has for good, even after [`unregister_live`].
+pub fn register_live(cache: CacheDesc) -> Result<CacheId, Error> {
+    let key = cache.key.clone();
+    let probe = cache.clone();
+    caches().register(key, cache, |active| fits(active, &probe)).map(|i| CacheId(i as u16))
+}
+
+/// Take the cache of `key` out of the lists (its add-on was switched off or removed, EXT-091); `cache-cleanup.json` keeps what
+/// it recorded for it (EXT-050).
+pub fn unregister_live(key: &Key) -> bool {
+    caches().unregister(key)
 }
 
 fn no_prune(_: &Places, _: &CacheRetention, _: i64) -> Result<Freed, String> {
@@ -96,6 +145,7 @@ pub fn builtin() -> Registry<CacheDesc> {
         stats: |_| Ok(Default::default()),
         clear: |_, _| Ok(Freed::default()),
         prune: no_prune,
+        addon: None,
     };
     let all = [
         CacheDesc {
@@ -296,15 +346,16 @@ pub fn builtin() -> Registry<CacheDesc> {
     reg
 }
 
-/// The registered caches: the built-in ones, in the order of the dialog.
-pub fn caches() -> &'static Registry<CacheDesc> {
-    static CACHES: OnceLock<Registry<CacheDesc>> = OnceLock::new();
-    CACHES.get_or_init(builtin)
+/// The registered caches: the built-in ones first, in the order of the dialog, then the ones of add-ons that are registered
+/// while the app runs (EXT-091).
+pub fn caches() -> &'static Live<CacheDesc> {
+    static CACHES: Live<CacheDesc> = Live::new(builtin);
+    &CACHES
 }
 
 /// A registered cache (USE-010…USE-017), in the order the dialog lists them.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct CacheId(u8);
+pub struct CacheId(u16);
 
 impl std::fmt::Debug for CacheId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -329,18 +380,18 @@ impl CacheId {
     pub const MERMAID_FONTS: CacheId = CacheId(12);
     pub const MEDIA_HASHES: CacheId = CacheId(13);
 
-    /// Every cache, in the order of the dialog.
+    /// Every registered cache, in the order of the dialog.
     pub fn all() -> Vec<CacheId> {
-        (0..caches().len()).map(|i| CacheId(i as u8)).collect()
+        caches().active().into_iter().map(|i| CacheId(i as u16)).collect()
     }
 
-    /// The cache of a key.
+    /// The cache of a key; none for a cache that is not registered (an add-on that is not running or not installed).
     pub fn of_key(key: &Key) -> Option<CacheId> {
-        caches().position(key).map(|i| CacheId(i as u8))
+        caches().position(key).map(|i| CacheId(i as u16))
     }
 
     pub fn descriptor(self) -> &'static CacheDesc {
-        caches().at(self.0 as usize).map(|(_, c)| c).expect("a CacheId is made from the registry, which only grows")
+        caches().at(self.0 as usize).map(|(_, c)| c).expect("a CacheId is made from the registry, whose places stay")
     }
 
     /// The key in the registry, `<addon-id>/<name>`.

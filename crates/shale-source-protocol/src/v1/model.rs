@@ -104,6 +104,10 @@ pub struct Manifest {
     /// The prefix of `[[` link completion fed by `remote_search` (ADR-0056, decision 7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_assist: Option<String>,
+    /// The one letter that starts a query of the search over everything for this extension's items (`z:`); none: the
+    /// extension's items are found by a query with no prefix only (EXT-021).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_prefix: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -336,6 +340,7 @@ pub(crate) mod fixtures {
             actions: vec![Action { id: "delete".into(), label: "Delete".into(), applies_to: AppliesTo { family: Some(Family::Rfc5322), flags: vec!["unread".into()] }, params_schema: None, destructive: true, undoable: true }],
             targets: vec!["x86_64-unknown-linux-gnu".into()],
             link_assist: Some("mail".into()),
+            search_prefix: Some("e".into()),
         }
     }
 }
@@ -357,7 +362,7 @@ mod tests {
         let m = manifest();
         assert!(m.capabilities.network && !m.capabilities.compose);
         let v = serde_json::to_value(&m).unwrap();
-        for key in ["id", "version", "protocol", "families", "capabilities", "settings_schema", "actions", "targets", "link_assist"] {
+        for key in ["id", "version", "protocol", "families", "capabilities", "settings_schema", "actions", "targets", "link_assist", "search_prefix"] {
             assert!(v.get(key).is_some(), "{key}");
         }
     }
@@ -366,7 +371,7 @@ mod tests {
     fn ext_009_a_minimal_manifest_has_defaults_and_unknown_fields_are_ignored() {
         let m: Manifest = serde_json::from_value(json!({"id": "x", "version": "1", "protocol": {"min": "1.0", "max": "1.0"}, "from_the_future": [1]})).unwrap();
         assert_eq!(m.capabilities, Capabilities::default());
-        assert!(m.families.is_empty() && m.actions.is_empty() && m.link_assist.is_none());
+        assert!(m.families.is_empty() && m.actions.is_empty() && m.link_assist.is_none() && m.search_prefix.is_none());
     }
 
     #[test]

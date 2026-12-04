@@ -6,8 +6,8 @@
 //! (`Notifier::post`, NOTIF-004, NOTIF-131); a `High` urgency is the one thing the host adds: it asks the bus not to
 //! hold the item for the source's quiet time.
 //!
-//! Turning an [`ExtNotification`] into the bus's `Incoming` needs a registered source and a click target of an
-//! extension's item; both are closed sets of the notification code (the stored forms of #1029) and are not built here.
+//! `app::wired` turns an [`ExtNotification`] into the bus's `Incoming`: it registers the source (EXT-044, EXT-091) and gives the
+//! item the click target of an extension's item (`Target::Extension`, EXT-051).
 
 use super::index::{Index, ItemRef};
 use crate::extension::check::Incoming;

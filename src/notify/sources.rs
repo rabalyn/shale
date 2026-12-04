@@ -7,9 +7,8 @@
 //! a built-in source (`"tasks"`, as before the registry) and the whole key for any other.
 
 use super::{feeds, Incoming, NotifyConfig, NotifySounds, Place, SourcePolicy, SourceSound, Target};
-use crate::registry::{Error, Key, Registry};
+use crate::registry::{Error, Key, Live, Registry};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::sync::OnceLock;
 
 /// What the bus knows about a source.
 #[derive(Clone)]
@@ -28,17 +27,37 @@ pub struct NotifySource {
     pub bundle_target: fn(&Place, &[Incoming]) -> Target,
 }
 
-/// Add a source to a registry; a key that is there or a label that is empty or there is refused.
-pub fn register(reg: &mut Registry<NotifySource>, src: NotifySource) -> Result<(), Error> {
+/// What a source must be by itself and next to the others: a label and a plural, and a label that is not another's.
+fn fits(others: &[(&Key, &NotifySource)], src: &NotifySource) -> Result<(), Error> {
     if src.label.is_empty() || src.plural.is_empty() {
         return Err(Error::Refused(format!("{} needs a label and a plural.", src.key)));
     }
-    if let Some((k, _)) = reg.iter().find(|(_, o)| o.label == src.label) {
+    if let Some((k, _)) = others.iter().find(|(_, o)| o.label == src.label) {
         return Err(Error::Refused(format!("{} has the label of {k}.", src.key)));
     }
+    Ok(())
+}
+
+/// Add a source to a registry; a key that is there or a label that is empty or there is refused.
+pub fn register(reg: &mut Registry<NotifySource>, src: NotifySource) -> Result<(), Error> {
+    fits(&reg.iter().collect::<Vec<_>>(), &src)?;
     let key = src.key.clone();
     reg.register(key, src)?;
     Ok(())
+}
+
+/// Register the source of an add-on while the app runs (EXT-091): the same checks against the sources that are registered
+/// now. The [`Source`] it returns is the place the source has for good, even after [`unregister_live`].
+pub fn register_live(src: NotifySource) -> Result<Source, Error> {
+    let key = src.key.clone();
+    let probe = src.clone();
+    sources().register(key, src, |active| fits(active, &probe)).map(|i| Source(i as u16))
+}
+
+/// Take the source of `key` out of the list (its add-on was switched off or removed, EXT-091). Its policy in the settings
+/// (`notifications.extensions`) and the entries of the recent list that name it are kept (EXT-050, EXT-063).
+pub fn unregister_live(key: &Key) -> bool {
+    sources().unregister(key)
 }
 
 fn bundle_mail(_: &Place, items: &[Incoming]) -> Target {
@@ -73,15 +92,16 @@ pub fn builtin() -> Registry<NotifySource> {
     reg
 }
 
-/// The registered sources: the built-in ones, in the order of the Settings tab.
-pub fn sources() -> &'static Registry<NotifySource> {
-    static SOURCES: OnceLock<Registry<NotifySource>> = OnceLock::new();
-    SOURCES.get_or_init(builtin)
+/// The registered sources: the built-in ones first, in the order of the Settings tab, then the ones of add-ons that are
+/// registered while the app runs (EXT-091).
+pub fn sources() -> &'static Live<NotifySource> {
+    static SOURCES: Live<NotifySource> = Live::new(builtin);
+    &SOURCES
 }
 
 /// A registered source of notifications.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Source(u8);
+pub struct Source(u16);
 
 impl std::fmt::Debug for Source {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -100,18 +120,18 @@ impl Source {
     /// the end of a phase of the focus timer (FOCUS-016)
     pub const TIMER: Source = Source(5);
 
-    /// Every source, in the order of the Settings tab.
+    /// Every registered source, in the order of the Settings tab.
     pub fn all() -> impl Iterator<Item = Source> + Clone {
-        (0..sources().len()).map(|i| Source(i as u8))
+        sources().active().into_iter().map(|i| Source(i as u16))
     }
 
-    /// The source of a key.
+    /// The source of a key; none for a source that is not registered (an add-on that is not running or not installed).
     pub fn of_key(key: &Key) -> Option<Source> {
-        sources().position(key).map(|i| Source(i as u8))
+        sources().position(key).map(|i| Source(i as u16))
     }
 
     pub fn descriptor(self) -> &'static NotifySource {
-        sources().at(self.0 as usize).map(|(_, s)| s).expect("a Source is made from the registry, which only grows")
+        sources().at(self.0 as usize).map(|(_, s)| s).expect("a Source is made from the registry, whose places stay")
     }
 
     pub fn key(self) -> &'static Key {

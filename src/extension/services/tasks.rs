@@ -99,6 +99,8 @@ impl Tasks {
     }
 
     /// The extension ended the task.
+    /// Built for tests only: the protocol has no message that ends one task, so a task ends by silence or with the extension.
+    #[cfg(test)]
     pub fn finish(&mut self, task_key: &str) -> bool {
         self.live.remove(task_key).is_some()
     }

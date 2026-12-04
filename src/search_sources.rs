@@ -12,7 +12,7 @@
 //! - [`bar`]: the row of count buttons in the header of both views.
 
 use crate::picker::Hit;
-use crate::registry::{Error, Key, Registry};
+use crate::registry::{Error, Key, Live, Registry};
 use crate::search_all::query::{Cache, QueryError};
 use crate::search_all::{Query, Stores, CHAT, MAIL, NOTES, POSTS};
 use eframe::egui::{self, RichText, Ui};
@@ -65,7 +65,20 @@ pub enum Searches {
     /// a source of text with a few fields: the query goes to it as text when it has no other term
     /// than these `fields` (QUERY-006); `run` gives none while its store is closed
     Text { fields: &'static [(&'static str, &'static str)], run: fn(&Stores, &Query) -> Option<Vec<Hit>> },
+    /// the items of an add-on (EXT-021), found in the index the host keeps for it: the query goes to it as plain text
+    /// (an add-on has no field words), whether or not its helper runs
+    Addon(&'static dyn AddonSearch),
 }
+
+/// What searches the index of one add-on (EXT-021, EXT-091). It runs on the worker of the search.
+pub trait AddonSearch: Send + Sync {
+    /// At most `limit` hits for `text`, best first; none while the index holds nothing for it.
+    fn run(&self, text: &str, limit: usize) -> Vec<Hit>;
+}
+
+/// The prefix of a source that has none: no letter starts a query for it (an add-on's manifest names a letter or
+/// does not, EXT-091).
+pub const NO_PREFIX: char = ' ';
 
 /// How the letter of a source's prefix is kept in the settings file.
 #[derive(Clone, Copy)]
@@ -81,9 +94,9 @@ pub struct SearchSource {
     pub key: Key,
     /// The name of the group of this source's hits (and of its button).
     pub group: &'static str,
-    /// The word the settings file uses for it in `sources`.
+    /// The word the settings file uses for it in `sources` (an add-on's source: its key).
     pub word: &'static str,
-    /// The letter of its prefix when the person has set none.
+    /// The letter of its prefix when the person has set none; [`NO_PREFIX`]: it has none.
     pub prefix: char,
     /// the setting of the letter; none: the default letter is the one
     pub prefix_setting: Option<PrefixSetting>,
@@ -91,24 +104,53 @@ pub struct SearchSource {
     pub how: Searches,
 }
 
-/// Add a source to a registry (there is no limit on how many, EXT-050). Refused: a key or a settings word that is
-/// there, a group name that is empty or there, a prefix that is no letter, or one that another
-/// source has (so `x:` can never name two sources).
-pub fn register(reg: &mut Registry<SearchSource>, src: SearchSource) -> Result<(), Error> {
+/// What a source must be by itself: a name, a settings word, a letter (or none) as its prefix. The letter is made lower case.
+fn normalized(src: SearchSource) -> Result<SearchSource, Error> {
     let prefix = src.prefix.to_lowercase().next().unwrap_or(src.prefix);
-    let refuse = |why: String| Err(Error::Refused(why));
-    if !prefix.is_alphabetic() || src.group.is_empty() || src.word.is_empty() {
-        return refuse(format!("{} needs a name, a settings word and a letter as its prefix.", src.key));
+    if (prefix != NO_PREFIX && !prefix.is_alphabetic()) || src.group.is_empty() || src.word.is_empty() {
+        return Err(Error::Refused(format!("{} needs a name, a settings word and a letter as its prefix.", src.key)));
     }
-    if let Some((k, _)) = reg.iter().find(|(_, o)| o.prefix == prefix) {
-        return refuse(format!("{} cannot use “{prefix}” as its prefix: {k} has it.", src.key));
+    Ok(SearchSource { prefix, ..src })
+}
+
+/// What a source must be next to the others: its prefix letter, name and settings word are not theirs (so `x:` can
+/// never name two sources).
+fn fits(others: &[(&Key, &SearchSource)], src: &SearchSource) -> Result<(), Error> {
+    if src.prefix != NO_PREFIX {
+        if let Some((k, _)) = others.iter().find(|(_, o)| o.prefix == src.prefix) {
+            return Err(Error::Refused(format!("{} cannot use “{}” as its prefix: {k} has it.", src.key, src.prefix)));
+        }
     }
-    if let Some((k, _)) = reg.iter().find(|(_, o)| o.group == src.group || o.word == src.word) {
-        return refuse(format!("{} has the name or settings word of {k}.", src.key));
+    if let Some((k, _)) = others.iter().find(|(_, o)| o.group == src.group || o.word == src.word) {
+        return Err(Error::Refused(format!("{} has the name or settings word of {k}.", src.key)));
     }
-    let key = src.key.clone();
-    reg.register(key, SearchSource { prefix, ..src })?;
     Ok(())
+}
+
+/// Add a source to a registry (there is no limit on how many, EXT-050). Refused: a key or a settings word that is
+/// there, a group name that is empty or there, a prefix that is no letter (and not [`NO_PREFIX`]), or one that another
+/// source has.
+pub fn register(reg: &mut Registry<SearchSource>, src: SearchSource) -> Result<(), Error> {
+    let src = normalized(src)?;
+    fits(&reg.iter().collect::<Vec<_>>(), &src)?;
+    let key = src.key.clone();
+    reg.register(key, src)?;
+    Ok(())
+}
+
+/// Register a source of an add-on while the app runs (EXT-091): the same checks against the sources that are registered now.
+/// The [`Kind`] it returns is the place the source has for good, even after [`unregister_live`].
+pub fn register_live(src: SearchSource) -> Result<Kind, Error> {
+    let src = normalized(src)?;
+    let key = src.key.clone();
+    let probe = src.clone();
+    sources().register(key, src, |active| fits(active, &probe)).map(|i| Kind(i as u16))
+}
+
+/// Take the source of `key` out of the lists (its add-on was switched off or removed, EXT-091). What was stored for it (the
+/// word in the settings' `sources`) is kept, see [`SearchConfig::set_selection`].
+pub fn unregister_live(key: &Key) -> bool {
+    sources().unregister(key)
 }
 
 /// The registry with the sources built into Shale: notes, mail, posts and chat, in this order.
@@ -151,10 +193,11 @@ pub fn builtin() -> Registry<SearchSource> {
     reg
 }
 
-/// The registered sources: the built-in ones, in the order they are listed and counted.
-pub fn sources() -> &'static Registry<SearchSource> {
-    static SOURCES: OnceLock<Registry<SearchSource>> = OnceLock::new();
-    SOURCES.get_or_init(builtin)
+/// The registered sources: the built-in ones first, in the order they are listed and counted, then the ones of add-ons
+/// that are registered while the app runs (EXT-091).
+pub fn sources() -> &'static Live<SearchSource> {
+    static SOURCES: Live<SearchSource> = Live::new(builtin);
+    &SOURCES
 }
 
 /// A registered source of the search.
@@ -174,13 +217,20 @@ impl Kind {
     pub const POSTS: Kind = Kind(2);
     pub const CHAT: Kind = Kind(3);
 
-    /// The sources in the order they are listed and counted.
+    /// The sources that are registered, in the order they are listed and counted.
     pub fn all() -> impl Iterator<Item = Kind> + Clone {
-        (0..sources().len()).map(|i| Kind(i as u16))
+        sources().active().into_iter().map(|i| Kind(i as u16))
+    }
+
+    /// The source of a key; none for a source that is not registered.
+    /// Built for tests only: the app asks a source for its key, never the other way.
+    #[cfg(test)]
+    pub fn of_key(key: &Key) -> Option<Kind> {
+        sources().position(key).map(|i| Kind(i as u16))
     }
 
     pub fn source(self) -> &'static SearchSource {
-        sources().at(self.index()).map(|(_, s)| s).expect("a Kind is made from the registry, which only grows")
+        sources().at(self.index()).map(|(_, s)| s).expect("a Kind is made from the registry, whose places stay")
     }
 
     pub fn key(self) -> &'static Key {
@@ -247,7 +297,7 @@ impl Selection {
 
     /// Every registered source.
     pub fn all() -> Selection {
-        Selection::of_indexes(0..sources().len())
+        Selection::of_indexes(Kind::all().map(Kind::index))
     }
 
     pub fn only(kind: Kind) -> Selection {
@@ -282,9 +332,13 @@ impl Selection {
     }
 
     /// The selection a list of words of the settings file stands for; words that are not a source
-    /// are left out, and a list with none is every source (NAV-054).
+    /// are left out, and a list with none is every source (NAV-054). A source of an add-on is in the selection
+    /// unless the list names it with a minus (`-zammad/tickets`), so a source that was registered after the list was
+    /// written is searched, and one the person switched off stays off (EXT-091).
     pub fn from_ids(ids: &[String]) -> Selection {
-        let sel = ids.iter().filter_map(|id| Kind::all().find(|k| k.id() == id.trim().to_lowercase())).fold(Selection(&[]), Selection::with);
+        let words: Vec<String> = ids.iter().map(|id| id.trim().to_lowercase()).collect();
+        let wanted = |k: &Kind| if k.key().is_core() { words.iter().any(|w| w == k.id()) } else { !words.iter().any(|w| w.strip_prefix('-') == Some(k.id())) };
+        let sel = Kind::all().filter(wanted).fold(Selection(&[]), Selection::with);
         if sel.is_empty() {
             Selection::all()
         } else {
@@ -292,8 +346,16 @@ impl Selection {
         }
     }
 
+    /// The words of the settings file: a built-in source by its word when it is selected, a source of an add-on by its word
+    /// with a minus when it is not.
     fn ids(self) -> Vec<String> {
-        self.kinds().map(|k| k.id().to_string()).collect()
+        Kind::all()
+            .filter_map(|k| match (k.key().is_core(), self.contains(k)) {
+                (true, true) => Some(k.id().to_string()),
+                (false, false) => Some(format!("-{}", k.id())),
+                _ => None,
+            })
+            .collect()
     }
 }
 
@@ -306,8 +368,7 @@ pub struct Prefixes {
 
 impl Default for Prefixes {
     fn default() -> Self {
-        static DEFAULT: OnceLock<Prefixes> = OnceLock::new();
-        *DEFAULT.get_or_init(|| Prefixes::of(Kind::all().map(|k| k.source().prefix).collect()))
+        Prefixes::arranged(Kind::all().map(|k| (k, k.source().prefix)))
     }
 }
 
@@ -323,6 +384,18 @@ impl Prefixes {
     /// The prefixes of these letters, one per source in the order of [`Kind::all`].
     fn of(letters: Vec<char>) -> Prefixes {
         Prefixes { letters: LETTERS.get(letters) }
+    }
+
+    /// The prefixes of these letters, each at the place of its source (a space where no source is registered or it has no letter).
+    fn arranged(letters: impl Iterator<Item = (Kind, char)>) -> Prefixes {
+        let mut by_place: Vec<char> = Vec::new();
+        for (kind, letter) in letters {
+            if by_place.len() <= kind.index() {
+                by_place.resize(kind.index() + 1, NO_PREFIX);
+            }
+            by_place[kind.index()] = letter;
+        }
+        Prefixes::of(by_place)
     }
 
     /// The letter of a source (a space for a source that was registered after these prefixes were made).
@@ -341,6 +414,9 @@ impl Prefixes {
 
     fn kind_of(&self, c: char) -> Option<Kind> {
         let c = c.to_lowercase().next().unwrap_or(c);
+        if c == NO_PREFIX {
+            return None;
+        }
         Kind::all().find(|k| self.letter(*k) == c)
     }
 
@@ -369,7 +445,7 @@ fn field_words() -> impl Iterator<Item = &'static str> {
     Kind::all()
         .filter_map(|k| match k.source().how {
             Searches::Text { fields, .. } => Some(fields),
-            Searches::Notes => None,
+            Searches::Notes | Searches::Addon(_) => None,
         })
         .flat_map(|f| f.iter().map(|(w, _)| *w))
 }
@@ -383,21 +459,28 @@ pub fn check_prefixes(letters: &[&str]) -> Result<Prefixes, String> {
     if letters.len() != kinds.len() {
         return Err(format!("There are {} prefixes, not {}.", kinds.len(), letters.len()));
     }
-    let mut chosen: Vec<char> = Vec::with_capacity(kinds.len());
+    let mut chosen: Vec<(Kind, char)> = Vec::with_capacity(kinds.len());
     for (kind, s) in kinds.iter().zip(letters) {
+        let source = kind.source();
+        // a source with no letter and no setting (an add-on's that names none) has none whatever the list says
+        if source.prefix == NO_PREFIX && source.prefix_setting.is_none() {
+            chosen.push((*kind, NO_PREFIX));
+            continue;
+        }
         let mut it = s.trim().chars();
         match (it.next(), it.next()) {
-            (Some(c), None) if c.is_alphabetic() => chosen.push(c.to_lowercase().next().unwrap_or(c)),
+            (Some(c), None) if c.is_alphabetic() => chosen.push((*kind, c.to_lowercase().next().unwrap_or(c))),
             _ => return Err(format!("The prefix for {} is one letter.", kind.id())),
         }
     }
-    let p = Prefixes::of(chosen);
-    for (i, a) in kinds.iter().enumerate() {
-        if let Some(b) = kinds[i + 1..].iter().find(|b| p.letter(**b) == p.letter(*a)) {
+    let p = Prefixes::arranged(chosen.into_iter());
+    let lettered: Vec<Kind> = kinds.iter().copied().filter(|k| p.letter(*k) != NO_PREFIX).collect();
+    for (i, a) in lettered.iter().enumerate() {
+        if let Some(b) = lettered[i + 1..].iter().find(|b| p.letter(**b) == p.letter(*a)) {
             return Err(format!("“{}” is the prefix of {} and of {}.", p.letter(*a), a.id(), b.id()));
         }
     }
-    let used: Vec<char> = kinds.iter().map(|k| p.letter(*k)).collect();
+    let used: Vec<char> = lettered.iter().map(|k| p.letter(*k)).collect();
     for word in field_words() {
         let chars: Vec<char> = word.chars().collect();
         let spelled = chars.iter().all(|c| used.contains(c)) && chars.iter().enumerate().all(|(i, c)| !chars[..i].contains(c));
@@ -513,8 +596,13 @@ impl SearchConfig {
         Selection::from_ids(&self.sources)
     }
 
+    /// Takes `sel` as the default selection. The words of the list that name no registered source stay as they were (an
+    /// add-on that is switched off keeps its place in the list, EXT-050, EXT-091).
     pub fn set_selection(&mut self, sel: Selection) {
+        let known: Vec<&str> = Kind::all().map(Kind::id).collect();
+        let kept: Vec<String> = self.sources.iter().filter(|w| !known.contains(&w.trim().to_lowercase().trim_start_matches('-'))).cloned().collect();
         self.sources = sel.ids();
+        self.sources.extend(kept);
     }
 
     pub fn display(&self) -> HitDisplay {
@@ -985,5 +1073,96 @@ mod tests {
         let mut counts = Counts::default();
         counts.set(far, 7);
         assert_eq!((counts.get(far), counts.get(Kind::NOTES), counts.get(Kind(200))), (7, 0, 0));
+    }
+
+    // spec: EXT-091, EXT-044, EXT-050
+    #[test]
+    fn ext_091_a_source_registers_and_unregisters_while_the_app_runs_and_the_built_ins_keep_their_places() {
+        let before: Vec<Kind> = Kind::all().collect();
+        assert_eq!(before, [Kind::NOTES, Kind::MAIL, Kind::POSTS, Kind::CHAT]);
+        let key = Key::new("liveone", "one").unwrap();
+        let kind = register_live(extra("liveone", "one", "Live one", 'Q')).unwrap();
+        assert_eq!((kind.key(), kind.group()), (&key, "Live one"));
+        assert_eq!(Kind::all().collect::<Vec<_>>(), [Kind::NOTES, Kind::MAIL, Kind::POSTS, Kind::CHAT, kind], "the built-ins keep their places, the new one is last");
+        assert_eq!(Kind::of_group("Live one"), Some(kind));
+        assert_eq!(Prefixes::default().letter(kind), 'q');
+        assert_eq!(Prefixes::default().parse("q: tickets").prefix, Some(Selection::only(kind)));
+        assert!(Selection::all().contains(kind));
+        let clash = register_live(extra("liveother", "x", "Live other", 'q')).unwrap_err().to_string();
+        assert!(clash.contains("liveother/x") && clash.contains("liveone/one"), "{clash}");
+        assert_eq!(register_live(extra("liveone", "one", "Again", 'u')), Err(Error::Duplicate(key.clone())), "a key that is registered is refused");
+        // switched off: it is not listed, found or counted, and the built-ins did not move
+        assert!(unregister_live(&key) && !unregister_live(&key));
+        assert_eq!(Kind::all().collect::<Vec<_>>(), before);
+        assert_eq!((Prefixes::default().letter(kind), Prefixes::default().parse("q: tickets").prefix), (' ', None));
+        assert!(!Selection::all().contains(kind) && Kind::of_group("Live one").is_none());
+        assert_eq!(kind.group(), "Live one", "a handle made earlier still gives its source");
+        assert_eq!(register_live(extra("liveone", "one", "Live one", 'q')), Ok(kind), "switched on again: the place it had");
+        assert!(unregister_live(&key));
+    }
+
+    // spec: EXT-091, EXT-050, NAV-054
+    #[test]
+    fn ext_091_the_selection_of_an_add_on_is_kept_when_it_is_switched_off_and_a_new_one_is_searched_by_default() {
+        let key = Key::new("livetwo", "two").unwrap();
+        let mut c = SearchConfig::default();
+        assert_eq!(c.sources, ["notes", "mail", "posts", "chat"]);
+        let kind = register_live(extra("livetwo", "two", "Live two", 'w')).unwrap();
+        assert!(c.selection().contains(kind), "a source that was registered after the list was written is searched");
+        assert_eq!(Selection::all().ids(), ["notes", "mail", "posts", "chat"], "a selected add-on is not named");
+        // the person switches it off in the buttons: the list names it with a minus
+        c.set_selection(c.selection().toggled(kind).unwrap());
+        assert_eq!(c.sources, ["notes", "mail", "posts", "chat", "-livetwo/two"]);
+        assert!(!c.selection().contains(kind));
+        // the add-on is switched off, and the person changes the selection: the word stays
+        assert!(unregister_live(&key));
+        assert_eq!(c.selection().kinds().collect::<Vec<_>>(), [Kind::NOTES, Kind::MAIL, Kind::POSTS, Kind::CHAT]);
+        c.set_selection(Selection::only(Kind::MAIL));
+        assert_eq!(c.sources, ["mail", "-livetwo/two"], "what names no registered source is written back as it was");
+        // switched on again: it is still off in the selection
+        assert_eq!(register_live(extra("livetwo", "two", "Live two", 'w')), Ok(kind));
+        assert!(!c.selection().contains(kind) && c.selection().contains(Kind::MAIL));
+        c.sources = vec!["notes".into(), "livetwo/two".into()];
+        assert!(c.selection().contains(kind) && c.selection().contains(Kind::NOTES) && !c.selection().contains(Kind::MAIL));
+        assert!(unregister_live(&key));
+    }
+
+    // spec: EXT-091, EXT-021
+    #[test]
+    fn ext_091_a_source_with_no_prefix_letter_has_none_and_two_of_them_do_not_clash() {
+        let (a, b) = (Key::new("livethree", "three").unwrap(), Key::new("livefour", "four").unwrap());
+        let ka = register_live(extra("livethree", "three", "Live three", NO_PREFIX)).unwrap();
+        let kb = register_live(extra("livefour", "four", "Live four", NO_PREFIX)).unwrap();
+        assert_eq!(Prefixes::default().letter(ka), NO_PREFIX);
+        let cfg = SearchConfig::default();
+        assert_eq!(cfg.prefix_letters().iter().filter(|l| l.trim().is_empty()).count(), 2);
+        assert_eq!(cfg.prefixes(), Prefixes::default(), "the letters of the settings are accepted: a source with none has none");
+        let letters: Vec<&str> = ["f", "m", "s", "c", "x", "y"].to_vec();
+        let p = check_prefixes(&letters).unwrap();
+        assert_eq!((p.letter(ka), p.letter(kb), p.letter(Kind::CHAT)), (NO_PREFIX, NO_PREFIX, 'c'), "whatever the list says for a source with none");
+        assert_eq!(p.parse(" : x").prefix, None);
+        assert_eq!(p.parse("fc: x").prefix.map(|s| s.kinds().collect::<Vec<_>>()), Some(vec![Kind::NOTES, Kind::CHAT]));
+        assert!(unregister_live(&a) && unregister_live(&b));
+    }
+
+    // spec: EXT-021
+    #[test]
+    fn ext_021_the_items_of_an_add_on_are_a_source_that_searches_its_index_as_text() {
+        struct Fake;
+        impl AddonSearch for Fake {
+            fn run(&self, text: &str, limit: usize) -> Vec<Hit> {
+                (0..limit.min(2)).map(|i| Hit::new("Live five", format!("{text} {i}"), String::new(), crate::app::Action::Toast(String::new()))).collect()
+            }
+        }
+        static FAKE: Fake = Fake;
+        let key = Key::new("livefive", "five").unwrap();
+        let mut src = extra("livefive", "five", "Live five", 'v');
+        src.how = Searches::Addon(&FAKE);
+        let kind = register_live(src).unwrap();
+        let Searches::Addon(addon) = kind.source().how else { panic!("an add-on's source searches its index") };
+        let titles: Vec<String> = addon.run("printer", 10).into_iter().map(|h| h.title).collect();
+        assert_eq!(titles, ["printer 0", "printer 1"]);
+        assert!(field_words().all(|w| w != "printer"), "an add-on has no field words");
+        assert!(unregister_live(&key));
     }
 }

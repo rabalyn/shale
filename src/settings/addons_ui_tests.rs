@@ -29,7 +29,7 @@ impl W {
         let dir = test_dir::TestDir::new(&format!("addons-ui-{tag}"));
         std::fs::write(dir.join("A.md"), "# A\n").unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
-        let Fixture { app: addons, made: _, broken, dir: fixture_dir } = f;
+        let Fixture { app: addons, made: _, broken, dir: fixture_dir, .. } = f;
         app.addons_app = addons;
         let mut hl = Headless::new();
         hl.set_size(eframe::egui::Vec2::new(1500.0, 1600.0));

@@ -112,6 +112,23 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// A handle that sends requests to one extension from any thread (a worker that clears a cache, EXT-016), where the [`Host`]
+/// stays with the UI thread. It does not keep the extension running: once the host is dropped a request is answered with an
+/// error.
+#[derive(Clone)]
+pub struct Requester {
+    tx: SyncSender<Input>,
+}
+
+impl Requester {
+    /// Sends a request; the extension is started first when it is not running. The answer is in the [`Pending`].
+    pub fn request(&self, method: &str, params: Value) -> Pending {
+        let (reply, answer) = channel();
+        let _ = self.tx.send(Input::Request { method: method.to_string(), params, reply });
+        Pending(answer)
+    }
+}
+
 /// A handle to one extension. Dropping it stops the extension.
 pub struct Host {
     shared: Arc<Shared>,
@@ -165,9 +182,12 @@ impl Host {
 
     /// Sends a request; the extension is started first when it is not running. The answer is in the [`Pending`].
     pub fn request(&self, method: &str, params: Value) -> Pending {
-        let (reply, answer) = channel();
-        let _ = self.tx.send(Input::Request { method: method.to_string(), params, reply });
-        Pending(answer)
+        self.requester().request(method, params)
+    }
+
+    /// A handle that sends requests from another thread.
+    pub fn requester(&self) -> Requester {
+        Requester { tx: self.tx.clone() }
     }
 
     pub fn status(&self) -> Status {
@@ -206,8 +226,6 @@ impl Host {
     }
 
     /// The notifications that passed the checks since the last call, in order.
-    /// Built for tests only until a feature of the app needs it (EXT-001).
-    #[cfg(test)]
     pub fn drain(&self) -> Vec<Incoming> {
         lock(&self.shared.incoming).drain(..).collect()
     }
