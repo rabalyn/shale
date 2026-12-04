@@ -56,7 +56,7 @@ is on, its entry in Settings → Add-ons has:
 
 - **Open …** buttons, one for each kind of thing it has (*Open Zammad Tickets*, *Open Zammad Messages*, …): a list of those things next to the
   one you opened. Type in **Filter** to narrow the list. A click on a thing in the list shows it in the same tab (**Back** returns to the list). A
-  kind that Shale does not know is shown as a plain list of items. Clicking a search result or a notification of the add-on opens the thing there. The
+  kind that Shale does not know is shown as a plain list of items; every kind uses the same list and detail for now, with its own title and lines. Clicking a search result or a notification of the add-on opens the thing there. The
   tab is saved with the others; while the add-on is off it says so, and it is there again when you switch the add-on on.
 - **Show panel**, when the add-on has a panel: text, lists, buttons and boxes in the right sidebar, with its own icon. A button sends its action to the
   add-on, together with what you typed into the boxes; a click on a list entry tells the add-on which one you chose.
