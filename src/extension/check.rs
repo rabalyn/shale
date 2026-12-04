@@ -59,7 +59,7 @@ fn decode_chunk(b64: &str) -> Result<Vec<u8>, ValidationError> {
     if b64.len() > MAX_STREAM_CHUNK.div_ceil(3) * 4 {
         return Err(refuse("net/data.data_base64", "is longer than a chunk"));
     }
-    if b64.len() % 4 != 0 || !b64.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')) {
+    if !b64.len().is_multiple_of(4) || !b64.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')) {
         return Err(refuse("net/data.data_base64", "is not base64"));
     }
     Ok(crate::encoding::base64_decode(b64.as_bytes()))

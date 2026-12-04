@@ -40,7 +40,7 @@ pub(crate) mod signature;
 mod signature_tests;
 pub(crate) mod smtp_client;
 #[cfg(test)]
-mod smtp_fake_tests;
+pub(crate) mod smtp_fake_tests;
 pub(crate) mod store;
 pub(crate) mod ui;
 #[cfg(test)]

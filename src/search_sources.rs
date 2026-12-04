@@ -34,7 +34,7 @@ impl<T: 'static + Copy + Eq + std::hash::Hash> Interner<T> {
     fn get(&self, values: Vec<T>) -> &'static [T] {
         let mut set = self.0.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
         match set.get(values.as_slice()) {
-            Some(known) => *known,
+            Some(known) => known,
             None => {
                 let leaked: &'static [T] = Box::leak(values.into_boxed_slice());
                 set.insert(leaked);
@@ -331,6 +331,7 @@ impl Prefixes {
     }
 
     /// These prefixes with another letter for one source (no check, see [`check_prefixes`]).
+    #[cfg(test)]
     pub fn with_letter(self, kind: Kind, letter: char) -> Prefixes {
         let mut letters = self.letters.to_vec();
         letters.resize(letters.len().max(kind.index() + 1), ' ');

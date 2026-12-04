@@ -602,7 +602,9 @@ impl Supervisor {
             // EXT-062: `net/connect` and `http/request` wait for the server, so a thread of their own sends the answer
             Ok(Checked::ServiceRequest(r)) if NetService::handles(&r.method) => match (&self.cfg.net, &self.link) {
                 (Some(net), Some(live)) => net.spawn_answer(r, live.out.clone()),
-                _ => self.send(Message::err(r.id, RpcError::new(METHOD_NOT_FOUND, "the host does not offer this service yet"))),
+                _ => {
+                    self.send(Message::err(r.id, RpcError::new(METHOD_NOT_FOUND, "the host does not offer this service yet")));
+                }
             },
             // a service of the host (EXT-055): its handler answers; without one an error value, so the extension goes on
             Ok(Checked::ServiceRequest(r)) => {

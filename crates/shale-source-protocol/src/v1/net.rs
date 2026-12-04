@@ -122,7 +122,7 @@ mod tests {
         assert_eq!(serde_json::to_value(NetClose { stream: 3 }).unwrap(), json!({"stream": 3}));
         // base64 grows by a third; a full chunk stays far below the 1 MiB line
         assert!(MAX_STREAM_CHUNK.div_ceil(3) * 4 < crate::framing::MAX_LINE / 8);
-        assert!(STREAM_WINDOW >= 2 * MAX_STREAM_CHUNK);
+        const { assert!(STREAM_WINDOW >= 2 * MAX_STREAM_CHUNK) };
     }
 
     #[test]

@@ -312,7 +312,7 @@ mod tests {
                 got += d.len();
             }
         }
-        assert!(got >= STREAM_WINDOW && got < STREAM_WINDOW + MAX_STREAM_CHUNK, "{got}");
+        assert!((STREAM_WINDOW..STREAM_WINDOW + MAX_STREAM_CHUNK).contains(&got), "{got}");
         // an acknowledgement lets it go on
         relay.ack(got as u64);
         let more = data(&rx, 1).len();

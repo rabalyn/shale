@@ -888,14 +888,14 @@ mod tests {
         pretend_no_keyring(false);
     }
 
-    /// A settings entry with a login, as the CalDAV calendars are.
-    #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
     /// The CalDAV password of an account under its namespaced name (EXT-049).
     fn caldav_entry(server: &str, user: &str) -> Option<Secret> {
         let (name, _) = caldav_name(server, user)?;
         addon::get(&name, None)
     }
 
+    /// A settings entry with a login, as the CalDAV calendars are.
+    #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
     struct Dav {
         id: String,
         url: String,

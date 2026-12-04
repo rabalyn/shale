@@ -161,11 +161,6 @@ impl Modal {
     }
 
     #[cfg(test)]
-    pub fn is_event(&self) -> bool {
-        self.is_source(ModalSource::EVENT)
-    }
-
-    #[cfg(test)]
     pub fn is_calendars(&self) -> bool {
         self.is_source(ModalSource::CALENDARS)
     }

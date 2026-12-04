@@ -3,7 +3,7 @@
 
 use super::feeds::{baseline, items};
 use super::*;
-use crate::app::{Action, View};
+use crate::app::View;
 use crate::social::notifications::{Kind, Notice, NOTIFICATIONS};
 use crate::social::tests::post;
 use crate::social::ui_tests::{home, W};
