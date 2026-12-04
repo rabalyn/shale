@@ -9,15 +9,24 @@
 //!
 //! The personal-data rules of the vault (publishing, the push check) need nothing here: they treat everything below
 //! the addons folder as source data without per-extension code (ADR-0058).
+//!
+//! An add-on whose manifest declares a `note_layout` (EXT-095, feature `vault-layout`) proposes the owned parts of a note
+//! (`layout`, EXT-096). The proposal is checked against the layout, held for the grant like any other, and written by
+//! [`crate::addons::layout_note`]: found by its identity keys, merged into the person's note, its changed sections' files
+//! fetched and written with the media dedup (EXT-097 to EXT-101).
 
 use crate::addons::layout;
+use crate::addons::layout_note::files::Fetch;
+use crate::addons::layout_note::find::Index;
+use crate::addons::layout_note::write::{self as layout_write, Change};
+use crate::addons::layout_note::{check as layout_check, find};
 use crate::addons::path::{addon_path, check_relative};
 use crate::import::{self, Item, Options, Source};
 use crate::vault::Vault;
 use serde_json::Value;
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS};
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{ProposeStatus, VaultPropose, VaultProposed};
+use shale_source_protocol::{LayoutProposal, NoteLayout, ProposeStatus, VaultPropose, VaultProposed};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -52,6 +61,8 @@ impl Grant {
 pub enum Outcome {
     /// Written to `path` (vault-relative); `replaced`: it replaced the note the same id made before.
     Written { id: String, path: PathBuf, replaced: bool },
+    /// A layout note (EXT-096): written, kept as it is, or left alone; with what the write counted (EXT-098, EXT-101).
+    Layout { id: String, path: PathBuf, change: Change, conflicts: u32, files_skipped: u32 },
     /// Not written, with the reason in words.
     Refused { id: String, why: String },
 }
@@ -64,11 +75,20 @@ struct State {
     written: HashMap<String, PathBuf>,
 }
 
+/// What a layout proposal needs: the manifest's layout, and the way to run the file requests of a proposal.
+struct LayoutSupport {
+    layout: NoteLayout,
+    fetch: Option<Arc<dyn Fetch>>,
+    max_file_bytes: u64,
+}
+
 /// The proposals of one extension.
 pub struct Propose {
     extension: String,
     /// The extension's folder below the addons folder (the manifest's default, or the person's rename, EXT-038).
     folder: String,
+    /// The manifest's `note_layout` and what the files of a proposal need; none: the add-on writes whole notes only.
+    layout: Option<LayoutSupport>,
     state: Mutex<State>,
 }
 
@@ -96,7 +116,16 @@ impl Propose {
     /// `folder` is the extension's folder below the addons folder; a folder that is not a plain relative one is refused.
     pub fn new(extension: &str, folder: &str) -> Result<Arc<Propose>, String> {
         check_relative(folder).map_err(|r| format!("the folder of {extension}: {r}"))?;
-        Ok(Arc::new(Propose { extension: extension.to_string(), folder: folder.to_string(), state: Mutex::new(State::default()) }))
+        Ok(Arc::new(Propose { extension: extension.to_string(), folder: folder.to_string(), layout: None, state: Mutex::new(State::default()) }))
+    }
+
+    /// [`Propose::new`] for an add-on whose manifest declares a `note_layout` (EXT-095): it may propose layout notes.
+    /// `fetch` runs the file requests of a proposal (through the account's `http/request`, into the host's spool, EXT-101)
+    /// and `max_file_bytes` is the account's cap per file.
+    pub fn with_layout(extension: &str, folder: &str, layout: NoteLayout, fetch: Option<Arc<dyn Fetch>>, max_file_bytes: u64) -> Result<Arc<Propose>, String> {
+        check_relative(folder).map_err(|r| format!("the folder of {extension}: {r}"))?;
+        let layout = Some(LayoutSupport { layout, fetch, max_file_bytes });
+        Ok(Arc::new(Propose { extension: extension.to_string(), folder: folder.to_string(), layout, state: Mutex::new(State::default()) }))
     }
 
     /// The function a [`Dispatch`](super::Dispatch) routes `vault/propose` to.
@@ -109,6 +138,9 @@ impl Propose {
     pub fn propose(&self, params: &Value) -> Result<VaultProposed, RpcError> {
         let p: VaultPropose = serde_json::from_value(params.clone()).map_err(|e| invalid(e.to_string()))?;
         p.validate().map_err(|e| invalid(e.to_string()))?;
+        if let Some(l) = &p.layout {
+            self.check_layout(&p, l)?;
+        }
         if let Some(free) = p.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
             check_relative(free).map_err(|r| invalid(format!("vault.folder: {r}")))?;
         }
@@ -119,6 +151,21 @@ impl Propose {
         let status = if state.grant.allowed { ProposeStatus::Queued } else { ProposeStatus::Waiting };
         state.queue.push_back(p);
         Ok(VaultProposed { status, conflicts: 0, files_skipped: 0 })
+    }
+
+    /// A layout proposal needs the manifest's layout, which it must keep to (EXT-095, EXT-096). Where the add-on lists the
+    /// account and the item among the identity keys (the first and the last), they must be the ones of the proposal.
+    fn check_layout(&self, p: &VaultPropose, l: &LayoutProposal) -> Result<(), RpcError> {
+        let Some(support) = &self.layout else { return Err(invalid("vault.layout: the manifest of this add-on has no note_layout")) };
+        layout_check::check(&support.layout, l).map_err(invalid)?;
+        let Some(identity) = find::identity_of_proposal(&support.layout, l) else { return Err(invalid("vault.layout: no identity")) };
+        if identity.len() >= 2 && identity.first().map(String::as_str) != Some(p.account.as_str()) {
+            return Err(invalid("vault.layout: the account key of the proposal is not the account it names"));
+        }
+        if identity.last().map(String::as_str) != Some(p.id.as_str()) {
+            return Err(invalid("vault.layout: the id key of the proposal is not the id it names"));
+        }
+        Ok(())
     }
 
     /// How many proposals wait.
@@ -150,7 +197,13 @@ impl Propose {
             (s.grant.clone(), std::mem::take(&mut s.queue))
         };
         let mut out = Vec::new();
+        // the notes of an account's folder by identity, scanned once per batch (EXT-099)
+        let mut indexes: HashMap<PathBuf, Index> = HashMap::new();
         for p in queue {
+            if let Some(parts) = &p.layout {
+                out.push(self.write_layout(vault, addons_folder, &grant, &p, parts, &mut indexes));
+                continue;
+            }
             let key = format!("{}\u{1f}{}", p.account, p.id);
             let known = lock(&self.state).written.get(&key).cloned();
             let outcome = match self.write(vault, addons_folder, &grant, &p, known) {
@@ -163,6 +216,30 @@ impl Propose {
             out.push(outcome);
         }
         out
+    }
+
+    /// The folder of the account's notes (vault-relative): the extension's folder (a layout proposal names no free subfolder),
+    /// checked against the grant and on the resolved path (ADDON-006).
+    fn account_folder(&self, vault: &Vault, addons_folder: &str, grant: &Grant) -> Result<PathBuf, String> {
+        if !grant.covers(None) {
+            return Err("the person has not allowed this add-on to write there".into());
+        }
+        addon_path(&vault.root, addons_folder, "Add-on folder", &self.folder).map(|p| p.into_path_buf()).map_err(|e| e.to_string())
+    }
+
+    fn write_layout(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, parts: &LayoutProposal, indexes: &mut HashMap<PathBuf, Index>) -> Outcome {
+        let refused = |why: String| Outcome::Refused { id: p.id.clone(), why };
+        let Some(support) = &self.layout else { return refused("the manifest of this add-on has no note_layout".into()) };
+        let account = match self.account_folder(vault, addons_folder, grant) {
+            Ok(a) => a,
+            Err(why) => return refused(why),
+        };
+        let index = indexes.entry(account.clone()).or_insert_with(|| Index::scan(&vault.root.join(&account), &support.layout));
+        let ctx = layout_write::Ctx { layout: &support.layout, account: &account, fetch: support.fetch.as_deref(), max_file_bytes: support.max_file_bytes };
+        match layout_write::write(vault, &ctx, index, parts) {
+            Ok(w) => Outcome::Layout { id: p.id.clone(), path: w.path, change: w.change, conflicts: w.conflicts, files_skipped: w.files_skipped },
+            Err(why) => refused(why),
+        }
     }
 
     fn write(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, known: Option<PathBuf>) -> Result<(PathBuf, bool), String> {
@@ -349,5 +426,346 @@ mod tests {
         let out = propose.apply(&mut v, "../outside");
         assert_eq!(out.len(), MAX_QUEUE);
         assert!(out.iter().all(|o| matches!(o, Outcome::Refused { .. })));
+    }
+
+    // ---------------------------------------------------------------- layout notes (EXT-096 to EXT-101)
+
+    use crate::addons::layout_note::zammad_fixture::{sample, section};
+    use crate::addons::layout_note::zammad_layout;
+    use shale_source_protocol::{FileRequest, HttpRequest, KeyValue, LayoutKey, TooBigFile};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A fake for the file requests: the bytes by address (`None`: the source does not give it), the calls counted.
+    #[derive(Default)]
+    struct FakeFetch {
+        bodies: Mutex<HashMap<String, Option<Vec<u8>>>>,
+        calls: AtomicUsize,
+    }
+
+    impl FakeFetch {
+        fn with(list: &[(&str, Option<&[u8]>)]) -> Arc<FakeFetch> {
+            let f = FakeFetch::default();
+            *lock(&f.bodies) = list.iter().map(|(u, b)| (u.to_string(), b.map(<[u8]>::to_vec))).collect();
+            Arc::new(f)
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+    }
+
+    impl Fetch for FakeFetch {
+        fn fetch(&self, request: &HttpRequest, _max_bytes: u64) -> Result<Option<Vec<u8>>, String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            lock(&self.bodies).get(&request.url).cloned().ok_or_else(|| format!("no file at {}", request.url))
+        }
+    }
+
+    fn file(key: &str, section: &str, name: &str, url: &str, size: Option<u64>) -> FileRequest {
+        FileRequest {
+            key: key.into(),
+            section: section.into(),
+            name: name.into(),
+            picture: name.ends_with(".png"),
+            content_id: None,
+            url_tail: None,
+            size,
+            skip_repeat_below: None,
+            request: HttpRequest { account: "Work".into(), method: "GET".into(), url: url.into(), headers: vec![], body: None, follow: true, to_blob: true },
+        }
+    }
+
+    fn layout_params(p: &LayoutProposal) -> Value {
+        json!({"account": "Work", "id": "4711", "layout": p})
+    }
+
+    fn layout_propose(fetch: Option<Arc<FakeFetch>>) -> Arc<Propose> {
+        let propose = Propose::with_layout("zammad", "Zammad", zammad_layout(), fetch.map(|f| f as Arc<dyn Fetch>), 1_000_000).unwrap();
+        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        propose
+    }
+
+    fn written(out: &[Outcome]) -> (&PathBuf, Change, u32, u32) {
+        match out {
+            [Outcome::Layout { path, change, conflicts, files_skipped, .. }] => (path, *change, *conflicts, *files_skipped),
+            other => panic!("one layout note: {other:?}"),
+        }
+    }
+
+    // spec: EXT-096, EXT-099
+    #[test]
+    fn ext_096_a_layout_proposal_is_held_for_the_grant_and_then_written_below_the_account_folder_in_its_month() {
+        let (mut v, dir) = vault("layout-flow");
+        let propose = Propose::with_layout("zammad", "Zammad", zammad_layout(), None, 1000).unwrap();
+        let handler = Arc::new(Dispatch::new().route(methods::VAULT_PROPOSE, propose.route()));
+        let sent = vec![Message::request(7, methods::VAULT_PROPOSE, layout_params(&sample()))];
+        let (h, rx) = host("zammad", Some(handler), sent);
+        h.allow_account("Work");
+        invoke(&h);
+        assert_eq!(answer(&rx).unwrap(), json!({"status": "waiting"}));
+        assert!(propose.apply(&mut v, "addons").is_empty(), "nothing is written without a grant");
+        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        let out = propose.apply(&mut v, "addons");
+        let (path, change, conflicts, skipped) = written(&out);
+        assert_eq!((change, conflicts, skipped), (Change::New, 0, 0));
+        assert_eq!(rel(path), "addons/Zammad/2026/10/20264711 Printer.md");
+        let text = std::fs::read_to_string(dir.join(path)).unwrap();
+        assert!(text.starts_with("---\ntype: zammad-ticket\nzammad-account: Work\nzammad-id: 4711\nnumber: \"20264711\"\n") && text.contains("zammad-hash: ") && text.ends_with("## My notes\n"), "{text}");
+        drop(h);
+    }
+
+    // spec: EXT-094, EXT-096
+    #[test]
+    fn ext_096_a_layout_proposal_from_an_add_on_without_a_layout_or_against_it_is_refused() {
+        let plain = Propose::new("zammad", "Zammad").unwrap();
+        assert_eq!(plain.propose(&layout_params(&sample())).unwrap_err().code, INVALID_PARAMS, "the manifest has no note_layout");
+        let propose = layout_propose(None);
+        propose.propose(&layout_params(&sample())).unwrap();
+        let mut foreign = sample();
+        foreign.keys.push(LayoutKey { key: "rating".into(), value: KeyValue::Text("5".into()) });
+        assert!(propose.propose(&layout_params(&foreign)).unwrap_err().message.contains("rating"), "a key the add-on does not own");
+        let mut other_account = sample();
+        other_account.keys.iter_mut().find(|k| k.key == "zammad-account").unwrap().value = KeyValue::Text("Other".into());
+        assert!(propose.propose(&layout_params(&other_account)).unwrap_err().message.contains("account"));
+        assert!(propose.propose(&json!({"account": "Work", "id": "99", "layout": sample()})).unwrap_err().message.contains("id"));
+        let mut with_text = layout_params(&sample());
+        with_text["text"] = json!("a text of its own");
+        assert_eq!(propose.propose(&with_text).unwrap_err().code, INVALID_PARAMS, "the layout carries its own title and text");
+        assert_eq!(propose.waiting(), 1, "only the good one waits");
+    }
+
+    // spec: EXT-099, ADDON-012
+    #[test]
+    fn ext_099_the_note_is_found_by_its_identity_where_the_person_put_it_and_a_conflict_copy_is_never_the_note() {
+        let (mut v, dir) = vault("layout-find");
+        let propose = layout_propose(None);
+        propose.propose(&layout_params(&sample())).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        let first = dir.join(written(&out).0);
+        // the person moves and renames it, and a copy of an earlier version lies next to it
+        let moved = dir.join("addons/Zammad/Archive/Mine.md");
+        std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+        std::fs::rename(&first, &moved).unwrap();
+        std::fs::copy(&moved, dir.join("addons/Zammad/Archive/Mine (my edit 2026-12-01 1000).md")).unwrap();
+        let mut again = sample();
+        again.keys.iter_mut().find(|k| k.key == "title").unwrap().value = KeyValue::Text("Printer is back".into());
+        again.title = "Printer is back".into();
+        propose.propose(&layout_params(&again)).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        let (path, change, ..) = written(&out);
+        assert_eq!((change, rel(path).as_str()), (Change::Changed, "addons/Zammad/Archive/Mine.md"), "updated where it is, the name stays");
+        assert!(!first.exists(), "never moved back, no second note");
+        assert!(std::fs::read_to_string(&moved).unwrap().contains("title: Printer is back\n"));
+        // the same proposal again changes nothing
+        propose.propose(&layout_params(&again)).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        assert_eq!(written(&out).1, Change::Unchanged);
+    }
+
+    // spec: EXT-099
+    #[test]
+    fn ext_099_the_name_is_frozen_at_creation_a_taken_name_gets_a_number_and_the_month_is_the_proposals() {
+        let (mut v, _dir) = vault("layout-name");
+        let propose = layout_propose(None);
+        propose.propose(&layout_params(&sample())).unwrap();
+        // two other items with the same name hint, one in the same month and one in another
+        let item = |id: u64, month: &str| {
+            let mut p = sample();
+            for (k, value) in [("zammad-id", KeyValue::Number(id.into())), ("number", KeyValue::Quoted(format!("2026{id}")))] {
+                p.keys.iter_mut().find(|x| x.key == k).unwrap().value = value;
+            }
+            p.name = "20264711 Printer".into();
+            p.month = month.into();
+            json!({"account": "Work", "id": id.to_string(), "layout": p})
+        };
+        propose.propose(&item(4712, "2026-10")).unwrap();
+        propose.propose(&item(4713, "2025-02")).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        let paths: Vec<String> = out.iter().map(|o| if let Outcome::Layout { path, .. } = o { rel(path) } else { panic!("{o:?}") }).collect();
+        assert_eq!(paths[0], "addons/Zammad/2026/10/20264711 Printer.md");
+        assert!(paths[1].starts_with("addons/Zammad/2026/10/20264711 Printer") && paths[1] != paths[0] && paths[1].ends_with(".md"), "a taken name gets a number: {paths:?}");
+        assert_eq!(paths[2], "addons/Zammad/2025/02/20264711 Printer.md");
+        // a name hint that changes later does not rename the note
+        let mut renamed = sample();
+        renamed.name = "20264711 Other title".into();
+        propose.propose(&layout_params(&renamed)).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        assert_eq!(rel(written(&out).0), paths[0]);
+    }
+
+    // spec: EXT-098
+    #[test]
+    fn ext_098_a_person_edit_of_an_owned_part_is_kept_as_a_copy_and_a_text_of_the_persons_part_is_not() {
+        let (mut v, dir) = vault("layout-conflict");
+        let propose = layout_propose(None);
+        propose.propose(&layout_params(&sample())).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        let note = dir.join(written(&out).0);
+        let original = std::fs::read_to_string(&note).unwrap();
+        // text under the person's heading: kept, no copy
+        std::fs::write(&note, format!("{original}my own thoughts\n")).unwrap();
+        let mut changed = sample();
+        changed.sections[0].body.text = "The printer works again.".into();
+        propose.propose(&layout_params(&changed)).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        assert_eq!((written(&out).1, written(&out).2), (Change::Changed, 0));
+        assert!(std::fs::read_to_string(&note).unwrap().ends_with("## My notes\nmy own thoughts\n"));
+        // an edit of an owned part: the person's version is kept next to the note
+        let edited = std::fs::read_to_string(&note).unwrap().replace("works again", "was fixed by me");
+        std::fs::write(&note, &edited).unwrap();
+        changed.sections[0].body.text = "Third text.".into();
+        propose.propose(&layout_params(&changed)).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        let (_, change, conflicts, _) = written(&out);
+        assert_eq!((change, conflicts), (Change::Changed, 1));
+        let copies: Vec<String> = std::fs::read_dir(note.parent().unwrap()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.contains(" (my edit ")).collect();
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert_eq!(std::fs::read_to_string(note.with_file_name(&copies[0])).unwrap(), edited);
+        let text = std::fs::read_to_string(&note).unwrap();
+        assert!(text.contains("Third text.") && !text.contains("was fixed by me") && text.ends_with("my own thoughts\n"), "{text}");
+    }
+
+    // spec: EXT-101
+    #[test]
+    fn ext_101_a_file_is_fetched_only_when_its_section_is_new_or_changed_and_written_below_the_files_folder() {
+        let (mut v, dir) = vault("layout-files");
+        let fetch = FakeFetch::with(&[("https://z.example/f/1", Some(&b"PNGDATA1"[..]))]);
+        let propose = layout_propose(Some(Arc::clone(&fetch)));
+        let mut p = sample();
+        p.files = vec![file("f1", "1", "shot.png", "https://z.example/f/1", Some(8))];
+        let go = |p: &LayoutProposal, v: &mut Vault| {
+            propose.propose(&layout_params(p)).unwrap();
+            propose.apply(v, "addons")
+        };
+        let out = go(&p, &mut v);
+        let (path, change, ..) = written(&out);
+        assert_eq!((change, fetch.calls()), (Change::New, 1));
+        let files = "addons/Zammad/data/2026/10/20264711 Printer files/shot.png";
+        assert_eq!(std::fs::read(dir.join(files)).unwrap(), b"PNGDATA1");
+        let note = dir.join(path);
+        let text = std::fs::read_to_string(&note).unwrap();
+        assert!(text.contains(&format!("The printer is broken.\n\n- ![[{files}]]\n\n## My notes")), "{text}");
+        // the same proposal: the section is kept, the file is not asked for again
+        assert_eq!((written(&go(&p, &mut v)).1, fetch.calls()), (Change::Unchanged, 1));
+        // the section changes: it is rewritten, but the file is there with its size, so it is not downloaded again
+        p.sections[0].body.text = "Changed.".into();
+        let out = go(&p, &mut v);
+        assert_eq!((written(&out).1, fetch.calls()), (Change::Changed, 1));
+        assert!(std::fs::read_to_string(&note).unwrap().contains(&format!("Changed.\n\n- ![[{files}]]\n")));
+        // a file whose size the source does not say is downloaded again when its section changes, into the same file
+        p.files[0].size = None;
+        p.sections[0].body.text = "Changed twice.".into();
+        assert_eq!((written(&go(&p, &mut v)).1, fetch.calls()), (Change::Changed, 2));
+        assert_eq!(std::fs::read_dir(dir.join("addons/Zammad/data/2026/10/20264711 Printer files")).unwrap().count(), 1, "the same bytes are the same file, not a second one");
+    }
+
+    // spec: EXT-101
+    #[test]
+    fn ext_101_a_new_section_fetches_only_its_own_files_and_a_placeholder_puts_the_link_in_the_text() {
+        let (mut v, dir) = vault("layout-new-section");
+        let fetch = FakeFetch::with(&[("https://z.example/f/1", Some(&b"AAAA"[..])), ("https://z.example/f/2", Some(&b"BBBB"[..]))]);
+        let propose = layout_propose(Some(Arc::clone(&fetch)));
+        let mut p = sample();
+        p.files = vec![file("f1", "1", "one.txt", "https://z.example/f/1", None)];
+        propose.propose(&layout_params(&p)).unwrap();
+        propose.apply(&mut v, "addons");
+        assert_eq!(fetch.calls(), 1);
+        p.sections.push(section("2", "See {{file:f2}} here"));
+        p.files.push(file("f2", "2", "two.png", "https://z.example/f/2", None));
+        propose.propose(&layout_params(&p)).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        assert_eq!(fetch.calls(), 2, "section 1 is kept: only the new section's file is asked for");
+        let text = std::fs::read_to_string(dir.join(written(&out).0)).unwrap();
+        let dir_rel = "addons/Zammad/data/2026/10/20264711 Printer files";
+        assert!(text.contains(&format!("The printer is broken.\n\n- [[{dir_rel}/one.txt]]\n\n## 2. ")) && text.contains(&format!("See ![[{dir_rel}/two.png]] here\n\n## My notes")), "{text}");
+        assert!(!text.contains("- ![[addons/Zammad/data/2026/10/20264711 Printer files/two.png]]"), "a file in the text is not listed below it too");
+    }
+
+    // spec: EXT-101, ZAM-054
+    #[test]
+    fn ext_101_a_small_file_that_repeats_an_earlier_one_of_the_item_is_left_out_and_counted() {
+        let (mut v, dir) = vault("layout-logo");
+        let logo = &b"\x89PNG tiny logo"[..];
+        let fetch = FakeFetch::with(&[("https://z.example/l/1", Some(logo)), ("https://z.example/l/2", Some(logo)), ("https://z.example/l/3", Some(&b"other bytes"[..]))]);
+        let propose = layout_propose(Some(Arc::clone(&fetch)));
+        let mut p = sample();
+        p.sections = vec![section("1", "a"), section("2", "b"), section("3", "c")];
+        p.files = (1..=3).map(|i| FileRequest { skip_repeat_below: Some(10_000), ..file(&format!("l{i}"), &i.to_string(), &format!("logo{i}.png"), &format!("https://z.example/l/{i}"), None) }).collect();
+        propose.propose(&layout_params(&p)).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        let (path, _, _, skipped) = written(&out);
+        assert_eq!(skipped, 1, "the second logo is the first one again");
+        let text = std::fs::read_to_string(dir.join(path)).unwrap();
+        assert!(text.contains("logo1.png]]") && !text.contains("logo2.png") && text.contains("logo3.png]]"), "{text}");
+        let folder = dir.join("addons/Zammad/data/2026/10/20264711 Printer files");
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 2);
+    }
+
+    // spec: EXT-101, ZAM-121, IMP-102, IMP-103
+    #[test]
+    fn ext_101_a_file_whose_bytes_the_vault_holds_is_linked_with_its_name_and_not_stored_again() {
+        let (mut v, dir) = vault("layout-dedup");
+        let data: Vec<u8> = (0..6000u32).map(|i| (i % 251) as u8).collect();
+        let old = std::path::Path::new("z_media/2026/11/261101_old.pdf");
+        std::fs::create_dir_all(dir.join("z_media/2026/11")).unwrap();
+        std::fs::write(dir.join(old), &data).unwrap();
+        crate::media::dedup::record(dir.path(), old);
+        let fetch = FakeFetch::with(&[("https://z.example/f/1", Some(&data[..]))]);
+        let propose = layout_propose(Some(fetch));
+        let mut p = sample();
+        p.files = vec![file("f1", "1", "report.pdf", "https://z.example/f/1", None)];
+        propose.propose(&layout_params(&p)).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        let text = std::fs::read_to_string(dir.join(written(&out).0)).unwrap();
+        assert!(text.contains("\n\n- [[z_media/2026/11/261101_old.pdf|report.pdf]]\n"), "{text}");
+        assert!(!dir.join("addons/Zammad/data").exists(), "no files folder for it");
+    }
+
+    // spec: EXT-101, ZAM-053
+    #[test]
+    fn ext_101_a_file_over_the_cap_is_a_line_with_the_address_and_asks_for_nothing_and_a_file_the_source_does_not_give_is_left_out() {
+        let (mut v, dir) = vault("layout-big");
+        let fetch = FakeFetch::with(&[("https://z.example/f/gone", None)]);
+        let propose = layout_propose(Some(Arc::clone(&fetch)));
+        let mut p = sample();
+        p.too_big = vec![TooBigFile { key: "big".into(), section: "1".into(), name: "big: one.csv".into(), size: 31_200_000, url: "https://z.example/#ticket/zoom/4711".into() }];
+        p.files = vec![file("gone", "1", "gone.png", "https://z.example/f/gone", None)];
+        propose.propose(&layout_params(&p)).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        let text = std::fs::read_to_string(dir.join(written(&out).0)).unwrap();
+        assert!(text.contains("The printer is broken.\n\n- Not downloaded: big: one.csv, 31.2 MB, [open in Zammad](https://z.example/#ticket/zoom/4711)\n\n## My notes"), "{text}");
+        assert!(!text.contains("gone.png") && fetch.calls() == 1, "{text}");
+    }
+
+    // spec: EXT-101
+    #[test]
+    fn ext_101_a_failed_request_writes_nothing_so_the_next_run_tries_again_and_no_connection_refuses_a_file() {
+        let (mut v, dir) = vault("layout-fail");
+        let propose = layout_propose(Some(FakeFetch::with(&[])));
+        let mut p = sample();
+        p.files = vec![file("f1", "1", "shot.png", "https://z.example/f/1", None)];
+        propose.propose(&layout_params(&p)).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        assert!(matches!(&out[..], [Outcome::Refused { why, .. }] if why.contains("no file at")), "{out:?}");
+        assert!(!dir.join("addons/Zammad").exists(), "no note, no folder");
+        let no_net = layout_propose(None);
+        no_net.propose(&layout_params(&p)).unwrap();
+        let out = no_net.apply(&mut v, "addons");
+        assert!(matches!(&out[..], [Outcome::Refused { why, .. }] if why.contains("no connection")), "{out:?}");
+    }
+
+    // spec: EXT-033, EXT-096
+    #[test]
+    fn ext_033_a_layout_proposal_outside_the_granted_folders_is_refused() {
+        let (mut v, _dir) = vault("layout-grant");
+        let propose = layout_propose(None);
+        propose.set_grant(Grant { allowed: true, folders: vec!["Open".into()] });
+        propose.propose(&layout_params(&sample())).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        assert!(matches!(&out[..], [Outcome::Refused { why, .. }] if why.contains("not allowed")), "{out:?}");
+        // (a layout proposal names no free subfolder, so only a grant without folder limits covers it)
+        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        propose.propose(&layout_params(&sample())).unwrap();
+        assert_eq!(rel(written(&propose.apply(&mut v, "addons")).0), "addons/Zammad/2026/10/20264711 Printer.md");
     }
 }

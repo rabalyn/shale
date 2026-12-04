@@ -7,15 +7,23 @@
 //! - [`path`]: the checks of the addons folder and of every path below it (ADDON-003 to ADDON-007);
 //! - [`layout`]: the dated folders and names (ADDON-009, ADDON-010, ADDON-013, ADDON-026);
 //! - [`setting`]: changing the setting in Settings → Vault (ADDON-008);
+//! - `layout_note`: the layout notes of an add-on that declares a `note_layout` (EXT-095 to EXT-101), and `retire`: its
+//!   listing and the one removal path of its notes (EXT-102);
 //! - [`shared`]: the neutral `shared/` folder that a cleanup moves a still-linked file to (ADDON-032 to ADDON-034, ADDON-037);
 //! - [`migrate`]: the one-time move of existing vaults, the one module that moves a note of a source (ADDON-020 to ADDON-030).
 //!
 //! The list of the source folders of a vault (ADDON-019) is [`crate::source_folders`].
 
 pub mod layout;
+// the generic services for an add-on's layout notes and the one removal path of an add-on's notes (EXT-095 to EXT-103) are live
+// with the first add-on that writes notes (#1020), so they are built for the tests until then
+#[cfg(test)]
+pub mod layout_note;
 pub mod migrate;
 pub mod moved_out;
 pub mod path;
+#[cfg(test)]
+pub mod retire;
 pub mod setting;
 pub mod shared;
 

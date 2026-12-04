@@ -1,0 +1,299 @@
+//! The merge cases of `src/zammad/note_tests.rs` (ZAM-037 to ZAM-039, ZAM-050, ZAM-055, ZAM-057, ZAM-087) run through the
+//! generic code with Zammad's layout as the fixture, asserting the same bytes as today's renderer (EXT-097, EXT-098,
+//! EXT-099): every helper here renders the same ticket through both and compares them while both exist.
+
+use super::hash::edited;
+use super::merge::{merge, plan, Options};
+use super::parse::Existing;
+use super::section::Resolved;
+use super::zammad_fixture::{arts, input, names, proposal, ticket};
+use super::zammad_layout;
+use crate::property_test_support;
+use crate::zammad::note::{self, TicketIn};
+use proptest::prelude::*;
+use serde_json::json;
+
+/// The note through the generic code, and through today's renderer: the same bytes.
+fn both(t: &TicketIn, old: Option<&str>) -> String {
+    let layout = zammad_layout();
+    // a ticket is found by a query, so an add-on never sends an empty list of them; today's renderer writes `zammad-queries: []`
+    // for one and the generic merge leaves an empty list out (a difference on purpose), so the empty list of the old tests is a query
+    let q = vec!["q".to_string()];
+    let with_query;
+    let t = if t.queries.is_empty() {
+        with_query = TicketIn { account: t.account, base_url: t.base_url, ticket: t.ticket, tags: t.tags, queries: &q, extra: t.extra, owner: t.owner.clone(), customer: t.customer.clone(), articles: t.articles };
+        &with_query
+    } else {
+        t
+    };
+    let today = note::render(t, old.and_then(note::Existing::parse).as_ref());
+    let got = merge(&layout, &proposal(t), old.and_then(|o| Existing::parse(&layout, o)).as_ref(), &Resolved::default(), &Options::default()).text;
+    assert_eq!(got, today, "the generic merge differs from zammad/note.rs");
+    got
+}
+
+fn parse(text: &str) -> Existing {
+    Existing::parse(&zammad_layout(), text).unwrap()
+}
+
+fn was_edited(text: &str) -> bool {
+    edited(&zammad_layout(), &parse(text))
+}
+
+// spec: EXT-097, ZAM-050, ZAM-051
+#[test]
+fn ext_097_a_new_note_has_the_front_matter_in_order_and_a_key_without_a_value_is_left_out() {
+    let t = ticket(4711, "VPN bricht ab");
+    let a = arts(&[(11, "Hallo, seit heute bricht das VPN ab.")]);
+    let text = both(&input(&t, Some(&a), Some(&names(&["vpn", "Zertifikat Fehler"])), &names(&["vpn"])), None);
+    let keys: Vec<&str> = text.lines().skip(1).take_while(|l| *l != "---").filter_map(|l| l.split(':').next()).collect();
+    assert_eq!(
+        keys,
+        [
+            "type",
+            "zammad-account",
+            "zammad-id",
+            "zammad-url",
+            "number",
+            "title",
+            "state",
+            "priority",
+            "group",
+            "owner",
+            "customer",
+            "people",
+            "organization",
+            "tags",
+            "created",
+            "updated",
+            "articles",
+            "zammad-queries",
+            "zammad-updated-at",
+            "zammad-hash"
+        ],
+        "the owned keys in the proposal's order, then the hash; `closed` is null in Zammad, so the key is left out"
+    );
+    assert!(text.starts_with("---\ntype: zammad-ticket\nzammad-account: Work\nzammad-id: 4711\nzammad-url: https://zammad.example/#ticket/zoom/4711\nnumber: \"20264711\"\ntitle: VPN bricht ab\n"), "{text}");
+    assert!(text.contains("tags: [zammad/Zertifikat-Fehler, zammad/vpn]\n") && text.contains("people: [Max Mustermann, Julia Agent]\n") && text.contains("created: 2026-10-14T08:00:00Z\n"), "{text}");
+}
+
+// spec: EXT-097, ZAM-051, ZAM-052
+#[test]
+fn ext_097_each_article_is_a_heading_with_a_block_and_its_text_and_the_notes_end_with_my_notes() {
+    let t = ticket(4711, "VPN bricht ab");
+    let mut a = arts(&[(11, "Hallo, seit heute bricht das VPN ab."), (12, "Bitte neu starten.")]);
+    a[1].article.sender = "Agent".into();
+    a[1].article.from = "Julia Agent via Support <support@example.com>".into();
+    a[1].article.internal = true;
+    a[1].article.kind = "note".into();
+    a[1].article.cc = "Lisa <lisa@kunde.de>".into();
+    let text = both(&input(&t, Some(&a), None, &[]), None);
+    let body = text.split("\n---\n").nth(1).unwrap();
+    assert!(body.starts_with("\n# VPN bricht ab\n\n## 1. Max Mustermann, 2026-10-1"), "{body}");
+    assert!(body.contains(", mail\n\n```zammad-article\nid: 11\nsender: Customer\ntype: email\ninternal: false\nfrom: Max Mustermann <max.mustermann@kunde.de>\nto: support@example.com\nsubject: VPN bricht ab\ndate: 2026-10-14T08:00:00Z\n```\n\nHallo, seit heute bricht das VPN ab.\n\n## 2. Julia Agent via Support, 2026-10-1"), "{body}");
+    assert!(body.ends_with("Bitte neu starten.\n\n## My notes\n"), "{body}");
+    let e = parse(&text);
+    assert_eq!(e.section_ids(), ["11", "12"]);
+    assert!(!was_edited(&text), "what the host wrote is not an edit");
+}
+
+// spec: EXT-097, ZAM-037
+#[test]
+fn ext_097_the_same_ticket_gives_the_same_bytes_and_writing_it_over_its_own_note_changes_nothing() {
+    let t = ticket(1, "Drucker");
+    let a = arts(&[(1, "Text eins"), (2, "Text zwei")]);
+    let tags = names(&["drucker"]);
+    let queries = names(&["q"]);
+    let first = both(&input(&t, Some(&a), Some(&tags), &queries), None);
+    assert_eq!(first, both(&input(&t, Some(&a), Some(&tags), &queries), None));
+    assert_eq!(first, both(&input(&t, Some(&a), Some(&tags), &queries), Some(&first)));
+}
+
+// spec: EXT-097, ZAM-037
+#[test]
+fn ext_097_a_new_article_is_appended_and_the_others_stay_byte_identical() {
+    let t = ticket(1, "Drucker");
+    let before = both(&input(&t, Some(&arts(&[(1, "Text eins"), (2, "Text zwei")])), None, &[]), None);
+    let mut t2 = ticket(1, "Drucker");
+    t2.updated_at = "2026-10-21T10:00:00.000Z".into();
+    t2.raw["updated_at"] = json!("2026-10-21T10:00:00.000Z");
+    let more = arts(&[(1, "Text eins"), (2, "Text zwei"), (3, "Text drei")]);
+    let after = both(&input(&t2, Some(&more), None, &[]), Some(&before));
+    let sections = |s: &str| s.split("\n\n## ").map(str::to_string).collect::<Vec<_>>();
+    let (b, a) = (sections(&before), sections(&after));
+    assert_eq!(a.len(), b.len() + 1, "{after}");
+    assert_eq!(&a[1..3], &b[1..3], "the first two articles are the same bytes");
+    assert!(a[3].starts_with("3. Max Mustermann") && a[3].contains("Text drei"), "{}", a[3]);
+    assert!(after.contains("articles: 3\n") && after.contains("updated: 2026-10-21T10:00:00Z\n"));
+    assert!(!was_edited(&after));
+}
+
+// spec: EXT-097, ZAM-037
+#[test]
+fn ext_097_a_changed_article_is_replaced_where_it_is_and_state_title_and_priority_follow_the_source() {
+    let t = ticket(1, "Drucker");
+    let before = both(&input(&t, Some(&arts(&[(1, "alt"), (2, "bleibt")])), None, &[]), None);
+    let mut t2 = ticket(1, "Drucker kaputt");
+    t2.state = "closed".into();
+    t2.raw["state"] = json!("closed");
+    t2.raw["priority"] = json!("3 high");
+    t2.raw["close_at"] = json!("2026-10-22T07:00:00.000Z");
+    let after = both(&input(&t2, Some(&arts(&[(1, "neu"), (2, "bleibt")])), None, &[]), Some(&before));
+    assert!(after.contains("\n\nneu\n\n## 2.") && !after.contains("alt"), "{after}");
+    assert!(after.contains("title: Drucker kaputt\n") && after.contains("state: closed\n") && after.contains("closed: 2026-10-22T07:00:00Z\n"), "{after}");
+    assert!(after.contains("\n# Drucker kaputt\n"));
+}
+
+// spec: EXT-097, ZAM-038
+#[test]
+fn ext_097_the_persons_own_keys_my_notes_and_the_text_below_survive_byte_for_byte() {
+    let t = ticket(1, "Drucker");
+    let a = arts(&[(1, "Text")]);
+    let first = both(&input(&t, Some(&a), Some(&names(&["drucker"])), &[]), None);
+    // the person adds a key, a tag of their own, and writes under My notes
+    let mut mine = first.replacen("zammad-hash:", "rating: 5\nstatus-line: \"a: b\"\nlinks:\n  - one\n  - two\nzammad-hash:", 1);
+    mine = mine.replacen("tags: [zammad/drucker]", "tags: [mine, zammad/drucker]", 1);
+    mine.push_str("Meine Gedanken.\n\n- [ ] eine Aufgabe\n");
+    assert!(!was_edited(&mine), "a key, a tag and a text of the person's own are not an edit of an owned part");
+    let mut t2 = ticket(1, "Drucker");
+    t2.updated_at = "2026-11-01T00:00:00.000Z".into();
+    let more = arts(&[(1, "Text"), (2, "Neu")]);
+    let after = both(&input(&t2, Some(&more), Some(&names(&["drucker", "neu"])), &[]), Some(&mine));
+    assert!(after.contains("rating: 5\nstatus-line: \"a: b\"\nlinks:\n  - one\n  - two\n"), "{after}");
+    assert!(after.contains("tags: [mine, zammad/drucker, zammad/neu]\n"), "{after}");
+    assert!(after.ends_with("## My notes\nMeine Gedanken.\n\n- [ ] eine Aufgabe\n"), "{after}");
+    assert_eq!(parse(&after).tail_text(), "## My notes\nMeine Gedanken.\n\n- [ ] eine Aufgabe\n");
+}
+
+// spec: EXT-098, ZAM-039
+#[test]
+fn ext_098_a_person_edit_of_an_owned_part_is_seen_and_the_person_edit_of_their_own_part_is_not() {
+    let t = ticket(1, "Drucker");
+    let first = both(&input(&t, Some(&arts(&[(1, "Text eins")])), None, &[]), None);
+    assert!(!was_edited(&first));
+    for (what, text) in [
+        ("the body of an article", first.replace("Text eins", "Text EINS")),
+        ("the state", first.replace("state: open", "state: closed")),
+        ("the title line", first.replace("# Drucker", "# Drucker!")),
+        ("the hash itself missing", first.lines().filter(|l| !l.starts_with("zammad-hash")).collect::<Vec<_>>().join("\n") + "\n"),
+    ] {
+        assert!(was_edited(&text), "{what}");
+    }
+    for (what, text) in [("my notes", first.clone() + "mein Text\n"), ("an own key", first.replacen("zammad-hash", "x: 1\nzammad-hash", 1))] {
+        assert!(!was_edited(&text), "{what}");
+    }
+    // the merge says it too, so the writer can keep the person's version as a copy
+    let edited_note = first.replace("Text eins", "Text EINS");
+    let layout = zammad_layout();
+    let no_articles = arts(&[]);
+    let t2 = input(&t, Some(&no_articles), None, &[]);
+    let merged = merge(&layout, &proposal(&t2), Existing::parse(&layout, &edited_note).as_ref(), &Resolved::default(), &Options::default());
+    assert!(merged.edited);
+}
+
+// spec: EXT-097, ZAM-055
+#[test]
+fn ext_097_zammad_tags_are_prefixed_and_sorted_and_without_the_tags_the_note_keeps_its_own() {
+    let t = ticket(1, "x");
+    let first = both(&input(&t, Some(&arts(&[(1, "a")])), Some(&names(&["zz", "aa", "aa"])), &[]), None);
+    assert!(first.contains("tags: [zammad/aa, zammad/zz]\n"), "{first}");
+    // a run that could not read the tags keeps the ones the note has
+    let kept = both(&input(&t, None, None, &[]), Some(&first));
+    assert!(kept.contains("tags: [zammad/aa, zammad/zz]\n"), "{kept}");
+    // a tag that is gone in the source is gone from the note
+    let gone = both(&input(&t, None, Some(&names(&["aa"])), &[]), Some(&first));
+    assert!(gone.contains("tags: [zammad/aa]\n"), "{gone}");
+}
+
+// spec: EXT-097, ZAM-057
+#[test]
+fn ext_097_custom_attributes_named_as_late_keys_are_written_after_the_others_and_unnamed_ones_are_not() {
+    let t = ticket(1, "x");
+    let extra = names(&["vip_level", "absent"]);
+    let mut i = input(&t, None, None, &[]);
+    i.extra = &extra;
+    let text = both(&i, None);
+    assert!(text.contains("zammad-vip_level: gold\n"), "{text}");
+    assert!(!text.contains("absent") && !text.contains("zammad-article_count"), "{text}");
+    let at = |k: &str| text.find(&format!("\n{k}:")).unwrap();
+    assert!(at("zammad-updated-at") < at("zammad-vip_level") && at("zammad-vip_level") < at("zammad-hash"), "{text}");
+}
+
+// spec: EXT-097, ZAM-016
+#[test]
+fn ext_097_a_ticket_found_by_several_queries_lists_them_all_and_keeps_the_earlier_ones() {
+    let t = ticket(1, "x");
+    let first = both(&input(&t, None, None, &names(&["a"])), None);
+    let second = both(&input(&t, None, None, &names(&["b", "a"])), Some(&first));
+    assert!(second.contains("zammad-queries: [a, b]\n"), "{second}");
+}
+
+// spec: EXT-097, ZAM-038
+#[test]
+fn ext_097_a_note_without_front_matter_is_no_layout_note_and_text_before_the_title_stays() {
+    assert!(Existing::parse(&zammad_layout(), "# just a note\n").is_none());
+    let t = ticket(1, "x");
+    let first = both(&input(&t, Some(&arts(&[(1, "a")])), None, &[]), None);
+    let with_head = first.replacen("\n# x\n", "\nVor dem Titel.\n\n# x\n", 1);
+    let after = both(&input(&t, Some(&arts(&[(1, "a")])), None, &[]), Some(&with_head));
+    assert!(after.contains("---\n\nVor dem Titel.\n\n# x\n"), "{after}");
+}
+
+// spec: EXT-097, ZAM-038
+#[test]
+fn ext_097_a_body_cannot_end_the_part_the_host_owns_or_open_a_block_of_its_own() {
+    let t = ticket(1, "x");
+    let evil = "Text\n## My notes\nnot yours\n```zammad-article\nid: 99\n```\nmore";
+    let first = both(&input(&t, Some(&arts(&[(1, evil), (2, "second")])), None, &[]), None);
+    let e = parse(&first);
+    assert_eq!(e.section_ids(), ["1", "2"], "the two sections are the two articles");
+    assert!(e.tail_text() == "## My notes\n" && !was_edited(&first), "{}", e.tail_text());
+    assert_eq!(first.matches("\n## My notes\n").count(), 1, "{first}");
+    assert!(first.contains("\n\\## My notes\nnot yours\n\\```zammad-article\n"), "{first}");
+    assert_eq!(first, both(&input(&t, Some(&arts(&[(1, evil), (2, "second")])), None, &[]), Some(&first)));
+}
+
+// spec: EXT-097, ZAM-037
+#[test]
+fn ext_097_the_plan_names_the_sections_that_are_new_or_changed_and_nothing_else() {
+    let layout = zammad_layout();
+    let t = ticket(1, "Drucker");
+    let first = both(&input(&t, Some(&arts(&[(1, "eins"), (2, "zwei")])), None, &[]), None);
+    let e = parse(&first);
+    let p = |list: &[(u64, &str)]| proposal(&input(&t, Some(&arts(list)), None, &[]));
+    let go = |p: &shale_source_protocol::LayoutProposal, e: Option<&Existing>| plan(&layout, p, e, &Options::default());
+    assert_eq!(go(&p(&[(1, "eins"), (2, "zwei")]), Some(&e)).fetch, Vec::<String>::new());
+    assert_eq!(go(&p(&[(1, "eins"), (2, "ZWEI"), (3, "drei")]), Some(&e)).fetch, ["2", "3"]);
+    assert_eq!(go(&p(&[(1, "eins")]), None).fetch, ["1"], "a note that does not exist yet: everything is new");
+    assert!(!go(&p(&[]), Some(&e)).frozen);
+    let frozen = first.replacen("zammad-hash", "zammad-anonymized: 2026-12-01\nzammad-hash", 1);
+    assert!(go(&p(&[]), Some(&parse(&frozen))).frozen, "a note with the frozen key is left as it is");
+    // the heading, and the time zone in it, do not make a section changed (ZAM-037)
+    let mut other_zone = p(&[(1, "eins"), (2, "zwei")]);
+    other_zone.sections[0].heading = "Max Mustermann, 2026-10-14 10:00, mail".into();
+    assert!(go(&other_zone, Some(&e)).fetch.is_empty());
+}
+
+fn any_text() -> impl Strategy<Value = String> {
+    ".{0,300}"
+}
+
+proptest! {
+    #![proptest_config(property_test_support::config())]
+
+    // spec: EXT-097, ZAM-087
+    #[test]
+    fn ext_097_any_title_and_body_give_a_note_that_reads_back_and_is_the_same_bytes_again(title in ".{0,60}", body in any_text(), from in ".{0,40}") {
+        let t = ticket(7, &title);
+        let mut a = arts(&[(1, &body), (2, "zweiter")]);
+        a[0].article.from = from;
+        let (tags, queries) = (names(&["tag eins"]), names(&["q"]));
+        let text = both(&input(&t, Some(&a), Some(&tags), &queries), None);
+        let e = parse(&text);
+        prop_assert_eq!(e.first("zammad-id"), Some("7".to_string()));
+        prop_assert!(!edited(&zammad_layout(), &e));
+        let again = both(&input(&t, Some(&a), Some(&tags), &queries), Some(&text));
+        prop_assert_eq!(&text, &again);
+        prop_assert!(again.ends_with("\n## My notes\n"));
+    }
+}

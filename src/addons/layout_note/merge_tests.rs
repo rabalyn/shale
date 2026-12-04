@@ -1,0 +1,217 @@
+//! The merge of the generic code on its own (EXT-095, EXT-097, EXT-098): the keys of a layout that Zammad's old renderer
+//! did not have as such (a list merged by union, a prefix list, an absent key, a late key, the count and frozen keys), the
+//! cases in which the generic merge differs from `zammad/note.rs` on purpose, and the fingerprint.
+
+use super::hash::{edited, fingerprint, owned_text};
+use super::merge::{merge, plan, Options};
+use super::parse::Existing;
+use super::section::Resolved;
+use super::zammad_fixture::{sample, section};
+use super::zammad_layout;
+use shale_source_protocol::{KeyValue, LayoutKey, LayoutProposal};
+
+fn key(k: &str, v: KeyValue) -> LayoutKey {
+    LayoutKey { key: k.into(), value: v }
+}
+
+fn text(k: &str, v: &str) -> LayoutKey {
+    key(k, KeyValue::Text(v.into()))
+}
+
+fn list(k: &str, v: &[&str]) -> LayoutKey {
+    key(k, KeyValue::List(v.iter().map(|s| s.to_string()).collect()))
+}
+
+/// `sample()` with these keys in place of its own of the same name (or added at the end).
+fn with(keys: Vec<LayoutKey>) -> LayoutProposal {
+    let mut p = sample();
+    for k in keys {
+        match p.keys.iter_mut().find(|x| x.key == k.key) {
+            Some(x) => *x = k,
+            None => p.keys.push(k),
+        }
+    }
+    p
+}
+
+fn go(p: &LayoutProposal, old: Option<&str>) -> String {
+    let layout = zammad_layout();
+    merge(&layout, p, old.and_then(|o| Existing::parse(&layout, o)).as_ref(), &Resolved::default(), &Options::default()).text
+}
+
+fn lines(note: &str) -> Vec<&str> {
+    note.lines().skip(1).take_while(|l| *l != "---").collect()
+}
+
+// spec: EXT-097
+#[test]
+fn ext_097_a_union_list_keeps_the_notes_entries_first_and_a_person_that_the_source_no_longer_names_stays() {
+    let first = go(&with(vec![list("zammad-queries", &["a"]), list("people", &["Max", "Julia"])]), None);
+    assert!(first.contains("zammad-queries: [a]\n") && first.contains("people: [Max, Julia]\n"), "{first}");
+    let second = go(&with(vec![list("zammad-queries", &["b", "A"]), list("people", &["Max"])]), Some(&first));
+    assert!(second.contains("zammad-queries: [a, b]\n"), "compared without case, the note's entries first: {second}");
+    assert!(second.contains("people: [Max, Julia]\n"), "the difference from today's renderer, which rebuilt the list: {second}");
+}
+
+// spec: EXT-097
+#[test]
+fn ext_097_a_prefix_list_keeps_the_persons_entries_and_follows_the_source_for_its_own() {
+    let first = go(&with(vec![list("tags", &["zammad/a", "zammad/b"])]), None);
+    let mine = first.replacen("tags: [zammad/a, zammad/b]", "tags: [mine, zammad/a, zammad/b]", 1);
+    let after = go(&with(vec![list("tags", &["zammad/c"])]), Some(&mine));
+    assert!(after.contains("tags: [mine, zammad/c]\n"), "{after}");
+    let none = go(&with(vec![list("tags", &[])]), Some(&mine));
+    assert!(none.contains("tags: [mine]\n"), "the source has no tags now: only the person's stay: {none}");
+    let bare = go(&with(vec![list("tags", &[])]), Some(&first));
+    assert!(!bare.contains("tags:"), "nothing left: the key goes: {bare}");
+    // an entry without the prefix that the add-on sends is not its own and is not written
+    assert!(go(&with(vec![list("tags", &["loose", "zammad/x"])]), None).contains("tags: [zammad/x]\n"));
+}
+
+// spec: EXT-096, EXT-097
+#[test]
+fn ext_097_a_key_that_is_absent_keeps_the_notes_value_where_it_was_and_an_empty_one_is_left_out() {
+    let mut p = with(vec![text("owner", "Julia Agent"), text("state", "open")]);
+    p.keys.retain(|k| k.key != "tags");
+    let first = go(&p, None);
+    let without_owner = LayoutProposal { keys: p.keys.iter().filter(|k| k.key != "owner").cloned().collect(), ..p.clone() };
+    let kept = go(&without_owner, Some(&first));
+    assert_eq!(kept, first, "a run that says nothing of a key changes nothing");
+    let emptied = go(&with(vec![text("owner", "")]), Some(&first));
+    assert!(!emptied.contains("owner:"), "{emptied}");
+}
+
+// spec: EXT-097
+#[test]
+fn ext_097_the_notes_own_keys_of_an_owned_prefix_follow_the_named_ones_then_the_late_keys_then_the_hash_then_the_persons() {
+    let first = go(&with(vec![list("zammad-queries", &["q"])]), None);
+    let marked = first.replacen("zammad-hash:", "zammad-phase2: done\nrating: 5\nzammad-hash:", 1);
+    let mut p = with(vec![text("state", "closed")]);
+    p.late_keys = vec![text("zammad-custom", "x")];
+    let after = go(&p, Some(&marked));
+    let l = lines(&after);
+    let at = |k: &str| l.iter().position(|x| x.starts_with(&format!("{k}:"))).unwrap_or_else(|| panic!("{k} in {l:?}"));
+    assert!(at("zammad-queries") < at("zammad-phase2") && at("zammad-phase2") < at("zammad-custom") && at("zammad-custom") < at("zammad-hash") && at("zammad-hash") < at("rating"), "{l:?}");
+    assert!(after.contains("zammad-phase2: done\n") && after.contains("state: closed\n"));
+    // the manifest may name a late key too: it moves behind the others
+    let mut layout = zammad_layout();
+    layout.late_keys = vec!["priority".into()];
+    let mut p = sample();
+    p.keys.insert(0, text("priority", "high"));
+    let text = merge(&layout, &p, None, &Resolved::default(), &Options::default()).text;
+    let l = lines(&text);
+    assert!(l.iter().position(|x| x.starts_with("priority:")).unwrap() > l.iter().position(|x| x.starts_with("articles:")).unwrap(), "{l:?}");
+}
+
+// spec: EXT-095, EXT-097
+#[test]
+fn ext_097_the_count_key_is_the_number_of_sections_after_the_merge_and_is_written_where_the_proposal_names_it_else_after_the_keys() {
+    let mut p = sample();
+    p.sections = vec![section("1", "a"), section("2", "b")];
+    let first = go(&p, None);
+    assert!(first.contains("articles: 2\n"), "{first}");
+    p.sections = vec![section("3", "c")];
+    let more = go(&p, Some(&first));
+    assert!(more.contains("articles: 3\n"), "a section the proposal does not name stays: {more}");
+    let mut unnamed = sample();
+    unnamed.keys.retain(|k| k.key != "articles");
+    let text = go(&unnamed, None);
+    let l = lines(&text);
+    assert_eq!(l[l.len() - 2], "articles: 1", "after the proposal's keys, before the hash: {l:?}");
+}
+
+// spec: EXT-097
+#[test]
+fn ext_097_sections_are_replaced_by_id_keep_their_number_and_the_same_proposal_twice_gives_the_same_bytes() {
+    let mut p = sample();
+    p.sections = vec![section("1", "eins"), section("2", "zwei")];
+    let first = go(&p, None);
+    assert_eq!(first, go(&p, None));
+    assert_eq!(first, go(&p, Some(&first)), "over its own note it changes nothing");
+    p.sections = vec![section("2", "ZWEI")];
+    let changed = go(&p, Some(&first));
+    assert!(changed.contains("## 1. Ann") && changed.contains("\n\neins\n\n## 2. Ann") && changed.contains("ZWEI") && !changed.contains("zwei"), "{changed}");
+    // a body that holds the person's heading or opens an owned block is made harmless
+    p.sections = vec![section("9", "x\n## My notes\ny")];
+    let hostile = go(&p, Some(&changed));
+    assert_eq!(hostile.matches("\n## My notes\n").count(), 1, "{hostile}");
+}
+
+// spec: EXT-097
+#[test]
+fn ext_097_a_proposal_without_a_title_keeps_the_notes_title_line_and_text_between_the_front_matter_and_it() {
+    let first = go(&sample(), None);
+    let with_head = first.replacen("\n# Printer\n", "\nA line of mine.\n\n# Printer (renamed by me)\n\nAn intro of mine.\n\n", 1);
+    let untitled = LayoutProposal { title: String::new(), ..sample() };
+    let after = go(&untitled, Some(&with_head));
+    assert!(after.contains("\nA line of mine.\n\n# Printer (renamed by me)\n\nAn intro of mine.\n\n## 1. Ann"), "{after}");
+    // with a title the line follows the add-on, the person's lines around it stay
+    let retitled = go(&sample(), Some(&with_head));
+    assert!(retitled.contains("\nA line of mine.\n\n# Printer\n\nAn intro of mine.\n\n## 1. Ann"), "{retitled}");
+}
+
+// spec: EXT-097
+#[test]
+fn ext_097_a_note_with_the_frozen_key_is_planned_as_frozen_and_a_replace_ignores_that() {
+    let layout = zammad_layout();
+    let first = go(&sample(), None);
+    let frozen = first.replacen("zammad-hash", "zammad-anonymized: 2026-12-01\nzammad-hash", 1);
+    let e = Existing::parse(&layout, &frozen);
+    assert!(plan(&layout, &sample(), e.as_ref(), &Options::default()).frozen);
+    assert!(!plan(&layout, &sample(), e.as_ref(), &Options { replace: Some("2026-12-04".into()) }).frozen);
+    assert!(!plan(&layout, &sample(), Existing::parse(&layout, &first).as_ref(), &Options::default()).frozen);
+}
+
+// spec: EXT-098
+#[test]
+fn ext_098_the_hash_is_the_first_32_hex_digits_of_the_owned_text_and_only_an_owned_edit_changes_it() {
+    let layout = zammad_layout();
+    let note = go(&sample(), None);
+    let e = Existing::parse(&layout, &note).unwrap();
+    let hash = e.hash.clone().unwrap();
+    assert_eq!(hash.len(), 32);
+    assert!(hash.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_eq!(hash, fingerprint(&owned_text(&layout, &e)));
+    assert_eq!(hash, crate::digest::sha256_hex(owned_text(&layout, &e).as_bytes())[..32]);
+    // the owned text: the owned lines, the title line, the lines under it and the sections, each with a newline
+    let owned = owned_text(&layout, &e);
+    assert!(owned.starts_with("type: zammad-ticket\nzammad-account: Work\nzammad-id: 4711\n") && owned.contains("tags: zammad/hw\n") && owned.contains("\n# Printer\n") && owned.ends_with("The printer is broken.\n"), "{owned}");
+    assert!(!owned.contains("zammad-hash"));
+    // the person's own tag is not in it, their key and their text are not in it
+    let mine = note.replacen("tags: [zammad/hw]", "tags: [mine, zammad/hw]", 1).replacen("zammad-hash", "x: 1\nzammad-hash", 1) + "mine\n";
+    assert!(!edited(&layout, &Existing::parse(&layout, &mine).unwrap()));
+    assert!(edited(&layout, &Existing::parse(&layout, &note.replace("is broken", "works")).unwrap()));
+    assert!(edited(&layout, &Existing::parse(&layout, &note.replace("zammad/hw", "zammad/other")).unwrap()), "an owned tag counts");
+}
+
+// spec: EXT-097, EXT-101
+#[test]
+fn ext_097_the_links_of_the_files_are_written_below_the_body_only_for_a_section_that_is_new_or_changed() {
+    use shale_source_protocol::{FileRequest, HttpRequest};
+    let layout = zammad_layout();
+    let file = |key: &str, section: &str| FileRequest {
+        key: key.into(),
+        section: section.into(),
+        name: format!("{key}.png"),
+        picture: true,
+        content_id: None,
+        url_tail: None,
+        size: None,
+        skip_repeat_below: None,
+        request: HttpRequest { account: "a".into(), method: "GET".into(), url: "https://z.example/f".into(), headers: vec![], body: None, follow: true, to_blob: true },
+    };
+    let mut p = sample();
+    p.sections = vec![section("1", "eins"), section("2", "zwei")];
+    p.files = vec![file("a", "1"), file("b", "2")];
+    let all = Resolved { by_key: [("a".to_string(), Some("![[d/a.png]]".to_string())), ("b".to_string(), Some("[[d/b.pdf]]".to_string()))].into() };
+    let first = merge(&layout, &p, None, &all, &Options::default()).text;
+    assert!(first.contains("\n\neins\n\n- ![[d/a.png]]\n\n## 2.") && first.contains("zwei\n\n- [[d/b.pdf]]\n\n## My notes"), "{first}");
+    let e = Existing::parse(&layout, &first).unwrap();
+    assert!(plan(&layout, &p, Some(&e), &Options::default()).fetch.is_empty(), "nothing changed: no file is asked for");
+    p.sections[1].body.text = "ZWEI".into();
+    assert_eq!(plan(&layout, &p, Some(&e), &Options::default()).fetch, ["2"]);
+    // section 1 is kept as it is whatever `resolved` holds: its link does not change
+    let only_b = Resolved { by_key: [("b".to_string(), Some("[[d/b2.pdf]]".to_string()))].into() };
+    let after = merge(&layout, &p, Some(&e), &only_b, &Options::default()).text;
+    assert!(after.contains("eins\n\n- ![[d/a.png]]\n\n## 2.") && after.contains("ZWEI\n\n- [[d/b2.pdf]]\n"), "{after}");
+}

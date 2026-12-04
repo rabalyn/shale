@@ -9,7 +9,8 @@
 //! ADR-0003): a copy under a temporary name, a check of size and SHA-256, the copy given its name, the links
 //! rewritten ([`Vault::redirect_links`]), a last look that no note still links to the original, and only then the
 //! removal of the original. **This module is the second exception to ADDON-024** (a source never moves, deletes or
-//! trashes a file; ADDON-034): the one place besides `addons/migrate.rs` and `zammad/retention.rs`.
+//! trashes a file; ADDON-034): the one place besides `addons/migrate.rs`, `addons/retire.rs` (the `vault/retire` of an add-on,
+//! EXT-102) and `zammad/retention.rs` (until the app switches to the add-on).
 //!
 //! `shared` is a reserved name below the addons folder (ADDON-037, [`SHARED_DIR`]): no source folder is called so.
 
