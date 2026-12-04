@@ -3946,7 +3946,7 @@ mod tests {
         assert!(d.join("Plain.md").exists());
     }
 
-    // spec: SEC-047, VAULT-057
+    // spec: SEC-047, VAULT-057, SEC-080
     #[test]
     fn sec_047_a_restore_never_goes_into_git_or_shale_folders() {
         let d = temp_vault("sec-047-restore");
@@ -3963,7 +3963,7 @@ mod tests {
         assert!(is_reserved_name("GiT~1") && is_reserved_name(".shale") && !is_reserved_name(".github") && !is_reserved_name("git"));
     }
 
-    // spec: SEC-047, SEC-056
+    // spec: SEC-047, SEC-056, SEC-079
     #[test]
     fn sec_056_an_export_inside_the_vault_is_not_written_through_a_linked_folder_but_one_outside_is_the_persons_own() {
         let d = temp_vault("sec-056-export");

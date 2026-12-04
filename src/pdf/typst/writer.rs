@@ -1069,8 +1069,8 @@ fn math_run(c: &[char], pos: &mut usize, group: bool, unknown: &mut Vec<String>)
                 let arg = required(c, pos, unknown);
                 let arg = if arg.chars().count() > 1 && !arg.starts_with('(') { format!("({arg})") } else { arg };
                 match parts.last_mut() {
-                    Some(last) => last.push_str(&format!("{script}{arg}")),
-                    None => parts.push(format!("\"\"{script}{arg}")),
+                    Some(last) if !last.is_empty() => last.push_str(&format!("{script}{arg}")),
+                    _ => parts.push(format!("\"\"{script}{arg}")),
                 }
             }
             '{' => {

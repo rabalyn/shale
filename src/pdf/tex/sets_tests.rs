@@ -554,7 +554,7 @@ fn tex_109_every_language_has_its_babel_name_code_and_label_and_a_set_can_say_it
     }
 }
 
-// spec: SEC-047, SEC-056
+// spec: SEC-047, SEC-056, SEC-079
 #[test]
 fn sec_056_a_linked_logo_folder_or_set_folder_gets_no_logo_and_no_settings() {
     let v = vault("logo-link");

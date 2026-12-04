@@ -331,7 +331,7 @@ fn a_plain_tar_is_unpacked_with_the_same_checks_as_a_tar_gz() {
     }
 }
 
-// spec: SEC-047, TEX-006
+// spec: SEC-047, TEX-006, SEC-080
 #[test]
 fn sec_047_an_archive_entry_with_a_windows_device_name_or_a_trailing_dot_or_space_is_refused() {
     for name in ["con", "a/NUL.txt", "dir/com1", "lpt3.tex", "a/b.", "a./b", "a/b ", "x/aux.sty"] {

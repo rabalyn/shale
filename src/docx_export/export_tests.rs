@@ -1009,7 +1009,10 @@ fn styled_comes_back_with_its_colours_highlights_page_breaks_title_and_paper() {
     assert!(document.contains("<w:pgSz w:w=\"12240\" w:h=\"15840\"/>"), "Letter paper, not the page of the first section");
     assert!(!document.contains("_shale_jc_") && !trip.text.is_empty());
     // the note's look is the original's: its numbers are in the last section
-    assert!(document.contains("w:top=\"1134\" w:right=\"1417\" w:bottom=\"1134\" w:left=\"1701\""), "{document}");
+    // (the writer of the cleaned part puts the attributes in name order, SEC-094)
+    for margin in ["w:top=\"1134\"", "w:right=\"1417\"", "w:bottom=\"1134\"", "w:left=\"1701\""] {
+        assert!(document.contains(margin), "{margin} in {document}");
+    }
 }
 
 // spec: DOCX-010, DOCX-005

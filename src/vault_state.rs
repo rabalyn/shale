@@ -1039,7 +1039,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(&*outside).unwrap().count(), 0, "nothing reached the folder behind the link");
     }
 
-    // spec: SEC-047, SEC-056
+    // spec: SEC-047, SEC-056, SEC-079
     #[test]
     fn sec_056_a_private_save_is_refused_through_a_linked_folder_and_nothing_is_written_behind_it() {
         let d = tmp("linked-undo");
@@ -1052,7 +1052,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(&*outside).unwrap().count(), 0, "nothing reached the folder behind the link");
     }
 
-    // spec: SEC-047, SEC-056
+    // spec: SEC-047, SEC-056, SEC-080
     #[test]
     fn sec_056_an_address_book_folder_with_shell_characters_or_a_way_out_is_left_out() {
         let bad = ["$(touch PWNED)", "People `id`", "a;b", "a|b", "a&b", "a<b", "a>b", "a\"b", "a'b", "../x", ".git", ".shale/x", "C:\\x"];

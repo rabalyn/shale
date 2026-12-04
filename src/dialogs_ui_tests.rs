@@ -1126,7 +1126,7 @@ fn docx_001_the_menu_of_a_note_in_the_file_tree_opens_the_word_dialog_and_other_
     }
 }
 
-// spec: DOCX-001
+// spec: DOCX-001, SEC-094
 #[test]
 fn docx_001_the_dialog_takes_the_contents_box_of_the_pdf_dialog_and_the_original_of_the_source_property() {
     let mut p =

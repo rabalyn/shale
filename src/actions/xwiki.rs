@@ -175,7 +175,7 @@ mod tests {
         assert!(!v.join(".shale/xwiki-state.json").exists());
     }
 
-    // spec: CLI-041, XWIKI-047, XWIKI-050
+    // spec: CLI-041, XWIKI-047, XWIKI-050, XWIKI-048
     #[test]
     fn cli_041_a_vault_with_the_cookie_login_needs_a_stored_cookie_and_an_expired_session_is_exit_4_before_any_write() {
         let (base, h) = crate::http_curl::tests::mock_http_with(1, |_, _, _, _| (200, String::new(), "<xwiki xmlns=\"http://www.xwiki.org\"><version>18.4.8</version></xwiki>".into()));

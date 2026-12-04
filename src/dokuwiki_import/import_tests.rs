@@ -303,7 +303,7 @@ fn imp_098_a_failed_write_leaves_the_vault_as_it_was() {
     assert!(!v.join(".shale/import-stage").exists());
 }
 
-// spec: SEC-047, SEC-056
+// spec: SEC-047, SEC-056, SEC-079
 #[test]
 fn sec_056_a_linked_media_folder_gets_no_file_and_the_import_is_rolled_back() {
     let d = TestDir::new("doku-import-link");

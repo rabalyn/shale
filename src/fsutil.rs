@@ -1256,7 +1256,7 @@ mod tests {
         assert_eq!(names(&d), vec!["folder"]);
     }
 
-    // spec: DATA-004
+    // spec: DATA-004, SEC-079
     #[cfg(unix)]
     #[test]
     fn writing_through_a_symlink_keeps_the_link() {
@@ -1270,7 +1270,7 @@ mod tests {
         assert_eq!(fs::read(&real).unwrap(), b"new");
     }
 
-    // spec: SEC-047, SEC-056
+    // spec: SEC-047, SEC-056, SEC-079
     #[test]
     fn sec_047_write_atomic_refuses_a_link_at_the_target() {
         let d = tmp("plain-nolink");

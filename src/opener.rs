@@ -677,11 +677,11 @@ fn extension(path: &Path) -> String {
 /// "No" as the default (SEC-034, SEC-090); a program never opens at all.
 const ATTACHMENT_EXTENSIONS: &[&str] = &[
     "pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt", "md", "csv", "docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "mp3", "mp4", "m4v", "m4a", "wav", "ogg", "oga", "opus", "flac", "mkv", "webm", "mov", "avi", "eml", "ics",
-    "vcf", "epub", "aac", "ogv", "tif", "tiff", "heic", "heif", "avif", "jfif", "ico", "aif", "aiff", "weba", "wmv", "mpg", "mpeg", "3gp",
+    "vcf", "log", "epub", "aac", "ogv", "tif", "tiff", "heic", "heif", "avif", "jfif", "ico", "aif", "aiff", "weba", "wmv", "mpg", "mpeg", "3gp",
 ];
 
 /// Plain text types: a first line like `#!` is only text there.
-const TEXT_EXTENSIONS: &[&str] = &["txt", "md", "csv"];
+const TEXT_EXTENSIONS: &[&str] = &["txt", "md", "csv", "log"];
 
 /// How many bytes of a file are looked at to tell a program from a document.
 const SNIFF_LEN: usize = 512;

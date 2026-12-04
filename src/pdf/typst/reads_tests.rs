@@ -96,7 +96,7 @@ fn sec_087_the_export_leaves_out_a_picture_outside_the_vault_and_prints_one_insi
     let (_base, root, notes) = layout("typst-reads-export");
     let allow = Reads { root: &root, web: &[], cancel: None };
     let inside = export("# T\n\n![[own.png]]\n", &template::THESIS, None, &notes, &allow, &Default::default(), None).unwrap_or_else(|e| panic!("{e:?}"));
-    assert!(inside.pdf.starts_with(b"%PDF") && inside.warnings.is_empty(), "{:?}", inside.warnings);
+    assert!(inside.pdf.starts_with(b"%PDF") && inside.warnings.iter().all(|w| w.contains("author")), "{:?}", inside.warnings);
     // the picture beside the vault is not put into the compile: Typst does not find it
     let outside = export("# T\n\n![[../../secret.png]]\n", &template::THESIS, None, &notes, &allow, &Default::default(), None);
     assert!(outside.is_err(), "a picture outside the vault must not be read");

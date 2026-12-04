@@ -481,7 +481,7 @@ fn sec_032_chat_444_a_file_below_the_addons_folder_may_be_removed_by_a_redaction
     assert!(!vault.join("Quellen/Chat/data/b.png").exists());
 }
 
-// spec: SEC-047, SEC-056
+// spec: SEC-047, SEC-056, SEC-079
 #[cfg(unix)]
 #[test]
 fn sec_056_the_rewrites_marker_is_not_written_through_a_link() {

@@ -344,7 +344,7 @@ impl ShaleApp {
             return;
         }
         // a repository whose risky settings changed since it was trusted is not known any more: ask again (SEC-084)
-        if gitsync::is_repo(&root) && !gitsync::known::is_known(&root) {
+        if gitsync::is_repo(&root) && gitsync::known::answer_is_stale(&root) {
             self.ask_about_repo(root);
             return;
         }

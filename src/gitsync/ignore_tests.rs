@@ -360,7 +360,7 @@ fn what_an_address_says_about_who_can_read_the_repository() {
     assert!(ignore::exposure("https://git.home.example/x").warning().is_none());
 }
 
-// spec: SEC-047, SEC-056
+// spec: SEC-047, SEC-056, SEC-079
 #[test]
 fn sec_056_a_linked_gitignore_is_neither_read_nor_written_through() {
     let env = Env::new("ignore-link");
@@ -376,7 +376,7 @@ fn sec_056_a_linked_gitignore_is_neither_read_nor_written_through() {
     assert_eq!(std::fs::read_to_string(outside.join("target")).unwrap(), "keep me\n", "nothing was written behind the link");
 }
 
-// spec: SEC-047, SEC-056
+// spec: SEC-047, SEC-056, SEC-080
 #[test]
 fn sec_056_a_folder_with_a_shell_character_is_no_rule() {
     for bad in ["People $(touch PWNED)", "a`id`", "a;b", "a|b", "a&b", "a<b", "a>b", "a\"b", "a'b"] {

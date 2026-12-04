@@ -126,7 +126,7 @@ fn zam_089_the_seed_run_writes_one_note_per_ticket_with_front_matter_headings_at
     let articles = env.agent().articles(vpn.id).unwrap();
     assert!(n.contains(&format!("articles: {}\n", articles.len())) && n.matches("\n```zammad-article\n").count() == articles.len(), "one section per article");
     let files = v.files_of(&vpn.number);
-    let log = files.iter().find(|f| f.ends_with("-vpn-client.log.download")).unwrap_or_else(|| panic!("the log is saved: {files:?}"));
+    let log = files.iter().find(|f| f.ends_with("-vpn-client.log")).unwrap_or_else(|| panic!("the log is saved: {files:?}"));
     let rel = v.files_rel(&vpn.number).unwrap();
     assert!(std::fs::read_to_string(v.root().join(&rel).join(log)).unwrap().contains("TLS handshake failed"));
     assert!(n.contains(&format!("- [[{rel}/{log}]]")), "{n}");

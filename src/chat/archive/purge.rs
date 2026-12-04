@@ -205,7 +205,7 @@ mod tests {
         assert!(variants(&d, &d.join("2026-11-28"), Path::new("Nowhere/Day.md")).is_empty());
     }
 
-    // spec: SEC-032, SEC-047
+    // spec: SEC-032, SEC-047, SEC-079
     #[test]
     fn sec_047_the_scrub_of_the_trash_does_not_follow_a_linked_folder_and_removes_nothing_outside() {
         let d = test_dir::TestDir::new("chat-purge-trash-link");

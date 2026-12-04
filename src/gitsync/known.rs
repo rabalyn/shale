@@ -117,6 +117,12 @@ pub fn is_known(vault: &Path) -> bool {
     entry(vault).is_some()
 }
 
+/// The person trusted this `.git`, but its risky settings are not what they were then (or the record has no digest): the
+/// answer is void and the question comes again (SEC-084). False for a repository with no record at all.
+pub fn answer_is_stale(vault: &Path) -> bool {
+    raw_entry(vault).is_some_and(|e| e.trusted) && entry(vault).is_none()
+}
+
 /// The person said to use this repository (or Shale made it): git may run in it.
 pub fn is_trusted(vault: &Path) -> bool {
     entry(vault).is_some_and(|e| e.trusted)

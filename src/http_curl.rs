@@ -1142,7 +1142,7 @@ pub(crate) mod tests {
         assert!(!is_login_header("Accept: application/xml") && !is_login_header("Content-Type: application/xml"));
     }
 
-    // spec: SEC-051, SEC-066
+    // spec: SEC-051, SEC-066, XWIKI-047
     #[test]
     fn sec_051_a_redirect_is_checked_before_it_is_followed_and_never_takes_the_password_to_another_server() {
         if !has_curl() {

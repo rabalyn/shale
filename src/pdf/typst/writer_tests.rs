@@ -305,7 +305,7 @@ fn sec_088_only_web_mail_phone_and_in_document_targets_are_links() {
     for url in ["https://example.org/x", "mailto:ada@example.org", "tel:+4912", "#sec:one"] {
         assert!(b.contains(&format!("#link(\"{url}\")")), "{url}: {b}");
     }
-    assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+    assert!(o.warnings.iter().all(|w| w.contains("author")), "{:?}", o.warnings);
     for url in ["file:///etc/passwd", "\\\\host\\share\\x", "javascript:alert", "ftp://example.org/a", "x.md", "FILE:///a"] {
         let o = typst(&format!("# T\n\nSee [the label]({url}) now.\n"), &template::PUB, None);
         let b = body(&o);

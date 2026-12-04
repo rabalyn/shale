@@ -85,7 +85,23 @@ fn defang_file_addresses(line: &str) -> String {
 /// ([`escape_links`]), raw HTML is escaped ([`escape_html`]) and a `file:` address is broken. What the
 /// text says stays readable.
 pub(crate) fn neutralise(text: &str) -> String {
-    let mut lines: Vec<String> = text.lines().map(|l| defang_file_addresses(&escape_html(&escape_links(l)))).collect();
+    inert_lines(text, true)
+}
+
+/// Like [`neutralise`] but raw HTML stays: for the Markdown that pandoc wrote from a Word file, where
+/// every `<` of the file's own text is already escaped and the tags are the ones of the import filter.
+pub(crate) fn neutralise_markdown(text: &str) -> String {
+    inert_lines(text, false)
+}
+
+fn inert_lines(text: &str, html: bool) -> String {
+    let mut lines: Vec<String> = text
+        .lines()
+        .map(|l| {
+            let l = escape_links(l);
+            defang_file_addresses(&if html { escape_html(&l) } else { l })
+        })
+        .collect();
     if text.ends_with('\n') {
         lines.push(String::new());
     }
@@ -125,6 +141,12 @@ mod tests {
         for t in ["<script>a</script>", "x\\\\<i>", "<a\n<b"] {
             assert_eq!(neutralise(&neutralise(t)), neutralise(t), "{t:?}: again changes nothing");
         }
+    }
+
+    // spec: SEC-057
+    #[test]
+    fn sec_057_the_markdown_of_pandoc_keeps_its_html_but_not_its_links() {
+        assert_eq!(neutralise_markdown("<!-- list: lower-alpha -->\n<u>x</u> [[a]] file:///x\n"), "<!-- list: lower-alpha -->\n<u>x</u> \\[[a]] file\\:///x\n");
     }
 
     // spec: SEC-042

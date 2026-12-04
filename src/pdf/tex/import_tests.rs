@@ -648,7 +648,7 @@ fn tex_110_plain_templates_without_class_or_package_are_imported_with_the_images
     assert!(import(&req, &Handle::default(), &|| {}).unwrap_err().contains("no class or package files"));
 }
 
-// spec: SEC-047, SEC-056
+// spec: SEC-047, SEC-056, SEC-079
 #[test]
 fn sec_056_a_linked_templates_folder_gets_no_set_placed_behind_it() {
     use super::install::Handle;

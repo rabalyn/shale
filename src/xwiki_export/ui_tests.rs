@@ -290,7 +290,7 @@ fn xwiki_051_the_login_choice_shows_the_cookie_field_stores_the_cookie_in_the_ke
     }
 }
 
-// spec: XWIKI-045, XWIKI-046, XWIKI-050
+// spec: XWIKI-045, XWIKI-046, XWIKI-050, XWIKI-051
 #[test]
 fn xwiki_050_the_check_and_the_push_of_the_window_say_that_the_session_has_expired_and_send_no_write() {
     // a session that is alive: the check says who is signed in

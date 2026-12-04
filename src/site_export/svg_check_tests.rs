@@ -10,7 +10,7 @@ fn svg(inner: &str) -> Vec<u8> {
     format!("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"2\" height=\"2\">{inner}</svg>").into_bytes()
 }
 
-// spec: SITE-096, SEC-093
+// spec: SITE-096, SEC-093, SEC-039
 #[test]
 fn sec_093_a_plain_svg_passes_and_every_class_of_script_in_one_is_refused() {
     let ok = [
@@ -150,6 +150,8 @@ fn sec_093_a_picture_from_outside_the_vault_with_script_is_not_copied() {
     let e = f.export_with(&[Library { name: "Media".into(), path: lib }]);
     assert_eq!(e.media.len(), 1, "{:?}", e.media);
     assert!(e.media[0].ends_with("/ok.png"));
-    assert_eq!(e.warnings.len(), 1, "{:?}", e.warnings);
-    assert!(e.warnings[0].contains("bad.svg") && e.warnings[0].contains("is not published"), "{:?}", e.warnings);
+    // an SVG is no kind of outside media: its embed stays its text and no file of it is written or linked
+    let b = page(&e, "n.md");
+    assert!(b.contains("@Media/bad.svg") && !b.contains("/bad.svg)"), "{b}");
+    assert!(e.warnings.iter().all(|w| !w.contains("ok.png")), "{:?}", e.warnings);
 }

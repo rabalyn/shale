@@ -214,8 +214,15 @@ fn assert_inert(out: &str, files: bool) {
         assert!(out[..i].ends_with('\\'), "a live `[[` in {out:?}");
     }
     for (i, _) in out.match_indices('<') {
-        let next = out[i + 1..].chars().next();
-        let tag = next.is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'));
+        let after = &out[i + 1..];
+        // CommonMark: a tag name that ends at a blank, a slash, a `>` or the end; a closing tag; `<!` and `<?`
+        let name_end = after.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).unwrap_or(after.len());
+        let tag = match after.chars().next() {
+            Some('!' | '?') => true,
+            Some('/') => after[1..].chars().next().is_some_and(|c| c.is_ascii_alphabetic()),
+            Some(c) if c.is_ascii_alphabetic() => after[name_end..].chars().next().is_none_or(|c| matches!(c, ' ' | '\t' | '/' | '>')),
+            _ => false,
+        };
         assert!(!tag || out[..i].ends_with('\\'), "a raw HTML tag in {out:?}");
     }
 }

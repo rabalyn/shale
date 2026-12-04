@@ -459,7 +459,7 @@ fn vault_053_the_old_attachments_of_a_source_are_found_in_the_chosen_media_folde
     assert!(there(&d, "Pics/own.png") && there(&d, "Pics/stray.md") && read(&d, "Own.md").contains("![[Pics/own.png]]"), "a note's own media is never moved");
 }
 
-// spec: SEC-047, SEC-056
+// spec: SEC-047, SEC-056, SEC-079
 #[test]
 fn sec_056_the_retry_list_is_not_written_through_a_linked_local_folder() {
     let d = test_dir::TestDir::new("migrate-retry-link");

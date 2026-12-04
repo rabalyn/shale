@@ -13,7 +13,7 @@ use crate::xwiki_export::names::PageRef;
 use crate::xwiki_export::publish::{self, Outcome};
 use crate::xwiki_export::{job, plan};
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use test_dir::TestDir;
 
 const SPACE: &str = "ShaleEnvCookie";
@@ -27,7 +27,7 @@ fn url() -> String {
 fn browser_cookies(who: (&str, &str), remember: bool) -> String {
     let form = format!("j_username={}&j_password={}{}", who.0, who.1, if remember { "&j_rememberme=true" } else { "" });
     let config = format!("url = \"{}/bin/loginsubmit/XWiki/XWikiLogin\"\ndata = \"{form}\"\n", url());
-    let mut curl = Command::new("curl").args(["-q", "-s", "-D", "-", "-o", "/dev/null", "-K", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("curl runs");
+    let mut curl = crate::program::unconfined("curl", crate::program::Why::TestOnly).args(["-q", "-s", "-D", "-", "-o", "/dev/null", "-K", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("curl runs");
     curl.stdin.take().unwrap().write_all(config.as_bytes()).unwrap();
     let out = curl.wait_with_output().unwrap();
     let headers = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -102,7 +102,7 @@ fn xwiki_052_a_real_session_cookie_is_checked_names_its_user_and_pushes_pages_wi
     clean(&space, &["Guide"]);
 }
 
-// spec: XWIKI-049
+// spec: XWIKI-049, XWIKI-052
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
 fn xwiki_049_the_form_token_is_given_to_a_signed_in_session_and_a_guest_and_the_client_writes_with_it() {
@@ -142,7 +142,7 @@ fn xwiki_049_the_form_token_is_given_to_a_signed_in_session_and_a_guest_and_the_
     clean(&space, &["A", "B"]);
 }
 
-// spec: XWIKI-050, XWIKI-012
+// spec: XWIKI-050, XWIKI-012, XWIKI-052
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
 fn xwiki_050_a_cookie_that_is_no_session_and_one_that_was_logged_out_are_expired_before_any_write() {
