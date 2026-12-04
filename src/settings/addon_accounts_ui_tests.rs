@@ -102,7 +102,9 @@ fn ext_104_the_account_form_is_drawn_from_the_schema_and_adds_edits_and_removes_
     let text = to_toml_with(&w.app.cfg, &w.app.addons_app.settings.registry());
     assert!(text.contains("[[addons.paper.accounts]]") && text.contains("[[addons.paper.accounts.queries]]") && !text.contains("tok-ui-104"), "{text}");
     // the first account makes this computer the one that syncs the vault
-    assert!(w.dir.join(".shale").join("addon-sync.json").is_file());
+    // (the vault's settings name the computer: `addons.paper.sync-device`, EXT-105)
+    let settings = std::fs::read_to_string(crate::vault_state::VaultData::settings_path(&w.dir)).unwrap_or_default();
+    assert!(settings.contains("sync-device"), "{settings}");
     assert!(w.shows("Support") && w.shows("This computer syncs Paper in this vault."), "{:?}", w.hl.text);
     // edit, then leave the form
     w.click("Edit");

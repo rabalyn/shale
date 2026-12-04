@@ -107,7 +107,9 @@ fn the_helper_answers_a_ping_and_refuses_what_it_does_not_know_with_error_values
 fn ext_106_a_sync_over_the_wire_proposes_the_notes_in_the_hosts_zone_and_keeps_its_state_in_the_data_folder_by_vault_id() {
     let mut w = Wire::new(4, "2026-11-28T08:00:00.000Z");
     let answer = w.sync(true, Wire::record()).unwrap();
-    assert_eq!(serde_json::from_value::<SyncResult>(answer).unwrap(), SyncResult::default());
+    let done = serde_json::from_value::<SyncResult>(answer).unwrap();
+    assert!(!done.more && done.needs_confirm.is_none(), "{done:?}");
+    assert_eq!(done.counts.map(|c| (c.new, c.failed)), Some((4, 0)), "the run says what it did (ZAM-035)");
     assert_eq!(w.host.proposals.len(), 4);
     let p = w.host.last_proposal(1).unwrap();
     assert_eq!(p.sections[0].heading, "Max Mustermann, 2026-11-01 11:00, mail", "the zone of the host: Central European time");
@@ -136,7 +138,8 @@ fn ext_105_a_seed_over_the_limit_answers_with_the_question_and_writes_nothing_un
     assert_eq!(answer.needs_confirm, Some(NeedsConfirm { count: 3, what: Some("tickets".into()) }));
     assert!(!answer.more && w.host.proposals.is_empty());
     let answer: SyncResult = serde_json::from_value(w.sync(true, record).unwrap()).unwrap();
-    assert_eq!(answer, SyncResult::default());
+    assert!(!answer.more && answer.needs_confirm.is_none(), "{answer:?}");
+    assert_eq!(answer.counts.map(|c| c.new), Some(3));
     assert_eq!(w.host.proposals.len(), 3);
 }
 
@@ -166,7 +169,9 @@ fn ext_015_a_tasks_cancel_that_arrives_while_a_sync_runs_ends_it_after_the_ticke
             }
         }
     };
-    assert_eq!(serde_json::from_value::<SyncResult>(outcome.unwrap()).unwrap(), SyncResult::default(), "a cancelled run is no failure");
+    let done = serde_json::from_value::<SyncResult>(outcome.unwrap()).unwrap();
+    assert!(!done.more && done.needs_confirm.is_none(), "a cancelled run is no failure: {done:?}");
+    assert_eq!(done.counts.map(|c| (c.new, c.failed)), Some((3, 0)), "and says what it did before it stopped");
     assert_eq!(w.host.proposals.len(), 3, "the tickets before the one the run was at, and that one");
     let state = AccountState::load(&path_of(w.dir.path(), "Work", VAULT));
     assert_eq!((state.queries["all"].seeded, state.queries["all"].last_id), (false, 3), "the cursor: the next run goes on after it");
@@ -265,7 +270,7 @@ fn zam_048_an_anonymize_over_the_wire_needs_no_zammad_because_the_sync_kept_the_
     assert!(w.host.retired.iter().all(|r| r.mode == shale_source_protocol::RetireMode::Replace && r.replace_pairs.iter().any(|p| p[0] == "Max Mustermann")));
 }
 
-// spec: EXT-058, ZAM-031
+// spec: EXT-058, ZAM-031, EXT-102
 #[test]
 fn ext_058_clearing_the_cache_drops_the_cursors_so_the_next_run_is_a_seed_and_only_the_cache_it_names() {
     let mut w = Wire::new(2, "2026-11-28T08:00:00.000Z");

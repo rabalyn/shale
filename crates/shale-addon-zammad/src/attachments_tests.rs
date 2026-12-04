@@ -117,14 +117,14 @@ fn ext_101_the_request_of_a_listed_file_answers_the_bytes_when_the_host_runs_it(
     assert_eq!(answer.status, 403);
 }
 
-// spec: ZAM-053
+// spec: ZAM-053, EXT-101
 #[test]
 fn zam_053_a_file_is_named_article_attachment_name_as_before_so_the_files_of_an_existing_note_keep_matching() {
     let a = att(2, "vpn client.log", 8, false);
     assert_eq!(file_name(11, &a), "11-2-vpn client.log");
     assert_eq!(file_name(11, &att(3, "a/b:c?.txt", 1, false)), "11-3-a-b-c-.txt", "no character a system forbids");
     assert_eq!(file_name(11, &att(4, "", 1, false)), "11-4-file-4");
-    assert_eq!(file_name(11, &att(5, "CON", 1, false)), "11-5-CON", "the prefix keeps a device name from being one");
+    assert_eq!(file_name(11, &att(5, "CON", 1, false)), "11-5-CON_", "a device name is not one, as in the names of the notes of today");
     assert!(file_name(11, &att(6, &"n".repeat(300), 1, false)).len() <= "11-6-".len() + 90);
     // the name shown for a file that is too big stays as Zammad has it
     let got = files(&client(), 5, &article(11, vec![att(2, "big.csv", 101, false)]), 100, URL);

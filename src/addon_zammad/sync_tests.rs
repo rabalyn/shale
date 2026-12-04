@@ -10,20 +10,25 @@ use crate::extension::services::propose::Outcome;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+/// The bytes of the log that two tickets have: 5000 of them, as the media index (IMP-102) looks only at files from 4096 bytes on.
+fn log_bytes() -> Vec<u8> {
+    "log bytes\n".repeat(500).into_bytes()
+}
+
 /// The attachments of the first article of tickets 1 and 2 (ZAM-053): a text and a picture, one over the cap of 1 MB, and a file of
 /// ticket 2 that has the bytes of the text of ticket 1.
 fn attachments(articles: &mut HashMap<u64, Vec<Value>>, files: &mut HashMap<(u64, u64, u64), Vec<u8>>) {
     articles.get_mut(&1).unwrap()[0]["attachments"] = json!([
-        {"id": 1, "filename": "vpn client.log", "size": 9, "preferences": {"Mime-Type": "text/plain"}},
+        {"id": 1, "filename": "vpn client.log", "size": 5000, "preferences": {"Mime-Type": "text/plain"}},
         {"id": 2, "filename": "shot.png", "size": 4, "preferences": {"Mime-Type": "image/png", "Content-ID": "<x>"}},
         {"id": 3, "filename": "big.csv", "size": 2_000_000}]);
-    articles.get_mut(&2).unwrap()[0]["attachments"] = json!([{"id": 1, "filename": "same log.txt", "size": 9, "preferences": {"Mime-Type": "text/plain"}}]);
-    files.insert((1, 100, 1), b"log bytes".to_vec());
+    articles.get_mut(&2).unwrap()[0]["attachments"] = json!([{"id": 1, "filename": "same log.txt", "size": 5000, "preferences": {"Mime-Type": "text/plain"}}]);
+    files.insert((1, 100, 1), log_bytes());
     files.insert((1, 100, 2), b"PNGX".to_vec());
-    files.insert((2, 200, 1), b"log bytes".to_vec());
+    files.insert((2, 200, 1), log_bytes());
 }
 
-// spec: ZAM-031, ZAM-035, ZAM-050, EXT-097, EXT-105, EXT-109
+// spec: ZAM-031, ZAM-035, ZAM-050, EXT-097, EXT-105, EXT-109, EXT-099
 #[test]
 fn zam_031_a_big_first_sync_asks_then_the_seed_writes_the_notes_of_today_byte_for_byte_and_the_account_shows_the_counts() {
     let Some(mut rig) = Rig::new("seed") else { return };
@@ -127,10 +132,10 @@ fn zam_053_the_host_fetches_the_files_of_a_new_section_only_stores_a_file_the_va
         "{n}"
     );
     let log = rig.root.join("addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-1-vpn client.log");
-    assert_eq!(std::fs::read(log).unwrap(), b"log bytes");
+    assert_eq!(std::fs::read(log).unwrap(), log_bytes());
     assert!(!rig.root.join("addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-3-big.csv").exists(), "a file over the cap is not downloaded");
     // the same bytes in another ticket are linked, not stored again (ZAM-121): one file of these bytes, here as in the notes of today
-    let of_bytes = |files: Vec<String>, read: &dyn Fn(&str) -> Vec<u8>| files.into_iter().filter(|f| read(f) == b"log bytes").count();
+    let of_bytes = |files: Vec<String>, read: &dyn Fn(&str) -> Vec<u8>| files.into_iter().filter(|f| read(f) == log_bytes()).count();
     assert_eq!(of_bytes(rig.files(), &|f| std::fs::read(rig.root.join(f)).unwrap()), 1, "{:?}", rig.files());
     assert_eq!(rig.files(), old.files(), "the same files as today's sync stores");
     for f in rig.files().iter().filter(|f| !f.ends_with(".md")) {
@@ -147,7 +152,7 @@ fn zam_053_the_host_fetches_the_files_of_a_new_section_only_stores_a_file_the_va
     assert!(rig.note(1).contains("state: closed\n") && rig.note(1).contains("- [[addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-1-vpn client.log]]"));
 }
 
-// spec: ZAM-045, EXT-099, ADDON-006
+// spec: ZAM-045, EXT-099, ADDON-006, EXT-104
 #[test]
 fn zam_045_the_notes_of_an_account_go_below_its_own_folder_and_a_folder_that_leaves_the_addons_folder_stops_the_run() {
     let Some(mut rig) = Rig::new("folder") else { return };
