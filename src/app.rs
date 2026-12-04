@@ -253,6 +253,8 @@ mod chat_archive_tests;
 #[cfg(test)]
 mod chat_tests;
 mod open_program;
+#[cfg(all(test, target_os = "linux"))]
+mod open_program_tests;
 mod outside_open;
 pub mod panes;
 mod pick;
@@ -269,8 +271,6 @@ mod thesis_bar;
 mod thread_ui;
 #[cfg(all(test, target_os = "linux"))]
 mod trash_ui_tests;
-#[cfg(all(test, target_os = "linux"))]
-mod open_program_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod tree_ui_tests;
 mod usage;

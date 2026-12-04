@@ -440,17 +440,17 @@ impl Ctx<'_> {
         if let (Some(old), Some(e)) = (&old_text, &existing) {
             if e.edited() {
                 let copy = crate::gitsync::numbered_name(&path, &format!("my edit {}", crate::gitsync::stamp_now()), |p| p.exists());
-                crate::vault::write_path(&self.run.root, &copy).map_err(|e| Error::Setup(format!("could not keep your version as {}: {e}", copy.display())))?;
+                crate::vault::write_path(self.run.root, &copy).map_err(|e| Error::Setup(format!("could not keep your version as {}: {e}", copy.display())))?;
                 fsutil::create_new(&copy, old.as_bytes()).map_err(|e| Error::Setup(format!("could not keep your version as {}: {e}", copy.display())))?;
                 result.conflicts += 1;
             }
         }
         // a link in the date folders below the account folder leads out of the vault: nothing is made or written behind it (SEC-047)
         if let Some(dir) = path.parent() {
-            crate::vault::write_path(&self.run.root, dir).map_err(|e| Error::Setup(format!("could not make {}: {e}", dir.display())))?;
+            crate::vault::write_path(self.run.root, dir).map_err(|e| Error::Setup(format!("could not make {}: {e}", dir.display())))?;
             std::fs::create_dir_all(dir).map_err(|e| Error::Setup(format!("could not make {}: {e}", dir.display())))?;
         }
-        fsutil::write_atomic_in(&self.run.root, &path, text.as_bytes()).map_err(|e| Error::Setup(format!("could not write {}: {e}", path.display())))?;
+        fsutil::write_atomic_in(self.run.root, &path, text.as_bytes()).map_err(|e| Error::Setup(format!("could not write {}: {e}", path.display())))?;
         self.notes.insert(t.id, path);
         Ok(if old_text.is_some() { Outcome::Changed } else { Outcome::New })
     }

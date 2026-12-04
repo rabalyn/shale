@@ -118,10 +118,7 @@ mod tests {
     // spec: SEC-041
     #[test]
     fn sec_041_raw_html_of_remote_text_is_escaped_and_normal_text_is_not() {
-        assert_eq!(
-            neutralise("<b>x</b> <img src=x onerror=y> <!-- c --> <?php ?> </div> <meta\nhttp-equiv=refresh> <br/>"),
-            "\\<b>x\\</b> \\<img src=x onerror=y> \\<!-- c --> \\<?php ?> \\</div> \\<meta\nhttp-equiv=refresh> \\<br/>"
-        );
+        assert_eq!(neutralise("<b>x</b> <img src=x onerror=y> <!-- c --> <?php ?> </div> <meta\nhttp-equiv=refresh> <br/>"), "\\<b>x\\</b> \\<img src=x onerror=y> \\<!-- c --> \\<?php ?> \\</div> \\<meta\nhttp-equiv=refresh> \\<br/>");
         let plain = "a < b, 1<2, <3, x <- y, <https://x.org>, <ada@x.org>, <a:b>, <>";
         assert_eq!(neutralise(plain), plain);
         assert_eq!(neutralise("\\<b> \\\\<b>"), "\\<b> \\\\\\<b>");

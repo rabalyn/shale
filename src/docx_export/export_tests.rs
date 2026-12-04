@@ -845,7 +845,10 @@ fn a_picture_that_its_part_does_not_use_is_left_out_with_its_relationship_and_th
         "the pictures of the document and of the header that they use (also by a path with . and .., from the root, through r:link); a part that is not there keeps all its relationships"
     );
     let doc_rels = part(&made, "word/_rels/document.xml.rels");
-    assert!(!doc_rels.contains("pandoc-copy") && doc_rels.contains("media/used.png") && doc_rels.contains("styles.xml") && !doc_rels.contains("external.png"), "the relationship goes with the picture; an external one goes (SEC-094); others stay: {doc_rels}");
+    assert!(
+        !doc_rels.contains("pandoc-copy") && doc_rels.contains("media/used.png") && doc_rels.contains("styles.xml") && !doc_rels.contains("external.png"),
+        "the relationship goes with the picture; an external one goes (SEC-094); others stay: {doc_rels}"
+    );
     roxmltree::Document::parse(&doc_rels).unwrap();
     assert!(!part(&made, "word/_rels/header1.xml.rels").contains("header-copy"));
     let all = names(&made);

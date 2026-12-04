@@ -6,7 +6,6 @@ use super::askpass_channel::*;
 use super::wizard::forgejo_env_tests::shale_binary;
 use super::{credentials, Git};
 use crate::secret::Secret;
-use std::ffi::OsStr;
 #[cfg(target_os = "linux")]
 use std::ffi::OsString;
 use std::path::Path;

@@ -64,7 +64,7 @@ fn sec_087_a_picture_over_the_cap_is_not_read() {
     let file = std::fs::File::create(&big).unwrap();
     // a sparse file: its size is past the cap, and no byte of it is read
     file.set_len(crate::limits::MAX_TYPST_PICTURE_BYTES + 1).unwrap();
-    let why = reads::read(&big).err().expect("refused");
+    let why = reads::read(&big).expect_err("refused");
     assert!(why.contains("larger"), "{why}");
 }
 
@@ -82,11 +82,11 @@ fn sec_087_a_web_picture_is_read_only_when_the_export_fetched_it_and_never_as_pd
     let allowed = [ok.clone(), pdf.clone(), svg_named_png.clone(), pdf_named_png.clone(), gz.clone()];
     assert_eq!(reads::web_picture(&ok, &allowed).unwrap_or_else(|e| panic!("{e}")), png());
     // not fetched by this export
-    assert!(reads::web_picture(&other, &allowed).err().expect("refused").contains("not a picture this export fetched"));
+    assert!(reads::web_picture(&other, &allowed).expect_err("refused").contains("not a picture this export fetched"));
     // a file address of any other file of the machine
     assert!(reads::web_picture("file:///etc/passwd", &allowed).is_err());
     for refused in [&pdf, &svg_named_png, &pdf_named_png, &gz] {
-        assert!(reads::web_picture(refused, &allowed).err().expect("refused").contains("PDF and SVG"), "{refused}");
+        assert!(reads::web_picture(refused, &allowed).expect_err("refused").contains("PDF and SVG"), "{refused}");
     }
 }
 

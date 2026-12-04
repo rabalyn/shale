@@ -187,7 +187,7 @@ impl Git {
 
 /// Short way to build argument lists.
 macro_rules! args {
-    ($($a:expr),* $(,)?) => { &[$(AsRef::<OsStr>::as_ref(&$a)),*] };
+    ($($a:expr),* $(,)?) => { &[$(AsRef::<std::ffi::OsStr>::as_ref(&$a)),*] };
 }
 
 /// The vault itself is a git repository (a repository in a parent folder does not count).
