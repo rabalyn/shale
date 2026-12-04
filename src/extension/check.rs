@@ -36,8 +36,9 @@ pub enum Checked {
     ServiceRequest(Request),
 }
 
-/// The requests of the host's services an extension may send (EXT-018, EXT-019, EXT-020).
-const SERVICES: [&str; 6] = [methods::OAUTH_START, methods::VAULT_PROPOSE, methods::BLOB_PUT, methods::NET_CONNECT, methods::HTTP_REQUEST, methods::HTTP_READ];
+/// The requests of the host's services an extension may send (EXT-018, EXT-019, EXT-020, and the notes' list, their retirement and the
+/// per-vault state of EXT-102, EXT-103: a request that is not here is dropped and its sender waits for an answer that never comes).
+const SERVICES: [&str; 9] = [methods::OAUTH_START, methods::VAULT_PROPOSE, methods::BLOB_PUT, methods::NET_CONNECT, methods::HTTP_REQUEST, methods::HTTP_READ, methods::VAULT_LIST, methods::VAULT_RETIRE, methods::VAULT_STATE];
 
 fn refuse(field: &str, reason: impl Into<String>) -> ValidationError {
     ValidationError { field: field.to_string(), reason: reason.into() }
