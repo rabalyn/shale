@@ -1,0 +1,175 @@
+//! The installer behind a trait (EXT-037): the in-app one downloads on Linux and Windows (EXT-081), and the one for a
+//! build that ships its add-ons (the app bundle on macOS, EXT-036; Flatpak extensions later) refuses an install and
+//! lists what the build ships (EXT-083). Which one a system gets is a value ([`Kind::choose`]).
+
+use super::file::{plain_id, Context, Downloaded, Expected};
+use super::store::{Installed, Outcome, Staged, Store};
+use super::target::Target;
+use crate::update::kind::Os;
+use std::path::PathBuf;
+
+/// How add-ons come to a system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Downloaded from the signed index and installed by the app (Linux and Windows).
+    InApp,
+    /// The helpers are in the app bundle and update with the app (macOS).
+    MacBundle,
+    /// The build is a Flatpak: add-ons are Flatpak extensions and the in-app installer is off.
+    Flatpak,
+}
+
+impl Kind {
+    /// Flatpak wins over the system, then macOS ships in the bundle, everything else installs in the app.
+    pub fn choose(os: Os, flatpak: bool) -> Kind {
+        if flatpak {
+            Kind::Flatpak
+        } else if os == Os::Mac {
+            Kind::MacBundle
+        } else {
+            Kind::InApp
+        }
+    }
+
+    /// Why this kind installs nothing, or none when it does.
+    pub fn refusal(self) -> Option<&'static str> {
+        match self {
+            Kind::InApp => None,
+            Kind::MacBundle => Some("on macOS the add-ons are part of the app and update with it, so nothing is downloaded or installed here"),
+            Kind::Flatpak => Some("this build gets its add-ons as Flatpak extensions: install and update them with Flatpak"),
+        }
+    }
+}
+
+/// An add-on that is installed or shipped, at its version.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Shipped {
+    pub id: String,
+    pub version: String,
+}
+
+/// One install: the package to expect, the three downloaded files, the checks' context, and whether the person already
+/// agreed to what an update adds (EXT-028).
+#[derive(Clone, Copy, Debug)]
+pub struct Request<'a> {
+    pub expected: Expected<'a>,
+    pub files: Downloaded<'a>,
+    pub context: Context<'a>,
+    pub consent: bool,
+}
+
+pub trait Installer {
+    fn kind(&self) -> Kind;
+    /// Install the downloaded package (index entries only: there is no other way in), or ask again.
+    fn install(&self, request: &Request) -> Result<Outcome, String>;
+    /// Install a package that asked again, after the person agreed.
+    fn confirm(&self, staged: Staged) -> Result<Installed, String>;
+    /// Drop a package that asked again, after the person said no.
+    fn cancel(&self, staged: Staged);
+    /// What is installed (in-app) or shipped (the other kinds).
+    fn installed(&self) -> Vec<Shipped>;
+    /// The helper executable of add-on `id`: where the launcher gets its program from.
+    fn helper(&self, id: &str) -> Option<PathBuf>;
+}
+
+/// Downloads into [`Store`].
+pub struct InAppInstaller {
+    store: Store,
+    target: Target,
+}
+
+impl InAppInstaller {
+    pub fn new(store: Store, target: Target) -> InAppInstaller {
+        InAppInstaller { store, target }
+    }
+}
+
+impl Installer for InAppInstaller {
+    fn kind(&self) -> Kind {
+        Kind::InApp
+    }
+
+    fn install(&self, request: &Request) -> Result<Outcome, String> {
+        self.store.install(&request.expected, &request.files, &request.context, request.consent)
+    }
+
+    fn confirm(&self, staged: Staged) -> Result<Installed, String> {
+        self.store.commit(staged)
+    }
+
+    fn cancel(&self, staged: Staged) {
+        self.store.discard(staged);
+    }
+
+    fn installed(&self) -> Vec<Shipped> {
+        self.store.state().map(|s| s.installed.into_iter().map(|(id, version)| Shipped { id, version }).collect()).unwrap_or_default()
+    }
+
+    fn helper(&self, id: &str) -> Option<PathBuf> {
+        self.store.helper(id, self.target)
+    }
+}
+
+/// A build that ships its helpers in one folder: refuses installs.
+pub struct BundledInstaller {
+    kind: Kind,
+    dir: PathBuf,
+    shale_version: String,
+    target: Target,
+}
+
+impl BundledInstaller {
+    /// `dir` is the folder with the `shale-source-<id>` files of the build (EXT-083); they are built from the same tag as
+    /// the app, so they are at `shale_version`.
+    pub fn new(kind: Kind, dir: PathBuf, shale_version: &str, target: Target) -> BundledInstaller {
+        BundledInstaller { kind, dir, shale_version: shale_version.to_string(), target }
+    }
+
+    fn reason(&self) -> String {
+        self.kind.refusal().unwrap_or("this build ships its add-ons").to_string()
+    }
+}
+
+impl Installer for BundledInstaller {
+    fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    fn install(&self, _: &Request) -> Result<Outcome, String> {
+        Err(self.reason())
+    }
+
+    fn confirm(&self, _: Staged) -> Result<Installed, String> {
+        Err(self.reason())
+    }
+
+    fn cancel(&self, _: Staged) {}
+
+    fn installed(&self) -> Vec<Shipped> {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else { return Vec::new() };
+        let mut found: Vec<Shipped> = entries
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                let id = name.strip_prefix("shale-source-")?;
+                let id = id.strip_suffix(".exe").filter(|_| self.target.os == Os::Windows).unwrap_or(id);
+                (plain_id(id) && self.target.helper_name(id) == name && e.path().is_file()).then(|| Shipped { id: id.to_string(), version: self.shale_version.clone() })
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    fn helper(&self, id: &str) -> Option<PathBuf> {
+        let helper = self.dir.join(self.target.helper_name(id));
+        (plain_id(id) && helper.is_file()).then_some(helper)
+    }
+}
+
+/// The installer of `kind`: the in-app one on `store`, or one that ships its helpers in `bundled_dir`.
+pub fn installer(kind: Kind, store: Store, target: Target, shale_version: &str, bundled_dir: PathBuf) -> Box<dyn Installer> {
+    match kind {
+        Kind::InApp => Box::new(InAppInstaller::new(store, target)),
+        Kind::MacBundle | Kind::Flatpak => Box::new(BundledInstaller::new(kind, bundled_dir, shale_version, target)),
+    }
+}
