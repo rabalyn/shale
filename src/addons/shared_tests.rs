@@ -235,12 +235,12 @@ fn addon_034_only_the_retention_calls_the_move_to_shared() {
             continue;
         }
         let name = p.file_name().unwrap().to_string_lossy().into_owned();
-        if !name.ends_with(".rs") || name.ends_with("_tests.rs") || p.ends_with("addons/shared.rs") || p.ends_with("zammad/retention.rs") {
+        if !name.ends_with(".rs") || name.ends_with("_tests.rs") || p.ends_with("addons/shared.rs") || p.ends_with("addons/retire.rs") || p.ends_with("zammad/retention.rs") {
             continue;
         }
         let text = fs::read_to_string(&p).unwrap();
         let code = text.split("#[cfg(test)]").next().unwrap();
-        assert!(!code.contains("move_to_shared"), "{} calls the move to addons/shared/: only zammad/retention.rs may (ADDON-034)", p.display());
+        assert!(!code.contains("move_to_shared"), "{} calls the move to addons/shared/: only addons/retire.rs may, and zammad/retention.rs until it is deleted (ADDON-034, EXT-102)", p.display());
         scanned += 1;
     }
     assert!(scanned > 100, "the scan looked at the code: {scanned}");

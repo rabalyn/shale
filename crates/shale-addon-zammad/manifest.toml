@@ -1,0 +1,115 @@
+# The manifest of the Zammad add-on (EXT-009, EXT-094, EXT-095, EXT-104, EXT-106): what the host reads at install and draws.
+# It declares no network capability: the add-on reaches Zammad only through the host's `http/request`, with the token that the
+# host keeps in the keyring and adds for this account's server (EXT-094, EXT-107).
+id = "zammad"
+version = "0.1.0"
+families = ["ticket"]
+
+[protocol]
+min = "1.0"
+max = "1.1"
+
+[capabilities]
+
+# The secret of the account and how the host presents it: `Authorization: Token token=<value>` (ZAM-003, EXT-094).
+[credential]
+field = "token"
+scheme = "token"
+
+# The actions of the account form (EXT-059): the check of the account (ZAM-002), the example queries (ZAM-014) and the preview of a
+# query before it is saved (ZAM-015, params: `text`). Each is an `invoke` of the add-on with the account's settings.
+[[actions]]
+id = "check"
+label = "Check the account"
+
+[[actions]]
+id = "examples"
+label = "Example queries"
+
+[[actions]]
+id = "preview"
+label = "Preview a query"
+
+# The fields of an account besides the host's own (`id`, `name`, `url`, `folder`, `sync_on_start`, `sync_hours`, EXT-104).
+[account_schema]
+
+[[account_schema.fields]]
+id = "token"
+label = "API token"
+kind = "secret"
+required = true
+help = "A Zammad user token with the permission ticket.agent (Profile, Token access). It is kept in the system's keyring and never written to a file."
+
+# The queries that choose the tickets (ZAM-013): without one nothing is synced.
+[[account_schema.fields]]
+id = "queries"
+label = "Queries"
+kind = "list"
+max_records = 100
+help = "Zammad search syntax, for example tags:vpn or state.name:open. A paused query adds no new tickets."
+
+[[account_schema.fields.fields]]
+id = "name"
+label = "Name"
+kind = "text"
+required = true
+
+[[account_schema.fields.fields]]
+id = "text"
+label = "Search"
+kind = "text"
+required = true
+
+[[account_schema.fields.fields]]
+id = "paused"
+label = "Paused"
+kind = "checkbox"
+
+[[account_schema.fields]]
+id = "max_file_mb"
+label = "Largest attachment in MB"
+kind = "number"
+default = 25
+help = "A bigger file is not downloaded: the note links back to the ticket (ZAM-053)."
+
+[[account_schema.fields]]
+id = "ask_above"
+label = "Ask before a first sync of more than"
+kind = "number"
+default = 2000
+help = "A first sync that would fetch more tickets asks first (ZAM-031). 0 never asks."
+
+[[account_schema.fields]]
+id = "margin_days"
+label = "Look back days"
+kind = "number"
+default = 1
+help = "An incremental run looks this many days back before the last good run (ZAM-032)."
+
+[[account_schema.fields]]
+id = "extra_fields"
+label = "Custom ticket attributes"
+kind = "text"
+help = "Names separated by commas, written to the note as zammad-<name> (ZAM-057)."
+
+# How the notes are built (EXT-095): the keys the add-on owns, the keys that name a note (so no note is rewritten by the move),
+# the hash of the owned text, the lists that are merged, and what an owned article section is.
+[note_layout]
+owned_keys = ["type", "number", "title", "state", "priority", "group", "owner", "customer", "people", "organization", "tags", "created", "updated", "closed", "articles"]
+owned_prefixes = ["zammad-"]
+identity_keys = ["zammad-account", "zammad-id"]
+hash_key = "zammad-hash"
+union_keys = ["zammad-queries", "people"]
+frozen_key = "zammad-anonymized"
+count_key = "articles"
+files_folder_key = "number"
+volatile_block_keys = ["attachments"]
+list_keys = ["zammad-updated-at", "zammad-queries", "zammad-anonymized"]
+person_heading = "## My notes"
+block_info = "zammad-article"
+block_id_key = "id"
+
+# The Zammad tags are the entries `zammad/<tag>` of `tags`; the person's own tags stay (ZAM-055).
+[[note_layout.prefix_lists]]
+key = "tags"
+prefix = "zammad/"

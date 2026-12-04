@@ -2,7 +2,10 @@
 //! service, and the hook through which the host answers an extension's requests.
 //!
 //! * [`ServiceHandler`] and [`Dispatch`] (EXT-055): the host calls the handler of its [`Config`](super::host::Config)
-//!   for every request an extension sends; a [`Dispatch`] routes by method.
+//!   for every request an extension sends; a [`Dispatch`] routes by method, and a route of a protocol 1.1 feature
+//!   (`vault/list`, `vault/retire`, `vault/state`) answers only an add-on that negotiated that feature (EXT-094).
+//! * [`vault`] and [`state`] (EXT-102, EXT-103): the add-on's own notes (list, retire) and the per-vault state.
+//! * [`spool`] (EXT-101): the host's folder for the blobs of `http/request` with `to_blob`.
 //!
 //! The other modules are plain values and functions that the UI thread (or a worker) drives, so each is tested on
 //! its own against a [`FakeSource`](shale_source_protocol::testing::FakeSource) or a scripted in-process source.
@@ -20,6 +23,8 @@ pub mod actions;
 pub mod adapter;
 pub mod banner;
 pub mod index;
+#[cfg(test)]
+pub mod net;
 pub mod notify;
 #[cfg(test)]
 pub mod panels;
@@ -27,8 +32,13 @@ pub mod panels;
 pub mod propose;
 #[cfg(test)]
 pub mod sign_in;
+pub mod spool;
+#[cfg(test)]
+pub mod state;
 pub mod tasks;
 pub mod usage;
+#[cfg(test)]
+pub mod vault;
 
 #[cfg(test)]
 mod dispatch_tests;
@@ -39,8 +49,9 @@ pub(crate) mod testkit;
 /// It runs on the host's supervisor thread, so it returns at once: a service that needs the UI thread or a slow
 /// job queues its work and answers with what it has (EXT-057).
 pub trait ServiceHandler: Send + Sync {
-    /// `accounts` are the accounts this extension owns, as the host knows them (EXT-005).
-    fn handle(&self, request: &Request, accounts: &HashSet<String>) -> Result<Value, RpcError>;
+    /// `accounts` are the accounts this extension owns, as the host knows them (EXT-005); `features` are the features the
+    /// two sides agreed on in `ssp/hello` (EXT-004), so a method of a feature the add-on did not negotiate is refused.
+    fn handle(&self, request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<Value, RpcError>;
 }
 
 // the router is used by the tests of the services until the first service is wired to the app (EXT-001)
@@ -53,11 +64,20 @@ mod route {
 
     type Route = Box<dyn Fn(&Value) -> Result<Value, RpcError> + Send + Sync>;
 
+    struct Entry {
+        method: &'static str,
+        /// The protocol 1.1 feature the method belongs to; none: a method of protocol 1.0.
+        feature: Option<&'static str>,
+        route: Route,
+    }
+
     /// A [`ServiceHandler`] that routes a request to the function registered for its method (EXT-055). A method with no
     /// route is refused with `METHOD_NOT_FOUND`, which the extension sees as an error value.
     #[derive(Default)]
     pub struct Dispatch {
-        routes: Vec<(&'static str, Route)>,
+        routes: Vec<Entry>,
+        /// (method, param, feature): a request of `method` that carries `param` needs `feature`.
+        gates: Vec<(&'static str, &'static str, &'static str)>,
     }
 
     impl Dispatch {
@@ -67,21 +87,41 @@ mod route {
 
         /// Routes `method` to `f`; a second route for the same method is never reached.
         pub fn route(mut self, method: &'static str, f: impl Fn(&Value) -> Result<Value, RpcError> + Send + Sync + 'static) -> Dispatch {
-            self.routes.push((method, Box::new(f)));
+            self.routes.push(Entry { method, feature: None, route: Box::new(f) });
+            self
+        }
+
+        /// A parameter of a method of protocol 1.0 that belongs to a 1.1 feature (`layout` of `vault/propose`, feature
+        /// `vault-layout`): a request that carries it from an add-on that did not negotiate the feature gets the "does not
+        /// offer" error (EXT-094).
+        pub fn gate_param(mut self, method: &'static str, param: &'static str, feature: &'static str) -> Dispatch {
+            self.gates.push((method, param, feature));
+            self
+        }
+
+        /// [`Dispatch::route`] for a method of a protocol 1.1 feature: an add-on whose `hello` did not agree on `feature`
+        /// gets the "does not offer" error, as if the method did not exist (EXT-094).
+        pub fn route_feature(mut self, method: &'static str, feature: &'static str, f: impl Fn(&Value) -> Result<Value, RpcError> + Send + Sync + 'static) -> Dispatch {
+            self.routes.push(Entry { method, feature: Some(feature), route: Box::new(f) });
             self
         }
     }
 
     impl ServiceHandler for Dispatch {
-        fn handle(&self, request: &Request, accounts: &HashSet<String>) -> Result<Value, RpcError> {
+        fn handle(&self, request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<Value, RpcError> {
             // the one place that checks a request's account: it must be one of this extension's (EXT-005, EXT-055)
             if let Some(account) = request.params.get("account") {
                 if !account.as_str().is_some_and(|a| accounts.contains(a)) {
                     return Err(RpcError::new(INVALID_PARAMS, "account: is an account this extension never reported"));
                 }
             }
-            match self.routes.iter().find(|(m, _)| *m == request.method) {
-                Some((_, f)) => f(&request.params),
+            let needed = |f: &str| features.iter().any(|x| x == f);
+            if let Some((_, param, feature)) = self.gates.iter().find(|(m, p, f)| *m == request.method && request.params.get(*p).is_some_and(|v| !v.is_null()) && !needed(f)) {
+                return Err(RpcError::new(METHOD_NOT_FOUND, format!("the host does not offer {param} in {} without the {feature} feature", request.method)));
+            }
+            match self.routes.iter().find(|e| e.method == request.method) {
+                Some(Entry { feature: Some(feature), .. }) if !needed(feature) => Err(RpcError::new(METHOD_NOT_FOUND, format!("the host does not offer {} without the {feature} feature", request.method))),
+                Some(e) => (e.route)(&request.params),
                 None => Err(RpcError::new(METHOD_NOT_FOUND, format!("the host does not offer {}", request.method))),
             }
         }

@@ -140,7 +140,7 @@ pub(crate) fn tag_entry(tag: &str) -> Option<String> {
 }
 
 /// `2026-10-14T08:00:00.000Z` as `2026-10-14T08:00:00Z`; a text that is no time stays as it is.
-fn iso_seconds(s: &str) -> String {
+pub(crate) fn iso_seconds(s: &str) -> String {
     parse_iso_utc(s).map_or_else(|| s.trim().to_string(), iso_utc)
 }
 
@@ -180,13 +180,13 @@ fn kind_word(a: &Article) -> String {
 }
 
 /// A heading of one article: `## 1. Max Mustermann, 2026-10-14 08:00, mail` (ZAM-051).
-fn heading(n: usize, a: &Article) -> String {
+pub(crate) fn heading(n: usize, a: &Article) -> String {
     let who = [name_of(&a.from), a.created_by.trim().to_string(), a.sender.trim().to_string()].into_iter().find(|w| !w.is_empty()).unwrap_or_default();
     format!("## {n}. {who}, {}, {}", local_time(&a.created_at), kind_word(a))
 }
 
 /// The metadata block of an article (ZAM-051).
-fn block(a: &Article, atts: &[Att]) -> String {
+pub(crate) fn block(a: &Article, atts: &[Att]) -> String {
     let mut out = format!("{FENCE}\nid: {}\n", a.id);
     let mut line = |k: &str, v: &str| {
         if !v.trim().is_empty() {
@@ -505,7 +505,7 @@ fn is_owned_key(key: &str) -> bool {
 
 // ---------------------------------------------------------------- writing a note
 
-fn text_of(v: &serde_json::Value, key: &str) -> String {
+pub(crate) fn text_of(v: &serde_json::Value, key: &str) -> String {
     match &v[key] {
         serde_json::Value::String(s) => s.clone(),
         serde_json::Value::Number(n) => n.to_string(),
@@ -514,7 +514,7 @@ fn text_of(v: &serde_json::Value, key: &str) -> String {
 }
 
 /// The people the note names: the customer, the owner and the authors of the articles (by name).
-fn people(t: &TicketIn, authors: &[String]) -> Vec<String> {
+pub(crate) fn people(t: &TicketIn, authors: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for p in [t.customer.clone(), t.owner.clone()].into_iter().flatten().chain(authors.iter().cloned()) {
         // an agent's reply says "Julia Agent via Support"
@@ -528,7 +528,7 @@ fn people(t: &TicketIn, authors: &[String]) -> Vec<String> {
 }
 
 /// The key of a custom ticket attribute in the note (ZAM-057).
-fn extra_key(name: &str) -> String {
+pub(crate) fn extra_key(name: &str) -> String {
     format!("zammad-{}", name.trim().to_ascii_lowercase().replace(' ', "-"))
 }
 

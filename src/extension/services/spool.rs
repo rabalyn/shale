@@ -1,0 +1,171 @@
+//! The host's spool (EXT-101, EXT-017): the folder in an add-on's data area (`<data>/shale/addons/<id>/spool/`) where the
+//! body of an `http/request` with `to_blob` is put, so that no file travels in a message. A blob is a file below the spool
+//! with its size and SHA-256 ([`BlobHandle`]); the host takes it (reads it, checks size and hash, removes it) when it has
+//! written or refused the file, the spool is **bounded** (a request that would pass the limit is refused) and **cleaned**
+//! (what a crash left is removed at the start and by [`Spool::clean`]).
+
+#[cfg(test)]
+use shale_source_protocol::validate::Validate;
+use shale_source_protocol::BlobHandle;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(test)]
+use std::time::{Duration, SystemTime};
+
+#[cfg(test)]
+/// The most bytes the spool holds at once.
+pub const MAX_SPOOL_BYTES: u64 = 512 * 1024 * 1024;
+
+pub struct Spool {
+    dir: PathBuf,
+    next: AtomicU64,
+    limit: u64,
+}
+
+#[cfg(test)]
+fn io_err(why: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, why.into())
+}
+
+impl Spool {
+    #[cfg(test)]
+    /// The spool below `dir` (made when missing); what an earlier run left in it is removed.
+    pub fn new(dir: &Path) -> io::Result<Spool> {
+        Spool::with_limit(dir, MAX_SPOOL_BYTES)
+    }
+
+    #[cfg(test)]
+    pub fn with_limit(dir: &Path, limit: u64) -> io::Result<Spool> {
+        std::fs::create_dir_all(dir)?;
+        let spool = Spool { dir: dir.to_path_buf(), next: AtomicU64::new(0), limit };
+        spool.clean(Duration::ZERO);
+        Ok(spool)
+    }
+
+    /// The bytes the spool holds.
+    pub fn size(&self) -> u64 {
+        files_below(&self.dir).iter().filter_map(|p| p.metadata().ok()).map(|m| m.len()).sum()
+    }
+
+    /// Put `bytes` in the spool; refused when it would pass the limit.
+    pub fn put(&self, bytes: &[u8]) -> io::Result<BlobHandle> {
+        if self.size() + bytes.len() as u64 > self.limit {
+            return Err(io::Error::other("the spool of this add-on is full"));
+        }
+        let sha256 = crate::digest::sha256_hex(bytes);
+        let path = format!("{}/{sha256}-{}.blob", &sha256[..2], self.next.fetch_add(1, Ordering::SeqCst));
+        let abs = self.dir.join(&path);
+        if let Some(parent) = abs.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        crate::fsutil::create_new(&abs, bytes)?;
+        Ok(BlobHandle { path, size: bytes.len() as u64, sha256 })
+    }
+
+    #[cfg(test)]
+    fn abs(&self, handle: &BlobHandle) -> io::Result<PathBuf> {
+        handle.validate().map_err(|e| io_err(e.to_string()))?;
+        Ok(self.dir.join(&handle.path))
+    }
+
+    #[cfg(test)]
+    /// The bytes of a blob, after the checks of its size (at most `max`) and its hash; the blob is dropped either way.
+    pub fn take(&self, handle: &BlobHandle, max: u64) -> io::Result<Vec<u8>> {
+        let abs = self.abs(handle)?;
+        let result = (|| {
+            if handle.size > max {
+                return Err(io_err(format!("the blob is {} bytes, more than the cap of {max}", handle.size)));
+            }
+            let bytes = std::fs::read(&abs)?;
+            if bytes.len() as u64 != handle.size || crate::digest::sha256_hex(&bytes) != handle.sha256 {
+                return Err(io_err("the blob is not what its handle says"));
+            }
+            Ok(bytes)
+        })();
+        let _ = std::fs::remove_file(&abs);
+        result
+    }
+
+    #[cfg(test)]
+    /// Remove every file of the spool older than `age`; returns how many.
+    pub fn clean(&self, age: Duration) -> usize {
+        let now = SystemTime::now();
+        let mut n = 0;
+        for p in files_below(&self.dir) {
+            let old = p.metadata().and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).is_none_or(|d| d >= age);
+            if old && std::fs::remove_file(&p).is_ok() {
+                n += 1;
+            }
+        }
+        n
+    }
+}
+
+fn files_below(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(kind) = e.file_type() else { continue };
+        if kind.is_dir() {
+            out.extend(files_below(&e.path()));
+        } else if kind.is_file() {
+            out.push(e.path());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spool(tag: &str, limit: u64) -> (Spool, test_dir::TestDir) {
+        let d = test_dir::TestDir::new(&format!("ext-spool-{tag}"));
+        (Spool::with_limit(&d.join("spool"), limit).unwrap(), d)
+    }
+
+    // spec: EXT-101
+    #[test]
+    fn ext_101_a_blob_is_a_file_in_the_spool_with_its_size_and_hash_and_is_dropped_when_taken() {
+        let (s, _d) = spool("take", 1 << 20);
+        let h = s.put(b"hello").unwrap();
+        assert_eq!((h.size, h.sha256.len()), (5, 64));
+        h.validate().unwrap();
+        assert_eq!(s.size(), 5);
+        assert_eq!(s.take(&h, 100).unwrap(), b"hello");
+        assert_eq!(s.size(), 0, "the blob is dropped once it was taken");
+        assert!(s.take(&h, 100).is_err(), "and it can be taken once");
+    }
+
+    // spec: EXT-101
+    #[test]
+    fn ext_101_a_blob_over_the_cap_or_not_what_its_handle_says_is_refused_and_dropped() {
+        let (s, _d) = spool("refuse", 1 << 20);
+        let h = s.put(&[7u8; 50]).unwrap();
+        assert!(s.take(&h, 10).is_err() && s.size() == 0, "over the cap");
+        let h = s.put(b"abc").unwrap();
+        let lie = BlobHandle { sha256: "0".repeat(64), ..h.clone() };
+        assert!(s.take(&lie, 100).is_err(), "a handle with another hash");
+        let h = s.put(b"abc").unwrap();
+        for path in ["../x", "/abs", "a//b", "a\\b"] {
+            assert!(s.take(&BlobHandle { path: path.into(), ..h.clone() }, 100).is_err(), "{path}");
+        }
+        assert_eq!(s.take(&h, 100).unwrap(), b"abc", "the blob itself is still there after the refused handles");
+    }
+
+    // spec: EXT-101, EXT-017
+    #[test]
+    fn ext_017_the_spool_is_bounded_and_what_a_crash_left_is_cleaned() {
+        let (s, d) = spool("bound", 10);
+        s.put(&[1u8; 6]).unwrap();
+        assert!(s.put(&[2u8; 6]).is_err(), "over the limit");
+        s.put(&[3u8; 4]).unwrap();
+        assert_eq!(s.clean(Duration::from_secs(3600)), 0, "young files stay");
+        assert_eq!(s.clean(Duration::ZERO), 2);
+        assert_eq!(s.size(), 0);
+        s.put(&[1u8; 6]).unwrap();
+        // a new spool over the same folder starts empty
+        let again = Spool::with_limit(&d.join("spool"), 10).unwrap();
+        assert_eq!(again.size(), 0);
+    }
+}

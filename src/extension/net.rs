@@ -10,7 +10,8 @@
 //! a few streams are open at once, so an extension that floods the service gets an error and no more threads.
 
 use super::check::StreamEvent;
-use crate::connect::http::{request, HttpRequest as ConnectRequest};
+use super::services::spool::Spool;
+use crate::connect::http::{request, HttpReply, HttpRequest as ConnectRequest};
 use crate::connect::relay::{Event, Relay};
 use crate::connect::stream::{self, Kind, StreamAccount};
 use crate::connect::ConnectAccount;
@@ -18,7 +19,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use shale_source_protocol::framing::{Message, Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::validate::{check_id, check_len, check_text, MAX_TEXT};
-use shale_source_protocol::{methods, Header, HttpRequest, HttpResponse, NetAck, NetClose, NetConnect, NetConnected, NetData, StreamKind};
+use shale_source_protocol::{methods, BlobHandle, Header, HttpRequest, HttpResponse, NetAck, NetClose, NetConnect, NetConnected, NetData, StreamKind};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
@@ -83,11 +84,21 @@ pub struct NetService {
     relays: Mutex<HashMap<u64, Relay>>,
     next: AtomicU64,
     active: AtomicUsize,
+    /// The spool for `to_blob` and the most bytes of a body that goes into it (EXT-101).
+    spool: Mutex<Option<(Arc<Spool>, u64)>>,
 }
 
 impl NetService {
     pub fn new() -> NetService {
         NetService::default()
+    }
+
+    /// Built for tests only until the host serves `to_blob` in the app.
+    #[cfg(test)]
+    /// The spool that the body of a request with `to_blob` goes into, and the cap of such a body (EXT-101); without it a
+    /// request with `to_blob` is refused.
+    pub fn set_spool(&self, spool: Arc<Spool>, max_bytes: u64) {
+        *lock(&self.spool) = Some((spool, max_bytes));
     }
 
     /// An account the extension may name, made once: its grant and the credentials the host adds. The app registers its
@@ -221,8 +232,9 @@ impl NetService {
         Ok((connected, id))
     }
 
-    fn http(&self, params: &Value) -> Result<Value, RpcError> {
-        let p: HttpRequest = parse(params)?;
+    /// The request of `p` for its account, with the body read up to `max_bytes` (the answer travels as base64 in one line or
+    /// goes into the spool, so the caps differ).
+    fn send(&self, p: &HttpRequest, max_bytes: u64) -> Result<HttpReply, RpcError> {
         checked(check_text("method", &p.method, 32))?;
         checked(check_text("url", &p.url, MAX_URL))?;
         checked(check_len("headers", p.headers.len(), MAX_HEADERS))?;
@@ -234,7 +246,7 @@ impl NetService {
             checked(check_text("body", body, MAX_BODY as usize))?;
         }
         let account = self.account(&p.account)?.connect;
-        let mut req = ConnectRequest::new(&p.method, &p.url).max_bytes(MAX_BODY);
+        let mut req = ConnectRequest::new(&p.method, &p.url).max_bytes(max_bytes);
         for h in &p.headers {
             req = req.header(&h.name, &h.value);
         }
@@ -243,6 +255,30 @@ impl NetService {
         }
         req.follow = p.follow;
         let reply = request(&account, &req).map_err(failed)?;
+        if reply.body.len() as u64 > max_bytes {
+            return Err(failed(format!("the answer is more than {max_bytes} bytes")));
+        }
+        Ok(reply)
+    }
+
+    /// `http/request` with `to_blob` (EXT-101): the body goes into the spool, never into the message; the answer is the
+    /// status and the blob. A body over `max_bytes` is refused.
+    pub fn http_blob(&self, p: &HttpRequest, max_bytes: u64) -> Result<(u16, BlobHandle), RpcError> {
+        let Some((spool, _)) = lock(&self.spool).clone() else { return Err(failed("this add-on has no spool for files")) };
+        let reply = self.send(p, max_bytes)?;
+        let handle = spool.put(&reply.body).map_err(|e| failed(e.to_string()))?;
+        Ok((reply.status, handle))
+    }
+
+    fn http(&self, params: &Value) -> Result<Value, RpcError> {
+        let p: HttpRequest = parse(params)?;
+        if p.to_blob {
+            let Some((_, cap)) = lock(&self.spool).clone() else { return Err(failed("this add-on has no spool for files")) };
+            let (status, blob) = self.http_blob(&p, cap)?;
+            let response = HttpResponse { status, headers: vec![], body_base64: String::new(), blob: Some(blob) };
+            return serde_json::to_value(response).map_err(|e| failed(e.to_string()));
+        }
+        let reply = self.send(&p, MAX_BODY)?;
         let headers = reply.headers.into_iter().map(|(name, value)| Header { name, value }).collect();
         let response = HttpResponse { status: reply.status, headers, body_base64: crate::encoding::base64_encode(&reply.body), blob: None };
         serde_json::to_value(response).map_err(|e| failed(e.to_string()))
