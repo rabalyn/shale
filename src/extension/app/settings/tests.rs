@@ -41,8 +41,9 @@ fn ext_089_a_schema_that_cannot_be_expressed_leaves_the_add_on_without_a_section
     // nothing is lost: the table is written back as it was read
     let c = config_with(json!({ "ratio": 0.5, "x": "y" }));
     let text = to_toml_with(&c, &f.app.settings.registry());
-    assert_eq!(Config::parse_text(&text).unwrap().0.addons, c.addons, "{text}");
-    assert!(!text.contains("enabled ="), "no field is added: {text}");
+    let back = Config::parse_text(&text).unwrap().0.addons;
+    assert_eq!(back, c.addons, "{text}");
+    assert!(back["paper"].get("enabled").is_none(), "no field is added: {text}");
 }
 
 // spec: EXT-089

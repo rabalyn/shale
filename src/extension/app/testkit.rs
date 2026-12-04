@@ -250,7 +250,7 @@ pub(crate) fn fixture(tag: &str, kind: Kind, timing: Timing, refuse: bool) -> Fi
 /// `families`) right after its `id` and `tail` (TOML tables, or keys of the last table, `[capabilities]`) added at its end: what
 /// the drawing of an add-on's views, panel, forms and sign-in steps is tested with (EXT-017, EXT-090).
 pub(crate) fn with_manifest(tag: &str, addon: &str, head: &str, tail: &str) -> Fixture {
-    let f = fixture_for(tag, addon, Kind::InApp, quick(), false);
+    let f = fixture_for(tag, addon, Kind::InApp, quick(), false, "");
     let manifest = f.data.join("shale").join("addon-programs").join(addon).join("1.2.0").join("manifest.toml");
     let text = std::fs::read_to_string(&manifest).unwrap();
     let id_line = format!("id = \"{addon}\"\n");
@@ -265,18 +265,18 @@ pub(crate) fn with_settings(tag: &str, manifest_tail: &str) -> Fixture {
 }
 
 fn fixture_with(tag: &str, kind: Kind, timing: Timing, refuse: bool, manifest_tail: &str) -> Fixture {
-    let f = fixture_for(tag, "paper", kind, timing, refuse);
+    fixture_for(tag, "paper", kind, timing, refuse, manifest_tail)
+}
+
+/// (`manifest_tail` is added to the manifest before the app reads it: the app loads the settings sections of the manifests when it is made.)
+fn fixture_for(tag: &str, addon: &str, kind: Kind, timing: Timing, refuse: bool, manifest_tail: &str) -> Fixture {
+    let dir = TestDir::new(&format!("addons-app-{tag}"));
+    let (data, shipped) = folders_of(&dir, addon);
     if !manifest_tail.is_empty() {
-        let manifest = f.data.join("shale").join("addon-programs").join("paper").join("1.2.0").join("manifest.toml");
+        let manifest = data.join("shale").join("addon-programs").join(addon).join("1.2.0").join("manifest.toml");
         let text = std::fs::read_to_string(&manifest).unwrap();
         std::fs::write(&manifest, format!("{text}{manifest_tail}")).unwrap();
     }
-    f
-}
-
-fn fixture_for(tag: &str, addon: &str, kind: Kind, timing: Timing, refuse: bool) -> Fixture {
-    let dir = TestDir::new(&format!("addons-app-{tag}"));
-    let (data, shipped) = folders_of(&dir, addon);
     let made: Made = Arc::default();
     let broken = Arc::new(AtomicBool::new(false));
     let script = Arc::new(Script { usage: Mutex::new(json!([])), ..Script::default() });
