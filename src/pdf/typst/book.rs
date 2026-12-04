@@ -58,6 +58,8 @@ struct Walk<'v> {
     /// a thesis: a note directly in the folder is a chapter below the parts; an article has no such rank
     book: bool,
     web_images: bool,
+    /// the `file://` addresses of the pictures the walk fetched: the only ones read from outside the vault (SEC-087)
+    web_files: Vec<String>,
     warnings: Vec<String>,
     out: Vec<Section>,
     seg: usize,
@@ -83,6 +85,7 @@ impl Walk<'_> {
             (None, Some((r, text))) => {
                 let embedded = markdown::export_embeds::expand(self.vault, r, text);
                 let web = crate::web_images::for_export(&embedded, self.web_images, None);
+                self.web_files.extend(web.files);
                 for w in web.warnings {
                     if !self.warnings.contains(&w) {
                         self.warnings.push(w);
@@ -198,7 +201,7 @@ pub fn export_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Op
     if let Some(entry) = template::named(opts.typst.unwrap_or("thesis")).and_then(|t| packages::find(t.id)).filter(|e| !store.installed(e)) {
         return Err(packages::not_installed(entry));
     }
-    let Compiled { pdf, pages, warnings: compiled } = super::compile::pdf(source, files, &font_files, Some(&store)).map_err(|errors| format!("Typst could not make the PDF: {}", errors.join("; ")))?;
+    let Compiled { pdf, pages, warnings: compiled } = super::compile::pdf(source, files, &font_files, Some(&store), progress.map(|p| &p.cancel)).map_err(|errors| format!("Typst could not make the PDF: {}", errors.join("; ")))?;
     tracing::info!(pages, "typst book export");
     warnings.extend(compiled);
     Ok(Made { bytes: pdf, warnings })
@@ -213,12 +216,12 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
     }
     let stop = || if progress.is_some_and(|p| p.cancel.is_cancelled()) { Err(crate::pdf::export::CANCELLED.to_string()) } else { Ok(()) };
     let plan = book::plan_with(vault, dir, opts.include_books)?;
-    let mut walk = Walk { vault, book: template.kind == Kind::Thesis, web_images: opts.web_images, warnings: Vec::new(), out: Vec::new(), seg: 0, books: Vec::new() };
+    let mut walk = Walk { vault, book: template.kind == Kind::Thesis, web_images: opts.web_images, web_files: Vec::new(), warnings: Vec::new(), out: Vec::new(), seg: 0, books: Vec::new() };
     if let Some(rel) = &plan.intro {
         walk.push(Role::Intro, walk.chapter_at(0), plan.title.clone(), Some(rel.clone()));
     }
     walk.walk(&plan.items, 0);
-    let (mut secs, tops, mut warnings) = (walk.out, walk.books, walk.warnings);
+    let (mut secs, tops, mut warnings, web_files) = (walk.out, walk.books, walk.warnings, walk.web_files);
     if let Some(p) = progress {
         p.total.store(secs.len(), Ordering::SeqCst);
     }
@@ -321,16 +324,27 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
         for name in std::mem::take(&mut w.out.files) {
             let target = name.strip_prefix(&w.image_prefix).unwrap_or(&name);
             let abs = vault.resolve(target, s.rel.as_deref()).map(|r| vault.abs(&r)).or_else(|| s.rel.as_deref().and_then(|r| vault.abs(r).parent().map(|p| p.join(target))));
+            // only a file inside the vault is opened (SEC-087)
+            let path = match abs.map(|a| super::reads::vault_file(&vault.root, &a)) {
+                Some(Ok(p)) => p,
+                Some(Err(e)) => {
+                    w.warn(format!("The picture {target} could not be read ({e})"));
+                    continue;
+                }
+                None => {
+                    w.warn(format!("The picture {target} is not a file of the vault"));
+                    continue;
+                }
+            };
             // an LFS pointer is no picture: Typst would fail on its text, so the export says what to do instead (SYNC-099)
-            if let Some(words) = abs.as_deref().and_then(crate::git::lfs::not_downloaded_words) {
+            if let Some(words) = crate::git::lfs::not_downloaded_words(&path) {
                 return Err(words);
             }
-            match abs.map(crate::fsutil::read) {
-                Some(Ok(bytes)) => {
+            match super::reads::read(&path) {
+                Ok(bytes) => {
                     files.insert(name, bytes);
                 }
-                Some(Err(e)) => w.warn(format!("The picture {target} could not be read ({e})")),
-                None => w.warn(format!("The picture {target} is not a file of the vault")),
+                Err(e) => w.warn(format!("The picture {target} could not be read ({e})")),
             }
         }
         // the SVG files of the diagrams (MERM-012, MERM-015)
@@ -339,11 +353,11 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
         }
         // the pictures from the web that were fetched into the cache (EDIT-186)
         for (name, uri) in std::mem::take(&mut w.out.web) {
-            match crate::media::file_uri_path(&uri).map(crate::fsutil::read) {
-                Some(Ok(bytes)) => {
+            match super::reads::web_picture(&uri, &web_files) {
+                Ok(bytes) => {
                     files.insert(name, bytes);
                 }
-                _ => w.warn(format!("The picture {uri} could not be read")),
+                Err(e) => w.warn(format!("The picture {uri} could not be read ({e})")),
             }
         }
         if let Some(p) = progress {

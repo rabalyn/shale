@@ -1,5 +1,5 @@
 //! The XWiki part of the Publishing tab (XWIKI-044 to XWIKI-046): the vault's switch for pushing notes to an XWiki, the server, wiki, space
-//! and user, the password that goes into the keyring only (XWIKI-011), the rules that choose the notes (XWIKI-001), the check of the
+//! and the login (a user name and password, or the cookies of a browser session; both secrets go into the keyring only, XWIKI-011, XWIKI-048), the rules that choose the notes (XWIKI-001), the check of the
 //! connection and the push. Everything but the password is the vault's own setting (`.shale/settings.json`, XWIKI-040); the page only
 //! draws it and starts the tasks of `xwiki_export/job.rs`.
 
@@ -10,6 +10,7 @@ use crate::busy;
 use crate::publish_rules::lists::Lists;
 use crate::theme;
 use crate::xwiki_export::job::{XWIKI_CHECK, XWIKI_PUSH};
+use crate::xwiki_export::login::{self, LoginKind};
 use eframe::egui::{self, Ui};
 
 impl ShaleApp {
@@ -19,6 +20,7 @@ impl ShaleApp {
             self.xwiki.lists = Lists::of(uid, &self.vdata.settings.xwiki.rules);
             self.xwiki.url_text = None;
             self.xwiki.stored = None;
+            self.xwiki.cookie_stored = None;
         }
         let mut changed = anchor(ui, "xwiki.enabled", |ui| crate::clickable::pointer(ui.checkbox(&mut self.vdata.settings.xwiki.enabled, "Push notes of this vault to an XWiki")).changed());
         theme::hint(ui, "Off by default. Only the notes chosen below, with the pictures and files they show, are written as XWiki pages in one space of the server; the rest of the vault never leaves this computer. What is changed in the XWiki is never read back.");
@@ -27,13 +29,17 @@ impl ShaleApp {
             return changed;
         }
         changed |= self.xwiki_server_ui(ui);
-        self.xwiki_password_ui(ui);
+        changed |= self.xwiki_login_ui(ui);
+        match self.vdata.settings.xwiki.login {
+            LoginKind::Basic => self.xwiki_password_ui(ui),
+            LoginKind::Cookie => self.xwiki_cookie_ui(ui),
+        }
         changed |= self.xwiki_rules_ui(ui);
         self.xwiki_run_ui(ui);
         changed
     }
 
-    /// Where: the address, the wiki, the space and the user (XWIKI-002, XWIKI-040).
+    /// Where: the address, the wiki and the space (XWIKI-002, XWIKI-040).
     fn xwiki_server_ui(&mut self, ui: &mut Ui) -> bool {
         theme::section(ui, "Server");
         let mut changed = false;
@@ -75,12 +81,34 @@ impl ShaleApp {
         } else {
             theme::hint(ui, "One space holds the whole vault, its folders as nested pages. Empty: the vault's name. Shale never writes outside this space.");
         }
-        anchor(ui, "xwiki.user", |ui| {
-            ui.horizontal(|ui| {
-                ui.label("User name");
-                changed |= ui.add(egui::TextEdit::singleline(&mut s.user).desired_width(240.0)).changed();
+        changed
+    }
+
+    /// How to sign in: a user name and password, or the cookies of a browser session (XWIKI-044, XWIKI-047).
+    fn xwiki_login_ui(&mut self, ui: &mut Ui) -> bool {
+        theme::section(ui, "Login");
+        let mut changed = false;
+        let s = &mut self.vdata.settings.xwiki;
+        anchor(ui, "xwiki.login", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                changed |= crate::clickable::pointer(ui.radio_value(&mut s.login, LoginKind::Basic, "User name and password")).changed();
+                changed |= crate::clickable::pointer(ui.radio_value(&mut s.login, LoginKind::Cookie, "Browser session cookie")).changed();
             });
         });
+        match s.login {
+            LoginKind::Basic => {
+                anchor(ui, "xwiki.user", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("User name");
+                        changed |= ui.add(egui::TextEdit::singleline(&mut s.user).desired_width(240.0)).changed();
+                    });
+                });
+                theme::hint(ui, "For a wiki with XWiki's own login form. A wiki that sends you to a company sign-in page does not take a password: use the browser session cookie.");
+            }
+            LoginKind::Cookie => {
+                theme::hint(ui, "For a wiki that sends you to a company sign-in page (an identity provider). You sign in in the browser, and Shale uses that session, as your browser does; no user name and no password is stored.");
+            }
+        }
         changed
     }
 
@@ -129,6 +157,65 @@ impl ShaleApp {
             None => "Set the address and the user name to store a password.".to_string(),
         };
         theme::hint(ui, format!("{line} It goes into the system's keyring only, never into the vault's settings, which travel with the vault; without a keyring set SHALE_XWIKI_PASSWORD for a run of the command."));
+    }
+
+    /// The names of the cookies the keyring holds for this server, looked at when no field is being typed in.
+    fn xwiki_cookie_stored(&mut self, ui: &Ui) -> Option<Vec<String>> {
+        let key = self.vdata.settings.xwiki.url.trim().trim_end_matches('/').to_string();
+        if key.is_empty() {
+            return None;
+        }
+        if self.xwiki.cookie_stored.as_ref().is_none_or(|(k, _)| *k != key) && !ui.memory(|m| m.focused().is_some()) {
+            let names = crate::secrets::xwiki_cookie_lookup(&key).filter(|s| !s.is_empty()).map(|s| login::cookie_names(s.expose()).into_iter().map(String::from).collect());
+            self.xwiki.cookie_stored = Some((key.clone(), names));
+        }
+        self.xwiki.cookie_stored.as_ref().filter(|(k, _)| *k == key).and_then(|(_, n)| n.clone())
+    }
+
+    /// The session cookies: pasted here, cleaned, put into the keyring and gone from the field (XWIKI-048, XWIKI-044).
+    fn xwiki_cookie_ui(&mut self, ui: &mut Ui) {
+        theme::section(ui, "Browser session");
+        theme::hint(
+            ui,
+            "How to: sign in to the wiki in your browser. Open the developer tools (F12), the tab Storage (Firefox) or Application (Chrome), then Cookies and the address of the wiki. Copy the value of JSESSIONID, and of the cookies username, password, validation and rememberme if they are there, and paste them here as name=value; name=value. A whole Cookie: line copied from the Network tab works too.",
+        );
+        let key = self.vdata.settings.xwiki.url.trim().trim_end_matches('/').to_string();
+        let ready = !key.is_empty() && crate::http_curl::check_url(&key).is_ok();
+        let stored = self.xwiki_cookie_stored(ui);
+        anchor(ui, "xwiki.cookie", |ui| {
+            ui.horizontal(|ui| {
+                crate::secrets::password_edit(ui, &mut self.xwiki.cookie, if stored.is_some() { "(unchanged)" } else { "Paste the cookies here" }, 360.0);
+                let can = ready && !self.xwiki.cookie.is_empty();
+                if ui.add_enabled(can, egui::Button::new("Save the cookie")).on_hover_text("Put it into the system's keyring; the field is emptied").clicked() {
+                    match login::cookie_line(self.xwiki.cookie.expose()) {
+                        Err(e) => self.xwiki.cookie_problem = Some(e),
+                        Ok(line) => {
+                            let line = zeroize::Zeroizing::new(line);
+                            if crate::secrets::xwiki_cookie_store(&key, &line) {
+                                self.xwiki.cookie_stored = Some((key.clone(), Some(login::cookie_names(&line).into_iter().map(String::from).collect())));
+                                self.xwiki.cookie.clear();
+                                self.xwiki.cookie_problem = None;
+                                self.toast("The session cookie is in the keyring".to_string());
+                            } else {
+                                self.xwiki.cookie_problem = Some("the cookie could not be put into the keyring (is one running?)".to_string());
+                            }
+                        }
+                    }
+                }
+            });
+        });
+        if let Some(e) = self.xwiki.cookie_problem.clone() {
+            theme::problem(ui, format!("The cookie was not kept: {e}."));
+        }
+        let line = match (&stored, ready) {
+            (Some(names), _) => format!("A session for this server is in the keyring ({}).", names.join(", ")),
+            (None, true) => "No session is stored for this server yet.".to_string(),
+            (None, false) => "Set the address to store a session.".to_string(),
+        };
+        theme::hint(
+            ui,
+            format!("{line} It goes into the system's keyring only, never into the vault's settings, which travel with the vault; without a keyring set SHALE_XWIKI_COOKIE for a run of the command. The session ends after a while (the wiki decides when): when a check or a push says that it has expired, sign in again in the browser and paste the new cookies. Anyone who has the cookies can act as you in the wiki until the session ends, so share them with nobody."),
+        );
     }
 
     /// Which notes: all notes, folders, tags, the private types, and what they choose (XWIKI-001, XWIKI-044).
@@ -205,11 +292,11 @@ impl ShaleApp {
         theme::section(ui, "Check and push");
         let xw = &self.vdata.settings.xwiki;
         let typed_is_kept = self.xwiki.url_text.as_deref().is_none_or(|t| t.trim() == xw.url);
-        let ready = typed_is_kept && !xw.url.trim().is_empty() && !xw.user.trim().is_empty() && crate::http_curl::check_url(xw.url.trim()).is_ok();
+        let ready = typed_is_kept && !xw.url.trim().is_empty() && (xw.login == LoginKind::Cookie || !xw.user.trim().is_empty()) && crate::http_curl::check_url(xw.url.trim()).is_ok();
         anchor(ui, "xwiki.check", |ui| {
             ui.horizontal(|ui| {
                 let b = ui.add_enabled_ui(ready, |ui| busy::ui::button(ui, &self.busy, &[&XWIKI_CHECK, &XWIKI_PUSH], egui::Button::new("Check the connection"))).inner;
-                if b.on_hover_text("Ask the server for its version with the stored login").clicked() {
+                if b.on_hover_text("Ask the server for its version with the stored login (a browser session: also whether it is still signed in)").clicked() {
                     self.xwiki.checked = None;
                     self.start_xwiki_check();
                 }

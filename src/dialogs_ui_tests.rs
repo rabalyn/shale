@@ -1126,7 +1126,7 @@ fn docx_001_the_menu_of_a_note_in_the_file_tree_opens_the_word_dialog_and_other_
     }
 }
 
-// spec: DOCX-001
+// spec: DOCX-001, SEC-094
 #[test]
 fn docx_001_the_dialog_takes_the_contents_box_of_the_pdf_dialog_and_the_original_of_the_source_property() {
     let mut p =
@@ -1140,6 +1140,7 @@ fn docx_001_the_dialog_takes_the_contents_box_of_the_pdf_dialog_and_the_original
         assert!(d.toc && d.use_original && d.original.as_deref() == Some(Path::new("Imports/Old.docx")));
     }
     assert!(p.shows(Show::Modals, "Use the original Word file as the template"));
+    assert!(p.shows(Show::Modals, "Template: Imports/Old.docx"), "the file name is shown plainly (SEC-094)");
     p.app.open_docx_export_dialog(Path::new("C.md"));
     let Some(Modal::ExportDocx(d)) = &p.app.modal else { panic!() };
     assert!(d.original.is_none() && !d.use_original, "the original is gone: no box");

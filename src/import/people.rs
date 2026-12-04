@@ -109,7 +109,7 @@ pub fn parse_addresses(list: &str) -> Vec<(String, String)> {
 }
 
 /// Addresses that are no person (newsletters, systems).
-fn is_robot(email: &str) -> bool {
+pub(crate) fn is_robot(email: &str) -> bool {
     let local = email.split('@').next().unwrap_or("");
     ["noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon", "postmaster", "notification", "notifications", "bounce"].iter().any(|r| local.contains(r))
 }

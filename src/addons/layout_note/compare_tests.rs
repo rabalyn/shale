@@ -21,7 +21,7 @@ fn both(t: &TicketIn, old: Option<&str>) -> String {
     let q = vec!["q".to_string()];
     let with_query;
     let t = if t.queries.is_empty() {
-        with_query = TicketIn { account: t.account, base_url: t.base_url, ticket: t.ticket, tags: t.tags, queries: &q, extra: t.extra, owner: t.owner.clone(), customer: t.customer.clone(), articles: t.articles };
+        with_query = TicketIn { account: t.account, base_url: t.base_url, ticket: t.ticket, tags: t.tags, queries: &q, extra: t.extra, owner: t.owner.clone(), customer: t.customer.clone(), articles: t.articles, links: t.links };
         &with_query
     } else {
         t

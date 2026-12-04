@@ -70,7 +70,7 @@ confirm), **Open anyway** goes on. A program or script (`.exe`, `.bat`, `.sh`, a
 a disk image, an Office file with macros, …) is never opened, and neither is a file that is a program
 inside whatever its name says, or whose name hides its type behind invisible or right-to-left
 characters. On Windows and macOS the copy (and a file you **Save to vault**) is marked as coming from
-the internet (Mark of the Web, quarantine), so the system asks again before it runs anything.
+the internet (Mark of the Web, quarantine), so the system asks again before it runs anything. A file you save into the vault whose type does not open at once gets `.download` added to its name, and opening any such file from the vault asks too ([[Notes and links]]). A `mailto:` link keeps only the recipient, subject, body, cc and bcc; anything else in it, such as a file to attach, is dropped.
 
 ![[mail-audio.png]]
 

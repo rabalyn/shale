@@ -276,3 +276,49 @@ fn typ_007_abbreviations_and_terms_are_written_out_at_the_first_use_and_the_list
     let de = typst(&format!("---\nlanguage: de\n---\n# T\n\n{terms}\n<!-- shale: list-of-abbreviations -->\n"), &template::THESIS, None);
     assert!(body(&de).contains("#heading(numbering: none)[Abkürzungsverzeichnis]"), "{}", body(&de));
 }
+
+// spec: SEC-086
+#[test]
+fn sec_086_the_index_of_a_root_a_quote_and_a_delimiter_are_text_and_never_code() {
+    // the index of `\sqrt[…]` is math like any argument: a `#` is a quoted character, not code mode
+    assert_eq!(math_of("\\sqrt[#\"x\"]{y}").0, "root(\"#\" \"\\\"\" x \"\\\"\", y)");
+    // a quote is a string with its quote escaped, so the quotes that follow keep their meaning
+    assert_eq!(math_of("a \" b \\text{c}").0, "a \"\\\"\" b \"c\"");
+    // a delimiter goes through the same conversion as every atom
+    assert_eq!(math_of("\\left# x \\right)").0, "\"#\" x \")\"");
+    assert_eq!(math_of("\\left\\{ x \\right\\}").0, "\\{ x \\}");
+    // brackets with a partner stay brackets, one without is text
+    assert_eq!(math_of("\\left( x \\right)").0, "( x )");
+    assert_eq!(math_of("\\left( x \\right.").0, "\"(\" x");
+    // a line break at the end of a run, or as a script, is never a backslash that escapes what follows
+    assert_eq!(math_of("a \\\\").0, "a");
+    assert_eq!(math_of("a^\\\\").0, "a^(\"\\\\\")");
+    // a missing argument is an empty string, not an empty place in a call
+    assert_eq!(math_of("\\frac{a}").0, "frac(a, \"\")");
+}
+
+// spec: SEC-088
+#[test]
+fn sec_088_only_web_mail_phone_and_in_document_targets_are_links() {
+    let o = typst("# T\n\nSee [a](https://example.org/x), [b](mailto:ada@example.org), [c](tel:+4912), [d](#sec:one).\n", &template::PUB, None);
+    let b = body(&o);
+    for url in ["https://example.org/x", "mailto:ada@example.org", "tel:+4912", "#sec:one"] {
+        assert!(b.contains(&format!("#link(\"{url}\")")), "{url}: {b}");
+    }
+    assert!(o.warnings.iter().all(|w| w.contains("author")), "{:?}", o.warnings);
+    for url in ["file:///etc/passwd", "\\\\host\\share\\x", "javascript:alert", "ftp://example.org/a", "x.md", "FILE:///a"] {
+        let o = typst(&format!("# T\n\nSee [the label]({url}) now.\n"), &template::PUB, None);
+        let b = body(&o);
+        assert!(!b.contains("#link") && b.contains("the label"), "{url}: {b}");
+        assert!(o.warnings.iter().any(|w| w.contains("printed as text")), "{url}: {:?}", o.warnings);
+    }
+}
+
+// spec: SEC-086
+#[test]
+fn sec_086_a_citation_key_and_a_code_language_never_end_what_they_are_in() {
+    let o = typst("# T\n\nSee [@a/b] here.\n", &template::THESIS, Some(&keys(&["a/b"])));
+    assert!(body(&o).contains("#cite(label(\"a/b\"))"), "{}", body(&o));
+    let o = typst("# T\n\n~~~ rust```x\ncode\n~~~\n", &template::THESIS, None);
+    assert!(!o.source.contains("rust```x"), "{}", o.source);
+}

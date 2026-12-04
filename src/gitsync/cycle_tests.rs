@@ -946,6 +946,76 @@ fn init(env: &Env, dir: &Path) {
     assert!(std::process::Command::new("git").arg("-C").arg(dir).args(["init", "--quiet"]).envs(env.git.env.iter().cloned()).status().unwrap().success());
 }
 
+// spec: SEC-083
+#[test]
+fn sec_083_every_git_call_resets_the_credential_helpers_and_pins_the_ssh_command_and_the_protocols() {
+    let mut env = Env::new("sec-079-args");
+    let global = env.root.join("global-config");
+    std::fs::write(&global, "[credential]\n\thelper = store\n[credential \"https://example.com\"]\n\thelper = cache\n[core]\n\tsshCommand = ssh -F /x/config\n").unwrap();
+    env.git.env.push(("GIT_CONFIG_GLOBAL".into(), global.into_os_string()));
+    let v = env.folder("vault");
+    connect(&env.git, &v, "git@example.com:me/notes.git").unwrap();
+    let config = v.join(".git").join("config");
+    let kept = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("{kept}[credential]\n\thelper = !repo-helper\n")).unwrap();
+    known::trust(&v).unwrap();
+    let list = |dir: &Path| -> Vec<String> { env.git.command(dir, args!["status"]).get_args().map(|a| a.to_string_lossy().into_owned()).collect() };
+    let all = list(&v);
+    let at = |want: &str| all.iter().position(|a| a == want);
+    let reset = at("credential.helper=").expect("the list of helpers is cleared");
+    assert!(at("credential.helper=store").is_some_and(|i| i > reset), "the person's helper is set again after the reset: {all:?}");
+    assert!(at("credential.https://example.com.helper=cache").is_some_and(|i| i > reset), "also one for a server");
+    assert!(!all.iter().any(|a| a.contains("repo-helper")), "the repository's own helper is not");
+    assert!(at("core.sshCommand=ssh -F /x/config").is_some(), "the person's ssh command is pinned: {all:?}");
+    for want in [
+        "core.pager=cat",
+        "core.editor=false",
+        "sequence.editor=false",
+        "protocol.allow=never",
+        "protocol.https.allow=always",
+        "protocol.ssh.allow=always",
+        "protocol.file.allow=always",
+        "protocol.ext.allow=never",
+        "protocol.fd.allow=never",
+    ] {
+        assert!(at(want).is_some_and(|i| i < at("-C").unwrap()), "{want} comes before the command in {all:?}");
+    }
+    // the key the wizard stores in the repository is the repository's ssh command
+    std::fs::write(&config, format!("{kept}[core]\n\tsshCommand = ssh -i /k/key\n")).unwrap();
+    known::trust(&v).unwrap();
+    assert!(list(&v).iter().any(|a| a == "core.sshCommand=ssh -i /k/key"));
+    // no command anywhere: plain ssh
+    let plain = Env::new("sec-079-plain");
+    let folder = plain.folder("f");
+    if std::env::var_os("GIT_SSH").is_none() {
+        let all: Vec<String> = plain.git.command(&folder, args!["status"]).get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(all.iter().any(|a| a == "core.sshCommand=ssh"), "{all:?}");
+    }
+}
+
+// spec: SEC-085
+#[test]
+fn sec_085_a_run_refuses_a_driver_in_the_attributes_or_a_program_in_the_settings() {
+    let env = Env::new("sec-081-run");
+    let v = env.folder("vault");
+    connect(&env.git, &v, "git@example.com:me/notes.git").unwrap();
+    assert!(env.git.run(&v, args!["status"]).unwrap().ok);
+    let attributes = v.join(".gitattributes");
+    let kept = std::fs::read_to_string(&attributes).unwrap_or_default();
+    std::fs::write(&attributes, format!("{kept}*.md filter=evil\n")).unwrap();
+    let e = env.git.run(&v, args!["status"]).unwrap_err();
+    assert!(e.contains("driver"), "{e}");
+    std::fs::write(&attributes, &kept).unwrap();
+    assert!(env.git.run(&v, args!["status"]).unwrap().ok);
+    // a program a remote starts, even when the person trusted that very configuration
+    let config = v.join(".git").join("config");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("{text}[remote \"origin\"]\n\tuploadpack = prog\n")).unwrap();
+    known::trust(&v).unwrap();
+    let e = env.git.run(&v, args!["status"]).unwrap_err();
+    assert!(e.contains("program git would start"), "{e}");
+}
+
 // spec: CLI-024
 #[test]
 fn cli_024_the_status_counts_what_a_sync_would_commit_push_and_fetch() {

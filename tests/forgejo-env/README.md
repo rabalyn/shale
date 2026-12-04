@@ -39,6 +39,10 @@ What the suite checks (`src/gitsync/wizard/forgejo_env_tests.rs`, fixtures in `s
   The first run builds the image (a few minutes), and the workflow downloads Hugo and Pagefind from GitHub, as it would on a server.
   `forgejo-env.sh job-log <owner/repo>` prints the jobs' log (needs `zstd`); the test prints it when a run fails.
 
+**The seeded repository** (DEV-109, #962): `up` also makes the private repository `shale/ui-sync` with two commits on `main`
+(`Alpha.md`, "A note on the server", then `Second.md`, "A second note on the server") through the API, so the UI tests
+(`tests/ui/`) and a test that wants a server with notes in it have one; `reset` followed by `up` restores it. A second `up` leaves it alone.
+
 The tests find the Shale executable that cargo built (`target/debug/shale`; `SHALE_ENV_TESTS_BIN` names another).
 The container image is `codeberg.org/forgejo/forgejo:11.0.16-rootless`, pinned. With Docker the compose command is
 `SHALE_FORGEJO_ENV_COMPOSE="docker compose"`. `up`, `down` and `reset` take the machine-wide lock of the podman stacks

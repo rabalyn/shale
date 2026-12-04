@@ -718,7 +718,7 @@ pub fn export_folder(root: &Path, dir: &Path, file: &Path, web_images: bool, typ
     let vault = tracing::info_span!("flow.pdf_export_folder.open_vault", peer = "vault").in_scope(|| Vault::open(root)).map_err(|e| format!("could not open {}: {e}", root.display()))?;
     let opts = ExportOptions { web_images, typst, ..ExportOptions::for_note() }.with_include_books_property(&top_note_text(&vault, dir));
     let made = export_book_made(&vault, dir, &opts, None)?;
-    tracing::info_span!("flow.pdf_export_folder.write_file", peer = "file").in_scope(|| write_file(file, &made.bytes))?;
+    tracing::info_span!("flow.pdf_export_folder.write_file", peer = "file").in_scope(|| write_file(root, file, &made.bytes))?;
     Ok(made.warnings)
 }
 
@@ -729,12 +729,9 @@ pub fn top_note_text(vault: &Vault, dir: &Path) -> String {
     plan.note.as_deref().and_then(|n| vault.notes.get(n)).map(|n| n.text.clone()).unwrap_or_default()
 }
 
-/// Write `bytes` to `file`, with its folders, all or nothing.
-pub fn write_file(file: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
-    }
-    crate::fsutil::write_atomic(file, bytes).map_err(|e| format!("could not write {}: {e}", file.display()))
+/// Write `bytes` to `file`, with its folders, all or nothing; inside the vault at `root` no link is followed (SEC-047).
+pub fn write_file(root: &Path, file: &Path, bytes: &[u8]) -> Result<(), String> {
+    crate::vault::write_export(root, file, bytes).map_err(|e| format!("could not write {}: {e}", file.display()))
 }
 
 #[cfg(test)]

@@ -75,6 +75,34 @@ fn outside_media_path(target: &str, abs: &Path) -> String {
     format!("media/outside/{hash}/{}", abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
+/// The extensions of the files that are copied to the site (SITE-096): pictures, sounds, videos, PDFs and plain
+/// documents. Anything else (a script, a web page, an XML or XSL file, a module, an applet) is not: a file of the
+/// site's own address can be loaded by the raw HTML of a note.
+const DOCUMENT_EXTS: [&str; 17] = ["txt", "md", "markdown", "csv", "tsv", "log", "json", "yaml", "yml", "toml", "rtf", "odt", "ods", "odp", "docx", "xlsx", "pptx"];
+
+/// The picture extensions beyond `media::IMAGE_EXTS` that the site shows; `svg` is copied only after its check.
+const SITE_IMAGE_EXTS: [&str; 3] = ["avif", "ico", "svg"];
+
+/// Why a file is not copied to the site, by its extension (SITE-096): `None` when the extension is on the list of
+/// pictures, sounds, videos, PDFs and plain documents. A name without an extension is not on it.
+fn extension_refusal(path: &Path) -> Option<&'static str> {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let known = crate::media::IMAGE_EXTS.contains(&ext.as_str())
+        || SITE_IMAGE_EXTS.contains(&ext.as_str())
+        || crate::media::AUDIO_EXTS.contains(&ext.as_str())
+        || crate::media::VIDEO_EXTS.contains(&ext.as_str())
+        || ext == "pdf"
+        || DOCUMENT_EXTS.contains(&ext.as_str());
+    (!known).then_some("only pictures, sounds, videos, PDFs and plain documents are copied to the site")
+}
+
+/// Why a file is not copied to the site (SITE-096): its extension is not on the list of copyable files, it is a web
+/// page, or it is an SVG picture that holds script or embedded pages. Used for vault files and for files from
+/// outside the vault alike.
+pub fn site_refusal(abs: &Path) -> Option<&'static str> {
+    extension_refusal(abs).or_else(|| active_content(abs))
+}
+
 /// What a link of a note points to on the site.
 enum Target {
     /// a published note: its URL
@@ -111,8 +139,9 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
                 let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 // a formula SVG is copied like any picture; the page sizes it from what it holds (SITE-084)
                 let formula = (l.embed && crate::math::svg::is_svg_target(&name)).then(|| crate::math::svg::cached(&env.vault.abs(&rel))).flatten();
-                // a page or a picture with script is not served from the site's address (SITE-096)
-                if let Some(why) = active_content(&env.vault.abs(&rel), formula.is_some()) {
+                // a file that is no picture, sound, video, PDF or plain document, a page, or a picture with script is not
+                // served from the site's address (SITE-096)
+                if let Some(why) = site_refusal(&env.vault.abs(&rel)) {
                     st.warnings.push(format!("{}: {} is not published: {why}", crate::vault::rel_to_string(from), l.target));
                     return Target::Plain;
                 }
@@ -134,6 +163,10 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
         // (a picture that the box "Include images from the web" downloaded into the cache is the setting's own, EDIT-186)
         Shown::Outside(Outside::Found { abs, .. }) if !env.outside_media && !crate::web_images::is_cache_file(&abs) => {
             st.warnings.push(format!("{}: {} is not published: files from outside the vault are only published when Settings → Publishing says so", crate::vault::rel_to_string(from), l.target));
+            Target::Missing { name: file_name_of(&l.target) }
+        }
+        Shown::Outside(Outside::Found { abs, .. }) if site_refusal(&abs).is_some() => {
+            st.warnings.push(format!("{}: {} is not published: {}", crate::vault::rel_to_string(from), l.target, site_refusal(&abs).unwrap_or_default()));
             Target::Missing { name: file_name_of(&l.target) }
         }
         Shown::Outside(Outside::Found { abs, kind }) => {

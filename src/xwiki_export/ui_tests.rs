@@ -244,6 +244,80 @@ fn xwiki_045_the_check_asks_the_server_in_the_background_and_says_its_version_or
     assert!(check(&xw, Some(Secret::new("x"))).unwrap_err().contains("not as an XWiki does"));
 }
 
+// spec: XWIKI-051, XWIKI-044, XWIKI-047, XWIKI-048
+#[test]
+fn xwiki_051_the_login_choice_shows_the_cookie_field_stores_the_cookie_in_the_keyring_only_and_refuses_what_is_no_cookie() {
+    let base = "https://wiki-048.example.org";
+    let mut t = T::new("xwiki-cookie-field", &format!("\"enabled\": true, \"url\": \"{base}\""), &[("A.md", "a\n")]);
+    // the default is the password: user name and password, and the choice
+    for shown in ["User name and password", "Browser session cookie", "User name", "Save the password"] {
+        assert!(t.shows(shown), "{shown}");
+    }
+    assert!(!t.shows("Save the cookie"));
+    t.click("Browser session cookie");
+    assert_eq!(t.app.vdata.settings.xwiki.login, crate::xwiki_export::login::LoginKind::Cookie);
+    for shown in ["Save the cookie", "How to: sign in to the wiki in your browser", "No session is stored for this server yet."] {
+        assert!(t.shows(shown), "{shown}: {:?}", t.hl.text);
+    }
+    assert!(t.shows("when a check or a push says that it has expired, sign in again in the browser and paste the new cookies"), "{:?}", t.hl.text);
+    assert!(!t.shows("Save the password"), "the password button is shown for the cookie login");
+    // what is no cookie is not kept, and not repeated
+    t.app.xwiki.cookie = Secret::new("JSESSIONID=zz-first\nX-Evil: 1");
+    t.click("Save the cookie");
+    assert!(t.shows("The cookie was not kept: the cookie must be one line"), "{:?}", t.hl.text);
+    assert!(!t.hl.text.iter().any(|(s, _)| s.contains("zz-first")));
+    assert!(crate::secrets::xwiki_cookie_lookup(base).is_none() && !t.app.xwiki.cookie.is_empty(), "the field keeps what was typed");
+    // no keyring on this system: said, nothing is kept
+    crate::secrets::pretend_no_keyring(true);
+    t.app.xwiki.cookie = Secret::new("JSESSIONID=sess-048");
+    t.click("Save the cookie");
+    crate::secrets::pretend_no_keyring(false);
+    assert!(t.shows("could not be put into the keyring"), "{:?}", t.hl.text);
+    assert!(crate::secrets::xwiki_cookie_lookup(base).is_none() && !t.app.xwiki.cookie.is_empty());
+    // a whole Cookie: line of the developer tools is cleaned, put into the keyring, and the field is emptied
+    t.app.xwiki.cookie = Secret::new("Cookie: JSESSIONID=sess-048; username=ada; Path=/");
+    t.click("Save the cookie");
+    assert_eq!(crate::secrets::xwiki_cookie_lookup(base).unwrap().expose(), "JSESSIONID=sess-048; username=ada");
+    assert!(t.app.xwiki.cookie.is_empty() && t.app.xwiki.cookie_problem.is_none());
+    assert!(crate::secrets::xwiki_lookup(base, "ada").is_none(), "not the entry of a password");
+    assert!(t.shows("A session for this server is in the keyring (JSESSIONID, username)."), "{:?}", t.hl.text);
+    // the settings say the kind of login and hold no cookie (XWIKI-048)
+    t.app.vdata.save().unwrap();
+    for file in [".shale/settings.json", ".shale/xwiki-state.json"] {
+        let text = std::fs::read_to_string(t.vault.join(file)).unwrap_or_default();
+        assert!(!text.contains("sess-048") && !text.contains("JSESSIONID"), "{file}");
+        assert!(file != ".shale/settings.json" || text.contains("\"login\": \"cookie\""), "{text}");
+    }
+}
+
+// spec: XWIKI-045, XWIKI-046, XWIKI-050, XWIKI-051
+#[test]
+fn xwiki_050_the_check_and_the_push_of_the_window_say_that_the_session_has_expired_and_send_no_write() {
+    // a session that is alive: the check says who is signed in
+    let (base, h) = mock_http_with(1, |_, _, headers, _| {
+        assert!(headers.to_ascii_lowercase().contains("cookie: jsessionid=sess-045"), "{headers}");
+        (200, "XWiki-User: xwiki:XWiki.ada\r\n".into(), xml("18.4.8"))
+    });
+    let xw = crate::vault_state::XwikiSettings { url: base.clone(), login: crate::xwiki_export::login::LoginKind::Cookie, ..Default::default() };
+    assert_eq!(check(&xw, Some(Secret::new("Cookie: JSESSIONID=sess-045"))).unwrap(), format!("XWiki 18.4.8 answers at {base}, signed in as XWiki.ada"));
+    h.join().unwrap();
+    // no cookie stored: said, nothing is sent
+    assert!(check(&xw, None).unwrap_err().contains("no session cookie for the XWiki is stored"));
+    // a session that is over: the server answers as a guest; the check and the push say so in the same words
+    let (base, h) = mock_http_with(2, |_, _, _, _| (200, String::new(), xml("18.4.8")));
+    let mut t = T::new("xwiki-cookie-expired", &format!("\"enabled\": true, \"url\": \"{base}\", \"login\": \"cookie\", \"rules\": {{\"all_notes\": true}}"), &[("A.md", "a\n")]);
+    assert!(t.app.vdata.settings.xwiki.user.is_empty(), "the cookie login needs no user name");
+    assert!(crate::secrets::xwiki_cookie_store(&base, "JSESSIONID=sess-expired"));
+    t.click("Check the connection");
+    t.wait();
+    assert!(t.shows("did not work: The XWiki session has expired: sign in again in the browser and paste the new cookie"), "{:?}", t.hl.text);
+    t.click("Push to the XWiki");
+    t.wait();
+    assert!(t.shows("did not work: The XWiki session has expired: sign in again in the browser and paste the new cookie"), "{:?}", t.hl.text);
+    assert_eq!(h.join().unwrap(), ["GET /rest/", "GET /rest/"], "no page was asked for and nothing was written");
+    assert!(!t.vault.join(".shale/xwiki-state.json").exists());
+}
+
 fn page(name: &str) -> PageRef {
     PageRef(vec!["vault".into(), name.into()])
 }

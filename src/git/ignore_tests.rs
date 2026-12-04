@@ -43,13 +43,14 @@ fn addon_019_one_rule_names_the_addons_folder_and_the_old_folders_count_only_whi
     let fresh = ignore::Sources::of(&data(settings.clone()), &config);
     assert_eq!(patterns(&fresh), vec!["/addons/", "/Adressbuch/", "/.shale/paperless.json"]);
     assert_eq!(fresh.folders(), vec![".shale/paperless.json", "Adressbuch", "addons"]);
-    // a vault not moved yet: the old folders that are there are read as before
+    // a vault not moved yet: the old folders that are there are read as before, except the chat folder, which the global setting
+    // no longer names as a vault folder (ADDON-039): a `Chat/` of the person's own notes gets no rule
     for f in ["Zammad-Tickets", "Chat"] {
         std::fs::create_dir_all(dir.join(f)).unwrap();
     }
     let old = ignore::Sources::of(&data(settings.clone()), &config);
-    assert_eq!(patterns(&old), vec!["/addons/", "/Adressbuch/", "/Chat/", "/Zammad-Tickets/", "/.shale/paperless.json"]);
-    assert_eq!(old.folders(), vec![".shale/paperless.json", "Adressbuch", "Chat", "Zammad-Tickets", "addons"]);
+    assert_eq!(patterns(&old), vec!["/addons/", "/Adressbuch/", "/Zammad-Tickets/", "/.shale/paperless.json"]);
+    assert_eq!(old.folders(), vec![".shale/paperless.json", "Adressbuch", "Zammad-Tickets", "addons"]);
     // the setting names the folder; one that is no folder name makes no rule
     let named = ignore::Sources::of(&data(VaultSettings { addons_folder: "Quellen/Import".into(), ..settings.clone() }), &config);
     assert_eq!(named.rules()[0].pattern, "/Quellen/Import/");
@@ -268,4 +269,29 @@ fn what_an_address_says_about_who_can_read_the_repository() {
     assert!(ignore::exposure("https://github.com/a/b").warning().unwrap().contains("cannot tell"));
     assert!(ignore::exposure("/srv/x").warning().is_none());
     assert!(ignore::exposure("https://git.home.example/x").warning().is_none());
+}
+
+// spec: SEC-047, SEC-056, SEC-079
+#[test]
+fn sec_056_a_linked_gitignore_is_neither_read_nor_written_through() {
+    let env = Env::new("ignore-link");
+    let v = env.folder("vault");
+    let outside = env.folder("outside");
+    write(&outside, "target", "keep me\n");
+    if !crate::fsutil::try_link(&outside.join("target"), &v.join(ignore::FILE)) {
+        return;
+    }
+    assert!(ignore::read_raw(&v).is_err(), "a link is not read");
+    assert!(ignore::write_raw(&v, "*.log\n").is_err());
+    assert!(ignore::apply_defaults(&v, &sources().rules()).is_err());
+    assert_eq!(std::fs::read_to_string(outside.join("target")).unwrap(), "keep me\n", "nothing was written behind the link");
+}
+
+// spec: SEC-047, SEC-056, SEC-080
+#[test]
+fn sec_056_a_folder_with_a_shell_character_is_no_rule() {
+    for bad in ["People $(touch PWNED)", "a`id`", "a;b", "a|b", "a&b", "a<b", "a>b", "a\"b", "a'b"] {
+        assert_eq!(ignore::folder_pattern(bad), None, "{bad:?}");
+    }
+    assert_eq!(ignore::folder_pattern("Kontakte & Co").as_deref(), None);
 }

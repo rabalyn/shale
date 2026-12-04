@@ -253,6 +253,9 @@ mod chat_archive;
 mod chat_archive_tests;
 #[cfg(test)]
 mod chat_tests;
+mod open_program;
+#[cfg(all(test, target_os = "linux"))]
+mod open_program_tests;
 mod outside_open;
 pub mod panes;
 mod pick;
@@ -314,6 +317,11 @@ pub enum Modal {
     },
     ConfirmTrash {
         rel: PathBuf,
+    },
+    /// a vault file whose type is not on the list that opens at once: open it with the system's program? The default is No (SEC-090).
+    OpenUnlisted {
+        path: PathBuf,
+        question: String,
     },
     Settings {
         vault_path: String,
@@ -484,6 +492,11 @@ pub enum Action {
         rel: PathBuf,
         key: String,
         value: crate::properties::Value,
+    },
+    /// Confirm or Reject on the possible matches of the Zammad contact `rel` (ZAM-064): write the person's decision into it.
+    MatchContact {
+        rel: PathBuf,
+        decision: crate::contacts::matching::Decision,
     },
     /// A property of the edited card was deleted: take it out of the note (EDIT-182).
     RemoveProperty {
@@ -932,6 +945,10 @@ impl ShaleApp {
             }
         }
         let config_kept = !persist && crate::script_live::keeps_config(opts.screenshot.is_some(), opts.keys.is_some());
+        // a debug build's script run may be given a refresh token for a mail account (DEV-112); a release build does nothing here
+        if !persist {
+            crate::script_live::load_mail_oauth_seed(opts.screenshot.is_some(), opts.keys.is_some());
+        }
         let (mut cfg, mut cfg_problem) = if persist || config_kept { Config::load() } else { (Config::default(), None) };
         // the install of the built-in Zammad moves to the add-on, once (EXT-108); a part that cannot move yet is told and tried again
         let mut config_moved = false;
@@ -1125,7 +1142,11 @@ impl ShaleApp {
             sf: crate::settings_file::SettingsFile::new(),
             fonts: crate::fonts::FontState::new(),
             themes: crate::themes::ThemeState::new(persist),
-            script: crate::script::ScriptRun::new(opts.keys.as_deref().map(|k| crate::script::parse(k).unwrap_or_default().into()).unwrap_or_default(), opts.keys.as_deref().unwrap_or_default()),
+            script: {
+                let mut script = crate::script::ScriptRun::new(opts.keys.as_deref().map(|k| crate::script::parse(k).unwrap_or_default().into()).unwrap_or_default(), opts.keys.as_deref().unwrap_or_default());
+                script.server.dir = crate::script_live::server_dir(opts.screenshot.is_some(), opts.keys.is_some());
+                script
+            },
             recovery: crate::recovery::RecoveryState { root: recovery_root, notice: vec![] },
             link_preview: Default::default(),
             usage: crate::data_usage::DataUsage::new(places),
@@ -1347,13 +1368,10 @@ impl ShaleApp {
         }
         // videos that cannot play here (no ffmpeg) go to the system's player (MEDIA-010)
         for abs in self.media.take_open_requests() {
-            match self.vault.as_ref().filter(|v| abs.starts_with(&v.root)) {
-                Some(v) => {
-                    if let Err(e) = crate::opener::open_vault_file(&abs, &v.root) {
-                        self.toast(e);
-                    }
-                }
-                None => self.open_outside_file(abs),
+            if self.vault.as_ref().is_some_and(|v| abs.starts_with(&v.root)) {
+                self.open_in_program(&abs);
+            } else {
+                self.open_outside_file(abs);
             }
         }
     }
@@ -1731,10 +1749,7 @@ impl ShaleApp {
             FileKind::Text if crate::text_view::file::is_text(&v.abs(rel)) => self.show_view(View::Text(rel.to_path_buf()), new_tab),
             FileKind::Text | FileKind::Other => {
                 let abs = v.abs(rel);
-                let opened = crate::opener::open_vault_file(&abs, &v.root);
-                if let Err(e) = opened {
-                    self.toast(e);
-                }
+                self.open_in_program(&abs);
             }
         }
         self.remember_open_files();
@@ -3122,10 +3137,9 @@ impl ShaleApp {
         if out.as_os_str().is_empty() {
             return Err(format!("Choose where to save the {what}"));
         }
-        if let Some(dir) = out.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("Could not create the folder: {e}"))?;
-        }
-        crate::fsutil::write_atomic(&out, bytes).map_err(|e| format!("Could not save the {what}: {e}"))?;
+        // the folder of the vault is checked for links, a place outside it is the person's own (SEC-047)
+        let root = self.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
+        crate::vault::write_export(&root, &out, bytes).map_err(|e| format!("Could not save the {what}: {e}"))?;
         if let Some(v) = self.vault.as_mut() {
             v.rescan();
         }
@@ -3470,6 +3484,7 @@ impl ShaleApp {
                 Action::AddBlockId { from, note, line, text, id } => self.add_block_id(&from, &note, line, &text, &id),
                 Action::FoldCallout { rel, offset, to } => self.fold_callout(&rel, offset, to),
                 Action::SetProperty { rel, key, value } => self.set_property(&rel, &key, &value),
+                Action::MatchContact { rel, decision } => self.match_contact(&rel, &decision),
                 Action::RemoveProperty { rel, key } => self.remove_property(&rel, &key),
                 Action::AddProperty { rel, key, ty } => self.add_property(&rel, &key, ty),
                 Action::DeclareType { rel, key, ty } => self.set_property_type(&rel, &key, ty),
@@ -3506,10 +3521,8 @@ impl ShaleApp {
                 Action::ExportFolder(dir) => self.open_export_folder_dialog(&dir),
                 Action::RevealInFileBrowser(rel) => self.reveal_in_file_browser(&rel),
                 Action::OpenInProgram(rel) => {
-                    if let Some(v) = &self.vault {
-                        if let Err(e) = crate::opener::open_vault_file(&v.abs(&rel), &v.root) {
-                            self.toast(e);
-                        }
+                    if let Some(abs) = self.vault.as_ref().map(|v| v.abs(&rel)) {
+                        self.open_in_program(&abs);
                     }
                 }
                 Action::InsertLink(rel) => self.insert_link_from_list(&rel),
@@ -3898,7 +3911,7 @@ impl ShaleApp {
                     self.script.push_front(Step::Wait(n - 1));
                 }
             }
-            Step::WaitFor(..) | Step::Expect(..) | Step::Absent(..) | Step::ExpectFile(..) | Step::AbsentFile(..) => {}
+            Step::WaitFor(..) | Step::Expect(..) | Step::Absent(..) | Step::ExpectFile(..) | Step::AbsentFile(..) | Step::ExpectPdf(..) | Step::AbsentPdf(..) | Step::ServerWait(..) => {}
             Step::Timeout(secs) => self.script.timeout = Duration::from_secs(u64::from(*secs)),
             Step::ExpectConfig(_) | Step::AbsentConfig(_) => {}
             // (only a run that keeps its settings file may replace it, and only one that listens may start a second process:
@@ -3911,6 +3924,15 @@ impl ShaleApp {
                     return self.script_failed(&step, &message);
                 }
             }
+            // the runner is asked to change a test server; the wait for its answer is a check that takes the front of the script (DEV-105)
+            Step::Server(name) => match self.script.server.request(name) {
+                Ok(done) => self.script.push_front(Step::ServerWait(done, name.clone())),
+                Err(message) => {
+                    self.script.steps.clear();
+                    self.script.report.fail(message.clone());
+                    return self.script_failed(&step, &message);
+                }
+            },
             Step::SpawnMcp(request) => {
                 let done = if self.handover.is_some() { self.script.children.spawn_mcp(request) } else { Err("spawn-mcp needs a run that listens for a second process (SHALE_SCRIPT_INSTANCE=1)".into()) };
                 if let Err(message) = done {
@@ -4333,6 +4355,7 @@ pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from
         ReaderAction::OpenLink { target, heading, new_tab } => app_actions.push(Action::OpenLink { target, heading, from: Some(from.to_path_buf()), new_tab }),
         ReaderAction::ToggleTask(offset) => app_actions.push(Action::ToggleTask { rel: from.to_path_buf(), offset }),
         ReaderAction::SetProperty { key, value } => app_actions.push(Action::SetProperty { rel: from.to_path_buf(), key, value }),
+        ReaderAction::MatchContact(decision) => app_actions.push(Action::MatchContact { rel: from.to_path_buf(), decision }),
         ReaderAction::RemoveProperty(key) => app_actions.push(Action::RemoveProperty { rel: from.to_path_buf(), key }),
         ReaderAction::AddProperty { key, ty } => app_actions.push(Action::AddProperty { rel: from.to_path_buf(), key, ty }),
         ReaderAction::DeclareType { key, ty } => app_actions.push(Action::DeclareType { rel: from.to_path_buf(), key, ty }),

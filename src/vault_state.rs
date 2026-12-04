@@ -114,8 +114,12 @@ pub fn save<T: Serialize>(path: &Path, value: &T, writable: bool) -> std::io::Re
 }
 
 /// [`save`] for a file only the owner may read, in a folder only the owner may enter (the undo
-/// history holds note text, SEC-048).
-pub fn save_private<T: Serialize>(path: &Path, value: &T, writable: bool) -> std::io::Result<bool> {
+/// history holds note text, SEC-048). `root` is the vault the file is in: a link at the file, or in a
+/// folder of its path below `root`, is an error and nothing is written through it (SEC-047).
+pub fn save_private<T: Serialize>(root: &Path, path: &Path, value: &T, writable: bool) -> std::io::Result<bool> {
+    if writable {
+        crate::device_local::write_path(root, path)?;
+    }
     save_as(path, value, writable, true)
 }
 
@@ -317,6 +321,11 @@ impl ZammadVault {
 /// The name of the book that the old single people-folder setting is read as.
 pub const DEFAULT_BOOK_NAME: &str = "People";
 
+/// The name of the address book that the Zammad sync adds (ZAM-060). Test only until the port of the contacts into the Zammad add-on
+/// has the window add the book after a sync (#1017).
+#[cfg(test)]
+pub const ZAMMAD_BOOK_NAME: &str = "Zammad contacts";
+
 /// `<vault>/.shale/settings.json`
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -412,7 +421,10 @@ pub struct XwikiSettings {
     pub wiki: String,
     /// The one space of this vault (empty: the vault's name).
     pub space: String,
-    /// The user name of the login (the password is in the keyring).
+    /// How Shale signs in (XWIKI-047): a user name and password (the default), or the cookies of a browser session. Neither secret is here:
+    /// both are in the keyring.
+    pub login: crate::xwiki_export::login::LoginKind,
+    /// The user name of the Basic login (the password is in the keyring).
     pub user: String,
     /// Which notes go: the rules of the Hugo site (SITE-053 to SITE-057), the `xwiki:` property of a note wins.
     pub rules: PublishSettings,
@@ -422,6 +434,14 @@ impl XwikiSettings {
     pub fn is_default(&self) -> bool {
         *self == XwikiSettings::default()
     }
+}
+
+/// May this folder of the settings (which a synced `.shale/settings.json` can hold) be an address book? A relative
+/// folder below the vault with names every system holds (`addons::path::check_addons_name`: no `..`, no drive, no
+/// `.git` or `.shale`), and none of the characters a shell reads (`$`, a backtick, `;`, `|`, `&`, `<`, `>`, a quote): the
+/// folder is written into the `.gitignore` and into paths (SEC-047).
+pub fn safe_book_folder(folder: &str) -> bool {
+    !folder.is_empty() && !folder.contains(['$', '`', ';', '|', '&', '<', '>', '"', '\'', '\n', '\r', '\0']) && crate::addons::path::check_addons_name(folder).is_ok()
 }
 
 impl VaultSettings {
@@ -442,7 +462,7 @@ impl VaultSettings {
         let mut out: Vec<String> = Vec::new();
         for b in self.books() {
             let f = b.folder.trim().trim_matches('/').to_string();
-            if !f.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&f)) {
+            if safe_book_folder(&f) && !out.iter().any(|o| o.eq_ignore_ascii_case(&f)) {
                 out.push(f);
             }
         }
@@ -453,7 +473,27 @@ impl VaultSettings {
     /// written by an import, PPL-003); the old setting when no book is own.
     pub fn new_contact_folder(&self) -> String {
         let trim = |f: &str| f.trim().trim_matches('/').to_string();
-        self.books().iter().filter(|b| b.kind == BookKind::Own).map(|b| trim(&b.folder)).find(|f| !f.is_empty()).unwrap_or_else(|| trim(&self.people_dir))
+        self.books()
+            .iter()
+            .filter(|b| b.kind == BookKind::Own)
+            .map(|b| trim(&b.folder))
+            .find(|f| safe_book_folder(f))
+            .unwrap_or_else(|| Some(trim(&self.people_dir)).filter(|f| safe_book_folder(f)).unwrap_or_else(|| crate::import::people::DEFAULT_DIR.to_string()))
+    }
+
+    /// The book of the Zammad contacts, `Zammad-Kontakte`, when the vault has none of kind `zammad` (ZAM-060): added
+    /// after the books it has (the old people-folder setting is kept as the first book). False when there was one. Test only until the
+    /// port of the contacts into the Zammad add-on wires it (#1017).
+    #[cfg(test)]
+    pub fn add_zammad_book(&mut self) -> bool {
+        if self.books().iter().any(|b| b.kind == BookKind::Zammad) {
+            return false;
+        }
+        let mut list = self.books();
+        list.push(AddressBook { name: ZAMMAD_BOOK_NAME.into(), folder: crate::git::ignore::ZAMMAD_CONTACTS.into(), kind: BookKind::Zammad });
+        self.address_books = list;
+        self.sync_people_dir();
+        true
     }
 
     /// Make `people_dir` equal to the first own book, so that a Shale that knows no list reads the
@@ -1012,6 +1052,36 @@ mod tests {
         assert_eq!(std::fs::read_dir(&*outside).unwrap().count(), 0, "nothing reached the folder behind the link");
     }
 
+    // spec: SEC-047, SEC-056, SEC-079
+    #[test]
+    fn sec_056_a_private_save_is_refused_through_a_linked_folder_and_nothing_is_written_behind_it() {
+        let d = tmp("linked-undo");
+        let outside = tmp("linked-undo-outside");
+        if !crate::test_links::link_dir(&outside, &d.join("undo")) {
+            return;
+        }
+        let err = save_private(&d, &d.join("undo").join("a.json"), &serde_json::json!({"version": 1}), true).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read_dir(&*outside).unwrap().count(), 0, "nothing reached the folder behind the link");
+    }
+
+    // spec: SEC-047, SEC-056, SEC-080
+    #[test]
+    fn sec_056_an_address_book_folder_with_shell_characters_or_a_way_out_is_left_out() {
+        let bad = ["$(touch PWNED)", "People `id`", "a;b", "a|b", "a&b", "a<b", "a>b", "a\"b", "a'b", "../x", ".git", ".shale/x", "C:\\x"];
+        for f in bad {
+            let s =
+                VaultSettings { address_books: vec![AddressBook { name: "X".into(), folder: f.into(), kind: BookKind::Own }, AddressBook { name: "Fine".into(), folder: "Kontakte".into(), kind: BookKind::Own }], ..VaultSettings::default() };
+            assert_eq!(s.book_folders(), vec!["Kontakte".to_string()], "{f}");
+            assert_eq!(s.new_contact_folder(), "Kontakte", "{f}");
+        }
+        let only_bad = VaultSettings { people_dir: "$(x)".into(), ..VaultSettings::default() };
+        assert_eq!(only_bad.new_contact_folder(), crate::import::people::DEFAULT_DIR);
+        assert!(only_bad.book_folders().is_empty());
+        assert!(crate::git::ignore::folder_pattern("People $(touch PWNED)").is_none());
+        assert_eq!(crate::git::ignore::folder_pattern("Kontakte").as_deref(), Some("/Kontakte/"));
+    }
+
     // spec: SEC-048
     #[cfg(unix)]
     #[test]
@@ -1019,7 +1089,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let d = tmp("private-save");
         let p = d.join("undo").join("a.json");
-        assert!(save_private(&p, &serde_json::json!({"version": 1}), true).unwrap());
+        assert!(save_private(&d, &p, &serde_json::json!({"version": 1}), true).unwrap());
         assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::metadata(p.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
     }
@@ -1052,6 +1122,24 @@ mod tests {
         let mut z = VaultSettings { address_books: vec![AddressBook { name: "Z".into(), folder: "Z".into(), kind: BookKind::Zammad }], people_dir: "Keep".into(), ..Default::default() };
         z.sync_people_dir();
         assert_eq!((z.new_contact_folder().as_str(), z.people_dir.as_str()), ("Keep", "Keep"));
+    }
+
+    // spec: ZAM-060
+    #[test]
+    fn zam_060_the_sync_adds_the_zammad_book_once_after_the_books_the_vault_has() {
+        let (mut old, _) = parse::<VaultSettings>(br#"{"version": 1, "people_dir": "Kontakte"}"#).unwrap();
+        assert!(old.add_zammad_book());
+        assert_eq!(old.books(), vec![AddressBook { name: "People".into(), folder: "Kontakte".into(), kind: BookKind::Own }, AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte".into(), kind: BookKind::Zammad }]);
+        assert_eq!(old.people_dir, "Kontakte", "the first own book is still the people folder");
+        assert!(!old.add_zammad_book(), "a book of kind zammad is there: nothing is added");
+        assert_eq!(old.books().len(), 2);
+        // a book of kind zammad under another name or folder counts
+        let mut other = VaultSettings {
+            address_books: vec![AddressBook { name: "Mine".into(), folder: "Leute".into(), kind: BookKind::Own }, AddressBook { name: "Support".into(), folder: "Support-Kontakte".into(), kind: BookKind::Zammad }],
+            ..Default::default()
+        };
+        assert!(!other.add_zammad_book());
+        assert_eq!(other.address_books.len(), 2);
     }
 
     // spec: SYNC-020, CFG-006

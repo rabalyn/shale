@@ -5,7 +5,7 @@
     "url": "https://wiki.example.org",
     "wiki": "xwiki",
     "space": "Handbook",
-    "user": "ada",
+    "login": "cookie",
     "rules": {
       "all_notes": true,
       "exclude_folders": [

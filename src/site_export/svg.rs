@@ -211,7 +211,7 @@ pub fn scene_svg(scene: &Scene, pictures: &HashMap<String, image::RgbaImage>, hr
             shapes.iter().for_each(|s| shape(s, &mut part));
         }
         match link_of(scene, e).and_then(|l| href(&l)).filter(|_| !part.is_empty()) {
-            // `_top`: the picture is shown in an `<object>`, and a link leaves it
+            // `_top`: a link leaves the picture when it is opened on its own (the page shows it in an `<img>`, SEC-093)
             Some(url) => out.push_str(&format!("<a href=\"{}\" target=\"_top\">\n{part}</a>\n", xml(&url))),
             None => out.push_str(&part),
         }

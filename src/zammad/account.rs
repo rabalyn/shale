@@ -38,11 +38,29 @@ pub struct ZammadAccount {
     pub max_file_mb: u32,
     /// Custom ticket attributes written as `zammad-<name>` (ZAM-057).
     pub extra_fields: Vec<String>,
+    /// The attribute of a Zammad user that holds the organisation's user ID (a custom attribute of the user record), first
+    /// step of the matching with the own address book (ZAM-063); empty: the step is skipped.
+    pub user_id_field: String,
+    /// The property of an own contact note that holds the same ID (ZAM-063); empty: the step is skipped.
+    pub own_id_property: String,
 }
 
 impl Default for ZammadAccount {
     fn default() -> ZammadAccount {
-        ZammadAccount { name: String::new(), url: String::new(), folder: DEFAULT_FOLDER.into(), queries: vec![], sync_on_start: true, sync_hours: 1, margin_days: 1, ask_above: 2000, max_file_mb: 25, extra_fields: vec![] }
+        ZammadAccount {
+            name: String::new(),
+            url: String::new(),
+            folder: DEFAULT_FOLDER.into(),
+            queries: vec![],
+            sync_on_start: true,
+            sync_hours: 1,
+            margin_days: 1,
+            ask_above: 2000,
+            max_file_mb: 25,
+            extra_fields: vec![],
+            user_id_field: String::new(),
+            own_id_property: String::new(),
+        }
     }
 }
 

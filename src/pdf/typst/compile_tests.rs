@@ -1,11 +1,12 @@
 use super::export::export as export_with;
 use super::fonts::Selection;
+use super::reads::Reads;
 use super::template;
 use test_dir::TestDir;
 
 /// A note through Typst in the default fonts.
 fn export(text: &str, template: &template::Template, bib: Option<&str>, dir: &std::path::Path) -> Result<super::compile::Compiled, Vec<String>> {
-    export_with(text, template, bib, dir, &Selection::default(), None)
+    export_with(text, template, bib, dir, &Reads { root: dir, web: &[], cancel: None }, &Selection::default(), None)
 }
 
 const BIB: &str = "@book{knuth84,\n  author = {Donald E. Knuth},\n  title = {The TeXbook},\n  publisher = {Addison-Wesley},\n  year = {1984},\n}\n";
@@ -132,7 +133,7 @@ fn typ_003_the_article_and_the_slides_template_compile_and_a_bad_source_gives_th
         assert!(done.pdf.starts_with(b"%PDF-"), "{}", t.id);
     }
     // a package of Typst Universe is not fetched: the compile says so
-    let errors = super::compile::pdf("#import \"@preview/none:0.1.0\": x\n".into(), Default::default(), &[], None).err().expect("an error");
+    let errors = super::compile::pdf("#import \"@preview/none:0.1.0\": x\n".into(), Default::default(), &[], None, None).err().expect("an error");
     assert!(!errors.is_empty());
 }
 
@@ -190,14 +191,14 @@ fn typ_011_a_template_of_the_catalogue_is_imported_from_the_store_and_without_it
     );
     // not installed: the compiler does not find the package
     let empty = Store::new(dir.path().join("empty"));
-    let errors = export_with(note, template, None, dir.path(), &Selection::default(), Some(&empty)).err().expect("an error");
+    let errors = export_with(note, template, None, dir.path(), &Reads { root: dir.path(), web: &[], cancel: None }, &Selection::default(), Some(&empty)).err().expect("an error");
     assert!(errors.iter().any(|e| e.contains("not found") || e.contains("fixture-thesis")), "{errors:?}");
-    let errors = export_with(note, template, None, dir.path(), &Selection::default(), None).err().expect("an error without a store");
+    let errors = export_with(note, template, None, dir.path(), &Reads { root: dir.path(), web: &[], cancel: None }, &Selection::default(), None).err().expect("an error without a store");
     assert!(!errors.is_empty());
     // installed through the store: the same note compiles with the package's function
     let store = Store::new(dir.path().join("store"));
     store.install(&entry, &Fake::new(archive), &std::sync::atomic::AtomicBool::new(false)).unwrap_or_else(|e| panic!("{e}"));
-    let done = export_with(note, template, None, dir.path(), &Selection::default(), Some(&store)).unwrap_or_else(|e| panic!("{e:?}"));
+    let done = export_with(note, template, None, dir.path(), &Reads { root: dir.path(), web: &[], cancel: None }, &Selection::default(), Some(&store)).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(done.pdf.starts_with(b"%PDF-") && done.warnings.is_empty(), "{:?}", done.warnings);
     // the message of an export of a template that is not installed names the button
     let said = super::packages::not_installed(&entry);
@@ -219,7 +220,7 @@ fn typ_010_an_archive_of_the_registry_with_dot_slash_names_installs_and_compiles
     store.install(&entry, &Fake::new(archive), &std::sync::atomic::AtomicBool::new(false)).unwrap_or_else(|why| panic!("{why}"));
     assert!(store.installed(&entry) && store.dir(&entry.package).join("lib.typ").is_file());
     let note = "---\ntitle: Dots\nauthor: Ada Lovelace\nmatriculation: 1\n---\n# Dots\n\n## One\n\nText.\n";
-    let done = export_with(note, entry.template(), None, dir.path(), &Selection::default(), Some(&store)).unwrap_or_else(|why| panic!("{why:?}"));
+    let done = export_with(note, entry.template(), None, dir.path(), &Reads { root: dir.path(), web: &[], cancel: None }, &Selection::default(), Some(&store)).unwrap_or_else(|why| panic!("{why:?}"));
     assert!(done.pdf.starts_with(b"%PDF-"));
 }
 
@@ -231,4 +232,26 @@ fn sync_099_a_picture_that_is_an_lfs_pointer_stops_the_typst_export_and_says_wha
     let errors = export("# T\n\n![[plot.png|The plot]]\n", &template::THESIS, None, dir.path()).err().expect("refused");
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].contains("“plot.png” is not downloaded (3 MB)") && errors[0].contains("download it in Shale"), "{errors:?}");
+}
+
+// spec: SEC-089
+#[test]
+fn sec_089_a_cancel_stops_the_wait_for_the_compile() {
+    let cancel = crate::busy::Cancel::default();
+    cancel.cancel();
+    let errors = super::compile::pdf("= A\n".into(), Default::default(), &[], None, Some(&cancel)).err().expect("cancelled");
+    assert_eq!(errors, [crate::pdf::export::CANCELLED]);
+    // without a cancel the same document is made
+    assert!(super::compile::pdf("= A\n".into(), Default::default(), &[], None, None).is_ok());
+}
+
+// spec: SEC-089
+#[test]
+fn sec_089_a_compile_that_takes_longer_than_its_limit_fails_instead_of_hanging() {
+    // 10^8 steps of a loop: Typst cannot be interrupted, so the export stops waiting and the thread ends by itself later
+    let source = "#for i in range(10000) { for j in range(10000) { } }\n";
+    let started = std::time::Instant::now();
+    let errors = super::compile::pdf_within(source.into(), Default::default(), &[], None, None, std::time::Duration::from_millis(300)).err().expect("too long");
+    assert!(errors[0].contains("took longer"), "{errors:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "the wait ended at the limit, not when the compile did: {:?}", started.elapsed());
 }

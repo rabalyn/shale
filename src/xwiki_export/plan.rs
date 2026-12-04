@@ -99,7 +99,7 @@ impl Resolver for PlanResolver<'_> {
             return None;
         }
         let abs = self.vault.abs(&rel);
-        if let Some(why) = files::active_content(&abs, false) {
+        if let Some(why) = files::active_content(&abs) {
             self.warnings.push(format!("{target} is not pushed: {why}"));
             return None;
         }

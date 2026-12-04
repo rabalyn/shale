@@ -684,6 +684,7 @@ and a drawing have no Typst choice.
   so the books of their own share the one at the end (a key that two of their `.bib` files define differently is an error that
   names it), and a link `[[Note]]` to another note of the book jumps to its chapter (a link to a note outside the book prints its text). From the command line:
   `shale export pdf Thesis -o thesis.pdf --engine typst`.
+- **What the Typst export leaves out, with a warning.** Only pictures of the vault itself are printed (a picture outside the vault, or one reached through a link, is left out), and from the web only those Shale fetched itself (and no PDF or SVG file from outside the vault); a picture over 64 MB is left out too. Only links to `http`, `https`, `mailto`, `tel` and places in the document are links in the PDF: any other address (a `file:` address, a path, `javascript:`) prints its link text. A compile that takes more than 60 seconds stops with an error, and Cancel stops the wait.
 - The release is about 33 MB larger because Typst is built in; the decision is in the Typst record
   (ADR-0053).
 

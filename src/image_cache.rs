@@ -77,7 +77,7 @@ pub(crate) fn fetch(dir: &Path, url: &str) -> Result<PathBuf, String> {
     let ext = sniff(&data).ok_or("not a picture")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{:016x}.{ext}", fnv(url)));
-    crate::fsutil::write_atomic(&path, &data).map_err(|e| e.to_string())?;
+    crate::fsutil::write_atomic_follow(&path, &data).map_err(|e| e.to_string())?;
     Ok(path)
 }
 

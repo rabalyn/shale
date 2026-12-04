@@ -135,25 +135,32 @@ fn split_date(title: &str) -> (&str, &str) {
 /// Save `data` as a file called `name` in the vault-relative folder `dir` (made when needed): a
 /// portable name, a taken name gets a number and nothing is overwritten (ADDON-013, DATA-013),
 /// never through a link (SEC-047), never a note (SEC-041). With `replace` (a re-import, ADDON-012) a
-/// file of that name is replaced instead of numbered. Returns the vault-relative path.
+/// file of that name is replaced instead of numbered. The file comes from a server (a mail, a calendar, a
+/// post), so a type that does not open at once gets the harmless suffix and the file is marked as downloaded
+/// (SEC-091). Returns the vault-relative path.
 pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> io::Result<PathBuf> {
     let abs = root.join(dir);
     crate::vault::write_path(root, &abs)?;
     std::fs::create_dir_all(&abs)?;
-    let clean = crate::media::outside_file_name(name);
+    let clean = crate::media::outside_file_name(&crate::opener::remote_file_name(name));
     let safe = crate::markdown::link_safe_name(if clean.is_empty() { "file" } else { &clean });
     // room for a number: the whole name stays within the portable limit
     let portable = crate::fsutil::portable_name(&safe, crate::fsutil::MADE_NAME_MAX - 8);
     let portable = if portable.trim().is_empty() { "file".to_string() } else { portable };
     if replace {
         crate::fsutil::write_atomic_in(root, &abs.join(&portable), data)?;
+        let _ = crate::opener::mark_downloaded(&abs.join(&portable), None);
         return Ok(dir.join(&portable));
     }
     for _ in 0..10_000 {
         let free = layout::free_name(&abs, &portable, false);
         match crate::fsutil::create_new(&abs.join(&free), data) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            r => return r.map(|_| dir.join(free)),
+            r => {
+                r?;
+                let _ = crate::opener::mark_downloaded(&abs.join(&free), None);
+                return Ok(dir.join(free));
+            }
         }
     }
     Err(io::Error::other("no free name for the file"))

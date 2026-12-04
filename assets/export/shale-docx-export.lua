@@ -384,6 +384,15 @@ local function vet_image(img)
   return pandoc.Str(words)
 end
 
+-- SEC-095: a link goes to a web, mail or phone address or to a place in the file (`#…`); a link to a file, a share, a
+-- script or any other scheme is only its words, so the Word file holds no hyperlink that Word would open as such
+local function vet_link(link)
+  -- control characters and spaces are no part of a scheme (a tab inside `javascript:` is ignored by the reader)
+  local t = (link.target:gsub('[%c%s]', '')):lower()
+  if t:find('^https?:') or t:find('^mailto:') or t:find('^tel:') or t:find('^#') then return nil end
+  return link.content
+end
+
 -- the title block the import writes (IMP-042, IMP-046): a centred `#` heading at the very top, with an
 -- italic line below it, becomes Word's Title and Subtitle
 local function title(doc)
@@ -418,4 +427,5 @@ return {
   {Inlines = inlines},
   {Blocks = blocks},
   {Image = vet_image},
+  {Link = vet_link},
 }

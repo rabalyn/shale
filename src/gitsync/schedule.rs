@@ -47,6 +47,11 @@ impl ShaleApp {
             ctx.request_repaint_after(interval.saturating_sub(self.sync.last_start.map(|t| t.elapsed()).unwrap_or_default()).max(Duration::from_secs(1)));
             return;
         }
+        // a repository whose risky settings changed since it was trusted is not known any more: ask again (SEC-084)
+        if git::is_repo(&root) && git::known::answer_is_stale(&root) {
+            self.ask_about_repo(root);
+            return;
+        }
         if !git::uses_repo(&root) || self.git_version().is_none() {
             self.sync.last_start = Some(Instant::now());
             return;

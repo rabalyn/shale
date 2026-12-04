@@ -86,7 +86,7 @@ pub struct LinkAssist {
     /// Esc was pressed for the suggestions starting at this byte
     ac_dismissed: Option<usize>,
     pub(crate) ac_sel: usize,
-    ac_items: Vec<(String, bool)>,
+    pub(crate) ac_items: Vec<(String, bool)>,
     /// for each item of the list: the block that has no ID yet and gets one when the item is picked (LINK-009)
     ac_new: Vec<Option<NewBlock>>,
     /// what the list shows for each item (the people list shows names, not link texts)
@@ -742,15 +742,22 @@ impl LinkAssist {
                 .filter_map(|f| markdown::fuzzy_score(&pq, &f.display_name()).map(|s| (s, f.display_name(), f.rel.clone())))
                 .collect();
             items.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            // that the other record of a contact exists (ZAM-066): after the name, in the list only
+            let views = crate::contacts::contact_view::of_vault(vault);
+            let mut suffixes: Vec<String> = Vec::new();
             for (_, name, rel) in items.into_iter().take(8) {
                 let link = crate::import::people::link_to(vault, &rel);
                 list.push((link.trim_start_matches("[[").trim_end_matches("]]").to_string(), true));
                 labels.push(name);
+                suffixes.push(views.suffix(&rel));
             }
             let qt = pq.trim();
             if !qt.is_empty() && !labels.iter().any(|n| crate::vault::name_key(n) == crate::vault::name_key(qt)) {
                 list.push((markdown::link_safe_name(qt), false));
                 labels.push(format!("＋ New contact “{}” in {}", markdown::link_safe_name(qt), self.people_dir.trim().trim_matches('/')));
+            }
+            for (label, suffix) in labels.iter_mut().zip(suffixes) {
+                label.push_str(&suffix);
             }
         } else {
             let embed = self.ac_start.is_some_and(|st| st >= 3 && open.get(..st - 2).is_some_and(|t| t.ends_with('!')));

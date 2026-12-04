@@ -1088,7 +1088,7 @@ mod tests {
             ("Mail/Old mail.md", "---\ntype: email\n---\nan older mail without the mark\n"),
             ("Mail/Old event.md", "---\ntype: event\nstart: 2026-12-02 10:00\n---\nan older event without the mark\n"),
             ("Zammad-Tickets/T1.md", "ticket\n"),
-            ("Chat/a/room/2026-11-03.md", "chat\n"),
+            ("addons/Chat/a/room/2026-11-03.md", "chat\n"),
             ("Adressbuch/Ada.md", "ada\n"),
         ] {
             let f = dir.join(name);
@@ -1122,7 +1122,7 @@ mod tests {
             ("addons/Zammad-Tickets/2026/12/T1.md", "ticket\n"),
             ("addons/Clips/2026/12/Clip.md", "a clip\n"),
             ("addons/Mail/2026/12/Plain.md", "a note with no mark in a source folder\n"),
-            ("Chat/b/room/2026-11-04.md", "an old chat, not moved yet\n"),
+            ("Zammad-Tickets/b/2026-11-04.md", "an old ticket, not moved yet\n"),
         ] {
             let f = dir.join(name);
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
@@ -1134,14 +1134,14 @@ mod tests {
         v.set_source_folders(&crate::source_folders::unlinked_folders(&vdata, &config));
         let mut t: Vec<String> = note_hits(&v, &Query::sidebar("orphan")).into_iter().map(|h| h.title).collect();
         t.sort();
-        assert_eq!(t, ["Ada", "Own"], "below the addons folder and the old chat folder leave; the people folder's note stays");
+        assert_eq!(t, ["Ada", "Own"], "below the addons folder and the old ticket folder leave; the people folder's note stays");
         // another addons folder from the setting is the one that counts
         let mut vdata = vdata;
         vdata.settings.addons_folder = "Sources".into();
         v.set_source_folders(&crate::source_folders::unlinked_folders(&vdata, &config));
         let mut t: Vec<String> = note_hits(&v, &Query::sidebar("orphan")).into_iter().map(|h| h.title).collect();
         t.sort();
-        assert_eq!(t.len(), 6, "{t:?}: with `Sources` as the addons folder, `addons/` is the person's own folder; the old chat folder still leaves");
+        assert_eq!(t.len(), 6, "{t:?}: with `Sources` as the addons folder, `addons/` is the person's own folder; the old ticket folder still leaves");
     }
 
     // spec: QUERY-005

@@ -2076,12 +2076,12 @@ pub const CANCELLED: &str = "The export was cancelled";
 
 /// The note through Typst (TYP-004); a build without the feature says so.
 #[cfg(feature = "typst")]
-fn typst_export(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions) -> Result<Made, String> {
-    crate::pdf::typst::export::export_note(vault, rel, text, opts)
+fn typst_export(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, cancel: Option<&Cancel>) -> Result<Made, String> {
+    crate::pdf::typst::export::export_note(vault, rel, text, opts, cancel)
 }
 
 #[cfg(not(feature = "typst"))]
-fn typst_export(_: &Vault, _: &Path, _: &str, _: &ExportOptions) -> Result<Made, String> {
+fn typst_export(_: &Vault, _: &Path, _: &str, _: &ExportOptions, _: Option<&Cancel>) -> Result<Made, String> {
     Err("This build of Shale has no Typst engine".to_string())
 }
 
@@ -2091,7 +2091,7 @@ pub fn export_note_until(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpt
     let _flow = tracing::info_span!("flow.pdf_export", peer = "export").entered();
     // the engine Typst (TYP-004): its own writer and compile, in this process
     if opts.typst.is_some() {
-        return typst_export(vault, rel, text, opts);
+        return typst_export(vault, rel, text, opts, cancel);
     }
     // the paper always has Shale's colours, whatever the theme of the window (CFG-061, PDF-007)
     theme::with_palette(theme::Palette::shale(), || export_note_in_shale(vault, rel, text, opts, cancel))

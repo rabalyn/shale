@@ -61,6 +61,26 @@ fn sec_060_the_policy_file_is_sealed_and_read_from_its_start() {
     assert_eq!(seals, libc::F_SEAL_SEAL | libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_WRITE);
 }
 
+// spec: SEC-060
+#[test]
+fn sec_060_only_a_sealed_file_is_taken_as_the_policy() {
+    use std::os::fd::AsRawFd;
+    let wire = Wire::of(&Policy::default(), None);
+    let sealed = payload(&wire).unwrap();
+    assert!(ensure_sealed(sealed.as_raw_fd()).is_ok());
+    // a memfd that can still be written, and a plain file, are refused
+    // SAFETY: `memfd_create` is given a NUL-terminated name and flags
+    let raw = unsafe { libc::memfd_create(c"shale-test".as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING) };
+    assert!(raw >= 0);
+    // SAFETY: `memfd_create` returned a new descriptor that nothing else owns
+    let open = unsafe { std::os::fd::OwnedFd::from_raw_fd(raw) };
+    assert!(ensure_sealed(open.as_raw_fd()).is_err(), "an unsealed memfd");
+    let dir = test_dir::TestDir::new("confine-seal");
+    let file = std::fs::File::create(dir.join("policy.json")).unwrap();
+    assert!(ensure_sealed(file.as_raw_fd()).is_err(), "a plain file has no seals");
+    assert!(ensure_sealed(-1).is_err(), "a descriptor that is not open");
+}
+
 /// Every `.rs` file below `dir`.
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap().flatten() {

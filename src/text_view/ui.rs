@@ -67,7 +67,6 @@ impl crate::app::ShaleApp {
     pub(crate) fn text_view(&mut self, ui: &mut Ui, rel: PathBuf) {
         let Some(vault) = &self.vault else { return };
         let abs = vault.abs(&rel);
-        let root = vault.root.clone();
         let size = (self.fonts.editor().rendered.size * 0.9).round();
         let loaded = file::cached(&abs);
         let tab = self.text_tabs.entry(rel.clone()).or_default();
@@ -101,9 +100,7 @@ impl crate::app::ShaleApp {
             rows(ui, text, &spans, size, tab.scroll_to.take());
         }
         if open_program {
-            if let Err(e) = crate::opener::open_vault_file(&abs, &root) {
-                self.toast(e);
-            }
+            self.open_in_program(&abs);
         }
     }
 }

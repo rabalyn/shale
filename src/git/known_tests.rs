@@ -2,7 +2,12 @@
 
 use super::tests::Env;
 use super::{is_repo, known, uses_repo};
+use std::ffi::OsStr;
 use std::path::Path;
+
+macro_rules! args {
+    ($($a:expr),* $(,)?) => { &[$(AsRef::<OsStr>::as_ref(&$a)),*] };
+}
 
 fn init(env: &Env, dir: &Path) {
     assert!(std::process::Command::new("git").arg("-C").arg(dir).args(["init", "--quiet"]).envs(env.git.env.iter().cloned()).status().unwrap().success());
@@ -93,4 +98,74 @@ fn sync_076_a_dot_git_file_is_known_with_the_folder_it_points_to() {
     std::fs::write(bad.join(".git"), "gitdir: nowhere\n").unwrap();
     assert!(known::trust(&bad).is_err());
     assert!(!known::is_known(&bad));
+}
+
+// spec: SEC-084
+#[test]
+fn sec_084_trust_is_lost_when_a_risky_key_is_added_and_kept_after_a_harmless_change() {
+    let env = Env::new("sec-080-trust");
+    let v = env.folder("vault");
+    init(&env, &v);
+    known::trust(&v).unwrap();
+    let config = v.join(".git").join("config");
+    let before = std::fs::read_to_string(&config).unwrap();
+    // a harmless change keeps the trust
+    std::fs::write(&config, format!("{before}[user]\n\tname = x\n[remote \"origin\"]\n\turl = https://example.com/a.git\n")).unwrap();
+    assert!(known::is_known(&v) && known::is_trusted(&v) && uses_repo(&v));
+    assert!(env.git.run(&v, args!["rev-parse", "--git-dir"]).unwrap().ok);
+    // a key that makes git start a program: no run, and the question again
+    std::fs::write(&config, format!("{before}[core]\n\tsshCommand = other-ssh\n")).unwrap();
+    assert!(!known::is_trusted(&v) && !known::is_known(&v) && !uses_repo(&v), "the vault is asked about again");
+    let e = env.git.run(&v, args!["status"]).unwrap_err();
+    assert!(e.contains("changed since you trusted"), "{e}");
+    // the person answers again: this is the configuration that is trusted now
+    known::trust(&v).unwrap();
+    assert!(known::is_trusted(&v) && env.git.run(&v, args!["status"]).is_ok());
+    // what Shale writes itself is no change
+    env.git.ok(&v, args!["config", "core.sshCommand", "third-ssh"]).unwrap();
+    assert!(known::is_trusted(&v) && env.git.run(&v, args!["status"]).unwrap().ok);
+    // the answer "don't use it" does not depend on the settings
+    known::distrust(&v).unwrap();
+    std::fs::write(&config, format!("{before}[core]\n\tfsmonitor = x\n")).unwrap();
+    assert!(known::is_known(&v) && !known::is_trusted(&v));
+}
+
+// spec: SEC-084
+#[test]
+fn sec_084_a_record_without_a_digest_asks_again() {
+    let env = Env::new("sec-080-old-record");
+    let v = env.folder("vault");
+    init(&env, &v);
+    known::trust(&v).unwrap();
+    let strip = |v: &Path| {
+        let (path, _) = known::who(v).unwrap();
+        let file = known::entry_file(&path).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert!(json.as_object_mut().unwrap().remove("risk").is_some(), "the record holds a digest");
+        std::fs::write(&file, json.to_string()).unwrap();
+    };
+    strip(&v);
+    assert!(!known::is_known(&v) && !known::is_trusted(&v), "a record from before the digest counts as changed");
+    assert!(env.git.run(&v, args!["status"]).unwrap_err().contains("changed since you trusted"));
+    known::trust(&v).unwrap();
+    assert!(known::is_trusted(&v));
+    // an old "don't use it" is still an answer
+    known::distrust(&v).unwrap();
+    strip(&v);
+    assert!(known::is_known(&v) && !known::is_trusted(&v));
+}
+
+// spec: SEC-083
+#[test]
+fn sec_083_git_gets_a_path_without_empty_or_relative_entries() {
+    let mut env = Env::new("sec-079-path");
+    let v = env.folder("vault");
+    let good = env.folder("bin");
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    let mut dirty = good.clone().into_os_string();
+    dirty.push(format!("{sep}{sep}.{sep}bin{sep}"));
+    env.git.env.push(("PATH".into(), dirty));
+    let cmd = env.git.command(&v, args!["status"]);
+    let path = cmd.get_envs().find(|(k, _)| *k == "PATH").and_then(|(_, v)| v).expect("PATH is set").to_os_string();
+    assert_eq!(std::env::split_paths(&path).collect::<Vec<_>>(), vec![good]);
 }
