@@ -125,7 +125,7 @@ fn zam_061_a_note_is_in_the_month_of_the_users_creation_and_one_that_the_person_
     assert!(!Book::open(&root, BOOK, "Other").any());
 }
 
-// spec: ZAM-061, ADDON-010, ADDON-013
+// spec: ZAM-061, ZAM-056, ADDON-010, ADDON-013
 #[test]
 fn zam_061_a_user_without_a_creation_time_goes_to_the_month_it_is_first_written_in_and_a_taken_name_gets_a_number() {
     let dir = test_dir::TestDir::new("zammad-people");
