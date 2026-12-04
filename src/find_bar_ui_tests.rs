@@ -14,7 +14,7 @@ pub(crate) struct Fx {
     pub(crate) hl: Headless,
     _dir: test_dir::TestDir,
     /// Holds the sync tree lock, so the autosave stamps nothing into the buffer in the middle of a test.
-    _tree: Option<crate::gitsync::TreeGuard>,
+    _tree: Option<crate::git::TreeGuard>,
 }
 
 impl Fx {

@@ -14,9 +14,9 @@
 
 use super::{unix_now, ShaleApp};
 use crate::busy::{self, Key};
-use crate::gitsync::history::thin;
-use crate::gitsync::history::{self, Deleted, HistoryConfig, Outcome, Reason, Repo, Request, Schedule, Version};
-use crate::gitsync::{Git, Options};
+use crate::git::history::thin;
+use crate::git::history::{self, Deleted, HistoryConfig, Outcome, Reason, Repo, Request, Schedule, Version};
+use crate::git::{Git, Options};
 use crate::history::compare::Loaded;
 use crate::history::state::{Changes, Data, DeletedList, Panel};
 use crate::vault::rel_to_string;

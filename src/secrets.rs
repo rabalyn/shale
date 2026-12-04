@@ -469,7 +469,7 @@ pub fn paperless_secret(server: &str) -> Option<Secret> {
 // ---------------------------------------------------------------- git tokens (the sync wizard)
 
 /// The personal access token for a git server and user name, from the keyring (SYNC-053). `server`
-/// is `https://host[:port]` (`gitsync::credentials::server_key`). Without a keyring: None.
+/// is `https://host[:port]` (`git::credentials::server_key`). Without a keyring: None.
 pub fn git_token(server: &str, user: &str) -> Option<Secret> {
     backend::lookup(GIT, server, user)
 }

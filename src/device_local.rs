@@ -53,7 +53,7 @@ pub fn place(root: &Path, synced: bool, base: &Path) -> Option<String> {
         register(root, None);
         return None;
     }
-    let id = match crate::gitsync::history::ensure_vault_id(root) {
+    let id = match crate::git::history::ensure_vault_id(root) {
         Ok(i) => i,
         Err(e) => {
             register(root, None);
@@ -193,7 +193,7 @@ mod tests {
     fn a_synced_vault_keeps_state_and_undo_outside_under_its_id_and_the_settings_stay() {
         let (root, base) = (tmp("synced-v"), tmp("synced-b"));
         assert_eq!(place(&root, true, &base), None);
-        let id = crate::gitsync::history::vault_id(&root).expect("the vault got an ID");
+        let id = crate::git::history::vault_id(&root).expect("the vault got an ID");
         assert_eq!(local_dir(&root), base.join(&id));
         assert_eq!(VaultData::state_path(&root), base.join(&id).join("state.json"));
         let (mut d, problems) = VaultData::load(&root);
@@ -219,7 +219,7 @@ mod tests {
         put(&root.join(".shale/undo/bbbb.json"), "u2");
         put(&root.join(".shale/settings.json"), "{}");
         put(&root.join("note.md"), "text");
-        let id = crate::gitsync::history::ensure_vault_id(&root).unwrap();
+        let id = crate::git::history::ensure_vault_id(&root).unwrap();
         // a file the outside folder has already wins, the one in the vault is dropped
         put(&base.join(&id).join("undo/bbbb.json"), "newer");
         assert_eq!(place(&root, true, &base), None);
@@ -248,7 +248,7 @@ mod tests {
         let (base_a, base_b) = (tmp("two-base-a"), tmp("two-base-b"));
         assert_eq!(place(&a, true, &base_a), None);
         // the ID file is synced to the other device
-        put(&b.join(crate::gitsync::history::ID_FILE), &std::fs::read_to_string(a.join(crate::gitsync::history::ID_FILE)).unwrap());
+        put(&b.join(crate::git::history::ID_FILE), &std::fs::read_to_string(a.join(crate::git::history::ID_FILE)).unwrap());
         assert_eq!(place(&b, true, &base_b), None);
         let (mut da, mut db) = (VaultData::load(&a).0, VaultData::load(&b).0);
         da.state.recent_tags = vec!["from-a".into()];

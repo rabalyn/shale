@@ -994,7 +994,7 @@ impl ShaleApp {
                 calendars: calendar_dir.clone(),
                 calendar_trash: crate::calendar::store::default_trash_dir(),
                 recovery: recovery_root.clone(),
-                history: crate::gitsync::history::default_root(),
+                history: crate::git::history::default_root(),
                 cleanup_file: crate::data_usage::cleanup::default_path(),
                 typst_packages: crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("typst-packages"),
                 zammad_state: crate::zammad::state::dir(),
@@ -1034,7 +1034,7 @@ impl ShaleApp {
             vdata: crate::vault_state::VaultData::default(),
             history: Default::default(),
             thread: Default::default(),
-            sync: sync::SyncState::with_managed(crate::gitsync::install_ui::ManagedState::new(persist, &tag)),
+            sync: sync::SyncState::with_managed(crate::git::install_ui::ManagedState::new(persist, &tag)),
             vault: None,
             vault_load: vault_load::VaultLoad::new(persist.then(crate::instance::default_dir)),
             vault_lock: None,
@@ -1082,7 +1082,14 @@ impl ShaleApp {
             },
             zammad: Default::default(),
             // (a window that keeps nothing starts no add-on, and the helpers it lists are those next to the program)
-            addons_app: crate::extension::app::AddonsApp::real(if persist { crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir) } else { crate::userdirs::temp_dir().join("shale-addons-unsaved") }),
+            addons_app: {
+                let addons = crate::extension::app::AddonsApp::real(if persist { crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir) } else { crate::userdirs::temp_dir().join("shale-addons-unsaved") });
+                // only the app itself makes the sections of its add-ons the ones the settings file is written with (EXT-089)
+                if persist {
+                    crate::addon_settings::publish(addons.settings.registry());
+                }
+                addons
+            },
             dms: Default::default(),
             chat: crate::chat::state::ChatState::new().with_real(persist),
             ctx: None,
@@ -1387,7 +1394,7 @@ impl ShaleApp {
     /// over the per-vault fields of the old global config (CFG-008).
     fn load_vault_data(&mut self, root: &Path) {
         // before the state is read: a synced vault keeps it outside the folder (NET-016)
-        let synced = !crate::gitsync::detect::detect_real(root).is_empty();
+        let synced = !crate::git::detect::detect_real(root).is_empty();
         let mut problems: Vec<String> = crate::device_local::place(root, synced, &crate::device_local::default_base()).into_iter().collect();
         let sweep_root = root.to_path_buf();
         crate::jobs::run(move || crate::device_local::sweep(&sweep_root, std::time::SystemTime::now()), |_| {});

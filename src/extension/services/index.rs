@@ -330,7 +330,7 @@ mod tests {
 
     fn sync<R: std::io::Read, W: std::io::Write>(host: &mut FakeHost<R, W>, ix: &mut Index) -> usize {
         host.received.clear();
-        let params = SyncParams { account: "a".into(), collection: "inbox".into(), token: ix.token("a", "inbox").map(str::to_string) };
+        let params = SyncParams { account: "a".into(), collection: "inbox".into(), token: ix.token("a", "inbox").map(str::to_string), ..SyncParams::default() };
         host.call(methods::SYNC, params).unwrap();
         let incoming: Vec<Incoming> = host.changes().into_iter().map(Incoming::Changes).collect();
         ix.absorb(&incoming)

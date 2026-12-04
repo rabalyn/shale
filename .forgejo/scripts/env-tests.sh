@@ -2,7 +2,7 @@
 # The CI job "env-tests" (DEV-005, CALENV-004): runs the real-server suites of the CalDAV and mail
 # test environments and the LuaLaTeX suite of the TeX environment (TEX-020). The fourth suite, `forgejo_env`
 # (SYNC-066), runs the sync wizard's server path against a real Forgejo (`tests/forgejo-env/`): `suites` names it
-# for `src/gitsync/wizard/`, `src/gitsync/credentials.rs`, `src/gitsync/lfs.rs`, `src/site_export/publish` (the publish of a vault, SITE-062), `tests/forgejo-env/` and `tests/askpass`; `run` starts
+# for `src/git/host/`, `src/gitsync/wizard/`, `src/git/credentials.rs`, `src/git/lfs.rs`, `src/site_export/publish` (the publish of a vault, SITE-062), `tests/forgejo-env/` and `tests/askpass`; `run` starts
 # the Forgejo stack for it (SHALE_FORGEJO_ENV_SH) and takes it down again. The sixth suite, `matrix_env` (CHAT-240), signs in to
 # the real Matrix test stack on the homelab (Synapse, MAS, Keycloak; ADR-0045): it needs NO podman stack, only the LAN and the
 # variables of `matrix-env.env`, which `run` sources from `/etc/shale-test/` (the CI job container) or `~/.config/shale-test/`
@@ -149,7 +149,7 @@ case "${1:-}" in
     if printf '%s\n' "$files" | grep -Eq '^(src/calendar/|tests/caldav-env/)'; then out="$out calendar::env_tests"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/mail|tests/mail-env/)'; then out="$out mail_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/pdf/tex|assets/tex/|tests/tex-env/)'; then out="$out tex_env"; fi
-    if printf '%s\n' "$files" | grep -Eq '^(src/gitsync/wizard/|src/gitsync/credentials\.rs|src/gitsync/lfs\.rs|src/site_export/publish|tests/forgejo-env/|tests/askpass)'; then out="$out forgejo_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(src/git/host/|src/gitsync/wizard/|src/git/credentials\.rs|src/git/lfs\.rs|src/site_export/publish|tests/forgejo-env/|tests/askpass)'; then out="$out forgejo_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/netshare_env_tests\.rs|src/fsutil\.rs|src/vault\.rs|tests/smb-env/)'; then out="$out smb_fuse_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(extension/|tests/ext-env/|scripts/extension-crx\.mjs)'; then out="$out extension_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/matrix/|tools/matrix-seed/|Cargo\.lock$)'; then out="$out matrix_env"; fi

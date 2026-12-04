@@ -274,11 +274,11 @@ fn purge_section(ui: &mut Ui, st: &mut ChatState, archive: &mut ArchiveSettings,
         theme::hint(ui, "Shale shows what it will rewrite and asks before every run. Your other devices follow when they sync; their unsynced work is kept.");
     } else {
         ui.label("Also purge deleted chat messages from the synced history (rewrites history and force-pushes): off");
-        theme::hint(ui, format!("To turn it on type: {}", crate::gitsync::purge::PHRASE));
+        theme::hint(ui, format!("To turn it on type: {}", crate::git::purge::PHRASE));
         ui.horizontal(|ui| {
             let r = ui.add(eframe::egui::TextEdit::singleline(&mut st.archive.purge_typed).desired_width(300.0));
             rects.push(("archive-purge-typed".into(), r.rect));
-            let ok = st.archive.purge_typed.trim() == crate::gitsync::purge::PHRASE;
+            let ok = st.archive.purge_typed.trim() == crate::git::purge::PHRASE;
             let b = ui.add_enabled(ok, eframe::egui::Button::new("Turn on"));
             rects.push(("archive-purge-on".into(), b.rect));
             if b.clicked() {
@@ -300,7 +300,7 @@ fn purge_section(ui: &mut Ui, st: &mut ChatState, archive: &mut ArchiveSettings,
     if let Some(s) = &archive.purge_status {
         theme::hint(ui, s.as_str());
     }
-    theme::hint(ui, crate::gitsync::purge::LIMITS);
+    theme::hint(ui, crate::git::purge::LIMITS);
 }
 
 /// What Settings → Matrix edits of the archive: the folder, and the files of the automatic archive (CHAT-420).

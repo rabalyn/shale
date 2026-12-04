@@ -10,7 +10,7 @@ use std::path::Path;
 
 /// The thesis set imported into the vault `v`, and read from it.
 pub(super) fn import_thesis(v: &Path) -> (super::import::Imported, SetInfo) {
-    let req = Request { vault: v.to_path_buf(), what: What::Thesis, engine: None, tree: crate::gitsync::TreeLock::default(), tree_wait: std::time::Duration::from_millis(200) };
+    let req = Request { vault: v.to_path_buf(), what: What::Thesis, engine: None, tree: crate::git::TreeLock::default(), tree_wait: std::time::Duration::from_millis(200) };
     let got = import(&req, &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the import failed: {e}"));
     let set = scan(v).into_iter().find(|e| e.id == "thesis").expect("the set thesis").info.unwrap_or_else(|e| panic!("{e}"));
     (got, set)

@@ -1,5 +1,5 @@
 //! The policies of git on the vault's repositories (SEC-060, SEC-B13): what the local and the remote operations read,
-//! write and connect to (pure, on every system). The real git against the kernel is in `gitsync/confine_tests.rs`.
+//! write and connect to (pure, on every system). The real git against the kernel is in `git/confine_tests.rs`.
 
 use super::*;
 use crate::sandbox::Env;

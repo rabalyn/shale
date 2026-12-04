@@ -42,7 +42,7 @@ fn site_001_a_vault_with_no_chosen_note_writes_the_hello_world_page_and_nothing_
     assert!(super::plan::HELLO_GUIDE.starts_with("https://github.com/rabalyn/shale/blob/main/docs/userguide/") && !super::plan::HELLO_GUIDE.contains(' '));
     // nothing of the vault, its notes or this computer is in any file of the tree (SITE-010)
     let all = everything(&e);
-    for secret in ["Plan", "Nothing is tagged", f.root.to_str().unwrap(), &crate::gitsync::host_name(), "shale-site-s001"] {
+    for secret in ["Plan", "Nothing is tagged", f.root.to_str().unwrap(), &crate::git::host_name(), "shale-site-s001"] {
         assert!(!all.contains(secret), "{secret:?} is in the site");
     }
     assert!(text(&e, "hugo.toml").starts_with("title = \"Shale site\""));
@@ -285,8 +285,8 @@ fn site_005_temp_and_sync_debris_is_never_written() {
 #[test]
 fn sync_099_a_picture_or_pdf_that_is_an_lfs_pointer_is_not_written_to_the_site_and_the_export_warns() {
     let f = Fixture::with("s099", "\"all_notes\": true", &[("Plan.md", "![[ptr.png]] [the file](ptr.pdf) ![[ok.png]]\n")]);
-    f.bytes("ptr.png", crate::gitsync::lfs::test_pointer(4_000_000).as_bytes());
-    f.bytes("ptr.pdf", crate::gitsync::lfs::test_pointer(2_000_000).as_bytes());
+    f.bytes("ptr.png", crate::git::lfs::test_pointer(4_000_000).as_bytes());
+    f.bytes("ptr.pdf", crate::git::lfs::test_pointer(2_000_000).as_bytes());
     f.bytes("ok.png", b"png");
     let e = f.export();
     assert_eq!(e.media, ["static/media/files/ok.png"], "only the real file is written");

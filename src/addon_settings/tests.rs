@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 
 pub(crate) fn field(name: &str, kind: Kind, default: Value) -> Field {
-    Field { name: name.into(), kind, default, description: format!("The {name} of the extension.") }
+    Field { name: name.into(), label: String::new(), kind, default, description: format!("The {name} of the extension.") }
 }
 
 /// The section of an extension `mail-extra` with one field of each kind.

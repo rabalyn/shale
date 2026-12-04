@@ -51,7 +51,7 @@ impl Remote {
             let path = rest.strip_prefix('/').filter(|p| p.as_bytes().get(1) == Some(&b':')).unwrap_or(rest);
             return if rest.is_empty() || path.contains('%') { Remote::Unknown } else { Remote::Local(PathBuf::from(path)) };
         }
-        if crate::gitsync::is_folder_path(url) {
+        if crate::git::is_folder_path(url) {
             return Remote::Local(PathBuf::from(url));
         }
         if let Some((scheme, rest)) = url.split_once("://") {
@@ -357,7 +357,7 @@ pub fn remote(run: &GitRun, remote: &Remote) -> Policy {
 /// Shale that started git for the token there), the socket that `SSH_AUTH_SOCK` names (the person's ssh-agent) and the
 /// sockets of the name lookup (it has the network).
 fn remote_sockets(run: &GitRun) -> Vec<PathBuf> {
-    let askpass = crate::gitsync::askpass_channel::root().ok();
+    let askpass = crate::git::askpass_channel::root().ok();
     let agent = run.env("SSH_AUTH_SOCK").map(PathBuf::from).filter(|p| p.is_absolute());
     askpass.into_iter().chain(agent).chain(crate::sandbox::curl::resolver_sockets()).collect()
 }

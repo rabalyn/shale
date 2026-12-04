@@ -4,8 +4,8 @@
 
 use super::ShaleApp;
 use crate::busy::{self, Key};
-use crate::gitsync::ignore::{self, Doc, Exposure, Preview, Sources};
-use crate::gitsync::{self, guard};
+use crate::git::ignore::{self, Doc, Exposure, Preview, Sources};
+use crate::git::{self, guard};
 use crate::theme;
 use crate::vault::rel_to_string;
 use eframe::egui::{self, Ui};
@@ -122,7 +122,7 @@ impl ShaleApp {
         }
     }
 
-    fn ignore_job(&mut self, label: &str, work: impl FnOnce(&gitsync::Git, &Path) -> Done + Send + 'static) {
+    fn ignore_job(&mut self, label: &str, work: impl FnOnce(&git::Git, &Path) -> Done + Send + 'static) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let git = self.sync.git.clone();
         let ctx = self.ctx.clone();

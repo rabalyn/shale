@@ -1,8 +1,9 @@
 //! EXT-075 (#1044, ADR-0056 decision d): no add-on module of the `shale` binary uses another add-on
 //! module. The test reads the sources of `src/`, finds every `crate::<path>` (also inside `use
 //! crate::{...}` groups) and checks, for each file that belongs to an add-on, that no path names
-//! a module of another add-on. A use *of* an add-on by the core (the app, the settings, the git
-//! service) is not checked here: the core may know its add-ons until they leave the binary.
+//! a module of another add-on. A use *of* an add-on by the core (the app, the settings) is not checked
+//! here: the core may know its add-ons until they leave the binary. The one exception is the core git
+//! service, which names no add-on at all (EXT-093).
 //!
 //! One list, [`ADDONS`], is the map of the add-ons-to-be (spec row EXT-075). A use of the core by
 //! an add-on is free; a share between two add-ons goes into a core module.
@@ -15,8 +16,9 @@ use std::path::{Path, PathBuf};
 /// - Matrix and the chat code are one add-on: the chat views draw what the Matrix backend gives.
 /// - Of the calendar, only the CalDAV source is an add-on (`dav`, its keyring side, its tests);
 ///   the `.ics` store and the month, week and day views are core.
-/// - git (`gitsync`) is core for now, the history purge stays in the core (EXT-070): the next step
-///   of #1044 splits the git sync add-on out of it.
+/// - git itself (`git`: running git, file history, ignore rules, LFS, the lock, credentials, trust,
+///   install and detect, the hosts' API, the history purge) is core (EXT-070); the git sync add-on
+///   (`gitsync`: the sync cycle, its schedule and action, the wizard, move in and out) stands on it (EXT-071, EXT-093).
 /// - Typst (`pdf::typst`) and the LaTeX templates (`pdf::tex`) are the engines; the PDF export
 ///   around them is core.
 const ADDONS: &[(&str, &[&str])] = &[
@@ -26,6 +28,7 @@ const ADDONS: &[(&str, &[&str])] = &[
     ("social", &["social"]),
     ("zammad", &["zammad"]),
     ("paperless", &["dms"]),
+    ("git-sync", &["gitsync"]),
     ("site-publish", &["site_export"]),
     ("xwiki-export", &["xwiki_export", "xwiki_env_tests"]),
     ("dokuwiki-import", &["dokuwiki_import"]),
@@ -198,4 +201,63 @@ fn ext_075_no_add_on_module_uses_another_add_on() {
         found.extend(cross_uses(&rel, &std::fs::read_to_string(&p).unwrap()));
     }
     assert!(found.is_empty(), "an add-on uses another add-on; move what they share into the core (EXT-073):\n{}", found.join("\n"));
+}
+
+/// The paths of a file of the core git service (`git.rs`, `git/`) that name a module of any add-on, as
+/// `"<file>: the core git service uses the add-on <name>: crate::..."`. Nothing for any other file.
+fn core_git_uses(rel: &str, text: &str) -> Vec<String> {
+    let module = module_of(rel);
+    if module.first() != Some(&"git") {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for path in crate_paths(&code(text)) {
+        let p: Vec<&str> = path.iter().map(String::as_str).collect();
+        if let Some(addon) = addon_of(&p) {
+            found.push(format!("{rel}: the core git service uses the add-on {addon}: crate::{}", p.join("::")));
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+// spec: EXT-093
+#[test]
+fn ext_093_the_scanner_finds_the_git_service_naming_an_add_on_and_site_publish_naming_git_sync() {
+    let fixture = "use crate::chat::archive::notes::kind_of;\nuse crate::{zammad::account, history::Reason};\nlet p = crate::gitsync::wizard::CONNECT;\nuse crate::git::history;\nuse crate::registry;\n// crate::mail::x in a comment\n";
+    assert_eq!(
+        core_git_uses("git/purge.rs", fixture),
+        [
+            "git/purge.rs: the core git service uses the add-on git-sync: crate::gitsync::wizard::CONNECT",
+            "git/purge.rs: the core git service uses the add-on matrix-chat: crate::chat::archive::notes::kind_of",
+            "git/purge.rs: the core git service uses the add-on zammad: crate::zammad::account",
+        ]
+    );
+    assert!(core_git_uses("git.rs", "use crate::mail::db;\n").len() == 1, "the file of the module is checked too");
+    assert!(core_git_uses("history/state.rs", fixture).is_empty(), "other core files are not checked");
+    assert!(core_git_uses("gitsync/wizard/ui.rs", fixture).is_empty(), "the add-on is not the core git service");
+    // site publish is an add-on of its own: it may not use git sync, only the core git API
+    let found = cross_uses("site_export/publish.rs", "use crate::git::{self, Git};\nuse crate::gitsync::wizard::diagnose;\n");
+    assert_eq!(found, ["site_export/publish.rs: the add-on site-publish uses the add-on git-sync: crate::gitsync::wizard::diagnose"]);
+    // and git sync stands on the core git API: it may name the core, not another add-on
+    assert!(cross_uses("gitsync/wizard/ui.rs", "use crate::git::history;\nuse crate::app::ShaleApp;\n").is_empty());
+    assert_eq!(cross_uses("gitsync/wizard/ui.rs", "use crate::site_export::publish;\n").len(), 1);
+}
+
+// spec: EXT-093
+#[test]
+fn ext_093_the_core_git_service_names_no_add_on() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    let mut found = Vec::new();
+    let mut seen = 0;
+    for p in files {
+        let rel = p.strip_prefix(&src).unwrap().components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
+        seen += usize::from(module_of(&rel).first() == Some(&"git"));
+        found.extend(core_git_uses(&rel, &std::fs::read_to_string(&p).unwrap()));
+    }
+    assert!(seen >= 40, "the files of the core git service are found ({seen})");
+    assert!(found.is_empty(), "the core git service names an add-on; register what it needs (EXT-092) or move it into the core:\n{}", found.join("\n"));
 }

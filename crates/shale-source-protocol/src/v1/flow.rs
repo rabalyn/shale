@@ -10,6 +10,12 @@ open_enum! {
         Password = "password",
         Number = "number",
         Checkbox = "checkbox",
+        /// A value kept by the host in the keyring and never in a file or sent to the add-on (EXT-104, feature
+        /// `account-schema`); in a manifest's account schema only.
+        Secret = "secret",
+        /// A list of records, each a row of fields of the other kinds (EXT-104, feature `account-schema`); in a
+        /// manifest's account schema only.
+        List = "list",
     }
 }
 
@@ -63,6 +69,17 @@ pub struct FlowAnswer {
     pub confirmed: bool,
 }
 
+/// The value that stands in a [`FlowAnswer`] for a password field or an OAuth `code` the host keeps in the keyring
+/// (EXT-094, feature `credential-stored`): `{"stored": true}`. The add-on never gets the secret itself.
+pub fn stored_marker() -> Value {
+    serde_json::json!({"stored": true})
+}
+
+/// Whether a value of a [`FlowAnswer`] is the [`stored_marker`].
+pub fn is_stored_marker(value: &Value) -> bool {
+    value.as_object().is_some_and(|o| o.len() == 1 && o.get("stored") == Some(&Value::Bool(true)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,5 +117,28 @@ mod tests {
         let a = FlowAnswer { values: Some(json!({"u": "ann"})), confirmed: true };
         assert_eq!(serde_json::from_str::<FlowAnswer>(&serde_json::to_string(&a).unwrap()).unwrap(), a);
         assert_eq!(serde_json::from_str::<FlowAnswer>("{}").unwrap(), FlowAnswer::default());
+    }
+
+    // spec: EXT-094
+    #[test]
+    fn ext_094_a_stored_credential_is_answered_with_a_marker_and_no_value() {
+        assert_eq!(stored_marker(), json!({"stored": true}));
+        assert!(is_stored_marker(&stored_marker()));
+        for other in [json!("hunter2"), json!({"stored": false}), json!({"stored": true, "value": "x"}), json!(null), json!(true)] {
+            assert!(!is_stored_marker(&other), "{other}");
+        }
+        let a = FlowAnswer { values: Some(json!({"url": "https://z.example", "token": stored_marker()})), confirmed: false };
+        let text = serde_json::to_string(&a).unwrap();
+        assert_eq!(serde_json::from_str::<FlowAnswer>(&text).unwrap(), a);
+        assert!(is_stored_marker(&a.values.as_ref().unwrap()["token"]));
+    }
+
+    // spec: EXT-104
+    #[test]
+    fn ext_104_the_secret_and_list_kinds_are_named_and_an_unknown_kind_is_other() {
+        assert_eq!((FieldKind::Secret.as_str(), FieldKind::List.as_str()), ("secret", "list"));
+        assert_eq!(serde_json::from_value::<FieldKind>(json!("secret")).unwrap(), FieldKind::Secret);
+        assert_eq!(serde_json::from_value::<FieldKind>(json!("list")).unwrap(), FieldKind::List);
+        assert_eq!(serde_json::from_value::<FieldKind>(json!("map")).unwrap(), FieldKind::Other("map".into()));
     }
 }

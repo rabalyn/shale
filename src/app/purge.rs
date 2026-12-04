@@ -5,8 +5,9 @@
 
 use super::ShaleApp;
 use crate::busy::{self, Key};
-use crate::gitsync::purge::{self, Assessment, Consent, Outcome};
-use crate::gitsync::{self, history, Git, Options, TreeLock};
+use crate::git::purge::{self, Assessment, Consent, Outcome};
+use crate::git::{history, Git, Options, TreeLock};
+use crate::gitsync;
 use eframe::egui;
 use std::path::Path;
 use std::sync::mpsc::TryRecvError;
@@ -179,8 +180,8 @@ impl ShaleApp {
 mod tests {
     use super::*;
     use crate::app::tests::test_app;
-    use crate::gitsync::history::{Reason, Request};
-    use crate::gitsync::purge::{Outcome, Redaction};
+    use crate::git::history::{Reason, Request};
+    use crate::git::purge::{Outcome, Redaction};
     use std::ffi::OsString;
     use std::path::PathBuf;
 

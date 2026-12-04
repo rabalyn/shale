@@ -8,7 +8,7 @@
 
 use super::env_tests::{go, run_ok, tip, vault, with_lfs};
 use super::*;
-use crate::gitsync::wizard::forgejo_env_tests::{make_token, server, unique, Stack, PORT};
+use crate::git::host::forgejo_fixture_tests::{make_token, server, unique, Stack, PORT};
 use crate::http_curl::{self, Account};
 use crate::secret::Secret;
 
@@ -121,7 +121,7 @@ fn forgejo_env_the_workflow_of_the_note_builds_the_published_branch_with_its_lfs
     let www = st.root.join("www");
     let _runner = Runner::start(&www);
     let (site, builder) = (unique("site"), unique("site-builder"));
-    crate::gitsync::wizard::api::create(&server(), &token, &site, "").unwrap();
+    crate::git::host::api::create(&server(), &token, &site, "").unwrap();
 
     // a vault with a note and a song is published; the song is an LFS file of the server
     let url = server().https_remote("shale", "shale", &site);
@@ -133,7 +133,7 @@ fn forgejo_env_the_workflow_of_the_note_builds_the_published_branch_with_its_lfs
     assert_eq!(first.summary.media, 1);
 
     // the builder repository: the note's workflow for these repositories, and the token that reads the site repository
-    crate::gitsync::wizard::api::create(&server(), &token, &builder, "").unwrap();
+    crate::git::host::api::create(&server(), &token, &builder, "").unwrap();
     let _gone = DropBuilder { token: token.clone(), repo: builder.clone() };
     let workflow = super::recipe_tests::fenced("yaml");
     assert!(workflow.contains("repository: me/site"), "the workflow of the note names the repository to change");

@@ -750,7 +750,7 @@ fn tex_015_the_missing_placeholder_of_a_picture_is_in_the_paper_red_of_missing_l
 // spec: SYNC-099
 #[test]
 fn sync_099_a_picture_or_pdf_that_is_an_lfs_pointer_is_not_downloaded_in_the_latex_and_never_its_text() {
-    let pointer = crate::gitsync::lfs::test_pointer(3_000_000);
+    let pointer = crate::git::lfs::test_pointer(3_000_000);
     let note = "## S\n![[photo.png]]\n![[plan.pdf]]\nA ![[photo.png]] icon\n";
     let files: [(&str, &[u8]); 2] = [("photo.png", pointer.as_bytes()), ("plan.pdf", pointer.as_bytes())];
     let out = doc_with(note, "pub", &ExportOptions::for_note(), &[("author", "A")], &files).unwrap();

@@ -10,7 +10,7 @@ use super::sets_ui::VaultRef;
 use super::setup::*;
 use super::writer::settings_default;
 use super::writer_tests::{temp_vault, tuda_set};
-use crate::gitsync::TreeLock;
+use crate::git::TreeLock;
 use std::path::Path;
 use std::time::Duration;
 

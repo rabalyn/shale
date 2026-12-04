@@ -7,7 +7,7 @@
 use super::anchor::anchor;
 use crate::app::ShaleApp;
 use crate::busy;
-use crate::gitsync::wizard::test_sync;
+use crate::git::host::test_sync;
 use crate::publish_rules::lists::Lists;
 use crate::site_export::job::{PUBLISH, PUBLISH_LOOK};
 use crate::site_export::publish::{self, local};
@@ -155,7 +155,7 @@ impl ShaleApp {
         anchor(ui, "publishing.url", |ui| {
             ui.label("Address of the publish repository");
             let r = ui.add(egui::TextEdit::singleline(typed).hint_text("https://git.example.org/me/site.git").desired_width(420.0));
-            if r.changed() && (typed.trim().is_empty() || crate::gitsync::check_url(typed).is_ok()) {
+            if r.changed() && (typed.trim().is_empty() || crate::git::check_url(typed).is_ok()) {
                 s.url = typed.trim().to_string();
                 changed = true;
             }

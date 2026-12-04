@@ -49,6 +49,13 @@ While an add-on is on, what it brings in shows up in the rest of Shale, whether 
 Switching an add-on off takes all of this out of the lists at once; your settings for it, its notifications in the list of recent ones
 and the record of its caches are kept and are there again when you switch it back on.
 
+# The settings of an add-on
+
+An add-on that has settings of its own shows them below the list, under **Settings of** and its name: a box for a yes or no, a number
+in a range, a text or a choice, each with a line that says what it does. A change is saved at once into the settings file, in the table
+`[addons.<id>]`, and the settings search finds a field by its name or by the line under it. If an add-on's list of settings is one Shale
+cannot show, the page says why and leaves what is written for it in the file as it is; nothing is lost.
+
 # When an add-on keeps stopping
 
 Shale starts an add-on again by itself, waiting a little longer each time. When it has stopped too often in a short time, Shale stops

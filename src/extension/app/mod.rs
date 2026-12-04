@@ -7,6 +7,7 @@
 //!   of EXT-031 or is refused with the reason.
 //! * [`page`]: the model of Settings → Add-ons: what the page lists, in words (EXT-087, EXT-039).
 //! * [`requires`]: the vault's `requires` list and the "needs add-on X" model (EXT-088, EXT-029).
+//! * [`settings`]: the settings sections of the installed add-ons, from their manifests (EXT-089, EXT-048).
 //! * [`grant`]: the write grant of an add-on in a vault, as the page shows it (EXT-033).
 //! * [`wired`]: what a running add-on reports (its index, notifications, long tasks and caches) reaches the search, the
 //!   notification bus, the busy list and the data usage, through registries that grow while the app runs (EXT-091).
@@ -20,6 +21,7 @@ pub mod requires;
 mod wired;
 
 pub use wired::Post;
+pub mod settings;
 
 #[cfg(test)]
 pub(crate) mod testkit;
@@ -143,11 +145,14 @@ pub struct AddonsApp {
     busy: Busy,
     /// The add-ons that saved tabs of the open vault asked for and that are not here (EXT-088).
     pub missing_views: BTreeSet<String>,
+    /// The settings sections of the installed add-ons (EXT-089).
+    pub settings: settings::Settings,
 }
 
 impl AddonsApp {
     pub fn new(env: Env) -> AddonsApp {
-        AddonsApp { env, hosts: BTreeMap::new(), wired: BTreeMap::new(), busy: Busy::default(), missing_views: BTreeSet::new() }
+        let settings = settings::Settings::load(env.installer.as_ref());
+        AddonsApp { env, hosts: BTreeMap::new(), wired: BTreeMap::new(), busy: Busy::default(), missing_views: BTreeSet::new(), settings }
     }
 
     /// The window's busy list: the long tasks that add-ons report are listed in it. Set before the first [`AddonsApp::pump`].

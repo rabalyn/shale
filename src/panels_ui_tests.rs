@@ -858,7 +858,7 @@ fn cfg_080_the_vault_tab_has_the_fonts_of_the_exports_and_says_what_each_value_c
     // the settings search finds it
     let keymap = crate::keys::Keymap::default();
     for query in ["fonts of the exports", "print-font", "typeface"] {
-        assert!(crate::settings::registry::search(query, &keymap).iter().any(|h| h.id == "vault.fonts"), "{query}");
+        assert!(crate::settings::registry::search(query, &keymap, &[]).iter().any(|h| h.id == "vault.fonts"), "{query}");
     }
 }
 
@@ -1449,7 +1449,7 @@ fn zam_012_the_zammad_tab_lists_the_accounts_with_their_last_result_says_where_t
         assert!(p.shows(Show::Modals, text), "{text}");
     }
     // the sync button waits for this computer to be the one; then it is there and the line says so
-    p.app.vdata.settings.zammad.sync_device = crate::gitsync::host_name();
+    p.app.vdata.settings.zammad.sync_device = crate::git::host_name();
     assert!(p.shows(Show::Modals, "This computer syncs the tickets of this vault, last at "));
     assert!(!p.shows(Show::Modals, "Sync on this computer"), "this computer is the one already");
     // a seed that waits for a yes

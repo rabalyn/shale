@@ -3,7 +3,7 @@
 //! sync before the answer.
 
 use super::ShaleApp;
-use crate::gitsync;
+use crate::git;
 use eframe::egui;
 use std::path::PathBuf;
 
@@ -11,7 +11,7 @@ use std::path::PathBuf;
 pub(crate) struct RepoAsk {
     pub root: PathBuf,
     /// What a look into the repository's files found (SEC-029): no git was started for it.
-    pub scan: gitsync::scan::Scan,
+    pub scan: git::scan::Scan,
     /// Esc or the ✕: the dialog is gone for now, there is still no sync, and the question comes
     /// again when the vault is opened next time.
     pub later: bool,
@@ -30,7 +30,7 @@ impl ShaleApp {
     pub(crate) fn ask_about_existing_repo(&mut self, known: bool) {
         self.sync.repo_ask = None;
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
-        if known && self.persist_config && gitsync::is_repo(&root) && !gitsync::known::is_known(&root) {
+        if known && self.persist_config && git::is_repo(&root) && !git::known::is_known(&root) {
             self.ask_about_repo(root);
         }
     }
@@ -38,7 +38,7 @@ impl ShaleApp {
     /// Ask about the repository of `root` now (also: the button in Settings → Sync for a
     /// repository that was not trusted).
     pub(crate) fn ask_about_repo(&mut self, root: PathBuf) {
-        let scan = gitsync::known::git_dir(&root).map(|d| gitsync::scan::scan(&d)).unwrap_or_default();
+        let scan = git::known::git_dir(&root).map(|d| git::scan::scan(&d)).unwrap_or_default();
         self.sync.repo_ask = Some(RepoAsk { root, scan, later: false });
     }
 
@@ -97,7 +97,7 @@ impl ShaleApp {
                         self.toast(e);
                     }
                 }
-                if let Err(e) = if dont { gitsync::known::distrust(&root) } else { gitsync::known::trust(&root) } {
+                if let Err(e) = if dont { git::known::distrust(&root) } else { git::known::trust(&root) } {
                     self.toast(format!("Could not remember the answer: {e}"));
                 }
                 if matches!(answer, Answer::Use) {

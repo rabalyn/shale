@@ -512,7 +512,7 @@ fn hist_018_a_made_up_history_has_a_version_per_step_an_hour_apart_ending_an_hou
 #[test]
 fn job_025_the_panel_shows_the_read_that_runs_as_a_task_with_a_spinner() {
     let mut w = W::new("job031-panel", WIDE);
-    let gate = crate::gitsync::hold_git(&mut w.t.app.sync.git, &w.t.root);
+    let gate = crate::git::hold_git(&mut w.t.app.sync.git, &w.t.root);
     w.t.app.history.panel = Default::default();
     w.frames(3);
     let task = w.t.app.busy.info(&HISTORY_QUERY).expect("the read of the list is a task");

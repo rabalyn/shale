@@ -2104,7 +2104,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   capabilities), what it may write into the open vault, a switch and its state, with **Start**, **Stop**, and a banner with **Retry** for one that keeps
   stopping (EXT-002). An add-on is off until switched on (`enabled_addons`), starts only when something asks for it, runs in the OS sandbox or is refused
   with the reason, and is stopped when it is switched off or idle. The vault records the add-ons it uses (`requires` in `.shale/settings.json`) and says
-  "needs add-on X" with an **Enable** button where one is missing or off; nothing installs or switches on without a click. User-facing text says
+  "needs add-on X" with an **Enable** button where one is missing or off; an add-on's own settings (the `settings_schema` of its manifest: a switch, a number in a range, a text, a choice) are drawn below the list with their descriptions, saved as `[addons.<id>]` and found by the settings search (#990, EXT-089); nothing installs or switches on without a click. User-facing text says
   "add-on" (the web clipper stays the "browser extension"). Not built yet: installing from the signed list (the rest of #1028), asking for the write
   grant (EXT-033) and the deep link `shale://source/<id>/…`.
 - **What a running add-on reports reaches the app** (#1027, EXT-091, EXT-014, EXT-015, EXT-016, EXT-021): every frame the window wires the add-ons that are on.

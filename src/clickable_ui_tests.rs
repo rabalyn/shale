@@ -325,17 +325,17 @@ fn lay_038_every_allow_listed_site_still_has_a_raw_clickable_label() {
 /// git of the computer, on what the look for git found (a job that ends at an unpredictable
 /// moment and moves the widgets below it) and on the vault, so the test sets all of them and the
 /// page has the same widgets on every machine.
-fn check_sync_page(scene: &str, git_missing: bool, detection: crate::gitsync::managed::Detection, managed_folder: bool, remote: Option<&str>, advanced: bool) {
-    use crate::gitsync::install_ui::ManagedState;
-    use crate::gitsync::managed::{managed_root, GitChoice};
-    use crate::gitsync::sources::{Platform, Sources};
+fn check_sync_page(scene: &str, git_missing: bool, detection: crate::git::managed::Detection, managed_folder: bool, remote: Option<&str>, advanced: bool) {
+    use crate::git::install_ui::ManagedState;
+    use crate::git::managed::{managed_root, GitChoice};
+    use crate::git::sources::{Platform, Sources};
     check(scene, |w| {
         let data = w.dir.join("data");
         if managed_folder {
             std::fs::create_dir_all(managed_root(&data)).unwrap();
         }
         if git_missing {
-            w.app.sync.git = crate::gitsync::Git { program: "/nonexistent/shale-no-git".into(), env: vec![] };
+            w.app.sync.git = crate::git::Git { program: "/nonexistent/shale-no-git".into(), env: vec![] };
         }
         w.app.sync.forget_git_version();
         let mut managed = ManagedState::for_test(data.clone(), Some(data.join("no-bin").into_os_string()), Sources::real(), Platform::new("linux", "x86_64"));
@@ -350,7 +350,7 @@ fn check_sync_page(scene: &str, git_missing: bool, detection: crate::gitsync::ma
 
 #[test]
 fn lay_038_the_sync_page_has_button_cursors_and_hover_looks_in_each_of_its_states() {
-    use crate::gitsync::managed::{Detection, Installed, ManagedInfo, Origin, Part};
+    use crate::git::managed::{Detection, Installed, ManagedInfo, Origin, Part};
     let found = |git: &str| Detection { system_git: Some(git.into()), system_lfs: None, managed: None, git_in_use: Some((git.into(), Origin::System)), lfs_in_use: None };
     let none = Detection { system_git: None, system_lfs: None, managed: None, git_in_use: None, lfs_in_use: None };
     let part = Part { tag: "v2.56.1".into(), version: "2.56.1".into(), program: "bin/git".into(), path: vec!["bin".into()] };

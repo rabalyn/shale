@@ -78,6 +78,29 @@ impl Hello {
     }
 }
 
+/// The feature names of protocol 1.1 (#1020, EXT-094 to EXT-105). Each announces additive v1 changes (EXT-004,
+/// EXT-006): a side that does not list a name does not use what it announces, and the other side does not expect it.
+pub mod feature {
+    /// The manifest's `note_layout`, `layout` in `vault/propose` (and the counts of its result), and the zone as a
+    /// POSIX TZ rule in the sync params (EXT-095, EXT-096, EXT-097, EXT-098, EXT-099, EXT-101).
+    pub const VAULT_LAYOUT: &str = "vault-layout";
+    /// `usage` with `retention`, `usage/prune`, `vault/list` and `vault/retire` (EXT-102).
+    pub const VAULT_RETIRE: &str = "vault-retire";
+    /// `vault/state` and the opaque vault id in the sync params (EXT-103).
+    pub const VAULT_STATE: &str = "vault-state";
+    /// `to_blob` in `http/request` and the `blob` of its answer (EXT-101).
+    pub const HTTP_BLOB: &str = "http-blob";
+    /// The manifest's `credential` and the `{"stored": true}` answer of a sign-in field (EXT-094).
+    pub const CREDENTIAL_STORED: &str = "credential-stored";
+    /// The manifest's `account_schema`, with the `secret` and `list` field kinds (EXT-104).
+    pub const ACCOUNT_SCHEMA: &str = "account-schema";
+    /// `confirmed` in the sync params and `needs_confirm` in its result (EXT-105).
+    pub const SYNC_CONFIRM: &str = "sync-confirm";
+
+    /// Every feature of 1.1, in the order of the rows.
+    pub const V1_1: [&str; 7] = [CREDENTIAL_STORED, VAULT_LAYOUT, HTTP_BLOB, VAULT_RETIRE, VAULT_STATE, ACCOUNT_SCHEMA, SYNC_CONFIRM];
+}
+
 /// Whether a feature name is experimental (`x-`, EXT-007). Refusing one outside a dev build is the host's job.
 pub fn is_experimental(feature: &str) -> bool {
     feature.starts_with("x-")
@@ -136,6 +159,7 @@ pub fn negotiate(local: &Hello, remote: &Hello) -> Result<Negotiated, NoCommonMa
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::validate::Validate;
 
     fn hello(versions: &[(u32, u32)], features: &[&str]) -> Hello {
         Hello::new(versions.iter().map(|(a, b)| ProtocolVersion::new(*a, *b)).collect(), features)
@@ -181,6 +205,23 @@ mod tests {
         assert_eq!(h2.protocol, vec![ProtocolVersion::new(1, 2)]);
         assert!(h2.features.is_empty());
         assert_eq!(h2.extension.unwrap().manifest_hash, "");
+    }
+
+    // spec: EXT-094, EXT-095, EXT-101, EXT-102, EXT-103, EXT-104, EXT-105
+    #[test]
+    fn ext_094_the_features_of_1_1_are_plain_names_in_a_hello_and_negotiate_by_intersection() {
+        assert_eq!(feature::V1_1, ["credential-stored", "vault-layout", "http-blob", "vault-retire", "vault-state", "account-schema", "sync-confirm"]);
+        for f in feature::V1_1 {
+            assert!(!is_experimental(f), "{f}");
+        }
+        let ours = Hello::new(vec![ProtocolVersion::new(1, 1)], &feature::V1_1);
+        ours.validate().unwrap();
+        let theirs = Hello::new(vec![ProtocolVersion::new(1, 1)], &[feature::VAULT_LAYOUT, feature::HTTP_BLOB, "x-other"]);
+        let n = negotiate(&ours, &theirs).unwrap();
+        assert!(n.has(feature::VAULT_LAYOUT) && n.has(feature::HTTP_BLOB));
+        assert!(!n.has(feature::VAULT_RETIRE) && !n.has(feature::SYNC_CONFIRM), "a feature the other side does not list is not used");
+        let old = Hello::new(vec![ProtocolVersion::new(1, 0)], &[]);
+        assert!(negotiate(&ours, &old).unwrap().features.is_empty(), "a 1.0 side agrees on none of them");
     }
 
     #[test]

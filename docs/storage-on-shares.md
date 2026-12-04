@@ -101,7 +101,7 @@ notes needs seconds per scan on SMB; the window no longer waits for it.
 
 ## 4. Locks
 
-*Code*: the **vault tree lock** (`gitsync::TreeLock`, SYNC-013) is an in-process mutex, not a file lock: it
+*Code*: the **vault tree lock** (`git::TreeLock`, SYNC-013) is an in-process mutex, not a file lock: it
 orders the window against the sync thread of the same process and does not work or fail on any file system. The
 **instance lock** (`<data folder>/shale/instance.lock`, DATA-012, `fsutil::try_lock_file`: `flock`, `LockFileEx`)
 is in the local data folder; if the home folder is on NFS it is a lock on NFS: Linux implements `flock` on NFS as a
@@ -189,7 +189,7 @@ I did **not** corrupt a repository on purpose in a test: the Syncthing pair coul
 demonstration of a documented failure, not new information, and git's own documentation, Dropbox's and
 Nextcloud's support pages all warn against it. The verdict stands: **local-only history keeps its repository
 outside the vault** (`<data folder>/shale/history/<vault-id>`, separate git-dir), and only sync with a server keeps
-`.git` inside the vault, on a folder no cloud client syncs. The detection of #469 (`gitsync/detect.rs`, SYNC-059…SYNC-063)
+`.git` inside the vault, on a folder no cloud client syncs. The detection of #469 (`git/detect.rs`, SYNC-059…SYNC-063)
 warns when a vault with `.git` is in such a folder, and moves the repository out when the vault has no server.
 
 ## SMB through rclone FUSE (rootless stand-in, not the kernel client)
@@ -272,7 +272,7 @@ container anyway. `nfs_env_storage_checks` stays ignored, with that reason in it
 
 ## Inputs for #471 and #469
 
-(Both are built: #471 as the file history, #469 as `gitsync/detect.rs` and the wizard, which use exactly these lists.)
+(Both are built: #471 as the file history, #469 as `git/detect.rs` and the wizard, which use exactly these lists.)
 
 **File-system type strings** (for the detection of network folders, warning only):
 

@@ -13,7 +13,7 @@ use super::sets_env_tests::{cached_archive, mounted_root, patient, request};
 use super::sets_ui::{Slot, VaultRef};
 use super::settings_ui::TexState;
 use super::setup::*;
-use crate::gitsync::TreeLock;
+use crate::git::TreeLock;
 use crate::vault::Vault;
 
 fn detection(engine: Engine) -> Detection {

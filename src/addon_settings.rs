@@ -11,15 +11,24 @@
 //! its range is moved to the nearest end, the same leniency every other setting has (CFG-004), and
 //! every field is described in the file like the settings of the core (CFG-009).
 //!
-//! Shale itself registers no section (its settings are typed fields of `Config`); an extension
-//! host registers the sections of the extensions it runs. Nothing starts an extension yet
-//! (EXT-001), so this whole module is built by the tests only (`main.rs`), and the app writes the
-//! tables of `addons` as it read them, without a section. When a host runs, the module becomes part
-//! of the app and the manifest's `settings_schema` is turned into a section there.
+//! Shale itself registers no section (its settings are typed fields of `Config`); the add-on state
+//! of the window (`extension::app`) registers the section of each installed add-on whose manifest
+//! has a `settings_schema`, converted by [`schema::section_of`] (EXT-089), and publishes the
+//! registry ([`publish`]) so that the settings file is written with it. A schema that cannot be
+//! expressed is refused with the reason and the add-on has no section; its table is kept as it was.
 
 use crate::registry::{Error, Key, Registry};
 use serde_json::{Map, Value};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
+
+pub mod schema;
+
+/// The name of add-on `id` as the page shows it: the id with a capital letter and spaces (`git-sync` is "Git sync").
+pub fn name_of(id: &str) -> String {
+    let spaced = id.replace(['-', '_'], " ");
+    let mut chars = spaced.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
 
 /// What a field holds.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,6 +49,8 @@ pub enum Kind {
 pub struct Field {
     /// 1 to 48 characters of `a-z`, `0-9`, `-` and `_`, starting with a letter or digit
     pub name: String,
+    /// What the Settings tab and its search call the field; empty: the name with spaces and a capital letter
+    pub label: String,
     pub kind: Kind,
     pub default: Value,
     /// what the comment above the setting in the file says
@@ -72,7 +83,7 @@ pub struct Section {
 impl Section {
     /// A section of the addon `addon`; a field name that is not valid or is there twice, a default that
     /// does not fit its kind, a range that is empty, a choice without words or a missing description is refused.
-    pub fn new(addon: &str, description: &str, fields: Vec<Field>) -> Result<Section, Error> {
+    pub fn new(addon: &str, description: &str, mut fields: Vec<Field>) -> Result<Section, Error> {
         let key = Key::new(addon, "settings")?;
         if description.is_empty() || fields.is_empty() {
             return Err(Error::Refused(format!("{key} needs a description and a field.")));
@@ -101,6 +112,11 @@ impl Section {
                 return bad("has a default that does not fit it");
             }
         }
+        for f in &mut fields {
+            if f.label.is_empty() {
+                f.label = name_of(&f.name);
+            }
+        }
         Ok(Section { key, description: description.to_string(), fields })
     }
 }
@@ -112,10 +128,18 @@ pub fn register(reg: &mut Registry<Section>, section: Section) -> Result<(), Err
     Ok(())
 }
 
-/// The registered sections: none are built in.
-pub fn sections() -> &'static Registry<Section> {
-    static SECTIONS: OnceLock<Registry<Section>> = OnceLock::new();
-    SECTIONS.get_or_init(Registry::new)
+static LIVE: Mutex<Option<Arc<Registry<Section>>>> = Mutex::new(None);
+
+/// The registered sections: none are built in, the add-on state of the window publishes the ones of the installed add-ons.
+pub fn sections() -> Arc<Registry<Section>> {
+    LIVE.lock().ok().and_then(|g| g.clone()).unwrap_or_default()
+}
+
+/// Make `reg` the registered sections: what the settings file is written with from now on.
+pub fn publish(reg: Registry<Section>) {
+    if let Ok(mut live) = LIVE.lock() {
+        *live = Some(Arc::new(reg));
+    }
 }
 
 /// What the settings file says about the setting at `path` (`addons`, `addons.<id>` or

@@ -1,7 +1,8 @@
 //! The decisions of the personal-data check stay on the device (SITE-093, SYNC-006).
 
-use super::tests::{write, Env};
-use super::*;
+use crate::git::tests::{write, Env};
+use crate::git::*;
+use crate::gitsync::{sync, Report};
 
 fn sync_with(env: &Env, v: &std::path::Path, o: &Options) -> Report {
     sync(&env.git, v, o, &TreeLock::default()).unwrap()

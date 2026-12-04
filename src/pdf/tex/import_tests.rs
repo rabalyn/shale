@@ -12,7 +12,7 @@ mod fake {
     use super::super::sets::{scan, Language, LogoStatus, Source};
     use super::super::sets_tests::vault;
     use super::*;
-    use crate::gitsync::TreeLock;
+    use crate::git::TreeLock;
     use crate::pdf::tex::compile_tests::fake::{script, Fake};
     use crate::unpack_tests::{tar_entry, tar_gz, z, zip};
     use std::time::Duration;
@@ -619,7 +619,7 @@ fn tex_110_plain_templates_without_class_or_package_are_imported_with_the_images
     use super::install::Handle;
     use super::sets::sets_root;
     use super::sets_tests::vault;
-    use crate::gitsync::TreeLock;
+    use crate::git::TreeLock;
     use std::time::Duration;
     let src = vault("imp-plain-src");
     let put = |rel: &str, bytes: &[u8]| {

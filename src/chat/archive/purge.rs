@@ -6,13 +6,13 @@
 //! - the **undo steps** of the note are dropped (open buffers and `.shale/undo/`),
 //! - the copies of the note and of the file in **`.trash/`** are scrubbed the same way,
 //! - the **clipboard** is emptied when it holds the text (best effort),
-//! - the deletion is queued for the **file history and the git history** (`gitsync::purge`, CHAT-446…CHAT-449): there
+//! - the deletion is queued for the **file history and the git history** (`git::purge`, CHAT-446…CHAT-449): there
 //!   it is a note path, an event id and file paths, never the text.
 
 use super::render::{self, anchor};
 use super::{transcript, NoteIo};
-use crate::gitsync::holding;
-use crate::gitsync::purge::{self, Redaction};
+use crate::git::holding;
+use crate::git::purge::{self, Redaction};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(script.commands(), vec![ChatCommand::Delete { room: DEV.into(), item: victim.event_id.clone(), reason: Some("oops".into()) }]);
         // nothing is purged by the click: the note is as it was, nothing is queued, the archive has nothing to look at
         assert_eq!(std::fs::read_to_string(v.root.join(&note)).unwrap(), before);
-        assert!(crate::gitsync::purge::pending(&NoteIo::purge_store(&v).unwrap()).is_empty() && !st.archive.follow.busy());
+        assert!(crate::git::purge::pending(&NoteIo::purge_store(&v).unwrap()).is_empty() && !st.archive.follow.busy());
         // a refusal (the sync brings no redaction) leaves the archive alone too
         script.push(ChatUpdate::DeleteFailed { room: DEV.into(), item: victim.event_id.clone(), why: "no right".into() });
         st.poll();
@@ -285,6 +285,6 @@ mod tests {
         super::super::follow::apply(&mut v, &entry, &[gone]).unwrap();
         let after = std::fs::read_to_string(v.root.join(&note)).unwrap();
         assert!(after.contains("*Message deleted*") && !after.contains("Back from lunch") && after.contains("Merged"), "{after}");
-        assert_eq!(crate::gitsync::purge::pending(&NoteIo::purge_store(&v).unwrap()).len(), 1, "queued for the history (CHAT-446)");
+        assert_eq!(crate::git::purge::pending(&NoteIo::purge_store(&v).unwrap()).len(), 1, "queued for the history (CHAT-446)");
     }
 }

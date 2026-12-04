@@ -1,5 +1,6 @@
 //! Notifications, task progress and cache usage (EXT-014, EXT-015, EXT-016).
 
+use crate::validate::{check_id, fail, Validate, ValidationError};
 use serde::{Deserialize, Serialize};
 
 open_enum! {
@@ -44,12 +45,56 @@ pub struct Usage {
     pub id: String,
     pub label: String,
     pub bytes: u64,
+    /// The cache has a retention setting the host's cleanup drives with `usage/prune` (feature `vault-retire`, EXT-102).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retention: bool,
 }
 
 /// The params of `usage/clear`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageClear {
     pub id: String,
+}
+
+open_enum! {
+    /// What the host's scheduled cleanup asks an add-on to do with items older than the horizon (ZAM-046).
+    PruneAction {
+        Delete = "delete",
+        Anonymize = "anonymize",
+    }
+}
+
+/// The most months a retention may be set to (ZAM-046: 1 to 120).
+pub const MAX_RETENTION_MONTHS: u32 = 120;
+
+/// The params of `usage/prune` (feature `vault-retire`, EXT-102): the add-on decides which items are older than
+/// `months` and carries it out through `vault/retire`; the host never names an item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsagePrune {
+    pub id: String,
+    pub months: u32,
+    pub action: PruneAction,
+}
+
+/// The result of `usage/prune`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsagePruned {
+    /// How many items the add-on retired.
+    #[serde(default)]
+    pub retired: u64,
+}
+
+impl Validate for UsagePrune {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_id("usage.id", &self.id)?;
+        if !(1..=MAX_RETENTION_MONTHS).contains(&self.months) {
+            return Err(fail("usage.months", format!("is not between 1 and {MAX_RETENTION_MONTHS}")));
+        }
+        if let PruneAction::Other(a) = &self.action {
+            return Err(fail("usage.action", format!("{a:?} is not an action of this protocol version")));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -89,9 +134,38 @@ mod tests {
 
     #[test]
     fn ext_016_usage_round_trips() {
-        let u = vec![Usage { id: "thumbs".into(), label: "Thumbnails".into(), bytes: 1 << 40 }];
+        let u = vec![Usage { id: "thumbs".into(), label: "Thumbnails".into(), bytes: 1 << 40, retention: false }];
         assert_eq!(serde_json::from_str::<Vec<Usage>>(&serde_json::to_string(&u).unwrap()).unwrap(), u);
         let c = UsageClear { id: "thumbs".into() };
         assert_eq!(serde_json::from_value::<UsageClear>(serde_json::to_value(&c).unwrap()).unwrap(), c);
+    }
+
+    // spec: EXT-102
+    #[test]
+    fn ext_102_usage_says_whether_it_has_a_retention_and_prune_names_months_and_action() {
+        let u = Usage { id: "tickets".into(), label: "Tickets".into(), bytes: 5, retention: true };
+        let v = serde_json::to_value(&u).unwrap();
+        assert_eq!(v["retention"], json!(true));
+        assert_eq!(serde_json::from_value::<Usage>(v).unwrap(), u);
+        let old = Usage { retention: false, ..u };
+        assert!(serde_json::to_value(&old).unwrap().get("retention").is_none(), "a 1.0 usage is unchanged on the wire");
+        assert!(!serde_json::from_value::<Usage>(json!({"id": "i", "label": "l", "bytes": 1})).unwrap().retention);
+        let p = UsagePrune { id: "tickets".into(), months: 6, action: PruneAction::Anonymize };
+        assert_eq!(serde_json::to_value(&p).unwrap(), json!({"id": "tickets", "months": 6, "action": "anonymize"}));
+        assert_eq!(serde_json::from_value::<UsagePrune>(serde_json::to_value(&p).unwrap()).unwrap(), p);
+        assert_eq!(serde_json::from_value::<UsagePrune>(json!({"id": "i", "months": 1, "action": "shred"})).unwrap().action, PruneAction::Other("shred".into()));
+        assert_eq!(serde_json::from_value::<UsagePruned>(json!({"future": 1})).unwrap(), UsagePruned::default());
+        assert_eq!(serde_json::from_value::<UsagePruned>(serde_json::to_value(UsagePruned { retired: 3 }).unwrap()).unwrap().retired, 3);
+    }
+
+    // spec: EXT-102
+    #[test]
+    fn ext_102_a_prune_is_checked() {
+        let ok = UsagePrune { id: "t".into(), months: 120, action: PruneAction::Delete };
+        ok.validate().unwrap();
+        assert_eq!(UsagePrune { months: 0, ..ok.clone() }.validate().unwrap_err().field, "usage.months");
+        assert!(UsagePrune { months: 121, ..ok.clone() }.validate().is_err());
+        assert!(UsagePrune { id: String::new(), ..ok.clone() }.validate().is_err());
+        assert_eq!(UsagePrune { action: PruneAction::Other("x".into()), ..ok }.validate().unwrap_err().field, "usage.action");
     }
 }

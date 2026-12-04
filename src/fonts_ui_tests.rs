@@ -401,7 +401,7 @@ fn dev_055_dropping_the_fixture_ends_the_jobs_before_its_folder_goes() {
     let mut f = F::new("leak");
     let dir = f._dir.to_path_buf();
     f.hl.settle(&mut f.app);
-    std::fs::remove_file(dir.join(crate::gitsync::history::ID_FILE)).unwrap();
+    std::fs::remove_file(dir.join(crate::git::history::ID_FILE)).unwrap();
     let note = std::fs::read_dir(&dir).unwrap().flatten().map(|e| PathBuf::from(e.file_name())).find(|p| p.extension().is_some_and(|e| e == "md")).expect("a note in the demo vault");
     f.app.history.note_saved(&note);
     f.frames(1);

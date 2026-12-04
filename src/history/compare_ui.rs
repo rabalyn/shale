@@ -6,7 +6,7 @@ use super::labels::{day_time, source_label};
 use super::state::{Changes, Data, Mode};
 use crate::app::ShaleApp;
 use crate::clickable::ComboBoxPointer;
-use crate::gitsync::history::Version;
+use crate::git::history::Version;
 use crate::theme;
 use eframe::egui::{self, text::LayoutJob, Align, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, TextFormat, Ui, Vec2};
 
@@ -32,7 +32,7 @@ impl ShaleApp {
         let versions = std::mem::take(&mut self.history.panel.versions);
         ch.rects.clear();
         let now = crate::time::now();
-        let this_device = crate::gitsync::host_name();
+        let this_device = crate::git::host_name();
         let dark = self.cfg.dark_canvas;
         let title = title_of(&ch, &versions, now);
         let mut asked: Vec<Do> = vec![];

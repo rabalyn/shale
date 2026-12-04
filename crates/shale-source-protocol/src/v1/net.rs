@@ -3,6 +3,8 @@
 //! or a token, in either direction, and a request that sets a header with a login (`Authorization`, `Cookie`,
 //! `Proxy-Authorization`) is refused by the host.
 
+use super::model::BlobHandle;
+use crate::validate::{check_id, check_len, check_text, fail, Validate, ValidationError, MAX_SMALL_LIST, MAX_TEXT};
 use serde::{Deserialize, Serialize};
 
 open_enum! {
@@ -84,6 +86,42 @@ pub struct HttpRequest {
     /// Follow a redirect (the host checks each address against the grant); default true.
     #[serde(default = "follow_by_default")]
     pub follow: bool,
+    /// Feature `http-blob` (EXT-101): the host puts the answer's body in its spool and answers with a `blob` instead of
+    /// the bytes; the host refuses a body over the cap. No file travels in a message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub to_blob: bool,
+}
+
+/// The longest request body, in bytes.
+pub const MAX_HTTP_BODY: usize = 512 * 1024;
+
+impl Validate for HttpRequest {
+    /// Shape and size only; the grant, the credentials and the headers that carry a login are the host's checks.
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_id("http.account", &self.account)?;
+        if self.method.is_empty() || !self.method.bytes().all(|b| b.is_ascii_alphabetic()) || self.method.len() > 16 {
+            return Err(fail("http.method", "is not a method name"));
+        }
+        if self.url.is_empty() {
+            return Err(fail("http.url", "is empty"));
+        }
+        if self.url.chars().any(char::is_control) {
+            return Err(fail("http.url", "has a control character"));
+        }
+        check_text("http.url", &self.url, MAX_TEXT)?;
+        check_len("http.headers", self.headers.len(), MAX_SMALL_LIST)?;
+        for h in &self.headers {
+            check_id("http.headers.name", &h.name)?;
+            check_text("http.headers.value", &h.value, MAX_TEXT)?;
+            if h.value.contains(['\r', '\n']) {
+                return Err(fail("http.headers.value", "has a line break"));
+            }
+        }
+        if let Some(b) = &self.body {
+            check_text("http.body", b, MAX_HTTP_BODY)?;
+        }
+        Ok(())
+    }
 }
 
 /// The result of `http/request`. `body_base64` is the answer's body as base64 (it can be binary).
@@ -94,6 +132,10 @@ pub struct HttpResponse {
     pub headers: Vec<Header>,
     #[serde(default)]
     pub body_base64: String,
+    /// The body in the host's spool when the request had `to_blob` (feature `http-blob`, EXT-101); `body_base64` is
+    /// then empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blob: Option<BlobHandle>,
 }
 
 #[cfg(test)]
@@ -134,7 +176,7 @@ mod tests {
 
     #[test]
     fn ext_018_http_request_has_headers_and_a_body_but_no_field_for_a_password_or_token() {
-        let r = HttpRequest { account: "a".into(), method: "PUT".into(), url: "https://dav.example.com/c".into(), headers: vec![Header { name: "Depth".into(), value: "1".into() }], body: Some("<x/>".into()), follow: false };
+        let r = HttpRequest { account: "a".into(), method: "PUT".into(), url: "https://dav.example.com/c".into(), headers: vec![Header { name: "Depth".into(), value: "1".into() }], body: Some("<x/>".into()), follow: false, to_blob: false };
         let v = serde_json::to_value(&r).unwrap();
         let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         keys.sort();
@@ -149,9 +191,57 @@ mod tests {
 
     #[test]
     fn ext_018_http_response_round_trips_with_the_body_as_base64() {
-        let r = HttpResponse { status: 207, headers: vec![Header { name: "ETag".into(), value: "\"a\"".into() }], body_base64: "PHg+".into() };
+        let r = HttpResponse { status: 207, headers: vec![Header { name: "ETag".into(), value: "\"a\"".into() }], body_base64: "PHg+".into(), blob: None };
         assert_eq!(serde_json::from_value::<HttpResponse>(serde_json::to_value(&r).unwrap()).unwrap(), r);
         let empty: HttpResponse = serde_json::from_value(json!({"status": 204})).unwrap();
-        assert_eq!(empty, HttpResponse { status: 204, headers: vec![], body_base64: String::new() });
+        assert_eq!(empty, HttpResponse { status: 204, headers: vec![], body_base64: String::new(), blob: None });
+    }
+
+    fn request() -> HttpRequest {
+        HttpRequest { account: "a".into(), method: "GET".into(), url: "https://z.example/api/v1/attachments/9".into(), headers: vec![Header { name: "Accept".into(), value: "*/*".into() }], body: None, follow: true, to_blob: true }
+    }
+
+    // spec: EXT-101
+    #[test]
+    fn ext_101_a_request_to_a_blob_is_answered_with_a_handle_and_no_bytes() {
+        let r = request();
+        let v = serde_json::to_value(&r).unwrap();
+        assert_eq!(v["to_blob"], json!(true));
+        assert_eq!(serde_json::from_value::<HttpRequest>(v).unwrap(), r);
+        let plain = HttpRequest { to_blob: false, ..request() };
+        assert!(serde_json::to_value(&plain).unwrap().get("to_blob").is_none(), "a 1.0 request is unchanged on the wire");
+        assert!(!serde_json::from_value::<HttpRequest>(json!({"account": "a", "method": "GET", "url": "https://h/"})).unwrap().to_blob);
+        let blob = BlobHandle { path: "spool/a1/file.bin".into(), size: 12, sha256: "ab".repeat(32) };
+        let a = HttpResponse { status: 200, headers: vec![], body_base64: String::new(), blob: Some(blob.clone()) };
+        let v = serde_json::to_value(&a).unwrap();
+        assert_eq!(v["blob"]["size"], json!(12));
+        assert_eq!(serde_json::from_value::<HttpResponse>(v).unwrap(), a);
+        a.blob.unwrap().validate().unwrap();
+        assert!(serde_json::to_value(HttpResponse { blob: None, ..a_default() }).unwrap().get("blob").is_none());
+    }
+
+    fn a_default() -> HttpResponse {
+        HttpResponse { status: 200, headers: vec![], body_base64: String::new(), blob: None }
+    }
+
+    // spec: EXT-101
+    #[test]
+    fn ext_101_an_http_request_is_checked_for_shape_and_size() {
+        request().validate().unwrap();
+        let bad = |f: &dyn Fn(&mut HttpRequest)| {
+            let mut r = request();
+            f(&mut r);
+            r.validate().unwrap_err().field
+        };
+        assert_eq!(bad(&|r| r.account.clear()), "http.account");
+        assert_eq!(bad(&|r| r.method = "GE T".into()), "http.method");
+        assert_eq!(bad(&|r| r.method.clear()), "http.method");
+        assert_eq!(bad(&|r| r.url.clear()), "http.url");
+        assert_eq!(bad(&|r| r.url = "https://h/\n".into()), "http.url");
+        assert_eq!(bad(&|r| r.url = format!("https://h/{}", "a".repeat(MAX_TEXT))), "http.url");
+        assert_eq!(bad(&|r| r.headers = vec![Header { name: "A".into(), value: String::new() }; MAX_SMALL_LIST + 1]), "http.headers");
+        assert_eq!(bad(&|r| r.headers[0].value = "a\r\nX: y".into()), "http.headers.value");
+        assert_eq!(bad(&|r| r.headers[0].name.clear()), "http.headers.name");
+        assert_eq!(bad(&|r| r.body = Some("x".repeat(MAX_HTTP_BODY + 1))), "http.body");
     }
 }

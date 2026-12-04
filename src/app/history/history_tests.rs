@@ -9,7 +9,7 @@ use std::time::Instant;
 pub(super) fn hermetic() -> Git {
     let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "init.defaultBranch"), ("GIT_CONFIG_VALUE_0", "main")];
     let mut git = Git { program: "git".into(), env: env.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))).collect() };
-    crate::gitsync::hide_lfs(&mut git);
+    crate::git::hide_lfs(&mut git);
     git
 }
 
@@ -35,7 +35,7 @@ pub(super) fn setup(tag: &str, git_init: bool) -> T {
     std::fs::create_dir_all(&vault).unwrap();
     if git_init {
         assert!(std::process::Command::new("git").arg("-C").arg(&vault).args(["init", "--quiet"]).envs(hermetic().env.iter().cloned()).status().unwrap().success());
-        crate::gitsync::known::trust(&vault).unwrap();
+        crate::git::known::trust(&vault).unwrap();
     }
     write(&vault, "Note.md", "one\n");
     T { app: ShaleApp::build(AppOptions { screenshot: None, vault: Some(vault.clone()), view: None, keys: None }, false), ctx: egui::Context::default(), root, vault }
@@ -68,7 +68,7 @@ impl T {
     }
 
     /// The versions of a note as the panel reads them.
-    pub(super) fn versions(&mut self, rel: &str) -> Vec<crate::gitsync::history::Version> {
+    pub(super) fn versions(&mut self, rel: &str) -> Vec<crate::git::history::Version> {
         self.app.history.panel.stale = true;
         self.app.history.panel.want = Some(PathBuf::from(rel));
         self.settle();
@@ -83,7 +83,7 @@ impl T {
         history::locate(&hermetic(), &self.vault, &self.app.usage.places.history).unwrap()
     }
 
-    pub(super) fn messages(&self) -> Vec<crate::gitsync::history::Meta> {
+    pub(super) fn messages(&self) -> Vec<crate::git::history::Meta> {
         let o = self.repo().run_for_test(&["log", "-z", "--format=%B"]);
         o.split('\0').filter(|m| !m.trim().is_empty()).map(history::parse_message).collect()
     }
@@ -466,7 +466,7 @@ fn old_commits(t: &T, base: i64, days: i64, per_day: i64) {
                 r.git.env.push((key.into(), date.clone().into()));
             }
             write(&t.vault, "Note.md", &format!("day {d} edit {k}\n"));
-            history::snapshot(&r, &opts, &Request::new(Reason::Save, vec![PathBuf::from("Note.md")]), &crate::gitsync::TreeLock::default(), Duration::from_secs(5)).unwrap();
+            history::snapshot(&r, &opts, &Request::new(Reason::Save, vec![PathBuf::from("Note.md")]), &crate::git::TreeLock::default(), Duration::from_secs(5)).unwrap();
         }
     }
 }
@@ -713,7 +713,7 @@ fn clip_012_the_clips_of_the_open_vault_are_known_to_it_at_once_and_are_one_impo
 fn job_025_a_snapshot_is_a_quiet_task_that_cannot_stop_and_is_gone_when_its_job_ends() {
     let mut t = setup("job031-snap", true);
     t.start();
-    let gate = crate::gitsync::hold_git(&mut t.app.sync.git, &t.root);
+    let gate = crate::git::hold_git(&mut t.app.sync.git, &t.root);
     t.app.history_trashed(Path::new("Note.md"));
     t.app.history_tick(&t.ctx);
     let task = t.app.busy.info(&HISTORY_SNAPSHOT).expect("the snapshot is a task");
@@ -734,7 +734,7 @@ fn job_025_a_snapshot_is_a_quiet_task_that_cannot_stop_and_is_gone_when_its_job_
 fn job_025_the_thinning_and_a_read_are_tasks_of_their_own() {
     let mut t = setup("job031-thin", true);
     t.start();
-    let gate = crate::gitsync::hold_git(&mut t.app.sync.git, &t.root);
+    let gate = crate::git::hold_git(&mut t.app.sync.git, &t.root);
     t.at(5_000);
     t.app.history_tick(&t.ctx);
     let thin = t.app.busy.info(&HISTORY_THIN).expect("the thinning is a task");

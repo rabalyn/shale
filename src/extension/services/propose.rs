@@ -118,7 +118,7 @@ impl Propose {
         }
         let status = if state.grant.allowed { ProposeStatus::Queued } else { ProposeStatus::Waiting };
         state.queue.push_back(p);
-        Ok(VaultProposed { status })
+        Ok(VaultProposed { status, conflicts: 0, files_skipped: 0 })
     }
 
     /// How many proposals wait.

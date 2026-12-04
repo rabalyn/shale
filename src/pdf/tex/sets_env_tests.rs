@@ -11,7 +11,7 @@ use super::import::*;
 use super::install::Handle;
 use super::pdf_text::pictures_drawn;
 use super::sets::*;
-use crate::gitsync::TreeLock;
+use crate::git::TreeLock;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;

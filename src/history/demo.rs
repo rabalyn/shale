@@ -1,7 +1,7 @@
 //! A made-up history for screenshots and clips (HIST-018): `SHALE_DEMO_HISTORY=<folder>`.
 
 use crate::app::ShaleApp;
-use crate::gitsync::history::{self, Reason, Request};
+use crate::git::history::{self, Reason, Request};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 

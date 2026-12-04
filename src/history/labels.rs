@@ -2,7 +2,7 @@
 //! how big a change was. Every function takes the time "now" and the device's name as arguments, so
 //! it can be tested.
 
-use crate::gitsync::history::{Reason, Version};
+use crate::git::history::{Reason, Version};
 use crate::time::{civil_from_days, hhmm, utc_to_local, MONTHS};
 use std::path::Path;
 

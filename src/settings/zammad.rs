@@ -11,7 +11,7 @@ use eframe::egui::Ui;
 impl ShaleApp {
     pub(super) fn zammad_tab(&mut self, ui: &mut Ui) -> bool {
         let ctx = ui.ctx().clone();
-        let this = crate::gitsync::host_name();
+        let this = crate::git::host_name();
         let busy = &self.busy;
         let running = move |name: &str| busy.info(&ZAMMAD_SYNC.with(name)).map(|t| t.label);
         let view = View {

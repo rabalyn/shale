@@ -244,6 +244,7 @@ c. **git sync is an add-on** (a sink) built on the core git service, because peo
    storage back up in other ways (#1026). **Site publish** is an add-on that uses the core git service,
    not git sync. **XWiki export** (ADR-0062, #864) and **DokuWiki import** are add-ons (a sink and an
    importer). Decision 6 (scope) and step 10 of decision 14 are adjusted accordingly.
+   *Done (#1044 part 2):* the core module is `src/git/`, the add-on module `src/gitsync/` (the wizard, the sync with a remote and its schedule, move in and out; the local commit and the purge, with its one force push, stay core); the history purge uses the redaction registry of EXT-092 instead of `chat::archive`; EXT-070, EXT-071, EXT-093.
 d. **No add-on depends on another add-on**, at run time or compile time (#1044). An add-on depends only
    on the core's API and on `shale-source-protocol`. There is no general shared util crate. Shared code
    is split three ways:

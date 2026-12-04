@@ -32,7 +32,7 @@ impl fmt::Display for ValidationError {
 
 impl std::error::Error for ValidationError {}
 
-fn fail(field: &str, reason: impl Into<String>) -> ValidationError {
+pub(crate) fn fail(field: &str, reason: impl Into<String>) -> ValidationError {
     ValidationError { field: field.to_string(), reason: reason.into() }
 }
 
@@ -46,6 +46,28 @@ pub fn check_id(field: &str, id: &str) -> Result<(), ValidationError> {
     }
     if id.chars().any(char::is_control) {
         return Err(fail(field, "has a control character"));
+    }
+    Ok(())
+}
+
+/// The longest front-matter key or registry name, in bytes.
+pub const MAX_KEY_NAME: usize = 64;
+
+/// A front-matter key (EXT-095, EXT-096): 1 to [`MAX_KEY_NAME`] bytes of ASCII letters, digits, `-`, `_` and `.`, so it
+/// is a plain YAML key that cannot hold a line break, a colon or a path.
+pub fn check_key(field: &str, key: &str) -> Result<(), ValidationError> {
+    if key.is_empty() || key.len() > MAX_KEY_NAME || !key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')) || key.starts_with('.') {
+        return Err(fail(field, format!("{key:?} is not a plain key name")));
+    }
+    Ok(())
+}
+
+/// A registry name (EXT-103): a lowercase key of at most [`MAX_KEY_NAME`] bytes, a-z, 0-9, `-`, `_` and `.`, starting
+/// with a letter or digit.
+pub fn check_registry_name(field: &str, name: &str) -> Result<(), ValidationError> {
+    check_key(field, name)?;
+    if !name.bytes().all(|b| !b.is_ascii_uppercase()) {
+        return Err(fail(field, format!("{name:?} has an upper-case letter")));
     }
     Ok(())
 }
@@ -136,6 +158,15 @@ impl Validate for Manifest {
             if !matches!((letters.next(), letters.next()), (Some(c), None) if c.is_alphabetic()) {
                 return Err(fail("manifest.search_prefix", "is not one letter"));
             }
+        }
+        if let Some(c) = &self.credential {
+            c.validate()?;
+        }
+        if let Some(l) = &self.note_layout {
+            l.validate()?;
+        }
+        if let Some(a) = &self.account_schema {
+            a.validate()?;
         }
         Ok(())
     }
@@ -311,6 +342,9 @@ mod tests {
             targets: vec![],
             link_assist: Some("mail".into()),
             search_prefix: None,
+            credential: None,
+            note_layout: None,
+            account_schema: None,
         };
         assert!(m.validate().is_ok());
         m.id = "Mail/../".into();
@@ -335,13 +369,50 @@ mod tests {
         }
     }
 
+    // spec: EXT-094, EXT-095, EXT-104
+    #[test]
+    fn ext_095_a_manifest_with_the_1_1_declarations_is_checked_and_round_trips() {
+        use crate::v1::{AccountSchema, CredentialDecl, CredentialScheme, FieldKind, NoteLayout, SchemaField};
+        let mut m: crate::v1::Manifest = serde_json::from_value(serde_json::json!({"id": "zammad", "version": "1", "protocol": {"min": "1.0", "max": "1.1"}, "future": 1})).unwrap();
+        assert!(m.validate().is_ok());
+        let v = serde_json::to_value(&m).unwrap();
+        assert!(v.get("credential").is_none() && v.get("note_layout").is_none() && v.get("account_schema").is_none(), "a 1.0 manifest is unchanged on the wire");
+        m.credential = Some(CredentialDecl { field: "token".into(), scheme: CredentialScheme::Token, user_field: None, hosts: vec![] });
+        m.note_layout = Some(serde_json::from_value::<NoteLayout>(serde_json::json!({"identity_keys": ["zammad-id"], "hash_key": "zammad-hash", "block_info": "zammad-article"})).unwrap());
+        m.account_schema = Some(AccountSchema { fields: vec![SchemaField { id: "token".into(), label: "Token".into(), kind: FieldKind::Secret, required: true, default: None, help: None, fields: vec![], max_records: None }] });
+        m.validate().unwrap();
+        assert_eq!(serde_json::from_value::<crate::v1::Manifest>(serde_json::to_value(&m).unwrap()).unwrap(), m);
+        let mut bad = m.clone();
+        bad.credential.as_mut().unwrap().field.clear();
+        assert_eq!(bad.validate().unwrap_err().field, "credential.field");
+        let mut bad = m.clone();
+        bad.note_layout.as_mut().unwrap().identity_keys.clear();
+        assert_eq!(bad.validate().unwrap_err().field, "note_layout.identity_keys");
+        let mut bad = m.clone();
+        bad.account_schema.as_mut().unwrap().fields[0].id = "url".into();
+        assert_eq!(bad.validate().unwrap_err().field, "account_schema.url");
+    }
+
+    // spec: EXT-096
+    #[test]
+    fn ext_096_key_names_and_registry_names_are_plain() {
+        for ok in ["zammad-id", "number", "a_b.c", "A1"] {
+            assert!(check_key("k", ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "a b", "a:b", "a\nb", "a/b", "ä", ".x", &"k".repeat(MAX_KEY_NAME + 1)] {
+            assert!(check_key("k", bad).is_err(), "{bad:?}");
+        }
+        assert!(check_registry_name("k", "sync-device").is_ok());
+        assert!(check_registry_name("k", "Salt").is_err());
+    }
+
     #[test]
     fn ext_005_the_small_messages_are_checked() {
         let n = Notify { account: "a".into(), item: "i".into(), urgency: Urgency::Low, group: Some(String::new()) };
         assert_eq!(n.validate().unwrap_err().field, "notify.group");
         assert!(TaskProgress { key: String::new(), label: "l".into(), step: None, cancellable: false }.validate().is_err());
-        assert!(Usage { id: "u".into(), label: "l".repeat(MAX_TEXT + 1), bytes: 1 }.validate().is_err());
-        assert!(Usage { id: "u".into(), label: "l".into(), bytes: 1 }.validate().is_ok());
+        assert!(Usage { id: "u".into(), label: "l".repeat(MAX_TEXT + 1), bytes: 1, retention: false }.validate().is_err());
+        assert!(Usage { id: "u".into(), label: "l".into(), bytes: 1, retention: false }.validate().is_ok());
         assert!(Account { id: String::new(), display: "x".into(), status: crate::v1::AccountStatus::Ok, login: None }.validate().is_err());
         let col = Collection { id: "c".into(), account: "a".into(), kind: crate::v1::CollectionKind::Feed, name: "n".into(), parent: Some(String::new()), counts: Default::default(), caps: Default::default(), sync_token: None };
         assert_eq!(col.validate().unwrap_err().field, "collection.parent");

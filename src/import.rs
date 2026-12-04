@@ -1062,7 +1062,7 @@ fn files_note(root: &Path, paths: &[PathBuf], title: &str, tags: &[String], noti
     for p in paths {
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         // a file that is still an LFS pointer would be copied as a few lines of text named like the picture (SYNC-099)
-        if let Some(words) = crate::gitsync::lfs::not_downloaded_words(p) {
+        if let Some(words) = crate::git::lfs::not_downloaded_words(p) {
             return Err(format!("could not copy “{}”: {words}", p.display()));
         }
         let stored = match disguised(&name, &file_head(p)) {
@@ -1109,7 +1109,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
             }
             // a file that is still an LFS pointer would be copied as a few lines of text named like the picture (SYNC-099)
             if let (MediaData::Path(p), true) = (data, *how != media::intake::Choice::Link) {
-                if let Some(words) = crate::gitsync::lfs::not_downloaded_words(p) {
+                if let Some(words) = crate::git::lfs::not_downloaded_words(p) {
                     errors.push(format!("could not save “{file}”: {words}"));
                     continue;
                 }
@@ -1838,10 +1838,10 @@ mod tests {
     fn sync_099_a_file_that_is_an_lfs_pointer_is_not_copied_into_the_vault() {
         let (mut v, _d) = temp_vault("pointer");
         let src = test_dir::TestDir::new("import-pointer");
-        std::fs::write(src.join("photo.png"), crate::gitsync::lfs::test_pointer(3_000_000)).unwrap();
-        std::fs::write(src.join("plan.pdf"), crate::gitsync::lfs::test_pointer(1_000_000)).unwrap();
+        std::fs::write(src.join("photo.png"), crate::git::lfs::test_pointer(3_000_000)).unwrap();
+        std::fs::write(src.join("plan.pdf"), crate::git::lfs::test_pointer(1_000_000)).unwrap();
         std::fs::write(src.join("real.png"), b"png").unwrap();
-        std::fs::write(src.join("more.dat"), crate::gitsync::lfs::test_pointer(10)).unwrap();
+        std::fs::write(src.join("more.dat"), crate::git::lfs::test_pointer(10)).unwrap();
         let paths: Vec<PathBuf> = ["photo.png", "plan.pdf", "real.png", "more.dat"].iter().map(|n| src.join(n)).collect();
         let (items, _) = items_from_paths(&paths);
         let o = Options {
