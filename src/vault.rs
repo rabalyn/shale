@@ -500,9 +500,18 @@ pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
     Err(io::Error::other("there are too many files with that name in today's trash"))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times [`Vault::rescan`] ran on this thread, for the tests that bound it (ADDON-038).
+    pub(crate) static RESCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// For one note, during a rename or move: its path after the change, its text, and each link
 /// that resolved with the file it must point to after the change.
 type RewritePlan = (PathBuf, String, Vec<(LinkSpan, PathBuf)>);
+
+/// The links of a vault noted before a batch of moves ([`Vault::link_snapshot`], ADDON-038).
+pub struct LinkSnapshot(Vec<RewritePlan>);
 
 /// Does a link target start with `./` or `../` (relative to the linking note)?
 fn is_relative_link(target: &str) -> bool {
@@ -818,6 +827,8 @@ impl Vault {
     /// Returns the notes whose content changed on disk. The window uses [`Vault::scan_input`]
     /// and [`Vault::apply_scan`] instead, so the file system is not touched on the UI thread (NET-013).
     pub fn rescan(&mut self) -> Vec<PathBuf> {
+        #[cfg(test)]
+        RESCANS.with(|c| c.set(c.get() + 1));
         let scan = self.scan_input().run();
         self.merge(scan)
     }
@@ -1812,7 +1823,7 @@ impl Vault {
     /// the shortest form that resolves to that file. Links that were red are left alone.
     fn relocate(&mut self, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
         let is_dir = self.abs(from).is_dir();
-        let formulas = self.formulas_to_follow(from, to, is_dir);
+        let formulas = self.formulas_to_follow(&|p| moved_path(p, from, to, is_dir));
         let mut done = self.relocate_files(from, to, update_links)?;
         if !formulas.is_empty() {
             self.follow_formulas(formulas, update_links, &mut done);
@@ -1820,16 +1831,16 @@ impl Vault {
         Ok(done)
     }
 
-    /// The formula SVGs (EDIT-145) made in notes that `from` -> `to` moves: where each one is
-    /// after the change, the note's old path and its new path (VAULT-049). Worked out before the change.
-    fn formulas_to_follow(&self, from: &Path, to: &Path, is_dir: bool) -> Vec<(PathBuf, PathBuf, PathBuf)> {
+    /// The formula SVGs (EDIT-145) made in notes that `moved` moves: where each one is
+    /// after the change, the note's old path and its new path (VAULT-049). Worked out before the index sees the change.
+    fn formulas_to_follow(&self, moved: &dyn Fn(&Path) -> Option<PathBuf>) -> Vec<(PathBuf, PathBuf, PathBuf)> {
         let mut out: Vec<(PathBuf, PathBuf, PathBuf)> = self
             .formulas
             .iter()
             .filter_map(|(svg, f)| {
                 let note = PathBuf::from(&f.svg.as_ref()?.source);
-                let new = moved_path(&note, from, to, is_dir).filter(|_| self.notes.contains_key(&note))?;
-                Some((moved_path(svg, from, to, is_dir).unwrap_or_else(|| svg.clone()), note, new))
+                let new = moved(&note).filter(|_| self.notes.contains_key(&note))?;
+                Some((moved(svg).unwrap_or_else(|| svg.clone()), note, new))
             })
             .collect();
         out.sort();
@@ -1920,15 +1931,7 @@ impl Vault {
         }
         let is_dir = self.abs(from).is_dir();
         let moved = |p: &Path| moved_path(p, from, to, is_dir);
-        let mut plan: Vec<RewritePlan> = Vec::new();
-        if update_links {
-            for (src, n) in self.linkers() {
-                let links: Vec<(LinkSpan, PathBuf)> = n.links.iter().zip(&n.resolved).filter_map(|(l, r)| r.as_ref().map(|r| (l.clone(), moved(r).unwrap_or_else(|| r.clone())))).collect();
-                if !links.is_empty() {
-                    plan.push((moved(src).unwrap_or_else(|| src.clone()), n.text.clone(), links));
-                }
-            }
-        }
+        let plan = if update_links { self.plan_rewrites(&moved) } else { Vec::new() };
         self.failed_rewrites.clear();
         if !copied {
             if let Some(p) = self.abs(to).parent() {
@@ -1937,6 +1940,121 @@ impl Vault {
             fsutil::rename_noreplace(&self.abs(from), &self.abs(to))?;
         }
         self.rescan();
+        Ok(self.rewrite_planned(plan, copied.then_some((from, to))))
+    }
+
+    /// For every note and drawing: its path after the change, its text, and each link that resolves with the file it
+    /// must point to after the change (`moved` gives where a path is after the change, `None` when it stays).
+    fn plan_rewrites(&self, moved: &dyn Fn(&Path) -> Option<PathBuf>) -> Vec<RewritePlan> {
+        let mut plan: Vec<RewritePlan> = Vec::new();
+        for (src, n) in self.linkers() {
+            let links: Vec<(LinkSpan, PathBuf)> = n.links.iter().zip(&n.resolved).filter_map(|(l, r)| r.as_ref().map(|r| (l.clone(), moved(r).unwrap_or_else(|| r.clone())))).collect();
+            if !links.is_empty() {
+                plan.push((moved(src).unwrap_or_else(|| src.clone()), n.text.clone(), links));
+            }
+        }
+        plan
+    }
+
+    /// The links of the vault as they are now, to be rewritten after a batch of moves ([`Vault::move_only`],
+    /// [`Vault::finish_moves`], ADDON-038): taken before the first file moves.
+    pub fn link_snapshot(&self) -> LinkSnapshot {
+        LinkSnapshot(self.plan_rewrites(&|_| None))
+    }
+
+    /// Move the file or folder `from` to `to` on disk, never replacing anything, and touch nothing else: no scan, no link
+    /// rewritten, the index stays as it was. The caller ends the batch with [`Vault::finish_moves`] (ADDON-038).
+    pub fn move_only(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        self.abs_checked(from)?;
+        self.abs_checked(to)?;
+        if self.abs(to).exists() && !fsutil::is_case_only_rename(&self.abs(from), &self.abs(to)) {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "a file with that name already exists"));
+        }
+        if let Some(p) = self.abs(to).parent() {
+            fs::create_dir_all(p)?;
+        }
+        fsutil::rename_noreplace(&self.abs(from), &self.abs(to))
+    }
+
+    /// End a batch of [`Vault::move_only`] calls: scan the vault once, then rewrite, in one pass with the routine of
+    /// VAULT-016, every link of the `snapshot` that pointed at a path of `moves` (from, to) so it points at the new place, and
+    /// let the formula SVGs follow their notes (VAULT-049). What a link looked like and where it pointed was noted before the
+    /// first move, so this is the same result as one rename after the other with one scan, not one per file (ADDON-038).
+    pub fn finish_moves(&mut self, mut snapshot: LinkSnapshot, moves: &[(PathBuf, PathBuf)], update_links: bool) -> LinkUpdate {
+        let map: HashMap<&Path, &Path> = moves.iter().map(|(f, t)| (f.as_path(), t.as_path())).collect();
+        let formulas = self.formulas_to_follow(&|p| map.get(p).map(|t| t.to_path_buf()));
+        self.failed_rewrites.clear();
+        self.rescan();
+        let mut done = if update_links {
+            for (src, _, links) in &mut snapshot.0 {
+                if let Some(n) = map.get(src.as_path()) {
+                    *src = n.to_path_buf();
+                }
+                for (_, want) in links.iter_mut() {
+                    if let Some(n) = map.get(want.as_path()) {
+                        *want = n.to_path_buf();
+                    }
+                }
+            }
+            self.rewrite_planned(snapshot.0, None)
+        } else {
+            LinkUpdate::default()
+        };
+        if !formulas.is_empty() {
+            self.follow_formulas(formulas, update_links, &mut done);
+        }
+        done
+    }
+
+    /// After an interrupted batch of moves (ADDON-038): rewrite the links that name a path of `done` (from, to) by that old path, so they
+    /// point at the file that is at `to` now. A red link names an old place literally (a path from the vault's top, or one relative to
+    /// the note's old folder, as the note may have moved too); a link that still resolves to a `from` that is still a file (a copy was made, its
+    /// original not removed yet) goes to `to` as well. Two files of one name in different old folders are told apart, which the repair by file name
+    /// (LINK-012) cannot do. Returns whether every note that needed it was rewritten.
+    pub fn repair_moved(&mut self, done: &[(PathBuf, PathBuf)]) -> bool {
+        let by_old: HashMap<String, &PathBuf> = done.iter().map(|(f, t)| (name_key(&rel_to_string(f)), t)).filter(|(_, t)| self.abs(t).is_file()).collect();
+        let old_of: HashMap<&Path, &Path> = done.iter().map(|(f, t)| (t.as_path(), f.as_path())).collect();
+        let mut ok = true;
+        let paths: Vec<PathBuf> = self.notes.keys().cloned().collect();
+        for rel in paths {
+            let Some(n) = self.notes.get(&rel) else { continue };
+            let old_dir = old_of.get(rel.as_path()).copied().unwrap_or(rel.as_path()).parent().unwrap_or(Path::new("")).to_path_buf();
+            let text = n.text.clone();
+            let mut edits = Vec::new();
+            for (l, r) in n.links.iter().zip(&n.resolved) {
+                let t = l.target.trim();
+                let want = match r {
+                    Some(r) => by_old.get(&name_key(&rel_to_string(r))).filter(|_| self.abs(r).is_file()).copied(),
+                    None if t.contains('/') && outside::spot(t).is_none() => {
+                        let cands = if is_relative_link(t) {
+                            vec![normalize_path(&old_dir, t)]
+                        } else {
+                            let top = t.trim_start_matches('/');
+                            let mut c = vec![normalize_path(Path::new(""), top)];
+                            if !t.starts_with('/') {
+                                c.push(normalize_path(&old_dir, top));
+                            }
+                            c
+                        };
+                        cands.into_iter().flatten().find_map(|c| by_old.get(&name_key(&c)).copied())
+                    }
+                    None => None,
+                };
+                if let Some(want) = want {
+                    let written = self.link_text_for(&markdown::written_target(&text, l), want, &rel);
+                    edits.push((l.target_range.clone(), markdown::replace_target(&text, l, &written)));
+                }
+            }
+            if !edits.is_empty() && self.rewrite_note(&rel, &text, edits).is_err() {
+                ok = false;
+            }
+        }
+        ok
+    }
+
+    /// Steps 1 to 3 of the rewrite of VAULT-016, after the files moved and the index was scanned: `plan` says what every
+    /// link must point to now.
+    fn rewrite_planned(&mut self, plan: Vec<RewritePlan>, copied: Option<(&Path, &Path)>) -> LinkUpdate {
         // 1. work out every new text (nothing is written yet)
         enum Prepared {
             Note(PathBuf, String, String),
@@ -1958,9 +2076,9 @@ impl Vault {
                 .filter(|(l, want)| self.resolve(&l.target, Some(&src)).as_deref() != Some(want.as_path()))
                 .map(|(l, want)| {
                     let written = self.link_text_for(&markdown::written_target(&text, l), want, &src);
-                    let (range, new) = match from.file_name() {
-                        Some(name) if copied && want == to => markdown::replace_target_showing(&text, l, &written, &name.to_string_lossy()),
-                        _ => (l.target_range.clone(), markdown::replace_target(&text, l, &written)),
+                    let (range, new) = match copied.and_then(|(from, to)| from.file_name().filter(|_| want == to)) {
+                        Some(name) => markdown::replace_target_showing(&text, l, &written, &name.to_string_lossy()),
+                        None => (l.target_range.clone(), markdown::replace_target(&text, l, &written)),
                     };
                     (range, new, want.clone())
                 })
@@ -2014,7 +2132,7 @@ impl Vault {
                 },
             }
         }
-        Ok(done)
+        done
     }
 
     /// Rewrite the links of the canvas at `rel` (EDIT-190): the `file` of file nodes that is one of

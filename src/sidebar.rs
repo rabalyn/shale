@@ -5,6 +5,7 @@
 use crate::app::RightPanel;
 use crate::config::{Config, RightViewCfg, SidebarCfg};
 use crate::layout::Icon;
+use crate::panel_sources::PanelSource;
 use crate::registry::Registry;
 use crate::sidebar_sources::{sources, stored_id, SidebarSource, SidebarSourceDesc};
 use std::collections::HashSet;
@@ -95,7 +96,7 @@ impl Item {
             Item::Panel(RightPanel::Outgoing) => "panel:outgoing",
             Item::Panel(RightPanel::Outline) => "panel:outline",
             Item::Panel(RightPanel::LocalGraph) => "panel:graph",
-            Item::Panel(RightPanel::Calendar) => "panel:calendar",
+            Item::Panel(RightPanel::Source(p)) => &p.descriptor().stored,
             Item::Panel(RightPanel::History) => "panel:history",
             Item::Panel(RightPanel::Thread) => "panel:thread",
             Item::Panel(RightPanel::FocusTimer) => "panel:focus-timer",
@@ -104,7 +105,7 @@ impl Item {
 
     /// The item a stored id names: a core item, or a registered source (EXT-047).
     pub fn from_id(id: &str) -> Option<Item> {
-        CORE.into_iter().find(|i| i.id() == id).or_else(|| SidebarSource::from_id(id).map(Item::Source))
+        CORE.into_iter().find(|i| i.id() == id).or_else(|| SidebarSource::from_id(id).map(Item::Source)).or_else(|| PanelSource::from_stored(id).map(|p| Item::Panel(RightPanel::Source(p))))
     }
 
     /// Does the icon start hidden, until its source asks for it (CHAT-109).
@@ -132,7 +133,7 @@ impl Item {
             Item::Panel(RightPanel::Outgoing) => Icon::Outgoing,
             Item::Panel(RightPanel::Outline) => Icon::Outline,
             Item::Panel(RightPanel::LocalGraph) => Icon::LocalGraph,
-            Item::Panel(RightPanel::Calendar) => Icon::CalendarPanel,
+            Item::Panel(RightPanel::Source(p)) => p.descriptor().icon,
             Item::Panel(RightPanel::History) => Icon::History,
             Item::Panel(RightPanel::Thread) => Icon::Thread,
             Item::Panel(RightPanel::FocusTimer) => Icon::FocusTimer,
@@ -160,7 +161,7 @@ impl Item {
             Item::Panel(RightPanel::Outgoing) => "Outgoing links panel",
             Item::Panel(RightPanel::Outline) => "Outline panel",
             Item::Panel(RightPanel::LocalGraph) => "Local graph panel",
-            Item::Panel(RightPanel::Calendar) => "Calendar panel",
+            Item::Panel(RightPanel::Source(p)) => p.descriptor().name,
             Item::Panel(RightPanel::History) => "History panel",
             Item::Panel(RightPanel::Thread) => "Thread panel",
             Item::Panel(RightPanel::FocusTimer) => "Focus timer panel",
@@ -187,7 +188,7 @@ impl Item {
             Item::Panel(RightPanel::Outgoing) => "Outgoing links",
             Item::Panel(RightPanel::Outline) => "Outline of the note",
             Item::Panel(RightPanel::LocalGraph) => "Graph around the note",
-            Item::Panel(RightPanel::Calendar) => "Calendar",
+            Item::Panel(RightPanel::Source(p)) => p.descriptor().tip,
             Item::Panel(RightPanel::History) => "File history of the note",
             Item::Panel(RightPanel::Thread) => "The thread of the note: its mails, oldest first (Ctrl+Shift+T)",
             Item::Panel(RightPanel::FocusTimer) => "Focus timer: phases of work and breaks (Ctrl+Shift+P starts or pauses it)",
@@ -214,7 +215,7 @@ const CORE: [Item; 21] = [
     Item::Panel(RightPanel::Outgoing),
     Item::Panel(RightPanel::Outline),
     Item::Panel(RightPanel::LocalGraph),
-    Item::Panel(RightPanel::Calendar),
+    Item::Panel(RightPanel::CALENDAR),
     Item::Panel(RightPanel::History),
     Item::Panel(RightPanel::Thread),
     Item::Panel(RightPanel::FocusTimer),
@@ -534,7 +535,7 @@ mod tests {
     }
 
     fn two_views() -> Layout {
-        Layout { ribbon: Layout::default().ribbon, views: vec![view(&[Backlinks, Outline]), view(&[Outgoing, LocalGraph, Calendar, History, Thread, FocusTimer])], hidden: Layout::default().hidden }
+        Layout { ribbon: Layout::default().ribbon, views: vec![view(&[Backlinks, Outline]), view(&[Outgoing, LocalGraph, RightPanel::CALENDAR, History, Thread, FocusTimer])], hidden: Layout::default().hidden }
     }
 
     /// What is hidden besides the Chat icon, which is hidden until an account is added (CHAT-109).
@@ -564,7 +565,7 @@ mod tests {
         assert_eq!(&l.ribbon[..4], [Item::MAIL, Item::Files, Item::NewNote, p(Outline)], "the stored order is kept");
         let rest: Vec<Item> = Item::all().into_iter().filter(|i| !i.is_panel() && *i != Item::CHAT && ![Item::MAIL, Item::Files, Item::NewNote].contains(i)).collect();
         assert_eq!(&l.ribbon[4..], rest.as_slice(), "icons the list lacks come at the end in default order");
-        assert_eq!(l.views, vec![view(&[Backlinks, Outgoing, LocalGraph, Calendar, History, Thread, FocusTimer])], "missing panels make a view, in default order");
+        assert_eq!(l.views, vec![view(&[Backlinks, Outgoing, LocalGraph, RightPanel::CALENDAR, History, Thread, FocusTimer])], "missing panels make a view, in default order");
         let mut c = Config::default();
         l.store(&mut c);
         assert_eq!(Layout::from_config(&c), l, "what is stored comes back as it was");
@@ -578,7 +579,7 @@ mod tests {
     fn lay_002_stored_views_are_repaired_too() {
         // a ribbon item inside a view, a double across views, an unknown id, a view that ends up empty, an active icon not in its view
         let l = Layout::from_config(&cfg_with(&["files"], &[(&["panel:outline", "graph", "panel:outline", "nope"], "panel:calendar"), (&["graph", "x"], "graph"), (&["panel:backlinks", "panel:outgoing"], "panel:outgoing")]));
-        assert_eq!(l.views, vec![view(&[Outline]), View::new(vec![p(Backlinks), p(Outgoing), p(LocalGraph), p(Calendar), p(History), p(Thread), p(FocusTimer)], p(Outgoing))]);
+        assert_eq!(l.views, vec![view(&[Outline]), View::new(vec![p(Backlinks), p(Outgoing), p(LocalGraph), p(RightPanel::CALENDAR), p(History), p(Thread), p(FocusTimer)], p(Outgoing))]);
         assert!(l.ribbon.contains(&Item::Graph) && l.ribbon.contains(&Item::Files), "a ribbon item found in a view goes back to the ribbon");
         assert!(!l.ribbon.iter().any(|i| i.is_panel()));
         every_icon_once(&l);
@@ -607,18 +608,18 @@ mod tests {
         // right to right: Outline goes to the second view, at the front, and becomes active there
         mv(&mut l, p(Outline), Dest::Bar { view: 1, at: 0 }).unwrap();
         assert_eq!(l.views[0].icons, [p(Backlinks)]);
-        assert_eq!((l.views[1].icons.clone(), l.views[1].active), (vec![p(Outline), p(Outgoing), p(LocalGraph), p(Calendar), p(History), p(Thread), p(FocusTimer)], p(Outline)));
+        assert_eq!((l.views[1].icons.clone(), l.views[1].active), (vec![p(Outline), p(Outgoing), p(LocalGraph), p(RightPanel::CALENDAR), p(History), p(Thread), p(FocusTimer)], p(Outline)));
         // within a view: down moves count the icons as they were
         mv(&mut l, p(Outline), Dest::Bar { view: 1, at: 3 }).unwrap();
-        assert_eq!(l.views[1].icons, [p(Outgoing), p(LocalGraph), p(Outline), p(Calendar), p(History), p(Thread), p(FocusTimer)]);
+        assert_eq!(l.views[1].icons, [p(Outgoing), p(LocalGraph), p(Outline), p(RightPanel::CALENDAR), p(History), p(Thread), p(FocusTimer)]);
         // right to left: a panel becomes a ribbon shortcut, and leaves the view
-        mv(&mut l, p(Calendar), Dest::Ribbon(2)).unwrap();
-        assert_eq!(l.ribbon[2], p(Calendar));
-        assert!(!l.views[1].icons.contains(&p(Calendar)));
+        mv(&mut l, p(RightPanel::CALENDAR), Dest::Ribbon(2)).unwrap();
+        assert_eq!(l.ribbon[2], p(RightPanel::CALENDAR));
+        assert!(!l.views[1].icons.contains(&p(RightPanel::CALENDAR)));
         // left to right: the shortcut goes back to a menubar
-        mv(&mut l, p(Calendar), Dest::Bar { view: 0, at: 1 }).unwrap();
-        assert_eq!(l.views[0].icons, [p(Backlinks), p(Calendar)]);
-        assert!(!l.ribbon.contains(&p(Calendar)));
+        mv(&mut l, p(RightPanel::CALENDAR), Dest::Bar { view: 0, at: 1 }).unwrap();
+        assert_eq!(l.views[0].icons, [p(Backlinks), p(RightPanel::CALENDAR)]);
+        assert!(!l.ribbon.contains(&p(RightPanel::CALENDAR)));
         every_icon_once(&l);
         // a moved active icon: the view shows its first one then
         let mut l = two_views();
@@ -639,20 +640,20 @@ mod tests {
     // spec: LAY-007
     #[test]
     fn lay_007_the_last_icon_leaving_a_view_removes_the_view() {
-        let mut l = Layout { ribbon: vec![], views: vec![view(&[Backlinks]), view(&[Outline, Outgoing]), view(&[Calendar])], hidden: vec![] };
+        let mut l = Layout { ribbon: vec![], views: vec![view(&[Backlinks]), view(&[Outline, Outgoing]), view(&[RightPanel::CALENDAR])], hidden: vec![] };
         // the first view's only icon goes to the third view: the view is gone and the indexes shift
         mv(&mut l, p(Backlinks), Dest::Bar { view: 2, at: 1 }).unwrap();
-        assert_eq!(l.views, vec![view(&[Outline, Outgoing]), View::new(vec![p(Calendar), p(Backlinks)], p(Backlinks))]);
+        assert_eq!(l.views, vec![view(&[Outline, Outgoing]), View::new(vec![p(RightPanel::CALENDAR), p(Backlinks)], p(Backlinks))]);
         // an only icon to the ribbon: gone, no view left over
         mv(&mut l, p(Backlinks), Dest::Ribbon(0)).unwrap();
-        mv(&mut l, p(Calendar), Dest::Ribbon(0)).unwrap();
+        mv(&mut l, p(RightPanel::CALENDAR), Dest::Ribbon(0)).unwrap();
         assert_eq!(l.views, vec![view(&[Outline, Outgoing])]);
         // an only icon dropped on its own bar or beside its own view: no change
-        let mut one = Layout { ribbon: vec![], views: vec![view(&[Calendar])], hidden: vec![] };
+        let mut one = Layout { ribbon: vec![], views: vec![view(&[RightPanel::CALENDAR])], hidden: vec![] };
         let before = one.clone();
-        mv(&mut one, p(Calendar), Dest::Bar { view: 0, at: 0 }).unwrap();
-        mv(&mut one, p(Calendar), Dest::NewView { at: 1 }).unwrap();
-        mv(&mut one, p(Calendar), Dest::NewView { at: 0 }).unwrap();
+        mv(&mut one, p(RightPanel::CALENDAR), Dest::Bar { view: 0, at: 0 }).unwrap();
+        mv(&mut one, p(RightPanel::CALENDAR), Dest::NewView { at: 1 }).unwrap();
+        mv(&mut one, p(RightPanel::CALENDAR), Dest::NewView { at: 0 }).unwrap();
         assert_eq!(one, before);
         // no view at all is a valid layout, and a drop makes the first one
         let mut none = Layout { ribbon: vec![p(Outline)], views: vec![], hidden: vec![] };
@@ -664,12 +665,12 @@ mod tests {
     #[test]
     fn lay_009_a_new_view_is_made_at_the_place_of_the_drop() {
         let mut l = two_views();
-        mv(&mut l, p(Calendar), Dest::NewView { at: 1 }).unwrap();
-        assert_eq!(l.views, vec![view(&[Backlinks, Outline]), view(&[Calendar]), view(&[Outgoing, LocalGraph, History, Thread, FocusTimer])]);
+        mv(&mut l, p(RightPanel::CALENDAR), Dest::NewView { at: 1 }).unwrap();
+        assert_eq!(l.views, vec![view(&[Backlinks, Outline]), view(&[RightPanel::CALENDAR]), view(&[Outgoing, LocalGraph, History, Thread, FocusTimer])]);
         // from a view that disappears above the place: the place shifts up with the stack
-        let mut l = Layout { ribbon: vec![], views: vec![view(&[Backlinks]), view(&[Outline]), view(&[Calendar])], hidden: vec![] };
+        let mut l = Layout { ribbon: vec![], views: vec![view(&[Backlinks]), view(&[Outline]), view(&[RightPanel::CALENDAR])], hidden: vec![] };
         mv(&mut l, p(Backlinks), Dest::NewView { at: 3 }).unwrap();
-        assert_eq!(l.views, vec![view(&[Outline]), view(&[Calendar]), view(&[Backlinks])]);
+        assert_eq!(l.views, vec![view(&[Outline]), view(&[RightPanel::CALENDAR]), view(&[Backlinks])]);
         // from the ribbon
         let mut l = Layout { ribbon: vec![p(Outline)], views: vec![view(&[Backlinks])], hidden: vec![] };
         mv(&mut l, p(Outline), Dest::NewView { at: 0 }).unwrap();
@@ -679,8 +680,8 @@ mod tests {
     #[test]
     fn showing_a_panel_makes_it_the_active_one_of_its_view() {
         let mut l = two_views();
-        assert!(l.show_panel(Calendar));
-        assert_eq!(l.views[1].active, p(Calendar));
+        assert!(l.show_panel(RightPanel::CALENDAR));
+        assert_eq!(l.views[1].active, p(RightPanel::CALENDAR));
         assert_eq!(l.views[0].active, p(Backlinks), "the other view keeps its panel");
         let mut none = Layout { ribbon: vec![p(Outline)], views: vec![], hidden: vec![] };
         assert!(!none.show_panel(Outline), "a panel in the ribbon is in no view");
@@ -735,7 +736,7 @@ mod tests {
         every_icon_once(&l);
         // the last icon of a view takes the view with it
         assert!(l.hide(p(Outline), Side::Right));
-        assert_eq!(l.views, vec![view(&[Outgoing, LocalGraph, Calendar, History, Thread, FocusTimer])]);
+        assert_eq!(l.views, vec![view(&[Outgoing, LocalGraph, RightPanel::CALENDAR, History, Thread, FocusTimer])]);
         // what is hidden stays hidden when the layout is stored and loaded
         let mut c = Config::default();
         l.store(&mut c);
@@ -942,7 +943,7 @@ mod tests {
         l.apply(Item::CALENDAR, Dest::Ribbon(3), Side::Right, Mode::Move).unwrap();
         assert_eq!(l, two_views());
         // the Calendar panel (a panel of the right sidebar) is another icon and is not touched
-        assert!(l.on_right(p(Calendar)) && !l.on_right(Item::CALENDAR));
+        assert!(l.on_right(p(RightPanel::CALENDAR)) && !l.on_right(Item::CALENDAR));
         // removing it from the view only takes that side; from both it is hidden and restore puts it in the ribbon
         l.apply(Item::CALENDAR, Dest::Bar { view: 0, at: 0 }, Side::Left, Mode::Copy).unwrap();
         assert!(l.hide(Item::CALENDAR, Side::Right) && l.on_left(Item::CALENDAR) && hidden_of(&l).is_empty());

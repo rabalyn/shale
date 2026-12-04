@@ -46,7 +46,7 @@ impl ShaleApp {
                     // a click on a message opens it in the Mail tab (LAY-030)
                     Pane::Mail => {
                         if let Some(m) = self.side.panes.mail.show(ui, &self.mail, &self.cfg) {
-                            self.actions.push(Action::OpenMail(Box::new(m)));
+                            self.actions.push(Action::open_mail(m));
                         }
                     }
                     // a click on an event shows it in the Calendar tab (LAY-033)
@@ -57,7 +57,7 @@ impl ShaleApp {
                         let font = self.fonts.area(crate::fonts::Area::Calendar);
                         let out = crate::fonts::with_area(ui, &font, |ui| self.side.panes.calendar.show(ui, &self.calendar, monday));
                         if let Some(o) = out.clicked {
-                            self.actions.push(Action::OpenCalendarEvent(Box::new(o)));
+                            self.actions.push(Action::open_calendar_event(o));
                         }
                         // a move by dragging, or Ctrl+Z, as in the calendar views (CAL-041)
                         if let Some(a) = out.action {
@@ -69,13 +69,13 @@ impl ShaleApp {
                         let font = self.fonts.area(crate::fonts::Area::Social);
                         let clicked = crate::fonts::with_area(ui, &font, |ui| self.side.panes.social.show(ui, &mut self.social, &self.cfg.social_accounts));
                         if let Some((feed, post)) = clicked {
-                            self.actions.push(Action::OpenFeedPost { feed, post: Box::new(post) });
+                            self.actions.push(Action::open_feed_post(feed, post));
                         }
                     }
                     // a click on a room opens it in a chat tab (CHAT-109)
                     Pane::Chat => {
                         if let Some(p) = self.side.panes.chat.show(ui, &mut self.chat, &self.cfg.chat_accounts, self.cfg.chat_archive_attachments) {
-                            self.actions.push(Action::OpenChat { chat: p.chat, new_tab: p.new_tab });
+                            self.actions.push(Action::open_chat(p.chat, p.new_tab));
                         }
                         // the right-click menu of a room (CHAT-461)
                         for a in std::mem::take(&mut self.side.panes.chat.asks) {
@@ -468,18 +468,9 @@ impl ShaleApp {
 
     /// The panel of one view of the right sidebar (LAY-003).
     pub fn right_panel_body(&mut self, ui: &mut Ui, panel: RightPanel) {
-        if panel == RightPanel::Calendar {
-            let monday = self.cfg.week_starts_monday;
-            let mut act = None;
-            let area = ui.available_rect_before_wrap();
-            self.drag.add_calendar_area(area);
-            egui::ScrollArea::vertical().id_salt("side-calendar").auto_shrink([false, false]).show(ui, |ui| {
-                let font = self.fonts.area(crate::fonts::Area::Calendar);
-                act = crate::fonts::with_area(ui, &font, |ui| self.cal.side.show(ui, &self.calendar, monday, false));
-            });
-            if let Some(a) = act {
-                self.calendar_action(a);
-            }
+        // the panel of a source is drawn by its registry entry (EXT-047)
+        if let RightPanel::Source(source) = panel {
+            (source.descriptor().body)(self, ui);
             return;
         }
         if panel == RightPanel::History {
@@ -608,7 +599,7 @@ impl ShaleApp {
                     }
                 });
             }
-            RightPanel::Calendar | RightPanel::History | RightPanel::Thread | RightPanel::FocusTimer => {}
+            RightPanel::Source(_) | RightPanel::History | RightPanel::Thread | RightPanel::FocusTimer => {}
             RightPanel::LocalGraph => {
                 ui.horizontal(|ui| {
                     ui.label(muted("Depth"));
@@ -1114,16 +1105,13 @@ impl ShaleApp {
                 }
             }
             Modal::Vaults(_)
+            | Modal::Source(_)
             | Modal::TexSetup
             | Modal::NewTexDocument(_)
             | Modal::Export(_)
             | Modal::ExportDocx(_)
-            | Modal::Calendars(_)
-            | Modal::Event(_)
             | Modal::Import(_)
             | Modal::ImportSummary(_)
-            | Modal::MailAccounts(_)
-            | Modal::Social(_)
             | Modal::PaperlessUpload(_)
             | Modal::DataUsage
             | Modal::History
@@ -1281,68 +1269,9 @@ impl ShaleApp {
                 keep = false;
             }
         }
-        if let Modal::Calendars(d) = &mut modal {
-            let mut st = (&mut **d, None);
-            let calendar = &self.calendar;
-            let resp = crate::dialog::Dialog::new("calendars", "Calendars").width(560.0).show_with_footer(
-                &ctx,
-                &mut st,
-                |ui, (d, out)| *out = crate::calendar::dialog::show(ui, d, calendar),
-                |ui, (d, out)| *out = crate::calendar::dialog::footer(ui, d).or(out.take()),
-            );
-            let out = st.1;
-            if let Some(a) = out {
-                if self.calendar_dialog_action(d, a) {
-                    keep = false;
-                }
-            }
-            if resp.should_close() {
-                keep = false;
-            }
-        }
-        if let Modal::MailAccounts(d) = &mut modal {
-            let mut st = (&mut **d, None);
-            let mail = &self.mail;
-            let resp = crate::dialog::Dialog::new("mail-accounts", "Mail accounts").width(720.0).show_with_footer(
-                &ctx,
-                &mut st,
-                |ui, (d, out)| *out = crate::mail::dialog::show(ui, d, mail),
-                |ui, (d, out)| *out = crate::mail::dialog::footer(ui, d).or(out.take()),
-            );
-            let out = st.1;
-            if let Some(a) = out {
-                if self.mail_dialog_action(d, a) {
-                    keep = false;
-                }
-            }
-            if resp.should_close() {
-                keep = false;
-            }
-            // closing the dialog (Done, Cancel, Esc, a click outside) stops its browser sign-ins (JOB-010, JOB-032)
-            if !keep {
-                self.mail.cancel_sign_ins();
-            }
-        }
-        if let Modal::Social(d) = &mut modal {
-            let accounts = self.cfg.social_accounts.clone();
-            let check_minutes = self.cfg.social_check_minutes;
-            let mut st = (&mut **d, None);
-            let resp = crate::dialog::Dialog::new("social-accounts", "Feed accounts").width(560.0).show_with_footer(
-                &ctx,
-                &mut st,
-                |ui, (d, out)| *out = crate::social::accounts_ui::show(ui, d, &accounts, check_minutes),
-                |ui, (d, out)| *out = crate::social::accounts_ui::footer(ui, d).or(out.take()),
-            );
-            let close_asked = resp.should_close();
-            if let Some(a) = st.1 {
-                if self.social_dialog_action(a) {
-                    keep = false;
-                }
-            }
-            // Esc / clicking outside closes it, but not while a sign-in is running
-            if close_asked && !d.busy() {
-                keep = false;
-            }
+        // the dialog of a source is drawn by its registry entry (EXT-047)
+        if let Modal::Source(m) = &mut modal {
+            keep = self.source_modal(&ctx, m);
         }
         if let Modal::PaperlessUpload(d) = &mut modal {
             keep = self.paperless_upload_dialog(&ctx, d);
@@ -1393,36 +1322,6 @@ impl ShaleApp {
                 None => {}
             }
             if resp.should_close() {
-                keep = false;
-            }
-        }
-        if let Modal::Event(d) = &mut modal {
-            let title = if d.original.is_some() { "Edit event" } else { "New event" };
-            // the dialog, the calendars, and what the content or the footer ended with
-            let mut st = (&mut **d, &mut self.calendar, None);
-            let resp = crate::dialog::Dialog::new("event", title).width(460.0).show_with_footer(
-                &ctx,
-                &mut st,
-                |ui, (d, store, out)| *out = crate::calendar::dialog::show_event(ui, d, store),
-                |ui, (d, store, out)| {
-                    // a finished save closes the dialog: its footer has nothing left to do
-                    if out.is_none() {
-                        *out = crate::calendar::dialog::event_footer(ui, d, store);
-                    }
-                },
-            );
-            let close_asked = resp.should_close();
-            match st.2 {
-                Some(crate::calendar::dialog::EventResult::Saved(msg)) => {
-                    self.cal.last_event_calendar = Some(d.calendar.clone());
-                    self.toast(msg);
-                    keep = false;
-                }
-                Some(crate::calendar::dialog::EventResult::Cancel) => keep = false,
-                None => {}
-            }
-            // Esc / clicking outside closes it, but not while a save is still running
-            if close_asked && !d.is_saving() {
                 keep = false;
             }
         }

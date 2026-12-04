@@ -1,0 +1,324 @@
+//! The matching of a Zammad contact note with the own address book (ADR-0054 §6, ZAM-063 to ZAM-065), in this order:
+//! (1) the organisation's user ID (the account's `user_id_field` of the Zammad user, `org-user-id` in its note, and the
+//! property of the own notes named by `own_id_property`), (2) any e-mail address, (3) the normalised full name, case
+//! ignored. An ID or an address that fits more than one own note, and a name that is not unique on both sides, is **not**
+//! linked: it is a *possible match* the person confirms or rejects (ZAM-064).
+//!
+//! The result is written on the **Zammad** note, as `own-contact` (a link, `"[[<path>|<name>]]"`), `own-contact-match`
+//! (`id`, `email`, `name`, `manual`) and, for a possible match, `own-contact-possible` (a list of links); `own-contact:
+//! none` is a rejected match. A note the person decided on (`manual`, `none`) is never changed by a run (ZAM-065). **No run
+//! writes into an own note** (ZAM-067): the own notes are only read, and the links that the views show on them
+//! (`contact_view.rs`, ZAM-066) are computed from the Zammad notes.
+//!
+//! Everything here is pure text and files below the contacts book; the sync calls [`run`] after each run, and the window
+//! when an own note changes.
+
+use super::client::Error;
+use super::sync::notes_below;
+use crate::import::people::{clean_name, emails_in};
+use crate::markdown;
+use crate::properties::{self, Value};
+use std::collections::HashMap;
+use std::io::Read as _;
+use std::path::{Component, Path};
+
+/// The link to the own contact, on the Zammad note.
+pub(crate) const OWN_CONTACT: &str = "own-contact";
+/// How the link was made: `id`, `email`, `name` or `manual`.
+pub(crate) const OWN_MATCH: &str = "own-contact-match";
+/// The own notes a possible match names (ZAM-064).
+pub(crate) const OWN_POSSIBLE: &str = "own-contact-possible";
+/// The value of `own-contact` for a match the person rejected.
+pub(crate) const NONE: &str = "none";
+/// The value of `own-contact-match` for a link the person made.
+pub(crate) const MANUAL: &str = "manual";
+/// The most of an own note that is read: addresses are looked for in its text (as for a mail, `import::people`).
+const READ_BYTES: u64 = 256 * 1024;
+
+/// How a link was found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum How {
+    Id,
+    Email,
+    Name,
+}
+
+impl How {
+    /// The value of `own-contact-match`.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            How::Id => "id",
+            How::Email => "email",
+            How::Name => "name",
+        }
+    }
+}
+
+/// What the matching found for one Zammad contact.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Found {
+    Nothing,
+    /// the path (vault-relative, `/`, without `.md`) of the one own note, and how it was found
+    Linked(String, How),
+    /// own notes that fit and are not told apart: the person decides (ZAM-064)
+    Possible(Vec<String>),
+}
+
+/// What the person decides about a Zammad contact (ZAM-064).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Decision {
+    /// the own note with this path is the person: the link becomes `manual`
+    Confirm(String),
+    /// none of the possible matches (or the match made) is: `own-contact: none`
+    Reject,
+}
+
+/// A name as it is compared: quotes and extra spaces removed, `Müller, Hans` as `Hans Müller`, case ignored.
+pub(crate) fn name_key(n: &str) -> String {
+    clean_name(n).to_lowercase()
+}
+
+/// One note of the own address book, as far as the matching reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OwnNote {
+    /// vault-relative, with `/`, without `.md`
+    pub(crate) path: String,
+    names: Vec<String>,
+    emails: Vec<String>,
+    /// the value of the account's own ID property, lower case; empty: none
+    id: String,
+}
+
+impl OwnNote {
+    /// The note at `path` with this `text`; None for a note of the Zammad sync (a book of kind `own` never holds one, but a
+    /// folder that contains the contacts book would) .
+    pub(crate) fn from_text(path: &str, text: &str, id_property: &str) -> Option<OwnNote> {
+        let values = markdown::front_matter_values(text);
+        let first = |k: &str| values.iter().find(|(key, _)| key == k).and_then(|(_, v)| v.first()).map(|v| v.trim().to_string()).unwrap_or_default();
+        if first("source") == "zammad" {
+            return None;
+        }
+        let stem = path.rsplit('/').next().unwrap_or(path);
+        let mut names: Vec<String> = Vec::new();
+        for n in [name_key(stem), name_key(&first("name"))] {
+            if !n.is_empty() && !names.contains(&n) {
+                names.push(n);
+            }
+        }
+        let mut emails = emails_in(text);
+        emails.sort();
+        emails.dedup();
+        let id = if id_property.trim().is_empty() { String::new() } else { first(&id_property.trim().to_lowercase()).to_lowercase() };
+        Some(OwnNote { path: path.to_string(), names, emails, id })
+    }
+}
+
+/// The own address book as the matching looks things up.
+pub(crate) struct Own {
+    notes: Vec<OwnNote>,
+    by_id: HashMap<String, Vec<usize>>,
+    by_email: HashMap<String, Vec<usize>>,
+    by_name: HashMap<String, Vec<usize>>,
+}
+
+/// The paths of the notes at these positions, in path order.
+fn paths(own: &Own, at: &[usize]) -> Vec<String> {
+    at.iter().map(|i| own.notes[*i].path.clone()).collect()
+}
+
+impl Own {
+    pub(crate) fn new(mut notes: Vec<OwnNote>) -> Own {
+        notes.sort_by(|a, b| a.path.cmp(&b.path));
+        notes.dedup_by(|a, b| a.path == b.path);
+        let mut own = Own { notes, by_id: HashMap::new(), by_email: HashMap::new(), by_name: HashMap::new() };
+        for (i, n) in own.notes.iter().enumerate() {
+            if !n.id.is_empty() {
+                own.by_id.entry(n.id.clone()).or_default().push(i);
+            }
+            for e in &n.emails {
+                own.by_email.entry(e.clone()).or_default().push(i);
+            }
+            for k in &n.names {
+                own.by_name.entry(k.clone()).or_default().push(i);
+            }
+        }
+        own
+    }
+
+    /// The own note of a Zammad contact (ZAM-063, ZAM-064): the first step that finds anything decides; a step that finds
+    /// more than one note, or a name that `same_name` Zammad contacts have (the contact itself included), links nothing and
+    /// offers the notes as a possible match.
+    pub(crate) fn find(&self, who: &Wanted, same_name: usize) -> Found {
+        let one = |at: Vec<usize>, how: How| match at.len() {
+            0 => None,
+            1 => Some(Found::Linked(self.notes[at[0]].path.clone(), how)),
+            _ => Some(Found::Possible(paths(self, &at))),
+        };
+        if !who.org_id.is_empty() {
+            if let Some(f) = one(self.by_id.get(&who.org_id.to_lowercase()).cloned().unwrap_or_default(), How::Id) {
+                return f;
+            }
+        }
+        let mut at: Vec<usize> = who.emails.iter().flat_map(|e| self.by_email.get(&e.to_lowercase()).cloned().unwrap_or_default()).collect();
+        at.sort_unstable();
+        at.dedup();
+        if let Some(f) = one(at, How::Email) {
+            return f;
+        }
+        let at = self.by_name.get(&name_key(&who.name)).cloned().unwrap_or_default();
+        match at.len() {
+            0 => Found::Nothing,
+            1 if same_name == 1 => Found::Linked(self.notes[at[0]].path.clone(), How::Name),
+            _ => Found::Possible(paths(self, &at)),
+        }
+    }
+}
+
+/// What a Zammad contact note says of the person.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Wanted {
+    pub(crate) name: String,
+    pub(crate) emails: Vec<String>,
+    pub(crate) org_id: String,
+}
+
+impl Wanted {
+    pub(crate) fn from_text(text: &str) -> Wanted {
+        let values = markdown::front_matter_values(text);
+        let all = |k: &str| values.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()).unwrap_or_default();
+        let mut emails: Vec<String> = Vec::new();
+        for e in all("email").into_iter().chain(all("emails")) {
+            let e = e.trim().to_lowercase();
+            if e.contains('@') && !emails.contains(&e) {
+                emails.push(e);
+            }
+        }
+        Wanted { name: all("name").first().cloned().unwrap_or_default(), emails, org_id: all("org-user-id").first().map(|v| v.trim().to_string()).unwrap_or_default() }
+    }
+}
+
+/// `[[<path>|<name>]]` for the own note at `path`; the name is the file's, without what a link cannot hold.
+pub(crate) fn link_to(path: &str) -> String {
+    let stem = path.rsplit('/').next().unwrap_or(path);
+    let name: String = stem.chars().map(|c| if matches!(c, '[' | ']' | '|') || c.is_control() { ' ' } else { c }).collect();
+    format!("[[{path}|{}]]", name.trim())
+}
+
+/// The path and the name of a link `[[path|name]]` or `[[path]]`; None for a text that is no link.
+pub(crate) fn parse_link(v: &str) -> Option<(String, String)> {
+    let inner = v.trim().strip_prefix("[[")?.strip_suffix("]]")?;
+    let (target, name) = inner.split_once('|').unwrap_or((inner, ""));
+    let target = target.split('#').next().unwrap_or("").trim().trim_end_matches(".md");
+    if target.is_empty() {
+        return None;
+    }
+    let name = if name.trim().is_empty() { target.rsplit('/').next().unwrap_or(target) } else { name.trim() };
+    Some((target.to_string(), name.to_string()))
+}
+
+/// Whether a person decided about the note: a link made by hand, or a match rejected. A run leaves it alone (ZAM-065).
+pub(crate) fn decided(text: &str) -> bool {
+    let values = markdown::front_matter_values(text);
+    let first = |k: &str| values.iter().find(|(key, _)| key == k).and_then(|(_, v)| v.first()).map(|v| v.trim().to_lowercase()).unwrap_or_default();
+    first(OWN_CONTACT) == NONE || first(OWN_MATCH) == MANUAL
+}
+
+/// `text` with the keys of the matching as `found` says; the same text when they are so already. A note that a person
+/// decided about (`decided`) is returned as it is (ZAM-065).
+pub(crate) fn apply(text: &str, found: &Found) -> String {
+    if decided(text) {
+        return text.to_string();
+    }
+    let without = |t: String, keys: &[&str]| keys.iter().fold(t, |t, k| crate::note_props::remove_property(&t, k));
+    match found {
+        Found::Linked(path, how) => {
+            let t = properties::write(text, OWN_CONTACT, &Value::Text(link_to(path)));
+            let t = properties::write(&t, OWN_MATCH, &Value::Text(how.word().to_string()));
+            without(t, &[OWN_POSSIBLE])
+        }
+        Found::Possible(paths) => {
+            let t = without(text.to_string(), &[OWN_CONTACT, OWN_MATCH]);
+            properties::write(&t, OWN_POSSIBLE, &Value::List(paths.iter().map(|p| link_to(p)).collect()))
+        }
+        Found::Nothing => without(text.to_string(), &[OWN_CONTACT, OWN_MATCH, OWN_POSSIBLE]),
+    }
+}
+
+/// `text` after the person's decision (ZAM-064): a confirmed link is `manual`, a rejected match is `own-contact: none`;
+/// the possible matches are gone either way.
+pub(crate) fn decide(text: &str, d: &Decision) -> String {
+    let t = crate::note_props::remove_property(text, OWN_POSSIBLE);
+    match d {
+        Decision::Confirm(path) => {
+            let t = properties::write(&t, OWN_CONTACT, &Value::Text(link_to(path)));
+            properties::write(&t, OWN_MATCH, &Value::Text(MANUAL.to_string()))
+        }
+        Decision::Reject => {
+            let t = crate::note_props::remove_property(&t, OWN_MATCH);
+            properties::write(&t, OWN_CONTACT, &Value::Text(NONE.to_string()))
+        }
+    }
+}
+
+/// A folder of an address book that stays inside the vault.
+fn inside(folder: &str) -> bool {
+    !folder.is_empty() && Path::new(folder).components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+/// The own address book on disk: the notes of the folders (vault-relative, the own books, `VaultSettings::books`) and below
+/// them. Only read.
+pub(crate) fn read_own(root: &Path, folders: &[String], id_property: &str) -> Own {
+    let mut notes = Vec::new();
+    for f in folders.iter().map(|f| f.trim().trim_matches('/')).filter(|f| inside(f)) {
+        let mut files = Vec::new();
+        notes_below(&root.join(f), false, 0, &mut files);
+        for p in files {
+            let Ok(mut file) = crate::fsutil::open_read(&p) else { continue };
+            let mut buf = Vec::new();
+            if (&mut file).take(READ_BYTES).read_to_end(&mut buf).is_err() {
+                continue;
+            }
+            let Ok(rel) = p.strip_prefix(root) else { continue };
+            let path = crate::vault::rel_to_string(&rel.with_extension(""));
+            notes.extend(OwnNote::from_text(&path, &String::from_utf8_lossy(&buf), id_property));
+        }
+    }
+    Own::new(notes)
+}
+
+/// The own address books of the vault: the folders of its books of kind `own`.
+pub(crate) fn own_folders(settings: &crate::vault_state::VaultSettings) -> Vec<String> {
+    settings.books().into_iter().filter(|b| b.kind == crate::vault_state::BookKind::Own).map(|b| b.folder.trim().trim_matches('/').to_string()).filter(|f| !f.is_empty()).collect()
+}
+
+/// Match the contact notes `contacts` (the files of the contacts book) with the own address book `own`, and write the result
+/// into them (ZAM-065). Only the Zammad notes are written, and only when their keys of the matching change; the own notes
+/// are not touched. Returns how many notes were changed.
+pub(crate) fn run(own: &Own, contacts: &[std::path::PathBuf]) -> Result<u32, Error> {
+    let mut read: Vec<(&std::path::PathBuf, String)> = Vec::new();
+    for p in contacts {
+        match crate::fsutil::read_to_string(p) {
+            Ok(t) => read.push((p, t)),
+            Err(e) => return Err(Error::Setup(format!("could not read {}: {e}", p.display()))),
+        }
+    }
+    let wanted: Vec<Wanted> = read.iter().map(|(_, t)| Wanted::from_text(t)).collect();
+    let mut same: HashMap<String, usize> = HashMap::new();
+    for w in &wanted {
+        *same.entry(name_key(&w.name)).or_default() += 1;
+    }
+    let mut changed = 0;
+    for ((path, text), w) in read.iter().zip(&wanted) {
+        let found = own.find(w, same.get(&name_key(&w.name)).copied().unwrap_or(0));
+        let new = apply(text, &found);
+        if new != *text {
+            crate::fsutil::write_atomic(path, new.as_bytes()).map_err(|e| Error::Setup(format!("could not write {}: {e}", path.display())))?;
+            changed += 1;
+        }
+    }
+    Ok(changed)
+}
+
+#[cfg(test)]
+#[path = "matching_tests.rs"]
+mod tests;

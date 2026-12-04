@@ -52,11 +52,20 @@ fn own_calendar_dir(p: &mut P, tag: &str) -> test_dir::TestDir {
 
 fn dialog_rect(p: &P, key: &str) -> Rect {
     let rects = match &p.app.modal {
-        Some(Modal::Calendars(d)) => &d.rects,
-        Some(Modal::Event(d)) => &d.rects,
+        Some(modal_) if modal_.as_calendars().is_some() => {
+            let d = modal_.as_calendars().unwrap();
+            &d.rects
+        }
+        Some(modal_) if modal_.as_event().is_some() => {
+            let d = modal_.as_event().unwrap();
+            &d.rects
+        }
         Some(Modal::Import(d)) => &d.rects,
         Some(Modal::Export(d)) => &d.rects,
-        Some(Modal::MailAccounts(d)) => &d.rects,
+        Some(modal_) if modal_.as_mail_accounts().is_some() => {
+            let d = modal_.as_mail_accounts().unwrap();
+            &d.rects
+        }
         _ => panic!("no dialog with controls is open"),
     };
     rects.iter().find(|(k, _)| k == key).unwrap_or_else(|| panic!("no control {key:?}: {:?}", rects.iter().map(|r| &r.0).collect::<Vec<_>>())).1
@@ -166,7 +175,7 @@ fn dialogs_calendars_add_a_local_calendar_and_keep_it_with_done() {
     p.click(Show::Modals, "Add");
     // listed in the dialog, not yet saved
     assert!(p.shows(Show::Modals, "Local file"));
-    assert!(matches!(&p.app.modal, Some(Modal::Calendars(d)) if d.sources.len() == 1 && d.sources[0].name == "Garden club"));
+    assert!(p.app.modal.as_ref().and_then(Modal::as_calendars).is_some_and(|d| d.sources.len() == 1 && d.sources[0].name == "Garden club"));
     assert!(p.app.cfg.calendars.is_empty());
     // Monday and Done: kept
     let monday = p.app.cfg.week_starts_monday;
@@ -180,7 +189,7 @@ fn dialogs_calendars_add_a_local_calendar_and_keep_it_with_done() {
     // Cancel throws changes away: remove it in the dialog, cancel, it is still there
     p.app.open_calendar_settings();
     p.click(Show::Modals, "Remove");
-    assert!(matches!(&p.app.modal, Some(Modal::Calendars(d)) if d.sources.is_empty()));
+    assert!(p.app.modal.as_ref().and_then(Modal::as_calendars).is_some_and(|d| d.sources.is_empty()));
     p.click(Show::Modals, "Cancel");
     assert!(p.app.modal.is_none());
     assert_eq!(p.app.cfg.calendars.len(), 1);
@@ -212,7 +221,7 @@ fn dialogs_calendars_sample_events_are_written_and_a_bad_address_is_refused() {
     fill(&mut p, "dav-url", "http://calendar.example.com/dav/");
     click_control(&mut p, "dav-add-url");
     assert!(p.shows(Show::Modals, "Can't use this address"));
-    assert!(matches!(&p.app.modal, Some(Modal::Calendars(d)) if d.sources.len() == 1));
+    assert!(p.app.modal.as_ref().and_then(Modal::as_calendars).is_some_and(|d| d.sources.len() == 1));
     // one that is: listed, and kept with Done
     fill(&mut p, "dav-url", "https://127.0.0.1:9/dav/work/");
     click_control(&mut p, "dav-add-url");
@@ -261,7 +270,7 @@ fn dialogs_event_new_event_is_typed_saved_and_changed() {
     let (mut p, src, _dir) = with_calendar("evt-new");
     p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
     p.look(Show::Modals);
-    assert!(matches!(&p.app.modal, Some(Modal::Event(d)) if d.calendar == src.id));
+    assert!(p.app.modal.as_ref().and_then(Modal::as_event).is_some_and(|d| d.calendar == src.id));
     // the title box has the keyboard from the start
     p.type_text(Show::Modals, "Dentist");
     fill(&mut p, "location", "Main street 4");
@@ -276,7 +285,7 @@ fn dialogs_event_new_event_is_typed_saved_and_changed() {
     assert!(!p.app.toasts.is_empty(), "the save says so");
     // change it: same event, new title
     let sid = src.id.clone();
-    p.app.modal = Some(Modal::Event(Box::new(EventDialog::edit(sid, evs[0].clone()))));
+    p.app.modal = Some(Modal::event(EventDialog::edit(sid, evs[0].clone())));
     p.look(Show::Modals);
     assert!(p.shows(Show::Modals, "Save"));
     fill(&mut p, "title", "Dentist (moved)");
@@ -304,14 +313,14 @@ fn dialogs_event_cancel_and_a_wrong_date_store_nothing() {
     fill(&mut p, "start-date", "2027-02-31");
     p.click(Show::Modals, "Save");
     p.look(Show::Modals);
-    let Some(Modal::Event(d)) = &p.app.modal else { panic!("the dialog closed") };
+    let Some(d) = p.app.modal.as_ref().and_then(Modal::as_event) else { panic!("the dialog closed") };
     let error = d.error.clone().expect("an error is shown");
     assert!(p.shows(Show::Modals, &error), "{error}");
     assert!(stored(&src).is_empty());
     // fixed: it saves
     fill(&mut p, "start-date", "2027-02-20");
     // the end moved with the start (CAL-031); an end typed before the start is refused
-    let Some(Modal::Event(d)) = &p.app.modal else { panic!("the dialog closed") };
+    let Some(d) = p.app.modal.as_ref().and_then(Modal::as_event) else { panic!("the dialog closed") };
     assert_eq!(d.end_date, "2027-02-20");
     fill(&mut p, "end-date", "2027-02-19");
     p.click(Show::Modals, "Save");
@@ -326,7 +335,7 @@ fn dialogs_event_cancel_and_a_wrong_date_store_nothing() {
     p.app.cfg.calendars.clear();
     p.app.calendar.set_sources(vec![]);
     p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
-    assert!(matches!(&p.app.modal, Some(Modal::Calendars(d)) if d.sources.is_empty()));
+    assert!(p.app.modal.as_ref().and_then(Modal::as_calendars).is_some_and(|d| d.sources.is_empty()));
 }
 
 /// The event dialog for a new event at `START`, with the title typed.
@@ -337,7 +346,7 @@ fn new_event_dialog(p: &mut P) {
 }
 
 fn event_fields(p: &P) -> (String, String, String, String) {
-    let Some(Modal::Event(d)) = &p.app.modal else { panic!("the dialog closed") };
+    let Some(d) = p.app.modal.as_ref().and_then(Modal::as_event) else { panic!("the dialog closed") };
     (d.start_date.clone(), d.start_time.clone(), d.end_date.clone(), d.end_time.clone())
 }
 
@@ -633,7 +642,7 @@ fn dialogs_mail_accounts_wrong_entries_are_explained_and_a_good_one_is_saved() {
     assert!(p.app.cfg.mail_accounts.is_empty());
     // the rest is right: saved
     fill(&mut p, "md:minutes", "7");
-    if matches!(&p.app.modal, Some(Modal::MailAccounts(d)) if !d.mark_read) {
+    if p.app.modal.as_ref().and_then(Modal::as_mail_accounts).is_some_and(|d| !d.mark_read) {
         click_control(&mut p, "md:mark-read");
     }
     fill(&mut p, "md:mark-read-secs", "5");
@@ -806,7 +815,7 @@ fn nav_028_event_dialog_shows_a_running_save_in_the_footer_and_stays_open_until_
     new_event_dialog(&mut p);
     // a save that has not finished: the dialog holds it, like the one `Save` starts
     let job: crate::calendar::store::Job = std::sync::Arc::new(std::sync::Mutex::new(None));
-    let Some(Modal::Event(d)) = &mut p.app.modal else { panic!("no dialog") };
+    let Some(d) = p.app.modal.as_mut().and_then(Modal::as_event_mut) else { panic!("no dialog") };
     d.job = Some(job.clone());
     p.size = Vec2::new(900.0, 320.0);
     p.look(Show::Modals);
@@ -818,7 +827,7 @@ fn nav_028_event_dialog_shows_a_running_save_in_the_footer_and_stays_open_until_
     p.key(Show::Modals, Key::Escape);
     p.click_rect(Show::Modals, Rect::from_center_size(Pos2::new(5.0, 5.0), Vec2::splat(4.0)), PointerButton::Primary);
     p.click_rect(Show::Modals, save, PointerButton::Primary);
-    assert!(matches!(&p.app.modal, Some(Modal::Event(d)) if d.is_saving()));
+    assert!(p.app.modal.as_ref().and_then(Modal::as_event).is_some_and(|d| d.is_saving()));
     assert!(stored(&src).is_empty());
     // the save is done: the dialog closes and says so
     *job.lock().unwrap() = Some(Ok("Saved “Moves”".into()));
@@ -835,7 +844,7 @@ fn nav_028_feed_accounts_keep_sign_in_and_close_in_view_in_a_short_window() {
     footer_in_a_short_window(&mut p, 300.0, "social-accounts", "Shale only asks for permission to read. The code or token is not kept; the access token goes to your system keyring.", &["Sign in", "Close"]);
     // a real click on the footer's Sign in checks the input and says what is missing, in the footer
     p.click(Show::Modals, "Sign in");
-    let Some(Modal::Social(d)) = &p.app.modal else { panic!("the dialog closed") };
+    let Some(d) = p.app.modal.as_ref().and_then(Modal::as_social) else { panic!("the dialog closed") };
     let error = d.error.clone().expect("an error");
     assert!(error.contains("server"), "{error}");
     assert!(p.shows(Show::Modals, &error));

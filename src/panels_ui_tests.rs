@@ -564,7 +564,7 @@ fn panel_settings_dialog_changes_settings_and_closes() {
     // Calendars… leaves the settings for the calendar dialog
     p.app.open_settings(SettingsTab::Calendar);
     p.click(Show::Modals, "Calendars…");
-    assert!(matches!(&p.app.modal, Some(Modal::Calendars(_))));
+    assert!(p.app.modal.as_ref().is_some_and(Modal::is_calendars));
     p.key(Show::Modals, Key::Escape);
     assert!(p.app.modal.is_none());
     // Done and Esc close the settings
@@ -930,14 +930,14 @@ fn set_004_the_simple_mail_calendar_and_feed_settings_are_on_their_tabs() {
     p.click(Show::Modals, "Opening a message marks it read on the server");
     assert!(!p.app.cfg.mail_mark_read);
     p.click(Show::Modals, "Mail accounts…");
-    assert!(matches!(&p.app.modal, Some(Modal::MailAccounts(_))));
+    assert!(p.app.modal.as_ref().is_some_and(Modal::is_mail_accounts));
     p.app.open_settings(SettingsTab::Calendar);
     assert!(p.app.cfg.week_starts_monday);
     p.click(Show::Modals, "Calendar weeks start on Monday (otherwise Sunday)");
     assert!(!p.app.cfg.week_starts_monday);
     p.app.open_settings(SettingsTab::Social);
     p.click(Show::Modals, "Feed accounts…");
-    assert!(matches!(&p.app.modal, Some(Modal::Social(_))));
+    assert!(p.app.modal.as_ref().is_some_and(Modal::is_social));
 }
 
 const TASKS: &str = "# Plan\n\n- [ ] write the report 📅 2026-02-01\n- [x] book the room\n- [ ] call #urgent\n  - [ ] nested step\n";

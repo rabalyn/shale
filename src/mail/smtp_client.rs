@@ -244,6 +244,16 @@ impl Smtp {
         self.caps.contains(&c.to_ascii_uppercase())
     }
 
+    /// The connection as it is after sign-in, to hand to a caller that speaks SMTP itself (an extension: it gets the
+    /// stream and never the password, EXT-042, EXT-060). Refused when answers are still waiting in the buffer.
+    #[cfg(test)]
+    pub(crate) fn into_stream(self) -> Result<Io> {
+        if self.wire.has_buffered() {
+            return Err(SmtpError::Protocol("the server sent data after the sign-in that nobody read".into()));
+        }
+        Ok(self.wire.io)
+    }
+
     fn authenticate(&mut self, auth: &mut dyn Authenticator) -> Result<()> {
         if !self.secure {
             return Err(SmtpError::Tls("signing in on a connection without encryption is never done".into()));

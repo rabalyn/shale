@@ -43,3 +43,47 @@ fn a_registry_keeps_the_order_and_refuses_a_key_twice() {
     assert!(r.contains(&Key::core("a").unwrap()) && !r.contains(&Key::new("x", "a").unwrap()));
     assert_eq!(Error::Refused("no".into()).to_string(), "no");
 }
+
+// spec: EXT-050
+#[test]
+fn ext_050_a_registry_grows_without_a_limit_and_finds_each_entry_by_key() {
+    let mut r = Registry::new();
+    for i in 0..1000 {
+        assert_eq!(r.register(Key::new("x", &format!("n{i}")).unwrap(), i), Ok(i));
+    }
+    assert_eq!(r.len(), 1000);
+    assert_eq!(r.position(&Key::new("x", "n999").unwrap()), Some(999));
+    assert_eq!(r.position(&Key::new("x", "n0").unwrap()), Some(0));
+    assert_eq!(r.at(500).map(|(k, v)| (k.as_str(), *v)), Some(("x/n500", 500)));
+    assert_eq!(r.register(Key::new("x", "n7").unwrap(), 0), Err(Error::Duplicate(Key::new("x", "n7").unwrap())), "a refused key leaves the lookup as it was");
+    assert_eq!(r.position(&Key::new("x", "n7").unwrap()), Some(7));
+}
+
+// spec: EXT-050
+#[test]
+fn ext_050_a_key_is_stored_as_its_text_and_a_bad_text_is_refused_when_read() {
+    let k = Key::new("mail-extra", "inbox").unwrap();
+    assert_eq!(serde_json::to_string(&k).unwrap(), "\"mail-extra/inbox\"");
+    assert_eq!(serde_json::from_str::<Key>("\"mail-extra/inbox\"").unwrap(), k);
+    for bad in ["\"inbox\"", "\"A/b\"", "\"a/\"", "7"] {
+        assert!(serde_json::from_str::<Key>(bad).is_err(), "{bad}");
+    }
+}
+
+// spec: EXT-047
+#[test]
+fn a_payload_holds_a_value_of_the_entrys_own_type_that_the_core_clones_compares_and_prints() {
+    let a = Payload::new(5_u32);
+    assert_eq!(a.get::<u32>(), Some(&5));
+    assert_eq!(a.get::<i64>(), None, "another type is not there");
+    assert!(a == a.clone() && a == Payload::new(5_u32) && a != Payload::new(6_u32) && a != Payload::new(5_u8), "equal by value and by type");
+    assert!(Payload::none().is_none() && Payload::none() == Payload::default() && Payload::none() != a && !a.is_none());
+    assert_eq!(Payload::none().get::<u32>(), None);
+    assert_eq!(format!("{a:?}"), "Payload(5)");
+    assert_eq!(format!("{:?}", Payload::none()), "Payload(none)");
+    // a value that cannot be compared or printed is carried, and is equal to nothing
+    let o = Payload::opaque(String::from("x"));
+    assert_eq!(o.get::<String>().map(String::as_str), Some("x"));
+    assert!(o != o.clone() && o != Payload::none());
+    assert_eq!(format!("{o:?}"), "Payload(..)");
+}

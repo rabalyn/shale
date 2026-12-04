@@ -25,15 +25,19 @@ fn executable(path: &Path, text: &str) {
 const FAKE_UI_ENV: &str = r#"#!/usr/bin/env bash
 echo "ui-env $*" >> "$FAKE_LOG"
 args=("$@")
-out="" result="" vault=""
+out="" result="" vault="" server=""
 for ((i = 0; i < ${#args[@]}; i++)); do
     case ${args[$i]} in
         --) break ;;
         --out) out=${args[$((i + 1))]} ;;
         --vault) vault=${args[$((i + 1))]} ;;
+        --mount) case ${args[$((i + 1))]} in *:/server) server=${args[$((i + 1))]%:/server} ;; esac ;;
     esac
 done
 for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[$i]}" != --result ] || result=${args[$((i + 1))]}; done
+for ((i = 0; i < ${#args[@]}; i++)); do
+    case ${args[$i]} in *:/seed/mail-oauth.json:ro) echo "seed $(cat "${args[$i]%%:/seed/mail-oauth.json:ro}")" >> "$FAKE_LOG" ;; esac
+done
 [ -z "$vault" ] || { echo "vault $(cd "$vault" && ls -A | tr '\n' ' ')" >> "$FAKE_LOG"; touch "$vault/changed-by-the-run"; }
 [ "$1" != image ] || { [ -z "$FAKE_IMAGE_FAILS" ] || exit 1; exit 0; }
 [ "$1" != net ] || exit 0
@@ -57,6 +61,24 @@ case $mode in
     noresult) exit 0 ;;
     sleep) exec sleep 30 ;;
     sleep2) echo "$ok" > "$out/$stem.json"; sleep 2; exit 0 ;;
+    request:*)
+        # the window's `server:` steps: write each request, wait up to 10 s for its answer, note what it was
+        n=0
+        for asked in $(echo "${mode#request:}" | tr ',' ' '); do
+            n=$((n + 1))
+            printf '%s\n' "$asked" > "$server/$n.req"
+            for _ in $(seq 100); do [ -e "$server/$n.done" ] && break; sleep 0.1; done
+            echo "answer $n $asked: $(head -n 2 "$server/$n.done" 2>/dev/null | tr '\n' '/')" >> "$FAKE_LOG"
+        done
+        echo "$ok" > "$out/$stem.json"; touch "$out/$stem.png"; exit 0 ;;
+    link)
+        # a window that is hostile: a request that is a link to a file of the runner, an answer that is a link to another file
+        ln -s "$FAKE_SECRET" "$server/1.req"
+        ln -s "$FAKE_SECRET.keep" "$server/2.done"
+        printf 'other\n' > "$server/2.req"
+        sleep 1
+        echo "links: keep=$([ -e "$FAKE_SECRET.keep" ] && echo written || echo absent) answer=$(head -n 1 "$server/2.done")" >> "$FAKE_LOG"
+        echo "$ok" > "$out/$stem.json"; touch "$out/$stem.png"; exit 0 ;;
 esac
 "#;
 
@@ -72,7 +94,7 @@ impl Rig {
         }
         executable(&dir.join("bin/ui-env.sh"), FAKE_UI_ENV);
         for stack in ["mail", "caldav", "forgejo"] {
-            executable(&dir.join(format!("bin/{stack}.sh")), &format!("#!/usr/bin/env bash\necho \"{stack} $1\" >> \"$FAKE_LOG\"\ncase \"$1 {stack}\" in \"up $FAKE_UP_FAILS\"|\"reset $FAKE_RESET_FAILS\") exit 1 ;; esac\n"));
+            executable(&dir.join(format!("bin/{stack}.sh")), &format!("#!/usr/bin/env bash\necho \"{stack} $*\" >> \"$FAKE_LOG\"\ncase \"$1 {stack}\" in \"up $FAKE_UP_FAILS\"|\"reset $FAKE_RESET_FAILS\") exit 1 ;; esac\n[ \"$1\" != oauth-token ] || echo '{{\"refresh_token\":\"fake-refresh\",\"access_token\":\"fake-access\"}}'\n"));
         }
         // the engine: `ps --filter label=com.docker.compose.project=<project>` names a container when running/<project> exists
         executable(
@@ -117,6 +139,7 @@ impl Rig {
             .env("FAKE_LOG", self.dir.join("log"))
             .env("FAKE_MODES", self.dir.join("modes"))
             .env("FAKE_RUNNING", self.dir.join("running"))
+            .env("FAKE_SECRET", self.dir.join("secret"))
             .env_remove("FAKE_UP_FAILS")
             .env_remove("FAKE_RESET_FAILS")
             .env_remove("FAKE_IMAGE_FAILS")
@@ -149,7 +172,7 @@ impl Rig {
 
     /// The calls of the stack stand-ins, in order: `mail up`.
     fn stack_calls(&self) -> Vec<String> {
-        self.log().into_iter().filter(|l| !l.starts_with("ui-env ") && !l.starts_with("vault ")).collect()
+        self.log().into_iter().filter(|l| !l.starts_with("ui-env ") && !l.starts_with("vault ") && !l.starts_with("seed ") && !l.starts_with("answer ") && !l.starts_with("links: ")).collect()
     }
 
     fn report(&self, file: &str) -> String {
@@ -414,6 +437,55 @@ fn dev_101_a_config_file_is_seeded_into_the_profile_and_a_wrong_one_is_exit_2() 
     }
 }
 
+// spec: DEV-115
+#[test]
+fn dev_115_a_mail_oauth_scenario_gets_a_token_of_the_stack_seeded_read_only_and_may_have_it_revoked() {
+    let rig = Rig::new("oauth-seed");
+    rig.conf(
+        "one",
+        "[alpha]\nsteps = expect:@A\nspec = AAA-001\nstacks = mail\nmail-oauth = acct-1 oauth@shale.test\n\n[beta]\nsteps = expect:@B\nspec = AAA-002\nstacks = mail\nmail-oauth = acct-1 oauth@shale.test\nmail-oauth-revoked = yes\n\n[gamma]\nsteps = expect:@C\nspec = AAA-003\nstacks = mail\n",
+    );
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let calls = rig.fence_calls();
+    assert_eq!(calls.len(), 3);
+    for call in &calls[..2] {
+        assert!(call.contains("/seed/mail-oauth.json:ro") && call.contains("--mount ") && call.contains("--env SHALE_SEED_MAIL_OAUTH=/seed/mail-oauth.json"), "read-only, at a fixed place, and named in the environment: {call}");
+        assert!(!call.contains("fake-refresh"), "the token is in the file, never in the arguments: {call}");
+    }
+    assert!(!calls[2].contains("mail-oauth"), "a scenario without the key seeds nothing: {}", calls[2]);
+    // what the file held: the account and the refresh token the stack gave (a compact JSON object)
+    let seeds: Vec<String> = rig.log().into_iter().filter(|l| l.starts_with("seed ")).collect();
+    assert_eq!(seeds, [r#"seed {"account":"acct-1","refresh_token":"fake-refresh"}"#; 2]);
+    // the token is made for each run, and the provider is restarted after it, before the run, when the scenario says revoked
+    assert_eq!(rig.stack_calls(), ["mail up", "mail oauth-token oauth@shale.test", "mail oauth-token oauth@shale.test", "mail revoke", "mail down"]);
+    let log = rig.log();
+    let revoke = log.iter().position(|l| l == "mail revoke").unwrap();
+    let beta = log.iter().position(|l| l.starts_with("ui-env run ") && l.contains("--keys expect:@B")).unwrap();
+    assert!(revoke < beta, "revoked before the run starts");
+}
+
+// spec: DEV-115
+#[test]
+fn dev_115_the_mail_oauth_keys_are_checked_before_anything_runs() {
+    let cases = [
+        ("stacks = mail\nmail-oauth = onlyone", "mail-oauth 'onlyone' is not '<account id> <user name>'"),
+        ("stacks = mail\nmail-oauth = a b c", "mail-oauth 'a b c' is not"),
+        ("stacks = mail\nmail-oauth = a/b oauth@shale.test", "mail-oauth 'a/b oauth@shale.test' is not"),
+        ("stacks = mail\nmail-oauth = a oauth@shale.test\nmail-oauth-revoked = maybe", "mail-oauth-revoked is yes or no, not 'maybe'"),
+        ("mail-oauth = a oauth@shale.test", "has mail-oauth but not the stack mail"),
+        ("stacks = mail\nmail-oauth-revoked = yes", "mail-oauth-revoked without mail-oauth"),
+    ];
+    for (lines, want) in cases {
+        let rig = Rig::new("oauth-bad");
+        rig.conf("bad", &format!("[a]\nsteps = x\nspec = AAA-001\n{lines}\n"));
+        let out = rig.run(&["--list"]);
+        assert_eq!(out.status.code(), Some(2), "{lines}: {}", stderr(&out));
+        assert!(stderr(&out).contains(want), "{want} missing in {}", stderr(&out));
+        assert!(rig.fence_calls().is_empty() && rig.stack_calls().is_empty(), "{lines}: nothing runs");
+    }
+}
+
 // spec: DEV-103, DEV-104
 #[test]
 fn dev_103_a_scenario_that_starts_a_second_process_asks_for_the_instance_in_its_env() {
@@ -426,6 +498,161 @@ fn dev_103_a_scenario_that_starts_a_second_process_asks_for_the_instance_in_its_
     assert_eq!(calls.len(), 1);
     assert!(calls[0].contains("--env SHALE_SCRIPT_INSTANCE=1 "), "{}", calls[0]);
     assert!(calls[0].ends_with(&format!("--keys waitfor:@A|spawn-mcp:{request}|waitfor:@Allow")), "the request reaches the program as it is written: {}", calls[0]);
+}
+
+/// The scenario of the `server` tests: a CalDAV scenario that prepares two commands, one with a `_` in a word.
+const SERVER_SCENARIO: &str = "[alpha]\nsteps = waitfor:@A|server:change-it|server:other\nspec = AAA-001\nstacks = caldav\nreset = yes\nserver = change-it caldav change-event work Server_lunch Lunch_moved\nserver = other caldav change-event private Doctor Dentist\n";
+
+fn answers(rig: &Rig) -> Vec<String> {
+    rig.log().into_iter().filter(|l| l.starts_with("answer ")).collect()
+}
+
+// spec: DEV-106
+#[test]
+fn dev_106_a_scenario_prepares_commands_and_the_window_gets_a_folder_to_ask_for_them() {
+    let rig = Rig::new("server-prepare");
+    rig.conf("one", SERVER_SCENARIO);
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let calls = rig.fence_calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let words: Vec<&str> = calls[0].split(' ').collect();
+    let mount = words.windows(2).find(|w| w[0] == "--mount").map(|w| w[1]).expect("a mount for the requests");
+    assert!(mount.ends_with(":/server") && !mount.contains(rig.out().to_str().unwrap()), "a folder of its own, not the report folder: {mount}");
+    assert!(calls[0].contains("--env SHALE_UI_SERVER_DIR=/server "), "{}", calls[0]);
+    // a scenario without commands gets neither
+    let rig = Rig::new("server-none");
+    rig.conf("one", BASIC);
+    assert!(rig.run(&[]).status.success());
+    let calls = rig.fence_calls();
+    assert!(!calls[0].contains("/server") && !calls[0].contains("--mount"), "{}", calls[0]);
+}
+
+// spec: DEV-106
+#[test]
+fn dev_106_a_request_runs_the_prepared_command_of_its_stack_in_order_and_the_answer_says_how_it_went() {
+    let rig = Rig::new("server-run");
+    rig.conf("one", SERVER_SCENARIO);
+    rig.mode("alpha", "request:change-it,other");
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    // the words of the key, `_` as a space, after the verb; run through the stack script like up and reset
+    assert_eq!(rig.stack_calls(), ["caldav up", "caldav change-event work Server lunch Lunch moved", "caldav change-event private Doctor Dentist", "caldav reset"]);
+    assert_eq!(answers(&rig), ["answer 1 change-it: ok/", "answer 2 other: ok/"]);
+    assert!(rig.report("alpha.server.log").contains("== server:change-it (caldav change-event work Server lunch Lunch moved)"));
+}
+
+// spec: DEV-106
+#[test]
+fn dev_106_a_command_that_fails_is_answered_failed_with_its_exit_code_and_output() {
+    let rig = Rig::new("server-fail");
+    rig.conf("one", SERVER_SCENARIO);
+    rig.mode("alpha", "request:change-it");
+    // the stack stand-in fails this command and says why
+    executable(&rig.dir.join("bin/caldav.sh"), "#!/usr/bin/env bash\necho \"caldav $*\" >> \"$FAKE_LOG\"\n[ \"$1\" != change-event ] || { echo \"change-event: no event titled 'Server lunch' in work\" >&2; exit 1; }\n");
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "the window judges the run, not the runner: {}", stderr(&out));
+    assert_eq!(answers(&rig), ["answer 1 change-it: failed (exit 1)/change-event: no event titled 'Server lunch' in work/"]);
+    assert!(rig.report("alpha.server.log").contains("no event titled"));
+}
+
+// spec: DEV-106
+#[test]
+fn dev_106_a_request_that_the_scenario_did_not_prepare_runs_nothing_and_its_content_is_never_run() {
+    let rig = Rig::new("server-hostile");
+    rig.conf("one", SERVER_SCENARIO);
+    // names that are not prepared, shell words, a path, capitals: each is answered failed, nothing is run, nothing is echoed
+    rig.mode("alpha", "request:unknown,$(touch$IFS/tmp/pwned),../../etc/passwd,CHANGE-IT");
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(rig.stack_calls(), ["caldav up", "caldav reset"], "no command of any stack ran");
+    let answers = answers(&rig);
+    assert_eq!(answers.len(), 4, "{answers:?}");
+    assert!(answers[0].contains("failed (exit 1)/the scenario prepared no server command 'unknown'"), "{}", answers[0]);
+    for hostile in &answers[1..] {
+        assert!(hostile.contains("failed (exit 1)/the request is no command name"), "{hostile}");
+    }
+    let log = rig.report("alpha.server.log");
+    assert!(!log.contains("pwned") && !log.contains("passwd"), "the content of a request is not echoed: {log}");
+}
+
+// spec: DEV-106
+#[test]
+fn dev_106_a_run_may_make_only_twenty_requests() {
+    let rig = Rig::new("server-many");
+    rig.conf("one", SERVER_SCENARIO);
+    let names = vec!["other"; 21].join(",");
+    rig.mode("alpha", &format!("request:{names}"));
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let ran = rig.stack_calls().iter().filter(|c| c.starts_with("caldav change-event")).count();
+    assert_eq!(ran, 20, "the twenty-first is refused");
+    let answers = answers(&rig);
+    assert_eq!(answers.len(), 21);
+    assert!(answers[20].contains("more than 20 server requests"), "{}", answers[20]);
+}
+
+// spec: DEV-106
+#[test]
+fn dev_106_a_link_in_the_folder_is_not_read_and_an_answer_is_not_written_through_one() {
+    let rig = Rig::new("server-link");
+    rig.conf("one", SERVER_SCENARIO);
+    // the hostile window links its first request to a file of the runner and its second answer to a file that does not exist yet
+    std::fs::write(rig.dir.join("secret"), "change-it\n").unwrap();
+    rig.mode("alpha", "link");
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    // the linked request ran nothing (its target names a prepared command); the plain second request ran, and its answer replaced the link
+    assert_eq!(rig.stack_calls(), ["caldav up", "caldav change-event private Doctor Dentist", "caldav reset"]);
+    assert!(rig.log().iter().any(|l| l == "links: keep=absent answer=ok"), "{:?}", rig.log());
+    assert!(!rig.dir.join("secret.keep").exists());
+}
+
+// spec: DEV-106
+#[test]
+fn dev_106_every_mistake_in_a_server_key_or_step_is_exit_2_with_file_and_line() {
+    let base = "[a]\nsteps = server:go\nspec = AAA-001\nstacks = caldav\nreset = yes\n";
+    let cases: &[(&str, &str)] = &[
+        // the key
+        ("server = Go caldav change-event work a b\n", "bad.conf:6: server name 'Go' is not 1 to 40"),
+        ("server = go\n", "bad.conf:6: server command ':' is not one the runner has prepared"),
+        ("server = go caldav delete-everything work\n", "bad.conf:6: server command 'caldav:delete-everything' is not one the runner has prepared"),
+        ("server = go mail change-event x\n", "bad.conf:6: server command 'mail:change-event' is not one the runner has prepared"),
+        ("server = go caldav change-event work a;b c\n", "bad.conf:6: server word 'a;b' has other characters"),
+        ("server = go caldav change-event work $(x) c\n", "bad.conf:6: server word '$(x)' has other characters"),
+        ("server = go caldav change-event work a b\nserver = go caldav change-event work c d\n", "bad.conf:7: server command 'go' is already prepared"),
+        // the step
+        ("server = other caldav change-event work a b\n", "bad.conf:1: the step 'server:go' of the scenario 'a' has no 'server = go <stack> <verb> …' key"),
+        ("", "bad.conf:1: the step 'server:go' of the scenario 'a' has no 'server = go <stack> <verb> …' key"),
+    ];
+    for (extra, want) in cases {
+        let rig = Rig::new("server-parse");
+        rig.conf("bad", &format!("{base}{extra}"));
+        let out = rig.run(&["--list"]);
+        assert_eq!(out.status.code(), Some(2), "{want}: {}", stderr(&out));
+        assert!(stderr(&out).contains(want), "{want} missing in {}", stderr(&out));
+        assert!(rig.fence_calls().is_empty() && rig.stack_calls().is_empty(), "nothing runs");
+    }
+    // what the scenario as a whole needs: the stack of the command in `stacks`, and reset = yes
+    let rig = Rig::new("server-parse-stacks");
+    rig.conf("bad", "[a]\nsteps = server:go\nspec = AAA-001\nstacks = mail\nreset = yes\nserver = go caldav change-event work a b\n");
+    assert!(stderr(&rig.run(&["--list"])).contains("bad.conf:1: the scenario 'a' prepares a caldav command but does not list caldav in stacks"));
+    let rig = Rig::new("server-parse-reset");
+    rig.conf("bad", "[a]\nsteps = server:go\nspec = AAA-001\nstacks = caldav\nserver = go caldav change-event work a b\n");
+    assert!(stderr(&rig.run(&["--list"])).contains("bad.conf:1: the scenario 'a' prepares server commands, which change the data of a stack: it needs reset = yes"));
+    // the same scenario with its key is fine
+    let rig = Rig::new("server-parse-ok");
+    rig.conf("one", &format!("{base}server = go caldav change-event work a b\n"));
+    assert!(rig.run(&["--list"]).status.success());
+}
+
+// spec: DEV-106
+#[test]
+fn dev_106_the_table_of_commands_is_one_line_and_the_runner_and_the_app_count_the_same_number() {
+    let script = std::fs::read_to_string(root().join("scripts/ui-tests.sh")).unwrap();
+    assert!(script.contains("SERVER_VERBS=\"caldav:change-event\"\n"), "the table of verbs is one line, easy to review");
+    let live = std::fs::read_to_string(root().join("src/script_live.rs")).unwrap();
+    assert!(script.contains("MAX_SERVER_CALLS=20 ") && live.contains("MAX_SERVER_CALLS: u32 = 20;"), "app and runner count the same number");
 }
 
 // spec: DEV-090
@@ -836,4 +1063,105 @@ fn dev_097_the_landing_and_the_forgejo_ci_do_not_run_the_ui_tests() {
             assert!(code.starts_with('#') || !code.contains("ui-tests.sh"), "{}:{} runs the UI tests, which run on demand only (DEV-097): {line}", file.display(), n + 1);
         }
     }
+}
+
+// spec: DEV-110
+#[test]
+fn dev_110_a_remote_folder_is_copied_for_the_run_mounted_at_remote_and_a_wrong_one_is_exit_2() {
+    let rig = Rig::new("remote");
+    std::fs::create_dir_all(rig.dir.join("ui/fixtures/bare/refs/heads")).unwrap();
+    std::fs::write(rig.dir.join("ui/fixtures/bare/HEAD"), "ref: refs/heads/main\n").unwrap();
+    rig.conf("one", "[alpha]\nsteps = expect:@A\nspec = AAA-001\nremote = bare\n\n[plain]\nsteps = expect:@A\nspec = AAA-002\n");
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let calls = rig.fence_calls();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].contains("--mount ") && calls[0].contains("remote-alpha:/remote --out "), "a fresh copy at /remote: {}", calls[0]);
+    assert!(!calls[1].contains("/remote"), "a scenario without `remote` mounts none: {}", calls[1]);
+    // a folder that is not there, one outside the fixtures, an absolute one and an empty one are errors before anything runs
+    let cases = [
+        ("remote = missing", "bad.conf:4: remote 'missing': there is no folder"),
+        ("remote = ../outside", "bad.conf:4: remote '../outside' is not a folder below tests/ui/fixtures/"),
+        ("remote = /etc", "bad.conf:4: remote '/etc' is not a folder below"),
+        ("remote =", "bad.conf:4: remote '' is not a folder below"),
+    ];
+    for (line, want) in cases {
+        let rig = Rig::new("remote-bad");
+        rig.conf("bad", &format!("[a]\nsteps = x\nspec = AAA-001\n{line}\n"));
+        let out = rig.run(&["--list"]);
+        assert_eq!(out.status.code(), Some(2), "{line}: {}", stderr(&out));
+        assert!(stderr(&out).contains(want), "{line}: {want} missing in {}", stderr(&out));
+        assert!(rig.fence_calls().is_empty(), "{line}: nothing runs");
+    }
+}
+
+// spec: DEV-110
+#[test]
+fn dev_110_the_remote_fixtures_are_bare_repositories_without_hooks() {
+    for name in ["remote-notes", "remote-empty"] {
+        let dir = root().join("tests/ui/fixtures").join(name);
+        assert!(dir.join("HEAD").is_file() && dir.join("config").is_file() && dir.join("objects").is_dir() && dir.join("refs/heads").is_dir(), "{name} is a bare repository");
+        assert!(std::fs::read_to_string(dir.join("config")).unwrap().contains("bare = true"), "{name}");
+        assert!(!dir.join("hooks").exists() && !dir.join("info").exists(), "{name}: no hook samples");
+    }
+    let notes = root().join("tests/ui/fixtures/remote-notes");
+    let tip = std::fs::read_to_string(notes.join("refs/heads/main")).unwrap();
+    let tip = tip.trim();
+    assert!(tip.len() == 40 && tip.chars().all(|c| c.is_ascii_hexdigit()), "main is a loose ref: {tip}");
+    assert!(notes.join("objects").join(&tip[..2]).join(&tip[2..]).is_file(), "the commit the ref names is a loose object");
+    assert!(!notes.join("packed-refs").exists());
+    let empty = root().join("tests/ui/fixtures/remote-empty");
+    assert!(!empty.join("refs/heads/main").exists(), "remote-empty has no commit");
+}
+
+/// The sections of `tests/ui/exports.conf` as (name, the lines of the section).
+fn exports_sections() -> Vec<(String, Vec<String>)> {
+    let text = std::fs::read_to_string(root().join("tests/ui/exports.conf")).unwrap();
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for line in text.lines() {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            out.push((name.to_string(), Vec::new()));
+        } else if let Some((_, lines)) = out.last_mut() {
+            lines.push(line.to_string());
+        }
+    }
+    out
+}
+
+// spec: DEV-119
+#[test]
+fn dev_119_the_site_fixture_has_a_fixed_vault_id_and_the_bare_remote_as_its_address_and_the_scenarios_read_the_tree_there() {
+    let vault = root().join("tests/ui/fixtures/site-publish-vault");
+    let id = std::fs::read_to_string(vault.join(".shale/history-id")).unwrap();
+    let id = id.trim();
+    assert!(id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit()), "the ID of the vault ({id}) is 32 hex digits, so the publish repository has a known place");
+    let settings = std::fs::read_to_string(vault.join(".shale/settings.json")).unwrap();
+    assert!(settings.contains("\"url\": \"/remote\"") && settings.contains("\"enabled\": true"), "{settings}");
+    assert!(!vault.join(".git").exists(), "a foreign .git is not trusted (SYNC-076)");
+    // every scenario that publishes there mounts a remote, puts the data folder inside the vault and looks where that leads
+    let sections = exports_sections();
+    let publishing: Vec<_> = sections.iter().filter(|(_, l)| l.iter().any(|x| x == "vault = site-publish-vault")).collect();
+    assert!(publishing.len() >= 3, "the scenarios of the site tree, the take-over and the cancel");
+    for (name, lines) in publishing {
+        assert!(lines.iter().any(|l| l.starts_with("remote = remote-")), "{name} has a file remote");
+        assert!(lines.iter().any(|l| l.starts_with("env = ") && l.contains("XDG_DATA_HOME=/vault/.data")), "{name} keeps the data folder in the vault");
+        let steps = lines.iter().find(|l| l.starts_with("steps = ")).unwrap();
+        assert!(steps.contains(&format!(".data/shale/vaults/{id}/publish/")), "{name} reads the publish repository of the vault ID");
+    }
+}
+
+// spec: DEV-120
+#[test]
+fn dev_120_the_pretend_tex_of_the_tex_fixture_is_the_one_of_the_screenshots_and_a_scenario_makes_it_the_managed_tex() {
+    let bin = "shale/texlive/bin/x86_64-linux";
+    let ours = root().join("tests/ui/fixtures/export-tex-vault/.texdata").join(bin);
+    let theirs = root().join("docs/screenshots/fixtures/fake-tex/data").join(bin);
+    for name in ["lualatex", "biber", "kpsewhich"] {
+        assert_eq!(std::fs::read(ours.join(name)).unwrap(), std::fs::read(theirs.join(name)).unwrap(), "{name} is the file of the screenshots (TEX-034)");
+        assert_ne!(std::fs::metadata(ours.join(name)).unwrap().permissions().mode() & 0o111, 0, "{name} can be run");
+    }
+    assert!(root().join("tests/ui/fixtures/export-tex-vault/templates/tex/tuda/kinds/pub.toml").is_file(), "the set of the note");
+    let sections = exports_sections();
+    let (_, lines) = sections.iter().find(|(n, _)| n == "latex-export-compiles-with-the-pretend-tex-and-writes-the-pdf").expect("the scenario");
+    assert!(lines.iter().any(|l| l == "vault = export-tex-vault") && lines.iter().any(|l| l == "env = SHALE_FAKE_DATA_DIR=/vault/.texdata"));
 }

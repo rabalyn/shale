@@ -218,9 +218,10 @@ without a script it is a short list of links. A site built without those paramet
 
 The same notes can also be **pushed to an XWiki**, for example the one your office uses: the notes stay in your vault, one
 place to write, and a command updates the wiki. It needs nothing installed on the XWiki server: Shale writes **XWiki 2.1
-syntax** (a plain XWiki does not read Markdown) and uses the REST API that every XWiki has. The login is **HTTP Basic over
-HTTPS**: a user name and a password of a local XWiki account that may edit the space. (If your XWiki signs in by SSO or
-LDAP only and has no such password, this login does not work there yet.)
+syntax** (a plain XWiki does not read Markdown) and uses the REST API that every XWiki has. There are two ways to sign in:
+**user name and password** (HTTP Basic over HTTPS) for a wiki that has XWiki's own login form, and the **browser session
+cookie** for a wiki that sends you to a company sign-in page (SSO, an identity provider), where you have no wiki password at all
+([[#Signing in with a browser session]]).
 
 Open **Settings → Publishing**, under the heading **Push to an XWiki**, and tick **Push notes of this vault to an XWiki**.
 With the switch off the page shows only the switch. With it on:
@@ -230,13 +231,16 @@ With the switch off the page shows only the switch. With it on:
 - **Address of the XWiki**: `https://…` without `/rest` (`http://` only for a server on this computer). An address with a user
   name or password in it is refused and not kept.
 - **Wiki** (empty: the main wiki, `xwiki`), **Space** (empty: the vault's name; a name XWiki cannot take, with a dot, colon,
-  slash and the like, is said at once) and **User name**.
-- **Password**: type it and choose **Save the password**; it goes into the system's keyring and the field is emptied. The
-  page says whether the keyring holds one for this server and user. It is never written to a file of the vault.
+  slash and the like, is said at once).
+- **Login**: **User name and password** or **Browser session cookie**. With the first you give the **User name** and the
+  **Password**: type it and choose **Save the password**; it goes into the system's keyring and the field is emptied. The
+  page says whether the keyring holds one for this server and user. It is never written to a file of the vault. The second
+  is described below.
 - **Notes to push**: the rules as for the website (all notes, the private kinds you tick, folders and tags to push and never
   to push), the count of the chosen notes, the notes held back and **List the XWiki notes**.
-- **Check the connection** asks the server for its version with the stored login and says it, or what is wrong. It does not
-  prove the password: a wrong one is only a visitor to the XWiki, which may read, so the first write of a push says no.
+- **Check the connection** asks the server for its version with the stored login and says it, or what is wrong. With a
+  password it does not prove the password: a wrong one is only a visitor to the XWiki, which may read, so the first write of a
+  push says no. With the browser session it does prove it: it says who is signed in, or that the session has expired.
 - **Push to the XWiki** pushes in the background with **Cancel**; the page then lists what was made, changed and left alone,
   every page that was refused and why, and the pages that stay because their note is gone.
 
@@ -254,6 +258,7 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   `xwiki: true` or `xwiki: false` wins over the rules (`publish:` is the website's). A link to a note that is not pushed is only its text.
 - **The password** is in the keyring, never in a file: the page puts it there, or on the command line
   `echo "the password" | shale publish xwiki --password-stdin`. Without a keyring, `SHALE_XWIKI_PASSWORD` is read for the run.
+  The kind of login is the setting `xwiki.login` (`basic`, or `cookie`); neither the password nor the cookie is ever in the file.
 - **Look first**: `shale export xwiki <folder>` writes the pages as files (`--dry-run` only lists them); `shale publish xwiki --dry-run`
   asks the server and says what would be made, changed, left alone and refused, and changes nothing.
 - **A push never overwrites what somebody changed in the XWiki.** For each page Shale keeps the version the server
@@ -266,3 +271,29 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   footnotes and links become what XWiki 2.1 has. What has none (a formula, a table's alignment) is written as plainly as it goes and
   listed with the command's warnings.
 
+## Signing in with a browser session
+
+If your XWiki sends you to a company sign-in page (single sign-on) you have no XWiki password, and the user name and password
+login cannot work. Instead Shale uses the session your browser has after you signed in, as the browser itself does.
+
+1. Sign in to the wiki in your browser as usual.
+2. Open the browser's developer tools (F12), the tab **Storage** (Firefox) or **Application** (Chrome), then **Cookies** and
+   the address of the wiki.
+3. Copy the value of **JSESSIONID**, and of the cookies **username**, **password**, **validation** and **rememberme** if they
+   are there.
+4. In **Settings → Publishing → Push to an XWiki** choose **Browser session cookie**, paste them as
+   `JSESSIONID=…; username=…` (a whole `Cookie:` line copied from the Network tab works too) and choose **Save the cookie**.
+   Anything that is not a cookie, and any line break, is refused. On the command line:
+   `echo "JSESSIONID=…" | shale publish xwiki --cookie-stdin`; without a keyring `SHALE_XWIKI_COOKIE` is read for the run.
+
+What to know:
+
+- **The cookie is kept in the system's keyring only**, never in a file of the vault, and it is sent only to your wiki.
+- **The session ends**: after a while the wiki signs you out (hours to days, the wiki decides). A check or a push then says
+  *"The XWiki session has expired: sign in again in the browser and paste the new cookie"* and writes nothing. Sign in in the
+  browser again and paste the new cookie.
+- **Remember-me cookies keep you signed in**: when `username`, `password`, `validation` and `rememberme` are pasted too, the wiki signs
+  Shale in again even after you sign out in the browser, until those cookies run out (about two weeks on a default XWiki). Paste only
+  `JSESSIONID` if you want a session that ends when the wiki or you end it.
+- **Treat the cookie like a password for the wiki**: anyone who has it can read and write in the wiki as you until the session
+  ends (it is not your company password and opens nothing else). Share it with nobody and do not paste it into chats or tickets.

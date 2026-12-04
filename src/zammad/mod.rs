@@ -9,11 +9,16 @@ pub(crate) mod attachments;
 pub(crate) mod body;
 pub(crate) mod client;
 #[cfg(test)]
+mod contact_ui_tests;
+pub mod contact_view;
+#[cfg(test)]
 mod env_tests;
 #[cfg(test)]
 pub(crate) mod fake_server;
 pub mod job;
+pub(crate) mod matching;
 pub(crate) mod note;
+pub(crate) mod people;
 pub mod query;
 pub mod retention;
 pub(crate) mod state;

@@ -11,12 +11,16 @@
 //!
 //! The built-in sources use this too (the social accounts' API requests, `social::api_with`), so it is code that runs,
 //! not an API for tests. The stream half is built for tests only until the extension host answers `net/connect` (the
-//! extension host is `#[cfg(test)]` too, #992); handing a stream to another process is later.
+//! extension host is `#[cfg(test)]` too, #992). A stream goes to another process as `net/data` messages of the protocol, copied by [`relay`] (EXT-061).
 
 mod grant;
 pub mod http;
 #[cfg(test)]
+pub(crate) mod relay;
+#[cfg(test)]
 pub(crate) mod stream;
+#[cfg(test)]
+pub(crate) mod stream_tests;
 #[cfg(test)]
 mod tests;
 
@@ -36,6 +40,8 @@ pub enum Credentials {
     Basic { user: String, password: crate::secret::Secret },
     /// `Authorization: Bearer <token>`; the token is asked for at each request (an OAuth token that ran out is renewed).
     Bearer(Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>),
+    /// `Authorization: Token token=<token>` (Zammad's user token, EXT-060); asked for at each request, like Bearer.
+    Token(Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>),
 }
 
 impl Credentials {
@@ -43,6 +49,12 @@ impl Credentials {
     pub fn bearer(token: &str) -> Credentials {
         let token = Zeroizing::new(token.to_string());
         Credentials::Bearer(Arc::new(move || Ok(token.clone())))
+    }
+
+    /// A `Token token=` token that does not change.
+    pub fn token(token: &str) -> Credentials {
+        let token = Zeroizing::new(token.to_string());
+        Credentials::Token(Arc::new(move || Ok(token.clone())))
     }
 }
 
@@ -53,6 +65,7 @@ impl std::fmt::Debug for Credentials {
             #[cfg(test)]
             Credentials::Basic { .. } => "Credentials::Basic(..)",
             Credentials::Bearer(_) => "Credentials::Bearer(..)",
+            Credentials::Token(_) => "Credentials::Token(..)",
         })
     }
 }

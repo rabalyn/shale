@@ -10,7 +10,8 @@ use shale_source_protocol::Capabilities;
 use std::path::Path;
 
 /// The policy of the helper `exe` of an extension whose manifest asks for `caps`, with `data` as its folder. A manifest
-/// that wants the network gets it on any port (the manifest names no ports yet: EXT-009).
+/// that wants the network gets it on any port (the manifest names no ports yet: EXT-009; on Windows a container cannot do that,
+/// so such an extension is refused there with the reason, EXT-068).
 pub fn policy(exe: &Path, data: &Path, caps: &Capabilities) -> Policy {
     crate::sandbox::policies::extension_helper(exe, data, caps.network, &[])
 }
@@ -33,9 +34,10 @@ pub fn refusal(support: &Support, policy: &Policy, start: Option<String>) -> Opt
     None
 }
 
-/// What this system says about starting `exe` under `policy`: on Windows, why it would not run in the AppContainer
-/// (the persistent data folder cannot get the permission that a container needs: its label would stay on the folder
-/// for every low-integrity program, `appcontainer::write_reason`); elsewhere nothing, [`Support`] says it all.
+/// What this system says about starting `exe` under `policy`: on Windows, why it would not run in the AppContainer (the
+/// data folder is a kept folder that holds the container's permission for good, EXT-068; what stays refused: a manifest
+/// network without ports, a folder whose permissions the person cannot change, a start without the container's profile);
+/// elsewhere nothing, [`Support`] says it all.
 #[cfg(windows)]
 pub fn start_refusal(exe: &Path, policy: &Policy) -> Option<String> {
     use crate::sandbox::appcontainer::Mode;

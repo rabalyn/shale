@@ -571,6 +571,10 @@ pub struct Config {
     /// Which sources of the notification center notify, and how often (NOTIF-061 to NOTIF-064).
     #[serde(deserialize_with = "lenient")]
     pub notifications: crate::notify::NotifyConfig,
+    /// The settings of extensions: one table `[addons.<id>]` each (EXT-048, `addon_settings.rs`). Kept as it was read, so
+    /// the table of an extension that is not installed, or a setting of a newer version of one, is written back unchanged.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "serde_json::Map::is_empty")]
+    pub addons: serde_json::Map<String, serde_json::Value>,
     /// The search over notes, mail and posts: the letters of the source prefixes and the default
     /// selection of the sources (NAV-050…NAV-054, CFG-067).
     #[serde(deserialize_with = "lenient")]
@@ -691,6 +695,7 @@ impl Default for Config {
             updates: Default::default(),
             focus_timer: Default::default(),
             notifications: Default::default(),
+            addons: serde_json::Map::new(),
             search: Default::default(),
             clipper: Default::default(),
             keybindings: Default::default(),
@@ -705,7 +710,7 @@ impl Default for Config {
 }
 
 impl Versioned for Config {
-    const CURRENT: u64 = 3;
+    const CURRENT: u64 = 4;
     const WHAT: &'static str = "settings";
     fn step(json: &mut serde_json::Map<String, serde_json::Value>, from: u64) {
         match from {
@@ -716,6 +721,8 @@ impl Versioned for Config {
             1 => move_font_size(json),
             // 2 → 3: the recent list became the known vaults (CFG-075).
             2 => crate::known_vaults::migrate_recent(json),
+            // 3 → 4: the chat archive folder and the clip folder became relative to the addons folder (ADDON-039).
+            3 => crate::addons::global::convert_json(json),
             _ => unreachable!("no migration from version {from}"),
         }
     }
@@ -961,7 +968,7 @@ mod tests {
         use crate::fonts::{Area, FontChoice};
         // a size of its own: the editor has it, the other areas keep their look
         let (c, newer) = crate::vault_state::parse::<Config>(br#"{"font_size": 18.0, "vault": "/v"}"#).unwrap();
-        assert!(!newer && c.version == 3 && c.vault == Some(PathBuf::from("/v")));
+        assert!(!newer && c.version == 4 && c.vault == Some(PathBuf::from("/v")));
         assert!(!c.fonts.same_everywhere);
         assert_eq!((c.fonts.choice(Area::EditorRaw).size, c.fonts.choice(Area::EditorRendered).size), (18.0, 18.0));
         assert_eq!((c.fonts.choice(Area::Ui).size, c.fonts.choice(Area::Mail).size), (14.0, 14.0));
@@ -989,7 +996,7 @@ mod tests {
         assert!(c.vim_mode && !c.fonts.same_everywhere && c.fonts.editor_raw.size == 19.0);
         c.save().unwrap();
         let text = std::fs::read_to_string(t.file()).unwrap();
-        assert!(!text.contains("font_size") && text.contains("version = 3") && text.contains("[fonts.editor_raw]\n# ") && text.contains("size = 19.0"), "{text}");
+        assert!(!text.contains("font_size") && text.contains("version = 4") && text.contains("[fonts.editor_raw]\n# ") && text.contains("size = 19.0"), "{text}");
         assert_eq!(Config::load().0.fonts, c.fonts);
     }
 
@@ -998,7 +1005,7 @@ mod tests {
     fn old_config_files_still_load() {
         let (c, newer) = crate::vault_state::parse::<Config>(br#"{"vault": "/tmp/v"}"#).unwrap();
         assert!(!newer);
-        assert_eq!(c.version, 3);
+        assert_eq!(c.version, 4);
         assert_eq!(c.vault, Some(PathBuf::from("/tmp/v")));
         assert!(c.update_links_on_rename);
         assert!(c.reopen_last_vault, "a file without the key reopens the last vault");
@@ -1038,7 +1045,7 @@ mod tests {
     fn cfg_078_the_thesis_toolbar_is_off_by_default_an_old_config_loads_as_off_and_the_setting_round_trips() {
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"vault": "/tmp/v", "format_toolbar": true}"#).unwrap();
         assert!(!c.thesis_toolbar, "a config without the key: off");
-        assert_eq!(c.version, 3, "no version bump (CFG-001)");
+        assert_eq!(c.version, 4, "no version bump (CFG-001)");
         assert!(!Config::default().thesis_toolbar);
         let c: Config = serde_json::from_str(r#"{"thesis_toolbar": true}"#).unwrap();
         let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
@@ -1053,7 +1060,7 @@ mod tests {
         assert_eq!(c.toolbar_size, 110, "the buttons a bit bigger than the base size by default");
         assert_eq!(c.font_colours.len(), 5);
         assert_eq!(c.highlight_colours, vec![[255, 255, 0], [0x39, 0xFF, 0x14], [0, 255, 255], [255, 0, 255]], "neon yellow, green, cyan, magenta");
-        assert_eq!(c.version, 3, "new fields with defaults need no migration (CFG-001)");
+        assert_eq!(c.version, 4, "new fields with defaults need no migration (CFG-001)");
         let c: Config = serde_json::from_str(r#"{"format_toolbar": false, "toolbar_size": 150, "font_colours": [[1, 2, 3]], "highlight_colours": []}"#).unwrap();
         let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!((back.format_toolbar, back.toolbar_size, back.font_colours, back.highlight_colours), (false, 150, vec![[1, 2, 3]], vec![]));
@@ -1067,7 +1074,7 @@ mod tests {
         assert_eq!((c.search.prefixes(), c.search.selection()), (Prefixes::default(), Selection::all()));
         let (old, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
         assert_eq!(old.search, SearchConfig::default(), "a file from before: f, m, s and all sources");
-        assert_eq!(old.version, 3, "a new field with a default needs no migration (CFG-001)");
+        assert_eq!(old.version, 4, "a new field with a default needs no migration (CFG-001)");
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"search": {"sources": ["mail"]}}"#).unwrap();
         assert_eq!((c.search.selection(), c.search.prefix_notes.as_str()), (Selection::only(Kind::MAIL), "f"), "a missing field takes its default");
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"search": {"sources": []}}"#).unwrap();
@@ -1141,7 +1148,7 @@ mod tests {
     fn the_link_preview_size_has_defaults_loads_from_old_files_and_round_trips() {
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
         assert_eq!((c.link_preview_width, c.link_preview_height), (640, 480), "an old file has the default size");
-        assert_eq!(c.version, 3, "new fields with defaults need no migration (CFG-001)");
+        assert_eq!(c.version, 4, "new fields with defaults need no migration (CFG-001)");
         let c = Config { link_preview_width: 700, link_preview_height: 333, ..Config::default() };
         let text = text::to_toml(&c);
         assert!(text.contains("link_preview_width = 700") && text.contains("link_preview_height = 333"), "{text}");
@@ -1154,7 +1161,7 @@ mod tests {
     fn cfg_041_the_tab_width_has_no_value_by_default_loads_from_old_files_and_round_trips() {
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
         assert_eq!(c.settings_tab_width, None, "an old file has no tab width");
-        assert_eq!(c.version, 3, "a new field with a default needs no migration (CFG-001)");
+        assert_eq!(c.version, 4, "a new field with a default needs no migration (CFG-001)");
         assert!(!text::to_toml(&Config::default()).contains("settings_tab_width ="), "no value: left out of the file");
         let c = Config { settings_tab_width: Some(140), ..Config::default() };
         let text = text::to_toml(&c);
@@ -1168,7 +1175,7 @@ mod tests {
     fn lay_018_the_sidebar_widths_have_no_value_by_default_load_from_old_files_and_round_trip() {
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
         assert_eq!((c.left_sidebar_width, c.right_sidebar_width), (None, None), "an old file has no widths");
-        assert_eq!(c.version, 3, "a new field with a default needs no migration (CFG-001)");
+        assert_eq!(c.version, 4, "a new field with a default needs no migration (CFG-001)");
         let none = text::to_toml(&Config::default());
         assert!(!none.contains("left_sidebar_width =") && !none.contains("right_sidebar_width ="), "no value: left out of the file");
         let c = Config { left_sidebar_width: Some(300), right_sidebar_width: Some(350), ..Config::default() };
@@ -1183,7 +1190,7 @@ mod tests {
     fn the_word_import_settings_are_off_and_empty_by_default_load_from_old_files_and_round_trip() {
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
         assert!(!c.docx_import && c.pandoc_path.is_empty(), "an old file: off, searching");
-        assert_eq!(c.version, 3, "new fields with defaults need no migration (CFG-001)");
+        assert_eq!(c.version, 4, "new fields with defaults need no migration (CFG-001)");
         let c = Config { docx_import: true, pandoc_path: "/opt/pandoc/bin/pandoc".into(), ..Config::default() };
         let text = text::to_toml(&c);
         assert!(text.contains("docx_import = true") && text.contains("pandoc_path = \"/opt/pandoc/bin/pandoc\""), "{text}");
@@ -1249,7 +1256,7 @@ mod tests {
     fn the_media_settings_have_defaults_and_round_trip_without_a_version_bump() {
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"vault": "/tmp/v"}"#).unwrap();
         assert_eq!((c.media_volume, c.media_play_button_opacity), (0.8, 0.6), "an older file gets the defaults");
-        assert_eq!(c.version, 3, "new fields with defaults need no migration (CFG-001)");
+        assert_eq!(c.version, 4, "new fields with defaults need no migration (CFG-001)");
         let c: Config = serde_json::from_str(r#"{"media_volume": 0.25, "media_play_button_opacity": 1.0}"#).unwrap();
         let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!((back.media_volume, back.media_play_button_opacity), (0.25, 1.0));
@@ -1261,7 +1268,7 @@ mod tests {
         use crate::media::outside::Library;
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
         assert!(c.media_libraries.is_empty(), "an old file: no library");
-        assert_eq!(c.version, 3, "a new field with a default needs no migration (CFG-001)");
+        assert_eq!(c.version, 4, "a new field with a default needs no migration (CFG-001)");
         let libs = vec![Library { name: "Videos".into(), path: "/media/Videos".into() }, Library { name: "Pics".into(), path: "/home/ada/My Pictures".into() }];
         let text = text::to_toml(&Config { media_libraries: libs.clone(), ..Config::default() });
         assert!(text.contains("[[media_libraries]]") && text.contains("name = \"Videos\"") && text.contains("path = \"/media/Videos\""), "{text}");
@@ -1277,7 +1284,7 @@ mod tests {
         use crate::media::intake::OutsideFiles;
         let (c, _) = crate::vault_state::parse::<Config>(br#"{"toolbar_size": 120}"#).unwrap();
         assert_eq!(c.outside_files, OutsideFiles::Ask, "an old file: Ask");
-        assert_eq!(c.version, 3, "a new field with a default needs no migration (CFG-001)");
+        assert_eq!(c.version, 4, "a new field with a default needs no migration (CFG-001)");
         assert_eq!(Config::default().outside_files, OutsideFiles::Ask);
         for (value, word) in [(OutsideFiles::Ask, "Ask"), (OutsideFiles::Copy, "Copy"), (OutsideFiles::Link, "Link")] {
             let text = text::to_toml(&Config { outside_files: value, ..Config::default() });
@@ -1445,7 +1452,7 @@ mod tests {
         for k in ["people_dir", "open_files", "recent_tags", "last_import_folder"] {
             assert!(!out.contains(k), "{k} still in {out}");
         }
-        assert!(out.contains("\"version\":3"));
+        assert!(out.contains("\"version\":4"));
         assert!(c.take_legacy().is_empty());
         c.restore_legacy(legacy.clone());
         assert_eq!(c.take_legacy(), legacy);
@@ -1584,7 +1591,7 @@ mod tests {
         std::fs::write(t.file(), old).unwrap();
         let (c, problem) = Config::load();
         assert!(problem.is_none(), "{problem:?}");
-        assert_eq!((c.version, c.toolbar_size, c.vault.clone()), (3, 19, Some(a.clone())));
+        assert_eq!((c.version, c.toolbar_size, c.vault.clone()), (4, 19, Some(a.clone())));
         let listed: Vec<_> = c.vaults.entries().iter().map(|e| (e.name.clone(), e.path.clone())).collect();
         assert_eq!(listed, [("alpha".to_string(), crate::known_vaults::canonical(&a)), ("beta".to_string(), crate::known_vaults::canonical(&b))]);
         c.save().unwrap();

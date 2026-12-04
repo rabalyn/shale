@@ -275,6 +275,10 @@ pub struct BytesResponse {
     pub date: Option<String>,
     /// the `Retry-After` header of the answer, when it holds no control character
     pub retry_after: Option<String>,
+    /// the `XWiki-Form-Token` header of the answer (XWIKI-049), when it holds no control character
+    pub form_token: Option<String>,
+    /// the `XWiki-User` header of the answer: the signed-in user, absent for a guest (XWIKI-050)
+    pub xwiki_user: Option<String>,
 }
 
 /// One HTTP request with any headers and a binary answer of at most `max_bytes` (bigger answers
@@ -285,6 +289,13 @@ pub struct BytesResponse {
 pub fn request_bytes(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64) -> Result<BytesResponse, String> {
     let grant = own_grant(url)?;
     Ok(request_bytes_granted(method, url, headers, body, acct, max_bytes, &grant)?)
+}
+
+/// Like [`request_bytes`], but a redirect is not followed: the answer is the `3xx` itself (the XWiki session cookie login, XWIKI-047:
+/// a redirect of a REST call is a sign-in page).
+pub fn request_bytes_nofollow(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64) -> Result<BytesResponse, String> {
+    let grant = own_grant(url)?;
+    Ok(request_bytes_opts(method, url, headers, body, acct, max_bytes, How { follow: false, upload: None, grant: &grant })?)
 }
 
 /// Like [`request_bytes`] with the hosts of `grant` (the account's own server and the hosts a redirect may go to) and a
@@ -298,10 +309,10 @@ fn own_grant(url: &str) -> Result<Grant, String> {
     Grant::new().own_url(url)
 }
 
-/// Whether a header line carries a login (`Authorization`, `Cookie`, `Proxy-Authorization`): it goes only to the own server.
+/// Whether a header line carries a login (`Authorization`, `Cookie`, `Proxy-Authorization`, the XWiki form token): it goes only to the own server.
 fn is_login_header(line: &str) -> bool {
     let name = line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
-    matches!(name.as_str(), "authorization" | "cookie" | "proxy-authorization")
+    matches!(name.as_str(), "authorization" | "cookie" | "proxy-authorization" | "xwiki-form-token")
 }
 
 /// Like [`request_bytes`] for an address that another person supplied (a picture of a post, the host of a `did:web`
@@ -343,6 +354,11 @@ fn curl_plain(s: &str) -> bool {
 /// Like [`request_bytes`] with a file as the body (SOC-053). The path must be one Shale made (no
 /// `"`, `;`, `,` or control character in it; a backslash is a normal part of a Windows path). Uploads may take longer than other requests.
 pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload, acct: &Account, max_bytes: u64) -> Result<BytesResponse, String> {
+    request_upload_opts(method, url, headers, upload, acct, max_bytes, true)
+}
+
+/// Like [`request_upload`]; `follow` = false follows no redirect: the answer is the `3xx` itself (XWIKI-047).
+pub fn request_upload_opts(method: &str, url: &str, headers: &[&str], upload: Upload, acct: &Account, max_bytes: u64, follow: bool) -> Result<BytesResponse, String> {
     let (path, mime) = match upload {
         Upload::Raw { path } => (path, ""),
         Upload::Form { path, mime, .. } => (path, mime),
@@ -352,7 +368,7 @@ pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload,
         return Err("the file cannot be sent (its name or type has special characters)".into());
     }
     let grant = own_grant(url)?;
-    Ok(request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow: true, upload: Some(upload), grant: &grant })?)
+    Ok(request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow, upload: Some(upload), grant: &grant })?)
 }
 
 /// The curl command of a request: its arguments hold no user name, password, header or body (they
@@ -503,7 +519,20 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     // curl followed nothing: the answer is the one of `url`
     let location = last_header(&head, "location").filter(|l| !l.is_empty() && !has_control(l));
     let plain_header = |name: &str| last_header(&head, name).filter(|v| !v.is_empty() && !has_control(v));
-    Ok((BytesResponse { status, body, url: url.to_string(), etag: clean_etag(&etag), content_type, date: plain_header("date"), retry_after: plain_header("retry-after") }, location))
+    Ok((
+        BytesResponse {
+            status,
+            body,
+            url: url.to_string(),
+            etag: clean_etag(&etag),
+            content_type,
+            date: plain_header("date"),
+            retry_after: plain_header("retry-after"),
+            form_token: plain_header("xwiki-form-token"),
+            xwiki_user: plain_header("xwiki-user"),
+        },
+        location,
+    ))
 }
 
 /// Room beyond the body for curl's header lines and the write-out mark in what it prints.
@@ -735,7 +764,7 @@ pub(crate) mod tests {
         assert_eq!(s, "\"a\\\"b:c\\\\d\\r\\n\\te\"");
     }
 
-    // spec: SEC-002, SEC-051
+    // spec: SEC-002, SEC-051, XWIKI-047
     #[test]
     fn the_curl_command_has_no_secret_in_it_and_ignores_the_curlrc() {
         let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", (None, crate::sandbox::Target::Public), None);
@@ -745,7 +774,7 @@ pub(crate) mod tests {
         assert!(q == 0 || args[q - 1] == "curl" || std::path::Path::new(&args[q - 1]).file_name().is_some_and(|n| n == "curl"), "-q is the first argument of curl: {args:?}");
         let k = args.iter().position(|a| a == "-K").expect("the configuration is read with -K");
         assert_eq!(args[k + 1], "-", "{args:?}");
-        for banned in ["--user", "-u", "--data", "-d", "--data-binary", "-H", "--header", "--form", "-F"] {
+        for banned in ["--user", "-u", "--data", "-d", "--data-binary", "-H", "--header", "--form", "-F", "-b", "--cookie"] {
             assert!(!args.iter().any(|a| a == banned), "{banned} is on the command line: {args:?}");
         }
         // nothing but fixed words, numbers and the method and address is on the line
@@ -1102,6 +1131,15 @@ pub(crate) mod tests {
     fn granted(first: &str, second: &str) -> Grant {
         let (a, b) = (Origin::parse(first).unwrap(), Origin::parse(second).unwrap());
         Grant::new().own(&a.host, &[a.port]).extra(&b.host, &[b.port])
+    }
+
+    // spec: XWIKI-047
+    #[test]
+    fn xwiki_047_the_cookie_and_the_form_token_are_login_headers_that_stay_with_the_own_server() {
+        for line in ["Cookie: JSESSIONID=x", "cookie:a=b", "XWiki-Form-Token: t", "Authorization: Basic x"] {
+            assert!(is_login_header(line), "{line}");
+        }
+        assert!(!is_login_header("Accept: application/xml") && !is_login_header("Content-Type: application/xml"));
     }
 
     // spec: SEC-051, SEC-066

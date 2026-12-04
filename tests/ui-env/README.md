@@ -17,7 +17,7 @@ tests/ui-env/ui-env.sh down                   # network and helper containers go
 `shale-ui-net` is made with `podman network create --internal`: the containers on it have a route to the
 other containers of the network and to nothing else (no default route, no masquerading, no address of
 the host on the subnet). The program's container is on this network only, with the root file system
-read-only, no capabilities, no proxy variables, and no published port. A wrong URL in a scenario fails
+read-only, no capabilities, no proxy variables, and no published port. It runs as the host user (`--userns=keep-id`, the profile folder is made over to it): a root user without capabilities cannot write its own id maps, which the confinement of every program Shale starts (git, pandoc) needs (DEV-108). A wrong URL in a scenario fails
 with "no route" / "name not known" instead of reaching a real host.
 
 `check` proves it from a container on the network: a stand-in stack container (`probe`) is reached by
@@ -36,13 +36,21 @@ stack, not the ones published on `127.0.0.1`.
 |-------|-----------|-------|
 | `mail` | `dovecot` | `31993` IMAPS, `31143` IMAP + STARTTLS, `31465` SMTP over TLS, `31587` STARTTLS |
 | `mail` | `mailpit` | `8025` web and API |
-| `mail` | `oauth` | `18080` (the pretend provider's issuer is `http://localhost:18080`, so a browser sign-in does not work through these names) |
+| `mail` | `oauth` | `18080` (the pretend provider's issuer is the address it is asked at, and Dovecot asks it at `http://localhost:18080`: use `localhost:18080` inside the fence, see below; there is no browser, a token is seeded, `tests/ui/README.md`) |
 | `caldav` | `radicale` | `5232` HTTPS |
 | `forgejo` | `forgejo` | `3000` HTTP, `2222` SSH (its `ROOT_URL` is `http://127.0.0.1:13000/`, so clone links it prints point there) |
 
 The TLS certificates of `mail` and `caldav` have these names in their subject alternative names, next to
 `localhost` and `127.0.0.1` (a certificate made before is made again by `setup-certs.sh`). The CA file of
 each stack with one is mounted read-only at `/certs/<stack>/ca.crt`.
+
+**`localhost:18080` in the fence (DEV-114, #956).** `run --stacks mail` also starts `socat` inside the container, which
+carries the container's own `127.0.0.1:18080` to `oauth:18080` (nothing else, nothing outside the internal network). Why: the
+provider writes the address it was asked at into every token as the issuer and Dovecot, in the stack, asks it at
+`http://localhost:18080`, so a token fetched at `http://oauth:18080` is refused; and Shale takes plain `http://` for the Custom
+provider on `localhost` only (`mail/oauth.rs::check_endpoint`), not for a name like `oauth`. A mail account of a scenario therefore
+has the token address `http://localhost:18080/default/token`. The list of forwards per stack is `stack_forward` in `ui-env.sh`;
+the image holds `socat` for it.
 
 ## The run and its profile
 
@@ -72,6 +80,23 @@ the binary inside the image and fails on a missing symbol version. The image is 
 reproducible to the byte, and two builds weeks apart may carry another Mesa. Keep screenshots made here apart
 from the guide's pictures (`docs/screenshots/regen.sh` does not use the container, DEV-007). The run itself
 has no network.
+
+### Git sync in the image (DEV-108, #962)
+
+The image also holds `git`, `git-lfs`, `curl` (the wizard's calls of a server's API) and `openssh`, and a pretend `secret-tool`
+(`tests/ui-env/secret-tool`: entries are files below `$XDG_DATA_HOME/fake-secrets` of the run's profile, gone with the run), so
+the program finds a keyring and the wizard can keep a token (SYNC-053). The image tag is made from the Containerfile, `secret-tool`
+and the base. `run --env SHALE_UI_NO_GIT=1` (not passed on as a variable) mounts the empty, not executable file `tests/ui-env/no-exec`
+over `/usr/bin/git` and `/usr/bin/git-lfs`: a run on a computer without git (the scenarios of the "no git" screens use it as
+`env = SHALE_UI_NO_GIT=1`). The fence is the same: git reaches only the test stacks, or a bare repository mounted at `/remote`
+(`remote =` of a scenario, DEV-110).
+
+### pandoc in the image (DEV-118, #965)
+
+The image also holds the real `pandoc` (Arch package `pandoc-cli`), moved to `/opt/pandoc/pandoc`, which is not on the image's `PATH` and not a place Shale searches by itself: a run finds no pandoc unless it says
+`--env PATH=/opt/pandoc:/usr/local/bin:/usr/bin:/bin` (a scenario: `env = PATH=/opt/pandoc:/usr/local/bin:/usr/bin:/bin`). So the scenarios of the Word export have the real program (the export runs a Lua filter and
+changes the file pandoc wrote, a stand-in could not), and the ones of a missing pandoc keep working. The size of the package is noted at the first build of the image (it is a statically linked Haskell program: tens of MB, perhaps
+more than 100). The image tag is made from the Containerfile, so this change builds the image once.
 
 ## Tests
 

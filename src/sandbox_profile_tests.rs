@@ -97,3 +97,50 @@ fn sec_037_a_path_is_quoted_in_the_profile_and_one_with_a_control_character_is_r
     }
     assert_eq!(sbpl::literal(Path::new("Müller Ordner")).unwrap(), "\"Müller Ordner\"");
 }
+
+/// The policy of an extension helper `shale-source-mail` on a Mac: `extension_helper`'s own, with the system folders of macOS added
+/// that it reads there (not `/Volumes`: see `ext_069_a_helper_does_not_read_the_volumes_folder_of_macos`), the helper's install
+/// folder in the app bundle, and its data folder below the person's home.
+fn mac_extension_policy(network: bool, ports: &[u16]) -> Policy {
+    let exe = Path::new("/Applications/Shale.app/Contents/Resources/shale-source-mail");
+    let data = Path::new("/Users/ann/Library/Application Support/shale/addons/mail");
+    let mut p = crate::sandbox::policies::extension_helper(exe, data, network, ports);
+    p.read.extend(["/System", "/Library", "/private/etc", "/Applications/Shale.app/Contents/Resources"].map(std::path::PathBuf::from));
+    p
+}
+
+// spec: EXT-069
+// reviewed by reading and tested as text here; `sandbox-exec` itself was never run on a Mac for this
+#[test]
+fn ext_069_the_macos_profile_of_a_helper_reads_the_system_its_install_folder_and_its_data_folder_and_writes_the_data_folder_only() {
+    let text = sbpl::profile(&mac_extension_policy(false, &[])).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(&lines[..2], ["(version 1)", "(deny default)"]);
+    let data = sbpl::literal(Path::new("/Users/ann/Library/Application Support/shale/addons/mail")).unwrap();
+    let read = lines.iter().find(|l| l.starts_with("(allow file-read*")).unwrap();
+    for want in ["/System", "/Library", "/usr", "/Applications/Shale.app/Contents/Resources"] {
+        assert!(read.contains(&format!("(subpath \"{want}\")")), "{want} is read: {read}");
+    }
+    assert!(read.contains(&format!("(subpath {data})")), "the data folder is read: {read}");
+    assert!(!read.contains("/Volumes"), "no other drives: {read}");
+    assert!(!text.replace(&data, "").contains("/Users"), "the person's home appears only as the data folder: {text}");
+    let write = lines.iter().find(|l| l.starts_with("(allow file-write*")).unwrap();
+    assert!(write.contains(&format!("(subpath {data})")) && write.contains("(subpath \"/dev/null\")"), "{write}");
+    assert!(!write.contains("/System") && !write.contains("/Applications") && !write.contains("/usr"), "only the data folder and /dev/null are written: {write}");
+    assert!(!text.contains("network") && !text.contains("unix-socket"), "no network capability: no network rule at all: {text}");
+}
+
+// spec: EXT-069
+#[test]
+fn ext_069_the_macos_profile_of_a_helper_has_the_network_only_when_the_manifest_has_it_and_ports_when_it_names_them() {
+    let any = sbpl::profile(&mac_extension_policy(true, &[])).unwrap();
+    assert!(any.contains("(allow network*)\n(deny network-outbound (remote unix-socket))\n"), "any port, and the unix sockets of the desktop taken out again: {any}");
+    let named = sbpl::profile(&mac_extension_policy(true, &[443, 8443])).unwrap();
+    assert!(named.contains("(allow network-outbound (remote tcp \"*:443\"))\n") && named.contains("(allow network-outbound (remote tcp \"*:8443\"))\n"), "{named}");
+    assert!(!named.contains("(allow network*)") && !named.contains("unix-socket"), "{named}");
+    // ports without the network capability open nothing
+    assert!(!sbpl::profile(&mac_extension_policy(false, &[443])).unwrap().contains("network"));
+    // the other rules are the same with and without the network: the data folder is the only write folder
+    let writes = |t: &str| t.lines().find(|l| l.starts_with("(allow file-write*")).map(str::to_string);
+    assert_eq!(writes(&any), writes(&named));
+}

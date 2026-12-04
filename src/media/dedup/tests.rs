@@ -1,5 +1,6 @@
 //! The hash index and the reuse of a file (IMP-099 to IMP-107, ADR-0063): what the index lists, what it never
 //! trusts over the disk, which files an import may link and how the link is written.
+#![cfg(test)]
 
 use super::index::{age_entry, counts};
 use super::*;

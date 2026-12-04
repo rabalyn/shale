@@ -27,6 +27,18 @@ pub(crate) fn removed(text: &str, key: &str, now: i64) -> Option<String> {
 }
 
 impl ShaleApp {
+    /// The person's decision about the possible matches of the Zammad contact `rel` with the own address book (ZAM-064):
+    /// Confirm makes the link `manual`, Reject writes `own-contact: none`; a run of the sync never changes either (ZAM-065).
+    /// One undo step of the note, saved like any edit; `modified:` is not touched, the note is the sync's.
+    pub fn match_contact(&mut self, rel: &Path, decision: &crate::zammad::matching::Decision) {
+        if !self.property_writable(rel) {
+            return;
+        }
+        let shown = self.notes.get(rel).map(|d| d.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(rel).map(|n| n.text.clone())));
+        let Some(shown) = shown else { return };
+        self.edit_note_text(rel, &shown, |text| Some(crate::zammad::matching::decide(text, decision)));
+    }
+
     /// Take the property `key` out of the note `rel`, as [`ShaleApp::set_property`] changes one (EDIT-182).
     pub fn remove_property(&mut self, rel: &Path, key: &str) {
         if !self.property_writable(rel) {

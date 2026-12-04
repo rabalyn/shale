@@ -261,7 +261,7 @@ fn sourced_vault(tag: &str) -> W {
             ("Mail/2026-11-01 Invoice.md", "---\ntype: email\nimported: 2026-11-01\n---\nmail\n", Some("2026-11-01T00:00:00")),
             ("Zammad-Tickets/Ticket 7.md", "ticket\n", Some("2026-11-02T00:00:00")),
             ("Zammad-Kontakte/Grace.md", "contact\n", Some("2026-11-02T00:00:00")),
-            ("Chat/acct/room/2026-11-03.md", "chat\n", Some("2026-11-03T00:00:00")),
+            ("addons/Chat/acct/room/2026-11-03.md", "chat\n", Some("2026-11-03T00:00:00")),
             ("Social/Post.md", "post\n", Some("2026-11-04T00:00:00")),
         ],
     );
@@ -328,11 +328,11 @@ fn nav_076_the_notes_of_the_import_folder_stay_listed_except_the_imported_ones()
 // spec: NAV-076
 #[test]
 fn nav_076_a_changed_source_folder_makes_the_list_again_and_one_left_out_note_is_said_in_the_singular() {
-    let mut w = W::new("sources-one", &[("Own.md", "mine\n", None), ("Chat/a.md", "chat\n", None)]);
+    let mut w = W::new("sources-one", &[("Own.md", "mine\n", None), ("Social/a.md", "post\n", None)]);
     assert!(w.shows("1 note in source folders is not listed"), "{:?}", w.texts);
-    w.app.cfg.chat_archive_folder = "Elsewhere".into();
+    w.app.vdata.state.last_social_folder = "Elsewhere".into();
     w.frame(vec![]);
     w.frame(vec![]);
-    assert!(!w.shows("not listed"), "Chat is no source folder any more");
+    assert!(!w.shows("not listed"), "Social is no source folder any more");
     assert!(w.shows("2 files"));
 }

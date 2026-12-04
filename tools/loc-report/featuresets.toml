@@ -59,7 +59,7 @@ features = ["import", "dokuwiki_import", "xwiki_export", "clip", "addons", "docx
 name = "Settings, themes & UI shell"
 features = [
     "app", "config", "settings", "settings_file", "theme", "themes", "fonts", "font_list", "dialog", "overlay",
-    "panels", "clickable", "sidebar", "sidebar_sources", "sidebar_ui", "layout", "keys", "keys_ui", "keymap_view", "key_badges", "virtual_list", "unlinked", "focus_timer",
+    "panels", "clickable", "sidebar", "sidebar_sources", "modal_sources", "open_sources", "view_sources", "panel_sources", "sidebar_ui", "layout", "keys", "keys_ui", "keymap_view", "key_badges", "virtual_list", "unlinked", "focus_timer",
     "userguide",
 ]
 
@@ -69,4 +69,4 @@ features = ["main", "busy", "jobs", "program", "sandbox", "instance", "autostart
 
 [[set]]
 name = "Developer tooling"
-features = ["bench", "recorder", "script", "script_live", "env_lock"]
+features = ["bench", "recorder", "script", "script_live", "script_pdf", "env_lock"]

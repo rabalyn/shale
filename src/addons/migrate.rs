@@ -4,9 +4,11 @@
 //!
 //! - [`plan`] finds the notes (by the settings and by type) and the files that go with each;
 //! - [`journal`] is the record in the vault's device-local state that lets the next start resume;
-//! - this file runs the plan: each note to `<source>/<YYYY>/<MM>/` with every link rewritten by the
-//!   engine of rename (VAULT-013, VAULT-016), each file to `<source>/data/<YYYY>/<MM>/<note> files/`,
-//!   a file another note embeds copied, never an overwrite (DATA-013), a failed step named and tried again.
+//! - this file runs the plan: each note to `<source>/<YYYY>/<MM>/`, each file to `<source>/data/<YYYY>/<MM>/<note> files/`,
+//!   a file another note embeds copied, never an overwrite (DATA-013), a failed step named and tried again. The files move
+//!   one by one, each with its line in the journal, and the vault is scanned and **every link rewritten once at the end** with the
+//!   routine of rename (VAULT-013, VAULT-016), not once per note (ADDON-038). A crash before that pass leaves red path links that the
+//!   next run repairs first.
 //!
 //! The run is a function of the vault's folder ([`run`]), made for a background job (JOB-001): it
 //! looks at the cancel token between two notes and reports progress. The window decides when it runs,
@@ -23,7 +25,7 @@ use crate::addons::layout;
 use crate::addons::path::addon_path;
 use crate::busy::Cancel;
 use crate::source_folders::Source;
-use crate::vault::{rel_to_string, Vault};
+use crate::vault::{rel_to_string, LinkSnapshot, Vault};
 use crate::vault_state::VaultSettings;
 use std::collections::HashSet;
 use std::fs;
@@ -41,9 +43,9 @@ pub const COMMIT_SUBJECT: &str = "Move source folders into addons/";
 #[derive(Clone, Debug)]
 pub struct Inputs {
     pub settings: VaultSettings,
-    /// `chat_archive_folder` as it is now (vault-relative until the move, then below the addons folder).
+    /// `chat_archive_folder`: always below the addons folder, never an old vault folder (ADDON-039).
     pub chat: String,
-    /// The web clipper's folder, when the clip target is this vault.
+    /// The web clipper's folder below the addons folder, when the clip target is this vault (ADDON-039).
     pub clips: Option<String>,
     /// The folder of the last saved post (`last_social_folder`), vault-relative until the move.
     pub social: String,
@@ -54,15 +56,6 @@ pub struct Inputs {
 pub struct Unmoved {
     pub path: PathBuf,
     pub why: String,
-}
-
-/// The settings the move changed: what they say now (ADDON-021).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SettingChanges {
-    pub chat: Option<String>,
-    pub clips: Option<String>,
-    /// The Import dialog's memory of the last folders is cleared: it was a vault folder, and is now a free subfolder.
-    pub forget_import_folders: bool,
 }
 
 /// What a run did.
@@ -84,7 +77,8 @@ pub struct Report {
     pub retry: Vec<Retry>,
     /// An interrupted run was found and taken up again (ADDON-023).
     pub resumed: bool,
-    pub settings: SettingChanges,
+    /// The Import dialog's memory of the last folders is cleared: it was a vault folder, and is now a free subfolder.
+    pub forget_import_folders: bool,
     /// Nothing of the sources is left outside the addons folder: the marker is written (ADDON-027).
     pub complete: bool,
 }
@@ -162,17 +156,20 @@ fn split_date(stem: &str) -> (&str, &str) {
 pub fn run(root: &Path, inputs: &Inputs, skip: &HashSet<PathBuf>, cancel: &Cancel, progress: &dyn Fn(usize, usize)) -> Result<Report, String> {
     let (mut journal, left) = Journal::open(root).map_err(|e| format!("The journal of the move could not be written: {e}"))?;
     let mut vault = Vault::open(root).map_err(|e| format!("The vault could not be read: {e}"))?;
-    let mut report = Report { resumed: !left.done.is_empty() || left.removed > 0, ..Default::default() };
-    if !left.done.is_empty() {
-        repair_links(&mut vault);
+    let mut report = Report { resumed: !left.done.is_empty() || !left.copies.is_empty() || left.removed > 0, ..Default::default() };
+    if !left.done.is_empty() || !left.copies.is_empty() {
+        repair_links(&mut vault, &left.done, &left.copies);
     }
+    // the links as they are before the first file moves; the one pass at the end rewrites them (ADDON-038)
+    let snapshot = vault.link_snapshot();
+    let mut batch = Batch::default();
     // the files that the last run could not move, with the notes that did: tried again first
     for r in retry::read(root) {
         let f = FileMove { from: r.from.clone(), copy: r.copy };
         if !vault.notes.contains_key(&r.note) {
             continue;
         }
-        match move_file(&mut vault, &mut journal, &r.note, &f, &r.files_dir) {
+        match move_file(&mut vault, &mut journal, &r.note, &f, &r.files_dir, &mut batch) {
             Ok(Some(target)) => {
                 report.files += 1;
                 report.copied += usize::from(f.copy);
@@ -197,31 +194,103 @@ pub fn run(root: &Path, inputs: &Inputs, skip: &HashSet<PathBuf>, cancel: &Cance
             report.unmoved.push(Unmoved { path: item.from.clone(), why: "it has unsaved edits".into() });
             continue;
         }
-        move_item(&mut vault, inputs, item, &mut journal, &mut report);
+        move_item(&mut vault, inputs, item, &mut journal, &mut report, &mut batch);
     }
-    // the settings and the old folders, once nothing is left of a source outside the addons folder
+    #[cfg(test)]
+    {
+        if crash_before_links() {
+            return Err("stopped before the links were rewritten".into());
+        }
+    }
+    finish(&mut vault, snapshot, batch, &mut report);
+    // the old folder of a source that has one (the saved posts), once nothing of it is left outside the addons folder; the chat
+    // and clip settings are global and always below the addons folder, so they name no old folder (ADDON-039)
     let after = plan::make(&vault, inputs);
     for old in &plan.olds {
         if after.items.iter().any(|i| i.source == old.source) {
             continue;
         }
         remove_empty_folders(root, Path::new(&old.folder));
-        match old.source {
-            Source::Chat if old.value != inputs.chat => report.settings.chat = Some(old.value.clone()),
-            Source::Clips if inputs.clips.as_deref() != Some(old.value.as_str()) => report.settings.clips = Some(old.value.clone()),
-            _ => {}
-        }
     }
-    report.settings.forget_import_folders = report.notes > 0 && !report.cancelled;
+    // the folders the moved chat and clip notes left empty
+    let moved_from: HashSet<&Path> = plan.items.iter().filter(|i| matches!(i.source, Source::Chat | Source::Clips)).map(|i| i.from.as_path()).collect();
+    for (from, _) in report.moves.iter().filter(|(from, _)| moved_from.contains(from.as_path())) {
+        remove_empty_parents(root, from);
+    }
+    report.forget_import_folders = report.notes > 0 && !report.cancelled;
     report.complete = !report.cancelled && after.items.is_empty() && report.unmoved.is_empty();
     retry::write(root, &report.retry).map_err(|e| format!("The list of what could not be moved could not be kept: {e}"))?;
     journal.finish();
     Ok(report)
 }
 
-/// After an interrupted run: the red path links of the notes that name a moved file by its old place are fixed with the
-/// file's name (LINK-012), as the window does when it opens such a note.
-fn repair_links(vault: &mut Vault) {
+/// What the run moved on disk and has not told the links of yet (ADDON-038).
+#[derive(Default)]
+struct Batch {
+    /// Notes and files that changed their path: (from, to). Every link to `from` is made to point at `to`.
+    moves: Vec<(PathBuf, PathBuf)>,
+    /// Files copied for a moved note whose original stays: (the note, from, the copy). Only that note's links follow.
+    copies: Vec<(PathBuf, PathBuf, PathBuf)>,
+    /// The originals of files that were copied and checked in place of a rename: removed once their links point at the copy.
+    removals: Vec<PathBuf>,
+}
+
+/// The one pass after the files moved: scan the vault once, rewrite every link to a moved note or file (VAULT-016), point the moved
+/// notes at the copies of the files others embed, and only then remove the originals of files that crossed a mount (ADDON-038).
+fn finish(vault: &mut Vault, snapshot: LinkSnapshot, batch: Batch, report: &mut Report) {
+    if batch.moves.is_empty() && batch.copies.is_empty() && batch.removals.is_empty() {
+        return;
+    }
+    let update = vault.finish_moves(snapshot, &batch.moves, true);
+    for c in update.changed {
+        if !report.rewritten.contains(&c) {
+            report.rewritten.push(c);
+        }
+    }
+    for (note, from, copy) in &batch.copies {
+        if let Err(e) = retarget(vault, note, from, copy) {
+            report.link_problems.push(Unmoved { path: note.clone(), why: e.to_string() });
+        }
+    }
+    for (path, why) in std::mem::take(&mut vault.failed_rewrites) {
+        report.link_problems.push(Unmoved { path, why });
+    }
+    // a file that was to be moved loses its source only now that the copy is whole and the notes point at it
+    for from in &batch.removals {
+        if let Err(e) = fs::remove_file(vault.root.join(from)) {
+            report.link_problems.push(Unmoved { path: from.clone(), why: format!("the original could not be removed: {e}") });
+        }
+    }
+    if !batch.removals.is_empty() {
+        vault.rescan();
+    }
+}
+
+/// After an interrupted run (the files moved, the links may not have followed): every link that names a moved path by its old place is
+/// pointed at the new place with the journal's pairs, so two files of the same name in different notes keep their own (ADDON-038); what is
+/// still red then is fixed with the file's name (LINK-012), as the window does when it opens such a note.
+/// A file that crossed a mount (copied, checked, `done` written, original not removed yet) has both places after a crash: once its
+/// links point at the copy and the bytes are the same, the original is removed here, as the run would have done. A file that was copied
+/// because another note embeds it has a `copy` line, not a `done` line: its original always stays and only the note it was copied for is
+/// pointed at the copy.
+fn repair_links(vault: &mut Vault, done: &[(PathBuf, PathBuf)], copies: &[(PathBuf, PathBuf, Option<PathBuf>)]) {
+    let all_followed = vault.repair_moved(done);
+    let mut removed = false;
+    for (from, to) in done {
+        let (a, b) = (vault.root.join(from), vault.root.join(to));
+        if all_followed && a.is_file() && b.is_file() && same_bytes(&a, &b).unwrap_or(false) && fs::remove_file(&a).is_ok() {
+            removed = true;
+        }
+    }
+    if removed {
+        vault.rescan();
+    }
+    // the moved note of a copy points at the copy (the retarget a crash skipped); a note that already does has no link left to change
+    for (from, copy, note) in copies {
+        if let Some(note) = note.as_ref().filter(|_| vault.root.join(copy).is_file()) {
+            let _ = retarget(vault, note, from, copy);
+        }
+    }
     let red: Vec<PathBuf> = vault.notes.iter().filter(|(_, n)| n.resolved.iter().any(Option::is_none)).map(|(p, _)| p.clone()).collect();
     for rel in red {
         let _ = vault.auto_fix_links(&rel);
@@ -242,8 +311,19 @@ fn remove_empty_folders(root: &Path, folder: &Path) {
     let _ = fs::remove_dir(&abs);
 }
 
+/// Take the folders a note left away, from its folder up, while they are empty (never the vault itself).
+fn remove_empty_parents(root: &Path, rel: &Path) {
+    let mut dir = rel.parent();
+    while let Some(d) = dir.filter(|d| !d.as_os_str().is_empty()) {
+        if fs::remove_dir(root.join(d)).is_err() {
+            break;
+        }
+        dir = d.parent();
+    }
+}
+
 /// Move one note with its files, or record why it stays.
-fn move_item(vault: &mut Vault, inputs: &Inputs, item: &Item, journal: &mut Journal, report: &mut Report) {
+fn move_item(vault: &mut Vault, inputs: &Inputs, item: &Item, journal: &mut Journal, report: &mut Report, batch: &mut Batch) {
     let stays = |report: &mut Report, path: &Path, why: String| report.unmoved.push(Unmoved { path: path.to_path_buf(), why });
     let root = vault.root.clone();
     let setting = item.source.setting_name();
@@ -263,25 +343,18 @@ fn move_item(vault: &mut Vault, inputs: &Inputs, item: &Item, journal: &mut Jour
     let fitted = layout::fit_name(layout::platform_limit(), &root.join(&dir), &root.join(&data), longest, prefix, title, ".md");
     let name = layout::free_name(&root.join(&dir), &fitted, false);
     let to = dir.join(&name);
-    match vault.rename(&item.from, &to, true) {
-        Ok(update) => {
+    match vault.move_only(&item.from, &to) {
+        Ok(()) => {
             let _ = journal.done(&item.from, &to);
             report.notes += 1;
             report.moves.push((item.from.clone(), to.clone()));
-            for c in update.changed {
-                if !report.rewritten.contains(&c) {
-                    report.rewritten.push(c);
-                }
-            }
-            for (path, why) in std::mem::take(&mut vault.failed_rewrites) {
-                report.link_problems.push(Unmoved { path, why });
-            }
+            batch.moves.push((item.from.clone(), to.clone()));
         }
         Err(e) => return stays(report, &item.from, e.to_string()),
     }
     let files_dir = layout::item_files_dir(&data_src, item.month, &name);
     for f in &item.files {
-        match move_file(vault, journal, &to, f, &files_dir) {
+        match move_file(vault, journal, &to, f, &files_dir, batch) {
             Ok(Some(target)) => {
                 report.files += 1;
                 if f.copy {
@@ -296,15 +369,13 @@ fn move_item(vault: &mut Vault, inputs: &Inputs, item: &Item, journal: &mut Jour
                 report.retry.push(Retry { note: to.clone(), files_dir: files_dir.clone(), from: f.from.clone(), copy: f.copy });
             }
         }
-        for (path, why) in std::mem::take(&mut vault.failed_rewrites) {
-            report.link_problems.push(Unmoved { path, why });
-        }
     }
 }
 
-/// Move `f` into `files_dir` (a folder of the vault, made when needed) or copy it when another note embeds it, and make
-/// the links of the moved note `note` point at the new place. Returns where it went; None when it is not there to move.
-fn move_file(vault: &mut Vault, journal: &mut Journal, note: &Path, f: &FileMove, files_dir: &Path) -> io::Result<Option<PathBuf>> {
+/// Move `f` into `files_dir` (a folder of the vault, made when needed) or copy it when another note embeds it; the links
+/// follow in the pass at the end ([`finish`]), told by `batch`. `note` is the moved note that gets the copy. Returns where it went;
+/// None when it is not there to move.
+fn move_file(vault: &mut Vault, journal: &mut Journal, note: &Path, f: &FileMove, files_dir: &Path, batch: &mut Batch) -> io::Result<Option<PathBuf>> {
     let root = vault.root.clone();
     if !root.join(&f.from).is_file() {
         return Ok(None);
@@ -314,10 +385,11 @@ fn move_file(vault: &mut Vault, journal: &mut Journal, note: &Path, f: &FileMove
     if !f.copy {
         // an atomic rename that never replaces, where the file system allows it; across a mount inside the vault (or an equivalent
         // refusal) the file is copied, checked and its source removed (ADR-0058 §5.4, owner decision 2026-12-02)
-        let renamed = if rename_is_forced_to_fail() { Err(io::Error::from(io::ErrorKind::CrossesDevices)) } else { vault.rename(&f.from, &target, true).map(|_| ()) };
+        let renamed = if rename_is_forced_to_fail() { Err(io::Error::from(io::ErrorKind::CrossesDevices)) } else { vault.move_only(&f.from, &target) };
         match renamed {
             Ok(()) => {
                 journal.done(&f.from, &target)?;
+                batch.moves.push((f.from.clone(), target.clone()));
                 return Ok(Some(target));
             }
             Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {}
@@ -339,13 +411,18 @@ fn move_file(vault: &mut Vault, journal: &mut Journal, note: &Path, f: &FileMove
         return Err(io::Error::other("the copy differs from the original, so it was not kept"));
     }
     crate::fsutil::rename_noreplace(&tmp, &abs)?;
-    journal.done(&f.from, &target)?;
-    vault.rescan();
-    retarget(vault, note, &f.from, &target)?;
-    // a file that was to be moved loses its source only now that the copy is whole and the note points at it; the original of a copied file stays
-    if !f.copy {
-        fs::remove_file(root.join(&f.from))?;
-        vault.rescan();
+    if f.copy {
+        journal.copied(&f.from, &target, note)?;
+    } else {
+        journal.done(&f.from, &target)?;
+    }
+    // the note and, for a file that was to be moved, every note that linked it, point at the copy in the pass at the end; the original of a
+    // copied file stays, the other loses its source only then ([`finish`])
+    if f.copy {
+        batch.copies.push((note.to_path_buf(), f.from.clone(), target.clone()));
+    } else {
+        batch.moves.push((f.from.clone(), target.clone()));
+        batch.removals.push(f.from.clone());
     }
     Ok(Some(target))
 }
@@ -359,6 +436,17 @@ thread_local! {
 #[cfg(test)]
 fn rename_is_forced_to_fail() -> bool {
     FORCE_COPY_FALLBACK.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test stops the run after the files moved and before the links are rewritten, as a crash would (ADDON-038).
+    pub(super) static CRASH_BEFORE_LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn crash_before_links() -> bool {
+    CRASH_BEFORE_LINKS.with(std::cell::Cell::get)
 }
 
 #[cfg(not(test))]

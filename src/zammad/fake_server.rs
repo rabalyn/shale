@@ -34,6 +34,8 @@ pub(crate) struct State {
     pub(crate) forbidden: HashSet<u64>,
     /// `users/{id}` and `organizations/{id}` answer `403`
     pub(crate) forbid_users: bool,
+    /// `users/search` answers `422` (a server that cannot take the range query)
+    pub(crate) users_search_refused: bool,
     /// the users the server knows (`users/{id}`); any other id answers a made-up person
     pub(crate) users: HashMap<u64, Value>,
     pub(crate) forbid_tags: bool,
@@ -97,6 +99,7 @@ impl FakeZammad {
             removed: HashSet::new(),
             forbidden: HashSet::new(),
             forbid_users: false,
+            users_search_refused: false,
             users: HashMap::new(),
             forbid_tags: false,
             forbid_links: false,
@@ -259,6 +262,23 @@ fn answer(g: &mut State, method: &str, path: &str, query: &str, auth: &str) -> R
     let id_of = |s: &&str| s.parse::<u64>().ok();
     match parts.as_slice() {
         ["api", "v1", "users", "me"] => json_reply(200, json!({"id": 7, "login": "julia", "firstname": "Julia", "lastname": "Agent", "roles": ["Agent"], "role_ids": [2]})),
+        ["api", "v1", "users", "search"] => {
+            if g.forbid_users {
+                return error_reply(403, "Not authorized");
+            }
+            if g.users_search_refused {
+                return error_reply(422, "Unable to parse the search query");
+            }
+            // `updated_at:[<time> TO *]`: the users whose `updated_at` is not before the time, by id, one page
+            let q = param(query, "query").unwrap_or_default();
+            let since = q.split("updated_at:[").nth(1).and_then(|r| r.split(" TO").next()).unwrap_or("").to_string();
+            let per = param(query, "per_page").and_then(|v| v.parse::<usize>().ok()).unwrap_or(100).max(1);
+            let page = param(query, "page").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).max(1);
+            let mut ids: Vec<u64> = g.users.iter().filter(|(_, u)| u["updated_at"].as_str().is_some_and(|t| t >= since.as_str())).map(|(i, _)| *i).collect();
+            ids.sort_unstable();
+            let list: Vec<Value> = ids.into_iter().skip((page - 1) * per).take(per).map(|i| g.users[&i].clone()).collect();
+            json_reply(200, Value::Array(list))
+        }
         ["api", "v1", "users", id] | ["api", "v1", "organizations", id] if id_of(id).is_some() => {
             if g.forbid_users {
                 return error_reply(403, "Not authorized");

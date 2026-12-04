@@ -1,4 +1,4 @@
-//! Fuzz stage A (DEV-105): the parsers of foreign files, run on mutated copies of the files the repository already has, for
+//! Fuzz stage A (DEV-121): the parsers of foreign files, run on mutated copies of the files the repository already has, for
 //! a time. Each input runs under `catch_unwind` and is timed; a panic or an input that takes longer than [`PER_INPUT`] fails
 //! the test and the input is written to a file whose path the message names, so it can be kept as a regression test.
 //!
@@ -139,7 +139,7 @@ fn head(bytes: &[u8], at_most: usize) -> Vec<u8> {
     bytes[..bytes.len().min(at_most)].to_vec()
 }
 
-// spec: DEV-105
+// spec: DEV-121
 #[test]
 #[ignore = "fuzz: cargo test --release -- --ignored dev_fuzz_"]
 fn dev_fuzz_bases_read() {
@@ -153,7 +153,7 @@ fn dev_fuzz_bases_read() {
     });
 }
 
-// spec: DEV-105
+// spec: DEV-121
 #[test]
 #[ignore = "fuzz: cargo test --release -- --ignored dev_fuzz_"]
 fn dev_fuzz_ics() {
@@ -196,7 +196,7 @@ fn picture_seeds() -> Vec<Vec<u8>> {
     out
 }
 
-// spec: DEV-105
+// spec: DEV-121
 #[test]
 #[ignore = "fuzz: cargo test --release -- --ignored dev_fuzz_"]
 fn dev_fuzz_image() {
@@ -207,7 +207,7 @@ fn dev_fuzz_image() {
     });
 }
 
-// spec: DEV-105
+// spec: DEV-121
 #[test]
 #[ignore = "fuzz: cargo test --release -- --ignored dev_fuzz_"]
 fn dev_fuzz_mail_parse() {
@@ -222,7 +222,7 @@ fn dev_fuzz_mail_parse() {
     });
 }
 
-// spec: DEV-105
+// spec: DEV-121
 #[test]
 #[ignore = "fuzz: cargo test --release -- --ignored dev_fuzz_"]
 fn dev_fuzz_xml_limits_parse() {
@@ -237,7 +237,7 @@ fn dev_fuzz_xml_limits_parse() {
     });
 }
 
-// spec: DEV-105
+// spec: DEV-121
 #[test]
 #[ignore = "fuzz: cargo test --release -- --ignored dev_fuzz_"]
 fn dev_fuzz_bibliography_parse() {
@@ -252,7 +252,7 @@ fn dev_fuzz_bibliography_parse() {
     });
 }
 
-// spec: DEV-105
+// spec: DEV-121
 #[test]
 #[ignore = "fuzz: cargo test --release -- --ignored dev_fuzz_"]
 fn dev_fuzz_markdown() {
@@ -275,7 +275,7 @@ fn dev_fuzz_markdown() {
     });
 }
 
-// spec: DEV-105
+// spec: DEV-121
 #[test]
 #[ignore = "fuzz: cargo test --release -- --ignored dev_fuzz_"]
 fn dev_fuzz_typst_math_of() {

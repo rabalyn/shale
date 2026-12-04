@@ -1,4 +1,4 @@
-//! Export to a stock XWiki (XWIKI-001 to XWIKI-046, [ADR-0062](../docs/decisions/0062-xwiki-export.md), #869): the notes the rules choose are
+//! Export to a stock XWiki (XWIKI-001 to XWIKI-052, [ADR-0062](../docs/decisions/0062-xwiki-export.md), #869): the notes the rules choose are
 //! pushed through the REST API in XWiki 2.1 syntax, one space per vault, nothing overwritten that changed in the XWiki, deleted notes only
 //! reported.
 //!
@@ -10,6 +10,7 @@
 
 pub mod client;
 pub mod job;
+pub mod login;
 pub mod names;
 pub mod plan;
 pub mod publish;
@@ -17,6 +18,10 @@ pub mod writer;
 
 #[cfg(test)]
 mod client_tests;
+#[cfg(test)]
+mod cookie_tests;
+#[cfg(test)]
+mod login_tests;
 #[cfg(test)]
 mod names_tests;
 #[cfg(test)]

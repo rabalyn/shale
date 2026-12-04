@@ -4,4 +4,4 @@
 
 ### Added
 
-- **A fuzz harness for the file parsers**: `cargo test --release -- --ignored dev_fuzz_` runs the readers of bases, calendars, pictures, mail, XML, bibliographies, Markdown front matter and links, and TeX formulas on mutated copies of the repository's own files (`SHALE_FUZZ_SECS` sets the seconds per target, DEV-105).
+- **A fuzz harness for the file parsers**: `cargo test --release -- --ignored dev_fuzz_` runs the readers of bases, calendars, pictures, mail, XML, bibliographies, Markdown front matter and links, and TeX formulas on mutated copies of the repository's own files (`SHALE_FUZZ_SECS` sets the seconds per target, DEV-121).
