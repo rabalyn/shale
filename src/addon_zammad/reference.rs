@@ -7,7 +7,8 @@
 //! The golden files are made from today's sync by running the three cases of `sync_tests` with `SHALE_BLESS_GOLDEN=1`:
 //! `SHALE_BLESS_GOLDEN=1 cargo nextest run -E 'test(/^addon_zammad::sync_tests::/)'`. Then a `Reference` also runs [`Old`] and, after each
 //! `run`, writes the snapshot of its vault into the step's folder (the folder is emptied first); without the variable it only reads them.
-//! `run` counts a step either way, so a case reads the snapshot of its n-th run. A `write` (the person's edit in an editor) is applied
+//! **Until a case has its folder of golden files** a `Reference` runs [`Old`] too and keeps the snapshots in a temporary folder, so the
+//! comparison with today's sync goes on unchanged. `run` counts a step in every mode, so a case reads the snapshot of its n-th run. A `write` (the person's edit in an editor) is applied
 //! to the vault of today's sync only: the snapshot after the next `run` has it.
 
 use super::kit::{files_below, notes, FOLDER};
@@ -15,6 +16,7 @@ use super::old::Old;
 use crate::zammad::fake_server::State;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use test_dir::TestDir;
 
 /// The variable that makes the three cases write their golden files from today's sync.
 pub(crate) const BLESS: &str = "SHALE_BLESS_GOLDEN";
@@ -36,13 +38,17 @@ pub(crate) struct Reference {
     case: String,
     /// the runs so far; the folder of the current snapshot is `<case>/<step>`
     step: usize,
-    /// today's sync, only while the golden files are being made
+    /// today's sync, while the golden files are made and until a case has them
     live: Option<Old>,
+    /// where the snapshots are while the case has no golden files and they are not being made; none: the golden folder
+    scratch: Option<TestDir>,
 }
 
 impl Reference {
     pub(crate) fn new(case: &str) -> Reference {
-        Reference { case: case.to_string(), step: 0, live: blessing().then(|| Old::new(case)) }
+        let bless = blessing();
+        let live = bless || !golden_dir().join(case).is_dir();
+        Reference { case: case.to_string(), step: 0, live: live.then(|| Old::new(case)), scratch: (live && !bless).then(|| TestDir::new(&format!("addon-zammad-ref-{case}"))) }
     }
 
     /// The cap of a downloaded file in MB, which the case sets in both sides.
@@ -77,7 +83,8 @@ impl Reference {
 
     /// The folder of the snapshot of the current step.
     fn snapshot_dir(&self) -> PathBuf {
-        golden_dir().join(&self.case).join(format!("{:02}", self.step))
+        let root = self.scratch.as_ref().map_or_else(golden_dir, |d| d.to_path_buf());
+        root.join(&self.case).join(format!("{:02}", self.step))
     }
 
     /// The notes of the current snapshot, by vault path.

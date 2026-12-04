@@ -87,7 +87,7 @@ mod tests {
     // spec: EXT-107
     #[test]
     fn ext_107_a_process_launcher_is_made_for_a_plain_id_only() {
-        let p = Processes { data_root: std::env::temp_dir() };
+        let p = Processes { data_root: PathBuf::from("data-root") };
         assert!(p.launcher("zammad", PathBuf::from("shale-source-zammad"), Capabilities::default()).is_ok());
         assert!(p.launcher("../zammad", PathBuf::from("x"), Capabilities::default()).is_err());
     }
