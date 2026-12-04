@@ -136,6 +136,63 @@ pub struct HttpResponse {
     /// then empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blob: Option<BlobHandle>,
+    /// Feature `http-read` (EXT-110): the body was more than one protocol line, so the host keeps it and the add-on reads
+    /// it with `http/read`; `body_base64` is then empty and `blob` absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub large: Option<LargeBody>,
+}
+
+/// The most raw bytes of one `http/read` chunk (EXT-110); as base64 it is about 683 KiB, below the line limit.
+pub const MAX_READ_CHUNK: usize = 512 * 1024;
+/// The biggest body of an `http/request` the host keeps for `http/read`, in bytes (EXT-110).
+pub const MAX_LARGE_BODY: u64 = 64 * 1024 * 1024;
+
+/// A big answer the host keeps for its add-on (feature `http-read`, EXT-110): an opaque handle of the host and the size and
+/// SHA-256 of the whole body, which the add-on checks after it read to the end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LargeBody {
+    pub handle: u64,
+    pub size: u64,
+    /// 64 lowercase hex digits.
+    pub sha256: String,
+}
+
+impl Validate for LargeBody {
+    fn validate(&self) -> Result<(), ValidationError> {
+        if self.size == 0 || self.size > MAX_LARGE_BODY {
+            return Err(fail("http.large.size", "is zero or over the cap"));
+        }
+        if self.sha256.len() != 64 || !self.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+            return Err(fail("http.large.sha256", "is not 64 lowercase hex digits"));
+        }
+        Ok(())
+    }
+}
+
+/// The params of `http/read` (EXT-110): the handle of the add-on's own answer and where to start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HttpRead {
+    pub handle: u64,
+    pub offset: u64,
+}
+
+/// The result of `http/read`: at most [`MAX_READ_CHUNK`] raw bytes as base64, and whether they reach the end of the body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HttpChunk {
+    pub data_base64: String,
+    pub eof: bool,
+}
+
+impl Validate for HttpChunk {
+    fn validate(&self) -> Result<(), ValidationError> {
+        if self.data_base64.len() > MAX_READ_CHUNK.div_ceil(3) * 4 {
+            return Err(fail("http.chunk.data_base64", "is longer than a chunk"));
+        }
+        if !self.data_base64.len().is_multiple_of(4) || !self.data_base64.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')) {
+            return Err(fail("http.chunk.data_base64", "is not base64"));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -191,10 +248,10 @@ mod tests {
 
     #[test]
     fn ext_018_http_response_round_trips_with_the_body_as_base64() {
-        let r = HttpResponse { status: 207, headers: vec![Header { name: "ETag".into(), value: "\"a\"".into() }], body_base64: "PHg+".into(), blob: None };
+        let r = HttpResponse { status: 207, headers: vec![Header { name: "ETag".into(), value: "\"a\"".into() }], body_base64: "PHg+".into(), blob: None, large: None };
         assert_eq!(serde_json::from_value::<HttpResponse>(serde_json::to_value(&r).unwrap()).unwrap(), r);
         let empty: HttpResponse = serde_json::from_value(json!({"status": 204})).unwrap();
-        assert_eq!(empty, HttpResponse { status: 204, headers: vec![], body_base64: String::new(), blob: None });
+        assert_eq!(empty, HttpResponse { status: 204, headers: vec![], body_base64: String::new(), blob: None, large: None });
     }
 
     fn request() -> HttpRequest {
@@ -212,7 +269,7 @@ mod tests {
         assert!(serde_json::to_value(&plain).unwrap().get("to_blob").is_none(), "a 1.0 request is unchanged on the wire");
         assert!(!serde_json::from_value::<HttpRequest>(json!({"account": "a", "method": "GET", "url": "https://h/"})).unwrap().to_blob);
         let blob = BlobHandle { path: "spool/a1/file.bin".into(), size: 12, sha256: "ab".repeat(32) };
-        let a = HttpResponse { status: 200, headers: vec![], body_base64: String::new(), blob: Some(blob.clone()) };
+        let a = HttpResponse { status: 200, headers: vec![], body_base64: String::new(), blob: Some(blob.clone()), large: None };
         let v = serde_json::to_value(&a).unwrap();
         assert_eq!(v["blob"]["size"], json!(12));
         assert_eq!(serde_json::from_value::<HttpResponse>(v).unwrap(), a);
@@ -221,7 +278,7 @@ mod tests {
     }
 
     fn a_default() -> HttpResponse {
-        HttpResponse { status: 200, headers: vec![], body_base64: String::new(), blob: None }
+        HttpResponse { status: 200, headers: vec![], body_base64: String::new(), blob: None, large: None }
     }
 
     // spec: EXT-101
@@ -243,5 +300,46 @@ mod tests {
         assert_eq!(bad(&|r| r.headers[0].value = "a\r\nX: y".into()), "http.headers.value");
         assert_eq!(bad(&|r| r.headers[0].name.clear()), "http.headers.name");
         assert_eq!(bad(&|r| r.body = Some("x".repeat(MAX_HTTP_BODY + 1))), "http.body");
+    }
+
+    // spec: EXT-110
+    #[test]
+    fn ext_110_a_large_answer_has_a_handle_size_and_hash_and_no_body_and_a_small_one_is_unchanged() {
+        let big = HttpResponse { status: 200, headers: vec![], body_base64: String::new(), blob: None, large: Some(LargeBody { handle: 3, size: 600_000, sha256: "cd".repeat(32) }) };
+        let v = serde_json::to_value(&big).unwrap();
+        assert_eq!(v["large"], json!({"handle": 3, "size": 600_000, "sha256": "cd".repeat(32)}));
+        assert!(v.get("blob").is_none());
+        assert_eq!(serde_json::from_value::<HttpResponse>(v).unwrap(), big);
+        big.large.as_ref().unwrap().validate().unwrap();
+        assert!(serde_json::to_value(a_default()).unwrap().get("large").is_none(), "a 1.0 answer is unchanged on the wire");
+        let bad = |f: &dyn Fn(&mut LargeBody)| {
+            let mut l = big.large.clone().unwrap();
+            f(&mut l);
+            l.validate().unwrap_err().field
+        };
+        assert_eq!(bad(&|l| l.size = 0), "http.large.size");
+        assert_eq!(bad(&|l| l.size = MAX_LARGE_BODY + 1), "http.large.size");
+        assert_eq!(bad(&|l| l.sha256 = "AB".repeat(32)), "http.large.sha256");
+        assert_eq!(bad(&|l| l.sha256 = "ab".into()), "http.large.sha256");
+    }
+
+    // spec: EXT-110
+    #[test]
+    fn ext_110_http_read_round_trips_and_a_chunk_is_at_most_512_kib_and_fits_a_line() {
+        let r = HttpRead { handle: 3, offset: 524_288 };
+        let v = serde_json::to_value(&r).unwrap();
+        assert_eq!(v, json!({"handle": 3, "offset": 524_288}));
+        assert_eq!(serde_json::from_value::<HttpRead>(v).unwrap(), r);
+        assert!(serde_json::from_value::<HttpRead>(json!({"handle": 3})).is_err(), "the offset is required");
+        assert!(serde_json::from_value::<HttpRead>(json!({"handle": "../vault/a.md", "offset": 0})).is_err(), "a handle is a number, never a path");
+        let full = HttpChunk { data_base64: "A".repeat(MAX_READ_CHUNK.div_ceil(3) * 4), eof: false };
+        full.validate().unwrap();
+        assert_eq!(serde_json::from_value::<HttpChunk>(serde_json::to_value(&full).unwrap()).unwrap(), full);
+        assert!(serde_json::to_string(&full).unwrap().len() < crate::framing::MAX_LINE, "a full chunk stays below the line limit");
+        let over = HttpChunk { data_base64: "A".repeat(MAX_READ_CHUNK.div_ceil(3) * 4 + 4), eof: true };
+        assert_eq!(over.validate().unwrap_err().field, "http.chunk.data_base64");
+        assert!(HttpChunk { data_base64: "a!bc".into(), eof: true }.validate().is_err());
+        assert!(HttpChunk { data_base64: "abc".into(), eof: true }.validate().is_err());
+        assert!(HttpChunk { data_base64: String::new(), eof: true }.validate().is_ok());
     }
 }

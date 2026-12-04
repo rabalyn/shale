@@ -90,6 +90,8 @@ pub mod feature {
     pub const VAULT_STATE: &str = "vault-state";
     /// `to_blob` in `http/request` and the `blob` of its answer (EXT-101).
     pub const HTTP_BLOB: &str = "http-blob";
+    /// `large` in the answer of `http/request` and the method `http/read` (EXT-110).
+    pub const HTTP_READ: &str = "http-read";
     /// The manifest's `credential` and the `{"stored": true}` answer of a sign-in field (EXT-094).
     pub const CREDENTIAL_STORED: &str = "credential-stored";
     /// The manifest's `account_schema`, with the `secret` and `list` field kinds, and the account's record in the params of `sync`,
@@ -99,7 +101,7 @@ pub mod feature {
     pub const SYNC_CONFIRM: &str = "sync-confirm";
 
     /// Every feature of 1.1, in the order of the rows.
-    pub const V1_1: [&str; 7] = [CREDENTIAL_STORED, VAULT_LAYOUT, HTTP_BLOB, VAULT_RETIRE, VAULT_STATE, ACCOUNT_SCHEMA, SYNC_CONFIRM];
+    pub const V1_1: [&str; 8] = [CREDENTIAL_STORED, VAULT_LAYOUT, HTTP_BLOB, HTTP_READ, VAULT_RETIRE, VAULT_STATE, ACCOUNT_SCHEMA, SYNC_CONFIRM];
 }
 
 /// Whether a feature name is experimental (`x-`, EXT-007). Refusing one outside a dev build is the host's job.
@@ -211,7 +213,7 @@ mod tests {
     // spec: EXT-094, EXT-095, EXT-101, EXT-102, EXT-103, EXT-104, EXT-105
     #[test]
     fn ext_094_the_features_of_1_1_are_plain_names_in_a_hello_and_negotiate_by_intersection() {
-        assert_eq!(feature::V1_1, ["credential-stored", "vault-layout", "http-blob", "vault-retire", "vault-state", "account-schema", "sync-confirm"]);
+        assert_eq!(feature::V1_1, ["credential-stored", "vault-layout", "http-blob", "http-read", "vault-retire", "vault-state", "account-schema", "sync-confirm"]);
         for f in feature::V1_1 {
             assert!(!is_experimental(f), "{f}");
         }

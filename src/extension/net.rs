@@ -19,19 +19,23 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use shale_source_protocol::framing::{Message, Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::validate::{check_id, check_len, check_text, MAX_TEXT};
-use shale_source_protocol::{methods, BlobHandle, Header, HttpRequest, HttpResponse, NetAck, NetClose, NetConnect, NetConnected, NetData, StreamKind};
+use shale_source_protocol::{methods, BlobHandle, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody, NetAck, NetClose, NetConnect, NetConnected, NetData, StreamKind};
+use shale_source_protocol::{MAX_LARGE_BODY, MAX_READ_CHUNK};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 /// The most requests answered at the same moment.
 const MAX_AT_ONCE: usize = 8;
 /// The most streams open at once (each is a relay with a thread).
 const MAX_OPEN_STREAMS: usize = 16;
-/// The biggest answer body of `http/request`: it travels as base64 in one line of the protocol (1 MiB at most). A bigger
-/// body is a blob handle later.
+/// The biggest answer body of `http/request` that travels in the answer itself: it is base64 in one line of the protocol
+/// (1 MiB at most). A bigger body is kept for `http/read` when the add-on negotiated `http-read` (EXT-110), else an error.
 const MAX_BODY: u64 = 512 * 1024;
+/// How long the host keeps a big answer that the add-on has not read to the end (EXT-110).
+const LARGE_TTL: Duration = Duration::from_secs(10 * 60);
 /// The longest URL, in bytes.
 const MAX_URL: usize = 8 * 1024;
 /// The most headers of one request.
@@ -86,6 +90,19 @@ pub struct NetService {
     active: AtomicUsize,
     /// The spool for `to_blob` and the most bytes of a body that goes into it (EXT-101).
     spool: Mutex<Option<(Arc<Spool>, u64)>>,
+    /// Whether the add-on of the running link negotiated `http-read` (EXT-110).
+    large_on: AtomicBool,
+    /// The big answers this add-on may read with `http/read`, by handle: the table of one add-on, so no other add-on's
+    /// handle is in it.
+    large: Mutex<HashMap<u64, Large>>,
+    next_large: AtomicU64,
+    large_ttl: Mutex<Option<Duration>>,
+}
+
+/// A big answer kept in the spool (EXT-110).
+struct Large {
+    blob: BlobHandle,
+    at: Instant,
 }
 
 impl NetService {
@@ -97,6 +114,50 @@ impl NetService {
     /// request with `to_blob` is refused.
     pub fn set_spool(&self, spool: Arc<Spool>, max_bytes: u64) {
         *lock(&self.spool) = Some((spool, max_bytes));
+    }
+
+    /// Whether the add-on of the running link negotiated `http-read`: the host then keeps an answer over one line for `http/read`
+    /// instead of refusing it (EXT-110). Set when the `hello` agreed, and off again with [`NetService::end_link`].
+    pub fn set_large_answers(&self, on: bool) {
+        self.large_on.store(on, Ordering::SeqCst);
+    }
+
+    /// The add-on stopped: its big answers are dropped from the spool and the feature is off until the next `hello` (EXT-110).
+    pub fn end_link(&self) {
+        self.set_large_answers(false);
+        let entries: Vec<Large> = lock(&self.large).drain().map(|(_, l)| l).collect();
+        if let Some((spool, _)) = lock(&self.spool).clone() {
+            for l in entries {
+                spool.remove(&l.blob);
+            }
+        }
+    }
+
+    /// How many big answers are kept (tests).
+    #[cfg(test)]
+    pub fn large_kept(&self) -> usize {
+        lock(&self.large).len()
+    }
+
+    /// A shorter time limit for the big answers (tests).
+    #[cfg(test)]
+    pub fn set_large_ttl(&self, ttl: Duration) {
+        *lock(&self.large_ttl) = Some(ttl);
+    }
+
+    /// Drops the big answers that nobody finished within the time limit (EXT-110).
+    fn purge_large(&self) {
+        let ttl = lock(&self.large_ttl).unwrap_or(LARGE_TTL);
+        let expired: Vec<Large> = {
+            let mut table = lock(&self.large);
+            let old: Vec<u64> = table.iter().filter(|(_, l)| l.at.elapsed() >= ttl).map(|(h, _)| *h).collect();
+            old.into_iter().filter_map(|h| table.remove(&h)).collect()
+        };
+        if let Some((spool, _)) = lock(&self.spool).clone() {
+            for l in expired {
+                spool.remove(&l.blob);
+            }
+        }
     }
 
     /// An account the extension may name, made once: its grant and the credentials the host adds. The app registers its
@@ -119,7 +180,7 @@ impl NetService {
 
     /// Whether the host answers `method` with this service (the other services are not here yet).
     pub fn handles(method: &str) -> bool {
-        matches!(method, methods::NET_CONNECT | methods::HTTP_REQUEST)
+        matches!(method, methods::NET_CONNECT | methods::HTTP_REQUEST | methods::HTTP_READ)
     }
 
     /// How many streams are open (a relay that ended is not counted).
@@ -173,6 +234,7 @@ impl NetService {
                 Err(e) => (Err(e), None),
             },
             methods::HTTP_REQUEST => (self.http(&r.params), None),
+            methods::HTTP_READ => (self.read(&r.params), None),
             other => (Err(RpcError::new(METHOD_NOT_FOUND, format!("the host does not offer {other} here"))), None),
         };
         let _ = out.send(match outcome {
@@ -273,13 +335,57 @@ impl NetService {
         if p.to_blob {
             let Some((_, cap)) = lock(&self.spool).clone() else { return Err(failed("this add-on has no spool for files")) };
             let (status, blob) = self.http_blob(&p, cap)?;
-            let response = HttpResponse { status, headers: vec![], body_base64: String::new(), blob: Some(blob) };
+            let response = HttpResponse { status, headers: vec![], body_base64: String::new(), blob: Some(blob), large: None };
             return serde_json::to_value(response).map_err(|e| failed(e.to_string()));
         }
-        let reply = self.send(&p, MAX_BODY)?;
-        let headers = reply.headers.into_iter().map(|(name, value)| Header { name, value }).collect();
-        let response = HttpResponse { status: reply.status, headers, body_base64: crate::encoding::base64_encode(&reply.body), blob: None };
+        let large = self.large_on.load(Ordering::SeqCst);
+        let reply = self.send(&p, if large { MAX_LARGE_BODY } else { MAX_BODY })?;
+        let headers: Vec<Header> = reply.headers.into_iter().map(|(name, value)| Header { name, value }).collect();
+        if reply.body.len() as u64 > MAX_BODY {
+            return self.keep_large(reply.status, headers, &reply.body);
+        }
+        let response = HttpResponse { status: reply.status, headers, body_base64: crate::encoding::base64_encode(&reply.body), blob: None, large: None };
         serde_json::to_value(response).map_err(|e| failed(e.to_string()))
+    }
+}
+
+impl NetService {
+    /// An answer over one line goes into the spool and the add-on gets its handle (EXT-110); the spool's limit is the add-on's.
+    fn keep_large(&self, status: u16, headers: Vec<Header>, body: &[u8]) -> Result<Value, RpcError> {
+        self.purge_large();
+        let Some((spool, _)) = lock(&self.spool).clone() else { return Err(failed("this add-on has no spool for big answers")) };
+        let blob = spool.put(body).map_err(|e| failed(e.to_string()))?;
+        let handle = self.next_large.fetch_add(1, Ordering::SeqCst) + 1;
+        let large = LargeBody { handle, size: blob.size, sha256: blob.sha256.clone() };
+        lock(&self.large).insert(handle, Large { blob, at: Instant::now() });
+        let response = HttpResponse { status, headers, body_base64: String::new(), blob: None, large: Some(large) };
+        serde_json::to_value(response).map_err(|e| failed(e.to_string()))
+    }
+
+    /// `http/read` (EXT-110): a chunk of the add-on's own big answer. Only the table of this add-on is searched, so a handle of
+    /// another add-on, an unknown, finished or expired one, and an offset at or past the end are the same error. The entry and its
+    /// file go when the end was read.
+    fn read(&self, params: &Value) -> Result<Value, RpcError> {
+        if !self.large_on.load(Ordering::SeqCst) {
+            return Err(RpcError::new(METHOD_NOT_FOUND, "http/read needs the feature http-read in both hellos"));
+        }
+        let p: HttpRead = parse(params)?;
+        self.purge_large();
+        let Some(blob) = lock(&self.large).get(&p.handle).map(|l| l.blob.clone()) else {
+            return Err(invalid("handle is not an answer of this add-on that is still kept"));
+        };
+        if p.offset >= blob.size {
+            return Err(invalid("offset is at or past the end of the answer"));
+        }
+        let Some((spool, _)) = lock(&self.spool).clone() else { return Err(failed("this add-on has no spool for big answers")) };
+        let bytes = spool.read_range(&blob, p.offset, MAX_READ_CHUNK).map_err(|e| failed(e.to_string()))?;
+        let eof = p.offset + bytes.len() as u64 >= blob.size;
+        if eof {
+            lock(&self.large).remove(&p.handle);
+            spool.remove(&blob);
+        }
+        let chunk = HttpChunk { data_base64: crate::encoding::base64_encode(&bytes), eof };
+        serde_json::to_value(chunk).map_err(|e| failed(e.to_string()))
     }
 }
 
