@@ -34,11 +34,6 @@ pub enum Action {
     CancelForm,
 }
 
-/// The anchor of the accounts of an add-on: `addons.<add-on id>.accounts`.
-pub fn anchor_id(addon: &str) -> String {
-    format!("addons.{addon}.accounts")
-}
-
 /// A number made from what a drag value holds: a whole number stays one.
 fn number(v: f64) -> Value {
     if v.fract() == 0.0 && v.abs() < 1e15 {
@@ -229,7 +224,8 @@ pub fn show(ui: &mut Ui, views: &[AddonAccounts], mut form: Option<&mut Form>) -
     for v in views {
         let name = name_of(&v.id);
         theme::section(ui, format!("Accounts of {name}"));
-        anchor(ui, &anchor_id(&v.id), |ui| {
+        // (one row of the registry, `addons.accounts`, for the accounts of every add-on: a search jumps to the first)
+        anchor(ui, "addons.accounts", |ui| {
             if v.rows.is_empty() {
                 theme::hint(ui, format!("No {name} account yet."));
             }
