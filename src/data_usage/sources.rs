@@ -80,11 +80,11 @@ pub const SOURCES: &[Source] = &[
     },
     Source {
         name: "Zammad",
-        saved: Point::Has(&["Zammad tickets of this vault", "Zammad tickets retired"]),
-        caches: Point::Has(&["zammad_tickets", "zammad_state"]),
-        retention: Point::Has(&["caches.zammad_months", "caches.zammad_action", "caches.zammad_confirmed"]),
-        cleanup: Point::Has(&["zammad_tickets"]),
-        window: Point::Has(&["caches.zammad_fetch_months"]),
+        saved: Point::Has(&["Zammad tickets of this vault"]),
+        caches: Point::NotApplicable("the Zammad add-on reports its cache `zammad/tickets` while it runs and it is listed from then on (EXT-091); it is no built-in cache"),
+        retention: Point::NotApplicable("the retention and the window of the add-on's cache are its table `caches.addons.\"zammad/tickets\"` (USE-029), the one every add-on cache with a retention has"),
+        cleanup: Point::NotApplicable("the scheduled cleanup sends the add-on `usage/prune` (USE-029, EXT-102)"),
+        window: Point::NotApplicable("`fetch_months` of the add-on's table `caches.addons.\"zammad/tickets\"` (ZAM-049)"),
     },
     Source {
         name: "Pictures from the web",
@@ -198,7 +198,6 @@ mod tests {
         assert!(prefixes.contains(&"Web clips") && scan::CLIPS_LABEL.starts_with("Web clips"));
         assert!(prefixes.contains(&"Saved social posts") && scan::SOCIAL_LABEL.starts_with("Saved social posts"));
         assert!(prefixes.contains(&"Zammad tickets of this vault") && scan::ZAMMAD_LABEL.starts_with("Zammad tickets of this vault"));
-        assert!(scan::ZAMMAD_RETIRED_LABEL.starts_with("Zammad tickets retired"));
     }
 
     // spec: USE-031, DEV-094, CLIP-089

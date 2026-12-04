@@ -1,5 +1,5 @@
 use super::*;
-use crate::config::{CacheRetention, ZammadAction};
+use crate::config::{AddonRetention, RetentionAction};
 
 const NOW: i64 = 1_795_000_000; // 2026-11-18
 
@@ -42,23 +42,23 @@ fn place() -> Vec<Place> {
     vec![Place { account: "Work".into(), folder: "Zammad-Tickets".into() }]
 }
 
-fn on(action: ZammadAction) -> CacheRetention {
-    CacheRetention { zammad_months: Some(12), zammad_confirmed: true, zammad_action: action, ..Default::default() }
+fn on(action: RetentionAction) -> AddonRetention {
+    AddonRetention { months: Some(12), confirmed: true, action, ..Default::default() }
 }
 
 // spec: ZAM-046
 #[test]
 fn zam_046_the_retention_is_off_by_default_and_does_nothing_until_the_person_said_yes() {
-    let d = CacheRetention::default();
-    assert_eq!((d.zammad_months, d.zammad_confirmed, d.zammad_fetch_months), (None, false, None));
+    let d = AddonRetention::default();
+    assert_eq!((d.months, d.confirmed, d.fetch_months), (None, false, None));
     let v = Vault::new();
     v.seed();
     assert_eq!(run(&v.root(), &place(), &v.state(), &d, NOW), Ok(Freed::default()));
-    let unconfirmed = CacheRetention { zammad_months: Some(12), ..Default::default() };
+    let unconfirmed = AddonRetention { months: Some(12), ..Default::default() };
     assert_eq!(run(&v.root(), &place(), &v.state(), &unconfirmed, NOW), Ok(Freed::default()));
     assert!(v.root().join("Zammad-Tickets/2024/01/100 Drucker.md").exists());
     // what it would touch is counted before the yes
-    let s = survey(&v.root(), &place(), Some((12, ZammadAction::Delete)), NOW);
+    let s = survey(&v.root(), &place(), Some((12, RetentionAction::Delete)), NOW);
     assert_eq!((s.entries, s.due), (2, 1));
 }
 
@@ -67,7 +67,7 @@ fn zam_046_the_retention_is_off_by_default_and_does_nothing_until_the_person_sai
 fn zam_047_delete_moves_the_old_note_and_its_files_to_the_trash_and_retires_the_id() {
     let v = Vault::new();
     v.seed();
-    let freed = run(&v.root(), &place(), &v.state(), &on(ZammadAction::Delete), NOW).unwrap();
+    let freed = run(&v.root(), &place(), &v.state(), &on(RetentionAction::Delete), NOW).unwrap();
     assert_eq!(freed.entries, 1);
     assert!(!v.root().join("Zammad-Tickets/2024/01/100 Drucker.md").exists());
     assert!(!v.root().join("Zammad-Tickets/data/2024/01/100 files").exists());
@@ -95,7 +95,7 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 fn zam_048_anonymize_keeps_the_ticket_and_replaces_the_people_by_stable_pseudonyms() {
     let v = Vault::new();
     v.seed();
-    let freed = run(&v.root(), &place(), &v.state(), &on(ZammadAction::Anonymize), NOW).unwrap();
+    let freed = run(&v.root(), &place(), &v.state(), &on(RetentionAction::Anonymize), NOW).unwrap();
     assert_eq!(freed.entries, 1);
     let text = std::fs::read_to_string(v.root().join("Zammad-Tickets/2024/01/100 Drucker.md")).unwrap();
     for gone in ["Max Mustermann", "Julia Agent", "max@kunde.example", "1234567", "plan.pdf", "zammad-hash"] {
@@ -111,16 +111,16 @@ fn zam_048_anonymize_keeps_the_ticket_and_replaces_the_people_by_stable_pseudony
     assert!(text.matches(&pseudonym(&salt(&v.root()).unwrap(), "Max Mustermann")).count() >= 4, "{text}");
     assert!(!v.root().join("Zammad-Tickets/data/2024/01/100 files").exists(), "its files went to the trash");
     // a second run has nothing left to anonymize, and the note is not due again
-    assert_eq!(run(&v.root(), &place(), &v.state(), &on(ZammadAction::Anonymize), NOW), Ok(Freed::default()));
+    assert_eq!(run(&v.root(), &place(), &v.state(), &on(RetentionAction::Anonymize), NOW), Ok(Freed::default()));
 }
 
 // spec: ZAM-049
 #[test]
 fn zam_049_the_horizon_is_the_narrower_of_the_fetch_window_and_a_confirmed_retention() {
-    assert_eq!(horizon_months(&CacheRetention::default()), None);
-    assert_eq!(horizon_months(&CacheRetention { zammad_fetch_months: Some(6), ..Default::default() }), Some(6));
-    assert_eq!(horizon_months(&CacheRetention { zammad_months: Some(3), ..Default::default() }), None, "unconfirmed: no effect");
-    assert_eq!(horizon_months(&CacheRetention { zammad_months: Some(3), zammad_confirmed: true, zammad_fetch_months: Some(6), ..Default::default() }), Some(3));
+    assert_eq!(AddonRetention::default().horizon(), None);
+    assert_eq!(AddonRetention { fetch_months: Some(6), ..Default::default() }.horizon(), Some(6));
+    assert_eq!(AddonRetention { months: Some(3), ..Default::default() }.horizon(), None, "unconfirmed: no effect");
+    assert_eq!(AddonRetention { months: Some(3), confirmed: true, fetch_months: Some(6), ..Default::default() }.horizon(), Some(3));
     // 2026-03-31 minus one month is the last day of February
     let t = time::days_from_civil(2026, 3, 31) * 86_400;
     assert_eq!(months_before(t, 1), time::days_from_civil(2026, 2, 28) * 86_400);
@@ -258,7 +258,7 @@ impl Vault {
 fn zam_119_delete_keeps_a_file_that_another_note_links_in_shared_and_trashes_the_rest() {
     let v = Vault::new();
     v.seed_shared();
-    let freed = run(&v.root(), &place(), &v.state(), &on(ZammadAction::Delete), NOW).unwrap();
+    let freed = run(&v.root(), &place(), &v.state(), &on(RetentionAction::Delete), NOW).unwrap();
     assert_eq!(freed.entries, 1);
     assert!(!v.root().join("Zammad-Tickets/2024/01/100 Drucker.md").exists() && !v.root().join("Zammad-Tickets/data/2024/01/100 files").exists());
     v.assert_png_is_shared();
@@ -274,7 +274,7 @@ fn zam_119_delete_keeps_a_file_that_another_note_links_in_shared_and_trashes_the
 fn zam_119_a_file_that_only_the_ticket_links_is_trashed_as_before_and_nothing_is_made_in_shared() {
     let v = Vault::new();
     v.seed();
-    run(&v.root(), &place(), &v.state(), &on(ZammadAction::Delete), NOW).unwrap();
+    run(&v.root(), &place(), &v.state(), &on(RetentionAction::Delete), NOW).unwrap();
     assert!(walk(&v.root().join(".trash")).iter().any(|p| p.ends_with("1-2-plan.png")));
     assert!(!v.root().join(crate::addons::DEFAULT_FOLDER).join(crate::addons::shared::SHARED_DIR).exists());
 }
@@ -287,7 +287,7 @@ fn zam_119_two_old_tickets_that_link_the_same_file_keep_it_once_in_shared() {
     // a second old ticket links the picture of the first (a reused attachment)
     let other = note_text(4, "101", "2024-01-07T10:00:00.000Z").replace("Zammad-Tickets/data/2024/01/101 files/1-2-plan.png", PNG);
     v.write("Zammad-Tickets/2024/01/101 Zweit.md", other.as_bytes());
-    assert_eq!(run(&v.root(), &place(), &v.state(), &on(ZammadAction::Delete), NOW).unwrap().entries, 2);
+    assert_eq!(run(&v.root(), &place(), &v.state(), &on(RetentionAction::Delete), NOW).unwrap().entries, 2);
     v.assert_png_is_shared();
     assert!(!v.root().join("Zammad-Tickets/2024/01/101 Zweit.md").exists());
 }
@@ -297,7 +297,7 @@ fn zam_119_two_old_tickets_that_link_the_same_file_keep_it_once_in_shared() {
 fn zam_120_anonymize_keeps_a_shared_attachment_in_shared_removes_the_tickets_link_and_trashes_a_file_only_it_linked() {
     let v = Vault::new();
     v.seed_shared();
-    let freed = run(&v.root(), &place(), &v.state(), &on(ZammadAction::Anonymize), NOW).unwrap();
+    let freed = run(&v.root(), &place(), &v.state(), &on(RetentionAction::Anonymize), NOW).unwrap();
     assert_eq!(freed.entries, 1);
     v.assert_png_is_shared();
     let text = std::fs::read_to_string(v.root().join("Zammad-Tickets/2024/01/100 Drucker.md")).unwrap();
@@ -316,7 +316,7 @@ fn zam_120_a_crash_after_the_copy_leaves_the_files_and_the_next_run_finishes() {
     v.seed_shared();
     // the copy was made and named, the links and the original are as they were
     v.write(&crate::vault::rel_to_string(&v.shared_png()), &[1; 50]);
-    run(&v.root(), &place(), &v.state(), &on(ZammadAction::Anonymize), NOW).unwrap();
+    run(&v.root(), &place(), &v.state(), &on(RetentionAction::Anonymize), NOW).unwrap();
     v.assert_png_is_shared();
 }
 

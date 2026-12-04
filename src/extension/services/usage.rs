@@ -22,6 +22,8 @@ pub struct Cache {
     pub key: Key,
     pub label: String,
     pub bytes: u64,
+    /// The cache has a retention that the host's cleanup drives with `usage/prune` (EXT-102, USE-029).
+    pub retention: bool,
 }
 
 /// The caches one extension reported.
@@ -53,7 +55,7 @@ impl Caches {
             if label.is_empty() || label.len() > MAX_TEXT || label.chars().any(char::is_control) {
                 return Err(format!("the cache {:?} has no usable label", u.id));
             }
-            caches.push(Cache { key, label: label.to_string(), bytes: u.bytes });
+            caches.push(Cache { key, label: label.to_string(), bytes: u.bytes, retention: u.retention });
         }
         self.caches = caches;
         Ok(())
@@ -107,7 +109,7 @@ mod tests {
         assert_eq!(keys, ["zammad/thumbs", "zammad/state", "zammad/idx"]);
         assert_eq!(c.list()[0].label, "Thumbnails");
         assert_eq!(c.total(), u64::MAX, "the sum does not overflow");
-        assert_eq!(c.list()[0], Cache { key: key("zammad", "thumbs"), label: "Thumbnails".into(), bytes: 100 });
+        assert_eq!(c.list()[0], Cache { key: key("zammad", "thumbs"), label: "Thumbnails".into(), bytes: 100, retention: false });
     }
 
     // spec: EXT-016, EXT-058

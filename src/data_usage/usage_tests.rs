@@ -226,7 +226,7 @@ fn clear_asks_first_only_for_the_mail_index_the_damaged_copies_the_undo_historie
     for id in CacheId::all() {
         u.confirm = None;
         let asked = dialog::clear_clicked(&mut u, id);
-        let slow = matches!(id, CacheId::MAIL_INDEX | CacheId::MAIL_BROKEN | CacheId::UNDO_HISTORIES | CacheId::TYPST_PACKAGES | CacheId::ZAMMAD_TICKETS | CacheId::ZAMMAD_STATE | CacheId::MERMAID_FONTS);
+        let slow = matches!(id, CacheId::MAIL_INDEX | CacheId::MAIL_BROKEN | CacheId::UNDO_HISTORIES | CacheId::TYPST_PACKAGES | CacheId::MERMAID_FONTS);
         assert_eq!(asked.is_none(), slow, "{id:?}");
         assert_eq!(u.confirm == Some(id), slow);
         assert_eq!(id.confirm_text().is_some(), slow);
@@ -796,94 +796,95 @@ fn chat_427_the_stores_of_the_matrix_accounts_are_lines_outside_the_vault_and_a_
     assert_eq!(u.matrix_cleared("b2", Err("the store is locked".into()), || {}), "Matrix media cache of b2: could not clear it: the store is locked", "an account the count does not know is named by its id");
 }
 
-fn zammad_note(id: u64, number: &str, updated: &str) -> String {
-    format!("---\ntype: zammad-ticket\nzammad-account: Work\nzammad-id: {id}\nnumber: \"{number}\"\ncustomer: Max Mustermann\ncreated: 2024-01-05T10:00:00Z\nzammad-updated-at: \"{updated}\"\n---\n\n# T\n")
+/// A cache that holds nothing, which an add-on of the tests reports with a retention.
+struct Held;
+
+impl super::caches::AddonCache for Held {
+    fn stats(&self) -> Result<CacheStats, String> {
+        Ok(CacheStats { bytes: 10, ..CacheStats::default() })
+    }
+    fn clear(&self) -> Result<Freed, String> {
+        Ok(Freed::default())
+    }
 }
 
-fn zammad_places(tag: &str) -> (Places, test_dir::TestDir) {
-    let d = temp(tag);
-    let mut p = Places::in_folder(&d);
-    let vault = d.join("vault");
-    write(&vault.join("Zammad-Tickets/2024/01/100 Old.md"), zammad_note(1, "100", "2024-01-06T10:00:00.000Z").as_bytes());
-    write(&vault.join("Zammad-Tickets/data/2024/01/100 files/1-1-a.txt"), &[1; 60]);
-    write(&vault.join("Zammad-Tickets/2026/11/200 New.md"), zammad_note(2, "200", "2026-11-15T10:00:00.000Z").as_bytes());
-    p.vault = Some(vault);
-    p.zammad = ZammadPlaces { accounts: vec![crate::zammad::retention::Place { account: "Work".into(), folder: "Zammad-Tickets".into() }], months: Some(12), action: crate::config::ZammadAction::Delete };
-    (p, d)
-}
+static HELD: Held = Held;
 
-// spec: USE-029
-#[test]
-fn usage_029_the_zammad_tickets_are_a_cache_row_with_retention_settings_a_count_of_what_is_due_and_a_clear_that_only_runs_the_retention() {
-    let (p, _d) = zammad_places("zammad-row");
-    let s = stats(CacheId::ZAMMAD_TICKETS, &p).unwrap();
-    assert_eq!((s.entries, s.due), (2, 1), "{s:?}");
-    assert!(s.bytes > 60 && s.oldest.is_some());
-    assert!(!CacheId::ZAMMAD_TICKETS.kept_current() && CacheId::ZAMMAD_TICKETS.clear_is_prune() && CacheId::ZAMMAD_TICKETS.confirm_text().is_some());
-    let labels: Vec<_> = dialog::fields(CacheId::ZAMMAD_TICKETS).iter().map(|f| f.label).collect();
-    assert_eq!(labels, ["Keep tickets for", "Fetch tickets updated within"]);
-    // off by default: the scheduled cleanup and a Clear do nothing; confirmed, they run the retention and move the old note to the trash
-    let mut r = CacheRetention::default();
-    assert_eq!(prune(CacheId::ZAMMAD_TICKETS, &p, &r, 1_795_000_000), Ok(Freed::default()));
-    r.zammad_months = Some(12);
-    assert_eq!(prune(CacheId::ZAMMAD_TICKETS, &p, &r, 1_795_000_000), Ok(Freed::default()), "not confirmed");
-    r.zammad_confirmed = true;
-    let mut u = DataUsage::new(p.clone());
-    assert!(u.start(CacheId::ZAMMAD_TICKETS, Kind::Clear, &r, None, || {}));
+fn wait_poll(u: &mut DataUsage) -> Vec<Finished> {
     for _ in 0..300 {
-        if !u.poll(|| {}).is_empty() {
-            break;
+        let done = u.poll(|| {});
+        if !done.is_empty() {
+            return done;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    let vault = p.vault.clone().unwrap();
-    assert!(!vault.join("Zammad-Tickets/2024/01/100 Old.md").exists() && vault.join("Zammad-Tickets/2026/11/200 New.md").exists());
-    assert!(CacheId::all().iter().filter(|id| !id.kept_current()).any(|id| *id == CacheId::ZAMMAD_TICKETS), "the scheduled cleanup prunes it");
-    // the settings: range, sanitize and the defaults
-    let mut r = CacheRetention { zammad_months: Some(9999), zammad_fetch_months: Some(0), ..Default::default() };
+    Vec::new()
+}
+
+// spec: USE-029, EXT-102
+#[test]
+fn usage_029_the_cache_of_an_add_on_with_a_retention_has_its_table_in_the_settings_and_clear_runs_the_retention_of_its_accounts() {
+    use super::caches::{addon_cache, register_live};
+    let key = crate::registry::Key::new("usagezam", "tickets").unwrap();
+    let id = register_live(addon_cache(key.clone(), "Usagezam: tickets", &HELD, true)).unwrap();
+    assert!(id.has_retention() && !id.kept_current() && id.clear_is_prune() && id.confirm_text().is_some());
+    assert_eq!(id.retention_key(), Some("usagezam/tickets"));
+    assert!(CacheId::all().iter().filter(|c| !c.kept_current()).any(|c| *c == id), "the scheduled cleanup prunes it");
+    assert!(!CacheId::MAIL_INDEX.has_retention() && CacheId::MAIL_INDEX.retention_key().is_none());
+    // the fields of a cache with a retention are its table, not the closed list of the built-in ones
+    assert!(dialog::fields(id).is_empty());
+    // the settings: range and the defaults (a table that is not installed is kept as it is, EXT-050)
+    let mut r = CacheRetention::default();
+    r.addons.insert("usagezam/tickets".into(), crate::config::AddonRetention { months: Some(9999), fetch_months: Some(0), ..Default::default() });
+    r.addons.insert("gone/other".into(), crate::config::AddonRetention { months: Some(0), ..Default::default() });
     dialog::sanitize(&mut r);
-    assert_eq!((r.zammad_months, r.zammad_fetch_months), (Some(120), Some(1)));
+    assert_eq!((r.addons["usagezam/tickets"].months, r.addons["usagezam/tickets"].fetch_months), (Some(120), Some(1)));
+    assert_eq!(r.addons["gone/other"].months, Some(1));
+    // a Clear is the retention of every account: the job is listed until the last one answered, and what they retired adds up
+    let d = temp("usage-retention");
+    let mut u = DataUsage::new(Places::in_folder(&d));
+    assert!(!u.start_external(id, Kind::Clear, 0), "no account, no job");
+    assert!(u.start_external(id, Kind::Clear, 3));
+    assert!(u.running(id) && !u.start_external(id, Kind::Prune, 1), "one at a time");
+    u.external_answer(id, Ok(2));
+    u.external_answer(id, Err("a sync of this account is running".into()));
+    assert!(u.poll(|| {}).is_empty(), "the last account has not answered");
+    u.external_answer(id, Ok(1));
+    let done = wait_poll(&mut u);
+    assert_eq!(done, [Finished { id, kind: Kind::Clear, result: Ok(Freed { bytes: 0, entries: 3 }) }], "the notes of the accounts that ran count");
+    assert!(!u.running(id));
+    // a run that retired nothing and failed says why
+    assert!(u.start_external(id, Kind::Prune, 2));
+    u.external_answer(id, Err("the add-on is not running".into()));
+    u.external_answer(id, Err("another reason".into()));
+    let failed = wait_poll(&mut u);
+    assert_eq!(failed[0].result, Err("the add-on is not running".to_string()));
+    assert_eq!(finished_text(&failed[0]), "Usagezam: tickets: the cleanup failed: the add-on is not running");
+    assert_eq!(finished_text(&done[0]), "Usagezam: tickets: the retention handled 3 items (0 bytes).");
+    assert_eq!(finished_text(&Finished { id, kind: Kind::Clear, result: Err("x".into()) }), "Usagezam: tickets: the retention failed: x");
 }
 
 // spec: USE-030
 #[test]
-fn usage_030_the_zammad_sync_state_is_a_cache_that_clear_empties_and_the_retired_ids_are_saved_data_it_leaves_alone() {
-    let d = temp("zammad-state");
+fn usage_030_the_zammad_state_is_no_row_of_the_data_usage_and_the_add_on_counts_it_in_its_own_cache() {
+    // no built-in cache or line is the sync state of Zammad any more: the add-on reports its own cache, with its files counted in it
+    assert!(CacheId::all().iter().all(|id| !id.registry_key().name().starts_with("zammad")), "{:?}", CacheId::all());
+    let d = temp("zammad-state-gone");
     let p = Places::in_folder(&d);
-    write(&p.zammad_state.join("Work-aaaaaaaa-0123456789.json"), &[1; 30]);
-    write(&p.zammad_state.join("Work-aaaaaaaa-0123456789.retired.json"), &[2; 20]);
-    assert!(CacheId::ZAMMAD_STATE.kept_current() && dialog::fields(CacheId::ZAMMAD_STATE).is_empty());
-    let s = stats(CacheId::ZAMMAD_STATE, &p).unwrap();
-    assert_eq!((s.bytes, s.entries), (30, 1));
-    let saved = scan::outside(&p);
-    let retired = saved.iter().find(|l| l.label == scan::ZAMMAD_RETIRED_LABEL).expect("a line for the retired tickets");
-    assert_eq!((retired.files, retired.bytes), (1, 20));
-    assert_eq!(clear(CacheId::ZAMMAD_STATE, &p, None), Ok(Freed { bytes: 30, entries: 1 }));
-    assert!(p.zammad_state.join("Work-aaaaaaaa-0123456789.retired.json").exists());
-    assert_eq!(prune(CacheId::ZAMMAD_STATE, &p, &CacheRetention::default(), 0), Ok(Freed::default()));
+    write(&crate::extension::launch::work_dir(&d, "zammad").join("Work-aaaaaaaa-0123456789.retired.json"), &[2; 20]);
+    assert!(scan::outside(&p).iter().all(|l| !l.label.contains("Zammad")), "no line of the retired tickets in Saved outside the vault");
+    // the retention of that cache is never a clear of the files: Clear is the prune (USE-029)
+    assert!(crate::data_usage::caches::addon_cache(crate::registry::Key::new("zammad", "tickets").unwrap(), "Zammad: tickets", &HELD, true).clear_is_prune);
 }
 
-// spec: DEV-007, USE-029, USE-030
+// spec: USE-029, ZAM-049
 #[test]
-fn dev_007_the_demo_of_the_data_usage_has_made_up_zammad_tickets_and_a_sync_state_for_its_rows() {
-    let d = temp("zammad-demo");
-    let mut p = Places::in_folder(&d);
-    let vault = d.join("vault");
-    fs::create_dir_all(&vault).unwrap();
-    p.vault = Some(vault.clone());
-    // without an account there is nothing to seed
-    seed_demo(&p).unwrap();
-    assert!(!vault.join("Zammad-Tickets").exists());
-    p.zammad.accounts = vec![crate::zammad::retention::Place { account: "Support".into(), folder: "Zammad-Tickets".into() }];
-    seed_demo(&p).unwrap();
-    let now = 1_795_000_000; // 2026-11-18
-    let s = crate::zammad::retention::survey(&vault, &p.zammad.accounts, Some((12, crate::config::ZammadAction::Delete)), now);
-    assert_eq!((s.entries, s.due), (5, 2), "five ticket notes, two of them older than a year: {s:?}");
-    assert!(s.bytes > 450_000, "the files of two tickets count too: {s:?}");
-    let sync_state = stats(CacheId::ZAMMAD_STATE, &p).unwrap();
-    assert_eq!(sync_state.entries, 1, "the state of the account's sync");
-    let saved = scan::saved(&p);
-    assert_eq!(saved.zammad.map(|l| l.files), Some(7), "five notes and the two files of their folders");
+fn usage_029_the_age_limit_of_the_fetch_is_the_narrower_of_the_window_and_a_confirmed_retention() {
+    use crate::config::AddonRetention;
+    assert_eq!(AddonRetention::default().horizon(), None);
+    assert_eq!(AddonRetention { fetch_months: Some(6), ..Default::default() }.horizon(), Some(6));
+    assert_eq!(AddonRetention { months: Some(3), ..Default::default() }.horizon(), None, "unconfirmed: no effect");
+    assert_eq!(AddonRetention { months: Some(3), confirmed: true, fetch_months: Some(6), ..Default::default() }.horizon(), Some(3));
 }
 
 // spec: ZAM-085, ADDON-019

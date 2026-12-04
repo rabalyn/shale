@@ -50,7 +50,7 @@ impl W {
     }
 }
 
-// spec: EXT-104, EXT-094
+// spec: EXT-104, EXT-094, ZAM-012, ZAM-001, ZAM-014
 #[test]
 fn ext_104_the_account_form_is_drawn_from_the_schema_and_adds_edits_and_removes_an_account() {
     let mut w = W::new("form", with_settings("acct-form", PAPER_ACCOUNTS));

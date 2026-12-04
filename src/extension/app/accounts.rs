@@ -21,7 +21,6 @@ use std::path::Path;
 use std::time::Instant;
 
 /// What a scheduled cleanup asks of an add-on's cache (USE-029, EXT-102): which cache, how old a note may be and what happens to an older one.
-#[cfg(test)]
 pub struct Prune<'a> {
     pub addon: &'a str,
     pub cache: &'a str,
@@ -60,6 +59,16 @@ impl AddonsApp {
     /// The manifest of add-on `id`, when it has one (a shipped helper has none yet).
     pub fn manifest(&self, id: &str) -> Option<Manifest> {
         self.env.installer.manifest(id)
+    }
+
+    /// Why the note layout of add-on `id` collides with the one of another installed add-on, or none (EXT-095): the host's check of a
+    /// declaration against the others, made when an add-on is to be started.
+    pub fn layout_collision(&self, id: &str) -> Option<String> {
+        let own = self.env.installer.manifest(id)?.note_layout?;
+        self.installed().into_iter().filter(|s| s.id != id).find_map(|s| {
+            let other = self.env.installer.manifest(&s.id)?.note_layout?;
+            crate::addons::layout_note::collide::collision(&own, &other).map(|why| format!("its note layout collides with the one of {}: {why}", name_of(&s.id)))
+        })
     }
 
     /// Every frame: tells each started add-on which accounts it has and how a request for one is answered (EXT-005, EXT-062),
@@ -276,8 +285,7 @@ impl AddonsApp {
     }
 
     /// The age limit of the fetch of add-on `id` in months (ZAM-049): the narrower of the data-collection window and a confirmed
-    /// retention, as the data usage settings say; none: no limit. Built for tests only until the app switch passes the setting.
-    #[cfg(test)]
+    /// retention, as the data usage settings say; none: no limit.
     pub fn set_horizon(&mut self, id: &str, months: Option<u32>) {
         match months {
             Some(m) => self.horizons.insert(id.to_string(), m),
@@ -289,8 +297,7 @@ impl AddonsApp {
     /// account, the opaque vault id and the account's record, so the add-on decides which notes are older than `months` and carries it
     /// out through `vault/retire`. It never runs together with a sync of the account (`Scheduler::is_running`, ZAM-049): an account whose
     /// run is going is told so and the next cleanup tries again. Each account's start result is returned; how many notes were retired
-    /// comes to [`AddonsApp::poll_prunes`]. Built for tests only until the data usage's prune of an add-on cache calls it (the app switch).
-    #[cfg(test)]
+    /// comes to [`AddonsApp::poll_prunes`].
     pub fn prune(&mut self, addons: &Map<String, Value>, job: &Prune, vault: &Path, enabled: &[String], waker: &Waker) -> Vec<(String, Result<(), String>)> {
         let id = job.addon;
         self.start(id, enabled, waker).ok();
@@ -317,7 +324,6 @@ impl AddonsApp {
     }
 
     /// The cleanups that ended, with how many notes each retired (or why it stopped).
-    #[cfg(test)]
     pub fn poll_prunes(&mut self) -> Vec<super::scheduler::PruneDone> {
         self.scheduler.poll_prunes()
     }

@@ -4,7 +4,7 @@
 use super::*;
 use test_dir::TestDir;
 
-// spec: EXT-105, EXT-103
+// spec: EXT-105, EXT-103, ZAM-044
 #[test]
 fn ext_105_the_computer_that_syncs_is_named_in_the_vaults_state_and_only_it_is_here() {
     let dir = TestDir::new("device");

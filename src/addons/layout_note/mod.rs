@@ -19,6 +19,7 @@
 //! Compiled for the tests only until the first add-on that writes notes is live (#1020, like `extension::services`).
 
 pub mod check;
+pub mod collide;
 pub mod files;
 pub mod find;
 pub mod hash;

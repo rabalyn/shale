@@ -87,9 +87,43 @@ impl ShaleApp {
             if wrote {
                 self.rescan();
             }
+            // an add-on whose notes are held for want of a grant in this vault: the first write asks (EXT-020, EXT-033)
+            if self.modal.is_none() {
+                let asks = self.addons_app.consent_asks(&self.vdata.settings.addon_grants, &self.cfg.addons, &self.vdata.settings.addons_folder);
+                if let Some(ask) = asks.into_iter().next() {
+                    self.modal = Some(crate::app::Modal::AddonConsent(ask));
+                }
+            }
         }
         if self.addons_app.take_state_changed() {
             self.vault_settings_reloaded();
+        }
+    }
+
+    /// `--view zammad-settings` (a screenshot run only): Settings → Add-ons with the Zammad add-on switched on and a made-up account with two
+    /// queries, as the page lists the accounts of an add-on (EXT-104).
+    pub(crate) fn show_zammad_demo(&mut self) {
+        use crate::extension::accounts::{model, Account};
+        if !self.cfg.enabled_addons.iter().any(|e| e == "zammad") {
+            self.cfg.enabled_addons.push("zammad".to_string());
+        }
+        if let Some(schema) = self.addons_app.manifest("zammad").and_then(|m| m.account_schema) {
+            let mut account = Account::new(&schema);
+            account.id = "Support".to_string();
+            account.name = "Support".to_string();
+            account.url = "https://helpdesk.example.com".to_string();
+            account.folder = "Zammad-Tickets".to_string();
+            account.values.insert("queries".into(), serde_json::json!([{"name": "VPN", "text": "tags:vpn", "paused": false}, {"name": "Open at 2nd level", "text": "group.name:\"2nd Level\" AND state.name:open", "paused": false}]));
+            model::upsert(&mut self.cfg.addons, "zammad", account);
+        }
+        self.open_settings(super::SettingsTab::Addons);
+    }
+
+    /// The person said Allow to the first-write question of add-on `id`: its grant is stored in this vault's settings, and the notes that
+    /// were held are written on the next frame (EXT-020, EXT-033).
+    pub(crate) fn addons_allow(&mut self, id: &str) {
+        if crate::extension::app::consent::allow(&mut self.vdata.settings.addon_grants, id) {
+            self.save_config();
         }
     }
 

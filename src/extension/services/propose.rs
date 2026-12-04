@@ -192,9 +192,7 @@ impl Propose {
         lock(&self.state).queue.len()
     }
 
-    /// Proposals are held and the person has not allowed this extension to write: the UI asks (EXT-033).
-    /// Built for tests only until the window asks the person for the grant (EXT-033).
-    #[cfg(test)]
+    /// Proposals are held and the person has not allowed this extension to write: the UI asks (EXT-020, EXT-033).
     pub fn needs_consent(&self) -> bool {
         let s = lock(&self.state);
         !s.grant.allowed && !s.queue.is_empty()

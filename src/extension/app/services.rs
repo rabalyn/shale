@@ -124,6 +124,11 @@ impl Services {
         propose.apply(vault, &addons_folder)
     }
 
+    /// Whether proposals wait for the person's first yes (EXT-020, EXT-033): the add-on proposed notes and has no grant in this vault.
+    pub fn needs_consent(&self) -> bool {
+        lock(&self.bound).as_ref().and_then(|b| b.propose.as_ref()).is_some_and(|p| p.needs_consent())
+    }
+
     /// Whether the add-on wrote a value of `vault/state` since the last call.
     pub fn take_changed(&self) -> bool {
         self.changed.swap(false, Ordering::SeqCst)

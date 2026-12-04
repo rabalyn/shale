@@ -342,6 +342,8 @@ mod xml_limits_tests;
 #[cfg(test)]
 mod xwiki_env_tests;
 mod xwiki_export;
+// what is left of the built-in Zammad, for the golden files of the add-on's tests only (src/zammad/mod.rs)
+#[cfg(test)]
 mod zammad;
 
 use eframe::egui;

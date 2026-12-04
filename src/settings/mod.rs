@@ -39,7 +39,6 @@ mod sync_calendar;
 mod vault;
 mod vim;
 mod xwiki;
-mod zammad;
 
 #[cfg(test)]
 mod find_tests;
@@ -68,8 +67,6 @@ pub enum SettingsTab {
     Social,
     /// The Matrix accounts of the chat view (CHAT-104).
     Chat,
-    /// The Zammad accounts: tickets as notes (ZAM-012).
-    Zammad,
     /// The vault's Paperless-ngx server: documents to link, download and upload (DMS-025).
     Paperless,
     /// The add-ons that ship with Shale: which are on, their state and what this vault needs (EXT-087).
@@ -97,7 +94,7 @@ impl SettingsTab {
     }
 
     /// All tabs in the order of the list.
-    pub const ALL: [SettingsTab; 23] = [
+    pub const ALL: [SettingsTab; 22] = [
         SettingsTab::Vault,
         SettingsTab::Editor,
         SettingsTab::Vim,
@@ -109,7 +106,6 @@ impl SettingsTab {
         SettingsTab::Mail,
         SettingsTab::Social,
         SettingsTab::Chat,
-        SettingsTab::Zammad,
         SettingsTab::Paperless,
         SettingsTab::Addons,
         SettingsTab::Notifications,
@@ -136,7 +132,6 @@ impl SettingsTab {
             SettingsTab::Mail => "Mail",
             SettingsTab::Social => "Feeds",
             SettingsTab::Chat => "Matrix",
-            SettingsTab::Zammad => "Zammad",
             SettingsTab::Paperless => "Paperless",
             SettingsTab::Addons => "Add-ons",
             SettingsTab::Notifications => "Notifications",
@@ -167,7 +162,6 @@ impl SettingsTab {
             SettingsTab::Mail => "Fetching and reading mail",
             SettingsTab::Social => "Feeds, new posts and the post search",
             SettingsTab::Chat => "Matrix accounts of the chat view",
-            SettingsTab::Zammad => "Zammad accounts: tickets of your helpdesk as notes of this vault",
             SettingsTab::Paperless => "The Paperless-ngx server of this vault: find its documents while you type, link them, download them",
             SettingsTab::Addons => "The add-ons that come with Shale: switch them on or off, see what they may do, and what this vault needs",
             SettingsTab::Notifications => "Which sources tell you what happened, and how often",
@@ -304,7 +298,6 @@ impl ShaleApp {
                     SettingsTab::Mail => self.mail_tab(ui, asks),
                     SettingsTab::Social => self.social_tab(ui, asks),
                     SettingsTab::Chat => self.chat_tab(ui),
-                    SettingsTab::Zammad => self.zammad_tab(ui),
                     SettingsTab::Paperless => self.paperless_tab(ui),
                     SettingsTab::Addons => self.addons_tab(ui),
                     SettingsTab::Notifications => self.notifications_tab(ui),

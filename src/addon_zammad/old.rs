@@ -2,7 +2,7 @@
 //! with the ones it writes byte for byte (the owner's requirement of #1020). Both exist until the app switches to the add-on and
 //! deletes `src/zammad/`; the comparison then goes with it.
 
-use super::kit::{files_below, notes, Seed, ACCOUNT, FOLDER, TOKEN};
+use super::kit::{files_below, Seed, ACCOUNT, FOLDER, TOKEN};
 use crate::busy::Cancel;
 use crate::secret::Secret;
 use crate::vault_state::VaultSettings;
@@ -12,7 +12,6 @@ use crate::zammad::fake_server::{FakeZammad, State};
 use crate::zammad::query::Query;
 use crate::zammad::sync::{run, Run, RunResult};
 use serde_json::Value;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use test_dir::TestDir;
 
@@ -63,11 +62,6 @@ impl Old {
     pub(crate) fn run(&self) -> RunResult {
         let (root, state) = (self.root(), self.dir.join("state.json"));
         run(&Run { account: &self.account, client: &self.client, root: &root, settings: &self.settings, state_path: &state, confirmed: true, cancel: &Cancel::default(), horizon: None }, |_, _| {})
-    }
-
-    /// The notes it wrote, by vault path.
-    pub(crate) fn notes(&self) -> BTreeMap<String, String> {
-        notes(&self.root(), &self.root().join("addons").join(FOLDER))
     }
 
     /// Every file it wrote below the folder of the notes.

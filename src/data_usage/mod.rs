@@ -70,12 +70,8 @@ pub struct Places {
     pub cleanup_file: PathBuf,
     /// `<data folder>/shale/typst-packages`: the packages of the Typst templates that were installed on request (USE-028, TYP-010)
     pub typst_packages: PathBuf,
-    /// `<data folder>/shale/zammad`: the sync state of the Zammad accounts and the ids of the tickets the retention deleted (USE-029, USE-030)
-    pub zammad_state: PathBuf,
     /// `<cache folder>/shale/mermaid`: the cache home of the Mermaid layout helper, whose `mmdr/font-cache` holds the fonts it measured text with (USE-035)
     pub mermaid: PathBuf,
-    /// the Zammad accounts and their retention, for the open vault (USE-029); set by the window
-    pub zammad: ZammadPlaces,
     /// the open vault
     pub vault: Option<PathBuf>,
     /// the source folders of the open vault, vault-relative ([`crate::source_folders::source_folders`], ADDON-019): "Saved" lists each by its folder; set by the window
@@ -102,9 +98,7 @@ impl Places {
             history: root.join("history"),
             cleanup_file: root.join("cache-cleanup.json"),
             typst_packages: root.join("typst-packages"),
-            zammad_state: root.join("zammad"),
             mermaid: root.join("mermaid"),
-            zammad: ZammadPlaces::default(),
             vault: None,
             addons: vec![],
             linked: Default::default(),
@@ -117,15 +111,6 @@ impl Places {
     pub fn location(&self, id: CacheId) -> String {
         (id.descriptor().location)(self).display().to_string()
     }
-}
-
-/// The Zammad accounts of the open vault and the retention numbers that the count of the tickets needs (USE-029).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ZammadPlaces {
-    pub accounts: Vec<crate::zammad::retention::Place>,
-    /// the retention months of the settings, on or not yet confirmed (for the count of what it would touch)
-    pub months: Option<u32>,
-    pub action: crate::config::ZammadAction,
 }
 
 fn file_entry(path: &std::path::Path) -> Vec<files::FileEntry> {
@@ -146,11 +131,6 @@ pub fn stats(id: CacheId, places: &Places) -> Result<CacheStats, String> {
         Some(addon) => addon.stats(),
         None => (d.stats)(places),
     }
-}
-
-/// The sync state files of the Zammad accounts (not the retired ids next to them, which are saved data, USE-030).
-fn zammad_state_files(dir: &std::path::Path) -> Vec<files::FileEntry> {
-    files::entries(dir, |n| n.ends_with(".json") && !n.ends_with(crate::zammad::retention::RETIRED_END))
 }
 
 /// Empty a cache (USE-010…USE-017). The mail index needs its open store (it is rebuilt by
@@ -200,40 +180,7 @@ pub fn seed_demo(p: &Places) -> std::io::Result<()> {
         std::fs::create_dir_all(d)?;
     }
     crate::fsutil::write_atomic(&p.debug_log, &vec![b'k'; 120_000])?;
-    seed_demo_zammad(p)
-}
-
-/// Made-up tickets of the demo account "Support" (no real person or company): five ticket notes in its folder of the
-/// open vault, two of them last updated more than a year before the clock of the pictures, files in the attachment
-/// folders of two, and a sync state of this computer, so the rows of the Zammad tickets and the sync state show real numbers
-/// (#907). Nothing happens without an account in `p.zammad` and a vault.
-fn seed_demo_zammad(p: &Places) -> std::io::Result<()> {
-    let (Some(vault), Some(place)) = (&p.vault, p.zammad.accounts.first()) else { return Ok(()) };
-    let tickets = [
-        (1, "20250001", "2025-02-03", "Printer on the second floor is offline", "2025-02-10"),
-        (2, "20250002", "2025-06-12", "Shared calendar does not show new rooms", "2025-06-30"),
-        (3, "20260001", "2026-02-20", "New laptop for the team", "2026-03-05"),
-        (4, "20260002", "2026-09-08", "Guest wifi password expired", "2026-09-09"),
-        (5, "20260003", "2026-11-10", "Badge reader at the entrance is slow", "2026-11-13"),
-    ];
-    for (id, number, created, title, updated) in tickets {
-        let (year, month) = (&created[..4], &created[5..7]);
-        let note = format!("---\ntype: zammad-ticket\nzammad-id: {id}\nnumber: \"{number}\"\nzammad-account: {}\ntitle: \"{title}\"\ncreated: {created}T09:00:00Z\nzammad-updated-at: {updated}T16:30:00Z\n---\n\n# {title}\n\nMade-up ticket for the screenshots.\n", place.account);
-        let dir = vault.join(&place.folder);
-        let note_file = dir.join(year).join(month).join(format!("{number} {title}.md"));
-        std::fs::create_dir_all(note_file.parent().unwrap_or(&dir))?;
-        crate::fsutil::write_atomic(&note_file, note.as_bytes())?;
-        if id <= 2 {
-            let files = dir.join("data").join(year).join(month).join(format!("{number} files"));
-            std::fs::create_dir_all(&files)?;
-            crate::fsutil::write_atomic(&files.join("1-1-screenshot.png"), &vec![0; 150_000 * id as usize])?;
-        }
-    }
-    let state = crate::zammad::state::path_of(&p.zammad_state, &place.account, vault);
-    if let Some(dir) = state.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    crate::zammad::state::AccountState::default().save(&state).map_err(std::io::Error::other)
+    Ok(())
 }
 
 /// A clear or a prune.
@@ -303,6 +250,17 @@ struct ClearJob {
     _task: Option<Task>,
 }
 
+/// A clear or prune that add-ons carry out for the window (USE-029, EXT-102): the retention of a cache of an add-on is one `usage/prune` for
+/// each account, answered later, so the job is listed until the last answer is in and what the accounts retired adds up.
+struct ExternalJob {
+    tx: std::sync::mpsc::Sender<Result<Result<Freed, String>, String>>,
+    /// the accounts that have not answered yet
+    waiting: usize,
+    retired: u64,
+    /// the first reason an account did not run or stopped
+    failed: Option<String>,
+}
+
 /// The task of counting the files that Shale keeps (USE-005).
 fn count_files() -> Key {
     Key::new("data-usage-count").with("files")
@@ -324,6 +282,8 @@ pub struct DataUsage {
     pub stats: HashMap<CacheId, Result<CacheStats, String>>,
     stats_job: Option<(Receiver<StatsResult>, Task)>,
     jobs: HashMap<CacheId, ClearJob>,
+    /// the jobs of `jobs` that add-ons carry out (the retention of a cache of an add-on)
+    external: HashMap<CacheId, ExternalJob>,
     pub record: cleanup::Record,
     /// a cache asked about before it is cleared (USE-008)
     pub confirm: Option<CacheId>,
@@ -351,6 +311,7 @@ impl DataUsage {
             stats: HashMap::new(),
             stats_job: None,
             jobs: HashMap::new(),
+            external: HashMap::new(),
             record: loaded.value,
             confirm: None,
             changed: HashMap::new(),
@@ -455,6 +416,43 @@ impl DataUsage {
         true
     }
 
+    /// Begins a clear or prune that add-ons carry out (the retention of a cache of an add-on, USE-029): `accounts` answers are awaited, each
+    /// reported with [`DataUsage::external_answer`]. False if one already runs for this cache.
+    pub fn start_external(&mut self, id: CacheId, kind: Kind, accounts: usize) -> bool {
+        if self.running(id) || accounts == 0 {
+            return false;
+        }
+        let listed_after = if kind == Kind::Clear { Duration::ZERO } else { LISTED_AFTER };
+        let Some(task) = self.busy.begin_listed_after(id.key(), id.working_text(kind), listed_after) else { return false };
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.jobs.insert(id, ClearJob { kind, rx, _task: Some(task) });
+        self.external.insert(id, ExternalJob { tx, waiting: accounts, retired: 0, failed: None });
+        true
+    }
+
+    /// One account answered the retention of `id`: how many notes it retired, or why it did not run. The job ends with the last answer;
+    /// notes retired count even when another account failed, and a job that retired nothing and failed says why.
+    pub fn external_answer(&mut self, id: CacheId, answer: Result<u64, String>) {
+        let Some(job) = self.external.get_mut(&id) else { return };
+        match answer {
+            Ok(n) => job.retired += n,
+            Err(why) => {
+                job.failed.get_or_insert(why);
+            }
+        }
+        job.waiting = job.waiting.saturating_sub(1);
+        if job.waiting > 0 {
+            return;
+        }
+        if let Some(job) = self.external.remove(&id) {
+            let result = match job.failed {
+                Some(why) if job.retired == 0 => Err(why),
+                _ => Ok(Freed { bytes: 0, entries: job.retired }),
+            };
+            let _ = job.tx.send(Ok(result));
+        }
+    }
+
     /// A retention setting of this cache changed: prune it once the typing settles (USE-023).
     pub fn setting_changed(&mut self, id: CacheId) {
         self.changed.insert(id, Instant::now());
@@ -532,11 +530,11 @@ pub fn finished_text(f: &Finished) -> String {
     let name = f.id.name();
     match (&f.result, f.kind, f.id) {
         (Err(e), Kind::Clear, CacheId::MAIL_INDEX) if e == REBUILD_CANCELLED => format!("Mail index: {e}."),
-        (Err(e), Kind::Clear, CacheId::ZAMMAD_TICKETS) => format!("{name}: the retention failed: {e}"),
+        (Err(e), Kind::Clear, id) if id.has_retention() => format!("{name}: the retention failed: {e}"),
         (Err(e), Kind::Clear, _) => format!("{name}: could not {}: {e}", f.id.clear_label().to_lowercase()),
         (Err(e), Kind::Prune, _) => format!("{name}: the cleanup failed: {e}"),
         (Ok(fr), Kind::Clear, CacheId::MAIL_INDEX) => format!("Mail index rebuilt from the message files: {} message(s).", fr.entries),
-        (Ok(fr), _, CacheId::ZAMMAD_TICKETS) => format!("{name}: the retention handled {} ticket{} ({}).", fr.entries, if fr.entries == 1 { "" } else { "s" }, human_bytes(fr.bytes)),
+        (Ok(fr), _, id) if id.has_retention() => format!("{name}: the retention handled {} item{} ({}).", fr.entries, if fr.entries == 1 { "" } else { "s" }, human_bytes(fr.bytes)),
         (Ok(fr), Kind::Clear, _) => format!("{name} cleared: {} freed.", human_bytes(fr.bytes)),
         (Ok(fr), Kind::Prune, _) => format!("{name}: cleanup removed {} entr{} ({}).", fr.entries, if fr.entries == 1 { "y" } else { "ies" }, human_bytes(fr.bytes)),
     }

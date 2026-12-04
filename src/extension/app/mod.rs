@@ -8,7 +8,7 @@
 //! * [`page`]: the model of Settings → Add-ons: what the page lists, in words (EXT-087, EXT-039).
 //! * [`requires`]: the vault's `requires` list and the "needs add-on X" model (EXT-088, EXT-029).
 //! * [`settings`]: the settings sections of the installed add-ons, from their manifests (EXT-089, EXT-048).
-//! * [`grant`]: the write grant of an add-on in a vault, as the page shows it (EXT-033).
+//! * [`grant`]: the write grant of an add-on in a vault, as the page shows it (EXT-033); [`consent`]: the first-write question that stores it (EXT-020).
 //! * [`accounts`] (methods of [`AddonsApp`]), [`scheduler`] and [`device`]: the accounts of the add-ons, the form of one, and the
 //!   host's scheduler that runs their syncs on the one computer that syncs the vault (EXT-104, EXT-105, #1020).
 //! * [`services`]: the services a started add-on is served (`vault/propose`, `vault/list`, `vault/retire`, `vault/state`, the files of a
@@ -20,8 +20,10 @@
 //! calls the waker when its status changes.
 
 mod accounts;
+pub mod consent;
 mod device;
 pub mod grant;
+mod launchers;
 pub mod page;
 pub mod requires;
 pub mod scheduler;
@@ -29,9 +31,7 @@ pub mod services;
 pub mod target;
 mod wired;
 
-pub use accounts::AddonAccounts;
-#[cfg(test)]
-pub use accounts::Prune;
+pub use accounts::{AddonAccounts, Prune};
 
 pub use wired::{IndexHandle, Post};
 pub mod settings;
@@ -47,7 +47,7 @@ mod wired_tests;
 
 use super::accounts::form::Form;
 use super::host::{Config, Host, Pending, Requester, Status};
-use super::launch::{Launcher, ProcessLauncher};
+use super::launch::Launcher;
 use super::net::NetService;
 use super::package::installer::{installer, Installer, Kind, Shipped};
 use super::package::plain_id;
@@ -74,21 +74,10 @@ use wired::Wired;
 /// How often the index of an add-on is written to its data folder while batches arrive.
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 
-/// Makes the launcher of an add-on's helper: a [`ProcessLauncher`] in the app, an in-process source in a test.
+/// Makes the launcher of an add-on's helper: a helper process in the app (EXT-107: the Zammad add-on in process on Windows and macOS), an in-process source in a test.
 pub trait Launchers {
     /// A launcher for the helper file `helper` of add-on `id`, which may use what `caps` names (EXT-009).
     fn launcher(&self, id: &str, helper: PathBuf, caps: Capabilities) -> io::Result<Box<dyn Launcher>>;
-}
-
-/// The real launchers: a child process through the sandbox (EXT-001, EXT-031), with its folder below `data_root` (EXT-022).
-struct Processes {
-    data_root: PathBuf,
-}
-
-impl Launchers for Processes {
-    fn launcher(&self, id: &str, helper: PathBuf, caps: Capabilities) -> io::Result<Box<dyn Launcher>> {
-        Ok(Box::new(ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps)))
-    }
 }
 
 /// What [`AddonsApp`] is made of; the tests pass their own.
@@ -185,12 +174,27 @@ pub struct AddonsApp {
     vault: Option<(PathBuf, String)>,
     /// The horizon of the fetch of each add-on in months (ZAM-049), which the data usage settings name.
     horizons: BTreeMap<String, u32>,
+    /// The add-ons whose first-write question the person answered with Not now: not asked again in this run (EXT-020).
+    consent_declined: BTreeSet<String>,
 }
 
 impl AddonsApp {
     pub fn new(env: Env) -> AddonsApp {
         let settings = settings::Settings::load(env.installer.as_ref());
-        AddonsApp { env, hosts: BTreeMap::new(), wired: BTreeMap::new(), busy: Busy::default(), missing_views: BTreeSet::new(), settings, form: None, scheduler: Scheduler::default(), devices: None, vault: None, horizons: BTreeMap::new() }
+        AddonsApp {
+            env,
+            hosts: BTreeMap::new(),
+            wired: BTreeMap::new(),
+            busy: Busy::default(),
+            missing_views: BTreeSet::new(),
+            settings,
+            form: None,
+            scheduler: Scheduler::default(),
+            devices: None,
+            vault: None,
+            horizons: BTreeMap::new(),
+            consent_declined: BTreeSet::new(),
+        }
     }
 
     /// The window's busy list: the long tasks that add-ons report are listed in it. Set before the first [`AddonsApp::pump`].
@@ -208,7 +212,7 @@ impl AddonsApp {
         let exe = std::env::current_exe().unwrap_or_default();
         let shipped = shipped_dir(&exe, cfg!(debug_assertions));
         let installer = installer(Kind::choose(os, flatpak()), Store::new(data_root.clone()), target, env!("CARGO_PKG_VERSION"), shipped);
-        AddonsApp::new(Env { installer, launchers: Box::new(Processes { data_root: data_root.clone() }), allow_experimental: cfg!(debug_assertions), timing: Timing::default(), data_root, index_save_every: SAVE_EVERY })
+        AddonsApp::new(Env { installer, launchers: launchers::system(data_root.clone()), allow_experimental: cfg!(debug_assertions), timing: Timing::default(), data_root, index_save_every: SAVE_EVERY })
     }
 
     /// How add-ons come to this system (EXT-036, EXT-037).
@@ -256,6 +260,10 @@ impl AddonsApp {
             return Ok(());
         }
         let helper = self.env.installer.helper(id).ok_or_else(|| format!("{name} has no program to start"))?;
+        // a layout that collides with another installed add-on's would take its notes for its own (EXT-095)
+        if let Some(why) = self.layout_collision(id) {
+            return Err(format!("{name} is not started: {why}"));
+        }
         let caps = self.capabilities(id).unwrap_or_default();
         let launcher = self.env.launchers.launcher(id, helper, caps).map_err(|e| format!("{name} could not be started: {e}"))?;
         let mut config = Config::new(id, waker.clone());

@@ -19,7 +19,7 @@ const OFF: &str = "# off: ";
 /// The file, in the vault's root.
 pub const FILE: &str = ".gitignore";
 /// The folder of the Zammad tickets (ZAM-050) and of their contacts (ZAM-060). The literals are the core's, so the git
-/// service names no add-on (EXT-093): the Zammad add-on takes its default folder from here (`zammad::account::DEFAULT_FOLDER`).
+/// service names no add-on (EXT-093): the Zammad add-on takes its default folder from here (the default folder an account that names none gets).
 pub const ZAMMAD_TICKETS: &str = "Zammad-Tickets";
 pub const ZAMMAD_CONTACTS: &str = "Zammad-Kontakte";
 /// The record of the Paperless documents that were downloaded into the vault (DMS-042): a file, not a folder (DMS-063).

@@ -271,18 +271,9 @@ These are the settings of the vault, kept in `.shale/settings.json` under `paper
 
 | Key | Default | Where |
 |---|---|---|
-| `zammad_accounts` | empty | Settings → Zammad: the accounts (Add a Zammad account, Edit, Remove, Sync now). The token is in the system keyring (the entry's `secret` is in the file only when there is no keyring); the list holds the settings of each account |
-| `zammad_accounts[].name` | none | the name of the account, also the `zammad-account` of its notes and part of the token's keyring entry; kept when you edit the account |
-| `zammad_accounts[].url` | none | the address of the Zammad server: `https`, or `http` for a server on this computer; a new address asks for the token again |
-| `zammad_accounts[].folder` | `Zammad-Tickets` | the folder that gets the ticket notes, **relative to the addons folder** of the vault (`addons/Zammad-Tickets`; a name that leaves the addons folder is refused and stops the sync; the notes are in `<year>/<month>/` of the ticket's creation; one folder `<number> <title> files` per ticket in `data/<year>/<month>/` holds the attachments) |
-| `zammad_accounts[].queries` | empty (an account without a query syncs nothing) | the form's Queries: a list of `{ name, text, paused }`; the text is in the syntax of Zammad's search box |
-| `zammad_accounts[].sync_on_start` | on | the form's Sync menu: a sync when Shale starts, on the computer that syncs the vault |
-| `zammad_accounts[].sync_hours` | `1` (0: no regular sync) | the form's Sync menu: every 1, 3, 6 or 24 hours |
-| `zammad_accounts[].margin_days` | `1` | the form's Look back: an incremental sync asks for what changed since the start of the last good run minus this many days |
-| `zammad_accounts[].ask_above` | `2000` (0: never asks) | the form's Ask above: a first sync that would fetch more tickets asks first |
-| `zammad_accounts[].max_file_mb` | `25` | the form's Largest file, in megabytes: a larger attachment is not downloaded, the note links back to the ticket in Zammad |
-| `zammad_accounts[].extra_fields` | empty | the form's Extra fields: custom ticket attributes that are written into the note as `zammad-<name>` |
-| `zammad` | not in the file while it is empty | in the vault's settings (`.shale/settings.json`, travels with the vault): `zammad.sync-device` is the name of the one computer that syncs the vault (Settings → Zammad, "Sync on this computer"), `zammad.last-sync` the time of its last good sync; the other computers show them and never contact Zammad |
+| `addons.zammad.accounts` | empty | Settings → Add-ons → Zammad: the accounts, one table `[[addons.zammad.accounts]]` each (drawn from the add-on's manifest, EXT-104): `id` (the old account name for an account moved from an earlier version; the `zammad-account` of its notes), `name`, `url` (`https`, or `http` for a server on this computer), `folder` (the folder of the ticket notes below the addons folder, `Zammad-Tickets` for a moved account), `sync_on_start`, `sync_hours` (0: no regular sync), and the add-on's own fields: `queries` (a list of `name`, `text` and `paused`: without a query nothing is synced), `margin_days` (1: days a sync looks back before the last good one), `ask_above` (2000, 0: never asks: a first sync of more tickets asks first), `max_file_mb` (25: a larger attachment is linked back to Zammad) and `extra_fields` (custom ticket attributes written as `zammad-<name>`). The token is **never** in the file: it is in the system keyring as `shale-addon/zammad/<account>/token`. |
+| `addons.zammad.migrated` | set by Shale | `1` once Shale moved an install of the built-in Zammad to the add-on; leave it alone (a start without it moves what is left) |
+| `addons.zammad.sync-device` | not in the file until a Zammad account exists | in the vault's settings (`.shale/settings.json`, travels with the vault; an older version kept it as `zammad.sync-device` and Shale moves it when the vault is opened): the name of the one computer that syncs the add-on's accounts in this vault (Settings → Add-ons → Zammad, "Sync on this computer"); with `addons.zammad.last-sync` (the time of its last good sync) and `addons.zammad.salt` (the vault's salt of the pseudonyms of an anonymized ticket); the other computers show the name and never contact Zammad. |
 
 The state of a sync (which query is seeded, the cursor of a seed that stopped, the start time of the last good run) is not a setting: it is kept per vault and account in Shale's data folder, `zammad/`, and removed with the account.
 
@@ -484,10 +475,7 @@ The last lines of Settings → Help say how Shale was built and **whether the ex
 | `caches.broken_days` | forever (damaged mail index copies) | same |
 | `caches.debug_log_mb` | 10 | same |
 | `caches.undo_days` | 30 (undo steps of notes, days) | same |
-| `caches.zammad_months` | forever = off (Zammad tickets: months since the last update after which the retention acts) | same |
-| `caches.zammad_action` | `delete` (the note and its files go to the trash) or `anonymize` | same |
-| `caches.zammad_confirmed` | false (set by your yes on the Data usage row; a lower limit or the other action asks again) | the row in Data usage |
-| `caches.zammad_fetch_months` | all tickets (Zammad: tickets not updated within this many months are not fetched) | same |
+| `caches.addons."zammad/tickets"` | no table (the retention is off) | the retention and the fetch window of the Zammad tickets (Settings → Data → How long caches are kept, and the row in Data usage): `months` (keep for N months since the last update, 1 to 120; left out: forever), `action` (`delete`: moved to the vault's trash; `anonymize`: kept without the people), `confirmed` (true once you said yes in Data usage: without it `months` does nothing) and `fetch_months` (a ticket not updated within N months is not fetched; left out: every ticket). The same table, under its own key `<add-on id>/<cache id>`, is what any other add-on's cache with a retention gets. |
 
 The Matrix media cache of each account (Data usage…, with Matrix support) has no setting in the file: the Matrix client keeps at most 1 GB, no file above 64 MB and nothing not looked at for 30 days (CHAT-423); **Clear** on its row empties it.
 

@@ -12,9 +12,7 @@
 use crate::extension::accounts::Account;
 use crate::extension::host::Requester;
 use serde_json::to_value;
-use shale_source_protocol::{methods, AccountRecord, NeedsConfirm, SyncCounts, SyncParams, SyncResult, TaskCancel};
-#[cfg(test)]
-use shale_source_protocol::{UsagePrune, UsagePruned};
+use shale_source_protocol::{methods, AccountRecord, NeedsConfirm, SyncCounts, SyncParams, SyncResult, TaskCancel, UsagePrune, UsagePruned};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -126,14 +124,16 @@ pub struct Scheduler {
     /// when each account started in each vault, for the interval
     started: HashMap<(PathBuf, Key), Instant>,
     /// the retentions that run (`usage/prune`, EXT-102): one per account, never together with a sync of it (ZAM-049)
-    prunes: HashMap<Key, Receiver<Result<u64, String>>>,
+    /// (with the id of the cache each one is for)
+    prunes: HashMap<Key, (String, Receiver<Result<u64, String>>)>,
 }
 
 /// A retention run that ended.
-#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub struct PruneDone {
     pub addon: String,
+    /// The id of the cache whose cleanup it was (`usage/prune`'s `id`).
+    pub cache: String,
     pub account: String,
     /// How many notes the add-on retired, or why it stopped.
     pub result: Result<u64, String>,
@@ -284,8 +284,6 @@ impl Scheduler {
 
     /// Starts the retention of an account: one `usage/prune` that the add-on answers when it has retired what is old (EXT-102). It never
     /// runs together with a sync of the account (EXT-105, ZAM-049): an error says why not. The sync waits for it in the same way.
-    /// Built for tests only until the data usage's prune of an add-on cache calls it (the app switch, USE-029).
-    #[cfg(test)]
     pub fn prune(&mut self, requester: Requester, addon: &str, params: UsagePrune, notify: impl FnOnce() + Send + 'static) -> Result<(), String> {
         let account = params.account.clone().ok_or("the retention names no account")?;
         let k = key(addon, &account);
@@ -295,6 +293,7 @@ impl Scheduler {
         if self.prunes.contains_key(&k) {
             return Err("the retention of this account is running already".to_string());
         }
+        let params_id = params.id.clone();
         let value = to_value(&params).map_err(|e| e.to_string())?;
         let (tx, rx) = std::sync::mpsc::channel();
         crate::jobs::run(
@@ -311,22 +310,21 @@ impl Scheduler {
                 notify();
             },
         );
-        self.prunes.insert(k, rx);
+        self.prunes.insert(k, (params_id, rx));
         Ok(())
     }
 
     /// The retentions that ended.
-    #[cfg(test)]
     pub fn poll_prunes(&mut self) -> Vec<PruneDone> {
         let mut done = Vec::new();
         for k in self.prunes.keys().cloned().collect::<Vec<_>>() {
-            let result = match self.prunes.get(&k).map(|r| r.try_recv()) {
+            let result = match self.prunes.get(&k).map(|(_, r)| r.try_recv()) {
                 Some(Err(TryRecvError::Empty)) | None => continue,
                 Some(Ok(r)) => r,
                 Some(Err(TryRecvError::Disconnected)) => Err("the retention stopped without a result".to_string()),
             };
-            self.prunes.remove(&k);
-            done.push(PruneDone { addon: k.0, account: k.1, result });
+            let cache = self.prunes.remove(&k).map(|(c, _)| c).unwrap_or_default();
+            done.push(PruneDone { addon: k.0, cache, account: k.1, result });
         }
         done
     }

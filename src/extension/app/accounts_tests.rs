@@ -27,7 +27,7 @@ fn addons_with(addon: &str, id: &str) -> Map<String, Value> {
     addons
 }
 
-// spec: EXT-105
+// spec: EXT-105, ZAM-033, ZAM-030, ZAM-044
 #[test]
 fn ext_105_only_the_computer_that_syncs_the_vault_starts_the_due_syncs_and_one_at_a_time() {
     let mut f = plain("sched");
@@ -185,4 +185,29 @@ fn zam_049_the_horizon_of_the_fetch_travels_with_the_run_and_the_record_never_ho
     f.app.sync_now(&addons, "paper", "h1", &root, true, &enabled, &waker()).unwrap();
     wait_for("the second sync request", || f.script.seen(methods::SYNC).len() == 2);
     assert!(f.script.seen(methods::SYNC)[1].get("horizon_months").is_none());
+}
+
+// spec: EXT-095
+#[test]
+fn ext_095_an_add_on_whose_note_layout_collides_with_another_installed_ones_is_not_started() {
+    use super::testkit::{strings, with_manifest};
+    const LAYOUT: &str = "\n[note_layout]\nowned_prefixes = [\"paper-\"]\nidentity_keys = [\"IDENTITY\"]\nhash_key = \"paper-hash\"\nblock_info = \"paper-block\"\n";
+    let f = with_manifest("layout-collision", "paper", "", &LAYOUT.replace("IDENTITY", "zammad-id"));
+    let mut app = f.app;
+    // the shipped Zammad has its manifest next to its helper (EXT-106): its layout is known before it runs
+    std::fs::write(f.dir.join("shipped").join("shale-source-zammad.toml"), shale_addon_zammad::MANIFEST).unwrap();
+    let why = app.layout_collision("paper").expect("both name notes by zammad-id");
+    assert!(why.contains("collides with the one of Zammad") && why.contains("zammad-id"), "{why}");
+    assert!(app.layout_collision("zammad").unwrap().contains("collides with the one of Paper"), "{:?}", app.layout_collision("zammad"));
+    let refused = app.start("paper", &strings(&["paper"]), &waker()).unwrap_err();
+    assert!(refused.contains("is not started") && refused.contains("note layout collides"), "{refused}");
+    assert_eq!(app.status("paper"), None, "it was not started");
+    // an identity key of its own: no collision, and it starts
+    let g = with_manifest("layout-no-collision", "paper", "", &LAYOUT.replace("IDENTITY", "paper-id"));
+    let mut app = g.app;
+    std::fs::write(g.dir.join("shipped").join("shale-source-zammad.toml"), shale_addon_zammad::MANIFEST).unwrap();
+    assert_eq!(app.layout_collision("paper"), None);
+    assert!(app.start("paper", &strings(&["paper"]), &waker()).is_ok());
+    // an add-on with no layout collides with nothing
+    assert_eq!(plain("layout-none").app.layout_collision("zammad"), None);
 }

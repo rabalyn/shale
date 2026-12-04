@@ -14,6 +14,15 @@ use crate::update::kind::Os;
 use shale_source_protocol::Manifest;
 use std::path::PathBuf;
 
+/// The most bytes of the manifest file that ships beside a helper (the store reads a downloaded one with the same limit).
+const MAX_MANIFEST: usize = 256 << 10;
+
+/// The name of the manifest that ships beside the helper `shale-source-<id>` (EXT-106): `shale-source-<id>.toml`, in the folder of the
+/// helper. The crate's build puts it there (`crates/shale-addon-<id>/build.rs`) and the packaging scripts copy both.
+pub fn shipped_manifest_name(id: &str) -> String {
+    format!("shale-source-{id}.toml")
+}
+
 /// How add-ons come to a system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -83,8 +92,9 @@ pub trait Installer {
     fn helper(&self, id: &str) -> Option<PathBuf>;
     /// Whether add-on `id` is one of the helpers that ship with the app (EXT-083), as against a downloaded one.
     fn ships(&self, id: &str) -> bool;
-    /// The manifest of a downloaded add-on (its capabilities, EXT-009); none for a shipped helper, which has no manifest
-    /// file next to it yet, and for an add-on that is not installed.
+    /// The manifest of an installed add-on (its capabilities, EXT-009): a downloaded one's, or for a shipped helper the file
+    /// `shale-source-<id>.toml` next to it (EXT-106, so what it may do and its account schema are known before it runs); none
+    /// for an add-on that is not installed, or a shipped helper without a readable manifest of its own id.
     fn manifest(&self, id: &str) -> Option<Manifest>;
 }
 
@@ -120,6 +130,13 @@ impl Shipping {
     fn helper(&self, id: &str) -> Option<PathBuf> {
         let helper = self.dir.join(self.target.helper_name(id));
         (plain_id(id) && helper.is_file()).then_some(helper)
+    }
+
+    /// The manifest beside the helper of `id` (EXT-106): it must be a manifest, and of this add-on.
+    fn manifest(&self, id: &str) -> Option<Manifest> {
+        self.helper(id)?;
+        let text = crate::fsutil::read_small_to_string(self.dir.join(shipped_manifest_name(id)), MAX_MANIFEST)?;
+        toml::from_str::<Manifest>(&text).ok().filter(|m| m.id == id)
     }
 }
 
@@ -180,7 +197,7 @@ impl Installer for InAppInstaller {
 
     fn manifest(&self, id: &str) -> Option<Manifest> {
         if self.ships(id) {
-            return None;
+            return self.shipping.manifest(id);
         }
         self.store.manifest_of(id)
     }
@@ -235,8 +252,8 @@ impl Installer for BundledInstaller {
         self.shipping.helper(id).is_some()
     }
 
-    fn manifest(&self, _: &str) -> Option<Manifest> {
-        None
+    fn manifest(&self, id: &str) -> Option<Manifest> {
+        self.shipping.manifest(id)
     }
 }
 

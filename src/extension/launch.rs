@@ -143,8 +143,8 @@ impl Launcher for ProcessLauncher {
     }
 }
 
-// Built for tests only until Windows and macOS run the first add-on in process (EXT-107, #1046).
-#[cfg(test)]
+// Windows and macOS run the first add-on in process (EXT-107, #1046); on Linux it is built for tests only.
+#[cfg(any(test, windows, target_os = "macos"))]
 mod in_process {
     use super::{Launcher, Link};
     use shale_source_protocol::transport::{pipe, Endpoint, PipeEndpoint};
@@ -176,5 +176,5 @@ mod in_process {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, windows, target_os = "macos"))]
 pub use in_process::InProcessLauncher;

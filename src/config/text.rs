@@ -182,21 +182,6 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("social_accounts.scopes", "Mastodon: the permissions the token was given at sign-in, such as \"read write\". Without \"write\" Shale asks you to sign in again before it likes, boosts or posts. Not a secret."),
     ("social_accounts.post_language", "The language the last post of this account had, as a two-letter code such as \"de\" (\"\" = none). The next post of the account starts with it; without it the setting social_post_language decides. Not a secret."),
     ("social_accounts.secret", "The access token or app password. It is written here only when there is no system keyring."),
-    ("zammad_accounts", "The Zammad accounts: the tickets that an account's queries find become notes in the vault. Their tokens are kept in the system keyring when there is one."),
-    ("zammad_accounts.name", "What the account is called; also the zammad-account of its notes and part of the token's keyring entry."),
-    ("zammad_accounts.url", "The address of the Zammad server: https, or http for a server on this computer."),
-    ("zammad_accounts.folder", "The vault folder of the ticket notes."),
-    ("zammad_accounts.queries", "The queries that choose the tickets, in the syntax of Zammad's search box. An account without a query syncs nothing."),
-    ("zammad_accounts.queries.name", "What the query is called; the notes it finds name it in zammad-queries."),
-    ("zammad_accounts.queries.text", "The query, such as \"tags:vpn AND state.name:closed\"."),
-    ("zammad_accounts.queries.paused", "true: the query adds no new tickets; its notes stay."),
-    ("zammad_accounts.sync_on_start", "true: the account syncs when Shale starts (on the one computer that syncs the vault)."),
-    ("zammad_accounts.sync_hours", "Hours between two syncs; 0: no regular sync."),
-    ("zammad_accounts.margin_days", "Days a sync looks back before the start of the last good one, for a clock that differs, a search index that lags and a run that failed."),
-    ("zammad_accounts.ask_above", "A first sync that would fetch more tickets than this asks before it starts; 0: never asks."),
-    ("zammad_accounts.max_file_mb", "The largest attachment that is downloaded, in megabytes; a larger one is linked back to Zammad."),
-    ("zammad_accounts.extra_fields", "Custom ticket attributes that are written into the note as zammad-<name>."),
-    ("zammad_accounts.secret", "The token. It is written here only when there is no system keyring."),
     ("chat_accounts", "The Matrix accounts of the chat view. The session of a real account is not kept here."),
     ("chat_accounts.id", "A name that identifies the account, such as \"matrix:@ada:example.org\"."),
     ("chat_accounts.user_id", "The Matrix user id, such as \"@ada:example.org\"."),
@@ -233,10 +218,6 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("caches.broken_days", "Damaged mail index copies: days, by the date in their name."),
     ("caches.debug_log_mb", "The key recording of the troubleshooting log: its size in MB."),
     ("caches.undo_days", "Undo histories: days since a step was made."),
-    ("caches.zammad_months", "Zammad tickets: months since the ticket's last update after which the retention deletes or anonymizes its note; \"none\" (the default) is off. It does nothing until you confirmed it in Data usage (zammad_confirmed)."),
-    ("caches.zammad_action", "What the Zammad retention does: \"delete\" moves the note and its files to the vault's trash, \"anonymize\" keeps the ticket without the people."),
-    ("caches.zammad_confirmed", "true once you said yes to the Zammad retention in Data usage; a lower number of months or another action asks again."),
-    ("caches.zammad_fetch_months", "Zammad tickets: the data-collection window, in months since the ticket's last update; a ticket not updated within it is not fetched. \"none\" (the default): every ticket of the queries."),
     ("tex", "The TeX that exports notes to PDF through LaTeX templates."),
     ("tex.engine", "Which TeX is used: Auto (the managed TeX Live when it is installed, else the lualatex of PATH when it is new enough), System (the lualatex of PATH) or Managed (the TeX Live Shale installs)."),
     ("git", "The git that Shale runs for sync, and the git that Shale can install."),
@@ -339,6 +320,17 @@ fn extension_policy_description(path: &[String]) -> Option<&'static str> {
         [n, e, _] if n == "notifications" && e == "extensions" => Some("The policy of one source of notifications that an extension registered, named by its key <addon-id>/<name>. It is kept as it is while the extension is not installed."),
         [n, e, _, f] if n == "notifications" && e == "extensions" && f == "enabled" => Some("Notify about this source (true) or not (false)."),
         [n, e, _, f] if n == "notifications" && e == "extensions" && f == "min_minutes" => Some("The least time between two notifications about this source, in minutes (0 to 1440); 0 notifies every item at once."),
+        [c, a] if c == "caches" && a == "addons" => Some("How long the caches that add-ons report are kept, one table for each cache under its key <add-on id>/<cache id> (Settings > Data > How long caches are kept)."),
+        [c, a, _] if c == "caches" && a == "addons" => Some("The retention of one cache of an add-on. It is kept as it is while the add-on is not installed."),
+        [c, a, _, f] if c == "caches" && a == "addons" && f == "months" => {
+            Some("Months since an item's last update after which the add-on's retention removes it (1 to 120); left out: forever, the retention is off. It does nothing until you confirmed it in Data usage.")
+        }
+        [c, a, _, f] if c == "caches" && a == "addons" && f == "action" => Some("What the retention does: \"delete\" moves the note and its files to the vault's trash, \"anonymize\" keeps the item without the people."),
+        [c, a, _, f] if c == "caches" && a == "addons" && f == "confirmed" => Some("true once you said yes to this retention in Data usage; a lower number of months or another action asks again."),
+        [c, a, _, f] if c == "caches" && a == "addons" && f == "fetch_months" => Some("The data-collection window, in months since an item's last update: an item not updated within it is not fetched. Left out: every item."),
+        [a, _, m] if a == "addons" && m == "migrated" => {
+            Some("Set once Shale moved what an older version kept for this add-on (accounts, tokens, data files, retention settings) into the add-on's own places; it is left alone from then on.")
+        }
         _ => None,
     }
 }
@@ -640,16 +632,6 @@ mod tests {
                 account: Account { scopes: Some("read write".into()), post_language: Some("de".into()), ..Account::new(Network::Mastodon, "https://m.test", "ada@m.test", "Ada") },
                 secret: "tok".into(),
             }],
-            zammad_accounts: vec![crate::zammad::account::ZammadAccountEntry {
-                account: crate::zammad::account::ZammadAccount {
-                    name: "Work".into(),
-                    url: "https://zammad.example".into(),
-                    queries: vec![crate::zammad::query::Query { name: "vpn".into(), text: "tags:vpn".into(), paused: true }],
-                    extra_fields: vec!["room".into()],
-                    ..Default::default()
-                },
-                secret: "ztok".into(),
-            }],
             chat_accounts: vec![crate::chat::ChatAccountEntry {
                 archive_consent: Some("2026-11-20 10:00".into()),
                 auto_archive: vec![crate::chat::archive::AutoRoom { room: "!dev:demo.test".into(), since: 1_800_000_000, attachments: None }],
@@ -790,7 +772,6 @@ mod tests {
         let mut c = full();
         // the keyring holds the secrets: the entries have none
         c.social_accounts[0].secret = Default::default();
-        c.zammad_accounts[0].secret = Default::default();
         for s in c.calendars.iter_mut() {
             if let crate::calendar::store::SourceKind::Caldav { password, .. } = &mut s.kind {
                 *password = Default::default();
@@ -844,6 +825,29 @@ mod tests {
         assert_eq!(render(&c).1, ["notifications.extensions.zammad/tickets.future"], "only the field nobody knows has no description");
         assert_eq!(Config::parse_text(&text).unwrap().0.notifications, c.notifications);
         assert!(!to_toml(&Config::default()).contains("[notifications.extensions"));
+    }
+
+    // spec: USE-029, EXT-108, CFG-009
+    #[test]
+    fn use_029_the_retention_of_an_add_ons_cache_is_a_described_table_that_round_trips_and_the_marker_of_the_move_is_described() {
+        let hand = "[caches.addons.\"zammad/tickets\"]\nmonths = 12\naction = \"anonymize\"\nconfirmed = true\nfetch_months = 24\n[addons.zammad]\nmigrated = 1\n";
+        let (c, _) = Config::parse_text(hand).unwrap();
+        let r = &c.caches.addons["zammad/tickets"];
+        assert_eq!((r.months, r.action, r.confirmed, r.fetch_months), (Some(12), crate::config::RetentionAction::Anonymize, true, Some(24)));
+        let (text, missing, _) = render(&c);
+        assert!(text.lines().any(|l| l == "[caches.addons.\"zammad/tickets\"]"), "{text}");
+        assert!(text.contains("# The retention of one cache of an add-on.") && text.contains("# Months since an item's last update") && text.contains("# The data-collection window"), "{text}");
+        assert!(text.contains("# Set once Shale moved what an older version kept for this add-on"), "{text}");
+        assert!(!missing.iter().any(|m| m.starts_with("caches.addons") || m == "addons.zammad.migrated"), "every key of it has a description: {missing:?}");
+        let back = Config::parse_text(&text).unwrap().0;
+        assert_eq!(back.caches.addons, c.caches.addons);
+        assert_eq!(back.addons["zammad"]["migrated"], Value::from(1));
+        // a retention that is off says nothing: the file stays as short as before
+        assert!(!to_toml(&Config::default()).contains("[caches.addons"));
+        let mut off = Config::default();
+        off.caches.addons.insert("zammad/tickets".into(), crate::config::AddonRetention::default());
+        let off_text = to_toml(&off);
+        assert!(!off_text.contains("months") && !off_text.contains("fetch_months"), "{off_text}");
     }
 
     // spec: CFG-009

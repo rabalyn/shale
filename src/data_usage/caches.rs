@@ -5,7 +5,7 @@
 //! addon id `shale`; a cache of an extension (EXT-016: it reports an id, a label and its bytes and
 //! clears on request) is a registration of the same kind and edits no `enum` or `match`.
 //!
-//! One registry holds every cache, the ones of a source (mail, social, Zammad, Typst, Mermaid, the
+//! One registry holds every cache, the ones of a source (mail, social, Typst, Mermaid, the
 //! pictures of notes) and the three of Shale's own data (tag words, undo histories, the input debug
 //! log): the dialog, the scheduled cleanup and the settings treat them alike. What stays closed:
 //! the retention fields of a cache (`dialog::fields`, the `caches` settings table is a struct of the
@@ -63,6 +63,9 @@ pub struct CacheDesc {
     pub prune: fn(&Places, &CacheRetention, i64) -> Result<Freed, String>,
     /// the cache of an add-on: `stats` and `clear` above are not used, this is asked instead (EXT-016, EXT-091)
     pub addon: Option<&'static dyn AddonCache>,
+    /// the add-on says the cache has a retention (`usage` with `retention`, EXT-102): its settings are the table `caches.addons.<key>`
+    /// (USE-029), its prune is a `usage/prune` that the window sends (`AddonsApp::prune`), and Clear is that prune
+    pub retention: bool,
 }
 
 /// What a cache must be by itself and next to the others: a name and a label for its button, and a name that is not another's.
@@ -86,20 +89,24 @@ pub fn register(reg: &mut Registry<CacheDesc>, cache: CacheDesc) -> Result<(), E
 
 /// The descriptor of a cache that an add-on reports (EXT-016): kept current (no retention setting, EXT-045), cleared by
 /// the add-on on request.
-pub fn addon_cache(key: Key, name: &'static str, handle: &'static dyn AddonCache) -> CacheDesc {
+///
+/// A cache that reports a `retention` (EXT-102, USE-029) is not kept current: it has the settings of `caches.addons.<key>`, its prune
+/// is the retention the add-on carries out through the host (`usage/prune`), and Clear is the same routine ("Clean up now", after asking).
+pub fn addon_cache(key: Key, name: &'static str, handle: &'static dyn AddonCache, retention: bool) -> CacheDesc {
     CacheDesc {
         key,
         name,
-        clear_label: "Clear",
-        confirm_text: None,
-        kept_current: true,
-        clear_is_prune: false,
+        clear_label: if retention { "Clean up now" } else { "Clear" },
+        confirm_text: retention.then_some("The retention runs now: items older than the limit are moved to the vault's trash or anonymized, as the setting says, and nothing younger is touched. Git history and backups keep the older copies. Nothing happens while the retention is off or not confirmed."),
+        kept_current: !retention,
+        clear_is_prune: retention,
         task: None,
         location: |_| PathBuf::from("kept by the add-on"),
         stats: |_| Ok(Default::default()),
         clear: |_, _| Ok(Freed::default()),
         prune: no_prune,
         addon: Some(handle),
+        retention,
     }
 }
 
@@ -132,7 +139,7 @@ fn in_vault(places: &Places, f: impl FnOnce(&std::path::Path) -> Result<Freed, S
 
 /// The registry with the caches built into Shale, in the order of the dialog.
 pub fn builtin() -> Registry<CacheDesc> {
-    use super::{empty_log, file_entry, mb, zammad_state_files};
+    use super::{empty_log, file_entry, mb};
     use crate::image_cache::cache_files;
     let core = |name: &str| Key::core(name).expect("a built-in key is valid");
     let base = |name: &str| CacheDesc {
@@ -148,6 +155,7 @@ pub fn builtin() -> Registry<CacheDesc> {
         clear: |_, _| Ok(Freed::default()),
         prune: no_prune,
         addon: None,
+        retention: false,
     };
     let all = [
         CacheDesc {
@@ -271,45 +279,6 @@ pub fn builtin() -> Registry<CacheDesc> {
             clear: |p, _| files::tree_clear(&p.typst_packages),
             ..base("typst_packages")
         },
-        // the ticket notes of the Zammad accounts with their retention (USE-029, ZAM-046)
-        CacheDesc {
-            name: "Zammad tickets",
-            clear_label: "Clean up now",
-            confirm_text: Some("The retention runs now: ticket notes older than the limit are moved to the vault's trash or anonymized, as the setting says, and nothing younger is touched. Git history and backups keep the older copies. Nothing happens while the retention is off or not confirmed."),
-            clear_is_prune: true,
-            location: |p| {
-                let mut folders: Vec<&str> = p.zammad.accounts.iter().map(|a| a.folder.as_str()).collect();
-                folders.dedup();
-                match (&p.vault, folders.is_empty()) {
-                    (Some(v), false) => PathBuf::from(folders.iter().map(|f| v.join(f).display().to_string()).collect::<Vec<_>>().join(", ")),
-                    (None, _) => PathBuf::from("(no vault open)"),
-                    (_, true) => PathBuf::from("(no Zammad account)"),
-                }
-            },
-            stats: |p| {
-                Ok(match &p.vault {
-                    Some(v) => {
-                        let s = crate::zammad::retention::survey(v, &p.zammad.accounts, p.zammad.months.map(|m| (m, p.zammad.action)), crate::time::now());
-                        CacheStats { bytes: s.bytes, entries: s.entries, oldest: s.oldest, due: s.due }
-                    }
-                    None => Default::default(),
-                })
-            },
-            // (the ticket notes are never cleared: `start` runs the retention for their Clear, USE-029)
-            clear: |_, _| Ok(Freed::default()),
-            prune: |p, r, now| in_vault(p, |v| crate::zammad::retention::run(v, &p.zammad.accounts, &p.zammad_state, r, now)),
-            ..base("zammad_tickets")
-        },
-        // the sync state of the Zammad accounts on this computer (USE-030, ZAM-031)
-        CacheDesc {
-            name: "Zammad sync state",
-            confirm_text: Some("What this computer remembers of the Zammad syncs is deleted: the next run of every account is a first run that asks Zammad for all the tickets of its queries again (a note that is the same is not rewritten). The tickets that the retention deleted stay retired."),
-            kept_current: true,
-            location: |p| p.zammad_state.clone(),
-            stats: |p| Ok(files::stats(&zammad_state_files(&p.zammad_state))),
-            clear: |p, _| files::remove(&zammad_state_files(&p.zammad_state)),
-            ..base("zammad_state")
-        },
         // the copies of the system fonts that the Mermaid layout helper measured text with (USE-035, MERM-021)
         CacheDesc {
             name: "Mermaid fonts",
@@ -376,10 +345,8 @@ impl CacheId {
     pub const UNDO_HISTORIES: CacheId = CacheId(7);
     pub const DEBUG_LOG: CacheId = CacheId(8);
     pub const TYPST_PACKAGES: CacheId = CacheId(9);
-    pub const ZAMMAD_TICKETS: CacheId = CacheId(10);
-    pub const ZAMMAD_STATE: CacheId = CacheId(11);
-    pub const MERMAID_FONTS: CacheId = CacheId(12);
-    pub const MEDIA_HASHES: CacheId = CacheId(13);
+    pub const MERMAID_FONTS: CacheId = CacheId(10);
+    pub const MEDIA_HASHES: CacheId = CacheId(11);
 
     /// Every registered cache, in the order of the dialog.
     pub fn all() -> Vec<CacheId> {
@@ -431,6 +398,17 @@ impl CacheId {
             (_, Kind::Clear) => format!("Clearing the {}…", self.name().to_lowercase()),
             (_, Kind::Prune) => format!("Cleaning up the {}…", self.name().to_lowercase()),
         }
+    }
+
+    /// The cache of an add-on that reports a retention (EXT-102, USE-029): its settings are the table `caches.addons.<key>`, which is
+    /// [`CacheId::retention_key`].
+    pub fn has_retention(self) -> bool {
+        self.descriptor().retention
+    }
+
+    /// The key of the table of this cache's retention in `caches.addons` (`<add-on id>/<cache id>`); none for a cache without one.
+    pub fn retention_key(self) -> Option<&'static str> {
+        self.has_retention().then(|| self.registry_key().as_str())
     }
 
     /// The caches with no retention setting: they mirror current data (USE-020).

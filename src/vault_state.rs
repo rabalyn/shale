@@ -287,8 +287,8 @@ pub struct AddressBook {
     pub kind: BookKind,
 }
 
-/// The Zammad part of the vault's settings (ZAM-044): the vault names the one computer that talks to
-/// the server, and it travels with the vault, so the other computers can say where the sync runs.
+/// What the built-in Zammad kept in the vault's settings (ZAM-044: the computer that syncs and when it last did): read only, to move into
+/// `addons.zammad.*` (EXT-103, EXT-108, `addons/migrate_zammad.rs`) when the vault is opened; the add-on keeps these in `vault/state` now.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct ZammadVault {
@@ -380,10 +380,10 @@ pub struct VaultSettings {
     /// The web clipper's preference for this vault (CLIP-071); left out of the file while unset.
     #[serde(skip_serializing_if = "crate::clip::ClipperVault::is_default")]
     pub clipper: crate::clip::ClipperVault,
-    /// Which computer syncs the Zammad tickets of this vault, and when it last did (ZAM-044); left
-    /// out of the file while unset.
-    #[serde(skip_serializing_if = "ZammadVault::is_default")]
-    pub zammad: ZammadVault,
+    /// What the built-in Zammad kept here, read only to move it into `addons.zammad.*` when the vault is opened (EXT-108); left out of the
+    /// file once it is moved.
+    #[serde(rename = "zammad", skip_serializing_if = "ZammadVault::is_default")]
+    pub legacy_zammad: ZammadVault,
     /// The vault's one Paperless-ngx server, its aliases, the completion prefix and what a pick does (DMS-003, DMS-025); never the
     /// token (a keyring secret of the computer, DMS-011). Left out of the file while unset.
     #[serde(skip_serializing_if = "crate::dms::settings::PaperlessVault::is_default")]
@@ -489,7 +489,7 @@ impl Default for VaultSettings {
             property_types: Default::default(),
             publish: PublishSettings::default(),
             clipper: Default::default(),
-            zammad: ZammadVault::default(),
+            legacy_zammad: ZammadVault::default(),
             paperless: Default::default(),
             media: crate::media::MediaFolder::default(),
             xwiki: XwikiSettings::default(),

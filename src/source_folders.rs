@@ -85,8 +85,10 @@ pub fn source_folders(vdata: &VaultData, config: &Config) -> Vec<SourceFolder> {
     };
     add(&config.chat_archive_folder, Source::Chat, true);
     add(ZAMMAD_TICKETS, Source::ZammadTickets, true);
-    for e in &config.zammad_accounts {
-        add(&e.account.folder_or_default(), Source::ZammadTickets, true);
+    // the folder of each account of the Zammad add-on (EXT-104): empty is the add-on's own folder
+    for account in crate::extension::accounts::model::read(&config.addons, "zammad") {
+        let folder = account.folder.trim().trim_matches('/');
+        add(if folder.is_empty() { "Zammad" } else { folder }, Source::ZammadTickets, true);
     }
     add(ZAMMAD_CONTACTS, Source::ZammadContacts, true);
     for book in vdata.settings.books().iter().filter(|b| b.kind == BookKind::Zammad) {
@@ -183,8 +185,10 @@ mod tests {
         ];
         vdata.state.last_import_folder = "Post/Eingang".into();
         vdata.state.last_social_folder = "Feeds".into();
-        let zammad_accounts = vec![crate::zammad::account::ZammadAccountEntry { account: crate::zammad::account::ZammadAccount { name: "A".into(), folder: "Tickets/A".into(), ..Default::default() }, secret: Default::default() }];
-        let mut config = Config { chat_archive_folder: "Chat".into(), zammad_accounts, ..Default::default() };
+        let mut config = Config { chat_archive_folder: "Chat".into(), ..Default::default() };
+        let mut account = crate::extension::accounts::Account::new(&Default::default());
+        (account.id, account.name, account.folder) = ("A".into(), "A".into(), "Tickets/A".into());
+        crate::extension::accounts::model::upsert(&mut config.addons, "zammad", account);
         // the clip target is another vault: its folder is not one here
         let other = PathBuf::from("/nowhere/else");
         config.clipper.change(other, "Clips".into());

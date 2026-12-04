@@ -19,8 +19,23 @@ fn extra(addon: &str, name: &str, label: &'static str) -> CacheDesc {
         clear: |_, _| Ok(Freed { bytes: 1_234, entries: 2 }),
         prune: |_, _, _| Ok(Freed::default()),
         addon: None,
+        retention: false,
     }
 }
+
+/// A cache of an add-on that holds nothing, for the tests that only look at the descriptor.
+struct NoAddon;
+
+impl super::caches::AddonCache for NoAddon {
+    fn stats(&self) -> Result<super::CacheStats, String> {
+        Ok(super::CacheStats::default())
+    }
+    fn clear(&self) -> Result<Freed, String> {
+        Ok(Freed::default())
+    }
+}
+
+static NO_ADDON: NoAddon = NoAddon;
 
 // spec: EXT-045
 #[test]
@@ -39,8 +54,6 @@ fn ext_045_the_caches_are_registered_from_inside_the_binary_under_core_keys_in_t
             "shale/undo_histories",
             "shale/debug_log",
             "shale/typst_packages",
-            "shale/zammad_tickets",
-            "shale/zammad_state",
             "shale/mermaid_fonts",
             "shale/media_hashes",
         ]
@@ -56,8 +69,6 @@ fn ext_045_the_caches_are_registered_from_inside_the_binary_under_core_keys_in_t
         CacheId::UNDO_HISTORIES,
         CacheId::DEBUG_LOG,
         CacheId::TYPST_PACKAGES,
-        CacheId::ZAMMAD_TICKETS,
-        CacheId::ZAMMAD_STATE,
         CacheId::MERMAID_FONTS,
         CacheId::MEDIA_HASHES,
     ];
@@ -67,7 +78,10 @@ fn ext_045_the_caches_are_registered_from_inside_the_binary_under_core_keys_in_t
     assert_eq!(format!("{:?}", CacheId::DEBUG_LOG), "CacheId(shale/debug_log)");
     // what the dialog shows of a cache is its entry
     assert_eq!((CacheId::MAIL_INDEX.name(), CacheId::MAIL_INDEX.clear_label()), ("Mail index", "Rebuild"));
-    assert_eq!((CacheId::ZAMMAD_TICKETS.clear_label(), CacheId::ZAMMAD_TICKETS.clear_is_prune()), ("Clean up now", true));
+    // (the cache of an add-on that reports a retention is a prune: "Clean up now", never kept current, EXT-102)
+    let live = super::caches::addon_cache(Key::new("retdesc", "tickets").unwrap(), "Retdesc: tickets", &NO_ADDON, true);
+    assert_eq!((live.clear_label, live.clear_is_prune, live.kept_current, live.retention), ("Clean up now", true, false, true));
+    assert!(!super::caches::addon_cache(Key::new("retdesc", "plain").unwrap(), "Retdesc: plain", &NO_ADDON, false).retention);
     assert!(CacheId::MAIL_BROKEN.confirm_text().is_some() && CacheId::SOCIAL_PICTURES.confirm_text().is_none());
     assert!(CacheId::TAG_WORDS.kept_current() && !CacheId::DEBUG_LOG.kept_current());
     let places = super::Places::in_folder(std::path::Path::new("somewhere"));
@@ -100,7 +114,7 @@ fn ext_045_the_cache_of_an_extension_registers_without_a_core_enum_and_a_taken_k
 #[test]
 fn ext_045_a_cache_is_stored_as_its_bare_name_and_both_forms_are_read() {
     assert_eq!(serde_json::to_string(&CacheId::MAIL_INDEX).unwrap(), "\"mail_index\"", "the form of the cleanup record before the registry");
-    for (text, id) in [("\"social_pictures\"", CacheId::SOCIAL_PICTURES), ("\"mermaid_fonts\"", CacheId::MERMAID_FONTS), ("\"shale/zammad_state\"", CacheId::ZAMMAD_STATE)] {
+    for (text, id) in [("\"social_pictures\"", CacheId::SOCIAL_PICTURES), ("\"mermaid_fonts\"", CacheId::MERMAID_FONTS), ("\"shale/media_hashes\"", CacheId::MEDIA_HASHES)] {
         assert_eq!(serde_json::from_str::<CacheId>(text).unwrap(), id, "{text}");
     }
     for bad in ["\"nope\"", "\"other/mail_index\"", "\"MailIndex\"", "\"shale/\"", "3"] {
@@ -168,14 +182,14 @@ fn ext_091_the_cache_of_an_add_on_registers_and_unregisters_while_the_app_runs_a
     static FAKE: Fake = Fake;
     let before = CacheId::all();
     let key = Key::new("livecache", "thumbs").unwrap();
-    let id = register_live(addon_cache(key.clone(), "Live: Thumbnails", &FAKE)).unwrap();
+    let id = register_live(addon_cache(key.clone(), "Live: Thumbnails", &FAKE, false)).unwrap();
     assert_eq!(CacheId::all(), [before.clone(), vec![id]].concat(), "the built-ins keep their places and the dialog lists it last");
     assert_eq!((CacheId::of_key(&key), id.name(), id.kept_current(), id.clear_label()), (Some(id), "Live: Thumbnails", true, "Clear"));
     let places = super::Places::in_folder(std::path::Path::new("somewhere"));
     assert_eq!(super::stats(id, &places).unwrap().bytes, 4_096, "the add-on's handle is asked, not the descriptor's functions");
     assert_eq!(super::clear(id, &places, None).unwrap(), Freed { bytes: 4_096, entries: 0 });
-    assert_eq!(register_live(addon_cache(key.clone(), "Other", &FAKE)), Err(Error::Duplicate(key.clone())));
-    assert!(register_live(addon_cache(Key::new("livecache", "more").unwrap(), "Live: Thumbnails", &FAKE)).is_err(), "a name is another's");
+    assert_eq!(register_live(addon_cache(key.clone(), "Other", &FAKE, false)), Err(Error::Duplicate(key.clone())));
+    assert!(register_live(addon_cache(Key::new("livecache", "more").unwrap(), "Live: Thumbnails", &FAKE, false)).is_err(), "a name is another's");
     assert_eq!(serde_json::to_string(&id).unwrap(), "\"livecache/thumbs\"");
 
     // a clear of it is recorded; the add-on is switched off: the record keeps it and writes it back unchanged
@@ -200,7 +214,7 @@ fn ext_091_the_cache_of_an_add_on_registers_and_unregisters_while_the_app_runs_a
     let after: serde_json::Value = serde_json::from_slice(&crate::fsutil::read(&file).unwrap()).unwrap();
     assert_eq!(after["caches"]["livecache/thumbs"], written["caches"]["livecache/thumbs"]);
     // switched on again: the same place, and the record reads it again
-    assert_eq!(register_live(addon_cache(key.clone(), "Live: Thumbnails", &FAKE)), Ok(id));
+    assert_eq!(register_live(addon_cache(key.clone(), "Live: Thumbnails", &FAKE, false)), Ok(id));
     assert_eq!(cleanup::load(&file).value.caches.keys().copied().collect::<Vec<_>>(), [CacheId::DEBUG_LOG, id]);
     assert!(unregister_live(&key));
 }

@@ -10,6 +10,7 @@
 //! - `layout_note`: the layout notes of an add-on that declares a `note_layout` (EXT-095 to EXT-101), and `retire`: its
 //!   listing and the one removal path of its notes (EXT-102);
 //! - [`shared`]: the neutral `shared/` folder that a cleanup moves a still-linked file to (ADDON-032 to ADDON-034, ADDON-037);
+//! - [`migrate_zammad`]: the automatic, once-only move of an install of the built-in Zammad to the add-on (EXT-108);
 //! - [`migrate`]: the one-time move of existing vaults, the one module that moves a note of a source (ADDON-020 to ADDON-030).
 //!
 //! The list of the source folders of a vault (ADDON-019) is [`crate::source_folders`].
@@ -17,6 +18,7 @@
 pub mod layout;
 pub mod layout_note;
 pub mod migrate;
+pub mod migrate_zammad;
 pub mod moved_out;
 pub mod path;
 pub mod retire;
@@ -27,6 +29,8 @@ pub mod shared;
 mod layout_tests;
 #[cfg(test)]
 mod migrate_tests;
+#[cfg(test)]
+mod migrate_zammad_tests;
 #[cfg(test)]
 mod mod_tests;
 #[cfg(test)]
