@@ -88,7 +88,7 @@ impl FakeZammad {
         let mut headers = vec![Header { name: "Date".into(), value: date }, Header { name: "Content-Type".into(), value: reply.ctype.into() }];
         headers.extend(reply.headers.into_iter().map(|(name, value)| Header { name, value }));
         use base64::Engine as _;
-        Ok(HttpResponse { status: reply.status, headers, body_base64: base64::engine::general_purpose::STANDARD.encode(&reply.body), blob: None })
+        Ok(HttpResponse { status: reply.status, headers, body_base64: base64::engine::general_purpose::STANDARD.encode(&reply.body), blob: None, large: None })
     }
 
     /// The requests so far.

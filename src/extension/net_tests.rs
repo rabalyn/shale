@@ -15,7 +15,7 @@ use crate::mail::smtp_fake_tests::FakeSmtp;
 use serde_json::{json, Value};
 use shale_source_protocol::framing::{FrameError, Id, Message, Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::PipeEndpoint;
-use shale_source_protocol::{methods, ExtensionInfo, Hello, NetAck, NetClose, NetData, ProtocolVersion};
+use shale_source_protocol::{methods, ExtensionInfo, Hello, HttpChunk, HttpResponse, NetAck, NetClose, NetData, ProtocolVersion};
 use std::collections::HashSet;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
@@ -56,6 +56,11 @@ fn talk(end: &mut PipeEndpoint, stream: u64, lines: &[String]) -> Vec<String> {
 /// A source that, on `invoke`, sends the service request `{"method", "params"}` it is given and answers the invoke
 /// with `{"ok": result}` or `{"error": {"code", "message"}}`.
 fn source(id: &'static str) -> Box<dyn Launcher> {
+    source_with(id, &[])
+}
+
+/// Like [`source`], listing `features` in its `hello`.
+fn source_with(id: &'static str, features: &'static [&'static str]) -> Box<dyn Launcher> {
     Box::new(InProcessLauncher::new(move |mut end: PipeEndpoint| {
         let pong = |end: &mut PipeEndpoint, r: Request| {
             let _ = end.send(&Message::ok(r.id, json!({})));
@@ -68,7 +73,7 @@ fn source(id: &'static str) -> Box<dyn Launcher> {
             };
             let reply = match r.method.as_str() {
                 methods::HELLO => {
-                    let mut hello = Hello::new(vec![ProtocolVersion::new(1, 0)], &[]);
+                    let mut hello = Hello::new(vec![ProtocolVersion::new(1, 0)], features);
                     hello.extension = Some(ExtensionInfo { id: id.into(), version: "1".into(), manifest_hash: String::new() });
                     Message::ok(r.id, hello)
                 }
@@ -117,6 +122,14 @@ fn host_with(net: Option<Arc<NetService>>) -> Host {
     let mut config = Config::new("net-test", Arc::new(|| {}));
     config.net = net;
     Host::new(config, source("net-test")).unwrap()
+}
+
+/// A host that offers `http-read` to a source that lists it too (EXT-110).
+fn host_reading(net: Arc<NetService>) -> Host {
+    let mut config = Config::new("net-test", Arc::new(|| {}));
+    config.net = Some(net);
+    config.features = vec![shale_source_protocol::feature::HTTP_READ.to_string()];
+    Host::new(config, source_with("net-test", &[shale_source_protocol::feature::HTTP_READ])).unwrap()
 }
 
 /// What the source got back for the service request `method` with `params`.
@@ -402,4 +415,163 @@ fn ext_061_a_stream_message_is_checked_like_everything_an_extension_sends() {
     assert!(check(Message::notification(methods::NET_DATA, json!({"stream": "x"})), &none).is_err());
     // the host sends these; an extension that sends a request with one of the names is not served
     assert!(check(Message::request(1, methods::NET_DATA, json!({})), &none).is_err());
+}
+
+/// A body that is the same on every run and differs from place to place, so a chunk read from the wrong offset shows.
+fn pattern(n: usize) -> String {
+    (0..n).map(|i| (b'a' + ((i * 7 + i / 26) % 26) as u8) as char).collect()
+}
+
+/// A service with the account `work` at `base` and a spool of `limit` bytes below a new test folder.
+fn reading_service(tag: &str, base: &str, limit: u64) -> (Arc<NetService>, Arc<crate::extension::services::spool::Spool>, test_dir::TestDir) {
+    let dir = test_dir::TestDir::new(&format!("ext-netread-{tag}"));
+    let net = Arc::new(NetService::new());
+    net.add_account("work", http_account(base, Credentials::None));
+    let spool = Arc::new(crate::extension::services::spool::Spool::with_limit(&dir.join("spool"), limit).unwrap());
+    net.set_spool(Arc::clone(&spool), 1 << 20);
+    (net, spool, dir)
+}
+
+fn get(base: &str, path: &str) -> Value {
+    json!({"account": "work", "method": "GET", "url": format!("{base}{path}")})
+}
+
+fn large_of(answer: &Value) -> (u64, u64, String) {
+    let l = &answer["ok"]["large"];
+    (l["handle"].as_u64().unwrap(), l["size"].as_u64().unwrap(), l["sha256"].as_str().unwrap().to_string())
+}
+
+// spec: EXT-110
+#[test]
+fn ext_110_an_answer_over_one_line_is_read_in_chunks_of_at_most_512_kib_to_the_end_and_then_gone() {
+    if !has_curl() {
+        return;
+    }
+    let body = pattern(1_300_000);
+    let served = body.clone();
+    let (base, server) = mock_http(2, move |_, path, _, _| if path == "/big" { (200, served.clone()) } else { (200, "small".into()) });
+    let (net, spool, _dir) = reading_service("paged", &base, 1 << 30);
+    let host = host_reading(Arc::clone(&net));
+    let answer = call(&host, methods::HTTP_REQUEST, get(&base, "/big"));
+    let ok = &answer["ok"];
+    assert_eq!(ok["status"], 200, "{answer}");
+    assert!(ok.get("body_base64").is_none_or(|b| b.as_str() == Some("")) && ok.get("blob").is_none(), "no body in the message: {ok}");
+    let (handle, size, sha) = large_of(&answer);
+    assert_eq!((size, sha.as_str()), (1_300_000, crate::digest::sha256_hex(body.as_bytes()).as_str()));
+    assert_eq!(net.large_kept(), 1);
+    let mut got = Vec::new();
+    let mut sizes = Vec::new();
+    loop {
+        let r = call(&host, methods::HTTP_READ, json!({"handle": handle, "offset": got.len()}));
+        let chunk: HttpChunk = serde_json::from_value(r["ok"].clone()).unwrap_or_else(|e| panic!("{e}: {r}"));
+        let bytes = crate::encoding::base64_decode(chunk.data_base64.as_bytes());
+        assert!(bytes.len() <= 512 * 1024);
+        sizes.push(bytes.len());
+        got.extend(bytes);
+        if chunk.eof {
+            break;
+        }
+    }
+    assert_eq!(sizes, [524_288, 524_288, 251_424]);
+    assert_eq!(got, body.as_bytes());
+    assert_eq!((net.large_kept(), spool.size()), (0, 0), "read to the end: the entry and its file are gone");
+    let (code, _) = error_of(&call(&host, methods::HTTP_READ, json!({"handle": handle, "offset": 0})));
+    assert_eq!(code, INVALID_PARAMS, "a finished handle is stale");
+    // a small answer is unchanged: the body in the message, no handle
+    let small = call(&host, methods::HTTP_REQUEST, get(&base, "/small"));
+    assert!(small["ok"].get("large").is_none() && small["ok"]["body_base64"] == "c21hbGw=", "{small}");
+    let answer: HttpResponse = serde_json::from_value(small["ok"].clone()).unwrap();
+    assert!(answer.large.is_none());
+    server.join().unwrap();
+}
+
+// spec: EXT-110, EXT-005
+#[test]
+fn ext_110_a_handle_of_another_add_on_an_unknown_one_a_bad_offset_and_bad_params_are_errors_and_a_retry_works() {
+    if !has_curl() {
+        return;
+    }
+    let body = pattern(700_000);
+    let (base, _server) = mock_http(3, move |_, _, _, _| (200, body.clone()));
+    let (net, spool, _dir) = reading_service("refuse", &base, 1 << 30);
+    let (other, other_spool, _other_dir) = reading_service("other", &base, 1 << 30);
+    let host = host_reading(Arc::clone(&net));
+    let other_host = host_reading(Arc::clone(&other));
+    let mine = large_of(&call(&host, methods::HTTP_REQUEST, get(&base, "/a"))).0;
+    let theirs = large_of(&call(&other_host, methods::HTTP_REQUEST, get(&base, "/a"))).0;
+    let theirs_too = large_of(&call(&other_host, methods::HTTP_REQUEST, get(&base, "/b"))).0;
+    assert_eq!((mine, theirs, theirs_too), (1, 1, 2), "each add-on counts its own answers");
+    // the other add-on's table is its own: its second handle is not in mine
+    let read = |host: &Host, handle: u64, offset: u64| call(host, methods::HTTP_READ, json!({"handle": handle, "offset": offset}));
+    for (what, handle, offset) in [("a handle of another add-on", theirs_too, 0), ("unknown handle", 999, 0), ("offset at the end", mine, 700_000), ("offset past the end", mine, 700_001)] {
+        let (code, why) = error_of(&read(&host, handle, offset));
+        assert_eq!(code, INVALID_PARAMS, "{what}: {why}");
+    }
+    for bad in [json!({}), json!({"handle": "../vault/a.md", "offset": 0}), json!({"handle": mine}), json!({"handle": mine, "offset": -1}), json!("x")] {
+        let (code, _) = error_of(&call(&host, methods::HTTP_READ, bad.clone()));
+        assert_eq!(code, INVALID_PARAMS, "{bad}");
+    }
+    // a failed read keeps the answer; the same chunk can be read again until the end was read
+    let first = read(&host, mine, 0);
+    assert_eq!(first, read(&host, mine, 0), "a retry gets the same chunk");
+    assert_eq!(first["ok"]["eof"], false);
+    assert_eq!(net.large_kept(), 1);
+    // one add-on's end of link takes away only its own answers
+    net.end_link();
+    assert_eq!((net.large_kept(), spool.size()), (0, 0));
+    assert_eq!((other.large_kept(), other_spool.size() > 0), (1, true));
+    let (code, _) = error_of(&read(&host, mine, 0));
+    assert_eq!(code, METHOD_NOT_FOUND, "the feature is off until the next hello");
+    assert_eq!(read(&other_host, theirs, 0)["ok"]["eof"], false, "the other add-on still reads its own");
+}
+
+// spec: EXT-110, EXT-062
+#[test]
+fn ext_110_without_the_feature_a_big_answer_is_the_old_error_and_http_read_is_not_offered() {
+    if !has_curl() {
+        return;
+    }
+    let body = pattern(700_000);
+    let (base, _server) = mock_http(1, move |_, _, _, _| (200, body.clone()));
+    let (net, spool, _dir) = reading_service("nofeature", &base, 1 << 30);
+    let host = host_with(Some(Arc::clone(&net)));
+    let (code, why) = error_of(&call(&host, methods::HTTP_REQUEST, get(&base, "/big")));
+    assert!(code == INTERNAL_ERROR && why.contains("bigger than"), "{code} {why}");
+    let (code, _) = error_of(&call(&host, methods::HTTP_READ, json!({"handle": 1, "offset": 0})));
+    assert_eq!(code, METHOD_NOT_FOUND);
+    assert_eq!((net.large_kept(), spool.size()), (0, 0));
+}
+
+// spec: EXT-110, EXT-101
+#[test]
+fn ext_110_a_big_answer_is_refused_when_the_spool_is_full_and_dropped_after_the_time_limit() {
+    if !has_curl() {
+        return;
+    }
+    let body = pattern(700_000);
+    let (base, _server) = mock_http(2, move |_, _, _, _| (200, body.clone()));
+    // the spool's limit is the add-on's: 700 000 bytes do not fit into 600 000
+    let (net, spool, _dir) = reading_service("full", &base, 600_000);
+    let host = host_reading(Arc::clone(&net));
+    let (code, why) = error_of(&call(&host, methods::HTTP_REQUEST, get(&base, "/big")));
+    assert!(code == INTERNAL_ERROR && why.contains("full"), "{code} {why}");
+    assert_eq!((net.large_kept(), spool.size()), (0, 0));
+    // an answer nobody finishes is dropped with its file once the time limit is over
+    let (net, spool, _dir) = reading_service("expire", &base, 1 << 30);
+    let host = host_reading(Arc::clone(&net));
+    let handle = large_of(&call(&host, methods::HTTP_REQUEST, get(&base, "/big"))).0;
+    assert_eq!((net.large_kept(), spool.size()), (1, 700_000));
+    net.set_large_ttl(Duration::ZERO);
+    let (code, _) = error_of(&call(&host, methods::HTTP_READ, json!({"handle": handle, "offset": 0})));
+    assert_eq!(code, INVALID_PARAMS, "expired");
+    assert_eq!((net.large_kept(), spool.size()), (0, 0), "and its file is gone");
+}
+
+// spec: EXT-110, EXT-005
+#[test]
+fn ext_110_http_read_is_a_request_an_extension_may_send_and_is_served_by_the_net_service() {
+    use super::check::{check, Checked};
+    let r = check(Message::request(1, methods::HTTP_READ, json!({"handle": 1, "offset": 0})), &HashSet::new()).unwrap();
+    assert!(matches!(r, Checked::ServiceRequest(_)));
+    assert!(NetService::handles(methods::HTTP_READ));
 }

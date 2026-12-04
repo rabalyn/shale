@@ -517,6 +517,9 @@ impl Supervisor {
         }
         self.ping = None;
         *lock(&self.shared.negotiated) = None;
+        if let Some(net) = &self.cfg.net {
+            net.end_link();
+        }
         for (_, reply) in self.pending.drain() {
             let _ = reply.send(Err(stopped()));
         }
@@ -588,6 +591,9 @@ impl Supervisor {
             Err(e) => return self.refuse(e.to_string()),
         };
         agreed.features = admit_features(agreed.features, self.cfg.allow_experimental);
+        if let Some(net) = &self.cfg.net {
+            net.set_large_answers(agreed.has(shale_source_protocol::feature::HTTP_READ));
+        }
         *lock(&self.shared.negotiated) = Some(agreed);
         self.phase = Phase::Running;
         self.last_activity = now;

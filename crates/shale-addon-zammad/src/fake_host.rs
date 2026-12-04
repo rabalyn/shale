@@ -7,11 +7,13 @@
 use crate::fake_server::{FakeZammad, TOKEN};
 use crate::host::Host;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use shale_source_protocol::framing::{Id, Message, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::Endpoint;
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{
-    methods, Header, HttpRequest, KeyValue, LayoutKey, LayoutProposal, ListedNote, ProposeStatus, RetireMode, TaskProgress, VaultList, VaultListed, VaultPropose, VaultProposed, VaultRetire, VaultRetired, VaultState, VaultStateValue,
+    methods, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, KeyValue, LargeBody, LayoutKey, LayoutProposal, ListedNote, ProposeStatus, RetireMode, TaskProgress, VaultList, VaultListed, VaultPropose, VaultProposed, VaultRetire,
+    VaultRetired, VaultState, VaultStateValue,
 };
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -19,6 +21,18 @@ use std::time::Duration;
 
 /// How many notes a page of `vault/list` holds, unless a test says otherwise.
 const PAGE: usize = 1000;
+
+/// What a test does to a big answer before the add-on reads it (EXT-110): the host of the add-on would never, so the
+/// add-on's own checks of size and hash are what the test looks at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Damage {
+    #[default]
+    None,
+    /// one byte of the body differs
+    Flip,
+    /// the body ends early, with `eof` set
+    Cut,
+}
 
 /// The host as the add-on's tests and the host-side suite see it.
 pub struct FakeHost {
@@ -53,6 +67,15 @@ pub struct FakeHost {
     pub refuse: HashMap<String, RpcError>,
     /// the running task is cancelled (a `tasks/cancel` arrived)
     pub cancelled: bool,
+    /// Whether the host keeps an answer over one line for `http/read` (the feature `http-read`, EXT-110); when false a
+    /// big answer comes whole, as it did before the feature.
+    pub large_answers: bool,
+    /// The big answers kept for `http/read`, by handle.
+    pub large: HashMap<u64, Vec<u8>>,
+    /// `(handle, offset)` of every `http/read`, in order.
+    pub reads: Vec<(u64, u64)>,
+    /// What is done to a big answer when it is read.
+    pub damage: Damage,
 }
 
 impl Default for FakeHost {
@@ -74,6 +97,10 @@ impl Default for FakeHost {
             page_size: PAGE,
             refuse: HashMap::new(),
             cancelled: false,
+            large_answers: true,
+            large: HashMap::new(),
+            reads: Vec::new(),
+            damage: Damage::None,
         }
     }
 }
@@ -158,6 +185,25 @@ impl FakeHost {
         }
     }
 
+    /// What the host does with an answer over one line when the add-on listed `http-read` (EXT-110): keeps the body and answers
+    /// with the handle, the size and the hash.
+    fn keep_if_large(&mut self, mut answer: HttpResponse) -> HttpResponse {
+        use base64::Engine as _;
+        if !self.large_answers || answer.body_base64.len() <= 4 * (512 * 1024usize).div_ceil(3) {
+            return answer;
+        }
+        let body = base64::engine::general_purpose::STANDARD.decode(answer.body_base64.as_bytes()).unwrap_or_default();
+        if body.len() <= 512 * 1024 {
+            return answer;
+        }
+        let handle = self.large.len() as u64 + self.reads.len() as u64 + 1;
+        let sha256: String = Sha256::digest(&body).iter().map(|b| format!("{b:02x}")).collect();
+        answer.large = Some(LargeBody { handle, size: body.len() as u64, sha256 });
+        answer.body_base64 = String::new();
+        self.large.insert(handle, body);
+        answer
+    }
+
     fn answer(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
         if let Some(e) = self.refuse.get(method) {
             return Err(e.clone());
@@ -169,7 +215,31 @@ impl FakeHost {
                 self.sent.push(request.clone());
                 request.headers.push(Header { name: "Authorization".into(), value: format!("Token token={}", self.token) });
                 let answer = self.zammad.handle(&request).map_err(|e| RpcError::new(INTERNAL_ERROR, e))?;
-                Ok(serde_json::to_value(answer).unwrap_or(Value::Null))
+                Ok(serde_json::to_value(self.keep_if_large(answer)).unwrap_or(Value::Null))
+            }
+            methods::HTTP_READ => {
+                let p: HttpRead = serde_json::from_value(params).map_err(|e| bad(method, e))?;
+                self.reads.push((p.handle, p.offset));
+                let Some(body) = self.large.get(&p.handle) else { return Err(bad(method, "handle is not an answer that is still kept")) };
+                let mut body = body.clone();
+                if p.offset >= body.len() as u64 {
+                    return Err(bad(method, "offset is at or past the end"));
+                }
+                match self.damage {
+                    Damage::None => {}
+                    Damage::Flip => body[0] ^= 1,
+                    Damage::Cut => body.truncate(body.len() - 7),
+                }
+                let from = p.offset as usize;
+                let to = (from + shale_source_protocol::MAX_READ_CHUNK).min(body.len());
+                let eof = to == body.len();
+                if eof && self.damage == Damage::None {
+                    self.large.remove(&p.handle);
+                }
+                use base64::Engine as _;
+                let chunk = HttpChunk { data_base64: base64::engine::general_purpose::STANDARD.encode(&body[from.min(to)..to]), eof };
+                chunk.validate().map_err(|e| bad(method, e))?;
+                Ok(serde_json::to_value(chunk).unwrap_or(Value::Null))
             }
             methods::VAULT_LIST => {
                 let p: VaultList = serde_json::from_value(params).map_err(|e| bad(method, e))?;
