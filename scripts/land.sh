@@ -83,6 +83,8 @@ ALL_TESTS=no
 ENV_TESTS=yes
 # the cargo packages the nextest steps test (BUILD-055): everything, until run_checks or run_rerun narrows it to the add-on crates a change touches
 NEXTEST_PKGS=(--workspace)
+# and the filterset that goes with the add-on selection (`env-tests.sh filter`, the host-side tests of the add-ons): empty = none
+NEXTEST_FILTER=
 COVERAGE_REPORT=no
 MODE=land
 KEEP_GOING=yes
@@ -343,7 +345,7 @@ nextest_in_private_tmp() {
   if [ -n "${LAND_NEXTEST_RUN_CMD:-}" ]; then
     with_test_lock env TMPDIR="$test_tmp" sh -c "$LAND_NEXTEST_RUN_CMD" || rc=1
   else
-    with_test_lock env TMPDIR="$test_tmp" cargo nextest run --locked --no-fail-fast --profile land --status-level slow "${NEXTEST_PKGS[@]}" "$@" || rc=1
+    with_test_lock env TMPDIR="$test_tmp" cargo nextest run --locked --no-fail-fast --profile land --status-level slow "${NEXTEST_PKGS[@]}" ${NEXTEST_FILTER:+-E "$NEXTEST_FILTER"} "$@" || rc=1
   fi
   sh "$LAND_SCRIPTS/clean-test-homes.sh" --grace 0 "$test_tmp"
   sh "$LAND_SCRIPTS/check-temp-leftovers.sh" "$test_tmp" || rc=1
@@ -519,14 +521,18 @@ run_checks() {
 set_nextest_packages() {
   local sel
   NEXTEST_PKGS=(--workspace)
+  NEXTEST_FILTER=
   # the selection as a word list for the commands of the script test (LAND_NEXTEST_BUILD_CMD, LAND_NEXTEST_RUN_CMD)
-  export LAND_NEXTEST_PACKAGES="${NEXTEST_PKGS[*]}"
+  export LAND_NEXTEST_PACKAGES="${NEXTEST_PKGS[*]}" LAND_NEXTEST_FILTER=
   if [ "$RELEASE" = yes ] || [ "$ALL_TESTS" = yes ]; then return 0; fi
   sel=$(sh .forgejo/scripts/env-tests.sh packages "$1" HEAD) || return 0
   # shellcheck disable=SC2206
   [ -z "$sel" ] || NEXTEST_PKGS=($sel)
-  export LAND_NEXTEST_PACKAGES="${NEXTEST_PKGS[*]}"
-  echo "-- the tests of: ${NEXTEST_PKGS[*]} (BUILD-055)"
+  # the host-side tests of the selected add-ons (BUILD-055): the run takes the filterset, not the whole `shale` package; a
+  # rerun passes its own exact filter, so it keeps the packages only
+  if [ "${2:-}" != packages-only ]; then NEXTEST_FILTER=$(sh .forgejo/scripts/env-tests.sh filter "$1" HEAD) || NEXTEST_FILTER=; fi
+  export LAND_NEXTEST_PACKAGES="${NEXTEST_PKGS[*]}" LAND_NEXTEST_FILTER="$NEXTEST_FILTER"
+  echo "-- the tests of: ${NEXTEST_PKGS[*]}${NEXTEST_FILTER:+ -E $NEXTEST_FILTER} (BUILD-055)"
 }
 
 # The thread budget of nextest (see run_checks): NEXTEST_THREADS is the argument list, empty or `--test-threads N`.
@@ -552,7 +558,7 @@ run_rerun() {
   done < <(grep -v '^#' "$FAILED_TESTS" 2>/dev/null || true)
   if [ -n "$filter" ]; then
     set_nextest_threads
-    set_nextest_packages "$1"
+    set_nextest_packages "$1" packages-only
     nextest_steps "cargo nextest run, the $n failed tests again (FORGE-024)" "${NEXTEST_THREADS[@]}" -E "$filter" || return 1
   fi
   for sname in $(grep -v '^#' "$FAILED_SUITES" 2>/dev/null | tr '+' ' ' || true); do

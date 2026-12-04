@@ -183,7 +183,7 @@ suites_case "another CI file needs none" "" .forgejo/scripts/check-coverage.sh
 cat > "$TMP/addon-envs.map" <<'MAP'
 # comment line, then a blank one
 
-a tests/a-env/ calendar::env_tests
+a tests/a-env/ calendar::env_tests package(shale) & test(/^addon_a::/)
 b tests/b-env/ mail_env
 MAP
 export SHALE_ADDON_ENV_MAP="$TMP/addon-envs.map"
@@ -203,10 +203,33 @@ packages_case() {
     FAILED=1
   fi
 }
-packages_case "one add-on crate: only that package" "-p shale-addon-a" crates/shale-addon-a/src/lib.rs crates/shale-addon-a/Cargo.toml
+packages_case "one add-on crate with host-side tests: its package and shale" "-p shale-addon-a -p shale" crates/shale-addon-a/src/lib.rs crates/shale-addon-a/Cargo.toml
 packages_case "an add-on's mapped env dir: its package" "-p shale-addon-b" tests/b-env/b-env.sh
-packages_case "two add-ons: both packages, in the order of the changed files" "-p shale-addon-a -p shale-addon-b" crates/shale-addon-a/src/x.rs tests/b-env/x.sh
-packages_case "an add-on and its own env dir: one package" "-p shale-addon-a" crates/shale-addon-a/src/x.rs tests/a-env/x.sh
+packages_case "an add-on without host-side tests (b): its package alone, no shale" "-p shale-addon-b" crates/shale-addon-b/src/lib.rs
+# filter_case <name> <expected filterset> <file>…: the filterset that goes with the packages (BUILD-055)
+filter_case() {
+  local name=$1 want=$2 f got
+  shift 2
+  git -C "$REPO" reset -q --hard "$BASE"
+  for f in "$@"; do mkdir -p "$REPO/$(dirname "$f")"; echo "# x" >> "$REPO/$f"; done
+  git -C "$REPO" add -A
+  git -C "$REPO" commit -q --allow-empty -m change
+  got=$(cd "$REPO" && sh "$REPO_SCRIPT" filter "$BASE" HEAD)
+  if [ "$got" = "$want" ]; then
+    echo "ok - build_055: filter $name"
+  else
+    echo "not ok - build_055: filter $name (got '$got', expected '$want')"
+    FAILED=1
+  fi
+}
+filter_case "an add-on with host-side tests: its crate and its tests in shale" 'package(shale-addon-a) | (package(shale) & test(/^addon_a::/))' crates/shale-addon-a/src/lib.rs
+filter_case "its mapped env dir selects the same" 'package(shale-addon-a) | (package(shale) & test(/^addon_a::/))' tests/a-env/x.sh
+filter_case "an add-on without host-side tests: its crate only" 'package(shale-addon-b)' crates/shale-addon-b/src/lib.rs
+filter_case "two add-ons: the filtersets joined by or" 'package(shale-addon-a) | (package(shale) & test(/^addon_a::/)) | package(shale-addon-b)' crates/shale-addon-a/src/x.rs tests/b-env/x.sh
+filter_case "a core change: no filter (everything)" "" crates/shale-addon-a/src/x.rs src/editor/x.rs
+filter_case "no change: no filter" ""
+packages_case "two add-ons: both packages, in the order of the changed files, and shale for the host-side tests" "-p shale-addon-a -p shale-addon-b -p shale" crates/shale-addon-a/src/x.rs tests/b-env/x.sh
+packages_case "an add-on and its own env dir: one package" "-p shale-addon-a -p shale" crates/shale-addon-a/src/x.rs tests/a-env/x.sh
 packages_case "the core crate: everything" "--workspace" src/editor/x.rs
 packages_case "an add-on and the core: everything" "--workspace" crates/shale-addon-a/src/x.rs src/editor/x.rs
 packages_case "the protocol crate: everything" "--workspace" crates/shale-source-protocol/src/lib.rs
