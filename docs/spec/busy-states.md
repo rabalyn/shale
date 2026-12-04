@@ -44,7 +44,7 @@ would leave a mess (JOB-006).
 
 | Action | Runs today | Stop | Shows today | Registry |
 |---|---|---|---|---|
-| Git sync (`git::sync`, every interval and "Sync now", SYNC-002) | thread | unsafe (between commit and push) | spinner and the text, "Sync now" off | **IS NOW** (JOB-011): "Syncing with git…" |
+| Git sync (`gitsync::sync`, every interval and "Sync now", SYNC-002) | thread | unsafe (between commit and push) | spinner and the text, "Sync now" off | **IS NOW** (JOB-011): "Syncing with git…" |
 | Store pictures, PDFs and media with Git LFS (SYNC-017) | thread | unsafe | spinner and the text, button off | **IS NOW** (JOB-011): "Setting up Git LFS…" |
 | Move existing pictures and PDFs to Git LFS: the count, then the one commit (SYNC-100) | thread | unsafe | spinner and the text, button off | **IS NOW** (JOB-011): "Counting the pictures and PDFs stored as plain files…", "Moving pictures and PDFs to Git LFS…" |
 | LFS download of a file or of the vault (SYNC-020) | thread, one at a time, a queue behind it | no (`git lfs pull` writes the files itself) | the player's busy card; spinner and text in Settings → Sync | **IS NOW** (JOB-026): "Downloading ‹file› from Git LFS…" |

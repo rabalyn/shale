@@ -54,27 +54,6 @@ mod tests {
 
     // spec: CLI-024
     #[test]
-    fn cli_024_the_status_counts_what_a_sync_would_commit_push_and_fetch() {
-        let env = Env::new("status");
-        let remote = env.bare();
-        let v = env.vault("v", &remote);
-        write(&v, "A.md", "a\n");
-        env.sync(&v);
-        let s = status(&env.git, &v).unwrap();
-        assert_eq!((s.branch.as_deref(), s.changed, s.ahead, s.behind), (Some("main"), 0, Some(0), Some(0)), "{s:?}");
-        assert!(s.remote.is_some());
-        write(&v, "B.md", "b\n");
-        write(&v, "A.md", "changed\n");
-        assert_eq!(status(&env.git, &v).unwrap().changed, 2);
-        // a commit that is not pushed yet
-        env.git(&v, &["add", "-A"]);
-        env.git(&v, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "x"]);
-        let s = status(&env.git, &v).unwrap();
-        assert_eq!((s.changed, s.ahead, s.behind), (0, Some(1), Some(0)));
-    }
-
-    // spec: CLI-024
-    #[test]
     fn cli_024_a_repository_without_a_remote_has_no_counts_and_the_password_of_an_address_is_hidden() {
         let env = Env::new("status-plain");
         let v = env.folder("plain");

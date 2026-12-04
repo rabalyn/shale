@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::Options;
 use crate::git::Git;
+use crate::gitsync;
 use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
@@ -30,7 +31,7 @@ fn app_with_remote(tag: &str) -> (ShaleApp, test_dir::TestDir, std::path::PathBu
     std::fs::create_dir_all(v.join("Adressbuch")).unwrap();
     crate::fsutil::write_atomic(&v.join("Note.md"), b"hi\n").unwrap();
     crate::fsutil::write_atomic(&v.join("Adressbuch/Max.md"), b"---\ntype: person\n---\nMax\n").unwrap();
-    git::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+    gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(v.clone()), view: None, keys: None }, false);
     app.sync.git = git.clone();
     (app, root, v, remote, git)

@@ -1,10 +1,8 @@
-//! Integrated git sync of a vault (ADR-0008, SYNC-001…SYNC-012).
-//!
-//! Runs the system `git` with argument lists (never a shell). One sync cycle commits every
-//! change, fetches, fast-forwards or merges, turns conflicts into conflict copies (never
-//! conflict markers, never a lost side) and pushes, never with force.
+//! The core git service of Shale (ADR-0008, ADR-0056 decision b, EXT-070): running the system `git` with argument lists
+//! (never a shell), confined, with the local repository around it: the file history, the ignore rules and the personal-data
+//! guard, LFS, credentials, trust, install and detect, and the history purge. The remote sync cycle (commit, fetch, merge,
+//! conflict copies, push) and the wizard are the git sync add-on's (`crate::gitsync`, EXT-071); the core never names it.
 
-use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -320,27 +318,6 @@ pub fn check_url(url: &str) -> Result<(), String> {
     Err("Use an https://, ssh:// or git@host:path URL, or an absolute folder path".into())
 }
 
-/// Make the vault a repository if needed and point `origin` at `url` (SYNC-004).
-pub fn connect(git: &Git, vault: &Path, url: &str) -> Result<(), String> {
-    check_url(url)?;
-    let url = url.trim();
-    if !is_repo(vault) {
-        git.ok(vault, args!["init", "--quiet"])?;
-        // (`Git::run` trusts a repository it made, before anything else runs in it)
-        // media files go to LFS from the first commit on (SYNC-017)
-        lfs::prepare_new(git, vault, lfs::Routes::Vault)?;
-    } else if !known::is_trusted(vault) {
-        return Err("This folder's own git repository is not trusted yet. Answer the question about it first (Settings → Sync).".into());
-    }
-    let has_origin = git.run(vault, args!["remote", "get-url", REMOTE])?.ok;
-    if has_origin {
-        git.ok(vault, args!["remote", "set-url", REMOTE, url])?;
-    } else {
-        git.ok(vault, args!["remote", "add", REMOTE, url])?;
-    }
-    Ok(())
-}
-
 /// What a sync should write into commit messages and conflict copy names.
 #[derive(Clone, Debug, Default)]
 pub struct Options {
@@ -361,53 +338,6 @@ impl Options {
     /// The subject with the prefix and suffix, then the trailers (SYNC-006, SYNC-036).
     pub(crate) fn message(&self, body: &str, reason: history::Reason) -> String {
         format!("{}{body}{}\n\n{}", self.commit_prefix, self.commit_suffix, history::trailers(reason, &self.host, &[], None))
-    }
-}
-
-/// What a sync did.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Report {
-    /// Files in the local commit.
-    pub committed: usize,
-    /// Vault-relative files the sync changed in the working tree (merged in from the remote,
-    /// conflict copies included).
-    pub changed: Vec<PathBuf>,
-    /// (file, conflict copy of the local version)
-    pub conflicts: Vec<(PathBuf, PathBuf)>,
-    /// There is a remote.
-    pub remote: bool,
-    /// The local branch is now on the remote.
-    pub pushed: bool,
-    /// Files that may hold personal data and wait for the person's check: the push did not happen (SYNC-092).
-    pub blocked: Vec<guard::Finding>,
-}
-
-impl Report {
-    /// One line for the user.
-    pub fn summary(&self) -> String {
-        let mut parts = vec![];
-        if self.committed > 0 {
-            parts.push(format!("{} file(s) committed", self.committed));
-        }
-        let incoming = self.changed.len() - self.conflicts.len();
-        if incoming > 0 {
-            parts.push(format!("{incoming} file(s) updated from the remote"));
-        }
-        if !self.conflicts.is_empty() {
-            parts.push(format!("{} conflict copy/copies made", self.conflicts.len()));
-        }
-        if !self.remote {
-            parts.push("no remote (local history only)".into());
-        } else if !self.blocked.is_empty() {
-            parts.push(guard::summary(&self.blocked));
-        } else if self.pushed {
-            parts.push("up to date with the remote".into());
-        }
-        if parts.is_empty() {
-            "nothing to do".into()
-        } else {
-            parts.join(", ")
-        }
     }
 }
 
@@ -466,135 +396,6 @@ impl Drop for TreeGuard {
         *self.0.state() = false;
         self.0 .0 .1.notify_all();
     }
-}
-
-/// Run one sync cycle (ADR-0008 §4). `tree` is held while files in the vault are changed,
-/// so the app cannot save a note meanwhile.
-pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<Report, String> {
-    let _flow = tracing::info_span!("flow.git_sync", peer = "sync").entered();
-    if !is_repo(vault) {
-        return Err("The vault is not a git repository".into());
-    }
-    if !known::is_trusted(vault) {
-        return Err("The vault's git repository is not trusted: nothing was synced (Settings → Sync asks about it)".into());
-    }
-    let inspect = tracing::info_span!("flow.git_sync.inspect", peer = "git").entered();
-    let mut branch = ensure_idle(git, vault)?;
-    let ident = identity(git, vault)?;
-    // a purge of the synced history that was interrupted is rolled back first (CHAT-448)
-    purge::recover(&history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None })?;
-    drop(inspect);
-    let mut report = Report::default();
-
-    // 0. media in LFS: set up, or stop before a media file lands in the history (SYNC-019); a block of an older Shale gets the pictures and PDFs (SYNC-098)
-    tracing::info_span!("flow.git_sync.lfs_guard", peer = "git").in_scope(|| lfs::guard(git, vault).and_then(|()| if lfs::in_use(vault) { lfs::refresh_block(vault) } else { Ok(()) }))?;
-
-    // 1. commit everything (SYNC-006)
-    let commit_local = tracing::info_span!("flow.git_sync.commit_local", peer = "git").entered();
-    let held = opts.holding.as_ref().map(|h| holding::held(vault, h)).unwrap_or_default();
-    let mut add: Vec<OsString> = ["add", "-A", "--", ".", ":(exclude,glob)**/.shale-tmp-*", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json", ":(exclude).shale/media-hashes.json"].iter().map(OsString::from).collect();
-    add.extend(held.iter().map(|p| literal_exclude(p)));
-    let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
-    git.ok(vault, &add)?;
-    // SYNC-092: with a remote, a file that may hold personal data and was not checked is not committed
-    let has_remote = git.run(vault, args!["remote", "get-url", REMOTE])?.ok;
-    if has_remote {
-        let held_back = guard::findings(git, vault, &opts.private_folders, &guard::staged(git, vault)?, false);
-        guard::hold_back(git, vault, &held_back)?;
-        report.blocked = held_back;
-    }
-    let staged = git.ok(vault, args!["diff", "--cached", "--name-only", "-z"])?;
-    report.committed = staged.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).count();
-    if report.committed > 0 {
-        let msg = opts.message(&format!("Sync from {}: {} file(s)", opts.host, report.committed), history::Reason::Sync);
-        commit(git, vault, &ident, &["commit", "--quiet", "-m", &msg])?;
-    }
-    drop(commit_local);
-
-    // 2. with a remote: fetch, merge, push (SYNC-007), a few times if the remote moves on
-    if !has_remote {
-        return Ok(report);
-    }
-    report.remote = true;
-    let before = rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))?;
-    for attempt in 0..3 {
-        tracing::info_span!("flow.git_sync.fetch", peer = "remote").in_scope(|| git.ok(vault, args!["fetch", "--quiet", "--no-tags", REMOTE]))?;
-        if attempt == 0 {
-            branch = align_branch(git, vault, &branch)?;
-        }
-        let remote_ref = format!("refs/remotes/{REMOTE}/{branch}");
-        let remote_tip = rev(git, vault, &remote_ref)?;
-        let push_base = remote_tip.clone();
-        if let Some(theirs) = remote_tip.as_ref().filter(|t| rev(git, vault, "HEAD").ok().flatten().as_ref() != Some(*t)) {
-            // another device rewrote the history to remove deleted chat messages (CHAT-449)
-            let repo = history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
-            tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(&repo, opts, tree, before.as_deref(), theirs))?;
-        }
-        let local = rev(git, vault, "HEAD")?;
-        if let Some(theirs) = remote_tip {
-            if local.as_deref() != Some(theirs.as_str()) {
-                commit_clashes(git, vault, opts, &ident, &held, local.as_deref(), &theirs)?;
-                let local = rev(git, vault, "HEAD")?;
-                tracing::info_span!("flow.git_sync.integrate", peer = "git").in_scope(|| integrate(git, vault, opts, &ident, Heads { local: local.as_deref(), theirs: &theirs }, tree, &mut report))?;
-                // another machine may have set LFS up (SYNC-019)
-                tracing::info_span!("flow.git_sync.lfs_guard", peer = "git").in_scope(|| lfs::guard(git, vault))?;
-            }
-        }
-        if rev(git, vault, "HEAD")?.is_none() {
-            // an empty repository and an empty remote: nothing to push yet
-            return Ok(report);
-        }
-        // SYNC-092: what the push would send, checked for personal data; the files already committed are found here
-        let unpushed = guard::unpushed(git, vault, push_base.as_deref())?;
-        for f in guard::findings(git, vault, &opts.private_folders, &unpushed, true) {
-            if !report.blocked.iter().any(|b| b.path == f.path) {
-                report.blocked.push(f);
-            }
-        }
-        if !report.blocked.is_empty() {
-            return Ok(report);
-        }
-        // SYNC-021: the files first, so the pointers never reach the remote without them
-        if lfs::in_use(vault) {
-            tracing::info_span!("flow.git_sync.lfs_push", peer = "remote").in_scope(|| lfs::push(git, vault, &branch))?;
-        }
-        let spec = format!("refs/heads/{branch}:refs/heads/{branch}");
-        // SYNC-012: never forced
-        let push = tracing::info_span!("flow.git_sync.push", peer = "remote").in_scope(|| git.run(vault, args!["push", "--quiet", "--set-upstream", REMOTE, spec]))?;
-        if push.ok {
-            report.pushed = true;
-            return Ok(report);
-        }
-        let rejected = ["rejected", "fetch first", "non-fast-forward"].iter().any(|w| push.stderr.contains(w));
-        if !rejected || attempt == 2 {
-            return Err(format!("git push: {}", push.stderr));
-        }
-    }
-    Ok(report)
-}
-
-/// A held file (CHAT-443) that the remote changed too is committed now: a merge never overwrites an uncommitted file,
-/// and the file must not be lost or turned into a conflict copy later. Nothing else of the holding window ends.
-fn commit_clashes(git: &Git, vault: &Path, opts: &Options, ident: &[String], held: &[PathBuf], local: Option<&str>, theirs: &str) -> Result<(), String> {
-    if held.is_empty() {
-        return Ok(());
-    }
-    let changed = match local {
-        Some(l) => git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", l, theirs])?,
-        None => git.ok(vault, args!["ls-tree", "-r", "--name-only", "-z", theirs])?,
-    };
-    let names: Vec<String> = changed.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect();
-    let clash: Vec<&PathBuf> = held.iter().filter(|p| names.contains(&crate::vault::rel_to_string(p))).collect();
-    if clash.is_empty() {
-        return Ok(());
-    }
-    let mut add: Vec<OsString> = ["add", "-A", "--"].iter().map(OsString::from).collect();
-    add.extend(clash.iter().map(|p| OsString::from(format!(":(literal){}", crate::vault::rel_to_string(p)))));
-    let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
-    git.ok(vault, &add)?;
-    let msg = opts.message(&format!("Sync from {}: {} held file(s) the remote changed too", opts.host, clash.len()), history::Reason::Sync);
-    commit(git, vault, ident, &["commit", "--quiet", "-m", &msg])?;
-    Ok(())
 }
 
 /// `:(exclude,literal)path`: the pathspec that leaves one file out of an add.
@@ -677,152 +478,16 @@ pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -
     rev(git, vault, "HEAD")
 }
 
-fn commit(git: &Git, vault: &Path, ident: &[String], args: &[&str]) -> Result<Out, String> {
+pub(crate) fn commit(git: &Git, vault: &Path, ident: &[String], args: &[&str]) -> Result<Out, String> {
     let all: Vec<&OsStr> = ident.iter().map(OsStr::new).chain(args.iter().map(OsStr::new)).collect();
     git.ok(vault, &all)
 }
 
 /// The commit a ref points at, None if it does not exist (an unborn branch, a missing remote branch).
-fn rev(git: &Git, vault: &Path, r: &str) -> Result<Option<String>, String> {
+pub(crate) fn rev(git: &Git, vault: &Path, r: &str) -> Result<Option<String>, String> {
     let spec = format!("{r}^{{commit}}");
     let o = git.run(vault, args!["rev-parse", "--verify", "--quiet", spec])?;
     Ok(o.ok.then(|| o.text()))
-}
-
-/// A fresh repository connected to a remote whose branch has another name (`master` here,
-/// `main` there): follow the remote's default branch instead of pushing a second branch.
-fn align_branch(git: &Git, vault: &Path, branch: &str) -> Result<String, String> {
-    if rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))?.is_some() {
-        return Ok(branch.to_string());
-    }
-    let o = git.run(vault, args!["ls-remote", "--symref", REMOTE, "HEAD"])?;
-    let theirs = o.text().lines().find_map(|l| l.strip_prefix("ref: refs/heads/").and_then(|r| r.split('\t').next()).map(str::to_string));
-    let Some(theirs) = theirs.filter(|t| t != branch) else { return Ok(branch.to_string()) };
-    if rev(git, vault, &format!("refs/remotes/{REMOTE}/{theirs}"))?.is_none() || rev(git, vault, &format!("refs/heads/{theirs}"))?.is_some() {
-        return Ok(branch.to_string());
-    }
-    if rev(git, vault, "HEAD")?.is_none() {
-        git.ok(vault, args!["symbolic-ref", "HEAD", format!("refs/heads/{theirs}")])?;
-    } else {
-        git.ok(vault, args!["branch", "-m", branch, &theirs])?;
-    }
-    Ok(theirs)
-}
-
-/// The two sides of an integration: our commit (None: no commits yet) and the remote's.
-#[derive(Clone, Copy)]
-struct Heads<'a> {
-    local: Option<&'a str>,
-    theirs: &'a str,
-}
-
-/// Bring the remote commit `theirs` into HEAD: fast-forward or merge, conflicts as copies.
-fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: Heads, tree: &TreeLock, report: &mut Report) -> Result<(), String> {
-    let Heads { local, theirs } = heads;
-    if let Some(l) = local {
-        if git.run(vault, args!["merge-base", "--is-ancestor", theirs, l])?.ok {
-            return Ok(()); // the remote is behind: just push
-        }
-    }
-    let _tree = tree.hold();
-    let fast = match local {
-        None => true,
-        Some(l) => git.run(vault, args!["merge-base", "--is-ancestor", l, theirs])?.ok,
-    };
-    if fast {
-        tracing::info_span!("flow.git_sync.fast_forward", peer = "git").in_scope(|| git.ok(vault, args!["merge", "--ff-only", "--quiet", theirs]))?;
-    } else {
-        let msg = opts.message(&format!("Sync from {}: merge", opts.host), history::Reason::Merge);
-        let all: Vec<&OsStr> = ident.iter().map(OsStr::new).chain(["merge", "--no-ff", "--no-edit", "--quiet", "--allow-unrelated-histories", "-m", msg.as_str(), theirs].into_iter().map(OsStr::new)).collect();
-        let m = tracing::info_span!("flow.git_sync.merge", peer = "git").in_scope(|| git.run(vault, &all))?;
-        if !m.ok {
-            let in_merge = vault.join(git.ok(vault, args!["rev-parse", "--git-path", "MERGE_HEAD"])?.text()).exists();
-            if !in_merge {
-                // refused before touching anything (e.g. a changed file it would overwrite)
-                return Err(format!("git merge: {}", m.stderr));
-            }
-            if let Err(e) = tracing::info_span!("flow.git_sync.resolve", peer = "git").in_scope(|| resolve(git, vault, opts, ident, report)) {
-                let _ = git.run(vault, args!["merge", "--abort"]);
-                return Err(format!("{e} (the merge was undone; local changes are in the last commit)"));
-            }
-        }
-    }
-    let new = rev(git, vault, "HEAD")?.ok_or("HEAD vanished after merging")?;
-    let changed = match local {
-        Some(l) => git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", l, &new])?,
-        None => git.ok(vault, args!["ls-tree", "-r", "--name-only", "-z", &new])?,
-    };
-    report.changed = changed.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| PathBuf::from(String::from_utf8_lossy(s).into_owned())).collect();
-    Ok(())
-}
-
-/// Resolve every conflicted path without markers (SYNC-008…SYNC-010) and commit the merge.
-fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &mut Report) -> Result<(), String> {
-    // path → stage → (mode, blob)
-    let mut unmerged: BTreeMap<String, BTreeMap<u8, (String, String)>> = BTreeMap::new();
-    let ls = git.ok(vault, args!["ls-files", "--unmerged", "-z"])?;
-    for entry in ls.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()) {
-        let entry = String::from_utf8_lossy(entry);
-        let (meta, path) = entry.split_once('\t').ok_or("unexpected git ls-files output")?;
-        let mut it = meta.split(' ');
-        let (mode, blob, stage) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next().unwrap_or(""));
-        let stage: u8 = stage.parse().map_err(|_| "unexpected git ls-files output")?;
-        unmerged.entry(path.to_string()).or_default().insert(stage, (mode.to_string(), blob.to_string()));
-    }
-    if unmerged.is_empty() {
-        return Err("git merge failed without conflicts".into());
-    }
-    let mut taken: Vec<PathBuf> = vec![];
-    let mut add: Vec<String> = vec![];
-    for (path, stages) in &unmerged {
-        if stages.values().any(|(mode, _)| !mode.starts_with("100")) {
-            return Err(format!("“{path}” is a link or submodule in conflict; resolve it with git"));
-        }
-        let blob = |s: u8| -> Result<Option<Vec<u8>>, String> {
-            match stages.get(&s) {
-                Some((_, b)) => Ok(Some(git.ok(vault, args!["cat-file", "blob", b])?.stdout)),
-                None => Ok(None),
-            }
-        };
-        let (ours, theirs) = (blob(2)?, blob(3)?);
-        // a link in the way (also in a folder of the path) is never written through (SEC-047)
-        let abs = crate::vault::write_path(vault, &vault.join(path)).map_err(|e| e.to_string())?;
-        match (ours, theirs) {
-            (Some(o), Some(t)) => {
-                if path == STATE_PATH {
-                    crate::fsutil::write_atomic_in(vault, &abs, &o).map_err(|e| e.to_string())?;
-                } else {
-                    // a pointer whose file this repository holds is written as the file, so a
-                    // copy of an LFS file is playable and goes back into LFS (SYNC-022)
-                    crate::fsutil::write_atomic_in(vault, &abs, &lfs::expand(git, vault, t.clone())).map_err(|e| e.to_string())?;
-                    if o != t {
-                        let copy = conflict_name(Path::new(path), &opts.stamp, |p| std::fs::symlink_metadata(vault.join(p)).is_ok() || taken.iter().any(|x| x == p));
-                        let copy_abs = crate::vault::write_path(vault, &vault.join(&copy)).map_err(|e| e.to_string())?;
-                        crate::fsutil::write_atomic_in(vault, &copy_abs, &lfs::expand(git, vault, o)).map_err(|e| e.to_string())?;
-                        add.push(copy.to_string_lossy().into_owned());
-                        report.conflicts.push((PathBuf::from(path), copy.clone()));
-                        taken.push(copy);
-                    }
-                }
-            }
-            // one side deleted it, the other changed it: keep the changed version
-            (Some(c), None) | (None, Some(c)) => crate::fsutil::write_atomic_in(vault, &abs, &c).map_err(|e| e.to_string())?,
-            // both deleted (renamed apart): nothing to keep at this path
-            (None, None) => {
-                git.ok(vault, args!["rm", "--quiet", "--cached", "--ignore-unmatch", "--", format!(":(literal){path}")])?;
-                continue;
-            }
-        }
-        add.push(path.clone());
-    }
-    let specs: Vec<String> = add.iter().map(|p| format!(":(literal){p}")).collect();
-    let mut a: Vec<&OsStr> = vec![OsStr::new("add"), OsStr::new("--")];
-    a.extend(specs.iter().map(OsStr::new));
-    git.ok(vault, &a)?;
-    let n = report.conflicts.len();
-    let msg = opts.message(&format!("Sync from {}: merge, {n} conflict copy/copies", opts.host), history::Reason::Merge);
-    commit(git, vault, ident, &["commit", "--quiet", "-m", &msg])?;
-    Ok(())
 }
 
 /// `dir/Name (conflict 2026-11-14 1530).md`; `.excalidraw.md` stays whole; a taken name gets
@@ -947,15 +612,9 @@ pub(crate) mod askpass_channel_tests;
 #[cfg(test)]
 mod credentials_tests;
 #[cfg(test)]
-mod decisions_tests;
-#[cfg(test)]
 mod detect_tests;
 #[cfg(test)]
-mod guard_tests;
-#[cfg(test)]
-mod holding_tests;
-#[cfg(test)]
-mod ignore_tests;
+pub(crate) mod ignore_tests;
 #[cfg(all(test, unix))]
 mod install_tests;
 #[cfg(all(test, unix))]
@@ -969,4 +628,4 @@ mod sources_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(all(test, unix))]
-mod trust_tests;
+pub(crate) mod trust_tests;

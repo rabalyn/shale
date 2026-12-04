@@ -1,7 +1,8 @@
 //! The push check against real git and a real bare remote (#836, SYNC-092, SYNC-095, SYNC-096, ZAM-082).
 
-use super::tests::{write, Env};
-use super::*;
+use crate::git::tests::{write, Env};
+use crate::git::*;
+use crate::gitsync::{connect, sync, Report};
 use std::path::Path;
 
 fn opts(env: &Env) -> Options {

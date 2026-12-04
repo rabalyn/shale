@@ -148,7 +148,7 @@ mod real {
         }
         let env = Env::new("confine-local-remote");
         let remote = env.bare();
-        let vault = env.vault("vault", &remote);
+        let vault = env.repo_with_origin("vault", &remote);
         write(&vault, "Note.md", "text\n");
         env.git(&vault, &["add", "-A"]);
         env.git(&vault, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "x"]);

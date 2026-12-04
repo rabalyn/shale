@@ -6,7 +6,8 @@
 use super::ShaleApp;
 use crate::busy::{self, Key};
 use crate::git::purge::{self, Assessment, Consent, Outcome};
-use crate::git::{self, history, Git, Options, TreeLock};
+use crate::git::{history, Git, Options, TreeLock};
+use crate::gitsync;
 use eframe::egui;
 use std::path::Path;
 use std::sync::mpsc::TryRecvError;
@@ -52,7 +53,7 @@ pub(crate) fn run_job(git: &Git, root: &Path, history_root: &Path, opts: &Option
     }
     let repo = history::locate(git, root, history_root)?;
     if confirmed {
-        git::sync(git, root, opts, tree)?;
+        gitsync::sync(git, root, opts, tree)?;
     }
     let consent = match (confirmed, purge::assess(&repo, &reds)?.tip) {
         (true, Some(tip)) => Consent::Given { tip },

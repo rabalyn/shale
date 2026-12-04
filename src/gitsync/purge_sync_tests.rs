@@ -1,5 +1,5 @@
 //! Taking deleted chat messages out of the history (the core's purge, `git::purge`, with the chat rules of the
-//! redaction registry, EXT-092), against real `git` and local bare repositories only
+//! redaction registry, EXT-092; the git sync add-on's cycle carries the rewrite to the other device), against real `git` and local bare repositories only
 //! (CHAT-446…CHAT-449). Two clones of one bare repository are two devices.
 
 use crate::git::history::{self, Reason, Request};
@@ -22,7 +22,7 @@ fn head() -> &'static str {
 
 /// The note: hello, and the message of `EVENT` with its picture (the secret or the mark of a deleted one).
 fn note(body: &str) -> String {
-    format!("{}\n*09:13*\n\n{body} ^{}\n", head(), super::render::anchor(EVENT))
+    format!("{}\n*09:13*\n\n{body} ^{}\n", head(), anchor(EVENT))
 }
 
 fn secret_note() -> String {
@@ -56,9 +56,9 @@ fn run_ok(repo: &history::Repo, env: &Env, reds: &[Redaction], consent: &Consent
 #[test]
 fn a_deleted_message_is_replaced_in_every_version_of_its_note_and_its_files_are_dropped() {
     let text = secret_note();
-    let done = super::follow::redact_text(&text, EVENT).expect("the block is found in the layout the archive writes");
+    let done = crate::note_rules::redact(&text, EVENT).expect("the block is found in the layout the archive writes");
     assert!(done.contains("*Message deleted*") && !done.contains("hunter2") && !done.contains(PIC) && done.contains("hello"), "{done}");
-    assert_eq!(super::follow::redact_text(&done, EVENT), None, "a second time changes nothing");
+    assert_eq!(crate::note_rules::redact(&done, EVENT), None, "a second time changes nothing");
 }
 
 // spec: CHAT-446
@@ -324,7 +324,7 @@ const OTHER: &str = "Chat/ada-x/Dev/2026-11/Dev 2026-11-28.md";
 
 /// A note of another day with a reply that quotes the message (the link carries its block id).
 fn reply_note() -> String {
-    format!("{}\n> ↩ **Ben**: [[Dev 2026-11-27#^{}|The password is hunter2]]\n\nthanks ^m-0000000000000009\n", head(), super::render::anchor(EVENT))
+    format!("{}\n> ↩ **Ben**: [[Dev 2026-11-27#^{}|The password is hunter2]]\n\nthanks ^m-0000000000000009\n", head(), anchor(EVENT))
 }
 
 // spec: CHAT-444, CHAT-446
@@ -483,4 +483,9 @@ fn sec_032_chat_444_a_file_below_the_addons_folder_may_be_removed_by_a_redaction
     let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec!["Quellen/Chat/data/b.png".into(), file.into()] };
     scrub_tree(&vault, &[r]).unwrap();
     assert!(!vault.join("Quellen/Chat/data/b.png").exists());
+}
+
+/// The block id of a chat message, as the archive writes it (`m-` and 16 hex digits of the event id's hash).
+fn anchor(event_id: &str) -> String {
+    format!("m-{:016x}", crate::digest::fnv(event_id))
 }

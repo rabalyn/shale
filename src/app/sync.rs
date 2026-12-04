@@ -4,12 +4,10 @@
 use super::lfs_convert::LFS_CONVERT;
 use super::{muted, ShaleApp};
 use crate::busy::{self, Key};
-use crate::drawing::DrawingDoc;
-use crate::git::host::diagnose;
-use crate::git::host::test_sync::{self, Problem};
-use crate::git::{self, lfs, Git, Report, TreeGuard, TreeLock};
+use crate::git::host::test_sync;
+use crate::git::{self, lfs, Git, TreeGuard, TreeLock};
+use crate::gitsync::{self, Report};
 use crate::theme;
-use crate::vault::rel_to_string;
 use crate::vault_state::LfsDownload;
 use eframe::egui::{self, Ui};
 use std::collections::VecDeque;
@@ -17,9 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
-/// The git sync as a task (JOB-003): it cannot be stopped, because a sync that ends between its
-/// commit and its merge or push would leave the repository half way (JOB-011).
-pub(crate) const GIT_SYNC: Key = Key::new("git-sync");
+pub(crate) use crate::gitsync::schedule::GIT_SYNC;
 
 /// "Store pictures, PDFs and media with Git LFS" as a task; like the sync, it is not stopped half way.
 pub(crate) const LFS_SETUP: Key = Key::new("git-lfs-setup");
@@ -43,12 +39,12 @@ pub struct SyncState {
     /// The managed git and the choice of git (SYNC-023…SYNC-029).
     pub managed: crate::git::install_ui::ManagedState,
     /// A running sync: its vault and where its result arrives.
-    job: Option<(PathBuf, busy::Job<Result<Report, String>>)>,
+    pub(crate) job: Option<(PathBuf, busy::Job<Result<Report, String>>)>,
     /// Held by the job while it changes files in the vault, and by the window while it writes
     /// notes (SYNC-013).
     pub tree: TreeLock,
     /// The "could not wait for the sync" message was shown and nothing was saved since.
-    tree_told: bool,
+    pub(crate) tree_told: bool,
     /// When the last sync started (None = sync as soon as possible).
     pub(crate) last_start: Option<Instant>,
     /// The last result: (local time, summary or error).
@@ -56,13 +52,13 @@ pub struct SyncState {
     /// Is git-lfs installed, does this vault store media with it (SYNC-016).
     pub lfs: lfs::Status,
     /// A running "Store pictures, PDFs and media with Git LFS": its vault and where its result arrives (SYNC-017).
-    lfs_job: Option<(PathBuf, busy::Job<Result<usize, String>>)>,
+    pub(crate) lfs_job: Option<(PathBuf, busy::Job<Result<usize, String>>)>,
     /// The running LFS download (SYNC-020); one at a time, the others wait in `pulls`.
     pull: Option<PullJob>,
     /// Files asked for while a download runs (absolute paths); None: the whole vault.
-    pulls: VecDeque<Option<PathBuf>>,
+    pub(crate) pulls: VecDeque<Option<PathBuf>>,
     /// `git --version`, looked up once (None inside = git is missing).
-    git_version: Option<Option<String>>,
+    pub(crate) git_version: Option<Option<String>>,
     /// What the cheap checks found when the last sync failed for an SSH key (SYNC-077): written by the
     /// sync job, read where the error is shown.
     pub(crate) facts: std::sync::Arc<std::sync::Mutex<crate::git::host::diagnose::Facts>>,
@@ -76,7 +72,7 @@ pub struct SyncState {
     pub remote: Option<String>,
     /// How many media files the open vault links from outside it, counted from the index once for
     /// each state of it, with that state (its number and generation): the note in the settings (MEDIA-023).
-    outside_media: Option<((u64, u64), usize)>,
+    pub(crate) outside_media: Option<((u64, u64), usize)>,
     /// The open vault has a repository of its own that nobody was asked about: no sync before the
     /// answer (SYNC-076).
     pub(crate) repo_ask: Option<super::git_ask::RepoAsk>,
@@ -319,211 +315,7 @@ impl ShaleApp {
         if self.lfs_job_done(ctx) || self.lfs_convert_tick(ctx) {
             return;
         }
-        if let Some((root, rx)) = &self.sync.job {
-            let r = match rx.try_recv() {
-                Ok(r) => r.unwrap_or_else(|_| Err("the sync stopped with an internal error".into())),
-                Err(TryRecvError::Empty) => {
-                    ctx.request_repaint_after(Duration::from_millis(200));
-                    return;
-                }
-                Err(TryRecvError::Disconnected) => Err("the sync stopped unexpectedly".into()),
-            };
-            let root = root.clone();
-            self.sync.job = None;
-            self.remote_sync_done(&r);
-            self.after_sync(&root, r);
-            return;
-        }
-        if !self.persist_config || !self.vdata.settings.sync.enabled || self.sync.repo_ask.is_some() {
-            return;
-        }
-        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
-        let interval = self.vdata.settings.sync.interval();
-        if self.sync.last_start.is_some_and(|t| t.elapsed() < interval) {
-            ctx.request_repaint_after(interval.saturating_sub(self.sync.last_start.map(|t| t.elapsed()).unwrap_or_default()).max(Duration::from_secs(1)));
-            return;
-        }
-        if !git::uses_repo(&root) || self.git_version().is_none() {
-            self.sync.last_start = Some(Instant::now());
-            return;
-        }
-        self.start_sync();
-    }
-
-    /// What a failed sync says in plain words (SYNC-077…SYNC-081); None when git's own message is all there is.
-    pub(crate) fn sync_problem(&self, error: &str) -> Option<Problem> {
-        let facts = self.sync.facts.lock().map(|f| *f).unwrap_or_default();
-        Some(diagnose::diagnose(error, &facts)).filter(|p| !matches!(p, Problem::Other(_)))
-    }
-
-    /// Save everything, then sync in the background.
-    pub(crate) fn start_sync(&mut self) {
-        let git = self.sync.git.clone();
-        self.start_sync_with(git);
-    }
-
-    /// Like [`start_sync`](Self::start_sync) with this git (the wizard's test sync trusts a new SSH
-    /// host once, SYNC-058). False: nothing started (another job runs, or there is no vault).
-    pub(crate) fn start_sync_with(&mut self, git: Git) -> bool {
-        // the syncs of a vault wait for the move of its source folders, an interrupted one included (ADDON-023)
-        if self.addons_move.running() || self.vault.as_ref().is_some_and(|v| crate::addons::migrate::journal::interrupted(&v.root)) {
-            return false;
-        }
-        // a snapshot and the sync never run on the repository at once (SYNC-035)
-        if self.sync.running() || self.sync.lfs_job.is_some() || self.history.busy() || self.sync.repo_ask.is_some() || self.sync.purge.running() {
-            return false;
-        }
-        // `import files` or `vault check` from the command line holds the vault lock exclusive: the timer and the
-        // wizard try again on the next frame, the button says why nothing started (CLI-035)
-        if self.remote_changes_vault() {
-            return false;
-        }
-        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return false };
-        self.sync.last_start = Some(Instant::now());
-        self.flush_all();
-        self.remember_open_files();
-        self.save_config();
-        let opts = self.sync_options();
-        let tree = self.sync.tree.clone();
-        let ctx = self.ctx.clone();
-        let job_root = root.clone();
-        let (facts, home) = (self.sync.facts.clone(), self.sync.setup.home().unwrap_or_default());
-        // the window's own lock on the vault, converted for the sync and back (CLI-013)
-        let vault_lock = self.vault_lock.as_ref().and_then(|l| l.handle().ok());
-        let job = self.busy.spawn(
-            GIT_SYNC,
-            "Syncing with git…",
-            move || {
-                let exclusive = match vault_lock.as_ref().map(|l| l.convert(false)) {
-                    Some(Ok(false)) => return Err("Another Shale command holds this vault; try again in a moment.".to_string()),
-                    Some(Err(e)) => return Err(format!("The lock of the vault could not be taken: {e}")),
-                    held => held.is_some(),
-                };
-                // a failed sign-in with an SSH key is looked at here, off the frame (SYNC-077)
-                let r = git::sync(&git, &job_root, &opts, &tree);
-                if let Some(l) = vault_lock.as_ref().filter(|_| exclusive) {
-                    // (a failure to take the shared lock back is not the sync's)
-                    let _ = l.convert(true);
-                }
-                let found = match &r {
-                    Err(e) => diagnose::gather(&git, &job_root, &home, e),
-                    Ok(_) => Default::default(),
-                };
-                if let Ok(mut f) = facts.lock() {
-                    *f = found;
-                }
-                r
-            },
-            move || {
-                if let Some(c) = ctx {
-                    c.request_repaint();
-                }
-            },
-        );
-        self.sync.job = job.map(|j| (root, j));
-        self.sync.job.is_some()
-    }
-
-    /// Bring buffers in line with what the sync changed (SYNC-013) and tell the user (SYNC-014).
-    pub(crate) fn after_sync(&mut self, root: &Path, r: Result<Report, String>) {
-        let when = {
-            let (_, sod) = crate::time::utc_to_local(crate::time::now());
-            crate::time::hhmm(sod)
-        };
-        let report = match r {
-            Ok(rep) => rep,
-            Err(e) => {
-                let repeated = matches!(&self.sync.last, Some((_, Err(old))) if *old == e);
-                if !repeated {
-                    self.toast(format!("Git sync failed: {}", self.sync_problem(&e).map_or(e.clone(), |p| p.words())));
-                }
-                self.sync.last = Some((when, Err(e)));
-                return;
-            }
-        };
-        self.sync.last = Some((when, Ok(report.summary())));
-        let newly_blocked = !report.blocked.is_empty() && self.sync.last_report.as_ref().is_none_or(|r| r.blocked != report.blocked);
-        self.sync.last_report = Some(report.clone());
-        if newly_blocked {
-            self.toast(format!("Git sync: {} file(s) may hold personal data and wait for your check before the push (Settings → Sync)", report.blocked.len()));
-        }
-        self.refresh_lfs();
-        if lfs::pull_after_sync(&self.vdata.settings.sync.lfs_download, root) && self.vault.as_ref().map(|v| v.root.as_path()) == Some(root) {
-            self.sync.pulls.push_back(None);
-        }
-        if self.vault.as_ref().map(|v| v.root.as_path()) != Some(root) {
-            return; // another vault was opened meanwhile
-        }
-        self.sync.remote = self.vault.as_ref().and_then(|v| git::remote_url(&self.sync.git, &v.root)).map(|u| git::hide_passwords(&u));
-        let mut copies: Vec<PathBuf> = vec![];
-        let mut failures: Vec<String> = vec![];
-        for rel in &report.changed {
-            if rel == Path::new(".shale").join(crate::vault_state::SETTINGS_FILE).as_path() {
-                if let Some(p) = self.vdata.reload_settings() {
-                    failures.push(p);
-                }
-                continue;
-            }
-            let abs = root.join(rel);
-            // edited while the sync ran: the buffer goes to a conflict copy, never over the file
-            let note_copy = match self.notes.get(rel) {
-                Some(doc) if doc.dirty => Some(doc.text.clone().into_bytes()),
-                _ => None,
-            };
-            let drawing_copy = match self.drawings.get(rel) {
-                Some(d) if d.dirty => d.file_text().ok().map(String::into_bytes),
-                _ => None,
-            };
-            let mut keep_buffer = false;
-            if let Some(bytes) = note_copy.or(drawing_copy) {
-                match crate::vault::write_conflict_copy(root, rel, &bytes) {
-                    Ok(copy) => copies.push(copy),
-                    Err(e) => {
-                        failures.push(format!("Could not save your edits of “{}” as a copy: {e}", rel_to_string(rel)));
-                        keep_buffer = true;
-                    }
-                }
-            }
-            if keep_buffer {
-                continue;
-            }
-            let text = match crate::fsutil::read_to_string(&abs) {
-                Ok(t) => t,
-                Err(e) => {
-                    // read-only with the reason, never an empty buffer (DATA-008)
-                    if let Some(doc) = self.notes.get_mut(rel) {
-                        doc.reload(String::new(), Some(e.to_string()));
-                    }
-                    continue;
-                }
-            };
-            if let Some(doc) = self.notes.get_mut(rel) {
-                doc.reload(text, None);
-            } else if self.drawings.contains_key(rel) {
-                let d = DrawingDoc::new(rel.clone(), &text);
-                self.scenes.put(rel, d.scene.clone());
-                self.drawings.insert(rel.clone(), d);
-            }
-        }
-        if let Some(v) = self.vault.as_mut() {
-            v.rescan();
-        }
-        self.rescan();
-        let incoming = report.changed.len().saturating_sub(report.conflicts.len());
-        let mut msg = vec![];
-        if incoming > 0 {
-            msg.push(format!("{incoming} file(s) updated from the remote"));
-        }
-        let all_copies: Vec<String> = report.conflicts.iter().map(|(_, c)| c).chain(copies.iter()).map(|c| rel_to_string(c)).collect();
-        if !all_copies.is_empty() {
-            msg.push(format!("both versions kept, see {}", all_copies.join(", ")));
-        }
-        if !msg.is_empty() {
-            self.toast(format!("Git sync: {}", msg.join("; ")));
-        }
-        for f in failures {
-            self.toast(f);
-        }
+        self.git_sync_tick(ctx);
     }
 
     /// How many media files the notes of the open vault link from outside the vault (each link
@@ -626,7 +418,7 @@ impl ShaleApp {
                         // the versions kept on this computer move into the vault first: a job (SYNC-072)
                         self.start_join(root.clone(), url);
                     } else {
-                        match git::connect(&self.sync.git, &root, &url) {
+                        match gitsync::connect(&self.sync.git, &root, &url) {
                             Ok(()) => {
                                 self.sync.remote = Some(url);
                                 self.sync.last_start = None;
@@ -813,7 +605,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        git::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
         let mut app = app_on(&v);
         app.persist_config = true;
         let ctx = egui::Context::default();
@@ -863,13 +655,13 @@ mod tests {
         let b = root.join("b");
         for v in [&a, &b] {
             std::fs::create_dir_all(v).unwrap();
-            git::connect(&git, v, remote.to_str().unwrap()).unwrap();
+            gitsync::connect(&git, v, remote.to_str().unwrap()).unwrap();
         }
         crate::fsutil::write_atomic(&a.join("Clean.md"), b"base\n").unwrap();
         crate::fsutil::write_atomic(&a.join("Busy.md"), b"base\n").unwrap();
         let busy = TreeLock::default();
         let opts = git::Options { host: "a".into(), stamp: "2026-11-14 1200".into(), ..Default::default() };
-        git::sync(&git, &a, &opts, &busy).unwrap();
+        gitsync::sync(&git, &a, &opts, &busy).unwrap();
 
         let mut app = app_on(&b);
         app.start_sync();
@@ -882,10 +674,10 @@ mod tests {
         // the other machine changes both notes
         crate::fsutil::write_atomic(&a.join("Clean.md"), b"remote clean\n").unwrap();
         crate::fsutil::write_atomic(&a.join("Busy.md"), b"remote busy\n").unwrap();
-        git::sync(&git, &a, &opts, &busy).unwrap();
+        gitsync::sync(&git, &a, &opts, &busy).unwrap();
 
         // a sync whose result arrives while "Busy.md" has unsaved edits
-        let rep = git::sync(&git, &b, &opts, &busy).unwrap();
+        let rep = gitsync::sync(&git, &b, &opts, &busy).unwrap();
         let doc = app.notes.get_mut(Path::new("Busy.md")).unwrap();
         doc.text = "typed during the sync\n".into();
         doc.dirty = true;
@@ -904,7 +696,7 @@ mod tests {
         // the copy reaches the other machine with the next sync
         app.start_sync();
         wait(&mut app);
-        git::sync(&git, &a, &opts, &busy).unwrap();
+        gitsync::sync(&git, &a, &opts, &busy).unwrap();
         assert_eq!(crate::fsutil::read_to_string(a.join(&copies[0])).unwrap(), "typed during the sync\n");
     }
 
@@ -919,18 +711,18 @@ mod tests {
         let (a, b) = (root.join("a"), root.join("b"));
         for v in [&a, &b] {
             std::fs::create_dir_all(v).unwrap();
-            git::connect(&git, v, remote.to_str().unwrap()).unwrap();
+            gitsync::connect(&git, v, remote.to_str().unwrap()).unwrap();
         }
         crate::fsutil::write_atomic(&a.join("N.md"), b"base\n").unwrap();
         let busy = TreeLock::default();
         let opts = git::Options { host: "a".into(), stamp: "2026-11-14 1200".into(), ..Default::default() };
-        git::sync(&git, &a, &opts, &busy).unwrap();
+        gitsync::sync(&git, &a, &opts, &busy).unwrap();
         let mut app = app_on(&b);
         app.start_sync();
         wait(&mut app);
         app.open(Path::new("N.md"), false);
         crate::fsutil::write_atomic(&a.join("N.md"), b"remote edit\n").unwrap();
-        git::sync(&git, &a, &opts, &busy).unwrap();
+        gitsync::sync(&git, &a, &opts, &busy).unwrap();
 
         // typing, then the pull lands in the folder (the sync result is not collected yet) and
         // the autosave of the buffer runs first
@@ -938,7 +730,7 @@ mod tests {
         doc.text = "typed edit\n".into();
         doc.dirty = true;
         doc.last_edit = Instant::now() - Duration::from_secs(5);
-        let rep = git::sync(&git, &b, &opts, &busy).unwrap();
+        let rep = gitsync::sync(&git, &b, &opts, &busy).unwrap();
         app.autosave();
         assert_eq!(crate::fsutil::read_to_string(b.join("N.md")).unwrap(), "remote edit\n", "the pulled file is not overwritten");
         let copies: Vec<_> = std::fs::read_dir(&b).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("N (conflict ")).collect();
@@ -1083,7 +875,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        git::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
         crate::fsutil::write_atomic(&v.join("Note.md"), b"hi\n").unwrap();
         let mut app = app_on(&v);
         let mut h = H { ctx: egui::Context::default(), t: 0.0 };
@@ -1117,7 +909,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        git::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
         // the commit of the sync waits in a hook until the test opens the gate, so the sync runs as long as the test wants
         let hooks = root.join("hooks");
         std::fs::create_dir_all(&hooks).unwrap();
@@ -1211,7 +1003,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        git::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
         let data = root.join("data");
         let mut app = app_on(&v);
         app.vault_lock = Some(VaultLock::acquire(&data, &v, true, None).unwrap().unwrap());
@@ -1300,7 +1092,7 @@ mod tests {
         assert!(std::process::Command::new("git").arg("-C").arg(&v).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
         git::known::trust(&v).unwrap();
         crate::fsutil::write_atomic(&v.join("Song.mp3"), &[200u8; 50]).unwrap();
-        git::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
         let mut app = app_on(&v);
         app.sync.git = git.clone();
         app.start_sync();
@@ -1339,7 +1131,7 @@ mod tests {
         for old in ["Photo.png", "Plan.pdf"] {
             std::fs::File::options().write(true).open(v.join(old)).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000)).unwrap();
         }
-        git::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
         let mut app = app_on(&v);
         app.sync.git = git.clone();
         app.start_sync();
@@ -1434,12 +1226,12 @@ mod tests {
         let (a, b) = (root.join("a"), root.join("b"));
         for v in [&a, &b] {
             std::fs::create_dir_all(v).unwrap();
-            git::connect(&git, v, remote.to_str().unwrap()).unwrap();
+            gitsync::connect(&git, v, remote.to_str().unwrap()).unwrap();
         }
         let song = vec![77u8; 3000];
         crate::fsutil::write_atomic(&a.join("Song.mp3"), &song).unwrap();
         let opts = git::Options { host: "a".into(), stamp: "2026-11-14 1200".into(), ..Default::default() };
-        git::sync(&git, &a, &opts, &TreeLock::default()).unwrap();
+        gitsync::sync(&git, &a, &opts, &TreeLock::default()).unwrap();
         let mut app = app_on(&b);
         app.sync.git = git.clone();
         app.start_sync();

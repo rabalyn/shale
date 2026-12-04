@@ -5,6 +5,7 @@ use super::vault_load::After;
 use super::{Options, ShaleApp};
 use crate::config::testing::TestConfig;
 use crate::git;
+use crate::gitsync;
 use crate::ui_test_support::Headless;
 use eframe::egui::{Event, Key, Modifiers, PointerButton};
 use std::path::PathBuf;
@@ -44,7 +45,7 @@ impl W {
         let remote = base.join("remote.git");
         std::fs::create_dir_all(&remote).unwrap();
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
-        git::connect(&git, &base.join("made"), remote.to_str().unwrap()).unwrap();
+        gitsync::connect(&git, &base.join("made"), remote.to_str().unwrap()).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: None, view: None, keys: None }, false);
         app.persist_config = true;
         let mut w = W { app, hl: Headless::new(), base, _cfg: cfg };

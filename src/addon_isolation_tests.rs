@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 ///   the `.ics` store and the month, week and day views are core.
 /// - git itself (`git`: running git, file history, ignore rules, LFS, the lock, credentials, trust,
 ///   install and detect, the hosts' API, the history purge) is core (EXT-070); the git sync add-on
-///   (`gitsync`: the wizard, move in and out) stands on it (EXT-071, EXT-093).
+///   (`gitsync`: the sync cycle, its schedule and action, the wizard, move in and out) stands on it (EXT-071, EXT-093).
 /// - Typst (`pdf::typst`) and the LaTeX templates (`pdf::tex`) are the engines; the PDF export
 ///   around them is core.
 const ADDONS: &[(&str, &[&str])] = &[

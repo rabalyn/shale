@@ -1,7 +1,7 @@
 //! The last step of the wizard (SYNC-057, SYNC-058): what the remote holds before the first sync,
 //! and the result of the test sync in plain words.
 
-use crate::git::{Git, Report, REMOTE};
+use crate::git::{Git, REMOTE};
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -202,28 +202,5 @@ impl Problem {
     /// The case whose words these are (the wizard hands words on as text): None for any other text.
     pub fn from_words(text: &str) -> Option<Problem> {
         FIXED.iter().find(|p| p.words() == text).cloned()
-    }
-}
-
-/// The success text: what the first sync did.
-pub fn worked(report: &Report) -> String {
-    let mut parts = vec![];
-    if report.committed > 0 {
-        parts.push(format!("{} note(s) were saved to the history", report.committed));
-    }
-    let incoming = report.changed.len().saturating_sub(report.conflicts.len());
-    if incoming > 0 {
-        parts.push(format!("{incoming} file(s) were downloaded"));
-    }
-    if !report.conflicts.is_empty() {
-        parts.push(format!("{} note(s) were different in both places, so both versions were kept", report.conflicts.len()));
-    }
-    if report.pushed {
-        parts.push("your notes are on the server".into());
-    }
-    if parts.is_empty() {
-        "It worked: this vault and the server are the same.".into()
-    } else {
-        format!("It worked: {}.", parts.join("; "))
     }
 }

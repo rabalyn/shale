@@ -1,15 +1,15 @@
 //! Tests of the file history engine, against real `git` in temporary folders.
 
 use super::*;
-use crate::git::tests::{read, write, Env};
+use crate::git::tests::{write, Env};
 use std::fs;
 
 const WAIT: Duration = Duration::from_secs(5);
 
-struct H {
-    env: Env,
-    vault: PathBuf,
-    root: PathBuf,
+pub(crate) struct H {
+    pub(crate) env: Env,
+    pub(crate) vault: PathBuf,
+    pub(crate) root: PathBuf,
 }
 
 /// A vault without `.git` and an empty history folder.
@@ -22,38 +22,38 @@ fn setup(tag: &str) -> H {
 
 impl H {
     /// The repository, made and empty: the first snapshot is not the start of a history.
-    fn repo(&self) -> Repo {
+    pub(crate) fn repo(&self) -> Repo {
         let repo = self.locate_only();
         ensure(&repo).unwrap();
         repo
     }
 
     /// The repository as `locate` says it: nothing is made yet.
-    fn locate_only(&self) -> Repo {
+    pub(crate) fn locate_only(&self) -> Repo {
         locate(&self.env.git, &self.vault, &self.root).unwrap()
     }
 
-    fn opts(&self) -> Options {
+    pub(crate) fn opts(&self) -> Options {
         self.env.opts("laptop")
     }
 
-    fn snap(&self, repo: &Repo, reason: Reason, paths: &[&str]) -> Outcome {
+    pub(crate) fn snap(&self, repo: &Repo, reason: Reason, paths: &[&str]) -> Outcome {
         snapshot(repo, &self.opts(), &Request::new(reason, paths.iter().map(PathBuf::from).collect()), &TreeLock::default(), WAIT).unwrap()
     }
 
     /// The messages of the history, newest first.
-    fn messages(&self, repo: &Repo) -> Vec<String> {
+    pub(crate) fn messages(&self, repo: &Repo) -> Vec<String> {
         let o = repo.run(&osv!["log", "-z", "--format=%B"]).unwrap();
         String::from_utf8_lossy(&o.stdout).split('\0').filter(|m| !m.trim().is_empty()).map(|m| m.trim().to_string()).collect()
     }
 
-    fn files_in_head(&self, repo: &Repo) -> Vec<String> {
+    pub(crate) fn files_in_head(&self, repo: &Repo) -> Vec<String> {
         let o = repo.run(&osv!["ls-tree", "-r", "--name-only", "HEAD"]).unwrap();
         o.text().lines().map(str::to_string).collect()
     }
 }
 
-fn committed(o: Outcome) -> String {
+pub(crate) fn committed(o: Outcome) -> String {
     match o {
         Outcome::Committed(id) => id,
         other => panic!("expected a commit, got {other:?}"),
@@ -308,58 +308,6 @@ fn messages_carry_trailers_that_parse_and_a_message_without_them_gives_its_subje
     }
 }
 
-// spec: SYNC-036, SYNC-006
-#[test]
-fn the_syncs_own_commits_carry_trailers_after_prefix_and_suffix() {
-    let env = Env::new("hist-sync-trailers");
-    let remote = env.bare();
-    let a = env.vault("a", &remote);
-    let b = env.vault("b", &remote);
-    write(&a, "N.md", "one\n");
-    let opts = Options { commit_prefix: "[n] ".into(), commit_suffix: " (auto)".into(), ..env.opts("laptop") };
-    crate::git::sync(&env.git, &a, &opts, &TreeLock::default()).unwrap();
-    let msg = env.git(&a, &["log", "-1", "--format=%B"]);
-    let meta = parse_message(&msg);
-    assert_eq!(meta.subject, "[n] Sync from laptop: 1 file(s) (auto)");
-    assert_eq!((meta.reason, meta.device.as_deref()), (Some(Reason::Sync), Some("laptop")));
-    // a merge
-    write(&b, "N.md", "two\n");
-    write(&a, "M.md", "m\n");
-    env.sync(&b);
-    crate::git::sync(&env.git, &a, &opts, &TreeLock::default()).unwrap();
-    let merge = env.git(&a, &["log", "-1", "--merges", "--format=%B"]);
-    assert_eq!(parse_message(&merge).reason, Some(Reason::Merge), "{merge}");
-}
-
-// spec: SYNC-037, SYNC-012
-#[test]
-fn the_sync_pushes_snapshots_as_they_are() {
-    let env = Env::new("hist-push");
-    let remote = env.bare();
-    let a = env.vault("a", &remote);
-    let b = env.vault("b", &remote);
-    let h = H { vault: a.clone(), root: env.folder("data/history"), env };
-    write(&a, "N.md", "one\n");
-    let repo = h.repo();
-    assert!(repo.git_dir.is_none());
-    let first = committed(h.snap(&repo, Reason::Save, &["N.md"]));
-    write(&a, "N.md", "two\n");
-    let second = committed(h.snap(&repo, Reason::Idle, &["N.md"]));
-    write(&a, "N.md", "three\n");
-    h.env.sync(&a);
-    // the remote has both snapshots, with their ids and messages, and the sync's own commit on top
-    let log = h.env.git(&remote, &["log", "--format=%H", "main"]);
-    let ids: Vec<&str> = log.lines().collect();
-    assert_eq!(ids.len(), 3, "{ids:?}");
-    assert_eq!(&ids[1..], [second.as_str(), first.as_str()]);
-    // another device sees the versions
-    h.env.sync(&b);
-    let theirs = locate(&h.env.git, &b, &h.root).unwrap();
-    let versions = versions(&theirs, Path::new("N.md"), 10).unwrap();
-    assert_eq!(versions.iter().map(|v| v.meta.reason).collect::<Vec<_>>(), [Some(Reason::Sync), Some(Reason::Idle), Some(Reason::Save)]);
-    assert_eq!(read(&b, "N.md"), "three\n");
-}
-
 // spec: SYNC-035
 #[test]
 fn a_snapshot_waits_for_the_tree_and_a_busy_repository_is_asked_again_later() {
@@ -493,25 +441,6 @@ fn deleted_notes_are_listed_and_their_last_text_is_found_and_a_taken_name_gets_a
     let taken = [PathBuf::from("a/Gone (restored).md"), PathBuf::from("a/Gone (restored 2).md")];
     assert_eq!(restored_name(Path::new("a/Gone.md"), |p| taken.iter().any(|t| t == p)), Path::new("a/Gone (restored 3).md"));
     assert_eq!(restored_name(Path::new("Plan.excalidraw.md"), |_| false), Path::new("Plan (restored).excalidraw.md"));
-}
-
-// spec: SYNC-040
-#[test]
-fn a_note_moved_to_the_trash_by_the_sync_is_a_deletion_too() {
-    let env = Env::new("hist-trash-sync");
-    let remote = env.bare();
-    let v = env.vault("v", &remote);
-    write(&v, "T.md", "text\n");
-    env.sync(&v);
-    fs::create_dir_all(v.join(".trash")).unwrap();
-    fs::rename(v.join("T.md"), v.join(".trash/T.md")).unwrap();
-    env.sync(&v);
-    let repo = locate(&env.git, &v, &env.root).unwrap();
-    let list = deleted(&repo, 10).unwrap();
-    assert_eq!(list.len(), 1, "{list:?}");
-    assert_eq!(list[0].path, Path::new("T.md"));
-    assert_eq!(list[0].meta.reason, Some(Reason::Sync));
-    assert_eq!(deleted_content(&repo, &list[0]).unwrap(), b"text\n");
 }
 
 // spec: SYNC-033

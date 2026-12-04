@@ -296,9 +296,9 @@ fn sync_057_a_server_with_notes_and_a_vault_with_notes_are_said_to_merge() {
     // another computer put a note there
     let other = t.root.join("other");
     std::fs::create_dir_all(&other).unwrap();
-    git::connect(&hermetic(), &other, remote.to_str().unwrap()).unwrap();
+    crate::gitsync::connect(&hermetic(), &other, remote.to_str().unwrap()).unwrap();
     crate::fsutil::write_atomic(&other.join("Theirs.md"), b"theirs\n").unwrap();
-    git::sync(&hermetic(), &other, &git::Options { host: "o".into(), stamp: "2026-11-21 1200".into(), ..Default::default() }, &git::TreeLock::default()).unwrap();
+    crate::gitsync::sync(&hermetic(), &other, &git::Options { host: "o".into(), stamp: "2026-11-21 1200".into(), ..Default::default() }, &git::TreeLock::default()).unwrap();
     t.open_wizard();
     t.click("Sync with a server");
     t.click("Next");
@@ -710,7 +710,7 @@ fn sync_085_the_port_of_a_typed_ssh_address_prefills_the_field() {
 fn sync_062_a_vault_with_git_inside_a_cloud_folder_is_warned_and_offered_the_move_when_it_has_no_server() {
     let mut t = T::new("warn");
     let git = hermetic();
-    git::connect(&git, &t.vault, t.bare().to_str().unwrap()).unwrap();
+    crate::gitsync::connect(&git, &t.vault, t.bare().to_str().unwrap()).unwrap();
     t.app.sync.remote = Some("x".into());
     t.app.sync.setup.detect.findings = vec![Finding { kind: Found::Cloud(Cloud::Dropbox), at: t.root.to_path_buf() }];
     t.open_sync_settings();
@@ -978,7 +978,7 @@ fn job_027_the_detection_is_a_quiet_task_and_waits_while_its_task_is_listed() {
 fn job_027_moving_the_repository_out_is_a_task_that_cannot_stop_and_its_button_is_off_while_it_runs() {
     let mut t = T::new("job033-move");
     let git = hermetic();
-    git::connect(&git, &t.vault, t.bare().to_str().unwrap()).unwrap();
+    crate::gitsync::connect(&git, &t.vault, t.bare().to_str().unwrap()).unwrap();
     git_remote_remove(&git, &t.vault);
     t.app.sync.setup.detect.findings = vec![Finding { kind: Found::Cloud(Cloud::Dropbox), at: t.root.to_path_buf() }];
     t.open_sync_settings();

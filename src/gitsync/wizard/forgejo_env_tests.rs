@@ -11,7 +11,7 @@ use super::ssh;
 use super::test_sync::{self, Problem, Remote};
 use crate::git::host::diagnose_tests::{make_key, public_of, TestAgent};
 use crate::git::host::forgejo_fixture_tests::*;
-use crate::git::{self, Git, Options, TreeLock};
+use crate::git::{Git, Options, TreeLock};
 use crate::http_curl::tests::closed_port;
 use crate::secret::Secret;
 use std::path::{Path, PathBuf};
@@ -54,13 +54,13 @@ fn forgejo_env_a_token_creates_a_repository_and_git_syncs_with_it_through_the_as
     crate::fsutil::write_atomic(&a.join("Note.md"), b"from a\n").unwrap();
     let (state, has_notes, _) = connect_and_inspect(&st.git, &a, &remote, super::Ssh::default(), &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap();
     assert_eq!((state, has_notes), (Remote::Empty, true));
-    let rep = git::sync(&st.git, &a, &options("a"), &TreeLock::default()).unwrap();
+    let rep = crate::gitsync::sync(&st.git, &a, &options("a"), &TreeLock::default()).unwrap();
     assert!(rep.pushed, "{rep:?}");
     // the notes are on the server: another computer's vault takes them
     let b = st.vault("b");
     let (state, has_notes, _) = connect_and_inspect(&st.git, &b, &remote, super::Ssh::default(), &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap();
     assert_eq!((state, has_notes), (Remote::HasNotes, false));
-    git::sync(&st.git, &b, &options("b"), &TreeLock::default()).unwrap();
+    crate::gitsync::sync(&st.git, &b, &options("b"), &TreeLock::default()).unwrap();
     assert_eq!(crate::fsutil::read_to_string(b.join("Note.md")).unwrap(), "from a\n");
     // and the token is in no file of either repository
     for v in [&a, &b] {
@@ -125,11 +125,11 @@ fn forgejo_env_ssh_a_key_without_a_passphrase_creates_a_repository_and_git_syncs
     let a = st.connected(&git, "a", &url);
     crate::fsutil::write_atomic(&a.join("Note.md"), b"over ssh\n").unwrap();
     assert_eq!(test_sync::inspect(&git, &a).unwrap(), Remote::Empty);
-    assert!(git::sync(&git, &a, &options("a"), &TreeLock::default()).unwrap().pushed);
+    assert!(crate::gitsync::sync(&git, &a, &options("a"), &TreeLock::default()).unwrap().pushed);
     // another computer's vault takes the note
     let b = st.connected(&git, "b", &url);
     assert_eq!(test_sync::inspect(&git, &b).unwrap(), Remote::HasNotes);
-    git::sync(&git, &b, &options("b"), &TreeLock::default()).unwrap();
+    crate::gitsync::sync(&git, &b, &options("b"), &TreeLock::default()).unwrap();
     assert_eq!(crate::fsutil::read_to_string(b.join("Note.md")).unwrap(), "over ssh\n");
     // a key the server does not know is "not accepted", and a key without a passphrase is never "locked"
     let stranger = make_key(&st.root, "stranger", "");
@@ -154,9 +154,9 @@ fn forgejo_env_ssh_a_key_with_a_passphrase_syncs_through_an_agent_that_holds_it(
     let a = st.connected(&git, "a", &url);
     crate::fsutil::write_atomic(&a.join("Note.md"), b"through the agent\n").unwrap();
     assert_eq!(test_sync::inspect(&git, &a).unwrap(), Remote::Empty);
-    assert!(git::sync(&git, &a, &options("a"), &TreeLock::default()).unwrap().pushed);
+    assert!(crate::gitsync::sync(&git, &a, &options("a"), &TreeLock::default()).unwrap().pushed);
     let b = st.connected(&git, "b", &url);
-    git::sync(&git, &b, &options("b"), &TreeLock::default()).unwrap();
+    crate::gitsync::sync(&git, &b, &options("b"), &TreeLock::default()).unwrap();
     assert_eq!(crate::fsutil::read_to_string(b.join("Note.md")).unwrap(), "through the agent\n");
 }
 
@@ -181,7 +181,7 @@ fn forgejo_env_ssh_a_key_with_a_passphrase_that_the_agent_does_not_hold_is_told_
     assert_eq!(p, Problem::KeyLocked);
     assert!(p.words().contains("ssh-add") && p.guide() == Some("The key is locked: add it to the ssh-agent"), "{}", p.words());
     // the normal sync fails with the same text, and the facts the sync job gathers give the same diagnosis
-    let raw = git::sync(&git, &v, &options("v"), &TreeLock::default()).unwrap_err();
+    let raw = crate::gitsync::sync(&git, &v, &options("v"), &TreeLock::default()).unwrap_err();
     assert_eq!(diagnose::diagnose(&raw, &diagnose::gather(&git, &v, &st.root, &raw)), Problem::KeyLocked, "{raw}");
     // no agent at all
     let dead = st.ssh_git(&key, &st.root.join("nobody.sock"));

@@ -7,21 +7,21 @@ use super::*;
 use std::fs;
 
 /// What a hostile `.git` is made to start: programs that leave a file next to the vault.
-struct Planted {
+pub(crate) struct Planted {
     root: PathBuf,
 }
 
 impl Planted {
-    fn marker(&self, name: &str) -> PathBuf {
+    pub(crate) fn marker(&self, name: &str) -> PathBuf {
         self.root.join(format!("ran-{name}"))
     }
 
-    fn ran(&self) -> Vec<String> {
+    pub(crate) fn ran(&self) -> Vec<String> {
         ["fsmonitor", "gpg", "post-commit", "pre-commit", "reference-transaction", "post-index-change", "pre-push", "credential"].iter().filter(|n| self.marker(n).exists()).map(|n| n.to_string()).collect()
     }
 
     /// A program that leaves its marker and does nothing else.
-    fn program(&self, name: &str) -> PathBuf {
+    pub(crate) fn program(&self, name: &str) -> PathBuf {
         let p = self.root.join(format!("prog-{name}"));
         crate::test_exec::write_script(&p, &format!("#!/bin/sh\ntouch '{}'\nexit 0\n", self.marker(name).display()));
         p
@@ -30,7 +30,7 @@ impl Planted {
 
 /// A folder with a git repository of its own that nobody told Shale about: a forged mark of the
 /// old kind inside it, settings that start programs, hooks, and a remote.
-fn hostile(env: &Env, name: &str) -> (PathBuf, Planted) {
+pub(crate) fn hostile(env: &Env, name: &str) -> (PathBuf, Planted) {
     let vault = env.folder(name);
     let init = std::process::Command::new("git").arg("-C").arg(&vault).args(["init", "--quiet"]).envs(env.git.env.iter().cloned()).status().unwrap();
     assert!(init.success());
@@ -53,7 +53,7 @@ fn hostile(env: &Env, name: &str) -> (PathBuf, Planted) {
 }
 
 /// The same repository started with a plain git, which runs what it holds: the test can see it.
-fn control(env: &Env, vault: &Path, planted: &Planted) {
+pub(crate) fn control(env: &Env, vault: &Path, planted: &Planted) {
     let mut c = std::process::Command::new("git");
     c.arg("-C").arg(vault).args(["-c", "user.name=t", "-c", "user.email=t@t", "add", "-A"]).envs(env.git.env.iter().cloned());
     assert!(c.status().unwrap().success());
@@ -64,46 +64,10 @@ fn control(env: &Env, vault: &Path, planted: &Planted) {
     assert!(ran.contains(&"fsmonitor".to_string()) && ran.contains(&"post-commit".to_string()), "the test setup starts programs when nothing stops it: {ran:?}");
 }
 
-fn snapshot(env: &Env, vault: &Path, history_root: &Path) -> Result<history::Outcome, String> {
+pub(crate) fn snapshot(env: &Env, vault: &Path, history_root: &Path) -> Result<history::Outcome, String> {
     let repo = history::locate(&env.git, vault, history_root)?;
     history::ensure(&repo)?;
     history::snapshot(&repo, &env.opts("test"), &Request::new(Reason::Save, vec![PathBuf::from("Note.md")]), &TreeLock::default(), Duration::from_secs(5))
-}
-
-// spec: SEC-029, SYNC-030, SYNC-076
-#[test]
-fn sec_029_a_planted_fsmonitor_hook_or_gpg_program_never_runs() {
-    let env = Env::new("sec-029");
-    let (vault, planted) = hostile(&env, "hostile");
-    let (twin, twin_planted) = hostile(&env, "twin");
-    control(&env, &twin, &twin_planted);
-    let history_root = env.root.join("history");
-
-    // 1. the folder is opened, edited, snapshotted and offered to sync, and nobody answered
-    assert!(!known::is_known(&vault), "the mark that came with the folder is not read");
-    assert!(!uses_repo(&vault));
-    assert!(remote_url(&env.git, &vault).is_none());
-    assert!(env.try_sync(&vault).is_err(), "no sync of an untrusted repository");
-    write(&vault, "Note.md", "edited\n");
-    let repo = history::locate(&env.git, &vault, &history_root).unwrap();
-    assert!(repo.git_dir.is_some(), "the history goes to the store outside the vault");
-    snapshot(&env, &vault, &history_root).unwrap();
-    // git, asked to work in it anyway, is not started there
-    assert!(!env.git.run(&vault, args!["status", "--porcelain"]).unwrap().ok);
-    assert!(!env.git.run(&vault, args!["add", "-A"]).unwrap().ok);
-    assert!(planted.ran().is_empty(), "nothing of the repository ran before the person trusted it: {:?}", planted.ran());
-
-    // 2. the person said to use it: git works there, and still starts none of it
-    known::trust(&vault).unwrap();
-    assert!(uses_repo(&vault));
-    write(&vault, "Note.md", "edited again\n");
-    snapshot(&env, &vault, &history_root).unwrap();
-    let r = env.try_sync(&vault);
-    assert!(r.is_err(), "the remote cannot be reached, that is all: {r:?}");
-    write(&vault, "Other.md", "more\n");
-    let _ = env.try_sync(&vault);
-    assert!(!env.git(&vault, &["log", "--format=%s"]).is_empty(), "the snapshots and the sync made commits");
-    assert!(planted.ran().is_empty(), "no hook, file system monitor or signing program ran: {:?}", planted.ran());
 }
 
 // spec: SEC-029

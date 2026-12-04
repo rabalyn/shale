@@ -302,7 +302,7 @@ pub fn convert_documents(git: &Git, vault: &Path, opts: &Options, tree: &TreeLoc
 /// The guard of every sync (SYNC-019): when `.gitattributes` sends paths to LFS, the repository
 /// is set up for it, or, without git-lfs, the sync stops before it commits anything, so a media
 /// file never lands in the history as a plain file.
-pub(super) fn guard(git: &Git, vault: &Path) -> Result<(), String> {
+pub(crate) fn guard(git: &Git, vault: &Path) -> Result<(), String> {
     if !uses_lfs(&read_attributes(vault)?) {
         return Ok(());
     }
@@ -321,7 +321,7 @@ pub(super) fn guard(git: &Git, vault: &Path) -> Result<(), String> {
 /// older Shale has only the sounds and videos in it, so its new pictures and PDFs would go into the history
 /// as plain files. Only the lines between Shale's markers change; a vault without the block, or with a
 /// block that is already current, is left alone. Needs the filter (the guard sets it up first).
-pub(super) fn refresh_block(vault: &Path) -> Result<(), String> {
+pub(crate) fn refresh_block(vault: &Path) -> Result<(), String> {
     let current = read_attributes(vault)?;
     if !has_block(&current) || with_block(&current, Routes::Vault)? == current {
         return Ok(());
@@ -376,7 +376,7 @@ pub(crate) fn check_config(git: &Git, vault: &Path) -> Result<(), String> {
 }
 
 /// `git lfs push origin <branch>`: explicit, so it works with git hooks turned off.
-pub(super) fn push(git: &Git, vault: &Path, branch: &str) -> Result<(), String> {
+pub(crate) fn push(git: &Git, vault: &Path, branch: &str) -> Result<(), String> {
     check_config(git, vault)?;
     git.ok(vault, args!["lfs", "push", REMOTE, format!("refs/heads/{branch}")]).map(|_| ())
 }
@@ -490,7 +490,7 @@ pub fn pull_after_sync(setting: &crate::vault_state::LfsDownload, vault: &Path) 
 /// repository holds, so the copy is playable at once; `git add` turns it back into the same
 /// pointer. Anything else (not a pointer, object not here, too big) stays as it is, so a pointer
 /// never becomes a broken file and raw media never bypasses LFS.
-pub(super) fn expand(git: &Git, vault: &Path, blob: Vec<u8>) -> Vec<u8> {
+pub(crate) fn expand(git: &Git, vault: &Path, blob: Vec<u8>) -> Vec<u8> {
     let Some(p) = parse_pointer(&blob).filter(|p| p.size <= MAX_EXPAND) else { return blob };
     let Ok(common) = git.run(vault, args!["rev-parse", "--git-common-dir"]) else { return blob };
     let object = vault.join(common.text()).join("lfs").join("objects").join(&p.oid[..2]).join(&p.oid[2..4]).join(&p.oid);

@@ -115,9 +115,6 @@ pub fn room_dir(folder: &Path, user_id: &str, room_name: &str) -> PathBuf {
 }
 
 #[cfg(test)]
-mod history_purge_tests;
-
-#[cfg(test)]
 mod tests {
     use super::*;
 

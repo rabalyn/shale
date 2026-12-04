@@ -268,7 +268,7 @@ pub fn run(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         "typst-template.install" => typst_template::install(inv, ctx),
         "update.check" => update::check(ctx),
         "update.install" => update::install(ctx),
-        "sync.now" => sync::now(ctx),
+        "sync.now" => crate::gitsync::action::now(ctx),
         "sync.status" => sync::status(ctx),
         "status" => status::status(ctx),
         other => Err(Failure::failed(format!("{other} has no action"))),

@@ -3,12 +3,17 @@
 //! dialog), and the move of a vault's history into and out of the vault's own `.git` (SYNC-063,
 //! SYNC-072, SYNC-073). It uses the core's git API only (EXT-093) and no other add-on.
 
-use crate::git::{check_url, connect, lfs, Git, TreeLock};
+use crate::git::{check_url, lfs, Git, TreeLock};
 use std::path::Path;
 
+pub mod action;
+mod cycle;
 pub mod movein;
 pub mod moveout;
+pub mod schedule;
 pub mod wizard;
+
+pub use cycle::{connect, sync, Report};
 
 /// [`connect`], after the local-only history of the vault was moved into its new `.git`
 /// (SYNC-072, SYNC-073). True: a history was moved. A failure of the move connects nothing and
@@ -28,3 +33,22 @@ pub fn connect_moving(git: &Git, vault: &Path, url: &str, history_root: &Path, t
 mod movein_tests;
 #[cfg(test)]
 mod moveout_tests;
+
+#[cfg(test)]
+mod cycle_tests;
+#[cfg(test)]
+mod decisions_tests;
+#[cfg(test)]
+mod env_support_tests;
+#[cfg(test)]
+mod guard_tests;
+#[cfg(test)]
+mod history_sync_tests;
+#[cfg(test)]
+mod holding_tests;
+#[cfg(test)]
+mod ignore_sync_tests;
+#[cfg(test)]
+mod purge_sync_tests;
+#[cfg(all(test, unix))]
+mod trust_sync_tests;

@@ -391,7 +391,7 @@ impl ShaleApp {
             }
             Test::Running if !self.sync.running() => {
                 w.test = match &self.sync.last {
-                    Some((_, Ok(_))) => Test::Worked(test_sync::worked(self.sync.last_report.as_ref().unwrap_or(&git::Report::default()))),
+                    Some((_, Ok(_))) => Test::Worked(super::worked(self.sync.last_report.as_ref().unwrap_or(&crate::gitsync::Report::default()))),
                     Some((_, Err(e))) => Test::Failed(super::diagnose::diagnose(e, &self.sync.facts.lock().map(|f| *f).unwrap_or_default())),
                     None => Test::Running,
                 };

@@ -452,3 +452,26 @@ pub fn remote_for(server: &Server, method: Method, user: &str, owner: &str, repo
         Method::Ssh => server.ssh_remote(owner, repo),
     }
 }
+
+/// The success text: what the first sync did.
+pub fn worked(report: &crate::gitsync::Report) -> String {
+    let mut parts = vec![];
+    if report.committed > 0 {
+        parts.push(format!("{} note(s) were saved to the history", report.committed));
+    }
+    let incoming = report.changed.len().saturating_sub(report.conflicts.len());
+    if incoming > 0 {
+        parts.push(format!("{incoming} file(s) were downloaded"));
+    }
+    if !report.conflicts.is_empty() {
+        parts.push(format!("{} note(s) were different in both places, so both versions were kept", report.conflicts.len()));
+    }
+    if report.pushed {
+        parts.push("your notes are on the server".into());
+    }
+    if parts.is_empty() {
+        "It worked: this vault and the server are the same.".into()
+    } else {
+        format!("It worked: {}.", parts.join("; "))
+    }
+}

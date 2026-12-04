@@ -1,7 +1,7 @@
 //! The answer about a repository Shale knows (SYNC-076, SEC-029).
 
 use super::tests::Env;
-use super::{connect, is_repo, known, uses_repo};
+use super::{is_repo, known, uses_repo};
 use std::path::Path;
 
 fn init(env: &Env, dir: &Path) {
@@ -93,20 +93,4 @@ fn sync_076_a_dot_git_file_is_known_with_the_folder_it_points_to() {
     std::fs::write(bad.join(".git"), "gitdir: nowhere\n").unwrap();
     assert!(known::trust(&bad).is_err());
     assert!(!known::is_known(&bad));
-}
-
-// spec: SYNC-076, SYNC-004, SEC-029
-#[test]
-fn sync_076_connect_trusts_the_repository_it_makes_and_refuses_the_one_it_finds_untrusted() {
-    let env = Env::new("known-connect");
-    let (made, found) = (env.folder("made"), env.folder("found"));
-    connect(&env.git, &made, "git@example.com:me/notes.git").unwrap();
-    assert!(known::is_known(&made) && known::is_trusted(&made), "Shale made this .git (SYNC-004)");
-    init(&env, &found);
-    let e = connect(&env.git, &found, "git@example.com:me/notes.git").unwrap_err();
-    assert!(e.contains("not trusted"), "{e}");
-    assert!(super::remote_url(&env.git, &found).is_none());
-    known::trust(&found).unwrap();
-    connect(&env.git, &found, "git@example.com:me/notes.git").unwrap();
-    assert_eq!(super::remote_url(&env.git, &found).as_deref(), Some("git@example.com:me/notes.git"));
 }

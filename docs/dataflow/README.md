@@ -11,10 +11,10 @@ One row per flow, one row per line; the flow is the name in the begin marker of 
 | Flow | Doc | Driving test | Drift checked by |
 | --- | --- | --- | --- |
 | mail_sync | [mail-sync.md](mail-sync.md) | `mail/env_tests.rs::mail_env_password_account_syncs_end_to_end_and_changes_nothing_on_the_server` | mail-env suite (land.sh, when mail code changes) |
-| git_sync | [git-sync.md](git-sync.md) | `git/tests.rs::dev_029_dataflow_of_a_first_sync_a_pull_and_an_incremental_sync_with_lfs` | every `cargo test` (needs git-lfs: skipped without it, except on the landing machine and CI, where that fails) |
-| git_lfs_download | [git-lfs-download.md](git-lfs-download.md) | `git/tests.rs::dev_029_dataflow_of_an_lfs_download_on_demand` | every `cargo test` (needs git-lfs: skipped without it, except on the landing machine and CI, where that fails) |
-| git_lfs_setup | [git-lfs-setup.md](git-lfs-setup.md) | `git/tests.rs::dev_029_dataflow_of_setting_lfs_up_and_pulling_everything` | every `cargo test` (needs git-lfs; on the landing machine and CI its absence fails) |
-| git_lfs_pull_all | [git-lfs-pull-all.md](git-lfs-pull-all.md) | `git/tests.rs::dev_029_dataflow_of_setting_lfs_up_and_pulling_everything` | every `cargo test` (needs git-lfs; on the landing machine and CI its absence fails) |
+| git_sync | [git-sync.md](git-sync.md) | `gitsync/cycle_tests.rs::dev_029_dataflow_of_a_first_sync_a_pull_and_an_incremental_sync_with_lfs` | every `cargo test` (needs git-lfs: skipped without it, except on the landing machine and CI, where that fails) |
+| git_lfs_download | [git-lfs-download.md](git-lfs-download.md) | `gitsync/cycle_tests.rs::dev_029_dataflow_of_an_lfs_download_on_demand` | every `cargo test` (needs git-lfs: skipped without it, except on the landing machine and CI, where that fails) |
+| git_lfs_setup | [git-lfs-setup.md](git-lfs-setup.md) | `gitsync/cycle_tests.rs::dev_029_dataflow_of_setting_lfs_up_and_pulling_everything` | every `cargo test` (needs git-lfs; on the landing machine and CI its absence fails) |
+| git_lfs_pull_all | [git-lfs-pull-all.md](git-lfs-pull-all.md) | `gitsync/cycle_tests.rs::dev_029_dataflow_of_setting_lfs_up_and_pulling_everything` | every `cargo test` (needs git-lfs; on the landing machine and CI its absence fails) |
 | social_mastodon | [social-mastodon.md](social-mastodon.md) | `social/dataflow_tests.rs::dev_029_dataflow_of_a_mastodon_sign_in_and_timeline` | every `cargo test` (needs curl: skipped without it, except on the landing machine and CI, where that fails) |
 | social_bluesky | [social-bluesky.md](social-bluesky.md) | `social/dataflow_tests.rs::dev_029_dataflow_of_a_bluesky_sign_in_and_timeline` | every `cargo test` (needs curl: skipped without it, except on the landing machine and CI, where that fails) |
 | pdf_export | [pdf-export.md](pdf-export.md) | `pdf/book_tests.rs::dev_029_dataflow_of_a_note_export` | every `cargo test` |

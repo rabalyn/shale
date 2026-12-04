@@ -300,10 +300,10 @@ fn sync_058_git_s_errors_become_plain_words_for_each_case() {
         assert!(p.words().len() > 20, "{p:?}");
     }
     assert!(Problem::Sign.words().contains("token") && Problem::NoNetwork.words().contains("internet") && Problem::Other("boom".into()).words().contains("boom"));
-    let rep = crate::git::Report { committed: 2, changed: vec!["A.md".into(), "B.md".into()], conflicts: vec![("B.md".into(), "B (conflict).md".into())], remote: true, pushed: true, blocked: vec![] };
-    let text = test_sync::worked(&rep);
+    let rep = crate::gitsync::Report { committed: 2, changed: vec!["A.md".into(), "B.md".into()], conflicts: vec![("B.md".into(), "B (conflict).md".into())], remote: true, pushed: true, blocked: vec![] };
+    let text = super::worked(&rep);
     assert!(text.starts_with("It worked") && text.contains("2 note(s)") && text.contains("1 file(s) were downloaded") && text.contains("both versions") && text.contains("on the server"), "{text}");
-    assert!(test_sync::worked(&crate::git::Report::default()).contains("the same"));
+    assert!(super::worked(&crate::gitsync::Report::default()).contains("the same"));
 }
 
 // spec: SYNC-053, SYNC-087
