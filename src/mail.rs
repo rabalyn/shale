@@ -15,8 +15,7 @@ pub(crate) mod dialog;
 #[cfg(test)]
 mod env_tests;
 pub(crate) mod gpg;
-// the IMAP sign-in for `connect::stream` (EXT-042): nothing opens a stream for an extension yet, so only the tests build it
-#[cfg(test)]
+// the sign-ins for `connect::stream` (EXT-042, EXT-085): the mail sync and the mail sender open their connections through it
 pub(crate) mod host_connect;
 pub(crate) mod imap_client;
 #[cfg(test)]

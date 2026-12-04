@@ -171,6 +171,14 @@ impl Smtp {
         Ok(s)
     }
 
+    /// A client on a stream that the host opened and signed in (`connect::stream`, EXT-085): the connection is secure and
+    /// `EHLO` is said again, because what the server offers changed with the sign-in and did not travel with the stream.
+    pub(crate) fn from_signed_in(stream: crate::connect::stream::Stream, settings: &ConnectSettings) -> Result<Smtp> {
+        let mut s = Smtp::new(Io::Boxed(stream), true, settings);
+        s.ehlo()?;
+        Ok(s)
+    }
+
     fn new(io: Io, secure: bool, settings: &ConnectSettings) -> Smtp {
         Smtp { wire: Wire::new(io, settings.limits.max_line.min(1 << 20)), caps: HashSet::new(), max_size: None, secure }
     }
@@ -246,7 +254,6 @@ impl Smtp {
 
     /// The connection as it is after sign-in, to hand to a caller that speaks SMTP itself (an extension: it gets the
     /// stream and never the password, EXT-042, EXT-060). Refused when answers are still waiting in the buffer.
-    #[cfg(test)]
     pub(crate) fn into_stream(self) -> Result<Io> {
         if self.wire.has_buffered() {
             return Err(SmtpError::Protocol("the server sent data after the sign-in that nobody read".into()));

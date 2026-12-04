@@ -6,6 +6,7 @@
 
 use super::Grant;
 use std::io::{self, Read, Write};
+#[cfg(test)]
 use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,20 +20,26 @@ pub enum Kind {
     /// extension says `EHLO` again if it wants the server's capabilities.
     Smtp,
     /// TLS from the first byte and no sign-in: a server that is not the account's own can be reached this way (a
-    /// host of the manifest).
+    /// host of the manifest). Built for tests until the first extension runs.
+    #[cfg(test)]
     Tls,
 }
 
 impl Kind {
     /// Whether the host signs in for this kind: then only the account's own server qualifies.
     pub fn signs_in(self) -> bool {
-        !matches!(self, Kind::Tls)
+        match self {
+            Kind::Imap | Kind::Smtp => true,
+            #[cfg(test)]
+            Kind::Tls => false,
+        }
     }
 
     pub fn name(self) -> &'static str {
         match self {
             Kind::Imap => "imap",
             Kind::Smtp => "smtp",
+            #[cfg(test)]
             Kind::Tls => "tls",
         }
     }
@@ -45,6 +52,7 @@ pub trait Duplex: Read + Write + Send {
     fn set_read_timeout(&mut self, t: Option<Duration>) -> io::Result<()>;
 }
 
+#[cfg(test)]
 impl Duplex for TcpStream {
     fn set_read_timeout(&mut self, t: Option<Duration>) -> io::Result<()> {
         TcpStream::set_read_timeout(self, t)
@@ -62,8 +70,10 @@ pub trait StreamLogin: Send + Sync {
 }
 
 /// Several implementations as one: a kind goes to the first that offers it.
+#[cfg(test)]
 pub struct Logins(pub Vec<Arc<dyn StreamLogin>>);
 
+#[cfg(test)]
 impl StreamLogin for Logins {
     fn offers(&self, kind: Kind) -> bool {
         self.0.iter().any(|l| l.offers(kind))

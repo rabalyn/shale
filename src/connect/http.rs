@@ -116,7 +116,6 @@ fn login_for(account: &ConnectAccount, own: bool) -> Result<(Account, Option<Zer
     }
     match &account.credentials {
         Credentials::None => Ok((none, None)),
-        #[cfg(test)]
         Credentials::Basic { user, password } => Ok((Account { url: String::new(), username: user.clone(), password: password.clone() }, None)),
         Credentials::Bearer(token) => Ok((none, Some(authorization("Authorization: Bearer ", &token()?)?))),
         Credentials::Token(token) => Ok((none, Some(authorization("Authorization: Token token=", &token()?)?))),

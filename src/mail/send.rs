@@ -53,7 +53,7 @@ pub fn connect_with_retry(auth: &dyn AuthFactory, mut connect: impl FnMut(&mut d
 
 impl SmtpConnector for RealSmtp {
     fn connect(&self) -> Result<Smtp, SmtpError> {
-        connect_with_retry(self.auth.as_ref(), |a| Smtp::connect(&self.settings, a))
+        crate::mail::host_connect::open_smtp(&self.settings, self.auth.clone())
     }
 }
 
