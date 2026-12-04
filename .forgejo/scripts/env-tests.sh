@@ -28,6 +28,16 @@
 #       `tests/paperless-env/` (the Paperless client against a real Paperless-ngx 3.x in a podman stack, DMS-006 to DMS-009, about 1 GB of memory and a 2.5 GB image; the opt-in Tika and Gotenberg profile is never started here; not in the tag CI either, the runner has not been tried with it); all ten when
 #       `.forgejo/workflows/ci.yml` or this script changes; scripts/land.sh runs those suites locally
 #       (FORGE-011, #447)
+#   env-tests.sh packages <base> <head>
+#       prints the cargo package selection of the change (BUILD-055, #1045): `-p shale-addon-<id> …` when every changed
+#       file is inside add-on crates (`crates/shale-addon-<id>/`) or their mapped env dirs (`.forgejo/scripts/addon-envs.map`,
+#       one line `<id> <env dir with trailing slash> <podman suite> [<nextest filterset of its tests in the shale crate>]`, BUILD-054), else `--workspace` (the core, the
+#       protocol crate, Cargo.lock, scripts, CI, or no change at all). scripts/land.sh passes it to nextest; a release check
+#       (`land.sh --release`), `land.sh --all-tests`, the tag CI and the weekly run test everything and never ask;
+#       `-p shale` is added when an add-on has host-side tests
+#   env-tests.sh filter <base> <head>
+#       prints the nextest filterset (`-E`) for the same change: the selected add-on crates plus the host-side tests of each
+#       (empty when `packages` prints `--workspace`)
 #   env-tests.sh wanted <base> <head>
 #       prints "yes" or "no": whether `suites` names any suite for the same change
 #   env-tests.sh install-wanted <base> <head>
@@ -86,6 +96,39 @@ cd "$(dirname "$0")/../.."
 # scripts/test-env-tests.sh checks that every suite of that `case` is in this list.
 all_suites="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests xwiki_env ui_env"
 
+# the add-on crates' env dirs, suites and host-side tests (BUILD-054, BUILD-055): lines `<id> <env dir> <suite> [<filterset>]`, `#` comments
+addon_map() { grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "${SHALE_ADDON_ENV_MAP:-.forgejo/scripts/addon-envs.map}" 2>/dev/null || true; }
+
+# the host-side tests of an add-on (BUILD-055): the rest of its map line after the suite, a nextest filterset (empty: none)
+addon_host_filter() {
+  addon_map | while read -r mid dir suite host; do
+    if [ "$mid" = "$1" ]; then printf '%s\n' "$host"; fi
+  done
+}
+
+# the add-ons a change touches: their ids, space separated; `*` when anything else changed or nothing did (BUILD-055)
+selected_ids() {
+  local files f id mid dir suite host ids=""
+  files=$(git diff --name-only "$1" "$2")
+  while read -r f; do
+    [ -n "$f" ] || continue
+    id=$(printf '%s\n' "$f" | sed -n 's|^crates/shale-addon-\([^/][^/]*\)/.*|\1|p')
+    if [ -z "$id" ]; then
+      while read -r mid dir suite host; do
+        [ -n "$dir" ] || continue
+        case $f in "$dir"*) id=$mid; break ;; esac
+      done <<EOF
+$(addon_map)
+EOF
+    fi
+    if [ -z "$id" ]; then echo "*"; return 0; fi
+    case " $ids " in *" $id "*) ;; *) ids="$ids $id" ;; esac
+  done <<EOF
+$files
+EOF
+  if [ -z "$ids" ]; then echo "*"; else echo "${ids# }"; fi
+}
+
 # the cargo output of a suite shows that tests ran and passed (a filter that matches nothing "passes")
 passed() { grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$1"; }
 # what TeX and luaotfload print when a font cannot be loaded: the image or its mirror, not the code (#327)
@@ -114,7 +157,45 @@ case "${1:-}" in
     if printf '%s\n' "$files" | grep -Eq '^(src/dms/|tests/paperless-env/)'; then out="$out dms::env_tests"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/xwiki_export/|src/xwiki_env_tests\.rs|tests/xwiki-env/)'; then out="$out xwiki_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(tests/ui-env/|tests/ui/|tests/ui_env_script\.rs|tests/ui_tests_script\.rs|scripts/ui-tests\.sh|docs/screenshots/regen\.sh|tests/(mail|caldav)-env/setup-certs\.sh)'; then out="$out ui_env"; fi
+    # the suites of the add-on crates (BUILD-054): a change in `crates/shale-addon-<id>/` or its mapped env dir names its suite
+    while read -r id dir suite host; do
+      [ -n "$suite" ] || continue
+      case " $out " in *" $suite "*) continue ;; esac
+      if printf '%s\n' "$files" | grep -Fq -e "crates/shale-addon-$id/" -e "$dir"; then out="$out $suite"; fi
+    done <<EOF
+$(addon_map)
+EOF
     echo "${out# }"
+    ;;
+
+  packages)
+    # BUILD-055: only add-on crates (and their mapped env dirs) changed: those packages, and the `shale` package too when an
+    # add-on has host-side tests (its map line has a filterset, see `filter`); anything else: everything
+    ids=$(selected_ids "$2" "$3")
+    if [ "$ids" = "*" ]; then echo "--workspace"; exit 0; fi
+    out=""
+    host=no
+    for id in $ids; do
+      out="$out -p shale-addon-$id"
+      if [ -n "$(addon_host_filter "$id")" ]; then host=yes; fi
+    done
+    if [ $host = yes ]; then out="$out -p shale"; fi
+    echo "${out# }"
+    ;;
+
+  filter)
+    # BUILD-055: the nextest filterset (`-E`) that goes with `packages`: every selected add-on crate's tests, plus the host-side
+    # tests of each (the filterset of its map line, e.g. `package(shale) & test(/^addon_zammad::/)`: `shale` dev-depends on the
+    # add-on and runs it in process and as the helper, EXT-109). Empty when everything is tested, nothing to filter.
+    ids=$(selected_ids "$2" "$3")
+    if [ "$ids" = "*" ]; then exit 0; fi
+    out=""
+    for id in $ids; do
+      out="${out:+$out | }package(shale-addon-$id)"
+      hf=$(addon_host_filter "$id")
+      if [ -n "$hf" ]; then out="$out | ($hf)"; fi
+    done
+    echo "$out"
     ;;
 
   install-wanted)

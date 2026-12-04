@@ -416,6 +416,53 @@ rm -f "$LANDDIR/failed-tests.txt"
 expect "forge_024: --rerun-failed without a record asks for --check-only first" 2 "run scripts/land.sh --check-only rer1 first" --rerun-failed rer1
 export LAND_CHECK_CMD=true
 
+# BUILD-055, #1045: the nextest steps test only the add-on crates a change touches (`env-tests.sh packages`), everything for any
+# other change, for --release and for --all-tests; --rerun-failed selects the same way. The test hooks print the selection
+# land.sh exports as LAND_NEXTEST_PACKAGES. The selection script and its map come from the merged tree, so put them on main.
+git checkout -q -b pk-seed origin/main
+mkdir -p .forgejo/scripts tests
+cp "$(dirname "$LAND")/../.forgejo/scripts/env-tests.sh" .forgejo/scripts/env-tests.sh
+cp "$(dirname "$LAND")/../tests/env-lock.sh" tests/env-lock.sh
+printf 'a tests/a-env/ calendar::env_tests package(shale) & test(/^addon_a::/)\n' > .forgejo/scripts/addon-envs.map
+git add -A && git commit -q -m "the selection script and a map (Refs #1045)"
+git push -q origin pk-seed:main
+git checkout -q --detach
+# branch_files <name> <file>…: a branch from main with one commit that touches the files, pushed
+branch_files() {
+  local name=$1 f
+  shift
+  git checkout -q -b "$name" origin/main
+  for f in "$@"; do mkdir -p "$(dirname "$f")"; printf '%s\n' "$name" >> "$f"; done
+  git add -A && git commit -q -m "$name (Refs #1)"
+  git push -q origin "$name"
+  git checkout -q --detach
+}
+export LAND_NEXTEST_BUILD_CMD='echo "build-packages=[$LAND_NEXTEST_PACKAGES] filter=[$LAND_NEXTEST_FILTER]"'
+export LAND_NEXTEST_RUN_CMD='echo "run-packages=[$LAND_NEXTEST_PACKAGES] filter=[$LAND_NEXTEST_FILTER]"'
+git fetch -q origin
+branch_files pk1 crates/shale-addon-a/src/lib.rs tests/a-env/x.sh
+expect "build_055: a change only in an add-on crate and its env dir tests only that crate and its host-side tests in shale (build and run)" 0 "build-packages=[-p shale-addon-a -p shale] filter=[package(shale-addon-a) | (package(shale) & test(/^addon_a::/))]" --check-only pk1
+check "build_055: the run step has the same selection" 'printf "%s" "$OUT" | grep -Fq "run-packages=[-p shale-addon-a -p shale] filter=[package(shale-addon-a) | (package(shale) & test(/^addon_a::/))]"'
+branch_files pk2 crates/shale-addon-a/src/lib.rs src/core_file.rs
+expect "build_055: an add-on crate and a core file together test everything" 0 "build-packages=[--workspace] filter=[]" --check-only pk2
+branch_files pk3 crates/shale-addon-a/src/lib.rs
+expect "build_055: --release tests everything for an add-on-only change" 0 "build-packages=[--workspace] filter=[]" --check-only --release pk3
+expect "build_055: --all-tests tests everything for an add-on-only change" 0 "build-packages=[--workspace] filter=[]" --check-only --all-tests pk3
+expect "build_055: the same branch without a switch tests the add-on crate and its host-side tests" 0 "build-packages=[-p shale-addon-a -p shale] filter=[package(shale-addon-a) | (package(shale) & test(/^addon_a::/))]" --check-only pk3
+# --rerun-failed: record a failed test of the add-on-only branch, then run it again
+unset LAND_NEXTEST_BUILD_CMD LAND_NEXTEST_RUN_CMD
+LAND_CHECK_CMD=$'echo "     FAIL [   0.010s] shale-addon-a::lib mod_a::t_one"; false' bash "$LAND" --check-only pk3 > "$TMP/pk3-check.out" 2>&1
+export LAND_CHECK_CMD=true
+export LAND_NEXTEST_BUILD_CMD='echo "build-packages=[$LAND_NEXTEST_PACKAGES] filter=[$LAND_NEXTEST_FILTER]"'
+export LAND_NEXTEST_RUN_CMD='echo "run-packages=[$LAND_NEXTEST_PACKAGES] filter=[$LAND_NEXTEST_FILTER]"'
+expect "build_055: --rerun-failed of an add-on-only branch selects its packages and keeps its own exact filter" 0 "build-packages=[-p shale-addon-a -p shale] filter=[]" --rerun-failed pk3
+LAND_CHECK_CMD=$'echo "     FAIL [   0.010s] shale-addon-a::lib mod_a::t_one"; false' bash "$LAND" --check-only pk3 > "$TMP/pk3-check.out" 2>&1
+export LAND_CHECK_CMD=true
+expect "build_055: --rerun-failed --all-tests selects everything" 0 "build-packages=[--workspace] filter=[]" --rerun-failed --all-tests pk3
+unset LAND_NEXTEST_BUILD_CMD LAND_NEXTEST_RUN_CMD
+rm -f "$LANDDIR/failed-tests.txt"
+export LAND_CHECK_CMD=true
+
 # the lock held by a release script (FORGE-011, #348): trusted only from the parent that names itself
 LOCK="$(git rev-parse --path-format=absolute --git-common-dir)/land/lock"
 branch locked j.txt j

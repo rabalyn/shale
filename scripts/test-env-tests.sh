@@ -178,6 +178,76 @@ suites_case "env-tests.sh itself runs all of them" "$ALL" .forgejo/scripts/env-t
 suites_case "another file needs none" "" src/editor/x.rs docs/a.md
 suites_case "another CI file needs none" "" .forgejo/scripts/check-coverage.sh
 
+# --- the add-on crates: the suites and the package selection (BUILD-054, BUILD-055, #1045) ---
+# a map of two fixture add-on crates: `a` keeps its env suite in tests/a-env/, `b` in tests/b-env/
+cat > "$TMP/addon-envs.map" <<'MAP'
+# comment line, then a blank one
+
+a tests/a-env/ calendar::env_tests package(shale) & test(/^addon_a::/)
+b tests/b-env/ mail_env
+MAP
+export SHALE_ADDON_ENV_MAP="$TMP/addon-envs.map"
+# packages_case <name> <expected output> <file>…: a commit that touches the files
+packages_case() {
+  local name=$1 want=$2 f got
+  shift 2
+  git -C "$REPO" reset -q --hard "$BASE"
+  for f in "$@"; do mkdir -p "$REPO/$(dirname "$f")"; echo "# x" >> "$REPO/$f"; done
+  git -C "$REPO" add -A
+  git -C "$REPO" commit -q --allow-empty -m change
+  got=$(cd "$REPO" && sh "$REPO_SCRIPT" packages "$BASE" HEAD)
+  if [ "$got" = "$want" ]; then
+    echo "ok - build_055: packages $name"
+  else
+    echo "not ok - build_055: packages $name (got '$got', expected '$want')"
+    FAILED=1
+  fi
+}
+packages_case "one add-on crate with host-side tests: its package and shale" "-p shale-addon-a -p shale" crates/shale-addon-a/src/lib.rs crates/shale-addon-a/Cargo.toml
+packages_case "an add-on's mapped env dir: its package" "-p shale-addon-b" tests/b-env/b-env.sh
+packages_case "an add-on without host-side tests (b): its package alone, no shale" "-p shale-addon-b" crates/shale-addon-b/src/lib.rs
+# filter_case <name> <expected filterset> <file>…: the filterset that goes with the packages (BUILD-055)
+filter_case() {
+  local name=$1 want=$2 f got
+  shift 2
+  git -C "$REPO" reset -q --hard "$BASE"
+  for f in "$@"; do mkdir -p "$REPO/$(dirname "$f")"; echo "# x" >> "$REPO/$f"; done
+  git -C "$REPO" add -A
+  git -C "$REPO" commit -q --allow-empty -m change
+  got=$(cd "$REPO" && sh "$REPO_SCRIPT" filter "$BASE" HEAD)
+  if [ "$got" = "$want" ]; then
+    echo "ok - build_055: filter $name"
+  else
+    echo "not ok - build_055: filter $name (got '$got', expected '$want')"
+    FAILED=1
+  fi
+}
+filter_case "an add-on with host-side tests: its crate and its tests in shale" 'package(shale-addon-a) | (package(shale) & test(/^addon_a::/))' crates/shale-addon-a/src/lib.rs
+filter_case "its mapped env dir selects the same" 'package(shale-addon-a) | (package(shale) & test(/^addon_a::/))' tests/a-env/x.sh
+filter_case "an add-on without host-side tests: its crate only" 'package(shale-addon-b)' crates/shale-addon-b/src/lib.rs
+filter_case "two add-ons: the filtersets joined by or" 'package(shale-addon-a) | (package(shale) & test(/^addon_a::/)) | package(shale-addon-b)' crates/shale-addon-a/src/x.rs tests/b-env/x.sh
+filter_case "a core change: no filter (everything)" "" crates/shale-addon-a/src/x.rs src/editor/x.rs
+filter_case "no change: no filter" ""
+packages_case "two add-ons: both packages, in the order of the changed files, and shale for the host-side tests" "-p shale-addon-a -p shale-addon-b -p shale" crates/shale-addon-a/src/x.rs tests/b-env/x.sh
+packages_case "an add-on and its own env dir: one package" "-p shale-addon-a -p shale" crates/shale-addon-a/src/x.rs tests/a-env/x.sh
+packages_case "the core crate: everything" "--workspace" src/editor/x.rs
+packages_case "an add-on and the core: everything" "--workspace" crates/shale-addon-a/src/x.rs src/editor/x.rs
+packages_case "the protocol crate: everything" "--workspace" crates/shale-source-protocol/src/lib.rs
+packages_case "an add-on and the protocol crate: everything" "--workspace" crates/shale-addon-a/src/x.rs crates/shale-source-protocol/src/lib.rs
+packages_case "Cargo.lock: everything" "--workspace" Cargo.lock crates/shale-addon-a/src/x.rs
+packages_case "the workspace Cargo.toml: everything" "--workspace" Cargo.toml
+packages_case "a script: everything" "--workspace" scripts/land.sh crates/shale-addon-a/src/x.rs
+packages_case "the CI workflow: everything" "--workspace" .forgejo/workflows/ci.yml
+packages_case "a doc file: everything (any other change tests everything)" "--workspace" docs/a.md
+packages_case "an unmapped env dir: everything" "--workspace" tests/c-env/c.sh
+packages_case "no change at all: everything" "--workspace"
+suites_case "an add-on crate names the suite of its map line" "calendar::env_tests" crates/shale-addon-a/src/lib.rs
+suites_case "an add-on's env dir names its suite" "mail_env" tests/b-env/b-env.sh
+suites_case "a core suite and an add-on suite together, no duplicate" "calendar::env_tests mail_env" crates/shale-addon-b/src/x.rs src/calendar/y.rs crates/shale-addon-a/src/z.rs
+unset SHALE_ADDON_ENV_MAP
+packages_case "without a map file an add-on path still selects its package" "-p shale-addon-zz" crates/shale-addon-zz/src/lib.rs
+suites_case "without a map file an add-on path names no suite" "" crates/shale-addon-zz/src/lib.rs
+
 # --- `run` starts only the stacks its suites need (#447) ---
 mkdir -p "$TMP/runbin"
 cat > "$TMP/runbin/cargo" <<'CARGO'
