@@ -33,7 +33,7 @@ pub use accounts::AddonAccounts;
 #[cfg(test)]
 pub use accounts::Prune;
 
-pub use wired::Post;
+pub use wired::{IndexHandle, Post};
 pub mod settings;
 
 #[cfg(test)]
@@ -46,7 +46,7 @@ mod tests;
 mod wired_tests;
 
 use super::accounts::form::Form;
-use super::host::{Config, Host, Pending, Status};
+use super::host::{Config, Host, Pending, Requester, Status};
 use super::launch::{Launcher, ProcessLauncher};
 use super::net::NetService;
 use super::package::installer::{installer, Installer, Kind, Shipped};
@@ -63,7 +63,7 @@ use crate::update::kind::Os;
 use scheduler::Scheduler;
 use serde_json::{json, Value};
 use services::Services;
-use shale_source_protocol::{methods, Capabilities};
+use shale_source_protocol::{feature, methods, Capabilities};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -321,9 +321,10 @@ impl AddonsApp {
             if self.wired.contains_key(id) || !self.is_installed(id) {
                 continue;
             }
-            let prefix = self.env.installer.manifest(id).and_then(|m| m.search_prefix).and_then(|p| p.chars().next());
+            let manifest = self.env.installer.manifest(id);
+            let prefix = manifest.as_ref().and_then(|m| m.search_prefix.as_deref()).and_then(|p| p.chars().next());
             let index_path = super::launch::work_dir(&self.env.data_root, id).join("index.json");
-            self.wired.insert(id.clone(), Wired::attach(id, index_path, prefix, self.busy.clone()));
+            self.wired.insert(id.clone(), Wired::attach(id, index_path, prefix, self.busy.clone(), manifest.as_ref()));
         }
         let now = Instant::now();
         let mut posts = Vec::new();
@@ -331,6 +332,46 @@ impl AddonsApp {
             posts.extend(w.process(self.hosts.get(id).map(|r| &r.host), now, self.env.index_save_every));
         }
         posts
+    }
+
+    /// The add-ons that are wired now (installed and switched on, whether or not their helper runs).
+    pub fn wired_ids(&self) -> Vec<String> {
+        self.wired.keys().cloned().collect()
+    }
+
+    /// The index of a wired add-on, which the views draw from (EXT-017); none for an add-on that is not wired.
+    pub fn index(&self, id: &str) -> Option<&'static IndexHandle> {
+        self.wired.get(id).map(Wired::index)
+    }
+
+    /// The actions the manifest of a wired add-on declares (EXT-013).
+    pub fn actions_of(&self, id: &str) -> &[shale_source_protocol::Action] {
+        self.wired.get(id).map_or(&[], Wired::actions)
+    }
+
+    /// Does the add-on offer a compose form (capability `compose` and an action `compose`, EXT-013).
+    pub fn composes(&self, id: &str) -> bool {
+        self.wired.get(id).is_some_and(Wired::composes)
+    }
+
+    /// The keys of the views an add-on has registered, and its panel (EXT-090).
+    pub fn drawn(&self, id: &str) -> (Vec<crate::registry::Key>, Option<crate::registry::Key>) {
+        self.wired.get(id).map_or((Vec::new(), None), |w| (w.registered().views().to_vec(), w.registered().panel().cloned()))
+    }
+
+    /// A handle that sends requests to a started add-on from another thread.
+    pub fn requester(&self, id: &str) -> Option<Requester> {
+        self.hosts.get(id).map(|r| r.host.requester())
+    }
+
+    /// Sends a request to a started add-on; the answer is in the [`Pending`] (the UI polls it without waiting).
+    pub fn request(&self, id: &str, method: &str, params: Value) -> Option<Pending> {
+        self.hosts.get(id).map(|r| r.host.request(method, params))
+    }
+
+    /// Did the add-on agree to have its secrets kept by Shale (`credential-stored`, EXT-094)? Only a running add-on has agreed.
+    pub fn keeps_secrets(&self, id: &str) -> bool {
+        self.hosts.get(id).and_then(|r| r.host.negotiated()).is_some_and(|n| n.has(feature::CREDENTIAL_STORED))
     }
 
     /// The data usage is opened: the running add-ons are asked for their caches again.

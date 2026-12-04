@@ -19,9 +19,9 @@ use std::collections::HashSet;
 
 // Built for tests only, per module, until the step that makes it live (EXT-001): the banner is drawn by the app (EXT-002); the
 // index, notifications, tasks and usage are wired to the app's registries by `app::wired` (EXT-091); `propose`, `vault`, `state`,
-// `net`, the spool and the router are served to a started add-on by `app::services` (#1020); each of the others when the first
+// `net`, the spool and the router are served to a started add-on by `app::services` (#1020); the panels, the actions and the
+// sign-in steps are drawn by `addon_ui` (EXT-012, EXT-013, EXT-017, EXT-059, EXT-090); each of the others when the first
 // add-on needs that service (the steps after it).
-#[cfg(test)]
 pub mod actions;
 #[cfg(test)]
 pub mod adapter;
@@ -30,10 +30,8 @@ pub mod folders;
 pub mod index;
 pub mod net;
 pub mod notify;
-#[cfg(test)]
 pub mod panels;
 pub mod propose;
-#[cfg(test)]
 pub mod sign_in;
 pub mod spool;
 pub mod state;

@@ -20,6 +20,10 @@ pub enum Action {
     Retry(String),
     /// Take back what the add-on may write into this vault.
     Revoke(String),
+    /// Open the main view of the add-on with this registry key in a tab (EXT-090).
+    OpenView(String),
+    /// Show the panel of the add-on with this registry key in the right sidebar (EXT-090).
+    ShowPanel(String),
 }
 
 /// The note of an add-on this vault needs, with its button when there is one (EXT-029); the add-on to switch on.
@@ -62,6 +66,20 @@ fn row(ui: &mut Ui, r: &Row, actions: &mut Vec<Action>) {
             theme::hint(ui, format!("Last start: {check}"));
         }
         theme::hint(ui, format!("It may: {}", r.capabilities));
+        if !r.views.is_empty() || r.panel.is_some() {
+            ui.horizontal_wrapped(|ui| {
+                for (key, title) in &r.views {
+                    if crate::clickable::pointer(ui.small_button(format!("Open {title}"))).on_hover_text("Open this view of the add-on in a tab").clicked() {
+                        actions.push(Action::OpenView(key.clone()));
+                    }
+                }
+                if let Some(key) = &r.panel {
+                    if crate::clickable::pointer(ui.small_button(page::SHOW_PANEL)).on_hover_text("Show the add-on's panel in the right sidebar").clicked() {
+                        actions.push(Action::ShowPanel(key.clone()));
+                    }
+                }
+            });
+        }
         ui.horizontal_wrapped(|ui| {
             theme::hint(ui, format!("In this vault: {}", r.grant.text()));
             if r.grant.can_revoke() && crate::clickable::pointer(ui.small_button(page::REVOKE)).on_hover_text("Take back what this add-on may write into this vault").clicked() {

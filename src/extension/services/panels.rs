@@ -1,7 +1,7 @@
 //! What the host draws for an extension without running its code (EXT-017): the family views, the generic list row
 //! and detail an unknown family still gets, and the declarative panels (lists, text, buttons, fields). The UI draws
 //! these models with its own widgets, keymap and theme; an extension never draws and never gets a webview. Here are
-//! the models and what a press or a selection becomes: an `invoke` to the extension.
+//! the models and what a press or a selection becomes: an `invoke` to the extension. `addon_ui` draws them (EXT-017, EXT-090).
 
 use serde_json::{json, Map, Value};
 use shale_source_protocol::validate::Validate;
@@ -20,6 +20,33 @@ pub enum ViewKind {
     Document,
     /// No family view: the generic list, detail, search and notifications.
     Generic,
+}
+
+/// The action of the `invoke` that asks an add-on for its panel: the manifest declares an action of this id, and the result is
+/// the [`Panel`] (the host draws it in the right sidebar). A press or a choice in the panel may answer with a new panel.
+pub const PANEL_ACTION: &str = "panel";
+/// The action whose parameters schema is a compose form (capability `compose`, EXT-013): the "New" button of a view.
+pub const COMPOSE_ACTION: &str = "compose";
+
+impl ViewKind {
+    /// What the list of this view is called: "Tickets", "Messages", ... (the generic view lists "Items").
+    pub fn title(self) -> &'static str {
+        match self {
+            ViewKind::Message => "Messages",
+            ViewKind::Event => "Events",
+            ViewKind::Contact => "Contacts",
+            ViewKind::Conversation => "Conversations",
+            ViewKind::Post => "Posts",
+            ViewKind::Ticket => "Tickets",
+            ViewKind::Document => "Documents",
+            ViewKind::Generic => "Items",
+        }
+    }
+}
+
+/// The view of the family a name spells (`ticket`, `chat_event`); a name this version does not know is generic.
+pub fn kind_named(name: &str) -> ViewKind {
+    serde_json::from_value::<Family>(Value::String(name.to_string())).map(|f| view_for(&f)).unwrap_or(ViewKind::Generic)
 }
 
 /// The view of a family; a family this version does not know (and `other`) is generic.
@@ -95,6 +122,26 @@ pub fn detail(item: &Item) -> Vec<(String, String)> {
     out
 }
 
+/// A time of an item (milliseconds since the epoch) as `2026-12-04 14:05`, in the computer's time zone.
+pub fn when(ms: i64) -> String {
+    crate::note_props::format_timestamp(ms.div_euclid(1000)).chars().take(16).collect::<String>().replacen('T', " ", 1)
+}
+
+/// The lines the view of a family shows for an item: its times (an event starts and ends, the others were created and
+/// updated), the facts of a document, then the generic detail (EXT-017).
+pub fn lines(kind: ViewKind, item: &Item) -> Vec<(String, String)> {
+    let t = &item.envelope.times;
+    let times: [(&str, Option<i64>); 2] = if kind == ViewKind::Event { [("Starts", t.start), ("Ends", t.end)] } else { [("Created", t.created), ("Updated", t.updated)] };
+    let mut out: Vec<(String, String)> = times.into_iter().filter_map(|(k, v)| v.map(|v| (k.to_string(), when(v)))).collect();
+    if let Some(Payload::Document(d)) = &item.payload {
+        out.extend(d.doc_type.iter().map(|v| ("Type".to_string(), v.clone())));
+        out.extend(d.correspondent.iter().map(|v| ("Correspondent".to_string(), v.clone())));
+    }
+    out.extend(detail(item));
+    out.retain(|(_, v)| !v.trim().is_empty());
+    out
+}
+
 /// A panel and what the person has typed into its fields.
 #[derive(Debug)]
 pub struct PanelState {
@@ -134,6 +181,11 @@ impl PanelState {
         panel.validate().map_err(|e| e.to_string())?;
         let mut fields = Vec::new();
         collect_fields(&panel.nodes, &mut fields);
+        // a panel never asks for a password or a secret: what is typed into a panel goes to the add-on, and a secret never does
+        // (EXT-094); signing in is the host's own dialog (EXT-012)
+        if let Some((id, _, _)) = fields.iter().find(|(_, kind, _)| matches!(kind, FieldKind::Password | FieldKind::Secret)) {
+            return Err(format!("the panel asks for a password or a secret in {id:?}, which a panel never does: signing in is the host's dialog"));
+        }
         let values = fields.into_iter().map(|(id, _, v)| (id.to_string(), v.to_string())).collect();
         Ok(PanelState { panel, values })
     }
@@ -145,6 +197,11 @@ impl PanelState {
 
     pub fn panel(&self) -> &Panel {
         &self.panel
+    }
+
+    /// What is typed into field `id` now (the panel's own value until the person types).
+    pub fn value(&self, id: &str) -> &str {
+        self.values.get(id).map(String::as_str).unwrap_or("")
     }
 
     /// What the person typed into field `id`; a field that is not in the panel is refused.
@@ -311,5 +368,36 @@ mod tests {
         assert!(PanelState::from_value(&v).is_ok());
         assert!(PanelState::from_value(&json!("nope")).unwrap_err().contains("not a panel"));
         assert!(PanelState::from_value(&json!({"id": "", "title": "x"})).is_err());
+    }
+
+    // spec: EXT-017
+    #[test]
+    fn ext_017_a_family_has_its_title_and_its_lines_and_a_name_this_version_does_not_know_is_generic() {
+        assert_eq!((kind_named("ticket"), kind_named("chat_event"), kind_named("rfc5322"), kind_named("hologram")), (ViewKind::Ticket, ViewKind::Conversation, ViewKind::Message, ViewKind::Generic));
+        let titles: Vec<&str> = ["rfc5322", "icalendar", "vcard", "chat_event", "post", "ticket", "document", "other"].into_iter().map(|n| kind_named(n).title()).collect();
+        assert_eq!(titles, ["Messages", "Events", "Contacts", "Conversations", "Posts", "Tickets", "Documents", "Items"]);
+        // an event starts and ends, a ticket was created and updated, a document tells what it is and who it is from
+        let mut event = item(Family::Icalendar, None);
+        event.envelope.times = shale_source_protocol::Times { start: Some(1_700_000_000_000), end: Some(1_700_003_600_000), created: Some(5), ..Default::default() };
+        let keys: Vec<String> = lines(ViewKind::Event, &event).into_iter().map(|(k, _)| k).collect();
+        assert_eq!(&keys[..2], ["Starts", "Ends"], "{keys:?}");
+        assert!(when(1_700_000_000_000).len() == 16 && when(1_700_000_000_000).contains(' '), "{}", when(1_700_000_000_000));
+        let doc = Payload::Document(shale_source_protocol::DocumentMeta { title: "Bill".into(), doc_type: Some("invoice".into()), correspondent: Some("Acme".into()), ..Default::default() });
+        let lines_of_doc = lines(ViewKind::Document, &item(Family::Document, Some(doc)));
+        assert!(lines_of_doc.contains(&("Type".to_string(), "invoice".to_string())) && lines_of_doc.contains(&("Correspondent".to_string(), "Acme".to_string())));
+        assert!(lines_of_doc.iter().all(|(_, v)| !v.trim().is_empty()), "no line without a value");
+    }
+
+    // spec: EXT-017, EXT-094
+    #[test]
+    fn ext_017_a_panel_that_asks_for_a_password_or_a_secret_is_refused() {
+        for kind in [FieldKind::Password, FieldKind::Secret] {
+            let mut p = panel();
+            p.nodes.push(PanelNode::Group { title: "Login".into(), nodes: vec![PanelNode::Field { id: "pw".into(), label: "Password".into(), kind, value: None }] });
+            let why = PanelState::new(p).unwrap_err();
+            assert!(why.contains("\"pw\"") && why.contains("never does"), "{why}");
+        }
+        assert!(PanelState::new(panel()).is_ok());
+        assert_eq!(PanelState::new(panel()).unwrap().value("note"), "");
     }
 }

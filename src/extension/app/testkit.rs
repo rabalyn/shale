@@ -55,8 +55,10 @@ pub(crate) fn waker() -> crate::chat::Waker {
     Arc::new(|| {})
 }
 
-pub(crate) fn hello_of(id: &str) -> Hello {
-    let mut h = Hello::new(vec![ProtocolVersion::new(1, 0)], &[]);
+/// The `hello` of the fake add-on `id` that offers `features`.
+pub(crate) fn hello_with(id: &str, features: &[String]) -> Hello {
+    let features: Vec<&str> = features.iter().map(String::as_str).collect();
+    let mut h = Hello::new(vec![ProtocolVersion::new(1, 0)], &features);
     h.extension = Some(ExtensionInfo { id: id.into(), version: "1".into(), manifest_hash: String::new() });
     h
 }
@@ -68,11 +70,20 @@ pub(crate) struct Script {
     pub(crate) on_invoke: Mutex<Vec<Message>>,
     pub(crate) usage: Mutex<Value>,
     pub(crate) seen: Mutex<Vec<(String, Value)>>,
+    /// What `invoke` answers for an action, one answer each time, in order; no answer left (or none for the action) is `"done"`.
+    pub(crate) answers: Mutex<std::collections::HashMap<String, std::collections::VecDeque<Value>>>,
+    /// The features the fake add-on offers in its `hello` (a test of the sign-in steps offers `credential-stored`).
+    pub(crate) features: Mutex<Vec<String>>,
 }
 
 impl Script {
     pub(crate) fn seen(&self, method: &str) -> Vec<Value> {
         self.seen.lock().unwrap().iter().filter(|(m, _)| m == method).map(|(_, p)| p.clone()).collect()
+    }
+
+    /// The answers `invoke` gives for `action`, one each time (EXT-017, EXT-056, EXT-059).
+    pub(crate) fn answer(&self, action: &str, answers: Vec<Value>) {
+        self.answers.lock().unwrap().insert(action.to_string(), answers.into());
     }
 }
 
@@ -88,14 +99,16 @@ pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, m
             _ => continue,
         };
         let reply = match r.method.as_str() {
-            methods::HELLO => Message::ok(r.id, &hello_of(&id)),
+            methods::HELLO => Message::ok(r.id, &hello_with(&id, &script.features.lock().unwrap())),
             methods::PING => Message::ok(r.id, json!({})),
             methods::INVOKE => {
                 script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
                 for m in script.on_invoke.lock().unwrap().iter() {
                     let _ = end.send(m);
                 }
-                Message::ok(r.id, json!("done"))
+                let action = r.params.get("action").and_then(Value::as_str).unwrap_or_default().to_string();
+                let answer = script.answers.lock().unwrap().get_mut(&action).and_then(|a| a.pop_front());
+                Message::ok(r.id, answer.unwrap_or_else(|| json!("done")))
             }
             methods::USAGE => Message::ok(r.id, script.usage.lock().unwrap().clone()),
             methods::USAGE_CLEAR | methods::TASKS_CANCEL | methods::SYNC => {
@@ -148,16 +161,19 @@ pub(crate) struct Fixture {
     pub(crate) dir: TestDir,
 }
 
-/// The data folder of a downloaded add-on `paper` 1.2.0 that may use the network, and the folder of the helpers that ship: `zammad`.
-pub(crate) fn folders(dir: &TestDir) -> (PathBuf, PathBuf) {
+/// The data folder of a downloaded add-on `addon` 1.2.0 that may use the network (the tests use `paper`; a test that wires an add-on
+/// takes one of its own, because what a wired add-on registers is kept by its id for the whole run, and the tests of a process run
+/// side by side), and the folder of the helpers that ship: `zammad`.
+pub(crate) fn folders_of(dir: &TestDir, addon: &str) -> (PathBuf, PathBuf) {
     let (data, shipped) = (dir.join("data"), dir.join("shipped"));
     std::fs::create_dir_all(&shipped).unwrap();
     std::fs::write(shipped.join(linux().helper_name("zammad")), b"#!/bin/sh\n").unwrap();
-    let program = data.join("shale").join("addon-programs").join("paper").join("1.2.0");
+    let program = data.join("shale").join("addon-programs").join(addon).join("1.2.0");
     std::fs::create_dir_all(&program).unwrap();
-    std::fs::write(program.join(linux().helper_name("paper")), b"#!/bin/sh\n").unwrap();
-    std::fs::write(program.join("manifest.toml"), "id = \"paper\"\nversion = \"1.2.0\"\ntargets = [\"x86_64-unknown-linux-gnu\"]\n[protocol]\nmin = \"1.0\"\nmax = \"1.0\"\n[capabilities]\nnetwork = true\noauth = true\n").unwrap();
-    std::fs::write(data.join("shale").join("addons-state.json"), "{\"index_version\": 3, \"installed\": {\"paper\": \"1.2.0\"}}").unwrap();
+    std::fs::write(program.join(linux().helper_name(addon)), b"#!/bin/sh\n").unwrap();
+    std::fs::write(program.join("manifest.toml"), format!("id = \"{addon}\"\nversion = \"1.2.0\"\ntargets = [\"x86_64-unknown-linux-gnu\"]\n[protocol]\nmin = \"1.0\"\nmax = \"1.0\"\n[capabilities]\nnetwork = true\noauth = true\n"))
+        .unwrap();
+    std::fs::write(data.join("shale").join("addons-state.json"), format!("{{\"index_version\": 3, \"installed\": {{\"{addon}\": \"1.2.0\"}}}}")).unwrap();
     (data, shipped)
 }
 
@@ -230,19 +246,37 @@ pub(crate) fn fixture(tag: &str, kind: Kind, timing: Timing, refuse: bool) -> Fi
     fixture_with(tag, kind, timing, refuse, "")
 }
 
+/// The fixture whose downloaded add-on is called `addon` (not `paper`) and whose manifest has `head` (top-level keys such as
+/// `families`) right after its `id` and `tail` (TOML tables, or keys of the last table, `[capabilities]`) added at its end: what
+/// the drawing of an add-on's views, panel, forms and sign-in steps is tested with (EXT-017, EXT-090).
+pub(crate) fn with_manifest(tag: &str, addon: &str, head: &str, tail: &str) -> Fixture {
+    let f = fixture_for(tag, addon, Kind::InApp, quick(), false);
+    let manifest = f.data.join("shale").join("addon-programs").join(addon).join("1.2.0").join("manifest.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let id_line = format!("id = \"{addon}\"\n");
+    std::fs::write(&manifest, format!("{}{tail}", text.replacen(&id_line, &format!("{id_line}{head}\n"), 1))).unwrap();
+    f.script.features.lock().unwrap().push(shale_source_protocol::feature::CREDENTIAL_STORED.to_string());
+    f
+}
+
 /// The fixture whose downloaded add-on `paper` has `manifest_tail` (TOML tables) added to its manifest.
 pub(crate) fn with_settings(tag: &str, manifest_tail: &str) -> Fixture {
     fixture_with(tag, Kind::InApp, quick(), false, manifest_tail)
 }
 
 fn fixture_with(tag: &str, kind: Kind, timing: Timing, refuse: bool, manifest_tail: &str) -> Fixture {
-    let dir = TestDir::new(&format!("addons-app-{tag}"));
-    let (data, shipped) = folders(&dir);
+    let f = fixture_for(tag, "paper", kind, timing, refuse);
     if !manifest_tail.is_empty() {
-        let manifest = data.join("shale").join("addon-programs").join("paper").join("1.2.0").join("manifest.toml");
+        let manifest = f.data.join("shale").join("addon-programs").join("paper").join("1.2.0").join("manifest.toml");
         let text = std::fs::read_to_string(&manifest).unwrap();
         std::fs::write(&manifest, format!("{text}{manifest_tail}")).unwrap();
     }
+    f
+}
+
+fn fixture_for(tag: &str, addon: &str, kind: Kind, timing: Timing, refuse: bool) -> Fixture {
+    let dir = TestDir::new(&format!("addons-app-{tag}"));
+    let (data, shipped) = folders_of(&dir, addon);
     let made: Made = Arc::default();
     let broken = Arc::new(AtomicBool::new(false));
     let script = Arc::new(Script { usage: Mutex::new(json!([])), ..Script::default() });

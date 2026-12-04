@@ -11,7 +11,7 @@
 use crate::extension::check::Incoming;
 use serde::{Deserialize, Serialize};
 use shale_source_protocol::{Changes, Item, ListDiffKind};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::path::Path;
 
@@ -148,6 +148,25 @@ impl Index {
         rest.sort_by(|a, b| moment(b).cmp(&moment(a)).then_with(|| a.id.cmp(&b.id)));
         let ordered = coll.order.iter().filter_map(|id| coll.items.get(id));
         ordered.chain(rest).skip(offset).take(limit.min(MAX_RESULTS)).collect()
+    }
+
+    /// The families of the items the index holds, by name: the host draws one view for each (EXT-017, EXT-090).
+    pub fn families(&self) -> BTreeSet<String> {
+        self.collections.values().flat_map(|c| c.items.values().map(|i| i.family.as_str().to_string())).collect()
+    }
+
+    /// The items of one family in every collection of every account, newest first (ties by account, collection and id), at
+    /// most `limit` of them: what the view of a family lists (EXT-017).
+    pub fn of_family(&self, family: &str, limit: usize) -> Vec<(ItemRef, &Item)> {
+        let mut found: Vec<(ItemRef, &Item)> = Vec::new();
+        for ((acc, coll), c) in &self.collections {
+            for item in c.items.values().filter(|i| i.family.as_str() == family) {
+                found.push((ItemRef { account: acc.clone(), collection: coll.clone(), id: item.id.clone() }, item));
+            }
+        }
+        found.sort_by(|(a, ai), (b, bi)| moment(bi).cmp(&moment(ai)).then_with(|| (&a.account, &a.collection, &a.id).cmp(&(&b.account, &b.collection, &b.id))));
+        found.truncate(limit.min(MAX_RESULTS));
+        found
     }
 
     /// The items whose title, people, snippet or tags hold every word of `query` (any case); a word in the title
@@ -351,5 +370,22 @@ mod tests {
         assert_eq!(ix.absorb(&[Incoming::Notify(shale_source_protocol::Notify { account: "a".into(), item: "1".into(), urgency: shale_source_protocol::Urgency::Low, group: None })]), 0, "only changes feed the index");
         drop(host);
         thread.join().unwrap();
+    }
+
+    // spec: EXT-017, EXT-090
+    #[test]
+    fn ext_017_the_families_of_the_index_and_the_items_of_one_family_newest_first() {
+        let mut idx = Index::new();
+        let other = Item { family: Family::Other("hologram".into()), ..item("h", "Odd", 3) };
+        let post = Item { collection: "feed".into(), family: Family::Post, ..item("p", "A post", 50) };
+        idx.apply(&Changes { account: "a".into(), collection: "inbox".into(), upserts: vec![item("t1", "Old", 1), item("t2", "New", 9), other], ..Changes::default() });
+        idx.apply(&Changes { account: "b".into(), collection: "feed".into(), upserts: vec![post, item("t3", "Newest", 20)], ..Changes::default() });
+        assert_eq!(idx.families().into_iter().collect::<Vec<_>>(), ["hologram", "post", "ticket"]);
+        let ids = |family: &str, limit: usize| idx.of_family(family, limit).into_iter().map(|(r, _)| format!("{}/{}/{}", r.account, r.collection, r.id)).collect::<Vec<_>>();
+        assert_eq!(ids("ticket", 10), ["b/feed/t3", "a/inbox/t2", "a/inbox/t1"], "across accounts and collections, newest first");
+        assert_eq!(ids("ticket", 2), ["b/feed/t3", "a/inbox/t2"], "limited");
+        assert_eq!(ids("hologram", 10), ["a/inbox/h"]);
+        assert!(ids("document", 10).is_empty());
+        assert!(Index::new().families().is_empty());
     }
 }

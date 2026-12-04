@@ -675,6 +675,8 @@ pub struct ShaleApp {
     pub zammad: crate::zammad::job::ZammadState,
     /// The add-ons: which are installed or ship, which are on, the hosts that were started (EXT-086).
     pub addons_app: crate::extension::app::AddonsApp,
+    /// what is drawn for the add-ons: filters, the form of an action, the panels, the requests that wait (EXT-017, EXT-090)
+    pub addon_ui: crate::addon_ui::AddonUi,
     /// The Paperless settings of the vault being typed (DMS-025).
     pub dms: crate::dms::form::DmsState,
     /// the chat view (Matrix, read-only)
@@ -1090,6 +1092,7 @@ impl ShaleApp {
                 }
                 addons
             },
+            addon_ui: Default::default(),
             dms: Default::default(),
             chat: crate::chat::state::ChatState::new().with_real(persist),
             ctx: None,
@@ -1613,10 +1616,10 @@ impl ShaleApp {
             SavedTab::TRASH => View::Trash,
             SavedTab::KEYMAP => View::Keymap,
             SavedTab::SETTINGS_FILE => View::SettingsFile,
-            _ => match st.view_key().and_then(|k| crate::sidebar_sources::SidebarSource::of_key(&k)) {
-                Some(source) => source.view(),
+            _ => match st.view_key().and_then(|k| crate::sidebar_sources::SidebarSource::of_key(&k).map(|s| s.view()).or_else(|| crate::view_sources::ViewSource::of_key(&k).map(|v| View::source(v, crate::registry::Payload::none())))) {
+                Some(view) => view,
                 // the view of an add-on that is not here: the tab is not brought back and is kept as it is (EXT-046), and the vault
-                // says which add-on it needs (EXT-088)
+                // says which add-on it needs (EXT-088); the view of an add-on is registered while the add-on is wired (EXT-090)
                 None => {
                     if let Some(k) = st.view_key().filter(|k| !k.is_core()) {
                         self.addons_app.missing_views.insert(k.addon().to_string());
@@ -4167,6 +4170,7 @@ impl ShaleApp {
         self.mail_tick(&ctx);
         self.zammad_tick(&ctx);
         self.addons_tick(&ctx);
+        self.addon_ui_tick(&ctx);
         self.dms_tick(&ctx);
         self.notify_tick(&ctx);
         if self.calendar.poll() {

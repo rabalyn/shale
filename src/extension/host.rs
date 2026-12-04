@@ -199,8 +199,6 @@ impl Host {
 
     /// What the last `hello` agreed on (the experimental features only in a development build, EXT-007); `None`
     /// while the extension is not running.
-    /// Built for tests only until a feature of the app needs it (EXT-001).
-    #[cfg(test)]
     pub fn negotiated(&self) -> Option<Negotiated> {
         lock(&self.shared.negotiated).clone()
     }

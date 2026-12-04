@@ -23,7 +23,7 @@ fn ext_066_the_calendar_panel_is_registered_and_its_icon_is_stored_as_before() {
 #[test]
 fn ext_066_a_panel_registers_without_a_core_enum_and_a_clash_is_refused() {
     let mut reg = builtin();
-    let desc = |addon: &str, name: &str| PanelDesc::new(Key::new(addon, name).unwrap(), Icon::Mail, "Tickets panel", "Tickets", |_, _| {});
+    let desc = |addon: &str, name: &str| PanelDesc::new(Key::new(addon, name).unwrap(), Icon::Mail, "Tickets panel", "Tickets", |_, _, _| {});
     assert_eq!(desc("zammad-extra", "tickets").stored, "panel:zammad-extra/tickets", "a panel of an extension is stored by its whole key");
     register(&mut reg, desc("zammad-extra", "tickets")).unwrap();
     assert_eq!(reg.len(), 2);

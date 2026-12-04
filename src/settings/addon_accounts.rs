@@ -28,6 +28,8 @@ pub enum Action {
     Answer(String, String, bool),
     /// This computer is the one that syncs the add-on in the open vault (EXT-105).
     SyncHere(String),
+    /// Sign in to the account: the add-on's sign-in steps are drawn as a dialog (EXT-012, EXT-090).
+    SignIn(String, String),
     Save,
     CancelForm,
 }
@@ -238,6 +240,9 @@ pub fn show(ui: &mut Ui, views: &[AddonAccounts], mut form: Option<&mut Form>) -
                     ui.label(RichText::new(&a.url).color(theme::palette().muted));
                     if crate::clickable::pointer(ui.small_button("Edit")).clicked() {
                         actions.push(Action::Edit(v.id.clone(), a.id.clone()));
+                    }
+                    if v.manifest.capabilities.oauth && crate::clickable::pointer(ui.small_button("Sign in")).on_hover_text("Sign in through the add-on's steps").clicked() {
+                        actions.push(Action::SignIn(v.id.clone(), a.id.clone()));
                     }
                     if crate::clickable::pointer(ui.small_button("Remove")).on_hover_text("Its notes stay in the vault; its stored secrets are removed").clicked() {
                         actions.push(Action::Remove(v.id.clone(), a.id.clone()));

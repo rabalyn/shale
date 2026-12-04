@@ -199,6 +199,7 @@ pub struct UndoLog {
 }
 
 impl UndoLog {
+    #[cfg(test)]
     pub fn new() -> UndoLog {
         UndoLog::default()
     }
