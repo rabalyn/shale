@@ -3,7 +3,7 @@
 - **Status**: Proposed (2026-12-04; the owner reads it before work continues)
 - **Date**: 2026-12-04
 - **Specs**: SEC-071 to SEC-078 ([`docs/spec/features.md`](../spec/features.md), all SHOULD BE); SEC-067 is reworded
-- **Issues**: #TBD-B (the broker); #994 (part 1 is the core of the broker); #995 (its scope moves into #TBD-B); #1030 (extensions: the other transport); #996 (macOS Local Network, unchanged)
+- **Issues**: #1042 (the broker); #994 (part 1 is the core of the broker); #995 (closed, its scope moved into #1042); #1030 (extensions: the other transport); #996 (macOS Local Network, unchanged)
 - **Builds on**: [ADR-0055](0055-confinement-at-the-program-chokepoint.md) (confinement), [ADR-0064](0064-network-allowlist-and-socket-relay.md) (allowlist, core-followed redirects, relay), ADR-0056 (add-on API, decisions 3 and 12; still Proposed)
 - **Supersedes in part**: ADR-0064 section 3 (the relay, SEC-067); sections 1, 2 and 4 stay
 
@@ -187,7 +187,7 @@ connection log (5.12) are **not there yet**: they arrive with the broker core an
 - **Cost:** a SOCKS5 subset and a broker process to build, fuzz and keep; per-program adapters for three programs;
   Windows proof; the git-over-https question of section 2.
 - **Relation to ADR-0064:** section 3 (the relay) is replaced by this broker (SEC-067 reworded); sections 1, 2 and 4 stay
-  and #994's code is the broker's core. **#995** is closed in favour of #TBD-B (its scope, the relay for confined
+  and #994's code is the broker's core. **#995** is closed in favour of #1042 (its scope, the relay for confined
   programs, is now the broker; its text stays as history).
 - **Relation to ADR-0056:** decision 3 (the host opens connections) is the protocol-channel transport of the same core.
 - **Spec:** SEC-071 to SEC-078 are SHOULD BE; each flips to IS NOW in the change that makes it true.
