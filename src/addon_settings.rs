@@ -132,7 +132,9 @@ static LIVE: Mutex<Option<Arc<Registry<Section>>>> = Mutex::new(None);
 
 /// The registered sections: none are built in, the add-on state of the window publishes the ones of the installed add-ons.
 pub fn sections() -> Arc<Registry<Section>> {
-    LIVE.lock().ok().and_then(|g| g.clone()).unwrap_or_default()
+    // (the registry of nothing is one, the same for every call, so a caller can tell that nothing was published in between)
+    static NONE: std::sync::OnceLock<Arc<Registry<Section>>> = std::sync::OnceLock::new();
+    LIVE.lock().ok().and_then(|g| g.clone()).unwrap_or_else(|| Arc::clone(NONE.get_or_init(Arc::default)))
 }
 
 /// Make `reg` the registered sections: what the settings file is written with from now on.

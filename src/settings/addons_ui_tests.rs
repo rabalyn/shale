@@ -172,6 +172,8 @@ fn ext_088_opening_a_vault_that_needs_an_add_on_says_so_and_a_saved_tab_of_a_mis
     assert!(w.shows("This vault needs the add-on Ghost, which is not installed."), "{:?}", w.hl.text);
     // a vault that needs nothing says nothing, and the note of another vault does not stay
     let quiet = test_dir::TestDir::new("addons-ui-quiet-vault");
+    // (a vault with a note: an empty one says "Empty vault opened", which is not what this is about)
+    std::fs::write(quiet.join("Q.md"), "# Q\n").unwrap();
     let toasts = w.app.toasts.len();
     w.app.open_vault(&quiet);
     assert_eq!(w.app.toasts.len(), toasts, "nothing new to say");

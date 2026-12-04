@@ -108,7 +108,9 @@ impl Reference {
     /// snapshot of the next run).
     pub(crate) fn write(&self, rel: &str, text: &str) {
         if let Some(old) = &self.live {
-            old.write(rel, text);
+            // (the text is the one of a snapshot, which names the server `http://zammad.test`; in the vault of today's sync the note names
+            // its real address, and a note with another `zammad-url` is an edit of an owned part, which today's sync keeps as a copy)
+            old.write(rel, &text.replace(SERVER, &old.base()));
         }
     }
 

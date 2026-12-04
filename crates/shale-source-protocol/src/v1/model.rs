@@ -370,6 +370,7 @@ mod tests {
         assert_eq!(&serde_json::from_str::<T>(&text).unwrap(), v, "{text}");
     }
 
+    // spec: EXT-013
     #[test]
     fn ext_009_a_manifest_round_trips() {
         round_trip(&manifest());

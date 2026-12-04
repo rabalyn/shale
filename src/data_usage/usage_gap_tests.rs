@@ -185,7 +185,7 @@ fn every_cache_has_a_row_with_its_name_path_size_entries_age_last_cleanup_and_a_
     assert_eq!(count("counting\u{2026}"), 2, "the saved part and the cache that are not counted yet");
     assert_eq!(count("never cleaned"), CacheId::all().len(), "the last cleanup of each");
     // one button per cache: Clear, and Rebuild for the mail index
-    assert_eq!(count("Clear"), CacheId::all().len() - 2);
+    assert_eq!(count("Clear"), CacheId::all().len() - 1, "every cache but the mail index (the Zammad cache is the add-on's now, so none has \"Clean up now\")");
     assert_eq!(count("Rebuild"), 1);
     // Clear of a cache that is quick to build again asks for the clear at once, and is off while that clear runs
     f.click(&mut u, "Clear");

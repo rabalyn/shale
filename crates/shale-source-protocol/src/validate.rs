@@ -329,6 +329,7 @@ mod tests {
         assert_eq!(h.validate().unwrap_err().field, "hello.protocol");
     }
 
+    // spec: EXT-091
     #[test]
     fn ext_005_a_manifest_is_checked() {
         let mut m = Manifest {

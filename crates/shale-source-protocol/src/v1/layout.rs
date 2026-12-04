@@ -158,6 +158,10 @@ pub struct FileRequest {
     /// The name the host saves the file under, link-safe: the add-on's choice (Zammad: `<article>-<attachment>-<name>`, so the files of
     /// an existing note keep matching, ZAM-053).
     pub name: String,
+    /// What a link to the file shows when the host links a file of the same bytes that the vault holds instead of saving this one
+    /// (IMP-103, ZAM-121): the name the source calls the file, which `name` (a name to save under) may not be; none: `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
     #[serde(default)]
     pub picture: bool,
     /// The `Content-ID` of an inline picture (`cid:` in the HTML).
@@ -389,7 +393,7 @@ impl LayoutProposal {
             if f.name.trim().is_empty() {
                 return Err(fail("layout.files.name", "is empty"));
             }
-            for opt in [&f.content_id, &f.url_tail].into_iter().flatten() {
+            for opt in [&f.content_id, &f.url_tail, &f.display].into_iter().flatten() {
                 check_line("layout.files", opt)?;
             }
             if f.skip_repeat_below.is_some_and(|n| n > MAX_SKIP_REPEAT_BELOW) {
@@ -452,6 +456,7 @@ mod tests {
             key: key.into(),
             section: section.into(),
             name: "log.txt".into(),
+            display: Some("the log.txt".into()),
             picture: false,
             content_id: Some("c1".into()),
             url_tail: Some("/attachments/9".into()),
@@ -518,7 +523,7 @@ mod tests {
         assert_eq!(bad(&|l| l.list_keys = vec!["k".into(); MAX_KEYS + 1]), "note_layout.list_keys");
     }
 
-    // spec: EXT-096
+    // spec: EXT-096, EXT-101
     #[test]
     fn ext_096_a_layout_proposal_round_trips_with_typed_values_and_lazy_files() {
         let p = proposal();
@@ -532,11 +537,13 @@ mod tests {
         assert_eq!(v["too_big"][0]["size"], json!(90_000_000));
         assert_eq!(v["sections"][0]["body"], json!({"kind": "html", "text": "<p>Hi {{file:f1}}</p>"}));
         assert_eq!(serde_json::from_value::<LayoutProposal>(v).unwrap(), p);
-        // unknown fields are ignored, an unknown value type and body kind are tolerated on the wire
-        let p2: LayoutProposal = serde_json::from_value(
-            json!({"name": "n", "month": "2026-01", "future": 1, "keys": [{"key": "k", "value": {"type": "map", "value": {}}}], "sections": [{"id": "s", "heading": "h", "block": ["id: s"], "body": {"kind": "rtf", "text": ""}}]}),
-        )
-        .unwrap();
+        // unknown fields are ignored, an unknown value type (without a value: serde's `other` is a unit variant, so one with a value is
+        // refused when the message is read, which is a refusal too) and body kind are tolerated on the wire
+        let with_value = json!({"name": "n", "month": "2026-01", "keys": [{"key": "k", "value": {"type": "map", "value": {}}}]});
+        assert!(serde_json::from_value::<LayoutProposal>(with_value).is_err());
+        let p2: LayoutProposal =
+            serde_json::from_value(json!({"name": "n", "month": "2026-01", "future": 1, "keys": [{"key": "k", "value": {"type": "map"}}], "sections": [{"id": "s", "heading": "h", "block": ["id: s"], "body": {"kind": "rtf", "text": ""}}]}))
+                .unwrap();
         assert_eq!(p2.keys[0].value, KeyValue::Unknown);
         assert_eq!(p2.sections[0].body.kind, BodyKind::Other("rtf".into()));
         assert!(p2.validate().is_err(), "but validation refuses them");

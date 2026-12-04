@@ -228,6 +228,7 @@ fn ext_097_the_links_of_the_files_are_written_below_the_body_only_for_a_section_
         key: key.into(),
         section: section.into(),
         name: format!("{key}.png"),
+        display: None,
         picture: true,
         content_id: None,
         url_tail: None,

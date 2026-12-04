@@ -156,6 +156,10 @@ fn ext_005_a_valid_message_of_a_known_account_passes() {
     assert!(matches!(check(Message::ok(Id::Number(1), json!(null)), &known).unwrap(), Checked::Response(_)));
     let service = Message::request(4, methods::HTTP_REQUEST, json!({}));
     assert!(matches!(check(service, &known).unwrap(), Checked::ServiceRequest(_)));
+    // (EXT-102, EXT-103: the services of the notes and the state; a request that is refused is never answered)
+    for method in [methods::VAULT_LIST, methods::VAULT_RETIRE, methods::VAULT_STATE, methods::VAULT_PROPOSE] {
+        assert!(matches!(check(Message::request(5, method, json!({})), &known).unwrap(), Checked::ServiceRequest(_)), "{method}");
+    }
 }
 
 #[test]

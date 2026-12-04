@@ -176,7 +176,7 @@ mod tests {
         HashSet::from(["Work".to_string()])
     }
 
-    // spec: EXT-094, EXT-101, EXT-102, EXT-103
+    // spec: EXT-094, EXT-101, EXT-102, EXT-103, EXT-095
     #[test]
     fn ext_103_the_host_announces_the_services_it_serves_by_the_manifest_of_the_add_on() {
         let d = TestDir::new("services-features");
@@ -184,7 +184,7 @@ mod tests {
         assert_eq!(services(&d, true).features(), [feature::VAULT_STATE, feature::HTTP_BLOB, feature::HTTP_READ, feature::VAULT_LAYOUT, feature::VAULT_RETIRE], "a layout adds the notes and their retirement");
     }
 
-    // spec: EXT-055, EXT-103, EXT-094
+    // spec: EXT-055, EXT-103, EXT-094, EXT-095
     #[test]
     fn ext_055_a_request_gets_an_answer_only_with_a_vault_open_and_only_for_a_feature_the_add_on_negotiated() {
         let d = TestDir::new("services-bind");

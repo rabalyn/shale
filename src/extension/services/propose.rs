@@ -490,6 +490,7 @@ mod tests {
             key: key.into(),
             section: section.into(),
             name: name.into(),
+            display: None,
             picture: name.ends_with(".png"),
             content_id: None,
             url_tail: None,

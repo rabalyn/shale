@@ -259,11 +259,13 @@ mod tests {
         let n = super::super::defs().count();
         let before: Vec<&str> = super::super::defs().map(|d| d.id).collect();
         let key = Key::new("liveone", "go").unwrap();
-        let action = register_live(desc("liveone", "go", Some("note.replace"))).unwrap();
+        // (a core row that no built-in action names: the chat box actions are listed after `note.replace`, so one registered later comes after them)
+        let core: &'static str = super::super::defs().next().unwrap().id;
+        let action = register_live(desc("liveone", "go", Some(core))).unwrap();
         let listed: Vec<&str> = super::super::defs().map(|d| d.id).collect();
         assert_eq!(listed.len(), n + 1);
         let at = listed.iter().position(|id| *id == "liveone/go").unwrap();
-        assert_eq!(listed[at - 1], "note.replace", "listed after the core row it names, like the built-in ones");
+        assert_eq!(listed[at - 1], core, "listed after the core row it names, like the built-in ones");
         assert_eq!(action.key(), &key);
         assert_eq!(Action::Source(action).def().id, "liveone/go");
         assert!(super::super::defs().any(|d| d.action == Action::Source(action) && d.defaults == ["Ctrl+Alt+F9"]));

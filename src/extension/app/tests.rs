@@ -125,6 +125,8 @@ fn ext_002_an_idle_add_on_is_stopped_by_its_host_and_starts_again_when_asked() {
     let mut f = fixture("idle", Kind::InApp, Timing { idle_timeout: Duration::from_millis(150), ..quick() }, false);
     let enabled = strings(&["zammad"]);
     f.app.start("zammad", &enabled, &waker()).unwrap();
+    // (a host that was just made says Stopped until its thread has begun: wait for the run, then for the idle stop)
+    wait_for("zammad to run", || f.app.status("zammad") == Some(Status::Running));
     wait_for("the idle stop", || f.app.status("zammad") == Some(Status::Stopped));
     let page = Page::build(&f.app, &enabled, None);
     assert_eq!(page.rows.iter().find(|r| r.id == "zammad").unwrap().state, State::Ready, "an idle add-on is ready, not off");

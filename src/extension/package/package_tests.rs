@@ -623,7 +623,8 @@ fn ext_081_a_commit_that_fails_puts_the_installed_version_back() {
     assert!(env.store().helper("zammad", linux()).unwrap().is_file());
     assert!(!env.store().programs_dir().join("zammad").join(format!(".old-{SHALE}")).exists());
     // and a new install of the same version replaces it
-    install(&env, "v1c", "zammad", SHALE, "network = true", false).unwrap();
+    // (the new manifest widens the capabilities, so it needs the person's yes, EXT-028)
+    install(&env, "v1c", "zammad", SHALE, "network = true", true).unwrap();
     assert!(env.store().manifest_of("zammad").unwrap().capabilities.network);
     assert!(!env.store().programs_dir().join("zammad").join(format!(".old-{SHALE}")).exists());
 }

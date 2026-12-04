@@ -519,7 +519,7 @@ fn ext_110_a_handle_of_another_add_on_an_unknown_one_a_bad_offset_and_bad_params
     // one add-on's end of link takes away only its own answers
     net.end_link();
     assert_eq!((net.large_kept(), spool.size()), (0, 0));
-    assert_eq!((other.large_kept(), other_spool.size() > 0), (1, true));
+    assert_eq!((other.large_kept(), other_spool.size() > 0), (2, true), "the other add-on keeps its two answers");
     let (code, _) = error_of(&read(&host, mine, 0));
     assert_eq!(code, METHOD_NOT_FOUND, "the feature is off until the next hello");
     assert_eq!(read(&other_host, theirs, 0)["ok"]["eof"], false, "the other add-on still reads its own");

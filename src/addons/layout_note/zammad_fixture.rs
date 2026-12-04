@@ -80,9 +80,8 @@ pub fn proposal(t: &TicketIn) -> LayoutProposal {
     ];
     keys.extend(t.owner.as_deref().map(|o| key("owner", text(o))));
     keys.extend(t.customer.as_deref().map(|c| key("customer", text(c))));
-    if t.articles.is_some() {
-        keys.push(key("people", KeyValue::List(note::people(t, &authors))));
-    }
+    // (the people of a ticket are its customer, its owner and the authors it has; an empty list is left out by the merge)
+    keys.push(key("people", KeyValue::List(note::people(t, &authors))));
     keys.push(key("organization", text(&note::text_of(&tk.raw, "organization"))));
     if let Some(tags) = t.tags {
         let set: BTreeSet<String> = tags.iter().filter_map(|x| note::tag_entry(x)).collect();

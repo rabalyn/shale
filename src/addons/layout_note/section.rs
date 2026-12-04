@@ -231,6 +231,7 @@ mod tests {
             key: key.into(),
             section: section.into(),
             name: format!("{key}.png"),
+            display: None,
             picture: true,
             content_id: content_id.map(str::to_string),
             url_tail: url_tail.map(str::to_string),
@@ -244,7 +245,7 @@ mod tests {
         Resolved { by_key: list.iter().map(|(k, v)| (k.to_string(), v.map(str::to_string))).collect() }
     }
 
-    // spec: EXT-096, EXT-100
+    // spec: EXT-096, EXT-100, EXT-101
     #[test]
     fn ext_096_a_section_is_a_heading_a_block_the_body_and_the_lines_of_the_files_not_in_it() {
         let layout = zammad_layout();

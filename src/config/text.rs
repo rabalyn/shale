@@ -457,6 +457,19 @@ impl Writer<'_> {
         }
     }
 
+    /// The header of a table: an `[addons.<id>]` table that holds what the host keeps for the add-on (its accounts, the marker of the
+    /// move from an older version, EXT-104, EXT-108) is described even when the add-on has no settings section of its own.
+    fn describe_table(&mut self, path: &[String], map: &Map<String, Value>) {
+        let host_keys = matches!(path, [a, _] if a == "addons") && ["accounts", "migrated"].iter().any(|k| map.contains_key(*k));
+        if host_keys && description(path).or_else(|| addon_settings::describe(self.sections, path)).is_none() {
+            #[cfg(test)]
+            self.keys.push(path.join("."));
+            comment(&mut self.out, "The settings of one extension that Shale keeps itself: its accounts and the marker of the move from an older version; the extension's own settings, if its manifest has any, are below.");
+        } else {
+            self.describe(path);
+        }
+    }
+
     /// A table: its plain settings first, then its tables and lists of tables.
     fn table(&mut self, map: &Map<String, Value>, path: &mut Vec<String>) {
         let is_list = |v: &Value| v.as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|e| e.is_object()));
@@ -481,7 +494,7 @@ impl Writer<'_> {
                 Value::Object(m) => {
                     self.fresh = false;
                     self.gap();
-                    self.describe(path);
+                    self.describe_table(path, m);
                     self.out.push_str(&format!("[{}]\n", dotted(path)));
                     self.fresh = true;
                     self.table(m, path);
@@ -847,7 +860,8 @@ mod tests {
         let mut off = Config::default();
         off.caches.addons.insert("zammad/tickets".into(), crate::config::AddonRetention::default());
         let off_text = to_toml(&off);
-        assert!(!off_text.contains("months") && !off_text.contains("fetch_months"), "{off_text}");
+        // (the words are in the descriptions of the other keys: the lines of the two keys are not)
+        assert!(!off_text.lines().any(|l| l.trim_start().starts_with("months =") || l.trim_start().starts_with("fetch_months =")), "{off_text}");
     }
 
     // spec: CFG-009
