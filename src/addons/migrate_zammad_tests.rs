@@ -167,7 +167,7 @@ fn ext_108_the_vault_keys_the_salt_and_the_grant_move_and_a_second_open_does_not
     let (back, _) = VaultData::load(&dir);
     let mine = &back.settings.other["addons"][ID];
     assert_eq!((&mine["sync-device"], &mine["last-sync"], &mine["salt"]), (&json!("laptop"), &json!(1_795_000_000), &json!("00ff00ff00ff")));
-    assert!(back.settings.zammad == Default::default() && !back.settings.other.contains_key("zammad"), "the old keys are gone");
+    assert!(back.settings.legacy_zammad == Default::default() && !back.settings.other.contains_key("zammad"), "the old keys are gone");
     assert!(back.settings.addon_grants.contains_key(ID) && back.settings.addon_grants[ID].folders.is_empty(), "the vault write grant is given, for the whole vault, as the person allowed the sync before");
     assert!(!dir.join(".shale").join("zammad-salt").exists(), "the salt file goes after it read back");
     let (mut again, _) = VaultData::load(&dir);

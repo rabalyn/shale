@@ -27,7 +27,7 @@ fn addons_with(addon: &str, id: &str) -> Map<String, Value> {
     addons
 }
 
-// spec: EXT-105
+// spec: EXT-105, ZAM-033, ZAM-030, ZAM-044
 #[test]
 fn ext_105_only_the_computer_that_syncs_the_vault_starts_the_due_syncs_and_one_at_a_time() {
     let mut f = plain("sched");

@@ -4,6 +4,8 @@ features:
 ---
 ![[settings-zammad.png]]
 
+Zammad is an **add-on**: Shale ships it, and you switch it on in **Settings → Add-ons** (see [[Add-ons]]). It runs in a sandbox of its own without any network access: every request to Zammad goes through Shale, which adds your token. If you used Zammad in an earlier version, the first start with this one moves everything over by itself (the accounts, their tokens, the retention settings and what Shale remembered of the syncs) and switches the add-on on; your notes stay where they are.
+
 A ticket of your [Zammad](https://zammad.org) helpdesk becomes a **note** in your vault: its title, its state,
 every message (article) as a section, its tags, and the attachments next to it. You can link, search, tag and
 write on these notes like on any other, and find out later: "did this come up before?". Shale **only reads**
@@ -13,9 +15,9 @@ from Zammad; it never writes to it. Back to [[Start here]]; every setting is in 
 
 1. In Zammad, make a **personal access token** (your profile, *Token Access*) with the permission
    `ticket.agent`. A token without it is not refused by Zammad, but a search finds nothing.
-2. **Settings → Zammad → Add a Zammad account.** Give it a name, the address of your Zammad
+2. **Settings → Add-ons → Zammad → Add an account.** Give it a name, the address of your Zammad
    (`https://…`), the token and, if you do not want `Zammad-Tickets`, a folder name below the addons folder of the vault (`addons/` unless you changed it in Settings → Vault). The token goes
-   to the system keyring.
+   to the system keyring (never to a file: without a keyring Shale tells you so and does not save it).
 3. Add at least one **query**. Only tickets that a query finds are synced: there is no "everything I can see".
    A query is written the way you write it in Zammad's search box, for example `tags:vpn`,
    `group.name:"2nd Level" AND state.name:closed` or `owner.login:"me"`. **Add an example** puts one of
@@ -24,7 +26,7 @@ from Zammad; it never writes to it. Back to [[Start here]]; every setting is in 
 4. **Check the account.** It says who the token belongs to, whether it may read tickets and whether
    the search has the index the queries need. A refused token, an address that is not reachable or is no
    Zammad, and a certificate that is not trusted each have their own message.
-5. **Save.** The computer you saved on becomes the one that syncs this vault (below).
+5. **Save.** The computer you saved on becomes the one that syncs this vault (below). The first time the add-on has a note to write into a vault, Shale **asks you once** ("Let Zammad write notes into this vault?", with the folders it would write to): **Allow** lets it write there, **Not now** holds the notes back until the next start. You can take the permission back later in Settings → Add-ons.
 
 # What the sync does
 
@@ -38,10 +40,10 @@ from Zammad; it never writes to it. Back to [[Start here]]; every setting is in 
 - It runs **by hand** (Sync now), **at start** and **every hour** by default (off, at start, 1, 3, 6 or 24 hours
   are the choices), as a **background task** with its own entry in the task indicator; two runs of one
   account never overlap.
-- **One computer syncs.** The vault names it (`Settings → Zammad`, "Sync on this computer"; that computer
+- **One computer syncs.** The vault names it (Settings → Add-ons → Zammad, "Sync on this computer"; that computer
   needs the token). The others show "Synced on *name*, last at *time*" and never contact Zammad; the notes
   reach them by git sync or the shared folder like any note.
-- Nothing is **deleted** unless you switch the optional retention on (Settings → Data → How long caches are kept → Zammad tickets, or the row in Data usage; the account page has a button to it): then tickets not updated for N months are moved to the vault's trash or anonymized, only after you said yes there. A file of the ticket that another note, a mail or a person's page also links to is **not** trashed: it moves to `addons/shared/` (named by its hash, with every link to it rewritten and its display text kept), and anonymizing removes only the ticket's own link and the file's name, and tickets older than that are not fetched again. Otherwise nothing is deleted: a ticket that is gone in Zammad, a query you pause or remove and an account you
+- Nothing is **deleted** unless you switch the optional retention on (Settings → Data → How long caches are kept, the Zammad row, or the row in Data usage): then tickets not updated for N months are moved to the vault's trash or anonymized, only after you said yes there. A file of the ticket that another note, a mail or a person's page also links to is **not** trashed: it moves to `addons/shared/` (named by its hash, with every link to it rewritten and its display text kept), and anonymizing removes only the ticket's own link and the file's name, and tickets older than that are not fetched again. Otherwise nothing is deleted: a ticket that is gone in Zammad, a query you pause or remove and an account you
   remove leave the notes as they are. Removing an account takes its token out of the keyring and its sync
   state off this computer, and says so.
 - The result of the last run (new, changed, unchanged, files, what the token could not read, errors) is under

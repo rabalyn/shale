@@ -22,10 +22,13 @@ Each add-on has one entry:
   Add-ons ship with Shale for now: the page says so, and nothing is installed or downloaded from here yet. On macOS the
   add-ons are part of the app, and in a Flatpak build they come from Flatpak; the page says which.
 - **It may**: what the add-on is allowed to do, such as reach the network, sign in through your browser, start programs or
-  notify you. An add-on that comes with Shale shows "not known until it runs" until the list of what it may do is shipped
-  with it; it runs with the narrowest sandbox until then.
+  notify you. An add-on that comes with Shale has a small file beside its program that says so, and the page reads it before the
+  add-on runs (Zammad needs no network of its own: it reaches your Zammad only through Shale); an add-on without that file shows "not
+  known until it runs" and runs with the narrowest sandbox.
 - **In this vault**: whether the add-on may write notes into the open vault, and where. It says "not asked yet" until an add-on that
-  writes notes asks you; your answer is kept with the vault, and **Revoke** takes the permission back.
+  writes notes asks you: when it has its first note for the vault, a window names the add-on and the folders it would write into, with **Allow**
+  and **Not now** (Not now holds the notes back and asks again at the next start). Your answer is kept with the vault, and **Revoke** takes
+  the permission back.
 
 An add-on starts only when something needs it, and stops again by itself when it has been idle for a while. **Start** (shown
 for an add-on that is on and not running) starts it now and asks it to answer; the line **Last start** says whether it did.

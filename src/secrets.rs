@@ -811,7 +811,7 @@ mod tests {
     }
     use super::*;
 
-    // spec: EXT-094, EXT-049
+    // spec: EXT-094, EXT-049, ZAM-003
     #[test]
     fn ext_094_the_secret_of_an_add_ons_account_is_the_entry_shale_addon_id_account_field() {
         let _serial = serial();

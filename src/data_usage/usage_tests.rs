@@ -864,6 +864,19 @@ fn usage_029_the_cache_of_an_add_on_with_a_retention_has_its_table_in_the_settin
     assert_eq!(finished_text(&Finished { id, kind: Kind::Clear, result: Err("x".into()) }), "Usagezam: tickets: the retention failed: x");
 }
 
+// spec: USE-030
+#[test]
+fn usage_030_the_zammad_state_is_no_row_of_the_data_usage_and_the_add_on_counts_it_in_its_own_cache() {
+    // no built-in cache or line is the sync state of Zammad any more: the add-on reports its own cache, with its files counted in it
+    assert!(CacheId::all().iter().all(|id| !id.registry_key().name().starts_with("zammad")), "{:?}", CacheId::all());
+    let d = temp("zammad-state-gone");
+    let p = Places::in_folder(&d);
+    write(&crate::extension::launch::work_dir(&d, "zammad").join("Work-aaaaaaaa-0123456789.retired.json"), &[2; 20]);
+    assert!(scan::outside(&p).iter().all(|l| !l.label.contains("Zammad")), "no line of the retired tickets in Saved outside the vault");
+    // the retention of that cache is never a clear of the files: Clear is the prune (USE-029)
+    assert!(crate::data_usage::caches::addon_cache(crate::registry::Key::new("zammad", "tickets").unwrap(), "Zammad: tickets", &HELD, true).clear_is_prune);
+}
+
 // spec: USE-029, ZAM-049
 #[test]
 fn usage_029_the_age_limit_of_the_fetch_is_the_narrower_of_the_window_and_a_confirmed_retention() {

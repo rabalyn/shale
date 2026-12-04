@@ -205,7 +205,7 @@ pub fn run_config(cfg: &mut Config, data_root: Option<&Path>) -> Report {
 
 /// Whether the move found something of the built-in Zammad in this vault's settings or `.shale/` folder.
 fn is_old(root: &Path, data: &VaultData) -> bool {
-    data.settings.zammad != ZammadVault::default() || root.join(".shale").join(SALT_FILE).is_file()
+    data.settings.legacy_zammad != ZammadVault::default() || root.join(".shale").join(SALT_FILE).is_file()
 }
 
 /// The move of the state of one vault (see the module), when it is opened: the keys of its settings and the salt file go to
@@ -222,12 +222,12 @@ pub fn run_vault(root: &Path, data: &mut VaultData) -> Report {
     }
     let salt_path = root.join(".shale").join(SALT_FILE);
     let salt = crate::fsutil::read_small_to_string(&salt_path, 4096).map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit()));
-    let old = std::mem::take(&mut data.settings.zammad);
+    let old = std::mem::take(&mut data.settings.legacy_zammad);
     {
         let all = data.settings.other.entry("addons".to_string()).or_insert_with(|| Value::Object(Map::new()));
         let Some(all) = all.as_object_mut() else {
             report.problems.push("addons in the settings of this vault is not a table, so its Zammad state is not moved".to_string());
-            data.settings.zammad = old;
+            data.settings.legacy_zammad = old;
             return report;
         };
         let mine = all.entry(ID.to_string()).or_insert_with(|| Value::Object(Map::new()));
