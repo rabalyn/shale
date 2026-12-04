@@ -7,6 +7,7 @@
 //!   of EXT-031 or is refused with the reason.
 //! * [`page`]: the model of Settings → Add-ons: what the page lists, in words (EXT-087, EXT-039).
 //! * [`requires`]: the vault's `requires` list and the "needs add-on X" model (EXT-088, EXT-029).
+//! * [`settings`]: the settings sections of the installed add-ons, from their manifests (EXT-089, EXT-048).
 //! * [`grant`]: the write grant of an add-on in a vault, as the page shows it (EXT-033).
 //!
 //! Nothing here draws (`settings/addons.rs` does) and nothing blocks the UI thread: a host answers from its own threads and
@@ -15,6 +16,7 @@
 pub mod grant;
 pub mod page;
 pub mod requires;
+pub mod settings;
 
 #[cfg(test)]
 pub(crate) mod testkit;
@@ -123,11 +125,14 @@ pub struct AddonsApp {
     hosts: BTreeMap<String, Running>,
     /// The add-ons that saved tabs of the open vault asked for and that are not here (EXT-088).
     pub missing_views: BTreeSet<String>,
+    /// The settings sections of the installed add-ons (EXT-089).
+    pub settings: settings::Settings,
 }
 
 impl AddonsApp {
     pub fn new(env: Env) -> AddonsApp {
-        AddonsApp { env, hosts: BTreeMap::new(), missing_views: BTreeSet::new() }
+        let settings = settings::Settings::load(env.installer.as_ref());
+        AddonsApp { env, hosts: BTreeMap::new(), missing_views: BTreeSet::new(), settings }
     }
 
     /// The state of this system: the installer of its kind over `data_root` (`userdirs::data_dir()`) and the folder of the

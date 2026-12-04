@@ -131,9 +131,61 @@ pub(crate) fn folders(dir: &TestDir) -> (PathBuf, PathBuf) {
     (data, shipped)
 }
 
+/// The `settings_schema` of the manifest of `paper` in [`with_settings`]: one field of each kind (EXT-089).
+pub(crate) const PAPER_SETTINGS: &str = "
+[settings_schema]
+type = \"object\"
+description = \"Settings of the paper add-on.\"
+order = [\"enabled\", \"sync_minutes\", \"folder\", \"mode\"]
+[settings_schema.properties.enabled]
+type = \"boolean\"
+title = \"Fetch documents\"
+description = \"Whether paper fetches documents.\"
+default = true
+[settings_schema.properties.sync_minutes]
+type = \"integer\"
+minimum = 1
+maximum = 60
+default = 15
+description = \"Minutes between two fetches.\"
+[settings_schema.properties.folder]
+type = \"string\"
+default = \"INBOX\"
+description = \"The folder that paper reads.\"
+[settings_schema.properties.mode]
+type = \"string\"
+enum = [\"fast\", \"full\"]
+default = \"fast\"
+description = \"How much paper fetches.\"
+";
+
+/// A `settings_schema` with a property of a type that a settings field cannot hold: it is refused (EXT-089).
+pub(crate) const PAPER_SETTINGS_REFUSED: &str = "
+[settings_schema]
+type = \"object\"
+[settings_schema.properties.ratio]
+type = \"number\"
+default = 0.5
+description = \"A fraction.\"
+";
+
 pub(crate) fn fixture(tag: &str, kind: Kind, timing: Timing, refuse: bool) -> Fixture {
+    fixture_with(tag, kind, timing, refuse, "")
+}
+
+/// The fixture whose downloaded add-on `paper` has `manifest_tail` (TOML tables) added to its manifest.
+pub(crate) fn with_settings(tag: &str, manifest_tail: &str) -> Fixture {
+    fixture_with(tag, Kind::InApp, quick(), false, manifest_tail)
+}
+
+fn fixture_with(tag: &str, kind: Kind, timing: Timing, refuse: bool, manifest_tail: &str) -> Fixture {
     let dir = TestDir::new(&format!("addons-app-{tag}"));
     let (data, shipped) = folders(&dir);
+    if !manifest_tail.is_empty() {
+        let manifest = data.join("shale").join("addon-programs").join("paper").join("1.2.0").join("manifest.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&manifest, format!("{text}{manifest_tail}")).unwrap();
+    }
     let made: Made = Arc::default();
     let broken = Arc::new(AtomicBool::new(false));
     let launchers = TestLaunchers { made: Arc::clone(&made), broken: Arc::clone(&broken), refuse };

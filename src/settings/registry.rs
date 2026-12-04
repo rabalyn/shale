@@ -283,11 +283,21 @@ pub struct Hit {
     /// The anchor: the id of a row of the table, or `key:<action id>`.
     pub id: String,
     pub tab: SettingsTab,
-    pub label: &'static str,
+    pub label: String,
     /// For an action: the keys it is bound to now, as the tab shows them.
     pub keys: Option<String>,
     pub action: Option<Action>,
     score: u32,
+}
+
+/// A setting that is not in the table because it is made at run time: a field of the settings section of an add-on
+/// (EXT-089). It is searched like a row: by its label, its description (`help`) and the name of its tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Extra {
+    /// The anchor, `addons.<add-on id>.<field>`
+    pub id: String,
+    pub label: String,
+    pub help: String,
 }
 
 /// The anchor of an action's row on the Keybindings tab.
@@ -366,7 +376,9 @@ fn action_score(label: &str, keys: &str, terms: &[String]) -> Option<u32> {
 
 /// The settings and actions that fit what is typed, the best first, at most `LIMIT`; settings
 /// before actions of the same score. Nothing for an empty query.
-pub fn search(query: &str, keymap: &Keymap) -> Vec<Hit> {
+///
+/// `extras` are the settings made at run time, found like a row of the table (on the Add-ons tab).
+pub fn search(query: &str, keymap: &Keymap, extras: &[Extra]) -> Vec<Hit> {
     let terms = terms(query);
     if terms.is_empty() {
         return vec![];
@@ -376,12 +388,18 @@ pub fn search(query: &str, keymap: &Keymap) -> Vec<Hit> {
         .zip(index())
         .filter_map(|(e, i)| {
             let score = terms.iter().try_fold(0, |sum, t| term_score(i, t).map(|s| sum + s))?;
-            Some(Hit { id: e.id.to_string(), tab: e.tab, label: e.label, keys: None, action: None, score })
+            Some(Hit { id: e.id.to_string(), tab: e.tab, label: e.label.to_string(), keys: None, action: None, score })
         })
         .collect();
+    let tab = Addons.label().to_lowercase();
+    hits.extend(extras.iter().filter_map(|x| {
+        let i = Indexed { label: x.label.to_lowercase(), words: String::new(), help: x.help.to_lowercase(), tab: tab.clone() };
+        let score = terms.iter().try_fold(0, |sum, t| term_score(&i, t).map(|s| sum + s))?;
+        Some(Hit { id: x.id.clone(), tab: Addons, label: x.label.clone(), keys: None, action: None, score })
+    }));
     hits.extend(defs().filter_map(|d| {
         let score = action_score(d.label, &bound_keys(keymap, d.action), &terms)?;
-        Some(Hit { id: action_anchor(d), tab: Keybindings, label: d.label, keys: Some(keymap.display(d.action)), action: Some(d.action), score })
+        Some(Hit { id: action_anchor(d), tab: Keybindings, label: d.label.to_string(), keys: Some(keymap.display(d.action)), action: Some(d.action), score })
     }));
     // a stable sort keeps the table's order among equals
     hits.sort_by_key(|h| std::cmp::Reverse(h.score));
@@ -495,43 +513,43 @@ mod tests {
     #[test]
     fn cfg_072_a_setting_is_found_by_its_label_its_words_and_its_description() {
         let k = keymap();
-        let hits = search("blinking", &k);
+        let hits = search("blinking", &k, &[]);
         assert_eq!(ids(&hits)[0], "editor.cursor_blink", "by label");
         assert_eq!(hits[0].tab, Editor);
         // the case does not matter, the words may be anywhere in the label
-        assert_eq!(ids(&search("CURSOR blink", &k))[0], "editor.cursor_blink");
+        assert_eq!(ids(&search("CURSOR blink", &k, &[]))[0], "editor.cursor_blink");
         // by a word of its own that the label does not have
-        assert!(ids(&search("alacritty", &k)).contains(&"appearance.theme"));
+        assert!(ids(&search("alacritty", &k, &[])).contains(&"appearance.theme"));
         // by the description of the settings file (CFG-009): "comfortable column" is only there
-        assert_eq!(ids(&search("comfortable column", &k)), ["appearance.readable_width"]);
+        assert_eq!(ids(&search("comfortable column", &k, &[])), ["appearance.readable_width"]);
         // the settings added by the media changes
-        let outside = search("outside the vault", &k);
+        let outside = search("outside the vault", &k, &[]);
         assert!(ids(&outside).contains(&"import.outside_files"), "{:?}", ids(&outside));
-        assert!(ids(&search("library", &k)).contains(&"import.libraries"));
+        assert!(ids(&search("library", &k, &[])).contains(&"import.libraries"));
         // the name of a tab lists its settings, after those that name the word themselves
-        let mail = search("mail", &k);
+        let mail = search("mail", &k, &[]);
         assert!(ids(&mail).contains(&"mail.sync_minutes"));
-        assert!(search("zzzzz", &k).is_empty());
-        assert!(search("   ", &k).is_empty(), "nothing typed, nothing listed");
+        assert!(search("zzzzz", &k, &[]).is_empty());
+        assert!(search("   ", &k, &[]).is_empty(), "nothing typed, nothing listed");
     }
 
     // spec: CFG-072
     #[test]
     fn cfg_072_an_action_is_found_by_its_label_and_by_the_keys_it_is_bound_to_as_the_tab_shows_them() {
         let k = keymap();
-        let by_keys = search("ctrl+h", &k);
+        let by_keys = search("ctrl+h", &k, &[]);
         let a = defs().find(|d| k.display(d.action).to_lowercase().split(" / ").any(|b| b == "ctrl+h")).expect("an action is bound to Ctrl+H");
         let hit = by_keys.iter().find(|h| h.action == Some(a.action)).unwrap_or_else(|| panic!("{:?}", ids(&by_keys)));
         assert_eq!((hit.tab, hit.id.as_str(), hit.keys.as_deref()), (Keybindings, format!("key:{}", a.id).as_str(), Some(k.display(a.action).as_str())));
         let f6 = defs().find(|d| k.display(d.action) == "F6").expect("an action is bound to F6");
-        assert!(search("F6", &k).iter().any(|h| h.action == Some(f6.action)), "case ignored");
-        assert!(search("f6", &k).iter().any(|h| h.action == Some(f6.action)));
+        assert!(search("F6", &k, &[]).iter().any(|h| h.action == Some(f6.action)), "case ignored");
+        assert!(search("f6", &k, &[]).iter().any(|h| h.action == Some(f6.action)));
         // by label, and the label of the settings does not hide it
-        assert!(search("reading view", &k).iter().any(|h| h.action == Some(Action::ToggleReading)));
+        assert!(search("reading view", &k, &[]).iter().any(|h| h.action == Some(Action::ToggleReading)));
         // a cleared action is not found by "not set"
         let mut k2 = keymap();
         k2.clear(Action::ToggleReading);
-        assert!(!search("not set", &k2).iter().any(|h| h.action == Some(Action::ToggleReading)));
+        assert!(!search("not set", &k2, &[]).iter().any(|h| h.action == Some(Action::ToggleReading)));
         assert!(action_matches("Toggle reading view", "Ctrl+E", &terms("reading ctrl+e")), "every term must fit");
         assert!(!action_matches("Toggle reading view", "Ctrl+E", &terms("reading ctrl+x")));
         assert!(action_matches("Anything", "x", &[]), "no terms: every action");
@@ -541,8 +559,8 @@ mod tests {
     #[test]
     fn cfg_072_the_best_fit_comes_first_and_the_list_is_short() {
         let k = keymap();
-        let hits = search("theme", &k);
+        let hits = search("theme", &k, &[]);
         assert_eq!(hits[0].id, "appearance.theme", "the label that starts with the word first");
-        assert!(search("e", &k).len() <= LIMIT);
+        assert!(search("e", &k, &[]).len() <= LIMIT);
     }
 }

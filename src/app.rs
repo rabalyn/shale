@@ -1082,7 +1082,14 @@ impl ShaleApp {
             },
             zammad: Default::default(),
             // (a window that keeps nothing starts no add-on, and the helpers it lists are those next to the program)
-            addons_app: crate::extension::app::AddonsApp::real(if persist { crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir) } else { crate::userdirs::temp_dir().join("shale-addons-unsaved") }),
+            addons_app: {
+                let addons = crate::extension::app::AddonsApp::real(if persist { crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir) } else { crate::userdirs::temp_dir().join("shale-addons-unsaved") });
+                // only the app itself makes the sections of its add-ons the ones the settings file is written with (EXT-089)
+                if persist {
+                    crate::addon_settings::publish(addons.settings.registry());
+                }
+                addons
+            },
             dms: Default::default(),
             chat: crate::chat::state::ChatState::new().with_real(persist),
             ctx: None,

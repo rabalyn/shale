@@ -1,0 +1,143 @@
+//! The settings of an add-on on Settings → Add-ons (EXT-089, EXT-048), driven through the whole window: the fields drawn with
+//! their descriptions, a switch that is flipped and written to the settings file, a number that is moved into its range,
+//! the reason of a schema that is refused, and the search finding a field. The add-ons are the fixture of
+//! `extension::app::testkit`; `paper` has the manifest with the schema.
+
+use super::addon_fields::{self, store};
+use super::registry;
+use crate::app::{Options, SettingsTab, ShaleApp};
+use crate::config::text::to_toml_with;
+use crate::extension::app::testkit::{with_settings, Fixture, PAPER_SETTINGS, PAPER_SETTINGS_REFUSED};
+use crate::ui_test_support::Headless;
+use eframe::egui::PointerButton;
+use serde_json::json;
+
+struct W {
+    app: ShaleApp,
+    hl: Headless,
+    _dir: test_dir::TestDir,
+    _fixture_dir: test_dir::TestDir,
+}
+
+impl W {
+    fn new(tag: &str, f: Fixture) -> W {
+        let dir = test_dir::TestDir::new(&format!("addon-fields-{tag}"));
+        std::fs::write(dir.join("A.md"), "# A\n").unwrap();
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+        let Fixture { app: addons, dir: fixture_dir, .. } = f;
+        app.addons_app = addons;
+        let mut hl = Headless::new();
+        hl.set_size(eframe::egui::Vec2::new(1500.0, 1600.0));
+        hl.frames(&mut app, 4);
+        app.open_settings(SettingsTab::Addons);
+        hl.frames(&mut app, 4);
+        W { app, hl, _dir: dir, _fixture_dir: fixture_dir }
+    }
+
+    fn shows(&mut self, text: &str) -> bool {
+        self.hl.frames(&mut self.app, 3);
+        self.hl.text.iter().any(|(t, _)| t.contains(text))
+    }
+
+    fn click(&mut self, label: &str) {
+        let r = self.hl.find_label(&mut self.app, label);
+        self.hl.click(&mut self.app, r.left_center() + eframe::egui::vec2(8.0, 0.0), PointerButton::Primary);
+        self.hl.frames(&mut self.app, 3);
+    }
+}
+
+// spec: EXT-089
+#[test]
+fn ext_089_the_page_draws_the_fields_of_a_section_with_their_descriptions() {
+    let mut w = W::new("draw", with_settings("fields-draw", PAPER_SETTINGS));
+    for text in [
+        "Settings of Paper",
+        "Settings of the paper add-on.",
+        "Fetch documents",
+        "Whether paper fetches documents.",
+        "Sync minutes",
+        "Minutes between two fetches.",
+        "Folder",
+        "The folder that paper reads.",
+        "Mode",
+        "How much paper fetches.",
+    ] {
+        assert!(w.shows(text), "{text:?} is on the page: {:?}", w.hl.text);
+    }
+    assert!(!w.shows("Settings of Zammad"), "a shipped helper has no manifest, so no section");
+    for (t, _) in &w.hl.text {
+        assert!(!t.to_lowercase().contains("extension"), "{t:?} says extension, the person's word is add-on (EXT-039)");
+    }
+}
+
+// spec: EXT-089, EXT-048
+#[test]
+fn ext_089_a_switch_that_is_flipped_is_written_to_the_settings_file() {
+    let mut w = W::new("switch", with_settings("fields-switch", PAPER_SETTINGS));
+    assert!(w.app.cfg.addons.is_empty(), "nothing is written before a change");
+    w.click("Fetch documents");
+    assert_eq!(w.app.cfg.addons["paper"]["enabled"], json!(false), "the switch writes the setting");
+    let text = to_toml_with(&w.app.cfg, &w.app.addons_app.settings.registry());
+    assert!(text.lines().any(|l| l == "[addons.paper]") && text.lines().any(|l| l == "enabled = false"), "{text}");
+    assert!(text.lines().any(|l| l == "sync_minutes = 15"), "the others are written with their defaults: {text}");
+    w.click("Fetch documents");
+    assert_eq!(w.app.cfg.addons["paper"]["enabled"], json!(true));
+}
+
+// spec: EXT-089, EXT-048
+#[test]
+fn ext_089_a_number_outside_its_range_is_moved_into_it() {
+    let f = with_settings("fields-clamp", PAPER_SETTINGS);
+    let section = f.app.settings.section("paper").unwrap().clone();
+    let minutes = section.fields.iter().find(|x| x.name == "sync_minutes").unwrap();
+    let mut addons = serde_json::Map::new();
+    assert!(store(&mut addons, "paper", minutes, json!(500)));
+    assert_eq!(addons["paper"]["sync_minutes"], json!(60), "above the range: the largest");
+    assert!(store(&mut addons, "paper", minutes, json!(-3)));
+    assert_eq!(addons["paper"]["sync_minutes"], json!(1), "below it: the smallest");
+    assert!(!store(&mut addons, "paper", minutes, json!(0)), "the same value after moving is no change");
+    assert!(store(&mut addons, "paper", minutes, json!("ten")), "a value of the wrong kind falls back to the default");
+    assert_eq!(addons["paper"]["sync_minutes"], json!(15));
+    // a value in the file that is out of range is drawn and written in range
+    let mut w = W::new("clamp", f);
+    w.app.cfg.addons.insert("paper".into(), json!({ "sync_minutes": 999, "mode": "turbo" }));
+    assert!(w.shows("Sync minutes"));
+    let text = to_toml_with(&w.app.cfg, &w.app.addons_app.settings.registry());
+    assert!(text.lines().any(|l| l == "sync_minutes = 60") && text.lines().any(|l| l == "mode = \"fast\""), "{text}");
+}
+
+// spec: EXT-089, EXT-048
+#[test]
+fn ext_089_a_schema_that_is_refused_shows_the_reason_and_keeps_the_table() {
+    let mut w = W::new("refused", with_settings("fields-refused", PAPER_SETTINGS_REFUSED));
+    w.app.cfg.addons.insert("paper".into(), json!({ "ratio": 0.5 }));
+    assert!(w.shows("The settings of Paper are not available: the property ratio has the type \"number\""), "{:?}", w.hl.text);
+    assert!(w.shows("is kept as it is"));
+    assert_eq!(w.app.cfg.addons["paper"], json!({ "ratio": 0.5 }));
+    assert!(to_toml_with(&w.app.cfg, &w.app.addons_app.settings.registry()).lines().any(|l| l == "ratio = 0.5"));
+}
+
+// spec: EXT-089
+#[test]
+fn ext_089_the_search_finds_a_field_by_its_label_and_its_description_and_jumps_to_it() {
+    let mut w = W::new("search", with_settings("fields-search", PAPER_SETTINGS));
+    let keymap = crate::keys::Keymap::from_overrides_for(&w.app.cfg.keybindings, false);
+    let extras = addon_fields::extras(&w.app.addons_app);
+    assert_eq!(extras.len(), 4, "one row per field: {extras:?}");
+    let ids = |q: &str| registry::search(q, &keymap, &extras).into_iter().filter(|h| h.id.starts_with("addons.paper.")).map(|h| h.id).collect::<Vec<_>>();
+    assert_eq!(ids("fetch documents"), ["addons.paper.enabled"], "by label");
+    assert_eq!(ids("sync minutes"), ["addons.paper.sync_minutes"]);
+    assert_eq!(ids("between two fetches"), ["addons.paper.sync_minutes"], "by description");
+    assert_eq!(ids("folder that paper reads"), ["addons.paper.folder"]);
+    assert!(ids("zzzzz").is_empty());
+    let hit = registry::search("how much paper", &keymap, &extras).into_iter().find(|h| h.id == "addons.paper.mode").expect("found by description");
+    assert_eq!((hit.tab, hit.label.as_str()), (SettingsTab::Addons, "Paper: Mode"));
+    // picking it shows the tab and pulses a box around the field
+    w.app.open_settings(SettingsTab::Vault);
+    w.hl.frames(&mut w.app, 3);
+    w.app.open_settings(SettingsTab::Addons);
+    super::anchor::start(w.hl.ctx(), &hit.id);
+    w.hl.frames(&mut w.app, 3);
+    let (pulsing, _) = super::anchor::active(w.hl.ctx()).expect("a jump is on");
+    assert_eq!(pulsing, "addons.paper.mode");
+}

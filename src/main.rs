@@ -23,8 +23,7 @@
 mod actions;
 #[cfg(test)]
 mod addon_isolation_tests;
-// the typed settings of extensions (EXT-048): built for tests only until the first add-on with a settings schema (#1020)
-#[cfg(test)]
+// the typed settings of extensions (EXT-048), registered from the manifests of the installed add-ons
 mod addon_settings;
 mod addons;
 #[cfg(test)]
