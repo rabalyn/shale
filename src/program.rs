@@ -121,6 +121,13 @@ pub fn search_dirs(extra: &[PathBuf]) -> Vec<PathBuf> {
     dirs
 }
 
+/// `path` (a `PATH` value) without its empty and relative entries: such an entry means the current folder, which for a
+/// program that runs in a vault is a folder of data from outside (SEC-079). The order of the rest stays.
+pub fn clean_path(path: &OsStr) -> std::ffi::OsString {
+    let kept: Vec<PathBuf> = std::env::split_paths(path).filter(|d| d.is_absolute()).collect();
+    std::env::join_paths(kept).unwrap_or_default()
+}
+
 /// The first file called `name` (with `.exe` on Windows) in `dirs`. An empty or relative folder
 /// (a `PATH` entry such as `` or `.`) is skipped: it would mean the current folder (SEC-049).
 pub fn find_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
@@ -145,6 +152,23 @@ mod tests {
 
     fn temp(tag: &str) -> test_dir::TestDir {
         test_dir::TestDir::new(&format!("program-{tag}"))
+    }
+
+    // spec: SEC-079
+    #[test]
+    fn sec_079_clean_path_drops_empty_and_relative_entries_and_keeps_the_order() {
+        let d = temp("clean-path");
+        let (a, b) = (d.join("a"), d.join("b"));
+        let dirty = std::env::join_paths([a.clone(), PathBuf::from("bin"), b.clone()]).unwrap();
+        assert_eq!(std::env::split_paths(&clean_path(&dirty)).collect::<Vec<_>>(), vec![a.clone(), b.clone()]);
+        // an empty entry means the current folder
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        let mut with_empty = a.clone().into_os_string();
+        with_empty.push(format!("{sep}{sep}."));
+        with_empty.push(sep);
+        with_empty.push(b.as_os_str());
+        assert_eq!(std::env::split_paths(&clean_path(&with_empty)).collect::<Vec<_>>(), vec![a, b]);
+        assert!(clean_path(OsStr::new("")).is_empty());
     }
 
     // spec: SEC-049

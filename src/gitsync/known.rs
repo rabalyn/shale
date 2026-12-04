@@ -7,6 +7,10 @@
 //! from an archive or synced from another computer arrives with a `.git` that has another
 //! identity, so it asks again, and a mark that came with the folder is never read.
 //!
+//! A trust is tied to the risky settings of the repository (SEC-080): the record also holds the digest of the settings that
+//! make git start a program ([`super::scan::risk_digest`]), and a repository whose digest is another is asked about
+//! again. A record from before the digest counts as changed.
+//!
 //! A repository that is not trusted is not used: no git runs in its `.git` (history goes to the
 //! separate store of SYNC-030) until the person says so.
 
@@ -40,6 +44,9 @@ struct Entry {
     git: String,
     /// True: use this repository. False: the person said not to.
     trusted: bool,
+    /// The digest of the risky settings when the answer was given (SEC-080). None: a record from before the digest.
+    #[serde(default)]
+    risk: Option<String>,
 }
 
 /// `<data folder>/shale/git-trust`.
@@ -48,7 +55,7 @@ fn store_dir() -> Option<PathBuf> {
 }
 
 /// Who a vault is: its canonical path and the identity of its `.git`.
-fn who(vault: &Path) -> Option<(String, String)> {
+pub(super) fn who(vault: &Path) -> Option<(String, String)> {
     let path = crate::known_vaults::canonical(vault).to_string_lossy().into_owned();
     let dot = vault.join(".git");
     let mut id = identity_of(&dot)?;
@@ -59,16 +66,49 @@ fn who(vault: &Path) -> Option<(String, String)> {
     Some((path, id))
 }
 
-fn entry_file(path: &str) -> Option<PathBuf> {
+pub(super) fn entry_file(path: &str) -> Option<PathBuf> {
     let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, path.as_bytes());
     let name: String = digest.as_ref().iter().take(16).map(|b| format!("{b:02x}")).collect();
     Some(store_dir()?.join(format!("{name}.json")))
 }
 
-fn entry(vault: &Path) -> Option<Entry> {
+/// The digest of the risky settings of the vault's repository as they are now.
+fn risk_of(vault: &Path) -> String {
+    git_dir(vault).map(|d| super::scan::risk_digest(&d)).unwrap_or_default()
+}
+
+/// The record of this very `.git`, whatever its settings are now.
+fn raw_entry(vault: &Path) -> Option<Entry> {
     let (path, git) = who(vault)?;
     let e: Entry = serde_json::from_str(&crate::fsutil::read_to_string(entry_file(&path)?).ok()?).ok()?;
     (e.path == path && e.git == git).then_some(e)
+}
+
+/// The record, unless it trusts a repository whose risky settings are not the ones that were trusted: that is no
+/// answer any more (SEC-080).
+fn entry(vault: &Path) -> Option<Entry> {
+    let e = raw_entry(vault)?;
+    (!e.trusted || e.risk.as_deref() == Some(risk_of(vault).as_str())).then_some(e)
+}
+
+/// Where a repository stands for a run.
+pub(super) enum Standing {
+    /// Not trusted (no answer, or the answer was no).
+    Untrusted,
+    /// The person trusted it, but its risky settings are not what they were then, or the record has no digest (from
+    /// before): git does not run in it until the person answers again (SEC-080).
+    Changed,
+    Trusted,
+}
+
+/// The standing of the vault's repository, judged by `settings` that a run has read already (so it checks the very
+/// settings it then pins).
+pub(super) fn standing(vault: &Path, settings: &[super::scan::Setting]) -> Standing {
+    match raw_entry(vault) {
+        Some(e) if e.trusted && e.risk.as_deref() == Some(super::scan::digest_of(settings).as_str()) => Standing::Trusted,
+        Some(e) if e.trusted => Standing::Changed,
+        _ => Standing::Untrusted,
+    }
 }
 
 /// The person answered the question about this `.git` (or Shale made it): no question when the
@@ -91,7 +131,8 @@ fn record(vault: &Path, trusted: bool) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let text = serde_json::to_string(&Entry { path, git, trusted }).map_err(std::io::Error::other)?;
+    let risk = Some(risk_of(vault));
+    let text = serde_json::to_string(&Entry { path, git, trusted, risk }).map_err(std::io::Error::other)?;
     crate::fsutil::write_atomic_private(&file, text.as_bytes())
 }
 

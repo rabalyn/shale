@@ -110,3 +110,143 @@ fn sync_076_connect_trusts_the_repository_it_makes_and_refuses_the_one_it_finds_
     connect(&env.git, &found, "git@example.com:me/notes.git").unwrap();
     assert_eq!(super::remote_url(&env.git, &found).as_deref(), Some("git@example.com:me/notes.git"));
 }
+
+// spec: SEC-080
+#[test]
+fn sec_080_trust_is_lost_when_a_risky_key_is_added_and_kept_after_a_harmless_change() {
+    let env = Env::new("sec-080-trust");
+    let v = env.folder("vault");
+    init(&env, &v);
+    known::trust(&v).unwrap();
+    let config = v.join(".git").join("config");
+    let before = std::fs::read_to_string(&config).unwrap();
+    // a harmless change keeps the trust
+    std::fs::write(&config, format!("{before}[user]\n\tname = x\n[remote \"origin\"]\n\turl = https://example.com/a.git\n")).unwrap();
+    assert!(known::is_known(&v) && known::is_trusted(&v) && uses_repo(&v));
+    assert!(env.git.run(&v, args!["rev-parse", "--git-dir"]).unwrap().ok);
+    // a key that makes git start a program: no run, and the question again
+    std::fs::write(&config, format!("{before}[core]\n\tsshCommand = other-ssh\n")).unwrap();
+    assert!(!known::is_trusted(&v) && !known::is_known(&v) && !uses_repo(&v), "the vault is asked about again");
+    let e = env.git.run(&v, args!["status"]).unwrap_err();
+    assert!(e.contains("changed since you trusted"), "{e}");
+    // the person answers again: this is the configuration that is trusted now
+    known::trust(&v).unwrap();
+    assert!(known::is_trusted(&v) && env.git.run(&v, args!["status"]).is_ok());
+    // what Shale writes itself is no change
+    env.git.ok(&v, args!["config", "core.sshCommand", "third-ssh"]).unwrap();
+    assert!(known::is_trusted(&v) && env.git.run(&v, args!["status"]).unwrap().ok);
+    // the answer "don't use it" does not depend on the settings
+    known::distrust(&v).unwrap();
+    std::fs::write(&config, format!("{before}[core]\n\tfsmonitor = x\n")).unwrap();
+    assert!(known::is_known(&v) && !known::is_trusted(&v));
+}
+
+// spec: SEC-080
+#[test]
+fn sec_080_a_record_without_a_digest_asks_again() {
+    let env = Env::new("sec-080-old-record");
+    let v = env.folder("vault");
+    init(&env, &v);
+    known::trust(&v).unwrap();
+    let strip = |v: &Path| {
+        let (path, _) = known::who(v).unwrap();
+        let file = known::entry_file(&path).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert!(json.as_object_mut().unwrap().remove("risk").is_some(), "the record holds a digest");
+        std::fs::write(&file, json.to_string()).unwrap();
+    };
+    strip(&v);
+    assert!(!known::is_known(&v) && !known::is_trusted(&v), "a record from before the digest counts as changed");
+    assert!(env.git.run(&v, args!["status"]).unwrap_err().contains("changed since you trusted"));
+    known::trust(&v).unwrap();
+    assert!(known::is_trusted(&v));
+    // an old "don't use it" is still an answer
+    known::distrust(&v).unwrap();
+    strip(&v);
+    assert!(known::is_known(&v) && !known::is_trusted(&v));
+}
+
+// spec: SEC-079
+#[test]
+fn sec_079_every_git_call_resets_the_credential_helpers_and_pins_the_ssh_command_and_the_protocols() {
+    let mut env = Env::new("sec-079-args");
+    let global = env.root.join("global-config");
+    std::fs::write(&global, "[credential]\n\thelper = store\n[credential \"https://example.com\"]\n\thelper = cache\n[core]\n\tsshCommand = ssh -F /x/config\n").unwrap();
+    env.git.env.push(("GIT_CONFIG_GLOBAL".into(), global.into_os_string()));
+    let v = env.folder("vault");
+    connect(&env.git, &v, "git@example.com:me/notes.git").unwrap();
+    let config = v.join(".git").join("config");
+    let kept = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("{kept}[credential]\n\thelper = !repo-helper\n")).unwrap();
+    known::trust(&v).unwrap();
+    let list = |dir: &Path| -> Vec<String> { env.git.command(dir, args!["status"]).get_args().map(|a| a.to_string_lossy().into_owned()).collect() };
+    let all = list(&v);
+    let at = |want: &str| all.iter().position(|a| a == want);
+    let reset = at("credential.helper=").expect("the list of helpers is cleared");
+    assert!(at("credential.helper=store").is_some_and(|i| i > reset), "the person's helper is set again after the reset: {all:?}");
+    assert!(at("credential.https://example.com.helper=cache").is_some_and(|i| i > reset), "also one for a server");
+    assert!(!all.iter().any(|a| a.contains("repo-helper")), "the repository's own helper is not");
+    assert!(at("core.sshCommand=ssh -F /x/config").is_some(), "the person's ssh command is pinned: {all:?}");
+    for want in [
+        "core.pager=cat",
+        "core.editor=false",
+        "sequence.editor=false",
+        "protocol.allow=never",
+        "protocol.https.allow=always",
+        "protocol.ssh.allow=always",
+        "protocol.file.allow=always",
+        "protocol.ext.allow=never",
+        "protocol.fd.allow=never",
+    ] {
+        assert!(at(want).is_some_and(|i| i < at("-C").unwrap()), "{want} comes before the command in {all:?}");
+    }
+    // the key the wizard stores in the repository is the repository's ssh command
+    std::fs::write(&config, format!("{kept}[core]\n\tsshCommand = ssh -i /k/key\n")).unwrap();
+    known::trust(&v).unwrap();
+    assert!(list(&v).iter().any(|a| a == "core.sshCommand=ssh -i /k/key"));
+    // no command anywhere: plain ssh
+    let plain = Env::new("sec-079-plain");
+    let folder = plain.folder("f");
+    if std::env::var_os("GIT_SSH").is_none() {
+        let all: Vec<String> = plain.git.command(&folder, args!["status"]).get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(all.iter().any(|a| a == "core.sshCommand=ssh"), "{all:?}");
+    }
+}
+
+// spec: SEC-081
+#[test]
+fn sec_081_a_run_refuses_a_driver_in_the_attributes_or_a_program_in_the_settings() {
+    let env = Env::new("sec-081-run");
+    let v = env.folder("vault");
+    connect(&env.git, &v, "git@example.com:me/notes.git").unwrap();
+    assert!(env.git.run(&v, args!["status"]).unwrap().ok);
+    let attributes = v.join(".gitattributes");
+    let kept = std::fs::read_to_string(&attributes).unwrap_or_default();
+    std::fs::write(&attributes, format!("{kept}*.md filter=evil\n")).unwrap();
+    let e = env.git.run(&v, args!["status"]).unwrap_err();
+    assert!(e.contains("driver"), "{e}");
+    std::fs::write(&attributes, &kept).unwrap();
+    assert!(env.git.run(&v, args!["status"]).unwrap().ok);
+    // a program a remote starts, even when the person trusted that very configuration
+    let config = v.join(".git").join("config");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("{text}[remote \"origin\"]\n\tuploadpack = prog\n")).unwrap();
+    known::trust(&v).unwrap();
+    let e = env.git.run(&v, args!["status"]).unwrap_err();
+    assert!(e.contains("program git would start"), "{e}");
+}
+
+// spec: SEC-079
+#[test]
+fn sec_079_git_gets_a_path_without_empty_or_relative_entries() {
+    let mut env = Env::new("sec-079-path");
+    let v = env.folder("vault");
+    let good = env.folder("bin");
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    let mut dirty = good.clone().into_os_string();
+    dirty.push(format!("{sep}{sep}.{sep}bin{sep}"));
+    env.git.env.push(("PATH".into(), dirty));
+    let cmd = env.git.command(&v, args!["status"]);
+    let path = cmd.get_envs().find(|(k, _)| *k == "PATH").and_then(|(_, v)| v).expect("PATH is set").to_os_string();
+    assert_eq!(std::env::split_paths(&path).collect::<Vec<_>>(), vec![good]);
+}
