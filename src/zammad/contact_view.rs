@@ -160,7 +160,9 @@ impl Views {
 
 /// The views of the vault, made again only when its index changes (`index_epoch`): the notes are looked at once per state, not once per frame.
 pub fn of_vault(vault: &Vault) -> Arc<Views> {
-    static CACHE: Mutex<Option<((u64, u64), Arc<Views>)>> = Mutex::new(None);
+    /// (vault uid, index epoch) and the views made for that state
+    type Cached = ((u64, u64), Arc<Views>);
+    static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
     let state = (vault.uid, vault.index_epoch());
     let mut slot = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((s, v)) = slot.as_ref() {

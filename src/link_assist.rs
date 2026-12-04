@@ -86,7 +86,7 @@ pub struct LinkAssist {
     /// Esc was pressed for the suggestions starting at this byte
     ac_dismissed: Option<usize>,
     pub(crate) ac_sel: usize,
-    ac_items: Vec<(String, bool)>,
+    pub(crate) ac_items: Vec<(String, bool)>,
     /// for each item of the list: the block that has no ID yet and gets one when the item is picked (LINK-009)
     ac_new: Vec<Option<NewBlock>>,
     /// what the list shows for each item (the people list shows names, not link texts)

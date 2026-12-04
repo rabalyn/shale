@@ -51,6 +51,7 @@ impl Source {
     /// The addons (ADDON-016): the Zammad tickets, the Zammad address book, the chat archive, the
     /// mail and event import, the social import and the web clipper. A later source is an addon
     /// unless its own spec row says otherwise, and is added here.
+    #[cfg(test)]
     pub const ALL: [Source; 6] = [Source::ZammadTickets, Source::ZammadContacts, Source::Chat, Source::MailImport, Source::SocialImport, Source::Clips];
 
     /// The folder below the addons folder that the source uses until a setting names another
