@@ -31,6 +31,21 @@ fn ext_089_each_kind_of_property_becomes_its_field() {
     assert_eq!(section_of("paper", &bare).unwrap().description, "The settings of the paper add-on.");
 }
 
+// spec: EXT-089
+#[test]
+fn ext_089_the_order_of_a_schema_puts_the_named_properties_first_and_the_rest_by_name() {
+    let p = |t: &str| json!({ "type": "boolean", "default": true, "description": t });
+    let schema = |order: Value| json!({ "properties": { "a": p("a"), "b": p("b"), "c": p("c"), "d": p("d") }, "order": order });
+    let names = |s: &Value| section_of("paper", s).unwrap().fields.into_iter().map(|f| f.name).collect::<Vec<_>>();
+    assert_eq!(names(&schema(json!(["c", "a"]))), ["c", "a", "b", "d"]);
+    assert_eq!(names(&schema(json!([]))), ["a", "b", "c", "d"]);
+    assert_eq!(names(&json!({ "properties": { "b": p("b"), "a": p("a") } })), ["a", "b"], "no order: by name");
+    let why = section_of("paper", &schema(json!(["c", "zz"]))).unwrap_err();
+    assert!(why.contains("names zz, which is not a property"), "{why}");
+    assert!(section_of("paper", &schema(json!("c"))).unwrap_err().contains("not a list of names"));
+    assert!(section_of("paper", &schema(json!(["c", 3]))).unwrap_err().contains("not a list of names"));
+}
+
 // spec: EXT-089, EXT-048
 #[test]
 fn ext_089_a_schema_that_a_section_cannot_express_is_refused_with_the_reason() {

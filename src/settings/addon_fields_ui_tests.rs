@@ -6,7 +6,7 @@
 use super::addon_fields::{self, store};
 use super::registry;
 use crate::app::{Options, SettingsTab, ShaleApp};
-use crate::config::text::to_toml;
+use crate::config::text::to_toml_with;
 use crate::extension::app::testkit::{with_settings, Fixture, PAPER_SETTINGS, PAPER_SETTINGS_REFUSED};
 use crate::ui_test_support::Headless;
 use eframe::egui::PointerButton;
@@ -77,7 +77,7 @@ fn ext_089_a_switch_that_is_flipped_is_written_to_the_settings_file() {
     assert!(w.app.cfg.addons.is_empty(), "nothing is written before a change");
     w.click("Fetch documents");
     assert_eq!(w.app.cfg.addons["paper"]["enabled"], json!(false), "the switch writes the setting");
-    let text = to_toml(&w.app.cfg);
+    let text = to_toml_with(&w.app.cfg, &w.app.addons_app.settings.registry());
     assert!(text.lines().any(|l| l == "[addons.paper]") && text.lines().any(|l| l == "enabled = false"), "{text}");
     assert!(text.lines().any(|l| l == "sync_minutes = 15"), "the others are written with their defaults: {text}");
     w.click("Fetch documents");
@@ -102,7 +102,7 @@ fn ext_089_a_number_outside_its_range_is_moved_into_it() {
     let mut w = W::new("clamp", f);
     w.app.cfg.addons.insert("paper".into(), json!({ "sync_minutes": 999, "mode": "turbo" }));
     assert!(w.shows("Sync minutes"));
-    let text = to_toml(&w.app.cfg);
+    let text = to_toml_with(&w.app.cfg, &w.app.addons_app.settings.registry());
     assert!(text.lines().any(|l| l == "sync_minutes = 60") && text.lines().any(|l| l == "mode = \"fast\""), "{text}");
 }
 
@@ -114,7 +114,7 @@ fn ext_089_a_schema_that_is_refused_shows_the_reason_and_keeps_the_table() {
     assert!(w.shows("The settings of Paper are not available: the property ratio has the type \"number\""), "{:?}", w.hl.text);
     assert!(w.shows("is kept as it is"));
     assert_eq!(w.app.cfg.addons["paper"], json!({ "ratio": 0.5 }));
-    assert!(to_toml(&w.app.cfg).lines().any(|l| l == "ratio = 0.5"));
+    assert!(to_toml_with(&w.app.cfg, &w.app.addons_app.settings.registry()).lines().any(|l| l == "ratio = 0.5"));
 }
 
 // spec: EXT-089

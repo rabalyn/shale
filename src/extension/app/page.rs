@@ -22,12 +22,7 @@ pub const REVOKE: &str = "Revoke";
 pub const ENABLE: &str = "Enable";
 pub const RETRY: &str = "Retry";
 
-/// The name of add-on `id` as the page shows it: the id with a capital letter and spaces (`git-sync` is "Git sync").
-pub fn name_of(id: &str) -> String {
-    let spaced = id.replace(['-', '_'], " ");
-    let mut chars = spaced.chars();
-    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
-}
+pub use crate::addon_settings::name_of;
 
 /// Where an add-on comes from (EXT-083).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

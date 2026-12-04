@@ -23,6 +23,13 @@ use std::sync::{Arc, Mutex};
 
 pub mod schema;
 
+/// The name of add-on `id` as the page shows it: the id with a capital letter and spaces (`git-sync` is "Git sync").
+pub fn name_of(id: &str) -> String {
+    let spaced = id.replace(['-', '_'], " ");
+    let mut chars = spaced.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
 /// What a field holds.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -107,7 +114,7 @@ impl Section {
         }
         for f in &mut fields {
             if f.label.is_empty() {
-                f.label = crate::extension::app::page::name_of(&f.name);
+                f.label = name_of(&f.name);
             }
         }
         Ok(Section { key, description: description.to_string(), fields })

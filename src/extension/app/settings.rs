@@ -1,6 +1,7 @@
 //! The settings sections of the installed add-ons (EXT-089, EXT-048): the app state turns the `settings_schema` of each
-//! installed add-on's manifest into a section (`addon_settings::schema`) and registers it, so that the settings file is
-//! written whole for it and Settings → Add-ons draws its fields. An add-on whose manifest is not known (a shipped helper has
+//! installed add-on's manifest into a section (`addon_settings::schema`), so that Settings → Add-ons draws its fields and the
+//! settings file can be written whole for it. Loading publishes nothing: the window makes [`Settings::registry`] the
+//! registry of the file (`addon_settings::publish`) and no test does, so tests never share a global. An add-on whose manifest is not known (a shipped helper has
 //! none yet) or has no schema has no section, which is fine; one whose schema cannot be expressed has none either and the
 //! reason is kept to be said on the page. Nothing of its `[addons.<id>]` table is lost in any case.
 
@@ -17,17 +18,12 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Reads the manifests of what `installer` lists and registers their sections: the registry is published
-    /// (`addon_settings::publish`), which is what the settings file is written with.
+    /// Reads the manifests of what `installer` lists and converts their schemas into sections.
     pub fn load(installer: &dyn Installer) -> Settings {
         let mut settings = Settings::default();
-        let mut reg = Registry::new();
         for shipped in installer.installed() {
             let Some(schema) = installer.manifest(&shipped.id).and_then(|m| m.settings_schema) else { continue };
-            match schema::section_of(&shipped.id, &schema).and_then(|section| {
-                addon_settings::register(&mut reg, section.clone()).map_err(|e| e.to_string())?;
-                Ok(section)
-            }) {
+            match schema::section_of(&shipped.id, &schema) {
                 Ok(section) => {
                     settings.sections.insert(shipped.id, section);
                 }
@@ -36,8 +32,19 @@ impl Settings {
                 }
             }
         }
-        addon_settings::publish(reg);
         settings
+    }
+
+    /// The sections as a registry, in the order of the add-on ids: what the settings file is written with.
+    pub fn registry(&self) -> Registry<Section> {
+        let mut reg = Registry::new();
+        for section in self.sections.values() {
+            // (one section for each add-on id: a key is never there twice)
+            if let Err(e) = addon_settings::register(&mut reg, section.clone()) {
+                tracing::warn!("a settings section was not registered: {e}");
+            }
+        }
+        reg
     }
 
     /// The section of add-on `id`, when it has one.

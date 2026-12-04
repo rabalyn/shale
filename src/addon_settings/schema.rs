@@ -8,6 +8,9 @@
 //! | `"type": "string"` | a text |
 //! | `"type": "string"` with `"enum": [words]` | one word of the list |
 //!
+//! An optional `order` at the top level lists property names: those come first, in that order, and the other
+//! properties follow by name (a JSON map has no order of its own); a name that is not a property is refused.
+//!
 //! Every property needs a `description` and a `default` that fits; `title` is the label. A schema that says more
 //! than a field can hold (another type, a pattern, a length, a property without a range, an unknown word of the
 //! schema) is refused with the reason, and the add-on then has no section: its table in the settings file is kept
@@ -76,12 +79,22 @@ fn field(name: &str, prop: &Value) -> Result<Field, String> {
 /// The section of add-on `addon` that `schema` describes, or why it cannot be one.
 pub fn section_of(addon: &str, schema: &Value) -> Result<Section, String> {
     let root = schema.as_object().ok_or("the settings schema is not an object")?;
-    only(root, &["$schema", "type", "title", "description", "properties", "additionalProperties", "$comment"], "the settings schema")?;
+    only(root, &["$schema", "type", "title", "description", "properties", "order", "additionalProperties", "$comment"], "the settings schema")?;
     if root.get("type").is_some_and(|t| t != "object") {
         return Err("the settings schema is not of the type \"object\"".to_string());
     }
     let props = root.get("properties").and_then(Value::as_object).filter(|p| !p.is_empty()).ok_or("the settings schema has no \"properties\"")?;
-    let fields = props.iter().map(|(name, prop)| field(name, prop)).collect::<Result<Vec<_>, _>>()?;
+    let mut fields = props.iter().map(|(name, prop)| field(name, prop)).collect::<Result<Vec<_>, _>>()?;
+    if let Some(order) = root.get("order") {
+        let not_names = "the \"order\" of the settings schema is not a list of names";
+        let list = order.as_array().ok_or(not_names)?;
+        let names = list.iter().map(|n| n.as_str().ok_or(not_names)).collect::<Result<Vec<&str>, _>>()?;
+        if let Some(bad) = names.iter().find(|n| !props.contains_key(**n)) {
+            return Err(format!("the \"order\" of the settings schema names {bad}, which is not a property"));
+        }
+        // (a stable sort: the rest keeps its order by name)
+        fields.sort_by_key(|f| names.iter().position(|n| *n == f.name).unwrap_or(names.len()));
+    }
     let description = match root.get("description") {
         Some(Value::String(d)) if !d.trim().is_empty() => d.clone(),
         _ => format!("The settings of the {} add-on.", addon),

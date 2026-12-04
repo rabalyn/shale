@@ -565,6 +565,13 @@ fn render_with(config: &Config, sections: &Registry<Section>) -> (String, Vec<St
     (format!("{HEADER}\n{}", w.out.trim_start_matches('\n')), w.missing, keys)
 }
 
+/// `config` as the text of the settings file with the sections of `sections` instead of the published ones (tests: they
+/// never share the published registry).
+#[cfg(test)]
+pub fn to_toml_with(config: &Config, sections: &Registry<Section>) -> String {
+    render_with(config, sections).0
+}
+
 /// `config` as the text of the settings file (CFG-009).
 pub fn to_toml(config: &Config) -> String {
     render(config).0

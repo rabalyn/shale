@@ -136,6 +136,7 @@ pub(crate) const PAPER_SETTINGS: &str = "
 [settings_schema]
 type = \"object\"
 description = \"Settings of the paper add-on.\"
+order = [\"enabled\", \"sync_minutes\", \"folder\", \"mode\"]
 [settings_schema.properties.enabled]
 type = \"boolean\"
 title = \"Fetch documents\"
