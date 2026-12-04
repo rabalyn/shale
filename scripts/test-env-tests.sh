@@ -146,6 +146,9 @@ suites_case "CalDAV and TeX together, in a fixed order" "calendar::env_tests tex
 suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i src/matrix/g.rs src/zammad/h.rs src/xwiki_export/i.rs src/dms/j.rs
 suites_case "the Zammad client code" "zammad::env_tests" src/zammad/client.rs
 suites_case "the Zammad env suite" "zammad::env_tests" src/zammad/env_tests.rs
+suites_case "the Zammad add-on, its host-side suite and its helper crate" "zammad::env_tests" src/addon_zammad/env_tests.rs
+suites_case "the layout merge of the host" "zammad::env_tests" src/addons/layout_note/write.rs
+suites_case "the Zammad helper crate" "zammad::env_tests" crates/shale-addon-zammad/src/sync.rs
 suites_case "the Zammad environment" "zammad::env_tests" tests/zammad-env/zammad-env.sh
 suites_case "the Paperless client code" "dms::env_tests" src/dms/client.rs
 suites_case "the Paperless env suite" "dms::env_tests" src/dms/env_tests.rs
@@ -310,6 +313,7 @@ CAL_DOWN="caldav reset"
 MAIL_DOWN="mail reset"
 WARM="cargo test --locked --no-run"
 MATRIX_RUN="cargo test --locked -- --ignored matrix_env --test-threads=1"
+ZAM_BUILD="cargo build --locked -p shale-addon-zammad"
 ZAM_UP="zammad up"
 ZAM_RUN="cargo test --locked -- --ignored zammad::env_tests --test-threads=1"
 ZAM_DOWN="zammad reset"
@@ -324,7 +328,7 @@ XW_DOWN="xwiki reset"
 run_case "an XWiki list starts only the XWiki stack, no image (DEV-100)" \
   "$WARM,$XW_DOWN,$XW_UP,$XW_RUN,$XW_DOWN" "SHALE_ENV_TESTS_SUITES=xwiki_env"
 run_case "a Zammad list starts only the Zammad stack, no image (ZAM-088)" \
-  "$WARM,$ZAM_DOWN,$ZAM_UP,$ZAM_RUN,$ZAM_DOWN" "SHALE_ENV_TESTS_SUITES=zammad::env_tests"
+  "$WARM,$ZAM_BUILD,$ZAM_DOWN,$ZAM_UP,$ZAM_RUN,$ZAM_DOWN" "SHALE_ENV_TESTS_SUITES=zammad::env_tests"
 run_case "a Matrix list starts no stack and no image, builds the seeding tool, and builds and runs it like the others (CHAT-240)" \
   "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env"
 # the seeding tool reads the files the run sourced, not its default under ~/.config (CHAT-240, #975); HOME is a test folder

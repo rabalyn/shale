@@ -2,7 +2,7 @@
 
 A throwaway **Zammad 7.2.2** (the official [zammad-docker-compose](https://github.com/zammad/zammad-docker-compose)
 at a pinned commit, run with podman-compose) with fictional, German IT-support tickets, to test Shale's
-Zammad client against a real server and to try it by hand (ZAM-088, ADR-0054 section 8, DEV-005).
+Zammad add-on against a real server and to try it by hand (ZAM-088, ADR-0054 section 8, DEV-005).
 It listens on `127.0.0.1:18095` only. Everything in it is made up; nothing leaves this computer.
 
 It is the dev setup of the owner's `zammad-export` project (MIT: the copied files keep its notice,
@@ -24,8 +24,11 @@ tests/zammad-env/zammad-env.sh up       # clone (first time), start, seed, make 
 tests/zammad-env/zammad-env.sh status
 tests/zammad-env/zammad-env.sh down     # stop (data and tokens stay)
 tests/zammad-env/zammad-env.sh reset    # stop and delete the data and the tokens; the next `up` seeds again
+cargo build -p shale-addon-zammad     # the helper shale-source-zammad and its manifest (the suite needs them; env-tests.sh builds them)
 cargo test -- --ignored zammad::env_tests --test-threads=1
 ```
+
+The suite is the host's half of the add-on's tests (`src/addon_zammad/env_tests.rs`, EXT-109): every case runs twice against this stack, first with the add-on **in process**, then (Linux) with the **real helper as a child process in the sandbox**, found in `target/<profile>` as a shipped helper of a development build. A missing helper is a failure that names the build command, not a skip.
 
 `SHALE_ZAMMAD_ENV_COMPOSE="docker compose"` and `SHALE_ZAMMAD_ENV_ENGINE=docker` select Docker.
 `SHALE_ZAMMAD_ENV_INIT_WAIT=<seconds>` is how long `up` waits for `zammad-init` (default 2400, for a slow ARM64 runner); a failed init stops it at once, and either way it prints the last 40 lines of the init log.

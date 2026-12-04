@@ -9,9 +9,12 @@
 //! * [`reference`]: the golden files of the notes of today's sync, and how they are made.
 //! * [`sync_tests`]: the seed with its question, an incremental run, a changed ticket, the person's text, a conflict copy, the files,
 //!   the folder of the account, the removal of an account.
+//! * [`env_tests`]: the same cases against a real Zammad 7.2 in the podman stack of `tests/zammad-env/`, each in process and as the real helper
+//!   in the Linux sandbox (ignored unless asked for, like every env suite).
 //! * [`retention_tests`]: the retention through `usage/prune` and `vault/retire`, offline.
 //! * [`split_tests`]: a note too big for one message in parts.
 
+mod env_tests;
 mod kit;
 mod old;
 mod reference;

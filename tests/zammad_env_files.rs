@@ -1,5 +1,5 @@
 //! The files of the Zammad test stack (`tests/zammad-env/`, ZAM-088, ZAM-090): what can be checked
-//! without starting it. The stack itself and the suite against it are `src/zammad/env_tests.rs`.
+//! without starting it. The stack itself and the suite against it are `src/addon_zammad/env_tests.rs` (EXT-109).
 
 use std::fs;
 use std::path::PathBuf;
@@ -27,9 +27,12 @@ fn zam_088_the_stack_is_pinned_listens_on_loopback_only_and_takes_the_lock() {
     let readme = read("tests/zammad-env/README.md");
     assert!(readme.contains("7.2.2") && readme.contains("127.0.0.1"), "the README names the version and the address");
     // every ignored test of the suite names the helper, so the lock test of DEV-034 sees it
-    let tests = read("src/zammad/env_tests.rs");
+    // (the suite of the add-on, EXT-109: each case is made twice by the macro `both!`, with the reason in the macro; `Zammad::start` takes the lock)
+    let cases = read("src/addon_zammad/env_tests/cases.rs");
+    let rig = read("src/addon_zammad/env_tests.rs");
     // pattern-ok: the string names the attribute this test looks for in another file, it is no attribute here
-    assert!(tests.matches("#[ignore").count() >= 10 && !tests.contains("#[ignore]"), "the env tests are ignored with a reason that names the helper");
+    assert!(cases.matches("both!(").count() >= 11 && cases.matches("#[ignore = \"needs tests/zammad-env/zammad-env.sh up").count() == 3 && !cases.contains("#[ignore]"), "the env tests are ignored with a reason that names the helper");
+    assert!(rig.contains("crate::env_lock::hold()"), "every case starts with the lock of the stacks");
 }
 
 // spec: ZAM-090
