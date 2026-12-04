@@ -281,6 +281,13 @@ pub fn save_settings(set_dir: &Path, s: &SetSettings) -> Result<(), String> {
     crate::fsutil::write_atomic(&set_dir.join("settings.toml"), text.as_bytes()).map_err(|e| format!("settings.toml could not be written ({e})"))
 }
 
+/// [`save_settings`] for a set folder in the vault at `vault`: a link in the way (the set folder, `templates/tex`, the
+/// file) is an error and nothing is written behind it (SEC-047).
+pub fn save_settings_in(vault: &Path, set_dir: &Path, s: &SetSettings) -> Result<(), String> {
+    crate::vault::write_path(vault, &set_dir.join("settings.toml")).map_err(|e| format!("settings.toml could not be written ({e})"))?;
+    save_settings(set_dir, s)
+}
+
 // ---------------------------------------------------------------- kinds
 
 /// How the writer (TEX-008 to TEX-014) turns a note into the document of a kind.
@@ -751,6 +758,7 @@ fn put_logo(vault: &Path, set: &SetInfo, stem: &str, from: &Path) -> Result<Stri
     let ext = logo_extension(&bytes).ok_or("the logo must be a PDF or a PNG file")?;
     let name = format!("{stem}.{ext}");
     let dir = set.dir.join("logo");
+    crate::vault::write_path(vault, &dir).map_err(|e| format!("the logo folder could not be made ({e})"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("the logo folder could not be made ({e})"))?;
     // whatever file the classes could pick instead is moved away first, so exactly one logo is there
     for old in ["pdf", "png"].map(|e| format!("{stem}.{e}")) {
@@ -758,7 +766,7 @@ fn put_logo(vault: &Path, set: &SetInfo, stem: &str, from: &Path) -> Result<Stri
             trash_logo(vault, set, &old)?;
         }
     }
-    crate::fsutil::write_atomic(&dir.join(&name), &bytes).map_err(|e| format!("the logo could not be written ({e})"))?;
+    crate::fsutil::write_atomic_in(vault, &dir.join(&name), &bytes).map_err(|e| format!("the logo could not be written ({e})"))?;
     Ok(name)
 }
 
@@ -773,7 +781,7 @@ fn trash_logo(vault: &Path, set: &SetInfo, file: &str) -> Result<(), String> {
 pub fn choose_logo(vault: &Path, set: &SetInfo, from: &Path) -> Result<String, String> {
     let stem = set.meta.logo_file.as_deref().ok_or("this set has no logo slot")?;
     let name = put_logo(vault, set, stem, from)?;
-    save_settings(&set.dir, &SetSettings { logo: Some(name.clone()), ..set.settings.clone() })?;
+    save_settings_in(vault, &set.dir, &SetSettings { logo: Some(name.clone()), ..set.settings.clone() })?;
     Ok(name)
 }
 
@@ -781,7 +789,7 @@ pub fn choose_logo(vault: &Path, set: &SetInfo, from: &Path) -> Result<String, S
 /// `logo/department_logo.pdf` or `.png`, recorded as `department_logo`.
 pub fn choose_department_logo(vault: &Path, set: &SetInfo, from: &Path) -> Result<String, String> {
     let name = put_logo(vault, set, DEPARTMENT_LOGO, from)?;
-    save_settings(&set.dir, &SetSettings { department_logo: Some(name.clone()), ..set.settings.clone() })?;
+    save_settings_in(vault, &set.dir, &SetSettings { department_logo: Some(name.clone()), ..set.settings.clone() })?;
     Ok(name)
 }
 
@@ -792,7 +800,7 @@ pub fn remove_department_logo(vault: &Path, set: &SetInfo) -> Result<(), String>
             trash_logo(vault, set, &old)?;
         }
     }
-    save_settings(&set.dir, &SetSettings { department_logo: None, ..set.settings.clone() })
+    save_settings_in(vault, &set.dir, &SetSettings { department_logo: None, ..set.settings.clone() })
 }
 
 // ---------------------------------------------------------------- compiling against a set

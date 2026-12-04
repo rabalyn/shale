@@ -330,3 +330,12 @@ fn a_plain_tar_is_unpacked_with_the_same_checks_as_a_tar_gz() {
         assert!(listing(&e).is_empty(), "nothing is written for {name}");
     }
 }
+
+// spec: SEC-047, TEX-006
+#[test]
+fn sec_047_an_archive_entry_with_a_windows_device_name_or_a_trailing_dot_or_space_is_refused() {
+    for name in ["con", "a/NUL.txt", "dir/com1", "lpt3.tex", "a/b.", "a./b", "a/b ", "x/aux.sty"] {
+        assert!(safe_path(name).is_err(), "{name:?} was accepted");
+    }
+    assert_eq!(safe_path("a/console.tex").unwrap(), Path::new("a/console.tex"));
+}

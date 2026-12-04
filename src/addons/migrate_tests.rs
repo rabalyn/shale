@@ -314,3 +314,16 @@ fn vault_053_the_old_attachments_of_a_source_are_found_in_the_chosen_media_folde
     assert_eq!(read(&d, "addons/Chat/data/2026/11/Dev 2026-11-27 files/chat.png"), "chat");
     assert!(there(&d, "Pics/own.png") && there(&d, "Pics/stray.md") && read(&d, "Own.md").contains("![[Pics/own.png]]"), "a note's own media is never moved");
 }
+
+// spec: SEC-047, SEC-056
+#[test]
+fn sec_056_the_retry_list_is_not_written_through_a_linked_local_folder() {
+    let d = test_dir::TestDir::new("migrate-retry-link");
+    let outside = test_dir::TestDir::new("migrate-retry-outside");
+    if !crate::test_links::link_dir(&outside, &d.join(".shale")) {
+        return;
+    }
+    let left = [migrate::retry::Retry { note: "a.md".into(), files_dir: "f".into(), from: "b.png".into(), copy: false }];
+    assert!(migrate::retry::write(&d, &left).is_err());
+    assert!(fs::read_dir(&*outside).unwrap().next().is_none(), "nothing reached the folder behind the link");
+}

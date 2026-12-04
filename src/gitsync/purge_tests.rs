@@ -480,3 +480,21 @@ fn sec_032_chat_444_a_file_below_the_addons_folder_may_be_removed_by_a_redaction
     scrub_tree(&vault, &[r]).unwrap();
     assert!(!vault.join("Quellen/Chat/data/b.png").exists());
 }
+
+// spec: SEC-047, SEC-056
+#[cfg(unix)]
+#[test]
+fn sec_056_the_rewrites_marker_is_not_written_through_a_link() {
+    let d = devices("purge-marker-link");
+    let repo = a_repo(&d);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    let outside = test_dir::TestDir::new("purge-marker-outside");
+    fs::write(outside.join("target"), "keep").unwrap();
+    fs::create_dir_all(d.a.join(".shale")).unwrap();
+    let marker = d.a.join(MARKER);
+    let _ = fs::remove_file(&marker);
+    std::os::unix::fs::symlink(outside.join("target"), &marker).unwrap();
+    let r = run(&repo, &d.env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::Given { tip: a.tip.clone().unwrap() });
+    assert!(r.is_err(), "the purge stops at a linked marker");
+    assert_eq!(fs::read_to_string(outside.join("target")).unwrap(), "keep", "nothing was written behind the link");
+}

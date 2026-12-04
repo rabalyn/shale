@@ -358,3 +358,28 @@ fn what_an_address_says_about_who_can_read_the_repository() {
     assert!(ignore::exposure("/srv/x").warning().is_none());
     assert!(ignore::exposure("https://git.home.example/x").warning().is_none());
 }
+
+// spec: SEC-047, SEC-056
+#[test]
+fn sec_056_a_linked_gitignore_is_neither_read_nor_written_through() {
+    let env = Env::new("ignore-link");
+    let v = env.folder("vault");
+    let outside = env.folder("outside");
+    write(&outside, "target", "keep me\n");
+    if !crate::fsutil::try_link(&outside.join("target"), &v.join(ignore::FILE)) {
+        return;
+    }
+    assert!(ignore::read_raw(&v).is_err(), "a link is not read");
+    assert!(ignore::write_raw(&v, "*.log\n").is_err());
+    assert!(ignore::apply_defaults(&v, &sources().rules()).is_err());
+    assert_eq!(std::fs::read_to_string(outside.join("target")).unwrap(), "keep me\n", "nothing was written behind the link");
+}
+
+// spec: SEC-047, SEC-056
+#[test]
+fn sec_056_a_folder_with_a_shell_character_is_no_rule() {
+    for bad in ["People $(touch PWNED)", "a`id`", "a;b", "a|b", "a&b", "a<b", "a>b", "a\"b", "a'b"] {
+        assert_eq!(ignore::folder_pattern(bad), None, "{bad:?}");
+    }
+    assert_eq!(ignore::folder_pattern("Kontakte & Co").as_deref(), None);
+}

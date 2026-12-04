@@ -743,3 +743,26 @@ fn zam_050_a_title_with_characters_a_file_name_cannot_hold_is_made_portable_and_
     names.sort();
     assert_eq!(names, ["10001 Re- a-b- -quoted-.md", "10002.md"]);
 }
+
+// spec: SEC-047, SEC-056
+#[test]
+fn sec_056_a_linked_date_folder_below_the_account_folder_gets_neither_the_note_nor_the_attachment() {
+    for linked in ["addons/Zammad-Tickets/2026", "addons/Zammad-Tickets/data/2026"] {
+        let rig = Rig::new(1);
+        {
+            let mut g = rig.fake.state.lock().unwrap();
+            g.articles.get_mut(&1).unwrap()[0]["attachments"] = json!([{"id": 1, "filename": "x.desktop", "size": 9}]);
+            g.attachments.insert((1, 100, 1), b"[Desktop]".to_vec());
+        }
+        let outside = rig.base.path().join("elsewhere");
+        std::fs::create_dir_all(&outside).unwrap();
+        let link = rig.root().join(linked);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        if !link_dir(&outside, &link) {
+            continue;
+        }
+        let r = rig.run();
+        assert_eq!(r.new, 0, "{linked}: {r:?}");
+        assert!(std::fs::read_dir(&outside).unwrap().next().is_none(), "{linked}: nothing was written outside the vault");
+    }
+}

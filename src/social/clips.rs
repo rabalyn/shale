@@ -80,7 +80,7 @@ fn fetch(dir: &Path, source: &Source, limit: u64) -> Result<PathBuf, String> {
     let (_, ext) = super::video::sniff(&data[..data.len().min(16)]).ok_or("this is not a video file that can be played")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{:016x}.{ext}", fnv(&key)));
-    crate::fsutil::write_atomic(&path, &data).map_err(|e| e.to_string())?;
+    crate::fsutil::write_atomic_follow(&path, &data).map_err(|e| e.to_string())?;
     Ok(path)
 }
 

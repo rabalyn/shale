@@ -619,9 +619,10 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
         let skip = m.rewrites.len().saturating_sub(KEEP);
         m.rewrites.drain(..skip);
         if let Some(d) = marker.parent() {
+            crate::vault::write_path(&repo.vault, d).map_err(|e| e.to_string())?;
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
-        crate::fsutil::write_atomic(&marker, &serde_json::to_vec_pretty(&m).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        crate::fsutil::write_atomic_in(&repo.vault, &marker, &serde_json::to_vec_pretty(&m).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         let spec = format!(":(literal){MARKER}");
         repo.ok(&os(&["add", "--", &spec]))?;
         let mut c = repo.identity()?;
@@ -650,7 +651,7 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
         let _ = std::fs::remove_file(&file);
         match before {
             Some(b) => {
-                let _ = crate::fsutil::write_atomic(&marker, &b);
+                let _ = crate::fsutil::write_atomic_in(&repo.vault, &marker, &b);
             }
             None => {
                 let _ = std::fs::remove_file(&marker);

@@ -141,6 +141,8 @@ impl Files<'_> {
             }
             let (path, file) = free_path(&dir, &file, bytes.len() as u64);
             if !path.exists() {
+                // the folders of the date and the ticket may not be links that lead out of the vault (SEC-047)
+                crate::vault::write_path(self.root, &dir).map_err(|e| Error::Setup(format!("could not make {}: {e}", dir.display())))?;
                 std::fs::create_dir_all(&dir).map_err(|e| Error::Setup(format!("could not make {}: {e}", dir.display())))?;
                 match crate::fsutil::create_new(&path, &bytes) {
                     Ok(()) => out.files += 1,

@@ -247,6 +247,8 @@ pub fn write(plan: &Plan, vault_root: &Path) -> Result<(), String> {
 fn stage_folder(vault_root: &Path) -> Result<PathBuf, String> {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let base = vault_root.join(".shale").join("import-stage");
+    // a link at `.shale` or in the media folders below leads out of the vault: nothing is made or placed behind it (SEC-047)
+    crate::vault::write_path(vault_root, &base).map_err(|e| format!("{} could not be made ({e})", base.display()))?;
     std::fs::create_dir_all(&base).map_err(|e| format!("{} could not be made ({e})", base.display()))?;
     for _ in 0..1000 {
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -277,6 +279,7 @@ fn write_staged(plan: &Plan, vault_root: &Path, stage: &Path) -> Result<(), Stri
     }
     // in place: the folder of the notes first, then each media file; a failure removes what was put in place
     let dest = vault_root.join(&plan.folder);
+    crate::vault::write_path(vault_root, &dest).map_err(|e| format!("the folder “{folder_rel}” could not be made ({e})"))?;
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{} could not be made ({e})", parent.display()))?;
     }
@@ -284,7 +287,7 @@ fn write_staged(plan: &Plan, vault_root: &Path, stage: &Path) -> Result<(), Stri
     let mut placed: Vec<PathBuf> = Vec::new();
     for (i, m) in plan.media.iter().enumerate() {
         let to = vault_root.join(Path::new(&m.rel));
-        let moved = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| crate::fsutil::rename_noreplace(&media_stage.join(i.to_string()), &to));
+        let moved = crate::vault::write_path(vault_root, &to).map(|_| ()).and_then(|()| to.parent().map_or(Ok(()), std::fs::create_dir_all)).and_then(|()| crate::fsutil::rename_noreplace(&media_stage.join(i.to_string()), &to));
         match moved {
             Ok(()) => placed.push(to),
             Err(e) => {

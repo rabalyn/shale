@@ -354,7 +354,7 @@ pub fn ensure(repo: &Repo) -> Result<bool, String> {
     }
     let want = repo.vault.canonicalize().unwrap_or_else(|_| repo.vault.clone());
     if crate::fsutil::read_to_string(gd.join(WORKTREE_FILE)).ok().map(|s| PathBuf::from(s.trim())).as_deref() != Some(want.as_path()) {
-        crate::fsutil::write_atomic(&gd.join(WORKTREE_FILE), want.to_string_lossy().as_bytes()).map_err(|e| format!("could not write {}: {e}", gd.join(WORKTREE_FILE).display()))?;
+        crate::fsutil::write_atomic_follow(&gd.join(WORKTREE_FILE), want.to_string_lossy().as_bytes()).map_err(|e| format!("could not write {}: {e}", gd.join(WORKTREE_FILE).display()))?;
     }
     Ok(made)
 }
