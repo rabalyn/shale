@@ -693,8 +693,10 @@ fn ext_037_every_kind_is_an_installer_and_a_build_that_ships_its_add_ons_refuses
         match kind {
             Kind::InApp => {
                 assert!(matches!(got, Ok(Outcome::Installed(_))));
-                assert_eq!(inst.installed(), [Shipped { id: "paperless".into(), version: SHALE.into() }]);
-                assert!(inst.helper("paperless").is_some() && inst.helper("zammad").is_none());
+                let both = [Shipped { id: "paperless".into(), version: SHALE.into() }, Shipped { id: "zammad".into(), version: SHALE.into() }];
+                assert_eq!(inst.installed(), both, "the download and the helper that ships next to the executable");
+                assert!(inst.helper("paperless").is_some());
+                assert_eq!(inst.helper("zammad"), Some(shipped.join("shale-source-zammad")));
             }
             _ => {
                 assert_eq!(got.unwrap_err(), kind.refusal().unwrap());
@@ -742,6 +744,32 @@ fn ext_083_what_a_build_ships_is_listed_by_its_helper_files_at_shales_version() 
     assert_eq!(on_windows.helper("zammad"), None);
     let missing = installer(Kind::MacBundle, env.store(), mac(), SHALE, env.dir.join("missing"));
     assert!(missing.installed().is_empty());
+}
+
+// spec: EXT-083 (owner decision of 2026-12-04, EXT-106, EXT-107)
+#[test]
+fn ext_083_a_helper_next_to_the_executable_wins_over_a_download_and_is_not_installed_over() {
+    let env = Env::new("083-next-to");
+    install(&env, "v1", "zammad", SHALE, "", false).unwrap();
+    install(&env, "v2", "paperless", SHALE, "", false).unwrap();
+    let dir = env.dir.join("exe-dir");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("shale-source-zammad"), b"x").unwrap();
+    std::fs::write(dir.join("shale-source-calendar"), b"x").unwrap();
+    let inst = installer(Kind::InApp, env.store(), linux(), SHALE, dir.clone());
+    let at = |id: &str, version: &str| Shipped { id: id.into(), version: version.into() };
+    assert_eq!(inst.installed(), [at("calendar", SHALE), at("paperless", SHALE), at("zammad", SHALE)], "each id once, the shipped ones at Shale's version");
+    assert_eq!(inst.helper("zammad"), Some(dir.join("shale-source-zammad")), "the shipped helper is preferred to the downloaded one");
+    assert_eq!(inst.helper("paperless"), env.store().helper("paperless", linux()), "a download of an id that does not ship stays");
+    let files = good(&env.dir, "dl", "calendar", SHALE, "");
+    let req = Request { expected: exp("calendar", SHALE), files: files.downloaded(), context: env.ctx(SHALE), consent: false };
+    assert!(inst.install(&req).unwrap_err().contains("ships with the app"));
+    assert!(files.package.exists(), "a refused install does not delete the download");
+    assert!(env.store().helper("calendar", linux()).is_none() && env.store().state().unwrap().installed.get("calendar").is_none());
+    let windows = Target { os: Os::Windows, arch: Arch::X86_64 };
+    std::fs::write(dir.join("shale-source-win.exe"), b"x").unwrap();
+    let on_windows = installer(Kind::InApp, env.store(), windows, SHALE, dir.clone());
+    assert_eq!(on_windows.installed().iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["paperless", "win", "zammad"], "on Windows only `.exe` helpers ship; the state's downloads stay listed");
 }
 
 #[test]

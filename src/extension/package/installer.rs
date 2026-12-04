@@ -1,4 +1,5 @@
-//! The installer behind a trait (EXT-037): the in-app one downloads on Linux and Windows (EXT-081), and the one for a
+//! The installer behind a trait (EXT-037): the in-app one downloads on Linux and Windows (EXT-081) and also lists the
+//! helpers that ship next to the executable (EXT-083), and the one for a
 //! build that ships its add-ons (the app bundle on macOS, EXT-036; Flatpak extensions later) refuses an install and
 //! lists what the build ships (EXT-083). Which one a system gets is a value ([`Kind::choose`]).
 
@@ -72,15 +73,53 @@ pub trait Installer {
     fn helper(&self, id: &str) -> Option<PathBuf>;
 }
 
-/// Downloads into [`Store`].
-pub struct InAppInstaller {
-    store: Store,
+/// The helpers `shale-source-<id>` in one folder, built from the same tag as the app and so at Shale's own version
+/// (EXT-083).
+struct Shipping {
+    dir: PathBuf,
+    shale_version: String,
     target: Target,
 }
 
+impl Shipping {
+    fn new(dir: PathBuf, shale_version: &str, target: Target) -> Shipping {
+        Shipping { dir, shale_version: shale_version.to_string(), target }
+    }
+
+    /// The shipped add-ons, by id.
+    fn list(&self) -> Vec<Shipped> {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else { return Vec::new() };
+        let mut found: Vec<Shipped> = entries
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                let id = name.strip_prefix("shale-source-")?;
+                let id = id.strip_suffix(".exe").filter(|_| self.target.os == Os::Windows).unwrap_or(id);
+                (plain_id(id) && self.target.helper_name(id) == name && e.path().is_file()).then(|| Shipped { id: id.to_string(), version: self.shale_version.clone() })
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    fn helper(&self, id: &str) -> Option<PathBuf> {
+        let helper = self.dir.join(self.target.helper_name(id));
+        (plain_id(id) && helper.is_file()).then_some(helper)
+    }
+}
+
+/// Downloads into [`Store`]. A helper that ships next to the app's executable (EXT-083) is listed as installed at
+/// Shale's version, wins over a downloaded version of the same id, and is not installed over.
+pub struct InAppInstaller {
+    store: Store,
+    target: Target,
+    shipping: Shipping,
+}
+
 impl InAppInstaller {
-    pub fn new(store: Store, target: Target) -> InAppInstaller {
-        InAppInstaller { store, target }
+    /// `shipped_dir` is the folder of the app's executable.
+    pub fn new(store: Store, target: Target, shipped_dir: PathBuf, shale_version: &str) -> InAppInstaller {
+        InAppInstaller { store, target, shipping: Shipping::new(shipped_dir, shale_version, target) }
     }
 }
 
@@ -90,6 +129,9 @@ impl Installer for InAppInstaller {
     }
 
     fn install(&self, request: &Request) -> Result<Outcome, String> {
+        if self.shipping.helper(request.expected.id).is_some() {
+            return Err(format!("{} ships with the app and updates with it, so it is not installed here", request.expected.id));
+        }
         self.store.install(&request.expected, &request.files, &request.context, request.consent)
     }
 
@@ -102,27 +144,30 @@ impl Installer for InAppInstaller {
     }
 
     fn installed(&self) -> Vec<Shipped> {
-        self.store.state().map(|s| s.installed.into_iter().map(|(id, version)| Shipped { id, version }).collect()).unwrap_or_default()
+        let mut found = self.shipping.list();
+        let downloaded = self.store.state().map(|s| s.installed).unwrap_or_default();
+        let new: Vec<Shipped> = downloaded.into_iter().filter(|(id, _)| !found.iter().any(|s| &s.id == id)).map(|(id, version)| Shipped { id, version }).collect();
+        found.extend(new);
+        found.sort();
+        found
     }
 
     fn helper(&self, id: &str) -> Option<PathBuf> {
-        self.store.helper(id, self.target)
+        self.shipping.helper(id).or_else(|| self.store.helper(id, self.target))
     }
 }
 
-/// A build that ships its helpers in one folder: refuses installs.
+/// A build that ships all its helpers in one folder: refuses installs.
 pub struct BundledInstaller {
     kind: Kind,
-    dir: PathBuf,
-    shale_version: String,
-    target: Target,
+    shipping: Shipping,
 }
 
 impl BundledInstaller {
     /// `dir` is the folder with the `shale-source-<id>` files of the build (EXT-083); they are built from the same tag as
     /// the app, so they are at `shale_version`.
     pub fn new(kind: Kind, dir: PathBuf, shale_version: &str, target: Target) -> BundledInstaller {
-        BundledInstaller { kind, dir, shale_version: shale_version.to_string(), target }
+        BundledInstaller { kind, shipping: Shipping::new(dir, shale_version, target) }
     }
 
     fn reason(&self) -> String {
@@ -146,30 +191,19 @@ impl Installer for BundledInstaller {
     fn cancel(&self, _: Staged) {}
 
     fn installed(&self) -> Vec<Shipped> {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else { return Vec::new() };
-        let mut found: Vec<Shipped> = entries
-            .flatten()
-            .filter_map(|e| {
-                let name = e.file_name().into_string().ok()?;
-                let id = name.strip_prefix("shale-source-")?;
-                let id = id.strip_suffix(".exe").filter(|_| self.target.os == Os::Windows).unwrap_or(id);
-                (plain_id(id) && self.target.helper_name(id) == name && e.path().is_file()).then(|| Shipped { id: id.to_string(), version: self.shale_version.clone() })
-            })
-            .collect();
-        found.sort();
-        found
+        self.shipping.list()
     }
 
     fn helper(&self, id: &str) -> Option<PathBuf> {
-        let helper = self.dir.join(self.target.helper_name(id));
-        (plain_id(id) && helper.is_file()).then_some(helper)
+        self.shipping.helper(id)
     }
 }
 
-/// The installer of `kind`: the in-app one on `store`, or one that ships its helpers in `bundled_dir`.
+/// The installer of `kind`: the in-app one on `store`, or one that ships its helpers in `bundled_dir` (for the in-app
+/// one: the helpers next to the app's executable, EXT-083).
 pub fn installer(kind: Kind, store: Store, target: Target, shale_version: &str, bundled_dir: PathBuf) -> Box<dyn Installer> {
     match kind {
-        Kind::InApp => Box::new(InAppInstaller::new(store, target)),
+        Kind::InApp => Box::new(InAppInstaller::new(store, target, bundled_dir, shale_version)),
         Kind::MacBundle | Kind::Flatpak => Box::new(BundledInstaller::new(kind, bundled_dir, shale_version, target)),
     }
 }
