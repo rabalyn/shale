@@ -142,3 +142,79 @@ fn ext_051_the_target_of_an_extension_source_is_stored_with_its_key_and_data_and
     let back: Notification = serde_json::from_str(&serde_json::to_string(&notification).unwrap()).unwrap();
     assert_eq!(back, notification);
 }
+
+// spec: EXT-091, EXT-050, EXT-063
+#[test]
+fn ext_091_a_notification_source_registers_and_unregisters_while_the_app_runs_and_what_was_stored_for_it_is_kept() {
+    use super::sources::{register_live, unregister_live};
+    let before: Vec<Source> = Source::all().collect();
+    let key = Key::new("liveone", "items").unwrap();
+    let src = register_live(extra("liveone", "items", "Live one")).unwrap();
+    assert_eq!(Source::all().collect::<Vec<_>>(), [before.clone(), vec![src]].concat(), "the built-ins keep their places");
+    assert_eq!((Source::of_key(&key), src.label(), src.key()), (Some(src), "Live one", &key));
+    assert_eq!(register_live(extra("liveone", "items", "Again")), Err(Error::Duplicate(key.clone())));
+    assert!(register_live(extra("liveother", "x", "Live one")).is_err(), "a label is another's");
+    // its policy is its entry of the settings; the stored forms are its key
+    let mut cfg = NotifyConfig::default();
+    assert_eq!(src.policy(&cfg), SourcePolicy::default());
+    cfg.extensions.insert("liveone/items".into(), serde_json::json!({"enabled": false, "min_minutes": 7}));
+    assert_eq!(src.policy(&cfg), SourcePolicy { enabled: false, min_minutes: 7 });
+    assert_eq!(serde_json::to_string(&src).unwrap(), "\"liveone/items\"");
+    assert_eq!(serde_json::from_str::<Source>("\"liveone/items\"").unwrap(), src);
+
+    // a notification of it is on the recent list; the add-on is switched off: the list keeps the entry
+    let dir = test_dir::TestDir::new("notify-live");
+    let file = dir.join("shale").join("notifications.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let (mut n, _) = Notifier::new_silent(Some(file.clone()));
+    n.set_clock(|| NOW);
+    let item = Incoming {
+        source: src,
+        place: Place { account: None, name: "Queue".into() },
+        who: None,
+        title: Some("Printer".into()),
+        count: 1,
+        target: Target::Extension { source: key.clone(), data: serde_json::json!({"item": "t1"}) },
+        keys: Vec::new(),
+    };
+    n.post(item, false);
+    n.tick();
+    drop(n);
+    let written: serde_json::Value = serde_json::from_slice(&crate::fsutil::read(&file).unwrap()).unwrap();
+    assert_eq!(written["entries"][0]["source"], "liveone/items");
+    assert!(unregister_live(&key) && !unregister_live(&key));
+    assert_eq!((Source::all().collect::<Vec<_>>(), Source::of_key(&key)), (before, None));
+    assert!(serde_json::from_str::<Source>("\"liveone/items\"").is_err());
+    assert_eq!(src.label(), "Live one", "a handle made earlier still gives its source");
+    let (mut again, problem) = Notifier::new_silent(Some(file.clone()));
+    again.set_clock(|| NOW);
+    assert_eq!((problem, again.entries().count(), again.recent.kept_len()), (None, 0, 1), "kept, not listed");
+    again.post(Incoming { source: Source::CALENDAR, place: Place { account: None, name: "Work".into() }, who: None, title: Some("Meeting".into()), count: 1, target: Target::Calendar, keys: Vec::new() }, false);
+    again.tick();
+    let after: serde_json::Value = serde_json::from_slice(&crate::fsutil::read(&file).unwrap()).unwrap();
+    assert!(after["entries"].as_array().unwrap().contains(&written["entries"][0]), "written back as it was: {after}");
+    // switched on again: the same place
+    assert_eq!(register_live(extra("liveone", "items", "Live one")), Ok(src));
+    assert!(unregister_live(&key));
+}
+
+// spec: EXT-014, EXT-091
+#[test]
+fn ext_014_an_urgent_notification_is_not_held_for_the_quiet_time_of_its_source() {
+    use super::sources::{register_live, unregister_live};
+    let key = Key::new("livetwo", "items").unwrap();
+    let src = register_live(extra("livetwo", "items", "Live two")).unwrap();
+    let (mut n, _) = Notifier::new_silent(None);
+    n.set_clock(|| NOW);
+    n.policy.extensions.insert("livetwo/items".into(), serde_json::json!({"min_minutes": 60}));
+    let item = |title: &str| Incoming { source: src, place: Place { account: None, name: "Queue".into() }, who: None, title: Some(title.into()), count: 1, target: Target::Tasks, keys: Vec::new() };
+    n.post_with(item("first"), false, false);
+    n.post_with(item("second"), false, false);
+    assert_eq!(n.entries().count(), 1, "the second waits for the quiet time");
+    n.post_with(item("urgent"), false, true);
+    assert_eq!(n.entries().map(|e| e.title.clone().unwrap()).collect::<Vec<_>>(), ["first", "urgent"], "an urgent one does not wait");
+    n.policy.extensions.insert("livetwo/items".into(), serde_json::json!({"enabled": false}));
+    n.post_with(item("off"), false, true);
+    assert_eq!(n.entries().count(), 2, "the policy's switch still decides");
+    assert!(unregister_live(&key));
+}

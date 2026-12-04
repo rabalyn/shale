@@ -7,6 +7,7 @@
 //! An extension's `remote_search` is not part of the index: the caller asks the extension and shows those hits next
 //! to [`Index::search`]'s.
 
+#[cfg(test)]
 use crate::extension::check::Incoming;
 use serde::{Deserialize, Serialize};
 use shale_source_protocol::{Changes, Item, ListDiffKind};
@@ -71,6 +72,9 @@ impl Index {
     }
 
     /// Applies every `changes` batch among the checked notifications the host drained; returns how many batches.
+    /// Built for tests only: the app applies a batch where it builds the notifications that follow it
+    /// ([`notifications`](super::notify::notifications)).
+    #[cfg(test)]
     pub fn absorb(&mut self, incoming: &[Incoming]) -> usize {
         let mut batches = 0;
         for i in incoming {
@@ -114,6 +118,8 @@ impl Index {
     }
 
     /// The token of the last batch of a collection, to send with the next `sync`; none means a first sync.
+    /// Built for tests only until the step that syncs a collection (accounts and family views, #1027).
+    #[cfg(test)]
     pub fn token(&self, account: &str, collection: &str) -> Option<&str> {
         self.collections.get(&(account.to_string(), collection.to_string()))?.sync_token.as_deref()
     }
@@ -134,6 +140,8 @@ impl Index {
     }
 
     /// A page of a collection: the items of its timeline order first, then the others newest first (ties by id).
+    /// Built for tests only until the family views draw a list (#1027).
+    #[cfg(test)]
     pub fn list(&self, account: &str, collection: &str, offset: usize, limit: usize) -> Vec<&Item> {
         let Some(coll) = self.collections.get(&(account.to_string(), collection.to_string())) else { return Vec::new() };
         let mut rest: Vec<&Item> = coll.items.values().filter(|i| !coll.order.contains(&i.id)).collect();
@@ -163,12 +171,19 @@ impl Index {
         hits.into_iter().take(limit.min(MAX_RESULTS)).map(|(h, _)| h).collect()
     }
 
-    /// Writes the index to `path` (atomically), so it is there the next time Shale starts, with the extension stopped.
-    pub fn save(&self, path: &Path) -> io::Result<()> {
+    /// The bytes of the index file: what [`Index::load`] reads back. The app writes them on a thread of its own, atomically, so the
+    /// index is there the next time Shale starts, with the extension stopped (EXT-021).
+    pub fn to_bytes(&self) -> io::Result<Vec<u8>> {
         let mut collections: Vec<StoredCollection> = self.collections.iter().map(|((a, c), body)| StoredCollection { account: a.clone(), collection: c.clone(), body: body.clone() }).collect();
         collections.sort_by(|a, b| (&a.account, &a.collection).cmp(&(&b.account, &b.collection)));
-        let bytes = serde_json::to_vec(&Stored { version: 1, collections }).map_err(io::Error::other)?;
-        crate::fsutil::write_atomic(path, &bytes)
+        serde_json::to_vec(&Stored { version: 1, collections }).map_err(io::Error::other)
+    }
+
+    /// Writes the index to `path` (atomically).
+    /// Built for tests only: the app writes [`Index::to_bytes`] on its writer thread.
+    #[cfg(test)]
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        crate::fsutil::write_atomic(path, &self.to_bytes()?)
     }
 
     /// Reads an index written by [`Index::save`]; no file is an empty index (a first start), a file that is not an

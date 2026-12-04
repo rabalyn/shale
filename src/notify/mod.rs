@@ -31,7 +31,7 @@ mod policy_tests;
 mod sound;
 #[cfg(test)]
 mod sound_tests;
-mod sources;
+pub(crate) mod sources;
 #[cfg(test)]
 mod sources_tests;
 mod store;
@@ -385,6 +385,12 @@ impl Notifier {
     /// The one entry point (NOTIF-001). `in_view`: the item's place is showing in the active tab
     /// while the window has the focus (NOTIF-008): it is dropped.
     pub fn post(&mut self, inc: Incoming, in_view: bool) {
+        self.post_with(inc, in_view, false);
+    }
+
+    /// [`Notifier::post`] where `immediate` asks the bus not to hold the item for the source's quiet time (the urgent
+    /// notification of an add-on, EXT-014); do-not-disturb and the policy's switch still decide.
+    pub fn post_with(&mut self, inc: Incoming, in_view: bool, immediate: bool) {
         let source = inc.source;
         let policy = source.policy(&self.policy);
         if !policy.enabled {
@@ -403,7 +409,7 @@ impl Notifier {
         }
         let inc = clean(inc);
         let quiet = self.quiet.entry(source).or_default();
-        let free = quiet.held.is_empty() && (policy.min_minutes == 0 || quiet.last.is_none_or(|l| now - l >= i64::from(policy.min_minutes) * 60));
+        let free = immediate || (quiet.held.is_empty() && (policy.min_minutes == 0 || quiet.last.is_none_or(|l| now - l >= i64::from(policy.min_minutes) * 60)));
         if free {
             quiet.last = Some(now);
             self.deliver(inc);
@@ -418,7 +424,11 @@ impl Notifier {
     pub fn tick(&mut self) -> Option<Duration> {
         let now = self.now();
         let mut wait: Option<i64> = None;
-        for source in Source::all() {
+        // (the sources in the order of the Settings tab, then those of add-ons that were switched off with items still held)
+        let mut sources: Vec<Source> = Source::all().collect();
+        let gone: Vec<Source> = self.quiet.keys().copied().filter(|s| !sources.contains(s)).collect();
+        sources.extend(gone);
+        for source in sources {
             let policy = source.policy(&self.policy);
             let Some(quiet) = self.quiet.get_mut(&source).filter(|q| !q.held.is_empty()) else { continue };
             if !policy.enabled {
@@ -658,6 +668,12 @@ impl ShaleApp {
     pub(crate) fn notify_post(&mut self, inc: Incoming) {
         let in_view = self.notify.window_focused && showing(self, &inc);
         self.notify.post(inc, in_view);
+    }
+
+    /// What an add-on's notification calls to post (EXT-014, EXT-091): [`ShaleApp::notify_post`] with the urgent flag.
+    pub(crate) fn notify_post_extension(&mut self, inc: Incoming, immediate: bool) {
+        let in_view = self.notify.window_focused && showing(self, &inc);
+        self.notify.post_with(inc, in_view, immediate);
     }
 
     /// Once per frame: the settings and the window's focus go to the bus, the sources look for

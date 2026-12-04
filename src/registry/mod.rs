@@ -14,8 +14,10 @@
 use std::collections::HashMap;
 use std::fmt;
 
+pub mod live;
 pub mod payload;
 
+pub use live::{leak_str, Live};
 pub use payload::Payload;
 
 /// The addon id of everything that is built into Shale.
@@ -198,6 +200,11 @@ impl<T> Registry<T> {
 
     pub fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    /// The entries in the order they were registered, taken out of the registry (what a [`Live`] starts from).
+    pub fn into_entries(self) -> Vec<(Key, T)> {
+        self.entries
     }
 }
 

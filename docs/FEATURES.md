@@ -2107,6 +2107,14 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   "needs add-on X" with an **Enable** button where one is missing or off; an add-on's own settings (the `settings_schema` of its manifest: a switch, a number in a range, a text, a choice) are drawn below the list with their descriptions, saved as `[addons.<id>]` and found by the settings search (#990, EXT-089); nothing installs or switches on without a click. User-facing text says
   "add-on" (the web clipper stays the "browser extension"). Not built yet: installing from the signed list (the rest of #1028), asking for the write
   grant (EXT-033) and the deep link `shale://source/<id>/…`.
+- **What a running add-on reports reaches the app** (#1027, EXT-091, EXT-014, EXT-015, EXT-016, EXT-021): every frame the window wires the add-ons that are on.
+  The things an add-on brought in are kept in a copy on this computer (its index file, written from its `changes`) and are a source of the search over
+  everything (a group with the add-on's name and the prefix letter its manifest names, if any), found offline and while the add-on is stopped; its
+  notifications are posted to the bus from a source of their own with the policy of `notifications.extensions` and a click target of the add-on
+  (an urgent one is not held for the quiet time); its long tasks are in the busy list with Cancel (`tasks/cancel`); the caches it reports are rows
+  of the data usage, named after the add-on, with a Clear that asks it. The registries of the search sources, notification sources, data usage caches
+  and key actions grow and shrink while the app runs; switching an add-on off takes its entries out, keeps what was stored for them and gives each
+  its place back when it is switched on again.
 
 ## Updates
 

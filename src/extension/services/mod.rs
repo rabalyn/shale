@@ -11,16 +11,15 @@ use serde_json::Value;
 use shale_source_protocol::framing::{Request, RpcError};
 use std::collections::HashSet;
 
-// Built for tests only, per module, until the step that makes it live (EXT-001): the banner is drawn by the app (EXT-002);
-// each of the others when the first add-on needs that service (#1020 and the steps after it).
+// Built for tests only, per module, until the step that makes it live (EXT-001): the banner is drawn by the app (EXT-002); the
+// index, notifications, tasks and usage are wired to the app's registries by `app::wired` (EXT-091); each of the others when the
+// first add-on needs that service (#1020 and the steps after it).
 #[cfg(test)]
 pub mod actions;
 #[cfg(test)]
 pub mod adapter;
 pub mod banner;
-#[cfg(test)]
 pub mod index;
-#[cfg(test)]
 pub mod notify;
 #[cfg(test)]
 pub mod panels;
@@ -28,9 +27,7 @@ pub mod panels;
 pub mod propose;
 #[cfg(test)]
 pub mod sign_in;
-#[cfg(test)]
 pub mod tasks;
-#[cfg(test)]
 pub mod usage;
 
 #[cfg(test)]

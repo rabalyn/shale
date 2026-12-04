@@ -22,6 +22,10 @@ impl ShaleApp {
         for notice in self.addons_app.tick(&self.cfg.enabled_addons) {
             self.toast(notice);
         }
+        // what the running add-ons reported goes to the search, the busy list, the notification bus and the data usage (EXT-091)
+        for post in self.addons_app.pump(&self.cfg.enabled_addons) {
+            self.notify_post_extension(post.incoming, post.immediate);
+        }
     }
 
     /// Starts add-on `id` for the open vault: the add-on state checks that it is installed and switched on, and the vault

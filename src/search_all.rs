@@ -560,13 +560,24 @@ pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<
     let stores = Stores { mail, posts, chat };
     // (the other sources, in the order of the registry: each takes the query as text when it has no term that its fields lack)
     for kind in Kind::all() {
-        let Searches::Text { fields, run } = kind.source().how else { continue };
+        let how = kind.source().how;
+        // (the items of an add-on are found in the index the host keeps for it, a text with no field words, EXT-021)
+        let fields = match how {
+            Searches::Notes => continue,
+            Searches::Text { fields, .. } => fields,
+            Searches::Addon(_) => &[],
+        };
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
         match foreign_text(checked, expr, fields) {
             Ok(text) => {
-                if let Some(found) = run(&stores, &Query { text: &text, ..*query }) {
+                let found = match how {
+                    Searches::Text { run, .. } => run(&stores, &Query { text: &text, ..*query }),
+                    Searches::Addon(addon) => Some(addon.run(&text, query.limit)),
+                    Searches::Notes => None,
+                };
+                if let Some(found) = found {
                     counts.set(kind, found.len());
                     hits.extend(found);
                 }

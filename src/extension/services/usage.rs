@@ -1,14 +1,15 @@
 //! The caches of an extension in the data usage (EXT-016, EXT-058, EXT-045): the extension answers `usage` with a list
 //! of caches (an id, a label, bytes) and clears one on `usage/clear`. The host checks the list (a cache id must be a
 //! valid name part, so `<extension id>/<cache id>` is a registry key, EXT-043), keeps it, and asks the extension to
-//! clear only an id it reported. The data-usage dialog lists [`Cache`]s next to the built-in ones; registering them in
-//! its registry needs a descriptor that can hold a per-cache handle, which `data_usage::caches::CacheDesc` (plain
-//! function pointers) cannot yet, so that last step is not built here.
+//! clear only an id it reported. The data-usage dialog lists [`Cache`]s next to the built-in ones: `app::wired` registers each
+//! one in `data_usage::caches` under its key while the add-on is switched on, with a handle that asks the add-on to clear it.
 
 use crate::registry::Key;
 use serde_json::Value;
 use shale_source_protocol::validate::MAX_TEXT;
-use shale_source_protocol::{Usage, UsageClear};
+use shale_source_protocol::Usage;
+#[cfg(test)]
+use shale_source_protocol::UsageClear;
 use std::collections::HashSet;
 
 /// The most caches one extension may report.
@@ -64,17 +65,23 @@ impl Caches {
     }
 
     /// All of them together, in bytes.
+    /// Built for tests only: the data usage lists each cache by itself.
+    #[cfg(test)]
     pub fn total(&self) -> u64 {
         self.caches.iter().fold(0u64, |t, c| t.saturating_add(c.bytes))
     }
 
     /// The params of `usage/clear` for a cache the extension reported; none for any other key (the host never asks the
     /// extension to clear something it did not list, and never one of another extension).
+    /// Built for tests only: the app's cache handle of a reported cache is the only thing that asks, and it holds the reported id.
+    #[cfg(test)]
     pub fn clear_params(&self, key: &Key) -> Option<UsageClear> {
         self.caches.iter().find(|c| c.key == *key).map(|c| UsageClear { id: c.key.name().to_string() })
     }
 
     /// The extension cleared the cache: it holds no bytes now (the next `usage` says what is left).
+    /// Built for tests only: the app asks for the caches again after a clear.
+    #[cfg(test)]
     pub fn cleared(&mut self, key: &Key) {
         if let Some(c) = self.caches.iter_mut().find(|c| c.key == *key) {
             c.bytes = 0;

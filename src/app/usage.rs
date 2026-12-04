@@ -35,6 +35,8 @@ impl ShaleApp {
         self.usage.places.addons = crate::source_folders::source_folders(&self.vdata, &self.cfg).into_iter().map(|f| f.folder).chain(crate::source_folders::shared_folder(&self.vdata)).collect();
         self.usage_zammad();
         self.usage.places.linked = self.vault.as_ref().map(|v| v.outside_links()).unwrap_or_default();
+        // the running add-ons report their caches again (EXT-016)
+        self.addons_app.refresh_usage();
         let wake = self.usage_wake();
         self.usage.refresh(wake);
     }

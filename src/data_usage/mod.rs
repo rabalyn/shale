@@ -141,7 +141,11 @@ pub(crate) fn measure_all(places: &Places) -> Vec<(CacheId, Result<CacheStats, S
 }
 
 pub fn stats(id: CacheId, places: &Places) -> Result<CacheStats, String> {
-    (id.descriptor().stats)(places)
+    let d = id.descriptor();
+    match d.addon {
+        Some(addon) => addon.stats(),
+        None => (d.stats)(places),
+    }
 }
 
 /// The sync state files of the Zammad accounts (not the retired ids next to them, which are saved data, USE-030).
@@ -154,7 +158,11 @@ fn zammad_state_files(dir: &std::path::Path) -> Vec<files::FileEntry> {
 pub fn clear(id: CacheId, places: &Places, mail: caches::MailCtx) -> Result<Freed, String> {
     let _flow = tracing::info_span!("flow.data_usage_clear", peer = "app").entered();
     let _step = tracing::info_span!("flow.data_usage_clear.remove_files", peer = "disk").entered();
-    (id.descriptor().clear)(places, mail)
+    let d = id.descriptor();
+    match d.addon {
+        Some(addon) => addon.clear(),
+        None => (d.clear)(places, mail),
+    }
 }
 
 /// What a rebuild of the mail index that Cancel stopped reports (USE-012).

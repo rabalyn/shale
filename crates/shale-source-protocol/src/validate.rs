@@ -153,6 +153,12 @@ impl Validate for Manifest {
             check_id("manifest.link_assist", p)?;
             check_text("manifest.link_assist", p, 32)?;
         }
+        if let Some(p) = &self.search_prefix {
+            let mut letters = p.chars();
+            if !matches!((letters.next(), letters.next()), (Some(c), None) if c.is_alphabetic()) {
+                return Err(fail("manifest.search_prefix", "is not one letter"));
+            }
+        }
         if let Some(c) = &self.credential {
             c.validate()?;
         }
@@ -335,6 +341,7 @@ mod tests {
             actions: vec![Action { id: "a".into(), label: "A".into(), applies_to: Default::default(), params_schema: None, destructive: false, undoable: false }],
             targets: vec![],
             link_assist: Some("mail".into()),
+            search_prefix: None,
             credential: None,
             note_layout: None,
             account_schema: None,
@@ -351,6 +358,15 @@ mod tests {
         m.actions[0].id = "a".into();
         m.link_assist = Some("x".repeat(33));
         assert!(m.validate().is_err());
+        m.link_assist = None;
+        for ok in ["z", "Ä"] {
+            m.search_prefix = Some(ok.into());
+            assert!(m.validate().is_ok(), "{ok}");
+        }
+        for bad in ["", "zz", "1", " ", ":"] {
+            m.search_prefix = Some(bad.into());
+            assert_eq!(m.validate().unwrap_err().field, "manifest.search_prefix", "{bad:?}");
+        }
     }
 
     // spec: EXT-094, EXT-095, EXT-104

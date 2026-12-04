@@ -31,6 +31,24 @@ An add-on starts only when something needs it, and stops again by itself when it
 for an add-on that is on and not running) starts it now and asks it to answer; the line **Last start** says whether it did.
 **Stop** stops it. Nothing else ever starts an add-on.
 
+# What an add-on that is on shows elsewhere
+
+While an add-on is on, what it brings in shows up in the rest of Shale, whether or not its program is running:
+
+- **Search**: the things the add-on has brought in are found by the search over everything (see [[Search and pickers]]), in a group named like the
+  add-on, from the copy Shale keeps on this computer, so they are found offline and while the add-on is stopped. A query that starts with
+  the letter the add-on names (if it names one) and a colon looks only there. The button of the group can be switched off like the others.
+- **Notifications**: a notification of an add-on comes from its own source, with its own switch and quiet time (the table
+  `[notifications.extensions."<add-on>/<name>"]` of the settings file, see [[Notifications]]); an urgent one is not held for the quiet time.
+  Shale makes the text of it from its copy of the item: the add-on sends none.
+- **Background work**: a long task of an add-on is in the list of running tasks with **Cancel**, which asks the add-on to stop it (see
+  [[Background work]]).
+- **Data usage**: the caches an add-on reports are rows of Data usage named after the add-on, with a **Clear** that asks the add-on
+  (see [[Data usage and caches]]).
+
+Switching an add-on off takes all of this out of the lists at once; your settings for it, its notifications in the list of recent ones
+and the record of its caches are kept and are there again when you switch it back on.
+
 # The settings of an add-on
 
 An add-on that has settings of its own shows them below the list, under **Settings of** and its name: a box for a yes or no, a number

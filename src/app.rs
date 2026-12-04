@@ -1152,6 +1152,7 @@ impl ShaleApp {
         app.sync.managed.busy = app.busy.clone();
         app.update.busy = app.busy.clone();
         app.usage.busy = app.busy.clone();
+        app.addons_app.set_busy(app.busy.clone());
         app.tex.busy = app.busy.clone();
         app.word.busy = app.busy.clone();
         // the audio attachments play in the app's one player (MAIL-240, MEDIA-007)

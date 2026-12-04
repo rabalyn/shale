@@ -9,6 +9,8 @@
 //! * [`requires`]: the vault's `requires` list and the "needs add-on X" model (EXT-088, EXT-029).
 //! * [`settings`]: the settings sections of the installed add-ons, from their manifests (EXT-089, EXT-048).
 //! * [`grant`]: the write grant of an add-on in a vault, as the page shows it (EXT-033).
+//! * [`wired`]: what a running add-on reports (its index, notifications, long tasks and caches) reaches the search, the
+//!   notification bus, the busy list and the data usage, through registries that grow while the app runs (EXT-091).
 //!
 //! Nothing here draws (`settings/addons.rs` does) and nothing blocks the UI thread: a host answers from its own threads and
 //! calls the waker when its status changes.
@@ -16,12 +18,17 @@
 pub mod grant;
 pub mod page;
 pub mod requires;
+mod wired;
+
+pub use wired::Post;
 pub mod settings;
 
 #[cfg(test)]
 pub(crate) mod testkit;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wired_tests;
 
 use super::host::{Config, Host, Pending, Status};
 use super::launch::{Launcher, ProcessLauncher};
@@ -31,6 +38,7 @@ use super::package::store::Store;
 use super::package::target::{Arch, Target};
 use super::services::banner::banner;
 use super::supervise::Timing;
+use crate::busy::Busy;
 use crate::chat::Waker;
 use crate::update::kind::Os;
 use serde_json::json;
@@ -38,7 +46,11 @@ use shale_source_protocol::{methods, Capabilities};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use wired::Wired;
+
+/// How often the index of an add-on is written to its data folder while batches arrive.
+const SAVE_EVERY: Duration = Duration::from_secs(5);
 
 /// Makes the launcher of an add-on's helper: a [`ProcessLauncher`] in the app, an in-process source in a test.
 pub trait Launchers {
@@ -64,6 +76,10 @@ pub struct Env {
     /// Whether `x-` features are admitted: a development build only (EXT-007).
     pub allow_experimental: bool,
     pub timing: Timing,
+    /// The data folder (`userdirs::data_dir()`): each add-on's folder, and its index file in it, are below it (EXT-022, EXT-021).
+    pub data_root: PathBuf,
+    /// How often an index that changed is written.
+    pub index_save_every: Duration,
 }
 
 /// The folder that holds the helpers `shale-source-<id>` that ship with the app (EXT-083, EXT-106): the folder of the
@@ -123,6 +139,10 @@ struct Running {
 pub struct AddonsApp {
     env: Env,
     hosts: BTreeMap<String, Running>,
+    /// The add-ons that are installed and switched on, with what their reports have registered (EXT-091).
+    wired: BTreeMap<String, Wired>,
+    /// The window's busy list, for the long tasks of the add-ons (EXT-015).
+    busy: Busy,
     /// The add-ons that saved tabs of the open vault asked for and that are not here (EXT-088).
     pub missing_views: BTreeSet<String>,
     /// The settings sections of the installed add-ons (EXT-089).
@@ -132,7 +152,12 @@ pub struct AddonsApp {
 impl AddonsApp {
     pub fn new(env: Env) -> AddonsApp {
         let settings = settings::Settings::load(env.installer.as_ref());
-        AddonsApp { env, hosts: BTreeMap::new(), missing_views: BTreeSet::new(), settings }
+        AddonsApp { env, hosts: BTreeMap::new(), wired: BTreeMap::new(), busy: Busy::default(), missing_views: BTreeSet::new(), settings }
+    }
+
+    /// The window's busy list: the long tasks that add-ons report are listed in it. Set before the first [`AddonsApp::pump`].
+    pub fn set_busy(&mut self, busy: Busy) {
+        self.busy = busy;
     }
 
     /// The state of this system: the installer of its kind over `data_root` (`userdirs::data_dir()`) and the folder of the
@@ -145,7 +170,7 @@ impl AddonsApp {
         let exe = std::env::current_exe().unwrap_or_default();
         let shipped = shipped_dir(&exe, cfg!(debug_assertions));
         let installer = installer(Kind::choose(os, flatpak()), Store::new(data_root.clone()), target, env!("CARGO_PKG_VERSION"), shipped);
-        AddonsApp::new(Env { installer, launchers: Box::new(Processes { data_root }), allow_experimental: cfg!(debug_assertions), timing: Timing::default() })
+        AddonsApp::new(Env { installer, launchers: Box::new(Processes { data_root: data_root.clone() }), allow_experimental: cfg!(debug_assertions), timing: Timing::default(), data_root, index_save_every: SAVE_EVERY })
     }
 
     /// How add-ons come to this system (EXT-036, EXT-037).
@@ -229,6 +254,40 @@ impl AddonsApp {
     pub fn retry(&self, id: &str) {
         if let Some(r) = self.hosts.get(id) {
             r.host.retry();
+        }
+    }
+
+    /// Every frame, on the UI thread, without waiting (EXT-091): wires the add-ons that are installed and switched on (their
+    /// index is loaded and searched, even before the helper starts) and takes back what the others registered; what each
+    /// running add-on reported goes to the index, the busy list and the data usage, and the notifications it asked for are
+    /// returned for the bus of the window.
+    pub fn pump(&mut self, enabled: &[String]) -> Vec<Post> {
+        let gone: Vec<String> = self.wired.keys().filter(|id| !enabled.contains(id) || !self.is_installed(id)).cloned().collect();
+        for id in gone {
+            if let Some(w) = self.wired.remove(&id) {
+                w.detach();
+            }
+        }
+        for id in enabled {
+            if self.wired.contains_key(id) || !self.is_installed(id) {
+                continue;
+            }
+            let prefix = self.env.installer.manifest(id).and_then(|m| m.search_prefix).and_then(|p| p.chars().next());
+            let index_path = super::launch::work_dir(&self.env.data_root, id).join("index.json");
+            self.wired.insert(id.clone(), Wired::attach(id, index_path, prefix, self.busy.clone()));
+        }
+        let now = Instant::now();
+        let mut posts = Vec::new();
+        for (id, w) in &mut self.wired {
+            posts.extend(w.process(self.hosts.get(id).map(|r| &r.host), now, self.env.index_save_every));
+        }
+        posts
+    }
+
+    /// The data usage is opened: the running add-ons are asked for their caches again.
+    pub fn refresh_usage(&mut self) {
+        for w in self.wired.values_mut() {
+            w.refresh_usage();
         }
     }
 

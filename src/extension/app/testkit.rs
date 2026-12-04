@@ -8,7 +8,7 @@ use crate::extension::package::installer::{installer, Kind};
 use crate::extension::package::target::{Arch, Target};
 use crate::extension::supervise::Timing;
 use crate::update::kind::Os;
-use serde_json::json;
+use serde_json::{json, Value};
 use shale_source_protocol::framing::Message;
 use shale_source_protocol::transport::PipeEndpoint;
 use shale_source_protocol::{methods, Capabilities, ExtensionInfo, Hello, ProtocolVersion};
@@ -61,8 +61,23 @@ pub(crate) fn hello_of(id: &str) -> Hello {
     h
 }
 
+/// What a fake add-on does besides answering the `hello` and the pings (EXT-091): it sends `on_invoke` when it is invoked, answers
+/// `usage` with `usage`, and writes down every `usage/clear` and `tasks/cancel` it gets.
+#[derive(Default)]
+pub(crate) struct Script {
+    pub(crate) on_invoke: Mutex<Vec<Message>>,
+    pub(crate) usage: Mutex<Value>,
+    pub(crate) seen: Mutex<Vec<(String, Value)>>,
+}
+
+impl Script {
+    pub(crate) fn seen(&self, method: &str) -> Vec<Value> {
+        self.seen.lock().unwrap().iter().filter(|(m, _)| m == method).map(|(_, p)| p.clone()).collect()
+    }
+}
+
 /// A source that answers the `hello` and the pings, and that dies at once while `broken` is set.
-pub(crate) fn source(id: String, broken: Arc<AtomicBool>, mut end: PipeEndpoint) {
+pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, mut end: PipeEndpoint) {
     if broken.load(SeqCst) {
         return;
     }
@@ -75,6 +90,17 @@ pub(crate) fn source(id: String, broken: Arc<AtomicBool>, mut end: PipeEndpoint)
         let reply = match r.method.as_str() {
             methods::HELLO => Message::ok(r.id, &hello_of(&id)),
             methods::PING => Message::ok(r.id, json!({})),
+            methods::INVOKE => {
+                for m in script.on_invoke.lock().unwrap().iter() {
+                    let _ = end.send(m);
+                }
+                Message::ok(r.id, json!("done"))
+            }
+            methods::USAGE => Message::ok(r.id, script.usage.lock().unwrap().clone()),
+            methods::USAGE_CLEAR | methods::TASKS_CANCEL => {
+                script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
+                Message::ok(r.id, json!({}))
+            }
             _ => Message::err(r.id, shale_source_protocol::framing::RpcError::new(shale_source_protocol::framing::METHOD_NOT_FOUND, "no such method")),
         };
         if end.send(&reply).is_err() {
@@ -97,6 +123,7 @@ pub(crate) type Made = Arc<Mutex<Vec<(String, PathBuf, Capabilities)>>>;
 pub(crate) struct TestLaunchers {
     made: Made,
     broken: Arc<AtomicBool>,
+    script: Arc<Script>,
     refuse: bool,
 }
 
@@ -106,8 +133,8 @@ impl Launchers for TestLaunchers {
         if self.refuse {
             return Ok(Box::new(Refusing));
         }
-        let (id, broken) = (id.to_string(), Arc::clone(&self.broken));
-        Ok(Box::new(InProcessLauncher::new(move |end| source(id.clone(), Arc::clone(&broken), end))))
+        let (id, broken, script) = (id.to_string(), Arc::clone(&self.broken), Arc::clone(&self.script));
+        Ok(Box::new(InProcessLauncher::new(move |end| source(id.clone(), Arc::clone(&broken), Arc::clone(&script), end))))
     }
 }
 
@@ -115,6 +142,8 @@ pub(crate) struct Fixture {
     pub(crate) app: AddonsApp,
     pub(crate) made: Made,
     pub(crate) broken: Arc<AtomicBool>,
+    pub(crate) script: Arc<Script>,
+    pub(crate) data: PathBuf,
     pub(crate) dir: TestDir,
 }
 
@@ -188,10 +217,11 @@ fn fixture_with(tag: &str, kind: Kind, timing: Timing, refuse: bool, manifest_ta
     }
     let made: Made = Arc::default();
     let broken = Arc::new(AtomicBool::new(false));
-    let launchers = TestLaunchers { made: Arc::clone(&made), broken: Arc::clone(&broken), refuse };
-    let installer = installer(kind, crate::extension::package::store::Store::new(data), linux(), VERSION, shipped);
-    let app = AddonsApp::new(Env { installer, launchers: Box::new(launchers), allow_experimental: true, timing });
-    Fixture { app, made, broken, dir }
+    let script = Arc::new(Script { usage: Mutex::new(json!([])), ..Script::default() });
+    let launchers = TestLaunchers { made: Arc::clone(&made), broken: Arc::clone(&broken), script: Arc::clone(&script), refuse };
+    let installer = installer(kind, crate::extension::package::store::Store::new(data.clone()), linux(), VERSION, shipped);
+    let app = AddonsApp::new(Env { installer, launchers: Box::new(launchers), allow_experimental: true, timing, data_root: data.clone(), index_save_every: Duration::ZERO });
+    Fixture { app, made, broken, script, data, dir }
 }
 
 pub(crate) fn plain(tag: &str) -> Fixture {

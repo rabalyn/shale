@@ -18,6 +18,7 @@ fn extra(addon: &str, name: &str, label: &'static str) -> CacheDesc {
         stats: |_| Ok(super::CacheStats { bytes: 1_234, entries: 2, oldest: None, due: 0 }),
         clear: |_, _| Ok(Freed { bytes: 1_234, entries: 2 }),
         prune: |_, _, _| Ok(Freed::default()),
+        addon: None,
     }
 }
 
@@ -148,4 +149,58 @@ fn ext_050_the_record_keeps_the_cache_of_an_extension_that_is_not_installed_and_
     let again = cleanup::load(&file).value;
     assert_eq!(again.caches.len(), 2);
     assert_eq!(serde_json::to_value(&again).unwrap()["caches"], after["caches"]);
+}
+
+// spec: EXT-091, EXT-016, EXT-050
+#[test]
+fn ext_091_the_cache_of_an_add_on_registers_and_unregisters_while_the_app_runs_and_its_record_is_kept() {
+    use super::caches::{addon_cache, register_live, unregister_live, AddonCache};
+    use super::{cleanup, CacheStats, Finished, Kind};
+    struct Fake;
+    impl AddonCache for Fake {
+        fn stats(&self) -> Result<CacheStats, String> {
+            Ok(CacheStats { bytes: 4_096, ..CacheStats::default() })
+        }
+        fn clear(&self) -> Result<Freed, String> {
+            Ok(Freed { bytes: 4_096, entries: 0 })
+        }
+    }
+    static FAKE: Fake = Fake;
+    let before = CacheId::all();
+    let key = Key::new("livecache", "thumbs").unwrap();
+    let id = register_live(addon_cache(key.clone(), "Live: Thumbnails", &FAKE)).unwrap();
+    assert_eq!(CacheId::all(), [before.clone(), vec![id]].concat(), "the built-ins keep their places and the dialog lists it last");
+    assert_eq!((CacheId::of_key(&key), id.name(), id.kept_current(), id.clear_label()), (Some(id), "Live: Thumbnails", true, "Clear"));
+    let places = super::Places::in_folder(std::path::Path::new("somewhere"));
+    assert_eq!(super::stats(id, &places).unwrap().bytes, 4_096, "the add-on's handle is asked, not the descriptor's functions");
+    assert_eq!(super::clear(id, &places, None).unwrap(), Freed { bytes: 4_096, entries: 0 });
+    assert_eq!(register_live(addon_cache(key.clone(), "Other", &FAKE)), Err(Error::Duplicate(key.clone())));
+    assert!(register_live(addon_cache(Key::new("livecache", "more").unwrap(), "Live: Thumbnails", &FAKE)).is_err(), "a name is another's");
+    assert_eq!(serde_json::to_string(&id).unwrap(), "\"livecache/thumbs\"");
+
+    // a clear of it is recorded; the add-on is switched off: the record keeps it and writes it back unchanged
+    let dir = test_dir::TestDir::new("usage-live");
+    let file = dir.join("cache-cleanup.json");
+    let mut record = cleanup::Record::default();
+    record.note(&Finished { id, kind: Kind::Clear, result: Ok(Freed { bytes: 4_096, entries: 0 }) }, 30);
+    record.save(&file).unwrap();
+    let written: serde_json::Value = serde_json::from_slice(&crate::fsutil::read(&file).unwrap()).unwrap();
+    assert_eq!(written["caches"]["livecache/thumbs"]["at"], 30);
+    assert!(unregister_live(&key) && !unregister_live(&key));
+    assert_eq!(CacheId::all(), before);
+    assert_eq!(CacheId::of_key(&key), None);
+    assert!(serde_json::from_str::<CacheId>("\"livecache/thumbs\"").is_err());
+    assert_eq!(id.name(), "Live: Thumbnails", "a handle made earlier still gives its cache");
+    let loaded = cleanup::load(&file);
+    assert!(loaded.problem.is_none() && loaded.writable);
+    let mut record = loaded.value;
+    assert!(record.caches.is_empty(), "not listed while the add-on is off");
+    record.note(&Finished { id: CacheId::DEBUG_LOG, kind: Kind::Clear, result: Ok(Freed { bytes: 3, entries: 1 }) }, 40);
+    record.save(&file).unwrap();
+    let after: serde_json::Value = serde_json::from_slice(&crate::fsutil::read(&file).unwrap()).unwrap();
+    assert_eq!(after["caches"]["livecache/thumbs"], written["caches"]["livecache/thumbs"]);
+    // switched on again: the same place, and the record reads it again
+    assert_eq!(register_live(addon_cache(key.clone(), "Live: Thumbnails", &FAKE)), Ok(id));
+    assert_eq!(cleanup::load(&file).value.caches.keys().copied().collect::<Vec<_>>(), [CacheId::DEBUG_LOG, id]);
+    assert!(unregister_live(&key));
 }
