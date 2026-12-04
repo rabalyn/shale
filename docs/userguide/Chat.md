@@ -41,6 +41,8 @@ right sidebar (see [[Window layout]]), where it is a compact list of accounts, s
 Messages in encrypted rooms from before this device existed cannot be read until the device is
 verified (see **Verify this device** below).
 
+Which of the connections and the encryption of Chat resist a future quantum computer: [[Connection security and keys]].
+
 # Verify this device
 
 ![[chat-verify.png]]

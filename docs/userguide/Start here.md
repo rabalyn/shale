@@ -67,6 +67,7 @@ Keeping it safe and tidy:
 - [[Git sync]]: the same vault on several computers.
 - [[File history]]: earlier versions of a note, and getting a deleted note back.
 - [[Vaults in cloud and network folders]]: Nextcloud, Dropbox, OneDrive, network drives: what is safe.
+- [[Connection security and keys]]: which keys and connections hold up against a future quantum computer, and what to choose.
 - [[Vault settings]]: what travels with a vault.
 - [[Data usage and caches]]: what Shale keeps on disk.
 - [[Notifications]]: the bell, the banner and the list of what happened, and which sources notify.

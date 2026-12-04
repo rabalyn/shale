@@ -183,7 +183,7 @@ history holds a small pointer and the file itself lives in the remote's LFS stor
   it in a chat or copying it in with Import is refused with the same words. Download it, then do
   it again.
 - **Conflicts.** The conflict copy of a file stored in LFS is stored in LFS too.
-- **SSH and HTTPS** remotes both work with your normal git credentials.
+- **SSH and HTTPS** remotes both work with your normal git credentials. Which key to make and how the connection stands against a future quantum computer: [[Connection security and keys]].
 
 ## Forgejo
 

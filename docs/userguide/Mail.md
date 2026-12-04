@@ -112,6 +112,8 @@ out: Shale never sends it again by itself.
 
 # Signed and encrypted mail
 
+Which keys to choose, and how mail connections and GnuPG keys stand against a future quantum computer: [[Connection security and keys]].
+
 Shale uses the **GnuPG on your computer** (`gpg` for OpenPGP, `gpgsm` for S/MIME) with your own
 keys and passphrase dialog; it never sees a key or passphrase. A strip above a mail says what
 GnuPG found (valid, bad, unknown signer, expired). Writing: Sign and Encrypt in a new mail, the
