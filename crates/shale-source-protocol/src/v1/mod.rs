@@ -42,19 +42,23 @@ macro_rules! open_enum {
 
 mod flow;
 mod hello;
+mod layout;
 pub mod methods;
 mod model;
 mod net;
 mod panel;
+mod schema;
 mod services;
 mod sync;
 mod vault;
 
 pub use flow::*;
 pub use hello::*;
+pub use layout::*;
 pub use model::*;
 pub use net::*;
 pub use panel::*;
+pub use schema::*;
 pub use services::*;
 pub use sync::*;
 pub use vault::*;

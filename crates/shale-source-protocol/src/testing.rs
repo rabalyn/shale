@@ -144,8 +144,8 @@ mod tests {
         assert_eq!(n.version, ProtocolVersion::new(1, 0));
         assert_eq!(n.features, vec!["threads".to_string()]);
 
-        let result = host.call(methods::SYNC, SyncParams { account: "a".into(), collection: "inbox".into(), token: None }).unwrap();
-        assert_eq!(serde_json::from_value::<SyncResult>(result).unwrap(), SyncResult { more: false });
+        let result = host.call(methods::SYNC, SyncParams { account: "a".into(), collection: "inbox".into(), token: None, ..SyncParams::default() }).unwrap();
+        assert_eq!(serde_json::from_value::<SyncResult>(result).unwrap(), SyncResult::default());
         let got = host.changes();
         assert_eq!(got.len(), 2);
         assert_eq!(got[0].upserts.len(), 2);
@@ -154,10 +154,10 @@ mod tests {
 
         // the next sync with the stored token sends only what came after it
         host.received.clear();
-        host.call(methods::SYNC, SyncParams { account: "a".into(), collection: "inbox".into(), token: Some("t1".into()) }).unwrap();
+        host.call(methods::SYNC, SyncParams { account: "a".into(), collection: "inbox".into(), token: Some("t1".into()), ..SyncParams::default() }).unwrap();
         assert_eq!(host.changes().iter().map(|c| c.upserts[0].id.as_str()).collect::<Vec<_>>(), ["3"]);
         host.received.clear();
-        host.call(methods::SYNC, SyncParams { account: "a".into(), collection: "other".into(), token: None }).unwrap();
+        host.call(methods::SYNC, SyncParams { account: "a".into(), collection: "other".into(), token: None, ..SyncParams::default() }).unwrap();
         assert!(host.changes().is_empty());
 
         drop(host);

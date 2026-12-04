@@ -212,7 +212,7 @@ impl NetService {
         req.follow = p.follow;
         let reply = request(&account, &req).map_err(failed)?;
         let headers = reply.headers.into_iter().map(|(name, value)| Header { name, value }).collect();
-        let response = HttpResponse { status: reply.status, headers, body_base64: crate::encoding::base64_encode(&reply.body) };
+        let response = HttpResponse { status: reply.status, headers, body_base64: crate::encoding::base64_encode(&reply.body), blob: None };
         serde_json::to_value(response).map_err(|e| failed(e.to_string()))
     }
 }

@@ -278,7 +278,7 @@ fn ext_002_the_first_request_starts_the_extension_and_its_answer_comes_through()
     let script = Script::new("mail");
     let host = script.host(quick());
     host.allow_account("a");
-    let answer = host.request(methods::SYNC, serde_json::to_value(SyncParams { account: "a".into(), collection: "inbox".into(), token: None }).unwrap());
+    let answer = host.request(methods::SYNC, serde_json::to_value(SyncParams { account: "a".into(), collection: "inbox".into(), token: None, ..SyncParams::default() }).unwrap());
     assert_eq!(answer.wait(Duration::from_secs(60)).unwrap().unwrap(), json!({"more": false}));
     wait_for("the changes", || !host.drain().is_empty() || host.dropped() > 0);
     assert_eq!(host.dropped(), 0);
