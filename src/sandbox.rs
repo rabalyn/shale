@@ -19,11 +19,11 @@ use std::process::Command;
 
 #[cfg(any(windows, test))]
 pub mod appcontainer;
+#[cfg(target_os = "linux")]
+pub mod confine_exec;
 #[cfg(windows)]
 pub mod container;
 pub mod curl;
-#[cfg(target_os = "linux")]
-pub mod confine_exec;
 #[cfg(target_os = "linux")]
 pub(crate) mod hide;
 pub mod notice;

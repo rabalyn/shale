@@ -106,9 +106,7 @@ pub fn namespaces_work(write: fn(&[u8], &[u8]) -> bool) -> bool {
     let (uid_map, gid_map) = id_maps();
     // SAFETY: `unshare` takes flags only; `mount` is given a null source and type and a NUL-terminated path
     unsafe {
-        libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS | libc::CLONE_NEWNET) == 0
-            && write(&uid_map, &gid_map)
-            && libc::mount(std::ptr::null(), c"/".as_ptr(), std::ptr::null(), libc::MS_REC | libc::MS_PRIVATE, std::ptr::null()) == 0
+        libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS | libc::CLONE_NEWNET) == 0 && write(&uid_map, &gid_map) && libc::mount(std::ptr::null(), c"/".as_ptr(), std::ptr::null(), libc::MS_REC | libc::MS_PRIVATE, std::ptr::null()) == 0
     }
 }
 
