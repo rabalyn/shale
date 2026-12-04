@@ -21,6 +21,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
+// the typed settings of extensions (EXT-048): nothing starts an extension yet (EXT-001), so only the tests build it
+#[cfg(test)]
 mod addon_settings;
 mod addons;
 #[cfg(test)]

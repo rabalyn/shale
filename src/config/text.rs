@@ -4,7 +4,9 @@
 //! Every setting has a description, the keyboard layout of the keymap too (KEY-066, CFG-009).
 
 use super::Config;
+#[cfg(test)]
 use crate::addon_settings::{self, Section};
+#[cfg(test)]
 use crate::registry::Registry;
 use serde_json::{Map, Value};
 
@@ -365,9 +367,12 @@ pub fn described_keys() -> Vec<&'static str> {
 
 /// Where the description of a setting stands in the table: the order of the file; the settings of the
 /// registered extensions come after the core's, in the order they were registered.
-fn rank(sections: &Registry<Section>, path: &[String]) -> usize {
+fn rank(#[cfg(test)] sections: &Registry<Section>, path: &[String]) -> usize {
     let at = |p: &str| DESCRIPTIONS.iter().position(|(k, _)| *k == p);
-    at(&path.join(".")).or_else(|| path.split_last().and_then(|(_, parent)| at(&format!("{}.*", parent.join("."))))).or_else(|| addon_settings::rank(sections, path).map(|i| DESCRIPTIONS.len() + i)).unwrap_or(usize::MAX)
+    let core = at(&path.join(".")).or_else(|| path.split_last().and_then(|(_, parent)| at(&format!("{}.*", parent.join(".")))));
+    #[cfg(test)]
+    let core = core.or_else(|| addon_settings::rank(sections, path).map(|i| DESCRIPTIONS.len() + i));
+    core.unwrap_or(usize::MAX)
 }
 
 /// A key as TOML writes it: bare when it can be, quoted otherwise.
@@ -426,9 +431,15 @@ fn comment(out: &mut String, text: &str) {
     }
 }
 
+/// The settings sections of the extensions (EXT-048); nothing registers one while no extension runs, so the app
+/// has none and only the tests have a registry.
+#[cfg(test)]
+type Sections<'a> = &'a Registry<Section>;
+#[cfg(not(test))]
+type Sections<'a> = std::marker::PhantomData<&'a ()>;
+
 struct Writer<'a> {
-    /// the settings sections of the extensions (EXT-048)
-    sections: &'a Registry<Section>,
+    sections: Sections<'a>,
     out: String,
     /// the settings without a description
     missing: Vec<String>,
@@ -451,7 +462,10 @@ impl Writer<'_> {
     fn describe(&mut self, path: &[String]) {
         #[cfg(test)]
         self.keys.push(path.join("."));
-        match description(path).or_else(|| addon_settings::describe(self.sections, path)) {
+        let known = description(path);
+        #[cfg(test)]
+        let known = known.or_else(|| addon_settings::describe(self.sections, path));
+        match known {
             Some(d) => comment(&mut self.out, d),
             None => {
                 self.missing.push(path.join("."));
@@ -467,7 +481,11 @@ impl Writer<'_> {
         let mut map: Vec<(&String, &Value)> = map.iter().collect();
         map.sort_by_cached_key(|(k, _)| {
             path.push((*k).clone());
-            let r = rank(self.sections, path);
+            let r = rank(
+                #[cfg(test)]
+                self.sections,
+                path,
+            );
             path.pop();
             (r, (*k).clone())
         });
@@ -514,11 +532,16 @@ impl Writer<'_> {
 
 /// `config` as the text of the settings file, the settings that had no description and (tests) every setting written.
 fn render(config: &Config) -> (String, Vec<String>, Vec<String>) {
-    render_with(config, addon_settings::sections())
+    render_with(
+        config,
+        #[cfg(test)]
+        addon_settings::sections(),
+    )
 }
 
-/// [`render`] with the settings sections of the extensions that are registered in `sections` (EXT-048).
-fn render_with(config: &Config, sections: &Registry<Section>) -> (String, Vec<String>, Vec<String>) {
+/// [`render`] with the settings sections of the extensions that are registered in `sections` (tests only: nothing
+/// registers a section while no extension runs, EXT-048).
+fn render_with(config: &Config, #[cfg(test)] sections: &Registry<Section>) -> (String, Vec<String>, Vec<String>) {
     // through the JSON text, so that a number is what serde wrote (an f32 of 0.8 stays 0.8)
     let json = serde_json::to_string(config).unwrap_or_default();
     let mut map = match serde_json::from_str::<Value>(&json) {
@@ -532,14 +555,21 @@ fn render_with(config: &Config, sections: &Registry<Section>) -> (String, Vec<St
         }
     }
     // a registered section is written whole; every other table of `addons` is written as it was read
-    let mut addons = match map.remove("addons") {
+    let addons = match map.remove("addons") {
         Some(Value::Object(m)) => m,
         _ => Map::new(),
     };
-    addon_settings::normalize(sections, &mut addons);
+    #[cfg(test)]
+    let addons = {
+        let mut addons = addons;
+        addon_settings::normalize(sections, &mut addons);
+        addons
+    };
     if !addons.is_empty() {
         map.insert("addons".into(), Value::Object(addons));
     }
+    #[cfg(not(test))]
+    let sections = Sections::default();
     let mut w = Writer {
         sections,
         out: String::new(),
