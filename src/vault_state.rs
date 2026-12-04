@@ -357,6 +357,13 @@ pub struct VaultSettings {
     /// the file while 0.
     #[serde(skip_serializing_if = "is_zero_u32")]
     pub addons_moved: u32,
+    /// The add-ons this vault uses (EXT-088, EXT-029): their ids, sorted, no id twice. Written when an add-on is first started for the vault, so
+    /// another device of the person offers them and a vault that needs a missing add-on says so. Left out of the file while empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<String>,
+    /// What each add-on may write into this vault, by add-on id (EXT-033, EXT-087); left out of the file while empty.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub addon_grants: std::collections::BTreeMap<String, crate::extension::app::grant::WriteGrant>,
     pub sync: SyncSettings,
     /// The vault's own callout types (EDIT-162): a name, a colour, an icon and aliases each; left
     /// out of the file while the list is empty.
@@ -475,6 +482,8 @@ impl Default for VaultSettings {
             trash_empty_days: crate::trash::DEFAULT_KEEP_DAYS,
             addons_folder: crate::addons::DEFAULT_FOLDER.into(),
             addons_moved: 0,
+            requires: Vec::new(),
+            addon_grants: Default::default(),
             sync: SyncSettings::default(),
             callout_types: Vec::new(),
             property_types: Default::default(),

@@ -168,9 +168,9 @@ impl Propose {
     fn write(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, known: Option<PathBuf>) -> Result<(PathBuf, bool), String> {
         let free = p.folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
         if !grant.covers(free) {
-            return Err("the person has not allowed this extension to write there".into());
+            return Err("the person has not allowed this add-on to write there".into());
         }
-        let setting = "Extension folder";
+        let setting = "Add-on folder";
         let root = vault.root.clone();
         let source = addon_path(&root, addons_folder, setting, &self.folder).map_err(|e| e.to_string())?.into_path_buf();
         if let Some(free) = free {

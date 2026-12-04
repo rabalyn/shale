@@ -72,6 +72,7 @@ Keeping it safe and tidy:
 - [[Data usage and caches]]: what Shale keeps on disk.
 - [[Notifications]]: the bell, the banner and the list of what happened, and which sources notify.
 - [[Updates]]: new releases: notify, download or install, and what is checked.
+- [[Add-ons]]: the separate programs that come with Shale, and what a vault needs.
 - [[Command line]]: exports, publishing, checks and sync status without a window, for scripts and cron.
 - [[Settings reference]]: every setting, its default, and where it lives.
 - [[Fonts]]: the font and text size of the editor, dialogs, mail, calendar and feeds.

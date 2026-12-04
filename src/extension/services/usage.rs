@@ -39,7 +39,7 @@ impl Caches {
     pub fn update(&mut self, result: &Value) -> Result<(), String> {
         let reported: Vec<Usage> = serde_json::from_value(result.clone()).map_err(|e| format!("the usage list is not a list of caches: {e}"))?;
         if reported.len() > MAX_CACHES {
-            return Err(format!("the extension reports more than {MAX_CACHES} caches"));
+            return Err(format!("the add-on reports more than {MAX_CACHES} caches"));
         }
         let mut seen = HashSet::new();
         let mut caches = Vec::new();

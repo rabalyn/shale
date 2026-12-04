@@ -19,10 +19,7 @@ pub const LIMITS: Limits = Limits { total: 256 << 20, file: 128 << 20, entries: 
 const MAX_MANIFEST: usize = 256 << 10;
 const MAX_SUM: usize = 4 << 10;
 
-/// Whether `id` is an add-on id: `a-z`, `0-9`, `-` and `_`, as `ProcessLauncher::new` wants it (it becomes a folder name).
-pub fn plain_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
-}
+pub use super::plain_id;
 
 /// What a package must be, as the index (or the caller) says: its file name and its signature's namespace follow from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

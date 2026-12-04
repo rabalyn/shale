@@ -184,6 +184,7 @@ pub enum RightPanel {
     FocusTimer,
 }
 
+mod addons;
 mod addons_move;
 #[cfg(test)]
 mod addons_move_tests;
@@ -672,6 +673,8 @@ pub struct ShaleApp {
     pub social: crate::social::state::SocialState,
     /// The Zammad accounts: syncs, checks and the form of the settings (ZAM-030).
     pub zammad: crate::zammad::job::ZammadState,
+    /// The add-ons: which are installed or ship, which are on, the hosts that were started (EXT-086).
+    pub addons_app: crate::extension::app::AddonsApp,
     /// The Paperless settings of the vault being typed (DMS-025).
     pub dms: crate::dms::form::DmsState,
     /// the chat view (Matrix, read-only)
@@ -1078,6 +1081,8 @@ impl ShaleApp {
                 s
             },
             zammad: Default::default(),
+            // (a window that keeps nothing starts no add-on, and the helpers it lists are those next to the program)
+            addons_app: crate::extension::app::AddonsApp::real(if persist { crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir) } else { crate::userdirs::temp_dir().join("shale-addons-unsaved") }),
             dms: Default::default(),
             chat: crate::chat::state::ChatState::new().with_real(persist),
             ctx: None,
@@ -1398,6 +1403,7 @@ impl ShaleApp {
             d.adopt_legacy(&legacy);
         }
         self.vdata = d;
+        self.addons_needs_notice();
         self.undo.open_vault(root, unix_now());
     }
 
@@ -1601,7 +1607,14 @@ impl ShaleApp {
             SavedTab::SETTINGS_FILE => View::SettingsFile,
             _ => match st.view_key().and_then(|k| crate::sidebar_sources::SidebarSource::of_key(&k)) {
                 Some(source) => source.view(),
-                None => return false,
+                // the view of an add-on that is not here: the tab is not brought back and is kept as it is (EXT-046), and the vault
+                // says which add-on it needs (EXT-088)
+                None => {
+                    if let Some(k) = st.view_key().filter(|k| !k.is_core()) {
+                        self.addons_app.missing_views.insert(k.addon().to_string());
+                    }
+                    return false;
+                }
             },
         };
         self.show_view(view, new_tab);
@@ -4145,6 +4158,7 @@ impl ShaleApp {
         self.trash_tick(&ctx);
         self.mail_tick(&ctx);
         self.zammad_tick(&ctx);
+        self.addons_tick();
         self.dms_tick(&ctx);
         self.notify_tick(&ctx);
         if self.calendar.poll() {

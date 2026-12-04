@@ -115,6 +115,11 @@ While it runs the sync waits, and so does the saving of notes (a note with chang
 
 The vault remembers that the move happened (`addons_moved` in `.shale/settings.json`, which travels with the vault), so a second computer finds the files moved already. An **older Shale** does not know it and may write new items into the old folders; the new Shale moves them at its next start. A Shale that is **older than the vault's layout** says "update Shale" and writes nothing into the sources until it is updated.
 
+# Add-ons a vault uses
+
+`requires` in `.shale/settings.json` lists the add-ons the vault uses, and `addon_grants` what each may write into it. Both travel with
+the vault, so a second computer offers the same add-ons and a vault that needs one it does not have says so ([[Add-ons]]).
+
 # Start at login
 
 **Start Shale when I log in** (Settings → Vault, off by default) makes the system start Shale when you log in, so

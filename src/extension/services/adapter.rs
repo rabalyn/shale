@@ -74,7 +74,7 @@ impl Adapters {
 
 /// The deprecation warning for an extension that still speaks an older major.
 pub fn deprecation(extension: &str, speaks: ProtocolVersion) -> String {
-    format!("{extension} speaks protocol {speaks}, which Shale only translates for a limited time. Update the extension.")
+    format!("{extension} speaks protocol {speaks}, which Shale only translates for a limited time. Update the add-on.")
 }
 
 /// Whether the host still adapts a major that was replaced on `replaced_on` (seconds since 1970): it does until a year

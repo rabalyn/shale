@@ -26,6 +26,8 @@ impl AddonsState {
         serde_json::from_str(&text).map_err(|e| format!("the add-ons state {} is damaged ({e}); it is not replaced by an empty one", path.display()))
     }
 
+    /// Built for tests only until the download of #1028 installs (EXT-027).
+    #[cfg(test)]
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         if let Some(parent) = path.parent() {

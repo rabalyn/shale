@@ -2097,6 +2097,17 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   banner. The Windows part is compile-checked only so far, and macOS has none yet (#811)
   (NOTIF-151 to NOTIF-160).
 
+## Add-ons
+
+- **Settings → Add-ons** (#992, #1028, ADR-0056, EXT-086 to EXT-088, EXT-002, EXT-039): the window now runs the add-on host. The page lists the add-ons that
+  ship with Shale (the helpers `shale-source-<id>` next to the program; none is built yet), each with its version, where it comes from, what it may do (its
+  capabilities), what it may write into the open vault, a switch and its state, with **Start**, **Stop**, and a banner with **Retry** for one that keeps
+  stopping (EXT-002). An add-on is off until switched on (`enabled_addons`), starts only when something asks for it, runs in the OS sandbox or is refused
+  with the reason, and is stopped when it is switched off or idle. The vault records the add-ons it uses (`requires` in `.shale/settings.json`) and says
+  "needs add-on X" with an **Enable** button where one is missing or off; nothing installs or switches on without a click. User-facing text says
+  "add-on" (the web clipper stays the "browser extension"). Not built yet: installing from the signed list (the rest of #1028), asking for the write
+  grant (EXT-033) and the deep link `shale://source/<id>/…`.
+
 ## Updates
 
 - **Settings → Updates** (#421, ADR-0023): Shale looks on GitHub for a newer release a short while after it starts and

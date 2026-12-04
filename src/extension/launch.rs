@@ -1,13 +1,11 @@
 //! How a link to an extension is made: a child process (EXT-001, EXT-022) or a source inside the binary (EXT-008).
 //! Both give the host a reader and a writer of the same lines; the host does not know which it has.
 
-use shale_source_protocol::transport::{pipe, Endpoint, PipeEndpoint};
 use shale_source_protocol::Capabilities;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 
 /// The variables of Shale's environment that a helper gets, and no others: the language and the clock, and what
 /// Windows needs to start any program. Not `PATH` (a helper starts no programs of its own: the host does, EXT-018 and
@@ -54,7 +52,7 @@ impl ProcessLauncher {
     pub fn new(id: &str, exe: PathBuf, data_root: PathBuf) -> io::Result<ProcessLauncher> {
         let plain = !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
         if !plain {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{id:?} is not an extension id (a-z, 0-9, - and _)")));
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{id:?} is not an add-on id (a-z, 0-9, - and _)")));
         }
         Ok(ProcessLauncher {
             id: id.to_string(),
@@ -68,14 +66,16 @@ impl ProcessLauncher {
         })
     }
 
-    /// Arguments after the program name.
+    /// Arguments after the program name. Built for tests only until an add-on needs one (EXT-001).
+    #[cfg(test)]
     pub fn args(mut self, args: impl IntoIterator<Item = impl Into<OsString>>) -> ProcessLauncher {
         self.args.extend(args.into_iter().map(Into::into));
         self
     }
 
     /// A variable the helper gets besides the kept ones of [`KEEP_ENV`] (a setting that is its own, never a copy of
-    /// Shale's environment).
+    /// Shale's environment). Built for tests only until an add-on needs one (EXT-001).
+    #[cfg(test)]
     pub fn env(mut self, name: impl Into<OsString>, value: impl Into<OsString>) -> ProcessLauncher {
         self.env.push((name.into(), value.into()));
         self
@@ -143,26 +143,38 @@ impl Launcher for ProcessLauncher {
     }
 }
 
-/// A source that runs inside the binary on a thread of its own, over the in-process transport (EXT-008): the same
-/// lines as a helper's stdio, so the host code is the same. `run` is called for each (re)start with the source's end;
-/// when it returns, the source has "died".
-pub struct InProcessLauncher {
-    run: Arc<dyn Fn(PipeEndpoint) + Send + Sync>,
-}
+// Built for tests only until Windows and macOS run the first add-on in process (EXT-107, #1046).
+#[cfg(test)]
+mod in_process {
+    use super::{Launcher, Link};
+    use shale_source_protocol::transport::{pipe, Endpoint, PipeEndpoint};
+    use std::io;
+    use std::sync::Arc;
 
-impl InProcessLauncher {
-    pub fn new(run: impl Fn(PipeEndpoint) + Send + Sync + 'static) -> InProcessLauncher {
-        InProcessLauncher { run: Arc::new(run) }
+    /// A source that runs inside the binary on a thread of its own, over the in-process transport (EXT-008): the same
+    /// lines as a helper's stdio, so the host code is the same. `run` is called for each (re)start with the source's end;
+    /// when it returns, the source has "died".
+    pub struct InProcessLauncher {
+        run: Arc<dyn Fn(PipeEndpoint) + Send + Sync>,
+    }
+
+    impl InProcessLauncher {
+        pub fn new(run: impl Fn(PipeEndpoint) + Send + Sync + 'static) -> InProcessLauncher {
+            InProcessLauncher { run: Arc::new(run) }
+        }
+    }
+
+    impl Launcher for InProcessLauncher {
+        fn launch(&mut self) -> io::Result<Link> {
+            let (host_writer, source_reader) = pipe();
+            let (source_writer, host_reader) = pipe();
+            let source_end = Endpoint::new(source_reader, source_writer);
+            let run = Arc::clone(&self.run);
+            std::thread::Builder::new().name("extension-in-process".into()).spawn(move || run(source_end))?;
+            Ok(Link { reader: Box::new(host_reader), writer: Box::new(host_writer), process: None })
+        }
     }
 }
 
-impl Launcher for InProcessLauncher {
-    fn launch(&mut self) -> io::Result<Link> {
-        let (host_writer, source_reader) = pipe();
-        let (source_writer, host_reader) = pipe();
-        let source_end = Endpoint::new(source_reader, source_writer);
-        let run = Arc::clone(&self.run);
-        std::thread::Builder::new().name("extension-in-process".into()).spawn(move || run(source_end))?;
-        Ok(Link { reader: Box::new(host_reader), writer: Box::new(host_writer), process: None })
-    }
-}
+#[cfg(test)]
+pub use in_process::InProcessLauncher;

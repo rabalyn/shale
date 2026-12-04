@@ -117,7 +117,7 @@ pub fn check_hello(theirs: &Hello, expected_id: &str) -> Result<(), String> {
     match &theirs.extension {
         Some(e) if e.id == expected_id => Ok(()),
         Some(e) => Err(format!("the helper says it is {:?}, not {expected_id:?}", e.id)),
-        None => Err("the helper's hello does not say which extension it is".to_string()),
+        None => Err("the helper's hello does not say which add-on it is".to_string()),
     }
 }
 

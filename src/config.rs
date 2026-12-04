@@ -575,6 +575,10 @@ pub struct Config {
     /// the table of an extension that is not installed, or a setting of a newer version of one, is written back unchanged.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "serde_json::Map::is_empty")]
     pub addons: serde_json::Map<String, serde_json::Value>,
+    /// The add-ons that are switched on (EXT-086, Settings > Add-ons): their ids. An add-on starts only when it is in this list and
+    /// something asks for it; the id of one that is not installed is kept. Left out of the file while empty.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
+    pub enabled_addons: Vec<String>,
     /// The search over notes, mail and posts: the letters of the source prefixes and the default
     /// selection of the sources (NAV-050…NAV-054, CFG-067).
     #[serde(deserialize_with = "lenient")]
@@ -696,6 +700,7 @@ impl Default for Config {
             focus_timer: Default::default(),
             notifications: Default::default(),
             addons: serde_json::Map::new(),
+            enabled_addons: vec![],
             search: Default::default(),
             clipper: Default::default(),
             keybindings: Default::default(),
