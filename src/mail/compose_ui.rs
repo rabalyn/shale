@@ -926,9 +926,9 @@ impl MailView {
             match it.state {
                 State::Queued => {
                     ui.label(RichText::new(format!("Waiting: {}.", wait_text(it.send_after, now))).color(theme::palette().text));
-                    let r = self.key_button(ui, "Undo send", KeyAction::MailUndoSend);
+                    let r = self.key_button(ui, "Undo send", KeyAction::MAIL_UNDO_SEND);
                     rec(rects, "mail:outbox:undo", &r);
-                    if r.on_hover_text(self.tip("Take the mail back into the editor", KeyAction::MailUndoSend)).clicked() {
+                    if r.on_hover_text(self.tip("Take the mail back into the editor", KeyAction::MAIL_UNDO_SEND)).clicked() {
                         out.undo = Some(key.clone());
                     }
                 }
@@ -937,9 +937,9 @@ impl MailView {
                 }
                 State::Sent => {
                     ui.label(RichText::new("Sent.").color(theme::palette().text));
-                    let r = self.key_button(ui, "Dismiss", KeyAction::MailDelete);
+                    let r = self.key_button(ui, "Dismiss", KeyAction::MAIL_DELETE);
                     rec(rects, "mail:outbox:discard", &r);
-                    if r.on_hover_text(self.tip("Move this record to the mail trash folder; the mail itself is in Sent", KeyAction::MailDelete)).clicked() {
+                    if r.on_hover_text(self.tip("Move this record to the mail trash folder; the mail itself is in Sent", KeyAction::MAIL_DELETE)).clicked() {
                         out.discard = Some(key.clone());
                     }
                 }
@@ -948,9 +948,9 @@ impl MailView {
                     crate::theme::prose(ui, muted(it.error.clone().unwrap_or_default()));
                     ui.horizontal_wrapped(|ui| {
                         for (k, label, slot, action, tip) in [
-                            ("mail:outbox:retry", "Retry", 0, KeyAction::MailRetry, self.tip("Send the mail again", KeyAction::MailRetry)),
-                            ("mail:outbox:edit", "Edit", 1, KeyAction::MailEdit, self.tip("Take the mail back into the editor", KeyAction::MailEdit)),
-                            ("mail:outbox:discard", "Discard", 2, KeyAction::MailDelete, self.tip("Remove this mail from the outbox", KeyAction::MailDelete)),
+                            ("mail:outbox:retry", "Retry", 0, KeyAction::MAIL_RETRY, self.tip("Send the mail again", KeyAction::MAIL_RETRY)),
+                            ("mail:outbox:edit", "Edit", 1, KeyAction::MAIL_EDIT, self.tip("Take the mail back into the editor", KeyAction::MAIL_EDIT)),
+                            ("mail:outbox:discard", "Discard", 2, KeyAction::MAIL_DELETE, self.tip("Remove this mail from the outbox", KeyAction::MAIL_DELETE)),
                         ] {
                             let r = self.key_button(ui, label, action);
                             rec(rects, k, &r);
@@ -972,9 +972,9 @@ impl MailView {
                     }
                     ui.horizontal_wrapped(|ui| {
                         for (k, label, slot, action, tip) in [
-                            ("mail:outbox:send-again", "Send again", 0, KeyAction::MailRetry, self.tip("Send the mail again, after you looked in Sent", KeyAction::MailRetry)),
-                            ("mail:outbox:edit", "Edit", 1, KeyAction::MailEdit, self.tip("Take the mail back into the editor", KeyAction::MailEdit)),
-                            ("mail:outbox:discard", "Discard", 2, KeyAction::MailDelete, self.tip("Remove this mail from the outbox", KeyAction::MailDelete)),
+                            ("mail:outbox:send-again", "Send again", 0, KeyAction::MAIL_RETRY, self.tip("Send the mail again, after you looked in Sent", KeyAction::MAIL_RETRY)),
+                            ("mail:outbox:edit", "Edit", 1, KeyAction::MAIL_EDIT, self.tip("Take the mail back into the editor", KeyAction::MAIL_EDIT)),
+                            ("mail:outbox:discard", "Discard", 2, KeyAction::MAIL_DELETE, self.tip("Remove this mail from the outbox", KeyAction::MAIL_DELETE)),
                         ] {
                             let r = self.key_button(ui, label, action);
                             rec(rects, k, &r);

@@ -3,7 +3,7 @@
 
 use super::layouts::{Layout, Reach, ISO_EXTRA};
 use super::tables::{self, Match, Reserved};
-use crate::keys::{Action, Binding, Chord, Def, Keymap, Scope, DEFS};
+use crate::keys::{defs, Action, Binding, Chord, Def, Keymap, Scope};
 use eframe::egui::Key;
 
 /// The system the keyboard is shown for: its defaults (KEY-019) and its reserved keys differ.
@@ -445,7 +445,7 @@ impl Model {
             &other
         };
         let mut entries = vec![];
-        for d in DEFS {
+        for d in defs() {
             let kind = if km.is_default(d.action) { Kind::Default } else { Kind::Changed };
             for b in km.bindings(d.action) {
                 let first = b.0[0];

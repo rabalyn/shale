@@ -1,6 +1,6 @@
 //! The keymap as a web page (KEY-060, rabalyn/shale#712): `docs/keymap/index.html` is the template
 //! `docs/keymap/template.html` with the data of the program put in: the definable actions with their
-//! default keys on Linux and Windows and on macOS (`keys::DEFS`), the categories, the places, and the
+//! default keys on Linux and Windows and on macOS (`keys::defs`), the categories, the places, and the
 //! tables of `tables.rs` (fixed keys, keys the systems reserve). The page has no other source of keys, so it
 //! cannot drift from the program; a test builds it and compares it with the checked-in file (run it with
 //! `SHALE_UPDATE_KEYMAP=1` to write the file instead).
@@ -9,7 +9,7 @@ use super::default_layout::from_locale;
 use super::layouts::{char_of, Layout, POSITIONS};
 use super::model::{short_of, Category, Where};
 use super::tables::{self, Match, Reserved};
-use crate::keys::{Keymap, DEFS};
+use crate::keys::{defs, Keymap};
 use serde_json::{json, Value};
 
 const TEMPLATE: &str = include_str!("../../docs/keymap/template.html");
@@ -25,7 +25,7 @@ fn lin_for(km: &Keymap, layout: Layout) -> Keymap {
 
 fn actions() -> Vec<Value> {
     let (lin, win, mac) = (Keymap::for_os(false), Keymap::for_windows(), Keymap::for_os(true));
-    DEFS.iter()
+    defs()
         .map(|d| {
             let mut row = json!({ "id": d.id, "label": d.label, "scope": format!("{:?}", Where::from(d.scope)), "cat": format!("{:?}", Category::of_def(d)), "short": short_of(d), "lin": texts(&lin, d), "mac": texts(&mac, d) });
             // Windows has keys of its own only where they differ from Linux's (KEY-019, CLIP-056): the page takes `lin` for it otherwise
@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn key_060_the_page_names_every_action_every_fixed_key_and_every_reserved_key() {
         let page = page();
-        for d in DEFS {
+        for d in defs() {
             assert!(page.contains(&format!("\"id\":\"{}\"", d.id)), "{} is not on the page", d.id);
         }
         // the keys of macOS are its own: the focus keys have Shift there (KEY-019)
@@ -208,7 +208,7 @@ mod tests {
         assert!(page.contains(r#""lin":["Ctrl+Alt+V"],"mac":["Ctrl+Alt+V"],"scope":"NoteView","short":"Paste as Markdown","win":[]"#), "the Windows list of Paste as Markdown is empty");
         // an action whose Windows keys are Linux's has no list of its own
         assert!(page.contains(r#""id":"global.keymap","label":"Keymap (the keyboard with every shortcut, in a tab)","lin":["Ctrl+Shift+Y"],"mac":["Ctrl+Shift+Y"],"scope""#));
-        assert_eq!(page.matches(r#""win":["#).count(), DEFS.iter().filter(|d| d.action.is_unbound_on_windows()).count(), "only the actions Windows differs on have one");
+        assert_eq!(page.matches(r#""win":["#).count(), defs().filter(|d| d.action.is_unbound_on_windows()).count(), "only the actions Windows differs on have one");
         // the script reads it for the Windows system and says it in the list of all shortcuts
         assert!(page.contains(r#"(plat === "w" && a.win) ? a.win : a.lin"#) && page.contains(r#" · Windows: " +"#));
     }
@@ -220,7 +220,7 @@ mod tests {
         // split right: Ctrl+\ is on AltGr on four of the layouts, which have Ctrl+F6; the others have no list of their own
         assert!(page.contains(r#""lay":{"de":{"l":["Ctrl+F6"],"m":["Ctrl+F6"],"w":["Ctrl+F6"]},"es":"#), "the German list of Split right");
         assert!(page.contains(r#""id":"global.keymap","label":"Keymap (the keyboard with every shortcut, in a tab)","lin":["Ctrl+Shift+Y"]"#));
-        assert_eq!(page.matches(r#""lay":{"#).count(), DEFS.iter().filter(|d| Layout::ALL.iter().any(|l| [false, true].iter().any(|m| d.action.altgr_default(*m, *l).is_some()))).count());
+        assert_eq!(page.matches(r#""lay":{"#).count(), defs().filter(|d| Layout::ALL.iter().any(|l| [false, true].iter().any(|m| d.action.altgr_default(*m, *l).is_some()))).count());
         // the script takes the list of the layout in use, for the keyboard and for the list of all shortcuts
         assert!(page.contains("const L = a.lay && a.lay[ST.layout]; if (L) return L[plat];"));
         assert!(page.contains("alin = L ? L.l : a.lin"));

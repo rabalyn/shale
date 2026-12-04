@@ -9,8 +9,8 @@
 //! a bare key is no binding) and the group of the keyboard view it is shown in.
 //!
 //! What does not change: the stored names of the keymap file are the ids of the actions
-//! (`mail.reply`, `chat.bold`, ...), which are unchanged, and the actions of a scope stay rows of
-//! `keys::DEFS`; their scope is the registered one.
+//! (`mail.reply`, `chat.bold`, ...), which are unchanged; the actions of a scope are entries of the
+//! registry of `keys::actions` (EXT-067), and their scope is the registered one.
 
 use super::Scope;
 use crate::keymap_view::model::Where;

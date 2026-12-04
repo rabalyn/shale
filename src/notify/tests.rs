@@ -487,7 +487,7 @@ fn notif_054_the_three_shortcuts_are_commands_with_free_keys_and_do_their_work()
         let b = keys.bindings(a);
         assert_eq!(b.len(), 1, "{a:?} has a default key");
         assert_eq!(keys.clashes_of(a, &b[0]), Vec::<K>::new(), "{a:?}");
-        assert!(crate::keys::DEFS.iter().any(|d| d.action == a && d.id.starts_with("global.notify_")), "listed in the keymap");
+        assert!(crate::keys::defs().any(|d| d.action == a && d.id.starts_with("global.notify_")), "listed in the keymap");
     }
     assert_eq!(keys.bindings(K::NotifyOpenNewest), vec![Binding::parse("Ctrl+Shift+N").unwrap()]);
     let (mut app, mut hl, _d, _) = window("keys", &[]);

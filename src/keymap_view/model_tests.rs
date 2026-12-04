@@ -3,7 +3,7 @@
 use super::layouts::{Layout, Reach};
 use super::model::{chord_text, chord_text_at, short_of, Category, Filter, Kind, Layer, Mod, Model, System, Where};
 use super::tables::{self, Match};
-use crate::keys::{Action, Binding, Keymap, DEFS};
+use crate::keys::{defs, Action, Binding, Keymap};
 use eframe::egui::Key;
 
 fn linux() -> Keymap {
@@ -32,7 +32,7 @@ fn key_055_the_actions_sit_on_the_layer_and_key_of_their_first_chord() {
     // two keys of one action are two entries, a Ctrl+Shift+Tab as well as a Ctrl+PageUp
     assert!(has(&m, Layer::CTRL, Key::PageUp, Action::PrevTab) && has(&m, Layer::CTRL_SHIFT, Key::Tab, Action::PrevTab));
     // every definable key of the registry is on the keyboard once per binding
-    let on_keys = DEFS.iter().map(|d| linux().bindings(d.action).len()).sum::<usize>();
+    let on_keys = defs().map(|d| linux().bindings(d.action).len()).sum::<usize>();
     assert_eq!(m.entries().iter().filter(|e| e.action.is_some()).count(), on_keys);
 }
 
@@ -159,12 +159,12 @@ fn key_055_every_row_of_the_two_tables_is_a_valid_chord_and_every_short_name_is_
             assert_eq!(key.is_some(), r.kind == Match::Exact, "{}", r.keys);
         }
     }
-    for d in DEFS {
+    for d in defs() {
         let short = short_of(d);
         assert!(!short.is_empty() && short.chars().count() <= 26, "{}: {short}", d.id);
     }
     for (id, _) in tables::SHORT {
-        assert!(DEFS.iter().any(|d| d.id == *id), "{id} is no action");
+        assert!(defs().any(|d| d.id == *id), "{id} is no action");
     }
     assert_eq!(Layer::parse("Ctrl+Shift+K"), Some((Layer::CTRL_SHIFT, Some(Key::K))));
     assert_eq!(Layer::parse("Super+Alt"), Some((Layer { sup: true, alt: true, ..Layer::NONE }, None)));
@@ -174,7 +174,7 @@ fn key_055_every_row_of_the_two_tables_is_a_valid_chord_and_every_short_name_is_
 // spec: KEY-055
 #[test]
 fn key_055_every_action_has_a_category_and_the_ids_decide_it() {
-    let cat = |id: &str| Category::of_def(DEFS.iter().find(|d| d.id == id).unwrap());
+    let cat = |id: &str| Category::of_def(defs().find(|d| d.id == id).unwrap());
     assert_eq!(cat("note.bold"), Category::Format);
     assert_eq!(cat("note.fold"), Category::Format);
     assert_eq!(cat("mail.reply"), Category::Mail);
@@ -355,7 +355,7 @@ fn key_069_no_default_needs_altgr_on_any_layout_and_each_other_default_is_typed_
             let k = plain_defaults(mac_os, windows).with_layout(Some(layout));
             let base = plain_defaults(mac_os, windows);
             let model = Model::with_layout(&k, system, layout);
-            for d in DEFS {
+            for d in defs() {
                 let now = k.bindings(d.action);
                 for b in &now {
                     for c in &b.0 {
@@ -399,8 +399,8 @@ fn key_069_a_layout_with_the_key_on_altgr_gets_another_default_and_the_others_ke
     }
     assert_eq!(bind(&plain_defaults(false, false), Action::SplitRight), ["Ctrl+Backslash"], "no layout known: the defaults of the table");
     // the next attachment of the mail view: the closing bracket, N on the layouts that need AltGr for it
-    assert_eq!(bind(&layout_keymap(Layout::Italian), Action::MailAttNext), ["N"]);
-    assert_eq!(bind(&layout_keymap(Layout::Uk), Action::MailAttNext), ["CloseBracket"]);
+    assert_eq!(bind(&layout_keymap(Layout::Italian), Action::MAIL_ATT_NEXT), ["N"]);
+    assert_eq!(bind(&layout_keymap(Layout::Uk), Action::MAIL_ATT_NEXT), ["CloseBracket"]);
     // Back and Forward are brackets on a Mac only (KEY-019)
     let mac_de = plain_defaults(true, false).with_layout(Some(Layout::German));
     assert_eq!(bind(&mac_de, Action::Back), ["Ctrl+Alt+Z"]);

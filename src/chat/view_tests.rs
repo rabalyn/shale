@@ -2187,7 +2187,7 @@ fn chat_522_the_buttons_and_the_keys_press_the_bar_on_the_text_of_the_box() {
     assert_eq!(h.st.composer.text(&chat), "bold");
     // a key of the keymap presses a button (the window reads it, `Composer::press`)
     select_all(&mut h);
-    h.st.composer.press(crate::keys::Action::ChatItalic);
+    h.st.composer.press(crate::keys::Action::CHAT_ITALIC);
     h.frame(vec![]);
     assert_eq!(h.st.composer.text(&chat), "*bold*");
     h.st.composer.press(crate::keys::Action::Save);
