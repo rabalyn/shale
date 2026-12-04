@@ -623,14 +623,15 @@ fn zam_058_a_repeated_logo_is_left_out_with_its_img_and_a_picture_that_could_not
     assert!(!n.contains("100-4-unused.png") && !n.contains("100-2-plan.png"), "{n}");
 }
 
-// spec: ZAM-036
+// spec: ZAM-036, ZAM-122
 #[test]
 fn zam_036_no_code_of_the_sync_deletes_trashes_or_moves_a_note_a_folder_or_a_file() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("zammad");
     let mut scanned = 0;
     for e in std::fs::read_dir(dir).unwrap().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        // the tests, the pretend server and the real-server tests may clean up after themselves; the retention (a later phase) would be `retention.rs`
+        // the tests, the pretend server and the real-server tests may clean up after themselves; the retention is the one code that
+        // trashes or moves a file (ZAM-122), together with `addons/shared.rs`, which the next scan keeps to that one caller
         if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name == "fake_server.rs" || name == "retention.rs" {
             continue;
         }

@@ -24,6 +24,8 @@ pub struct Env<'a> {
     pub titles: &'a HashMap<PathBuf, String>,
     /// the vault's `publish.outside_media` (SITE-096): files from outside the vault are copied to the site only when it is on
     pub outside_media: bool,
+    /// the files that a private note links to which is not published (ADDON-036, SITE-056): never copied to the site
+    pub private_files: &'a BTreeSet<PathBuf>,
 }
 
 /// What the conversions of all pages collect.
@@ -154,6 +156,11 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
                 // a page or a picture with script is not served from the site's address (SITE-096)
                 if let Some(why) = active_content(&env.vault.abs(&rel), formula.is_some()) {
                     st.warnings.push(format!("{}: {} is not published: {why}", crate::vault::rel_to_string(from), l.target));
+                    return Target::Plain;
+                }
+                // a file that a private note links counts as private, also when a published note links it too (ADDON-036)
+                if env.private_files.contains(&rel) {
+                    st.warnings.push(format!("{}: {} is not published: a private note links it", crate::vault::rel_to_string(from), l.target));
                     return Target::Plain;
                 }
                 st.vault_media.insert(rel);

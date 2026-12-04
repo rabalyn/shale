@@ -767,6 +767,7 @@ impl ShaleApp {
     pub fn modals(&mut self, ui: &mut Ui) {
         // the font scan of the exports runs whether or not a dialog is open (JOB-040)
         self.font_scan_tick(ui.ctx());
+        self.shared_edit_dialog(ui.ctx());
         let Some(mut modal) = self.modal.take() else { return };
         let mut keep = true;
         let mut open_calendars = false;
@@ -905,8 +906,16 @@ impl ShaleApp {
                 }
             }
             Modal::ConfirmTrash { rel } => {
+                // other notes that link to the file are named before it goes (VAULT-065)
+                let linkers = self.trash_linkers(rel);
                 let resp = crate::dialog::Dialog::new("trash", "Move to trash?").width(400.0).show(&ctx, |ui| {
                     crate::theme::paragraph(ui, format!("“{}” will be moved to the .trash folder inside your vault. You can get it back from there.", rel_to_string(rel)));
+                    if !linkers.is_empty() {
+                        crate::theme::paragraph(ui, format!("{} this file and will show it as missing:", if linkers.len() == 1 { "A note links" } else { "These notes link" }));
+                        for n in &linkers {
+                            ui.label(rel_to_string(n));
+                        }
+                    }
                     ui.horizontal(|ui| {
                         if ui.button(egui::RichText::new("Move to trash").color(theme::palette().link_missing)).clicked() {
                             let r = rel.clone();

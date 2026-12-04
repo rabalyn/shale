@@ -41,6 +41,8 @@ right sidebar (see [[Window layout]]), where it is a compact list of accounts, s
 Messages in encrypted rooms from before this device existed cannot be read until the device is
 verified (see **Verify this device** below).
 
+Which of the connections and the encryption of Chat resist a future quantum computer: [[Connection security and keys]].
+
 # Verify this device
 
 ![[chat-verify.png]]
@@ -73,8 +75,8 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
 
 ![[chat-thread.png]]
 
-- The Chat view works like a chat app: the **rooms** of every account are on the left (spaces with their
-  rooms, direct messages, other rooms, with unread counts; a tooltip says which are encrypted; the list scrolls
+- The Chat view works like a chat app: the **rooms** of every account are on the left (**Unread** and
+  **Favourites** on top, then spaces with their rooms, direct messages, other rooms, with unread counts; a tooltip says which are encrypted; the list scrolls
   and its width can be dragged), the **chosen room** is on the right. A click on a room shows it in the same
   tab; Shift or middle click opens it in a tab of its own. Without a room the right side says "Choose a room."
   A pinned Chat tab stays pinned and shows the other room itself; notes you open from it still open in a new tab. Tabs come back after a restart with their room.
@@ -84,12 +86,27 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
   it counts only the messages that name you; a **muted** room has no count at all and shows a crossed-out
   speaker instead. A message that names you has its own look: `@1` in bold and in the warning colour (`4 @1`:
   four unread, one of them names you). The headings of the spaces, of the direct messages and of the other rooms,
-  and the line under the room list ("Ada · Up to date · 7 @2 unread"), add up the rooms by the same rules: a
+  and the line under the room list ("Ada · Up to date · 6 @2 unread"), add up the rooms by the same rules: a
   muted room adds nothing to its space. A new message in a room you have open in a tab is announced by the notification
   center (see [[Notifications]]): the banner, the bell and, when you chose them, a sound and your system's
   notification. It says the room and who wrote, never what they wrote, and a click opens the room scrolled to
   the message. A muted room, or a room set to mentions only whose message does not name you, says nothing.
   *Settings → Notifications → Chat messages* switches it off or sets how often it may speak.
+- **Unread and Favourites on top of the list.** The list starts with **Unread**: the rooms and direct messages that
+  are not muted and have something to count (an unread message in a room of *all messages*, an unread message that
+  names you in a room of *mentions and keywords only*). Under it comes **Favourites**: the rooms and direct messages
+  you marked as favourites. A room is shown **once**: an unread room is only in Unread (also a favourite one; it goes
+  back to Favourites when you have read it or muted it), and a favourite is not repeated in its space, the direct
+  messages or the other rooms. A space whose rooms all moved up keeps its heading. Inside each group the most recently
+  active room is first, and the **Filter rooms** field narrows the two groups by name like the others. The headings
+  carry the counts of the rooms they show (`Unread  (4 @1)`), so the line under the list is unchanged. A group
+  without a room is left out; spaces are never in the two groups.
+- **Mark a favourite**: **Add to favourites** (or **Remove from favourites** when the room is one) in the **⋯** menu of
+  the room's header and in the right-click menu of the room in the list; a space has no such entry. A favourite is
+  Matrix's `m.favourite` tag of the room in your account, so a room you marked in Element is a favourite in Shale and
+  the other way round. The entry says **Saving…** until the server has taken the tag, and the room moves then, not at the
+  click; if it could not be saved, a message says why and the room stays where it was. Only this tag is written (the
+  `m.lowpriority` tag is removed when you add the favourite, as Matrix asks, and is not shown).
 - **Change a room's notification setting** in the **⋯** menu of the room's header, under **Notifications**: *All
   messages*, *Mentions and keywords only* or *Mute*, the current one ticked (the room list's context menu, a
   right click on a room, has the same three). The setting is saved in your account, so Element and your other
@@ -365,7 +382,8 @@ already written stay. Nothing is written before the consent.
   **Archive this room automatically** (ticked while on; switching it on asks for the consent, as the ⋯ menu does),
   **Save attachments** (**On**, **Off** or **As the account**, which says what the account's setting is now),
   **Search this room's history**, **Open the room's archive folder** (only when the room has one; your file manager
-  shows it) and **Archive settings…** (Settings → Matrix). A room's own choice for attachments overrules the
+  shows it), **Archive settings…** (Settings → Matrix), and at the end the room's notification setting and
+  **Add to favourites** / **Remove from favourites**. A room's own choice for attachments overrules the
   account's setting for that room only, so a room can save its files while the account does not, or the other way
   round. It is kept with the room's automatic archive, so the choices are dimmed until the room is archived, and
   **Stop** brings the room back to **As the account**.

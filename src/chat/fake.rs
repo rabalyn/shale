@@ -105,6 +105,7 @@ fn room_summary(id: &str, name: &str, kind: RoomKind, encrypted: bool, ago: i64,
         unread: 0,
         mentions: 0,
         notify: Default::default(),
+        favourite: false,
         encryption: if encrypted { Encryption::Encrypted } else { Encryption::Plain },
         members: if kind == RoomKind::Direct { 2 } else { 7 },
         last_activity: base - ago,
@@ -235,8 +236,9 @@ impl FakeData {
         home.children = vec!["!garden:demo.test".into()];
         let mut dev = room_summary(DEV, "Development", RoomKind::Room, true, 40 * 60, base, "Merged. The release candidate is on its way.");
         (dev.unread, dev.mentions, dev.topic) = (3, 1, "Builds, reviews and releases".into());
+        // Design is read and a favourite, so it is what the Favourites group of the list shows (CHAT-545)
         let mut design = room_summary("!design:demo.test", "Design", RoomKind::Room, true, 3 * H, base, "I will redo the icons.");
-        design.unread = 1;
+        design.favourite = true;
         // one room of each setting (CHAT-173): a mentions-only room with four unread messages of which one mentions Ada, a muted
         // room with a mention that shows nothing, and a direct message with two unread messages
         let mut garden = room_summary("!garden:demo.test", "Garden", RoomKind::Room, false, H, base, "Bring a basket.");
@@ -244,7 +246,8 @@ impl FakeData {
         let mut random = room_summary("!random:demo.test", "Random", RoomKind::Room, false, 5 * H, base, "Not yet.");
         (random.unread, random.mentions, random.notify) = (6, 1, NotifyMode::Mute);
         let mut carla = room_summary("!carla:demo.test", "Carla Ruiz", RoomKind::Direct, true, D, base, "Any time.");
-        carla.unread = 2;
+        // a favourite with unread messages: it is in the Unread group, not in Favourites (CHAT-541)
+        (carla.unread, carla.favourite) = (2, true);
         let rooms = vec![shale, home, dev, design, garden, random, room_summary("!ben:demo.test", "Ben Weber", RoomKind::Direct, true, 30 * 60, base, "Sure."), carla];
         let mut live = Room { id: DEV, next: 100, events: vec![] };
         live.add(base, 30 * 60, BEN, Content::State("Ben Weber changed the topic".into()), |_| {});
@@ -673,6 +676,13 @@ impl FakeSource {
                             send(ChatUpdate::Rooms(vec![RoomDiff::Upsert(r.clone())]));
                         }
                         None => send(ChatUpdate::NotifyModeFailed { room: room.clone(), why: format!("There is no room {room}") }),
+                    },
+                    ChatCommand::SetFavourite { room, on } => match rooms.iter_mut().find(|r| r.id == room && r.kind != RoomKind::Space) {
+                        Some(r) => {
+                            r.favourite = on;
+                            send(ChatUpdate::Rooms(vec![RoomDiff::Upsert(r.clone())]));
+                        }
+                        None => send(ChatUpdate::FavouriteFailed { room: room.clone(), why: format!("There is no room {room}") }),
                     },
                     ChatCommand::Trust(cmd) => {
                         for u in trust_answer(cmd, &mut account) {
@@ -1444,7 +1454,7 @@ mod tests {
                 | ChatCommand::ArchiveRefresh { .. }
                 | ChatCommand::ArchiveCatchUp { .. } => {}
                 // the one command that is more than a read: verification and the recovery key (CHAT-300), tested on its own
-                ChatCommand::Trust(_) | ChatCommand::SetNotifyMode { .. } => unreachable!("not in the list of reads"),
+                ChatCommand::Trust(_) | ChatCommand::SetNotifyMode { .. } | ChatCommand::SetFavourite { .. } => unreachable!("not in the list of reads"),
                 // the made-up source takes what the box and the menu of a message ask (CHAT-501, CHAT-531), tested on its own
                 ChatCommand::Send { .. }
                 | ChatCommand::SendThread { .. }
@@ -1484,6 +1494,29 @@ mod tests {
         s.command(ChatCommand::SetNotifyMode { room: "!nope:demo.test".into(), mode: NotifyMode::All });
         let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::NotifyModeFailed { .. })));
         assert!(got.iter().any(|u| matches!(u, ChatUpdate::NotifyModeFailed { room, why } if room == "!nope:demo.test" && why.contains("There is no room"))), "{got:?}");
+    }
+
+    // spec: CHAT-542, CHAT-543, CHAT-545
+    #[test]
+    fn chat_543_the_made_up_source_follows_a_favourite_through_the_list_of_rooms_and_fails_for_an_unknown_room_or_a_space() {
+        let mut s = source(Duration::ZERO);
+        let first = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+        let listed = first.iter().find_map(|u| if let ChatUpdate::Rooms(d) = u { d.iter().find_map(|d| if let RoomDiff::Reset(r) = d { Some(r.clone()) } else { None }) } else { None }).expect("the list");
+        let fav = |id: &str| listed.iter().find(|r| r.id == id).map(|r| r.favourite);
+        // CHAT-545: Design and the direct message with unread messages are the favourites
+        assert_eq!((fav("!design:demo.test"), fav("!carla:demo.test"), fav(DEV), fav("!ben:demo.test")), (Some(true), Some(true), Some(false), Some(false)));
+        let favourite_of = |got: &[ChatUpdate]| got.iter().rev().find_map(|u| if let ChatUpdate::Rooms(d) = u { d.iter().find_map(|d| if let RoomDiff::Upsert(r) = d { Some((r.id.clone(), r.favourite)) } else { None }) } else { None });
+        s.command(ChatCommand::SetFavourite { room: DEV.into(), on: true });
+        let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Rooms(d) if matches!(d.first(), Some(RoomDiff::Upsert(_))))));
+        assert_eq!(favourite_of(&got), Some((DEV.to_string(), true)));
+        s.command(ChatCommand::SetFavourite { room: DEV.into(), on: false });
+        let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Rooms(d) if matches!(d.first(), Some(RoomDiff::Upsert(_))))));
+        assert_eq!(favourite_of(&got), Some((DEV.to_string(), false)));
+        for unknown in ["!nope:demo.test", "!shale:demo.test"] {
+            s.command(ChatCommand::SetFavourite { room: unknown.into(), on: true });
+            let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::FavouriteFailed { .. })));
+            assert!(got.iter().any(|u| matches!(u, ChatUpdate::FavouriteFailed { room, why } if room == unknown && why.contains("There is no room"))), "{got:?}");
+        }
     }
 
     // spec: CHAT-300, CHAT-301, CHAT-302, CHAT-305, CHAT-306, CHAT-323

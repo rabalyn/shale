@@ -134,7 +134,7 @@ fn the_managed_git_runs_under_the_rules_of_a_git_run() {
     managed_folder(&data, true, true);
     let g = selected_git(GitChoice::Managed, Some(&data), None);
     let c = g.command(Path::new("/vault"), &[std::ffi::OsStr::new("status")]);
-    let args: Vec<_> = c.get_args().collect();
+    let (real, args) = crate::program::real_program_and_args(&c);
     assert_eq!(args[args.len() - 3..], ["-C", "/vault", "status"], "an argument list, no shell");
     let envs: Vec<_> = c.get_envs().collect();
     let var = |k: &str| envs.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
@@ -143,7 +143,7 @@ fn the_managed_git_runs_under_the_rules_of_a_git_run() {
         assert_eq!(var(removed), Some(None), "{removed} is removed");
     }
     assert!(var("PATH").flatten().is_some(), "the managed folders are in the PATH of the child");
-    assert_eq!(c.get_program(), managed_root(&data).join("cmd/git.exe").as_os_str());
+    assert_eq!(real, managed_root(&data).join("cmd/git.exe").as_os_str(), "the program that runs, whether or not the system wraps it");
 }
 
 #[cfg(unix)]

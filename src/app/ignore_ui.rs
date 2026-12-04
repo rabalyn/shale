@@ -433,7 +433,7 @@ impl ShaleApp {
                             d.add_own(&p)?;
                         }
                     }
-                    guard::Why::Kind(_) | guard::Why::Found(..) => {
+                    guard::Why::Kind(_) | guard::Why::Found(..) | guard::Why::Linked => {
                         let p = ignore::file_pattern(&f.path).ok_or("a file that cannot be a rule")?;
                         d.add_own(&p)?;
                     }

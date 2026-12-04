@@ -1466,6 +1466,18 @@ impl Vault {
         out
     }
 
+    /// What the notes that `pick(path, text)` chooses link to, by the link index (not the files' folders): how the guards of
+    /// ADDON-036 find a media file that a private note links, wherever it lies.
+    pub fn linked_by(&self, pick: &dyn Fn(&Path, &str) -> bool) -> std::collections::BTreeSet<PathBuf> {
+        let mut out = std::collections::BTreeSet::new();
+        for (src, n) in self.notes.iter().filter(|(p, _)| !self.is_shadow_copy(p)) {
+            if pick(src, &n.text) {
+                out.extend(n.resolved.iter().flatten().filter(|r| *r != src).cloned());
+            }
+        }
+        out
+    }
+
     /// Notes that mention the name of `rel`, or one of its aliases (LINK-020), in plain text without linking it.
     pub fn unlinked_mentions(&self, rel: &Path) -> Vec<(PathBuf, Vec<(usize, String)>)> {
         let Some(f) = self.file(rel) else { return vec![] };
@@ -1847,12 +1859,30 @@ impl Vault {
         crate::math::svg::with_source(&bytes, &rel_to_string(new)).ok_or_else(|| "holds no source= that could be changed".to_string())
     }
 
+    /// Point every link to the file `from` at `to`, a copy of it that is in the vault already (ADDON-033): the links
+    /// are rewritten with the routine of VAULT-016 exactly as a rename of `from` to `to` would, but no file moves, so
+    /// the caller can check the copy first and remove `from` last. Both files must exist; a note that could not be
+    /// rewritten is in [`Vault::failed_rewrites`]. `to` has a name of no meaning (a hash), so a link without display
+    /// text gets the name of `from` as its text (ADDON-033, [`markdown::replace_target_showing`]); a rename does not.
+    pub fn redirect_links(&mut self, from: &Path, to: &Path) -> io::Result<LinkUpdate> {
+        self.relocate_files_as(from, to, true, true)
+    }
+
     /// [`Vault::relocate`] without the formula SVGs of the notes that move (VAULT-049).
     fn relocate_files(&mut self, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
+        self.relocate_files_as(from, to, update_links, false)
+    }
+
+    /// [`Vault::relocate_files`]; with `copied`, `to` is a copy of the file `from` made already and nothing is renamed
+    /// ([`Vault::redirect_links`]).
+    fn relocate_files_as(&mut self, from: &Path, to: &Path, update_links: bool, copied: bool) -> io::Result<LinkUpdate> {
         self.abs_checked(from)?;
         self.abs_checked(to)?;
+        if copied && (!self.abs(from).is_file() || !self.abs(to).is_file()) {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "the file and its copy must both be there"));
+        }
         // a new letter case of the same name "exists" where letter case is ignored (macOS, Windows)
-        if self.abs(to).exists() && !fsutil::is_case_only_rename(&self.abs(from), &self.abs(to)) {
+        if !copied && self.abs(to).exists() && !fsutil::is_case_only_rename(&self.abs(from), &self.abs(to)) {
             // never replace anything (a rename onto an empty folder would succeed otherwise)
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "a file with that name already exists"));
         }
@@ -1868,10 +1898,12 @@ impl Vault {
             }
         }
         self.failed_rewrites.clear();
-        if let Some(p) = self.abs(to).parent() {
-            fs::create_dir_all(p)?;
+        if !copied {
+            if let Some(p) = self.abs(to).parent() {
+                fs::create_dir_all(p)?;
+            }
+            fsutil::rename_noreplace(&self.abs(from), &self.abs(to))?;
         }
-        fsutil::rename_noreplace(&self.abs(from), &self.abs(to))?;
         self.rescan();
         // 1. work out every new text (nothing is written yet)
         enum Prepared {
@@ -1894,7 +1926,11 @@ impl Vault {
                 .filter(|(l, want)| self.resolve(&l.target, Some(&src)).as_deref() != Some(want.as_path()))
                 .map(|(l, want)| {
                     let written = self.link_text_for(&markdown::written_target(&text, l), want, &src);
-                    (l.target_range.clone(), markdown::replace_target(&text, l, &written), want.clone())
+                    let (range, new) = match from.file_name() {
+                        Some(name) if copied && want == to => markdown::replace_target_showing(&text, l, &written, &name.to_string_lossy()),
+                        _ => (l.target_range.clone(), markdown::replace_target(&text, l, &written)),
+                    };
+                    (range, new, want.clone())
                 })
                 .collect();
             if edits.is_empty() {
@@ -2035,6 +2071,30 @@ impl Vault {
         }
         self.write_rewrite(rel, text, &out)?;
         Ok(true)
+    }
+
+    /// The text of the note `note` as the index has it and the same text with every link that
+    /// resolves to `from` pointing at `to` instead (VAULT-064): only the link's target changes, the
+    /// display text, alias, size and heading stay. `to` must be in the index (a rescan after it was
+    /// written). None when no link of the note resolves to `from`.
+    pub fn retargeted_note_text(&self, note: &Path, from: &Path, to: &Path) -> Option<(String, String)> {
+        let n = self.notes.get(note)?;
+        let text = n.text.clone();
+        let edits: Vec<_> = n
+            .links
+            .iter()
+            .zip(&n.resolved)
+            .filter(|(_, r)| r.as_deref() == Some(from))
+            .map(|(l, _)| {
+                let written = self.link_text_for(&markdown::written_target(&text, l), to, note);
+                (l.target_range.clone(), markdown::replace_target(&text, l, &written))
+            })
+            .collect();
+        if edits.is_empty() {
+            return None;
+        }
+        let new = apply_edits(&text, edits);
+        (new != text).then_some((text, new))
     }
 
     /// Fix the red path links of the note `rel` whose file name exists exactly once in the vault

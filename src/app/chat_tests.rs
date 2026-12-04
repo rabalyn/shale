@@ -248,6 +248,28 @@ fn pinned_chat_app(tag: &str) -> (ShaleApp, impl Sized, ChatRef, ChatRef) {
     (app, d, dev, design)
 }
 
+// spec: CHAT-543
+#[test]
+fn chat_543_the_ask_for_a_favourite_goes_to_the_source_and_the_list_reports_the_tag() {
+    let (mut app, _d) = test_app("chat-favourite-ask");
+    let ctx = Context::default();
+    app.cfg.chat_accounts = vec![fake::entry()];
+    app.chat_tick(&ctx);
+    tick_until_rooms(&mut app, &ctx);
+    let dev = demo_chat(&fake::entry().id, fake::DEV);
+    let is_favourite = |app: &ShaleApp| app.chat.accounts[0].rooms.get(fake::DEV).map(|r| r.favourite);
+    assert_eq!(is_favourite(&app), Some(false));
+    app.chat_ask(crate::chat::view::Ask::Favourite(dev, true));
+    assert!(app.chat.accounts[0].favourite_saving.contains_key(fake::DEV), "Saving… until the list reports it");
+    let end = Instant::now() + Duration::from_secs(10);
+    while is_favourite(&app) != Some(true) && Instant::now() < end {
+        app.chat_tick(&ctx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(is_favourite(&app), Some(true));
+    assert!(app.chat.accounts[0].favourite_saving.is_empty());
+}
+
 // spec: CHAT-109, NAV-062
 #[test]
 fn chat_109_a_pinned_chat_tab_shows_every_room_itself_from_every_path() {

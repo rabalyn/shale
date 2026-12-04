@@ -167,6 +167,8 @@ fn commits_everything_with_prefix_and_suffix_but_not_temp_files() {
     write(&v, ".shale-tmp-4-5-6", "half written");
     // the undo histories stay on the device (EDIT-022)
     write(&v, ".shale/undo/0123456789abcdef.json", "{}\n");
+    // so does the cache of the media hashes (IMP-099, #999)
+    write(&v, ".shale/media-hashes.json", "{}\n");
     let opts = Options { commit_prefix: "[notes] ".into(), commit_suffix: " #auto".into(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
     let r = sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
     assert_eq!(r.committed, 2);
@@ -712,8 +714,9 @@ fn a_repository_in_a_parent_folder_is_not_used() {
 #[test]
 fn git_runs_without_a_shell_prompts_or_inherited_repository_variables() {
     let c = Git::default().command(Path::new("/v"), args!["status"]);
-    assert_eq!(c.get_program(), "git");
-    let args = c.get_args().collect::<Vec<_>>();
+    let (program, args) = crate::program::real_program_and_args(&c);
+    // a wrapped start names the program as a path (`resolve`), a plain one by its name
+    assert_eq!(Path::new(&program).file_stem(), Some(OsStr::new("git")), "{program:?}");
     assert_eq!(args[args.len() - 3..], ["-C", "/v", "status"]);
     let envs: Vec<_> = c.get_envs().collect();
     for v in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
@@ -986,6 +989,24 @@ fn the_lfs_patterns_cover_exactly_the_extensions_that_have_a_player() {
     got.sort();
     want.sort();
     assert_eq!(got, want);
+}
+
+// spec: SYNC-101, SYNC-017
+#[test]
+fn sync_101_the_media_patterns_have_no_folder_so_they_cover_addons_shared_below_any_addons_folder() {
+    let env = Env::new("sync101-shared");
+    let v = env.root.join("vault");
+    fs::create_dir_all(&v).unwrap();
+    env.git(&v, &["init", "--quiet"]);
+    crate::fsutil::write_atomic(&v.join(".gitattributes"), lfs::with_block("", V).unwrap().as_bytes()).unwrap();
+    // the addons folder is a setting (ADDON-001): its name is not in any pattern, so a renamed one is covered as well
+    for folder in ["addons", "Quellen/Import"] {
+        for file in ["shared/a.pdf", "shared/b.PNG", "shared/c.mp4"] {
+            let path = format!("{folder}/{file}");
+            assert!(env.git(&v, &["check-attr", "filter", "--", &path]).trim_end().ends_with("filter: lfs"), "{path}");
+        }
+    }
+    assert!(env.git(&v, &["check-attr", "filter", "--", "addons/shared/note.md"]).trim_end().ends_with("filter: unspecified"), "text stays plain git");
 }
 
 // spec: SYNC-022
