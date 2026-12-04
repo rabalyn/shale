@@ -6,11 +6,12 @@ use super::actions::Visibility;
 use super::compose::{Compose, Stage};
 use super::compose_extras_ui as extras;
 use super::compose_pictures as pictures;
-use super::feed_ui::{inset, short, TabCtx};
+use super::feed_ui::{inset, TabCtx};
 use super::state::SocialState;
 use super::{Network, SocialAccountEntry};
 use crate::clickable::ComboBoxPointer;
 use crate::theme;
+use crate::ui_text::short;
 use eframe::egui::{self, Key, Modifiers, Rect, RichText, Ui, Vec2};
 
 /// The width of the box.

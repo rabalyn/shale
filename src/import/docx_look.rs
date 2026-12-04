@@ -9,7 +9,7 @@
 //! place of each break ([`mark_breaks`], [`breaks_to_html`]). Nothing here fails the import: a file that cannot be read gives no look
 //! and no colours.
 
-use crate::pdf::tex::archive;
+use crate::unpack as archive;
 use roxmltree::{Document, Node};
 use std::path::{Path, PathBuf};
 

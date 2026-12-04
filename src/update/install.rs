@@ -6,15 +6,15 @@
 
 use super::check::Staged;
 use super::kind::InstallKind;
-use crate::pdf::tex::archive::{self, Limits};
 use crate::pdf::tex::proc::{self, Ending};
+use crate::unpack::{self as archive, Limits};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 /// What an unpacked update may be: a program is larger than a template.
-const LIMITS: Limits = Limits { total: 1 << 30, file: 512 << 20, entries: crate::pdf::tex::archive::MAX_ENTRIES };
+const LIMITS: Limits = Limits { total: 1 << 30, file: 512 << 20, entries: crate::unpack::MAX_ENTRIES };
 
 /// How long `install.sh`, `hdiutil` or `ditto` may take.
 const RUN_TIMEOUT: Duration = Duration::from_secs(10 * 60);

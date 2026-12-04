@@ -24,11 +24,12 @@ mod recipe_tests;
 
 pub use message::{local, Meta};
 
-use super::{personal, plan, rules, write};
+use super::{personal, plan, write};
 use crate::busy::Cancel;
 use crate::gitsync::{self, history, lfs, Git};
 use crate::media::outside::Library;
 use crate::personal_data::Finding;
+use crate::publish_rules::rules;
 use crate::vault::Vault;
 use crate::vault_state::PublishSettings;
 use process::{ok, run};
@@ -360,7 +361,7 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
     let mut vault = Vault::open(req.vault).map_err(|e| format!("could not open {}: {e}", req.vault.display()))?;
     vault.set_libraries(req.libraries);
     let export = plan::build(&vault)?;
-    let name = plan::vault_name(&vault);
+    let name = crate::publish_rules::choice::vault_name(&vault);
     if cancel.is_cancelled() {
         return Err(Failure::Cancelled);
     }

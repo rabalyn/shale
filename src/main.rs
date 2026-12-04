@@ -23,6 +23,8 @@
 mod actions;
 // the typed settings of extensions (EXT-048): nothing starts an extension yet (EXT-001), so only the tests build it
 #[cfg(test)]
+#[cfg(test)]
+mod addon_isolation_tests;
 mod addon_settings;
 mod addons;
 #[cfg(test)]
@@ -113,6 +115,7 @@ mod formula_menu;
 #[cfg(test)]
 mod formula_menu_tests;
 mod fsutil;
+mod fts_query;
 mod galley_index;
 mod gitsync;
 mod graph;
@@ -124,6 +127,8 @@ mod history;
 mod html_markdown;
 mod http_curl;
 mod http_redirect;
+#[cfg(test)]
+mod http_test_client;
 mod image_cache;
 mod import;
 #[cfg(test)]
@@ -202,6 +207,7 @@ mod properties_ui;
 mod properties_ui_tests;
 #[cfg(test)]
 mod property_test_support;
+mod publish_rules;
 mod query_block;
 #[cfg(test)]
 mod query_block_ui_tests;
@@ -224,6 +230,7 @@ mod sandbox_profile_tests;
 mod sandbox_tests;
 mod script;
 mod script_live;
+
 mod search_all;
 mod search_form;
 #[cfg(test)]
@@ -288,10 +295,14 @@ mod trash;
 mod tree_rows;
 #[cfg(test)]
 mod ui_test_support;
+mod ui_text;
 mod undo;
 #[cfg(test)]
 mod undo_tests;
 mod unlinked;
+mod unpack;
+#[cfg(test)]
+mod unpack_tests;
 mod update;
 mod userdirs;
 mod userguide;

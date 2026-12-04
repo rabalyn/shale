@@ -332,7 +332,7 @@ fn the_zip_of_the_tagged_copy_reads_back_with_every_file_and_the_content_types_f
     assert_eq!(&bytes[..4], b"PK\x03\x04");
     assert_eq!(&bytes[30..48], b"[Content_Types].xm", "the content types are the first entry");
     let back = scratch("zip-back");
-    crate::pdf::tex::archive::extract(&bytes, &back).unwrap();
+    crate::unpack::extract(&bytes, &back).unwrap();
     for (name, data) in files {
         assert_eq!(std::fs::read(back.join(name)).unwrap(), data, "{name}");
     }
@@ -400,7 +400,7 @@ fn a_file_that_is_no_zip_gives_no_look_and_no_copy_and_a_real_one_gives_both() {
     assert_eq!(props(&a.look)[0], "print-paper: Letter");
     let tagged = a.tagged.expect("a coloured run gives a copy");
     let back = scratch("analyse-back");
-    crate::pdf::tex::archive::extract(&std::fs::read(&tagged).unwrap(), &back).unwrap();
+    crate::unpack::extract(&std::fs::read(&tagged).unwrap(), &back).unwrap();
     assert!(std::fs::read_to_string(back.join("word/document.xml")).unwrap().contains("\u{E000}c:C00000\u{E001}red\u{E002}"));
     assert_eq!(std::fs::read(&docx).unwrap(), before, "the original is untouched");
 }

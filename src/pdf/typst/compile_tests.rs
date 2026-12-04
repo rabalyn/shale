@@ -210,7 +210,7 @@ fn typ_010_an_archive_of_the_registry_with_dot_slash_names_installs_and_compiles
     use super::packages::Store;
     use super::packages_tests::{fixture_entry, Fake, LIB, MANIFEST};
     use crate::digest::sha256_hex;
-    use crate::pdf::tex::archive_tests::{tar_entry, tar_gz};
+    use crate::unpack_tests::{tar_entry, tar_gz};
     let dir = TestDir::new("typst-dot-archive");
     // packages.typst.org packs the folder with `tar czf x.tar.gz .`: the first entry is "./", the others "./name"
     let archive = tar_gz(&[tar_entry("./", b'5', b""), tar_entry("./typst.toml", b'0', MANIFEST.as_bytes()), tar_entry("./lib.typ", b'0', LIB.as_bytes())]);

@@ -5,13 +5,13 @@
 
 use super::actions::InstanceInfo;
 use super::compose::Compose;
-use super::feed_ui::short;
 use super::language;
 use super::poll::ComposePoll;
 use super::schedule::{when_text, ScheduleInput};
 use super::Network;
 use crate::clickable::ComboBoxPointer;
 use crate::theme;
+use crate::ui_text::short;
 use eframe::egui::{self, Rect, RichText, Ui};
 
 fn muted(t: impl Into<String>) -> RichText {

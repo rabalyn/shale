@@ -22,7 +22,7 @@ fn vault(tag: &str, rules: &str, extra: &str, files: &[(&str, &str)]) -> (TestDi
 }
 
 fn plan_of(v: &Vault) -> Result<Plan, String> {
-    build(v, &crate::site_export::rules::read_settings(&v.root).unwrap())
+    build(v, &crate::publish_rules::rules::read_settings(&v.root).unwrap())
 }
 
 fn refs(p: &Plan) -> Vec<String> {

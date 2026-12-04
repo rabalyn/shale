@@ -5,7 +5,7 @@
 use super::{Ctx, Failure, Outcome};
 use crate::cli::exit::Exit;
 use crate::cli::parse::Invocation;
-use crate::site_export::rules;
+use crate::publish_rules::rules;
 use crate::vault::Vault;
 use crate::xwiki_export::client::{Client, Kind};
 use crate::xwiki_export::job::password_of;

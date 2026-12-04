@@ -8,7 +8,8 @@ use super::anchor::anchor;
 use crate::app::ShaleApp;
 use crate::busy;
 use crate::gitsync::wizard::test_sync;
-use crate::site_export::job::{Lists, PUBLISH, PUBLISH_LOOK};
+use crate::publish_rules::lists::Lists;
+use crate::site_export::job::{PUBLISH, PUBLISH_LOOK};
 use crate::site_export::publish::{self, local};
 use crate::theme;
 use crate::vault_state::PublishSettings;
@@ -86,9 +87,9 @@ impl ShaleApp {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Also publish");
                 for (kind, label) in PRIVATE {
-                    let mut on = s.private_types.iter().any(|t| crate::site_export::rules::kind_of(&t.trim().to_lowercase()) == kind);
+                    let mut on = s.private_types.iter().any(|t| crate::publish_rules::rules::kind_of(&t.trim().to_lowercase()) == kind);
                     if crate::clickable::pointer(ui.checkbox(&mut on, label)).changed() {
-                        s.private_types.retain(|t| crate::site_export::rules::kind_of(&t.trim().to_lowercase()) != kind);
+                        s.private_types.retain(|t| crate::publish_rules::rules::kind_of(&t.trim().to_lowercase()) != kind);
                         if on {
                             s.private_types.push(kind.to_string());
                         }

@@ -1,10 +1,10 @@
 //! What a push writes (XWIKI-001, XWIKI-002, XWIKI-023): worked out in memory from the vault, so a dry run lists it and a real run sends it
-//! without deciding anything more. Which notes go is the publishing rules (SITE-053 to SITE-057, `site_export::plan::choice_by`) with the
+//! without deciding anything more. Which notes go is the publishing rules (SITE-053 to SITE-057, `publish_rules::choice::choice_by`) with the
 //! note property `xwiki:` that wins; the privacy rules of the site apply (SITE-003 to SITE-008: nothing of a note that is not chosen).
 
 use super::names::{self, PageRef};
 use super::writer::{self, Attachment, Resolver};
-use crate::site_export::{body, plan as site_plan};
+use crate::publish_rules::files;
 use crate::vault::{rel_to_string, FileKind, Shown, Vault};
 use crate::vault_state::VaultSettings;
 use std::collections::HashMap;
@@ -44,7 +44,7 @@ pub struct Plan {
 /// The space of the vault: the one the settings name, else the vault's name; a name with a character XWiki would read as a reference is refused.
 pub fn space_of(vault: &Vault, settings: &VaultSettings) -> Result<String, String> {
     let typed = settings.xwiki.space.trim();
-    let space = if typed.is_empty() { site_plan::vault_name(vault) } else { typed.to_string() };
+    let space = if typed.is_empty() { crate::publish_rules::choice::vault_name(vault) } else { typed.to_string() };
     let clean = names::page_name(&space);
     if clean != space {
         return Err(format!("the space “{space}” holds a character that XWiki cannot take in a name (. : \\ / @ ^ % ? # and others): use “{clean}” or another name"));
@@ -59,7 +59,7 @@ pub fn build(vault: &Vault, settings: &VaultSettings) -> Result<Plan, String> {
         return Err("the XWiki export is off for this vault (`xwiki.enabled` in .shale/settings.json)".into());
     }
     let space = space_of(vault, settings)?;
-    let choice = site_plan::choice_by(vault, settings, &xw.rules, "xwiki");
+    let choice = crate::publish_rules::choice::choice_by(vault, settings, &xw.rules, "xwiki");
     let (refs, _) = names::pages(&choice.chosen, &space);
     let mut plan = Plan { space, held_back: choice.held_back.len(), ..Plan::default() };
     for rel in &choice.chosen {
@@ -95,11 +95,11 @@ impl Resolver for PlanResolver<'_> {
 
     fn attachment(&mut self, target: &str) -> Option<Attachment> {
         let Shown::Vault(rel) = self.vault.resolve_media(target, Some(self.from)) else { return None };
-        if self.vault.file(&rel).map(|f| f.kind) != Some(FileKind::Other) || !body::file_allowed(&rel) {
+        if self.vault.file(&rel).map(|f| f.kind) != Some(FileKind::Other) || !files::file_allowed(&rel) {
             return None;
         }
         let abs = self.vault.abs(&rel);
-        if let Some(why) = body::active_content(&abs, false) {
+        if let Some(why) = files::active_content(&abs, false) {
             self.warnings.push(format!("{target} is not pushed: {why}"));
             return None;
         }

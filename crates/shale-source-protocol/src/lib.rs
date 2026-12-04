@@ -8,7 +8,7 @@
 //! * [`validate`] checks what the host receives, because every incoming message is untrusted input (EXT-005).
 //! * [`testing`] holds a fake host and a fake source (EXT-008).
 //!
-//! Depends on `serde` and `serde_json` only; it must stay free of Shale's own code.
+//! Depends on `serde` and `serde_json` only; it must stay free of Shale's own code. It does no I/O (EXT-076): a guard test scans its source.
 
 pub mod framing;
 pub mod testing;
@@ -18,3 +18,6 @@ pub mod validate;
 
 /// The current major of the protocol (EXT-006).
 pub use v1::*;
+
+#[cfg(test)]
+mod no_io_tests;

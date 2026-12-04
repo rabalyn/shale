@@ -213,7 +213,7 @@ pub fn message(e: &EventItem, attachment: Option<&str>, cx: &Cx) -> Option<Msg> 
     }
     if let Some(r) = &e.in_reply_to {
         let who = inline(&r.sender);
-        let preview = r.preview.as_deref().map(|p| inline(&crate::social::feed_ui::short(p, 120))).filter(|p| !p.is_empty());
+        let preview = r.preview.as_deref().map(|p| inline(&crate::ui_text::short(p, 120))).filter(|p| !p.is_empty());
         parts.push(match ((cx.link_of)(&r.event_id), preview) {
             (Some(target), p) => format!("> ↩ **{who}**: [[{target}|{}]]", p.unwrap_or_else(|| "message".into())),
             (None, Some(p)) => format!("> ↩ **{who}**: {p}"),

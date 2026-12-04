@@ -3033,14 +3033,6 @@ pub fn list_date(ts: Option<i64>, now: i64) -> String {
     }
 }
 
-/// "2026-11-13 10:22" (local time).
-pub fn full_date(ts: i64) -> String {
-    use crate::time as t;
-    let (day, secs) = t::utc_to_local(ts);
-    let (y, m, d) = t::civil_from_days(day);
-    format!("{y:04}-{m:02}-{d:02} {}", t::hhmm(secs))
-}
-
 /// A fingerprint in groups of four, for people to compare.
 pub fn short_fingerprint(fp: &str) -> String {
     fp.to_ascii_uppercase().as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join(" ")

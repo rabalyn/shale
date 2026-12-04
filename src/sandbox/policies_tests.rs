@@ -310,7 +310,7 @@ mod real {
         std::fs::write(secret.join("canary.png"), png()).unwrap();
         // no filter: pandoc is given the pictures as they are, the way a hole in the filter would
         std::fs::write(work.join("note.md"), format!("![in](in.png)\n\n![out]({})\n", secret.join("canary.png").display())).unwrap();
-        let media = |docx: &Path| -> Vec<String> { crate::pdf::tex::archive::read_zip_files(&crate::fsutil::read(docx).unwrap()).unwrap().into_iter().map(|(n, _)| n).filter(|n| n.starts_with("word/media/")).collect() };
+        let media = |docx: &Path| -> Vec<String> { crate::unpack::read_zip_files(&crate::fsutil::read(docx).unwrap()).unwrap().into_iter().map(|(n, _)| n).filter(|n| n.starts_with("word/media/")).collect() };
         let args = |out: &Path| -> Vec<std::ffi::OsString> { vec![work.join("note.md").into(), "-t".into(), "docx".into(), format!("--resource-path={}", vault.display()).into(), "-o".into(), out.into()] };
         // control: with the secret folder readable, both pictures are in the Word file
         let mut open = pandoc_export(&pandoc, &vault, &[], &work, MINUTE);

@@ -1581,7 +1581,8 @@ fn dates_in_the_list_are_short() {
 // spec: MAIL-083, MAIL-084, MAIL-086, MAIL-120
 #[test]
 fn an_oauth2_account_signs_in_through_the_dialog_syncs_renews_its_token_and_asks_to_sign_in_again_when_revoked() {
-    use crate::mail::oauth_fake_tests::{http_get, try_http_get, FakeOAuth};
+    use crate::http_test_client::{http_get, try_http_get};
+    use crate::mail::oauth_fake_tests::FakeOAuth;
     use std::sync::atomic::{AtomicBool, Ordering};
     if std::process::Command::new("curl").arg("--version").output().is_err() {
         return;

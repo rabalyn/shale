@@ -70,7 +70,7 @@ pub(super) fn the_set_with_a_department_logo() -> SetInfo {
         let (vault, _) = imported_vault();
         let own = test_dir::TestDir::new_in(&mounted_root(), "vault-dept");
         std::fs::create_dir_all(own.join("templates")).unwrap();
-        crate::pdf::tex::archive::copy_folder(&vault.join("templates"), &own.join("templates")).unwrap();
+        crate::unpack::copy_folder(&vault.join("templates"), &own.join("templates")).unwrap();
         let logo = own.join("department-source.png");
         std::fs::write(&logo, a_department_logo_png()).unwrap();
         let set = read_set("tuda", &own.join("templates/tex/tuda")).unwrap();
@@ -178,7 +178,7 @@ fn tex_env_every_kind_of_the_imported_tuda_set_compiles_with_a_logo_in_the_slot_
     let root = mounted_root();
     let own = test_dir::TestDir::new_in(&root, "vault-logo");
     std::fs::create_dir_all(own.join("templates")).unwrap();
-    crate::pdf::tex::archive::copy_folder(&vault.join("templates"), &own.join("templates")).unwrap();
+    crate::unpack::copy_folder(&vault.join("templates"), &own.join("templates")).unwrap();
     let logo = own.join("logo-source.pdf");
     std::fs::write(&logo, a_real_logo()).unwrap();
     let set = read_set("tuda", &own.join("templates/tex/tuda")).unwrap();

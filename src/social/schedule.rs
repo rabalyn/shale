@@ -3,10 +3,11 @@
 //! post), and the list of the scheduled posts with Cancel. Bluesky has no scheduling.
 
 use super::actions::{busy_key_of, ActionError};
-use super::feed_ui::{short, TabCtx};
+use super::feed_ui::TabCtx;
 use super::state::{run, Msg, SocialState};
 use super::*;
 use crate::time as t;
+use crate::ui_text::short;
 use eframe::egui::{self, Context, Rect, RichText, Vec2};
 
 /// Mastodon refuses a time less than 5 minutes ahead; a little more is asked so that the

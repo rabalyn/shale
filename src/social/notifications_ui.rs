@@ -2,10 +2,11 @@
 //! happened and who did it, with the age and a dot while it is unread; a notification about a
 //! person (a follow) shows only the person and "Open in browser".
 
-use super::feed_ui::{age_text, open_web, Cx};
+use super::feed_ui::{age_text, Cx};
 use super::notifications::Notice;
 use super::{Network, Post};
 use crate::theme;
+use crate::ui_text::open_web;
 use eframe::egui::{self, RichText, Sense, Ui, Vec2};
 
 /// The row: the mark of the kind, "Ada and Bo favourited your post", the age, and a dot while unread.

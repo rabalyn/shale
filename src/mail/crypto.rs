@@ -406,7 +406,7 @@ impl Security {
             Encryption::Not => {}
             Encryption::NeedsConsent => out.push((Level::Warn, "Encrypted — enable encryption in the settings".to_string())),
             Encryption::Decrypted(s) => out.push((Level::Info, format!("Encrypted ({}). Decrypted; a decrypted copy is stored on this computer.", s.label()))),
-            Encryption::DecryptedEarlier(s, t) => out.push((Level::Info, format!("Encrypted ({}). This is the decrypted copy stored on this computer ({}); the signature result is from then.", s.label(), crate::mail::ui::full_date(*t)))),
+            Encryption::DecryptedEarlier(s, t) => out.push((Level::Info, format!("Encrypted ({}). This is the decrypted copy stored on this computer ({}); the signature result is from then.", s.label(), crate::time::full_date(*t)))),
             Encryption::Failed(e) => out.push((Level::Bad, e.clone())),
             Encryption::NotDecrypted(e) => out.push((Level::Warn, e.clone())),
         }

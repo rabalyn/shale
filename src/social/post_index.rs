@@ -9,8 +9,9 @@
 //! be read is replaced, and the Data usage dialog can empty and prune it (USE-011) through a
 //! connection of its own ([`clear_file`], [`prune_file`]).
 
-use super::{feed_ui::segments, Post};
-use crate::mail::db::fts_query_wild;
+use super::Post;
+use crate::fts_query::fts_query_wild;
+use crate::ui_text::segments;
 use rusqlite::{params, Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

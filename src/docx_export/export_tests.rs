@@ -278,7 +278,7 @@ fn the_zip_is_compressed_where_that_helps_and_reads_back_with_the_same_parts() {
     assert_eq!(names(&packed), [("[Content_Types].xml".to_string(), 8), ("word/media/a.png".to_string(), 0), ("tiny.txt".to_string(), 0)], "deflated, and stored when that is not smaller");
     assert!(names(&stored).iter().all(|(_, m)| *m == 0));
     for z in [&packed, &stored] {
-        let back = crate::pdf::tex::archive::read_zip_files(z).unwrap();
+        let back = crate::unpack::read_zip_files(z).unwrap();
         assert_eq!(back, files, "the same names, the same bytes");
     }
     assert_eq!(docx_look::zip_bytes(&files, true).unwrap(), packed, "the same bytes for the same files");
@@ -851,7 +851,7 @@ fn a_picture_that_its_part_does_not_use_is_left_out_with_its_relationship_and_th
     let all = names(&made);
     assert_eq!(all[0].0, "[Content_Types].xml", "first");
     assert!(all.iter().filter(|(n, _)| n == "word/document.xml" || n == "word/styles.xml").all(|(_, m)| *m == 8), "the parts are compressed: {all:?}");
-    assert!(crate::pdf::tex::archive::read_zip_files(&made).is_ok(), "it reads back");
+    assert!(crate::unpack::read_zip_files(&made).is_ok(), "it reads back");
 }
 
 // spec: DOCX-009
@@ -1148,7 +1148,7 @@ fn the_original_of_a_word_file_is_the_template_with_its_styles_and_the_styles_pa
 /// The picture of the `picture` fixture, as a file `name` in `dir`.
 fn put_picture(dir: &Path, name: &str) {
     let word = Package::read(&crate::fsutil::read(fixture("picture.docx")).unwrap()).unwrap();
-    let files = crate::pdf::tex::archive::read_zip_files(&crate::fsutil::read(fixture("picture.docx")).unwrap()).unwrap();
+    let files = crate::unpack::read_zip_files(&crate::fsutil::read(fixture("picture.docx")).unwrap()).unwrap();
     let _ = word;
     let png = files.into_iter().find(|(n, _)| n.starts_with("word/media/")).unwrap().1;
     std::fs::write(dir.join(name), png).unwrap();

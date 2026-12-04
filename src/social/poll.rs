@@ -186,7 +186,7 @@ impl ComposePoll {
             return Some(format!("A poll has at most {} options", limits.max_options));
         }
         if let Some(o) = filled.iter().find(|o| o.chars().count() > limits.max_chars) {
-            return Some(format!("The option “{}” is longer than {} characters", super::feed_ui::short(o, 20), limits.max_chars));
+            return Some(format!("The option “{}” is longer than {} characters", crate::ui_text::short(o, 20), limits.max_chars));
         }
         let mut seen = HashSet::new();
         if filled.iter().any(|o| !seen.insert(o.to_lowercase())) {
@@ -227,7 +227,7 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &mut Cx, p: &Post, poll: &Poll, idx: u
                 ui.painter().rect_filled(bar, 4.0, pal.accent.gamma_multiply(0.45));
             }
             let mine = poll.own_votes.contains(&i);
-            let label = format!("{}{}", if mine { "✓ " } else { "" }, super::feed_ui::short(&o.title, 80));
+            let label = format!("{}{}", if mine { "✓ " } else { "" }, crate::ui_text::short(&o.title, 80));
             ui.painter().text(rect.left_center() + Vec2::new(6.0, 0.0), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(crate::fonts::px(13.5)), pal.text);
             let pct = share.map_or("–".to_string(), |s| format!("{s}%"));
             ui.painter().text(rect.right_center() - Vec2::new(6.0, 0.0), egui::Align2::RIGHT_CENTER, pct, egui::FontId::proportional(crate::fonts::px(13.0)), pal.text_strong);

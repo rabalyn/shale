@@ -257,7 +257,7 @@ impl Store {
     }
 
     /// Fetch, check and unpack what an entry pins that is not installed yet. Each archive must have the pinned SHA-256 (a mismatch is an
-    /// error and nothing is unpacked), must unpack with the checks of [`crate::pdf::tex::archive`] (no path out of the folder, no link, sizes
+    /// error and nothing is unpacked), must unpack with the checks of [`crate::unpack`] (no path out of the folder, no link, sizes
     /// limited), must hold no WebAssembly plugin and must be the package it is said to be (its `typst.toml`). The folder appears at its
     /// place only when all of this holds.
     pub fn install(&self, e: &Entry, fetch: &dyn Fetch, cancel: &AtomicBool) -> Result<(), String> {
@@ -280,7 +280,7 @@ impl Store {
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).map_err(|e| format!("{} could not be made ({e})", tmp.display()))?;
         let result = (|| {
-            crate::pdf::tex::archive::extract_with(bytes, &tmp, crate::pdf::tex::archive::Limits { total: MAX_ARCHIVE, file: MAX_ARCHIVE, entries: crate::pdf::tex::archive::MAX_ENTRIES })?;
+            crate::unpack::extract_with(bytes, &tmp, crate::unpack::Limits { total: MAX_ARCHIVE, file: MAX_ARCHIVE, entries: crate::unpack::MAX_ENTRIES })?;
             if let Some(plugin) = find_plugin(&tmp) {
                 return Err(format!("it holds the WebAssembly plugin {plugin}, which would run code in Shale: refused"));
             }

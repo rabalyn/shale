@@ -108,7 +108,7 @@ const MAX_SCAN: u64 = 4 * 1024 * 1024;
 fn private_type(bytes: &[u8]) -> Option<String> {
     // a cut in the middle of a character is harmless: only the front matter is read for the type
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]);
-    crate::site_export::rules::note_type(&head).filter(|t| KINDS.contains(&t.as_str()))
+    crate::publish_rules::rules::note_type(&head).filter(|t| KINDS.contains(&t.as_str()))
 }
 
 /// The files that a private note of the vault links (ADDON-036): a note in one of the private `folders`, or of a private

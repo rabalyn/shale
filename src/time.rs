@@ -358,6 +358,13 @@ pub fn hhmm(secs_of_day: i64) -> String {
     format!("{:02}:{:02}", secs_of_day / 3600, secs_of_day % 3600 / 60)
 }
 
+/// "2026-11-13 10:22" (local time).
+pub fn full_date(ts: i64) -> String {
+    let (day, secs) = utc_to_local(ts);
+    let (y, m, d) = civil_from_days(day);
+    format!("{y:04}-{m:02}-{d:02} {}", hhmm(secs))
+}
+
 /// "Thu, 12 Nov 2026"
 pub fn long_date(days: i64) -> String {
     let (y, m, d) = civil_from_days(days);

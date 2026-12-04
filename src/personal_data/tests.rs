@@ -109,7 +109,7 @@ fn site_093_a_decision_is_remembered_per_file_and_finding_until_the_file_changes
 #[test]
 fn addon_019_a_file_below_the_addons_folder_is_personal_and_a_note_taken_out_stays_one_by_its_type() {
     let settings = crate::vault_state::VaultSettings::default();
-    let folders: Vec<String> = crate::site_export::rules::private_folders(&settings).into_iter().map(|(d, _)| d).collect();
+    let folders: Vec<String> = crate::publish_rules::rules::private_folders(&settings).into_iter().map(|(d, _)| d).collect();
     let files = [
         ScanFile::text("addons/Clips/2026/12/Clip.md", "A clip.\n".into()),
         ScanFile::other("addons/Zammad-Tickets/data/2026/12/7 files/scan.pdf", 10),

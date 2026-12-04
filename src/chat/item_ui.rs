@@ -4,9 +4,9 @@
 
 use super::media::{MediaCache, MediaState};
 use super::*;
-use crate::social::feed_ui::{open_web, rich_text};
 use crate::theme;
 use crate::time as t;
+use crate::ui_text::{open_web, rich_text};
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 /// The widest a picture is drawn, and the highest.
@@ -404,7 +404,7 @@ fn send_line(ui: &mut Ui, e: &EventItem, state: &SendState, cx: &mut Cx) {
 fn reply_quote(ui: &mut Ui, r: &ReplyTo) {
     let pal = theme::palette();
     let text = match &r.preview {
-        Some(p) => format!("{}: {}", r.sender, crate::social::feed_ui::short(p, 120)),
+        Some(p) => format!("{}: {}", r.sender, crate::ui_text::short(p, 120)),
         None => format!("{}: (message not available)", r.sender),
     };
     egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 0, top: 0, bottom: 0 }).show(ui, |ui| {

@@ -9,7 +9,6 @@
 //! `logo/` are carried over. The job reports progress and can be cancelled; a cancelled or failed
 //! import leaves the vault as it was.
 
-use super::archive;
 use super::catalogue::{self, Entry};
 use super::compile::WorkDir;
 use super::ctan;
@@ -19,6 +18,7 @@ use super::proc::{self, Ending};
 use super::sets::{self, SetMeta, SetSettings, Source};
 use super::tool_policy::Tool;
 use crate::gitsync::TreeLock;
+use crate::unpack as archive;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

@@ -1,3 +1,4 @@
+pub(crate) mod blocks;
 pub(crate) mod board;
 pub(crate) mod book;
 pub(crate) mod book_dialog;

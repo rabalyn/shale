@@ -1180,7 +1180,7 @@ fn docx_002_export_runs_as_a_job_saves_the_file_where_asked_scans_the_vault_and_
     p.click(Show::Modals, "Export");
     until(&mut p, Show::Modals, "the file is exported and the dialog closes", |p| p.app.modal.is_none());
     let bytes = std::fs::read(&target).unwrap();
-    let files = crate::pdf::tex::archive::read_zip_files(&bytes).unwrap();
+    let files = crate::unpack::read_zip_files(&bytes).unwrap();
     let doc = String::from_utf8(files.into_iter().find(|(n, _)| n == "word/document.xml").unwrap().1).unwrap();
     assert!(doc.contains("Hello") && doc.contains("unsaved typing") && doc.contains("<w:pgSz w:w=\"12240\" w:h=\"15840\"/>"), "{doc}");
     assert!(p.app.toasts.iter().any(|(t, _)| t.starts_with("Exported to") && t.contains("Report.docx")), "{:?}", p.app.toasts);

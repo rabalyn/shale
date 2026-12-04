@@ -33,7 +33,7 @@ fn vault(d: &TestDir, space: &str, files: &[(&str, &[u8])]) -> Vault {
 }
 
 fn push(v: &Vault, dry_run: bool) -> Outcome {
-    let settings = crate::site_export::rules::read_settings(&v.root).unwrap();
+    let settings = crate::publish_rules::rules::read_settings(&v.root).unwrap();
     let p = plan::build(v, &settings).unwrap();
     let client = Client::new(&url(), "", USER.0, crate::secret::Secret::new(USER.1)).unwrap();
     let run = publish::Run { client: &client, root: &v.root, server: &url(), wiki: "xwiki", dry_run, cancel: &Cancel::default(), say: &|_| {} };
@@ -155,7 +155,7 @@ fn xwiki_044_the_check_and_the_push_of_the_settings_page_work_on_the_real_xwiki(
     clean(&space, &notes);
     let d = TestDir::new("xwiki-env-window");
     let v = vault(&d, &space, &[("Guide.md", b"# The guide\n\nSome **text**.\n"), ("Sub/Page.md", b"A nested page.\n")]);
-    let settings = crate::site_export::rules::read_settings(&v.root).unwrap();
+    let settings = crate::publish_rules::rules::read_settings(&v.root).unwrap();
     // the check says the version the server answers (XWIKI-045)
     let said = job::check(&settings.xwiki, Some(Secret::new(USER.1))).unwrap();
     assert_eq!(said, format!("XWiki 18.4.8 answers at {}", url()));

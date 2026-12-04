@@ -5,11 +5,12 @@ use super::anchor;
 use super::boards;
 use super::body::{self, Env, State};
 use super::front::{self, Page};
-use super::rules::{self, Candidate};
 use super::slug::Layout;
 use super::theme;
 use crate::markdown;
-use crate::vault::{rel_to_string, sort_key, Vault};
+use crate::publish_rules::choice::{board_tags, choice_by, vault_name, Choice};
+use crate::publish_rules::rules;
+use crate::vault::{rel_to_string, Vault};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -58,11 +59,6 @@ fn flagged(text: &str) -> bool {
     markdown::front_matter_values(text).iter().any(|(k, v)| k == "folder-note" && v.first().is_some_and(|v| v.trim().eq_ignore_ascii_case("true")))
 }
 
-/// The name of the vault: its folder's name.
-pub fn vault_name(vault: &Vault) -> String {
-    vault.root.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Vault".to_string())
-}
-
 /// The text of the hello-world page of a site without a note (SITE-001): fixed, nothing of the
 /// vault, its notes or this computer is in it (SITE-010).
 const HELLO_TITLE: &str = "Hello from Shale";
@@ -95,42 +91,9 @@ fn empty_site(why: String, address: Option<&str>) -> Export {
     Export { files, notes: vec![], media: vec![], links: 0, plain: 0, warnings: vec![], empty_because: Some(why) }
 }
 
-/// What the publishing rules make of the notes of a vault (SITE-002, SITE-058).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Choice {
-    /// the notes the rules choose, in path order
-    pub chosen: Vec<PathBuf>,
-    /// the private notes the rules would have chosen but that are held back until their type is
-    /// ticked or they say `publish: true` (SITE-056), in path order
-    pub held_back: Vec<PathBuf>,
-}
-
 /// The notes of `vault` the publishing rules choose and those they hold back (SITE-002, SITE-056).
 pub fn choice(vault: &Vault, settings: &crate::vault_state::VaultSettings) -> Choice {
     choice_by(vault, settings, &settings.publish, "publish")
-}
-
-/// [`choice`] with other rules and the note property `key` that wins over them (the XWiki export, XWIKI-001).
-pub fn choice_by(vault: &Vault, settings: &crate::vault_state::VaultSettings, publish: &crate::vault_state::PublishSettings, key: &str) -> Choice {
-    let mut notes: Vec<&PathBuf> = vault.notes.keys().collect();
-    notes.sort_by_cached_key(|p| sort_key(p));
-    let mut out = Choice::default();
-    for rel in notes {
-        let n = &vault.notes[rel];
-        // a note that cannot be read is no note (DATA-008); a file that may not be written is no page (SITE-003…SITE-005)
-        if n.unreadable.is_some() || !body::file_allowed(rel) || !vault.file(rel).is_some_and(|f| f.kind == crate::vault::FileKind::Note) {
-            continue;
-        }
-        // a board's tags are those of its page, not those of its lanes' queries (SITE-045)
-        let tags = if boards::is_board(&n.text) { boards::tags(&n.text, &boards::intro(&n.text)) } else { n.tags.clone() };
-        let c = Candidate { rel, text: &n.text, tags: &tags };
-        if rules::chosen_by(publish, settings, &c, key) {
-            out.chosen.push(rel.clone());
-        } else if rules::held_back(publish, settings, &c) {
-            out.held_back.push(rel.clone());
-        }
-    }
-    out
 }
 
 /// The notes of `vault` the publishing rules choose, in path order (SITE-002).
@@ -198,7 +161,7 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
         // tags in its lanes' queries are not its tags (they could be those of unpublished notes)
         let is_board = boards::is_board(text);
         let intro = if is_board { boards::intro(text) } else { String::new() };
-        let tags = if is_board { boards::tags(text, &intro) } else { vault.notes[rel].tags.clone() };
+        let tags = if is_board { board_tags(text, &intro) } else { vault.notes[rel].tags.clone() };
         let page = Page { title: &titles[rel], tags: &tags, lastmod };
         let head = front::front_matter(&page, text, &|v| body::flatten_links(&env, rel, v));
         // citations, numbered figures, tables and equations, and the bibliography (SITE-077)

@@ -8,13 +8,13 @@ use std::path::Path;
 
 #[cfg(unix)]
 mod fake {
-    use super::super::archive_tests::{tar_entry, tar_gz, z, zip};
     use super::super::install::Handle;
     use super::super::sets::{scan, Language, LogoStatus, Source};
     use super::super::sets_tests::vault;
     use super::*;
     use crate::gitsync::TreeLock;
     use crate::pdf::tex::compile_tests::fake::{script, Fake};
+    use crate::unpack_tests::{tar_entry, tar_gz, z, zip};
     use std::time::Duration;
 
     /// Every file below `dir`, relative, sorted, folders with a trailing `/`.

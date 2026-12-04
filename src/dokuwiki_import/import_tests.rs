@@ -2,7 +2,7 @@
 //! names, the hostile sources and the all-or-nothing write. All data is made up for these tests.
 
 use super::*;
-use crate::pdf::tex::archive_tests::{tar_entry, tar_gz};
+use crate::unpack_tests::{tar_entry, tar_gz};
 use names::{file_name, is_start, note_paths, resolve_id, FnEncode, Names};
 use std::path::Path;
 use test_dir::TestDir;

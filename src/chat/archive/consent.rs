@@ -28,7 +28,7 @@ pub fn give(e: &mut ChatAccountEntry, typed: &str, now: i64) -> bool {
     if !typed_ok(typed) {
         return false;
     }
-    e.archive_consent = Some(crate::mail::ui::full_date(now));
+    e.archive_consent = Some(crate::time::full_date(now));
     true
 }
 

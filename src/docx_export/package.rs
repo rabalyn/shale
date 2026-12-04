@@ -1,7 +1,7 @@
 //! A Word file as its parts in memory: read, changed here and there, packed again (DOCX-007, DOCX-009).
 
 use crate::import::docx_look::zip_bytes;
-use crate::pdf::tex::archive;
+use crate::unpack as archive;
 
 /// What a Word file starts with: the zip is read and written with this part first.
 const FIRST: &str = "[Content_Types].xml";

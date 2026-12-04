@@ -15,12 +15,12 @@
 //! restarting the provider (`mail-env.sh revoke`), which kills every token it handed out.
 
 use crate::config::{MailAccount, MailAuth, MailSecurity, OAuthProvider};
+use crate::http_test_client::{http_get, http_post_form};
 use crate::mail::db::{FolderRow, MessageSummary, Op, STATE_FULL, STATE_HEADER};
 use crate::mail::imap_client::MailFlag;
 use crate::mail::imap_client::{Client, ConnectSettings, ImapError, Limits};
 use crate::mail::imap_sync::{connect_with_retry, discover_folders, fetch_folder_listing, sync_account, AuthFactory, Connector, PasswordAuth, SyncOptions};
 use crate::mail::oauth::{self, OAuthConfig, OAuthFactory};
-use crate::mail::oauth_fake_tests::{http_get, http_post_form};
 use crate::mail::ops::{self, Action, Confirmed};
 use crate::mail::store::MailStore;
 use crate::secrets::{self, MailSecret};
