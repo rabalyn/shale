@@ -26,8 +26,8 @@ pub enum Why {
     /// the benchmark harness (`shale bench`, BUILD-038), developer tooling that runs `git` on its own scratch repositories
     #[cfg(feature = "bench")]
     DevTool,
-    /// the program of the Windows trampoline (`sandbox/windows.rs`), which has lowered its own token before it starts it: the confinement is the trampoline's
-    #[cfg(windows)]
+    /// the program of the trampoline (Windows: `sandbox/windows.rs`, which has lowered its own token before it starts it; Linux: `sandbox/confine_exec.rs`, a fresh image of Shale that has confined itself first): the confinement is the trampoline's
+    #[cfg(any(windows, target_os = "linux"))]
     InsideTrampoline,
     /// a test's stand-in or probe
     #[cfg(test)]
