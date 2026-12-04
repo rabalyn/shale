@@ -260,9 +260,7 @@ fn xwiki_051_the_login_choice_shows_the_cookie_field_stores_the_cookie_in_the_ke
         assert!(t.shows(shown), "{shown}: {:?}", t.hl.text);
     }
     assert!(t.shows("when a check or a push says that it has expired, sign in again in the browser and paste the new cookies"), "{:?}", t.hl.text);
-    for hidden in ["Save the password"] {
-        assert!(!t.shows(hidden), "{hidden} is shown for the cookie login");
-    }
+    assert!(!t.shows("Save the password"), "the password button is shown for the cookie login");
     // what is no cookie is not kept, and not repeated
     t.app.xwiki.cookie = Secret::new("JSESSIONID=zz-first\nX-Evil: 1");
     t.click("Save the cookie");
