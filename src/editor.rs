@@ -3166,9 +3166,13 @@ impl NoteEditor {
         match self.fold.paint(ui, &fold, &painted) {
             Some(crate::reader::ReaderAction::OpenLink { target, heading, new_tab }) => action = Some(EditorAction::OpenLink { target, heading, new_tab }),
             Some(crate::reader::ReaderAction::OpenDay(day)) => action = Some(EditorAction::OpenDay(day)),
-            Some(a @ (crate::reader::ReaderAction::SetProperty { .. } | crate::reader::ReaderAction::RemoveProperty(_) | crate::reader::ReaderAction::AddProperty { .. } | crate::reader::ReaderAction::DeclareType { .. })) => {
-                action = Some(EditorAction::Property(a))
-            }
+            Some(
+                a @ (crate::reader::ReaderAction::SetProperty { .. }
+                | crate::reader::ReaderAction::RemoveProperty(_)
+                | crate::reader::ReaderAction::AddProperty { .. }
+                | crate::reader::ReaderAction::DeclareType { .. }
+                | crate::reader::ReaderAction::MatchContact(_)),
+            ) => action = Some(EditorAction::Property(a)),
             _ => {}
         }
         // the callouts: bar, tint, icon, chevron and the "…" of a folded body (EDIT-160)
@@ -5297,6 +5301,41 @@ mod tests {
         labels.sort();
         assert_eq!(labels, vec!["Hans Müller".to_string(), "Mücke Meier".into()], "both books, not the folder beside them");
         assert_eq!(new_contact, "＋ New contact “Mü” in Kontakte", "a new contact goes to the first own book");
+    }
+
+    // spec: ZAM-066
+    #[test]
+    fn zam_066_the_person_picker_says_that_the_other_record_of_a_contact_exists() {
+        let (mut v, d) = vault_for_tests("people-zammad");
+        std::fs::create_dir_all(d.join("Kontakte")).unwrap();
+        std::fs::create_dir_all(d.join("Zammad-Kontakte")).unwrap();
+        std::fs::create_dir_all(d.join("Tickets")).unwrap();
+        std::fs::write(d.join("Kontakte/Hans Müller.md"), "---\ntype: person\n---\n\n# Hans\n").unwrap();
+        std::fs::write(d.join("Kontakte/Mümmel Frei.md"), "---\ntype: person\n---\n\n# Mümmel\n").unwrap();
+        std::fs::write(d.join("Zammad-Kontakte/Mücke Meier.md"), "---\ntype: person\nsource: zammad\nname: Mücke Meier\nown-contact: \"[[Kontakte/Hans Müller|Hans Müller]]\"\nown-contact-match: name\n---\n\n# Mücke\n").unwrap();
+        std::fs::write(d.join("Tickets/1 a.md"), "---\ntype: zammad-ticket\ncustomer: \"[[Zammad-Kontakte/Mücke Meier|Mücke Meier]]\"\n---\n\n# T\n").unwrap();
+        v.rescan();
+        let rel = Path::new("Start here.md");
+        let mut text = String::new();
+        let mut ed = NoteEditor::new(egui::Id::unique("tpz"));
+        let settings = crate::vault_state::VaultSettings {
+            address_books: vec![
+                crate::vault_state::AddressBook { name: "Mine".into(), folder: "Kontakte".into(), kind: crate::vault_state::BookKind::Own },
+                crate::vault_state::AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte".into(), kind: crate::vault_state::BookKind::Zammad },
+            ],
+            ..Default::default()
+        };
+        ed.apply_settings(&crate::config::Config::default(), &settings, &crate::media::MediaPlayer::default());
+        ed.request_focus = true;
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("Met [[p Mü".into())]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        let mut labels = ed.assist.ac_labels.clone();
+        labels.pop();
+        labels.sort();
+        assert_eq!(labels, vec!["Hans Müller · also in Zammad (1 ticket)".to_string(), "Mücke Meier · own contact: Hans Müller".into(), "Mümmel Frei".into()], "both records say that the other exists; one with no link says nothing");
+        assert!(ed.assist.ac_items.iter().all(|(item, _)| !item.contains('·')), "only the list shows it, the link made is the plain one");
     }
 
     // spec: PPL-001, EDIT-004

@@ -317,6 +317,9 @@ impl ZammadVault {
 /// The name of the book that the old single people-folder setting is read as.
 pub const DEFAULT_BOOK_NAME: &str = "People";
 
+/// The name of the address book that the Zammad sync adds (ZAM-060).
+pub const ZAMMAD_BOOK_NAME: &str = "Zammad contacts";
+
 /// `<vault>/.shale/settings.json`
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -447,6 +450,19 @@ impl VaultSettings {
     pub fn new_contact_folder(&self) -> String {
         let trim = |f: &str| f.trim().trim_matches('/').to_string();
         self.books().iter().filter(|b| b.kind == BookKind::Own).map(|b| trim(&b.folder)).find(|f| !f.is_empty()).unwrap_or_else(|| trim(&self.people_dir))
+    }
+
+    /// The book of the Zammad contacts, `Zammad-Kontakte`, when the vault has none of kind `zammad` (ZAM-060): added
+    /// after the books it has (the old people-folder setting is kept as the first book). False when there was one.
+    pub fn add_zammad_book(&mut self) -> bool {
+        if self.books().iter().any(|b| b.kind == BookKind::Zammad) {
+            return false;
+        }
+        let mut list = self.books();
+        list.push(AddressBook { name: ZAMMAD_BOOK_NAME.into(), folder: crate::gitsync::ignore::ZAMMAD_CONTACTS.into(), kind: BookKind::Zammad });
+        self.address_books = list;
+        self.sync_people_dir();
+        true
     }
 
     /// Make `people_dir` equal to the first own book, so that a Shale that knows no list reads the
@@ -1043,6 +1059,24 @@ mod tests {
         let mut z = VaultSettings { address_books: vec![AddressBook { name: "Z".into(), folder: "Z".into(), kind: BookKind::Zammad }], people_dir: "Keep".into(), ..Default::default() };
         z.sync_people_dir();
         assert_eq!((z.new_contact_folder().as_str(), z.people_dir.as_str()), ("Keep", "Keep"));
+    }
+
+    // spec: ZAM-060
+    #[test]
+    fn zam_060_the_sync_adds_the_zammad_book_once_after_the_books_the_vault_has() {
+        let (mut old, _) = parse::<VaultSettings>(br#"{"version": 1, "people_dir": "Kontakte"}"#).unwrap();
+        assert!(old.add_zammad_book());
+        assert_eq!(old.books(), vec![AddressBook { name: "People".into(), folder: "Kontakte".into(), kind: BookKind::Own }, AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte".into(), kind: BookKind::Zammad }]);
+        assert_eq!(old.people_dir, "Kontakte", "the first own book is still the people folder");
+        assert!(!old.add_zammad_book(), "a book of kind zammad is there: nothing is added");
+        assert_eq!(old.books().len(), 2);
+        // a book of kind zammad under another name or folder counts
+        let mut other = VaultSettings {
+            address_books: vec![AddressBook { name: "Mine".into(), folder: "Leute".into(), kind: BookKind::Own }, AddressBook { name: "Support".into(), folder: "Support-Kontakte".into(), kind: BookKind::Zammad }],
+            ..Default::default()
+        };
+        assert!(!other.add_zammad_book());
+        assert_eq!(other.address_books.len(), 2);
     }
 
     // spec: SYNC-020, CFG-006

@@ -200,6 +200,8 @@ pub(crate) struct Article {
     pub(crate) subject: String,
     /// the login of the author as `expand=true` gives it
     pub(crate) created_by: String,
+    /// the Zammad user who wrote it (`created_by_id`); the system user is 1 (ZAM-061)
+    pub(crate) created_by_id: Option<u64>,
     pub(crate) internal: bool,
     pub(crate) content_type: String,
     pub(crate) body: String,
@@ -230,6 +232,7 @@ impl Article {
             cc: text("cc"),
             subject: text("subject"),
             created_by: text("created_by"),
+            created_by_id: v["created_by_id"].as_u64(),
             internal: v["internal"].as_bool().unwrap_or(false),
             content_type: text("content_type"),
             body: text("body"),
@@ -500,9 +503,34 @@ impl Client {
         v.as_array().ok_or_else(|| Error::Parse("no article list".into()))?.iter().map(Article::from_value).collect()
     }
 
-    /// A user (every user is readable for an agent, findings §1). A token without the right gives `Status { code: 403 }`.
+    /// A user (every user is readable for an agent, findings §1), expanded so that the roles and the organisation
+    /// come with their names (ZAM-061). A token without the right gives `Status { code: 403 }`.
     pub(crate) fn user(&self, id: u64) -> Result<Value, Error> {
-        Ok(self.get_json(&format!("/api/v1/users/{id}"))?.0)
+        Ok(self.get_json(&format!("/api/v1/users/{id}?expand=true"))?.0)
+    }
+
+    /// The users changed since `since` (UTC seconds), expanded, by the search with the range query of the incremental
+    /// sync (`updated_at:[<time>Z TO *]`, ZAM-062). **Measured for tickets only** (findings section 3); for users it is
+    /// the same query syntax of Zammad's search, but the findings did not try it, so a server that refuses it gives an
+    /// error and the caller falls back to reading the contacts one by one (at most once a day).
+    pub(crate) fn users_since(&self, since: i64, per_page: usize) -> Result<Vec<Value>, Error> {
+        let query = format!("updated_at:[{} TO *]", iso_utc(since));
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let (v, _) = self.get_json(&format!("/api/v1/users/search?query={}&expand=true&per_page={per_page}&page={page}", encode(&query)))?;
+            let list = v.as_array().ok_or_else(|| Error::Parse("no user list".into()))?;
+            let before = out.len();
+            for u in list {
+                if u["id"].as_u64().is_some_and(|id| seen.insert(id)) {
+                    out.push(u.clone());
+                }
+            }
+            if out.len() == before || list.len() < per_page {
+                break;
+            }
+        }
+        Ok(out)
     }
 
     /// An organisation (the notes of the organisations are a later phase, ZAM-061).
