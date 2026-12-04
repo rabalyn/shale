@@ -276,7 +276,6 @@ pub fn mermaid_layout(exe: &Path, cache_home: &Path) -> Policy {
 
 /// `read` without `/Volumes`, which macOS lists among the system folders: it holds the person's other drives and disk images,
 /// so only a program of theirs that sits there (its install folder, kept separately) may read it (EXT-069).
-#[cfg(test)]
 fn without_volumes(read: Vec<PathBuf>) -> Vec<PathBuf> {
     read.into_iter().filter(|r| r != Path::new("/Volumes")).collect()
 }
@@ -286,8 +285,6 @@ fn without_volumes(read: Vec<PathBuf>) -> Vec<PathBuf> {
 /// no configuration or key of Shale, no unix socket, no other process (the seccomp filter), an empty environment (the
 /// caller adds the few variables a helper gets). The network is the manifest's `capabilities.network` (EXT-009):
 /// `network` allows it, `ports` narrows it to those TCP ports where the system can name ports (none: any port).
-// built for tests only, like `crate::extension`, until the first extension starts a helper
-#[cfg(test)]
 pub fn extension_helper(exe: &Path, data: &Path, network: bool, ports: &[u16]) -> Policy {
     let mut p = base(exe);
     p.read = without_volumes(p.read);
@@ -297,7 +294,10 @@ pub fn extension_helper(exe: &Path, data: &Path, network: bool, ports: &[u16]) -
     // on Windows the container's permission on this folder is kept for good, not given and taken off per run (EXT-068)
     p.kept.push(data);
     // on macOS the narrow profile: a list of Mach services and the network outbound only (EXT-079)
-    p.macos_helper = true;
+    #[cfg(any(target_os = "macos", test))]
+    {
+        p.macos_helper = true;
+    }
     p.network = network;
     p.ports = if network { ports.to_vec() } else { Vec::new() };
     p.env = Env::Clean(Vec::new());

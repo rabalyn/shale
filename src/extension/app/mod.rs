@@ -1,0 +1,259 @@
+//! What the window keeps of the add-on host (EXT-086 to EXT-088, #992): the add-ons that are installed or shipped, which of
+//! them are switched on, and the [`Host`] of each one that was started. It is one sub-state of the window
+//! (`ShaleApp::addons_app`), not fields of it.
+//!
+//! * [`AddonsApp`] (here): the installer, the launchers and the hosts. `start` is the one way an add-on gets started, and
+//!   it starts only an add-on that is installed and switched on (EXT-002, EXT-029); the helper then runs in the sandbox
+//!   of EXT-031 or is refused with the reason.
+//! * [`page`]: the model of Settings → Add-ons: what the page lists, in words (EXT-087, EXT-039).
+//! * [`requires`]: the vault's `requires` list and the "needs add-on X" model (EXT-088, EXT-029).
+//! * [`grant`]: the write grant of an add-on in a vault, as the page shows it (EXT-033).
+//!
+//! Nothing here draws (`settings/addons.rs` does) and nothing blocks the UI thread: a host answers from its own threads and
+//! calls the waker when its status changes.
+
+pub mod grant;
+pub mod page;
+pub mod requires;
+
+#[cfg(test)]
+pub(crate) mod testkit;
+#[cfg(test)]
+mod tests;
+
+use super::host::{Config, Host, Pending, Status};
+use super::launch::{Launcher, ProcessLauncher};
+use super::package::installer::{installer, Installer, Kind, Shipped};
+use super::package::plain_id;
+use super::package::store::Store;
+use super::package::target::{Arch, Target};
+use super::services::banner::banner;
+use super::supervise::Timing;
+use crate::chat::Waker;
+use crate::update::kind::Os;
+use serde_json::json;
+use shale_source_protocol::{methods, Capabilities};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Makes the launcher of an add-on's helper: a [`ProcessLauncher`] in the app, an in-process source in a test.
+pub trait Launchers {
+    /// A launcher for the helper file `helper` of add-on `id`, which may use what `caps` names (EXT-009).
+    fn launcher(&self, id: &str, helper: PathBuf, caps: Capabilities) -> io::Result<Box<dyn Launcher>>;
+}
+
+/// The real launchers: a child process through the sandbox (EXT-001, EXT-031), with its folder below `data_root` (EXT-022).
+struct Processes {
+    data_root: PathBuf,
+}
+
+impl Launchers for Processes {
+    fn launcher(&self, id: &str, helper: PathBuf, caps: Capabilities) -> io::Result<Box<dyn Launcher>> {
+        Ok(Box::new(ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps)))
+    }
+}
+
+/// What [`AddonsApp`] is made of; the tests pass their own.
+pub struct Env {
+    pub installer: Box<dyn Installer>,
+    pub launchers: Box<dyn Launchers>,
+    /// Whether `x-` features are admitted: a development build only (EXT-007).
+    pub allow_experimental: bool,
+    pub timing: Timing,
+}
+
+/// The folder that holds the helpers `shale-source-<id>` that ship with the app (EXT-083, EXT-106): the folder of the
+/// executable (on macOS `Shale.app/Contents/MacOS`); in a development build whose executable is a test binary, in
+/// `target/<profile>/deps`, the folder above it, where cargo puts the helpers.
+pub fn shipped_dir(exe: &Path, development: bool) -> PathBuf {
+    let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
+    if development && dir.file_name().is_some_and(|n| n == "deps") {
+        if let Some(up) = dir.parent() {
+            return up.to_path_buf();
+        }
+    }
+    dir
+}
+
+/// Whether this copy runs as a Flatpak, whose add-ons are Flatpak extensions (EXT-037).
+fn flatpak() -> bool {
+    cfg!(target_os = "linux") && Path::new("/.flatpak-info").exists()
+}
+
+/// What the add-on answered to the check of the Start button (a ping, which starts it first when it is not running).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Check {
+    Waiting,
+    Answered,
+    Failed(String),
+}
+
+impl Check {
+    pub fn text(&self) -> String {
+        match self {
+            Check::Waiting => "waiting for an answer".to_string(),
+            Check::Answered => "started and answered".to_string(),
+            Check::Failed(why) => format!("did not answer: {why}"),
+        }
+    }
+}
+
+/// Ends a host without making the UI thread wait for it: stopping a helper can take as long as the host's grace time (a helper that does
+/// not end when its input closes is killed after it), and the window never waits for that.
+fn release(host: Host) {
+    if std::thread::Builder::new().name("extension-stop".into()).spawn(move || drop(host)).is_err() {
+        tracing::warn!("could not start the thread that stops an add-on");
+    }
+}
+
+struct Running {
+    host: Host,
+    /// The banner of a crash loop was shown (once per crash loop, not at every frame).
+    announced: bool,
+    /// The ping of the last check that waits for its answer.
+    ping: Option<Pending>,
+    check: Option<Check>,
+}
+
+/// The add-ons of the window.
+pub struct AddonsApp {
+    env: Env,
+    hosts: BTreeMap<String, Running>,
+    /// The add-ons that saved tabs of the open vault asked for and that are not here (EXT-088).
+    pub missing_views: BTreeSet<String>,
+}
+
+impl AddonsApp {
+    pub fn new(env: Env) -> AddonsApp {
+        AddonsApp { env, hosts: BTreeMap::new(), missing_views: BTreeSet::new() }
+    }
+
+    /// The state of this system: the installer of its kind over `data_root` (`userdirs::data_dir()`) and the folder of the
+    /// executable (EXT-086).
+    pub fn real(data_root: PathBuf) -> AddonsApp {
+        let os = Os::current();
+        // a processor there are no packages for lists the helpers next to the executable like any other (the name of a
+        // helper depends on the system only), and downloads nothing
+        let target = Target::current().unwrap_or(Target { os, arch: Arch::X86_64 });
+        let exe = std::env::current_exe().unwrap_or_default();
+        let shipped = shipped_dir(&exe, cfg!(debug_assertions));
+        let installer = installer(Kind::choose(os, flatpak()), Store::new(data_root.clone()), target, env!("CARGO_PKG_VERSION"), shipped);
+        AddonsApp::new(Env { installer, launchers: Box::new(Processes { data_root }), allow_experimental: cfg!(debug_assertions), timing: Timing::default() })
+    }
+
+    /// How add-ons come to this system (EXT-036, EXT-037).
+    pub fn kind(&self) -> Kind {
+        self.env.installer.kind()
+    }
+
+    /// The add-ons that are installed or ship with the app, by id.
+    pub fn installed(&self) -> Vec<Shipped> {
+        self.env.installer.installed()
+    }
+
+    pub fn is_installed(&self, id: &str) -> bool {
+        plain_id(id) && self.env.installer.helper(id).is_some()
+    }
+
+    pub fn ships(&self, id: &str) -> bool {
+        self.env.installer.ships(id)
+    }
+
+    /// The capabilities of a downloaded add-on's manifest; none while there is no manifest (a shipped helper).
+    pub fn capabilities(&self, id: &str) -> Option<Capabilities> {
+        self.env.installer.manifest(id).map(|m| m.capabilities)
+    }
+
+    /// Where a started add-on is; none while it was never started or was stopped.
+    pub fn status(&self, id: &str) -> Option<Status> {
+        self.hosts.get(id).map(|r| r.host.status())
+    }
+
+    /// Starts add-on `id`, or says why not (EXT-002, EXT-086): it must be installed and switched on (`enabled` is the
+    /// settings' list), so nothing starts by itself and nothing runs that the person switched off. The helper is started by
+    /// the host, lazily, through the sandbox; a system that cannot confine it makes the status `Refused` with the reason.
+    /// An add-on that is started already is asked to start again, which does nothing while it runs.
+    pub fn start(&mut self, id: &str, enabled: &[String], waker: &Waker) -> Result<(), String> {
+        let name = page::name_of(id);
+        if !self.is_installed(id) {
+            return Err(format!("{name} is not installed"));
+        }
+        if !enabled.iter().any(|e| e == id) {
+            return Err(format!("{name} is switched off: turn it on in Settings → Add-ons"));
+        }
+        if let Some(running) = self.hosts.get(id) {
+            running.host.ensure_started();
+            return Ok(());
+        }
+        let helper = self.env.installer.helper(id).ok_or_else(|| format!("{name} has no program to start"))?;
+        let caps = self.capabilities(id).unwrap_or_default();
+        let launcher = self.env.launchers.launcher(id, helper, caps).map_err(|e| format!("{name} could not be started: {e}"))?;
+        let mut config = Config::new(id, waker.clone());
+        config.allow_experimental = self.env.allow_experimental;
+        config.timing = self.env.timing.clone();
+        let host = Host::new(config, launcher).map_err(|e| format!("{name} could not be started: {e}"))?;
+        host.ensure_started();
+        self.hosts.insert(id.to_string(), Running { host, announced: false, ping: None, check: None });
+        Ok(())
+    }
+
+    /// Asks a started add-on to answer a ping (the Start button of the page): it is started first when it is not running, and
+    /// the answer, or why there is none, comes to [`AddonsApp::check_of`] by a later `tick` (nothing waits).
+    pub fn check(&mut self, id: &str) {
+        if let Some(r) = self.hosts.get_mut(id) {
+            r.ping = Some(r.host.request(methods::PING, json!({})));
+            r.check = Some(Check::Waiting);
+        }
+    }
+
+    /// What the last check of add-on `id` found, none before one was made.
+    pub fn check_of(&self, id: &str) -> Option<Check> {
+        self.hosts.get(id).and_then(|r| r.check.clone())
+    }
+
+    /// Stops add-on `id` (dropping its host ends the helper) and forgets it; the next `start` begins again.
+    pub fn stop(&mut self, id: &str) {
+        if let Some(r) = self.hosts.remove(id) {
+            release(r.host);
+        }
+    }
+
+    /// The person retries an add-on that was switched off after crashes.
+    pub fn retry(&self, id: &str) {
+        if let Some(r) = self.hosts.get(id) {
+            r.host.retry();
+        }
+    }
+
+    /// Every frame, on the UI thread, without waiting: stops what is no longer switched on (`enabled`), and returns the
+    /// words for each add-on that has just fallen into a crash loop, once per crash loop (EXT-002).
+    pub fn tick(&mut self, enabled: &[String]) -> Vec<String> {
+        let off: Vec<String> = self.hosts.keys().filter(|id| !enabled.contains(id)).cloned().collect();
+        for id in off {
+            self.stop(&id);
+        }
+        let mut notices = Vec::new();
+        for (id, running) in &mut self.hosts {
+            // the answer of a check, if it is there (a wait of no time: the UI thread never waits)
+            if let Some(answer) = running.ping.as_ref().and_then(|p| p.wait(Duration::ZERO)) {
+                running.ping = None;
+                running.check = Some(match answer {
+                    Ok(_) => Check::Answered,
+                    Err(e) => Check::Failed(e.message),
+                });
+            }
+            let status = running.host.status();
+            if status == Status::CrashLoop {
+                if !running.announced {
+                    running.announced = true;
+                    notices.extend(banner(&page::name_of(id), &status).map(|b| b.text));
+                }
+            } else {
+                running.announced = false;
+            }
+        }
+        notices
+    }
+}

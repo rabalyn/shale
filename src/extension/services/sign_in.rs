@@ -66,7 +66,7 @@ fn percent(text: &str) -> String {
 fn listen(step: &FlowStep) -> Result<Option<Listener>, String> {
     let FlowStep::OpenUrlAndWait { url } = step else { return Ok(None) };
     if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err("the extension asked to open an address that is not a web address".into());
+        return Err("the add-on asked to open an address that is not a web address".into());
     }
     let loopback = Loopback::bind().map_err(|e| e.to_string())?;
     let redirect_uri = format!("http://127.0.0.1:{}/", loopback.port);
@@ -102,7 +102,7 @@ impl SignIn {
             FlowStep::ConfirmEmoji { emoji } => View::Emoji(emoji.clone()),
             FlowStep::Done => View::Done,
             FlowStep::Failed { reason } => View::Failed(reason.clone()),
-            FlowStep::Unknown => View::Failed("The extension asked for a sign-in step this version of Shale does not know. Update Shale.".into()),
+            FlowStep::Unknown => View::Failed("The add-on asked for a sign-in step this version of Shale does not know. Update Shale.".into()),
         }
     }
 
@@ -194,7 +194,7 @@ impl SignIn {
 
     /// The extension's result of `sign_in` is the next step. A result that is not a step ends the flow as failed.
     pub fn advance(&mut self, result: &Value) -> Result<(), String> {
-        let next: FlowStep = serde_json::from_value(result.clone()).map_err(|e| format!("the extension's answer is not a sign-in step: {e}"))?;
+        let next: FlowStep = serde_json::from_value(result.clone()).map_err(|e| format!("the add-on's answer is not a sign-in step: {e}"))?;
         self.listener = listen(&next)?;
         self.step = next;
         Ok(())

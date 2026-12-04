@@ -3,10 +3,15 @@
 //! build that ships its add-ons (the app bundle on macOS, EXT-036; Flatpak extensions later) refuses an install and
 //! lists what the build ships (EXT-083). Which one a system gets is a value ([`Kind::choose`]).
 
-use super::file::{plain_id, Context, Downloaded, Expected};
-use super::store::{Installed, Outcome, Staged, Store};
+#[cfg(test)]
+use super::file::{Context, Downloaded, Expected};
+use super::plain_id;
+use super::store::Store;
+#[cfg(test)]
+use super::store::{Installed, Outcome, Staged};
 use super::target::Target;
 use crate::update::kind::Os;
+use shale_source_protocol::Manifest;
 use std::path::PathBuf;
 
 /// How add-ons come to a system.
@@ -37,7 +42,7 @@ impl Kind {
         match self {
             Kind::InApp => None,
             Kind::MacBundle => Some("on macOS the add-ons are part of the app and update with it, so nothing is downloaded or installed here"),
-            Kind::Flatpak => Some("this build gets its add-ons as Flatpak extensions: install and update them with Flatpak"),
+            Kind::Flatpak => Some("this build gets its add-ons from Flatpak: install and update them with Flatpak"),
         }
     }
 }
@@ -50,7 +55,8 @@ pub struct Shipped {
 }
 
 /// One install: the package to expect, the three downloaded files, the checks' context, and whether the person already
-/// agreed to what an update adds (EXT-028).
+/// agreed to what an update adds (EXT-028). Built for tests only until the download of #1028 (EXT-027).
+#[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 pub struct Request<'a> {
     pub expected: Expected<'a>,
@@ -61,16 +67,25 @@ pub struct Request<'a> {
 
 pub trait Installer {
     fn kind(&self) -> Kind;
-    /// Install the downloaded package (index entries only: there is no other way in), or ask again.
+    /// Install the downloaded package (index entries only: there is no other way in), or ask again. Built for tests only
+    /// until the download of #1028 (EXT-027), as are `confirm` and `cancel`.
+    #[cfg(test)]
     fn install(&self, request: &Request) -> Result<Outcome, String>;
     /// Install a package that asked again, after the person agreed.
+    #[cfg(test)]
     fn confirm(&self, staged: Staged) -> Result<Installed, String>;
     /// Drop a package that asked again, after the person said no.
+    #[cfg(test)]
     fn cancel(&self, staged: Staged);
     /// What is installed (in-app) or shipped (the other kinds).
     fn installed(&self) -> Vec<Shipped>;
     /// The helper executable of add-on `id`: where the launcher gets its program from.
     fn helper(&self, id: &str) -> Option<PathBuf>;
+    /// Whether add-on `id` is one of the helpers that ship with the app (EXT-083), as against a downloaded one.
+    fn ships(&self, id: &str) -> bool;
+    /// The manifest of a downloaded add-on (its capabilities, EXT-009); none for a shipped helper, which has no manifest
+    /// file next to it yet, and for an add-on that is not installed.
+    fn manifest(&self, id: &str) -> Option<Manifest>;
 }
 
 /// The helpers `shale-source-<id>` in one folder, built from the same tag as the app and so at Shale's own version
@@ -128,6 +143,7 @@ impl Installer for InAppInstaller {
         Kind::InApp
     }
 
+    #[cfg(test)]
     fn install(&self, request: &Request) -> Result<Outcome, String> {
         if self.shipping.helper(request.expected.id).is_some() {
             return Err(format!("{} ships with the app and updates with it, so it is not installed here", request.expected.id));
@@ -135,10 +151,12 @@ impl Installer for InAppInstaller {
         self.store.install(&request.expected, &request.files, &request.context, request.consent)
     }
 
+    #[cfg(test)]
     fn confirm(&self, staged: Staged) -> Result<Installed, String> {
         self.store.commit(staged)
     }
 
+    #[cfg(test)]
     fn cancel(&self, staged: Staged) {
         self.store.discard(staged);
     }
@@ -155,6 +173,17 @@ impl Installer for InAppInstaller {
     fn helper(&self, id: &str) -> Option<PathBuf> {
         self.shipping.helper(id).or_else(|| self.store.helper(id, self.target))
     }
+
+    fn ships(&self, id: &str) -> bool {
+        self.shipping.helper(id).is_some()
+    }
+
+    fn manifest(&self, id: &str) -> Option<Manifest> {
+        if self.ships(id) {
+            return None;
+        }
+        self.store.manifest_of(id)
+    }
 }
 
 /// A build that ships all its helpers in one folder: refuses installs.
@@ -170,6 +199,7 @@ impl BundledInstaller {
         BundledInstaller { kind, shipping: Shipping::new(dir, shale_version, target) }
     }
 
+    #[cfg(test)]
     fn reason(&self) -> String {
         self.kind.refusal().unwrap_or("this build ships its add-ons").to_string()
     }
@@ -180,14 +210,17 @@ impl Installer for BundledInstaller {
         self.kind
     }
 
+    #[cfg(test)]
     fn install(&self, _: &Request) -> Result<Outcome, String> {
         Err(self.reason())
     }
 
+    #[cfg(test)]
     fn confirm(&self, _: Staged) -> Result<Installed, String> {
         Err(self.reason())
     }
 
+    #[cfg(test)]
     fn cancel(&self, _: Staged) {}
 
     fn installed(&self) -> Vec<Shipped> {
@@ -196,6 +229,14 @@ impl Installer for BundledInstaller {
 
     fn helper(&self, id: &str) -> Option<PathBuf> {
         self.shipping.helper(id)
+    }
+
+    fn ships(&self, id: &str) -> bool {
+        self.shipping.helper(id).is_some()
+    }
+
+    fn manifest(&self, _: &str) -> Option<Manifest> {
+        None
     }
 }
 

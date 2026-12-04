@@ -4,7 +4,7 @@ features:
 ---
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
-button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Zammad, Paperless, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
+button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Zammad, Paperless, Add-ons, Import, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
 **Open settings file** at the top right (see below). The tab list is as wide as its longest name at any font size; drag its border to change the width, double-click the border to make it automatic again.
 
 Two files hold settings:
@@ -415,6 +415,17 @@ A chat room's notification mode (all messages, mentions and keywords only, mute)
 Which folders notify is set per mail account: `mail_accounts[].notify_folders` (see [[Mail]]).
 
 The list of recent notifications is not a setting: it is `notifications.json` in Shale's data folder (this computer, all vaults).
+
+## Add-ons ([[Add-ons]])
+
+Settings → Add-ons lists the add-ons that come with Shale and switches them on and off; the list of the ones that are on is a global setting, and what a
+vault uses and has allowed is kept in the vault's own file.
+
+| Key | Default | Where |
+|---|---|---|
+| `enabled_addons` | empty (not in the file while empty: every add-on is off); the ids of the add-ons that are on, such as `["zammad"]`; the id of an add-on that is not installed stays | Settings → Add-ons, the box of each add-on |
+| `requires` | empty (not in `.shale/settings.json` while empty); the ids of the add-ons this vault uses, sorted, written when an add-on is first started for the vault and read when it opens | written by Shale; shown as "Needed by this vault" in Settings → Add-ons when one is missing or off |
+| `addon_grants` | empty (not in the file while empty); for each add-on id what it may write into this vault: its `folders`, or the whole vault when none | Settings → Add-ons, "In this vault" and Revoke |
 
 ## Updates ([[Updates]])
 

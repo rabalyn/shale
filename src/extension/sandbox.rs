@@ -23,13 +23,13 @@ pub fn policy(exe: &Path, data: &Path, caps: &Capabilities) -> Policy {
 /// network, and not none).
 pub fn refusal(support: &Support, policy: &Policy, start: Option<String>) -> Option<String> {
     if let Some(why) = start {
-        return Some(format!("the extension is not started: {why}"));
+        return Some(format!("the add-on is not started: {why}"));
     }
     if !support.files {
-        return Some(format!("the extension is not started: this system cannot confine it ({})", support.describe()));
+        return Some(format!("the add-on is not started: this system cannot confine it ({})", support.describe()));
     }
     if !policy.network && !support.network {
-        return Some(format!("the extension is not started: this system cannot keep it off the network ({})", support.describe()));
+        return Some(format!("the add-on is not started: this system cannot keep it off the network ({})", support.describe()));
     }
     None
 }

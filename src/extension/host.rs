@@ -6,6 +6,7 @@
 
 use super::check::{admit_features, check, check_hello, Checked, Incoming};
 use super::launch::{Launcher, Link};
+#[cfg(test)]
 use super::net::NetService;
 use super::services::ServiceHandler;
 use super::supervise::{idle_expired, Next, Restarts, Timing};
@@ -33,20 +34,30 @@ pub struct Config {
     /// The features the host offers. An experimental one (`x-`) is offered only when `allow_experimental` (EXT-007).
     pub features: Vec<String>,
     /// Whether `x-` features are admitted. `Config::new` sets it to false (the installed-package case); the caller
-    /// sets it to true only for a development build. The first real caller of the host is migration step 4 (#1020),
-    /// which decides how a development build is recognised.
+    /// sets it to true only for a development build: the app's add-on state passes `cfg!(debug_assertions)` (EXT-086).
     pub allow_experimental: bool,
     pub timing: Timing,
     pub waker: Waker,
     /// Answers the extension's requests for the host's services (EXT-055); none: every one is refused.
     pub services: Option<Arc<dyn ServiceHandler>>,
     /// The connection service that answers `net/connect` and `http/request` (EXT-062); without it they get an error value.
+    /// Built for tests only until the first add-on that opens a connection (`extension/mod.rs`).
+    #[cfg(test)]
     pub net: Option<Arc<NetService>>,
 }
 
 impl Config {
     pub fn new(id: &str, waker: Waker) -> Config {
-        Config { id: id.to_string(), features: Vec::new(), allow_experimental: false, timing: Timing::default(), waker, services: None, net: None }
+        Config {
+            id: id.to_string(),
+            features: Vec::new(),
+            allow_experimental: false,
+            timing: Timing::default(),
+            waker,
+            services: None,
+            #[cfg(test)]
+            net: None,
+        }
     }
 }
 
@@ -73,7 +84,7 @@ pub enum Status {
 pub struct Pending(Receiver<Result<Value, RpcError>>);
 
 fn stopped() -> RpcError {
-    RpcError::new(INTERNAL_ERROR, "the extension stopped")
+    RpcError::new(INTERNAL_ERROR, "the add-on stopped")
 }
 
 impl Pending {
@@ -165,33 +176,45 @@ impl Host {
 
     /// How many incoming messages were dropped (EXT-005): a line that was not a message, a message that failed the
     /// checks, an answer to nothing.
+    /// Built for tests only until a feature of the app needs it (EXT-001).
+    #[cfg(test)]
     pub fn dropped(&self) -> u64 {
         self.shared.dropped.load(Ordering::Relaxed)
     }
 
     /// How many times the extension was started; the restarts are one less.
+    /// Built for tests only until a feature of the app needs it (EXT-001).
+    #[cfg(test)]
     pub fn starts(&self) -> u64 {
         self.shared.starts.load(Ordering::Relaxed)
     }
 
     /// What the last `hello` agreed on (the experimental features only in a development build, EXT-007); `None`
     /// while the extension is not running.
+    /// Built for tests only until a feature of the app needs it (EXT-001).
+    #[cfg(test)]
     pub fn negotiated(&self) -> Option<Negotiated> {
         lock(&self.shared.negotiated).clone()
     }
 
     /// An account the extension owns, as the host knows it (it listed it, or the person added it): messages that
     /// name another account are dropped (EXT-005).
+    /// Built for tests only until a feature of the app needs it (EXT-001).
+    #[cfg(test)]
     pub fn allow_account(&self, id: &str) {
         lock(&self.shared.accounts).insert(id.to_string());
     }
 
     /// The notifications that passed the checks since the last call, in order.
+    /// Built for tests only until a feature of the app needs it (EXT-001).
+    #[cfg(test)]
     pub fn drain(&self) -> Vec<Incoming> {
         lock(&self.shared.incoming).drain(..).collect()
     }
 
     /// An extension that holds a long-lived connection (a chat sync) is not stopped for being idle.
+    /// Built for tests only until a feature of the app needs it (EXT-001).
+    #[cfg(test)]
     pub fn set_long_lived(&self, on: bool) {
         let _ = self.tx.send(Input::LongLived(on));
     }
@@ -218,6 +241,7 @@ enum Input {
         params: Value,
         reply: Sender<Result<Value, RpcError>>,
     },
+    #[cfg(test)]
     LongLived(bool),
     Retry,
     Shutdown,
@@ -343,6 +367,7 @@ impl Supervisor {
                 }
             }
             Input::Request { method, params, reply } => self.on_request(method, params, reply, now),
+            #[cfg(test)]
             Input::LongLived(on) => self.long_lived = on,
             Input::Retry => {
                 if matches!(self.phase, Phase::CrashLoop) {
@@ -358,7 +383,7 @@ impl Supervisor {
             }
             Input::Closed(gen) => {
                 if self.link.as_ref().is_some_and(|l| l.gen == gen) {
-                    self.failed(now, "the extension closed its output");
+                    self.failed(now, "the add-on closed its output");
                 }
             }
         }
@@ -368,9 +393,9 @@ impl Supervisor {
         let refusal = |why: &str| RpcError::new(INTERNAL_ERROR, why);
         self.last_activity = now;
         match self.phase {
-            Phase::CrashLoop => drop(reply.send(Err(refusal("the extension keeps crashing")))),
-            Phase::Refused => drop(reply.send(Err(refusal("the extension was refused")))),
-            Phase::Waiting { .. } => drop(reply.send(Err(refusal("the extension is restarting")))),
+            Phase::CrashLoop => drop(reply.send(Err(refusal("the add-on keeps crashing")))),
+            Phase::Refused => drop(reply.send(Err(refusal("the add-on was refused")))),
+            Phase::Waiting { .. } => drop(reply.send(Err(refusal("the add-on is restarting")))),
             Phase::Running => self.send_request(method, params, reply),
             Phase::Handshaking { .. } => self.queued.push((method, params, reply)),
             Phase::Stopped => {
@@ -543,7 +568,7 @@ impl Supervisor {
                 Ok(h) => h,
                 Err(e) => return self.refuse(format!("the hello is not a hello: {e}")),
             },
-            Err(e) => return self.refuse(format!("the extension refused the hello: {e}")),
+            Err(e) => return self.refuse(format!("the add-on refused the hello: {e}")),
         };
         if let Err(why) = check_hello(&theirs, &self.cfg.id) {
             return self.refuse(why);
@@ -594,12 +619,19 @@ impl Supervisor {
             // EXT-061: the bytes of a stream the host opened for the extension, queued for the stream's own thread
             Ok(Checked::Stream(event)) => {
                 self.last_activity = now;
+                #[cfg(test)]
                 match &self.cfg.net {
                     Some(net) => net.on_event(event),
                     None => self.drop_message("a stream message and no streams"),
                 }
+                #[cfg(not(test))]
+                {
+                    let _ = event;
+                    self.drop_message("a stream message and no streams");
+                }
             }
             // EXT-062: `net/connect` and `http/request` wait for the server, so a thread of their own sends the answer
+            #[cfg(test)]
             Ok(Checked::ServiceRequest(r)) if NetService::handles(&r.method) => match (&self.cfg.net, &self.link) {
                 (Some(net), Some(live)) => net.spawn_answer(r, live.out.clone()),
                 _ => {

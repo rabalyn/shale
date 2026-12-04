@@ -14,6 +14,7 @@ the settings themselves in [[Settings reference]].
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
 | Alternate view | Swap with the view this tab showed just before, and back ([[Tabs]]) | `Ctrl+6`, in vim normal mode `Space Tab` | Everywhere; Vim-style editing, normal mode |
+| Add-ons | Separate programs that come with Shale: switch them on or off, see what they may do, start, stop, retry, and what a vault needs ([[Add-ons]]) | none | none |
 | Alt keys | Hold Alt to see the key of each button of the toolbar, tab bar and ribbon ([[Keyboard shortcuts]]); macOS has none by default | `Alt` | Note view, Mail view, Everywhere |
 
 # B

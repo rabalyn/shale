@@ -179,6 +179,8 @@ pub const ENTRIES: &[Entry] = &[
     e("paperless.server", Paperless, "Paperless-ngx server", &[], "documents dms address url aliases token keyring api scans archive vault"),
     e("paperless.completion", Paperless, "Paperless completion prefix", &[], "documents [[d prefix link completion type letters"),
     e("paperless.pick", Paperless, "What a picked Paperless document does", &[], "documents link download pdf front matter alt shift l default"),
+    e("addons.list", Addons, "Add-ons", &["enabled_addons"], "addons add-ons extensions plugins helper switch on off enable disable start stop zammad capabilities write grant revoke crash retry shipped installed"),
+    e("addons.needs", Addons, "Add-ons this vault needs", &[], "addons add-ons requires needs missing install enable vault second device"),
     e("search.sources", Search, "Sources a search looks in", &["search.sources"], "notes mail posts default selection"),
     e("search.hit_display", Search, "Hits of notes", &["search.hit_display"], "results rendered raw follow lines"),
     e("search.prefixes", Search, "Prefixes of a query", &["search.prefix_notes", "search.prefix_mail", "search.prefix_posts", "search.prefix_chat"], "letters f: m: s: c: colon"),

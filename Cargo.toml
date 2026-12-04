@@ -56,6 +56,8 @@ two-face = { version = "0.5.2", default-features = false, features = ["syntect-f
 # the reader of `.base` files (QUERY-044), already built for hayagriva; used in `bases/read.rs` only, which is where a swap would go
 serde_yaml = "=0.9.34"
 toml = { version = "1", default-features = false, features = ["parse", "display", "serde"] }
+# the host side of the extension API (src/extension, EXT-001, ADR-0056): the app runs the add-on host (#992, EXT-086)
+shale-source-protocol = { path = "crates/shale-source-protocol" }
 # the Mermaid parser and layout (MERM-001, ADR-0057): always built in, no cargo feature; `default-features = false` leaves out its CLI and PNG output. Pinned: 0.x, one maintainer
 mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
 # the PNG of a Mermaid diagram for the Word export (MERM-013): it draws the SVG file of the diagram; text only (the fonts are Shale's own), no raster images; already in the tree through typst-pdf
@@ -121,10 +123,6 @@ matrix = ["dep:matrix-sdk", "dep:matrix-sdk-base", "dep:matrix-sdk-ui", "dep:fut
 [dev-dependencies]
 # unique temp folders for tests (DEV-052)
 test-dir = { path = "crates/test-dir" }
-# the host side of the extension API (src/extension, EXT-001, ADR-0056) is built for tests only until the first real
-# extension starts it (step 4, Zammad on the protocol); that change moves this to [dependencies] and drops the
-# `#[cfg(test)]` of `mod extension`
-shale-source-protocol = { path = "crates/shale-source-protocol" }
 # the time zone database that Windows builds bundle (below): the tests read it on every system
 jiff-tzdb = "1"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }

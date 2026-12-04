@@ -13,13 +13,20 @@
 //! * [`sandbox`]: the helper runs confined (EXT-031) or not at all.
 //! * [`services`]: what the host does for an extension beyond running it (ADR-0056 step 3b, #1027): the index, the
 //!   proposals, the sign-in steps, notifications, tasks, usage, panels and actions, the crash-loop banner.
+//! * [`app`]: what the window keeps (EXT-086 to EXT-088, #992): the add-ons that are installed, shipped or enabled, the hosts
+//!   it started, the model of Settings → Add-ons and the vault's `requires` list.
 //!
-//! No UI yet: the banner of a crash loop is drawn from [`host::Status::CrashLoop`] later. Nothing outside the tests starts a Host
-//! yet (the first extension does), so the module is built for tests only, like the rest of the unused-so-far code.
+//! The app runs the host. What it does not use yet stays built for tests only, per submodule, until the step that
+//! makes it live (EXT-001): [`net`] (the first add-on that opens a connection, #1020), and in [`services`] every module
+//! but the banner (each service when an add-on needs it).
 
+pub mod app;
 pub mod check;
 pub mod host;
 pub mod launch;
+// the connection service answers `net/connect` and `http/request` for an account the host registered; the first add-on that
+// opens a connection (Zammad through `http/request`, step 4 of #1020) makes it, and `connect/relay`, live
+#[cfg(test)]
 pub mod net;
 pub mod package;
 pub mod sandbox;

@@ -23,7 +23,7 @@
 mod actions;
 #[cfg(test)]
 mod addon_isolation_tests;
-// the typed settings of extensions (EXT-048): nothing starts an extension yet (EXT-001), so only the tests build it
+// the typed settings of extensions (EXT-048): built for tests only until the first add-on with a settings schema (#1020)
 #[cfg(test)]
 mod addon_settings;
 mod addons;
@@ -87,8 +87,8 @@ mod env_lock;
 #[cfg(all(test, unix))]
 mod env_lock_tests;
 mod file_drag;
-// the host of the extension API (EXT-001, ADR-0056): nothing starts an extension yet, so only the tests build it
-#[cfg(test)]
+// the host of the extension API (EXT-001, ADR-0056): the app starts the add-ons that are enabled (EXT-086); what it does not
+// use yet is built for tests only, submodule by submodule (`extension/mod.rs`)
 mod extension;
 mod file_picker;
 mod find;

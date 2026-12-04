@@ -31,6 +31,7 @@ impl Target {
     }
 
     /// `linux-x86_64`, `linux-arm64`, `macos-arm64`, `windows-x86_64`.
+    #[cfg(test)]
     pub fn name(self) -> String {
         let os = match self.os {
             Os::Linux => "linux",
@@ -45,6 +46,7 @@ impl Target {
     }
 
     /// The target of a name from [`Target::name`]; anything else (a system of a future Shale) is none.
+    #[cfg(test)]
     pub fn parse(name: &str) -> Option<Target> {
         let (os, arch) = name.split_once('-')?;
         let os = match os {
@@ -62,6 +64,7 @@ impl Target {
     }
 
     /// The Rust target triples that a manifest's `targets` may name for this system.
+    #[cfg(test)]
     pub fn triples(self) -> &'static [&'static str] {
         match (self.os, self.arch) {
             (Os::Linux, Arch::X86_64) => &["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"],
@@ -82,6 +85,7 @@ impl Target {
     }
 
     /// Whether packages are downloaded for this system (EXT-036: not on macOS, where the helpers are in the app).
+    #[cfg(test)]
     pub fn downloads(self) -> bool {
         self.os != Os::Mac
     }
