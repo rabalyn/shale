@@ -322,11 +322,12 @@ fn chat_108_a_thread_opens_beside_the_room_and_closes_again() {
 fn chat_109_without_a_room_the_tab_lists_the_rooms_and_a_click_opens_one() {
     let mut h = H::demo("chat-start", None);
     h.settle("the rooms", |h| h.has_part("Direct messages"));
-    for t in ["Shale team  (4 @1)", "Home  (@1)", "Rooms", "# Development", "# Design", "# Garden", "# Random", "@ Ben Weber", "@ Carla Ruiz"] {
+    // (CHAT-541: Development, Garden and Carla have unread messages and are in Unread, Design is a favourite; their spaces are empty)
+    for t in ["Unread  (6 @2)", "Favourites", "Shale team", "Home", "Rooms", "# Development", "# Design", "# Garden", "# Random", "@ Ben Weber", "@ Carla Ruiz"] {
         assert!(h.has(t), "{t}: {:?}", h.text);
     }
     assert!(h.has_part("Ada Demo · Up to date"));
-    assert!(h.has("Direct messages  (2)") && h.has("Home  (@1)"), "the unread count of a group by the settings of its rooms: {:?}", h.text);
+    assert!(h.has("Direct messages") && h.has("Unread  (6 @2)"), "the unread count of a group by the settings of its rooms: {:?}", h.text);
     let asks = h.click(&format!("room:{DEV}"));
     assert_eq!(asks, [Ask::Open { chat: ChatRef { account: h.entries[0].id.clone(), room: DEV.into() }, new_tab: false }]);
     // a room that is not in the list any more
@@ -346,8 +347,8 @@ fn chat_171_a_muted_room_has_no_count_but_a_mute_icon_and_a_mentions_only_room_c
     assert!(!h.has("4") && !h.has("6") && !h.has("6 @1"), "what the settings keep out is not counted: {:?}", h.text);
     assert!(h.rect("mute:!random:demo.test").is_some(), "the muted room has the icon");
     assert!(h.rect("mute:!garden:demo.test").is_none() && h.rect(&format!("mute:{DEV}")).is_none());
-    assert!(h.has_part("7 @2 unread"), "the account: Development 3, Design 1, Garden 1, Carla 2 (Random is muted): {:?}", h.text);
-    assert!(h.has("Shale team  (4 @1)") && h.has("Home  (@1)"), "{:?}", h.text);
+    assert!(h.has_part("6 @2 unread"), "the account: Development 3, Garden 1, Carla 2 (Random is muted, Design is read): {:?}", h.text);
+    assert!(h.has("Unread  (6 @2)"), "the group adds up the rooms it shows, so the account's count is unchanged: {:?}", h.text);
 }
 
 // spec: CHAT-109
@@ -485,7 +486,7 @@ fn chat_109_the_sidebar_pane_lists_accounts_spaces_and_rooms_and_a_click_picks_a
     }
     let entries = [demo.clone(), ben.clone()];
     let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &mut st, &entries, vec![]);
-    for want in ["Ada Demo", "BEN", "Shale team  (4 @1)", "Direct messages  (2)", "# Development", "@ Ben Weber"] {
+    for want in ["Ada Demo", "BEN", "Unread  (6 @2)", "Favourites", "Shale team", "Direct messages", "# Development", "@ Ben Weber"] {
         assert!(text.iter().any(|s| s == want), "{want}: {text:?}");
     }
     // a click on a room picks it
@@ -642,6 +643,77 @@ fn chat_530_the_menu_ticks_the_mode_shows_saving_until_the_subscription_reports_
     assert!(h.rect("notify-saving:!a").is_none() && h.rect("saving:!a").is_some(), "the entry of the room list says Saving… too");
 }
 
+// spec: CHAT-543, CHAT-544
+#[test]
+fn chat_543_the_menus_add_and_remove_a_favourite_wait_for_the_servers_tag_and_a_space_has_no_entry() {
+    let (mut h, script) = H::scripted("chat-favourite-menu");
+    let room = |favourite| RoomSummary { favourite, ..super::rooms::room("!a", "Dev", RoomKind::Room, 1) };
+    let mut space = super::rooms::room("!s", "Space", RoomKind::Space, 1);
+    space.children = vec!["!a".into()];
+    let esc = || Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    script.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![room(false), space])]));
+    h.settle("the header", |h| h.has("Dev") && h.rect("room-menu").is_some());
+    let chat = ChatRef { account: h.entries[0].id.clone(), room: "!a".into() };
+    // the ⋯ menu of the room: the entry asks the window, which sends the command
+    h.click("room-menu");
+    assert!(h.has("Add to favourites") && !h.has("Remove from favourites"), "{:?}", h.text);
+    let asks = h.click("fav:menu");
+    assert_eq!(asks, [Ask::Favourite(chat.clone(), true)]);
+    assert!(h.st.accounts[0].favourite_saving.is_empty(), "the click changes nothing by itself");
+    h.st.set_favourite(&chat.account, "!a", true);
+    assert_eq!(script.commands().into_iter().filter(|c| matches!(c, ChatCommand::SetFavourite { .. })).collect::<Vec<_>>(), [ChatCommand::SetFavourite { room: "!a".into(), on: true }]);
+    // "Saving…" in the list and in the menu, which still says what the server last said; the room has not moved
+    h.frame(vec![]);
+    assert!(h.rect("saving:!a").is_some() && !h.has("Favourites"), "{:?}", h.text);
+    h.click("room-menu");
+    assert!(h.rect("fav-saving:menu").is_some() && h.has("Add to favourites"), "{:?}", h.text);
+    h.frame(vec![esc()]);
+    // the subscription reports the tag: the room moves up
+    script.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(room(true))]));
+    h.settle("the group", |h| h.has("Favourites"));
+    assert!(h.rect("saving:!a").is_none() && !h.has("Saving…"));
+    h.click("room-menu");
+    assert!(h.has("Remove from favourites") && h.rect("fav-saving:menu").is_none(), "{:?}", h.text);
+    let asks = h.click("fav:menu");
+    assert_eq!(asks, [Ask::Favourite(chat.clone(), false)]);
+    // a failure changes nothing and says why
+    h.st.set_favourite(&chat.account, "!a", false);
+    h.frame(vec![]);
+    assert!(h.rect("saving:!a").is_some());
+    script.push(ChatUpdate::FavouriteFailed { room: "!a".into(), why: "The server said no.".into() });
+    h.frame(vec![]);
+    assert!(h.rect("saving:!a").is_none() && h.has("Favourites"), "the room is as it was: {:?}", h.text);
+    assert!(h.st.messages.iter().any(|m| m.contains("was not changed in your favourites. The server said no.")), "{:?}", h.st.messages);
+    // the list's right-click menu (CHAT-461) has the entry too
+    let p = h.rect("room:!a").unwrap();
+    h.click_at(p.center(), PointerButton::Secondary, Modifiers::NONE);
+    assert!(h.has("Remove from favourites"), "{:?}", h.text);
+    let asks = h.click("fav:!a");
+    assert!(asks.contains(&Ask::Favourite(chat.clone(), false)), "{asks:?}");
+    h.frame(vec![esc()]);
+    // a space is no room to mark
+    h.chat = Some(ChatRef { account: chat.account.clone(), room: "!s".into() });
+    h.settle("the space's header", |h| h.rect("room-menu").is_some());
+    h.click("room-menu");
+    assert!(h.rect("menu-auto").is_some() && h.rect("fav:menu").is_none(), "no entry for a space: {:?}", h.text);
+}
+
+// spec: CHAT-544, CHAT-545
+#[test]
+fn chat_544_the_made_up_list_starts_with_unread_then_favourites_and_shows_each_room_once() {
+    let mut h = H::demo("chat-groups", None);
+    h.settle("the rooms", |h| h.has_part("Direct messages"));
+    let order = ["Unread  (6 @2)", "# Development", "# Garden", "@ Carla Ruiz", "Favourites", "# Design", "Home", "Shale team", "Direct messages", "@ Ben Weber", "Rooms", "# Random"];
+    let at = |t: &str| h.text.iter().position(|s| s == t).unwrap_or_else(|| panic!("{t}: {:?}", h.text));
+    let places: Vec<usize> = order.iter().map(|t| at(t)).collect();
+    assert!(places.windows(2).all(|w| w[0] < w[1]), "the groups and their rooms in this order: {places:?} {:?}", h.text);
+    for t in &order[1..] {
+        assert_eq!(h.text.iter().filter(|s| s == t).count(), 1, "{t} is shown once: {:?}", h.text);
+    }
+    // a muted room stays in its group, with its speaker
+    assert!(h.rect("mute:!random:demo.test").is_some());
+}
+
 /// The settings of an account that archives the Development room by itself, with the room's own say on attachments.
 fn archiving_dev(e: &mut ChatAccountEntry, attachments: Option<bool>) {
     e.archive_consent = Some("2026-11-20 10:00".into());
@@ -750,7 +822,7 @@ impl PaneH {
     }
 }
 
-// spec: CHAT-461, CHAT-109
+// spec: CHAT-461, CHAT-109, CHAT-543
 #[test]
 fn chat_461_the_right_click_menu_of_a_room_in_the_sidebar_pane_has_each_entry_and_asks_for_it() {
     let mut demo = fake::entry();
@@ -774,6 +846,8 @@ fn chat_461_the_right_click_menu_of_a_room_in_the_sidebar_pane_has_each_entry_an
     // (CHAT-530) the room's notification mode: the three modes are there too; the demo room has all messages
     assert_eq!(p.menu(&demo, false, "notify-mute"), [Ask::Notify { chat: chat.clone(), mode: crate::chat::notify::NotifyMode::Mute }]);
     assert!(p.menu(&demo, false, "notify-all").is_empty(), "the mode it has asks for nothing");
+    // (CHAT-543) the favourite mark: Development is none, so the entry adds it
+    assert_eq!(p.menu(&demo, false, "fav"), [Ask::Favourite(chat.clone(), true)]);
     assert_eq!(p.menu(&demo, false, "ctx-auto"), [Ask::Auto { chat, on: false }]);
 }
 

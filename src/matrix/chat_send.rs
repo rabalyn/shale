@@ -7,7 +7,7 @@
 //! `chat_follow.rs`, `backend.rs`, the archive, the notification center) calls none of them; a test reads the sources
 //! and says so (`chat_501_only_chat_send_calls_the_sdk_that_writes_and_the_other_files_call_none`).
 //!
-//! The writers so far: a room's notification mode (CHAT-530, #800), a message (CHAT-510: `Timeline::send`, after the
+//! The writers so far: a room's notification mode (CHAT-530, #800), its favourite mark (CHAT-543, #1043), a message (CHAT-510: `Timeline::send`, after the
 //! undo hold of CHAT-509, which is the window's), the retry and the cancel of a message that has not left
 //! (`SendHandle::unwedge`, `abort`), the typing notice (CHAT-518), the read receipt (CHAT-517) and the two decisions
 //! about someone whose identity changed (CHAT-516: `withdraw_verification`, `pin`), the edit of an own message
@@ -176,6 +176,15 @@ pub async fn set_notify_mode(client: &Client, room: &str, mode: NotifyMode) -> R
     client.notification_settings().await.set_room_notification_mode(&room_id, sdk_mode(mode)).await.map_err(|e| format!("The notification setting could not be saved: {e}"))
 }
 
+/// Mark a room as a favourite or take the mark off (CHAT-543): the SDK writes the room's `m.favourite` tag (and removes
+/// `m.lowpriority` when it adds the tag), nothing else. The window learns of the new tag from the room list (CHAT-542); the
+/// error says why in words. A room the account does not know is an error before any call.
+pub async fn set_favourite(client: &Client, room: &str, on: bool) -> Result<(), String> {
+    let room_id = RoomId::parse(room).map_err(|_| "This is not the address of a room.".to_string())?;
+    let room = client.get_room(&room_id).ok_or_else(|| "This room is not known to this account.".to_string())?;
+    room.set_is_favourite(on, None).await.map_err(|e| format!("The favourite mark could not be saved: {e}"))
+}
+
 /// Give a file to the room's send queue (CHAT-528): `Timeline::send_attachment` with `.use_send_queue()`, so it is a local echo
 /// of the timeline with its progress (`EventSendState::NotSentYet { progress }`, shown as "Uploading …") and a queued event
 /// that `cancel` and `retry` reach like a message. The SDK encrypts the file in an encrypted room and uploads the bytes plain
@@ -247,6 +256,10 @@ mod tests {
         "invite_user(",
         "set_account_data(",
         "set_room_notification_mode(",
+        "set_is_favourite(",
+        "set_is_low_priority(",
+        "set_tag(",
+        "remove_tag(",
         "set_default_room_notification_mode(",
         "set_push_rule_enabled(",
         "unmute_room(",
@@ -259,7 +272,7 @@ mod tests {
     ];
 
     /// What `chat_send.rs` itself may contain of [`WRITES`], and exactly what the rows allow: a room's notification mode
-    /// (CHAT-530), the message of the box and its queue (CHAT-510: the content, `SendHandle` with `unwedge` and `abort`),
+    /// (CHAT-530), its favourite mark (CHAT-543), the message of the box and its queue (CHAT-510: the content, `SendHandle` with `unwedge` and `abort`),
     /// the typing notice (CHAT-518), the read receipt (CHAT-517: the type, the tracking that turns it on, `mark_as_read`),
     /// the two decisions about an identity (CHAT-516: `withdraw_verification`, `pin`), the edit of an own message (CHAT-533:
     /// `EditedContent`, `Timeline::edit`), its deletion (CHAT-534: `Timeline::redact`), the message of the box and of a thread's
@@ -268,6 +281,8 @@ mod tests {
     /// it here, and the test then still says that no other file has it.
     const ALLOWED_HERE: &[&str] = &[
         "set_room_notification_mode(",
+        // a room's favourite mark (CHAT-543): the SDK's `Room::set_is_favourite`, which writes the `m.favourite` tag
+        "set_is_favourite(",
         "RoomMessageEventContent",
         "SendHandle",
         "unwedge(",
@@ -312,7 +327,7 @@ mod tests {
         }
     }
 
-    // spec: CHAT-501, CHAT-100, CHAT-150, CHAT-170, CHAT-513, CHAT-528
+    // spec: CHAT-501, CHAT-100, CHAT-150, CHAT-170, CHAT-513, CHAT-528, CHAT-543
     #[test]
     fn chat_501_only_chat_send_calls_the_sdk_that_writes_and_the_other_files_call_none() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -482,6 +497,27 @@ mod tests {
         let rt = code(include_str!("chat_rt.rs"));
         assert!(!rt.contains("set_room_notification_mode"), "chat_rt.rs does not write itself");
         assert!(rt.contains("ChatCommand::SetNotifyMode") && rt.contains("chat_send::set_notify_mode"), "the command is the way in");
+    }
+
+    // spec: CHAT-543, CHAT-501
+    #[test]
+    fn chat_543_the_call_is_this_modules_alone_and_the_runtime_reaches_it_through_the_command() {
+        assert!(code(include_str!("chat_send.rs")).contains(".set_is_favourite(on, None)"), "no order of its own: the tag's order is kept as it is");
+        let rt = code(include_str!("chat_rt.rs"));
+        assert!(!rt.contains("set_is_favourite") && !rt.contains("set_tag("), "chat_rt.rs does not write itself");
+        assert!(rt.contains("ChatCommand::SetFavourite") && rt.contains("chat_send::set_favourite"), "the command is the way in");
+    }
+
+    // spec: CHAT-543
+    #[test]
+    fn chat_543_an_address_that_is_no_room_or_not_this_accounts_is_an_error_in_words_before_any_call() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().expect("a runtime");
+        let (bad, unknown) = rt.block_on(async {
+            let client = Client::builder().homeserver_url("http://127.0.0.1:9").build().await.expect("a client without a session");
+            (set_favourite(&client, "not a room", true).await.unwrap_err(), set_favourite(&client, "!nope:example.org", true).await.unwrap_err())
+        });
+        assert_eq!(bad, "This is not the address of a room.");
+        assert_eq!(unknown, "This room is not known to this account.");
     }
 
     // spec: CHAT-530

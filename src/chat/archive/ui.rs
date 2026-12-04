@@ -200,10 +200,38 @@ pub enum Menu {
     ToggleSearch,
     /// the room's notification mode (CHAT-530)
     Notify(NotifyMode),
+    /// mark the room as a favourite (true) or take the mark off (CHAT-543)
+    Favourite(bool),
 }
 
-/// The ⋯ menu of a room's header: with the room's notification mode (CHAT-530) and the mode that is being saved, if any.
-pub fn room_menu(ui: &mut Ui, auto_on: bool, notify: (NotifyMode, Option<NotifyMode>), rects: &mut Vec<(String, Rect)>) -> Option<Menu> {
+/// Whether a room is a favourite and whether that is being saved (CHAT-543). A space has none: its menus show no entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Favourite {
+    pub on: bool,
+    pub saving: bool,
+}
+
+/// The favourite entry of a menu (CHAT-543): "Add to favourites", or "Remove from favourites" when the room is one, and
+/// "Saving…" instead of a second click while the change is on its way. Returns what was picked now (the new state).
+fn favourite_item(ui: &mut Ui, f: Favourite, place: &str, rects: &mut Vec<(String, Rect)>) -> Option<bool> {
+    let mut picked = None;
+    ui.separator();
+    let r = crate::clickable::pointer(ui.add_enabled(!f.saving, egui::Button::new(if f.on { "Remove from favourites" } else { "Add to favourites" })));
+    rects.push((format!("fav:{place}"), r.rect));
+    if r.clicked() {
+        picked = Some(!f.on);
+        ui.close();
+    }
+    if f.saving {
+        let r = ui.label(muted("Saving…"));
+        rects.push((format!("fav-saving:{place}"), r.rect));
+    }
+    picked
+}
+
+/// The ⋯ menu of a room's header: with the room's notification mode (CHAT-530) and the mode that is being saved, if any, and
+/// the favourite mark (CHAT-543; None for a space).
+pub fn room_menu(ui: &mut Ui, auto_on: bool, notify: (NotifyMode, Option<NotifyMode>), favourite: Option<Favourite>, rects: &mut Vec<(String, Rect)>) -> Option<Menu> {
     let mut out = None;
     let r = ui.menu_button(RichText::new("⋯").size(16.0).color(theme::palette().muted), |ui| {
         let auto = crate::clickable::pointer(ui.button(if auto_on { "✓ Archive this room automatically" } else { "Archive this room automatically" }));
@@ -220,6 +248,9 @@ pub fn room_menu(ui: &mut Ui, auto_on: bool, notify: (NotifyMode, Option<NotifyM
         }
         if let Some(mode) = notify_ui::items(ui, notify.0, notify.1, "menu", rects) {
             out = Some(Menu::Notify(mode));
+        }
+        if let Some(on) = favourite.and_then(|f| favourite_item(ui, f, "menu", rects)) {
+            out = Some(Menu::Favourite(on));
         }
     });
     rects.push(("room-menu".into(), r.response.rect));
@@ -239,6 +270,8 @@ pub struct ListFacts {
     /// the room's notification mode, and the one that is being saved (CHAT-530)
     pub notify: NotifyMode,
     pub saving: Option<NotifyMode>,
+    /// the favourite mark (CHAT-543); None for a space
+    pub favourite: Option<Favourite>,
 }
 
 /// What the room's right-click menu in a list asked for (CHAT-461).
@@ -250,6 +283,8 @@ pub enum ListMenu {
     OpenFolder,
     Settings,
     Notify(NotifyMode),
+    /// mark as a favourite (true) or take the mark off (CHAT-543)
+    Favourite(bool),
 }
 
 /// The right-click menu of a room in the room list, in the tab and in the sidebar (CHAT-461): the entries of the
@@ -284,6 +319,9 @@ pub fn list_menu(ui: &mut Ui, f: &ListFacts, room: &str, rects: &mut Vec<(String
     entry(ui, "ctx-settings", "Archive settings…".into(), ListMenu::Settings);
     if let Some(mode) = notify_ui::items(ui, f.notify, f.saving, room, rects) {
         out = Some(ListMenu::Notify(mode));
+    }
+    if let Some(on) = f.favourite.and_then(|fav| favourite_item(ui, fav, room, rects)) {
+        out = Some(ListMenu::Favourite(on));
     }
     out
 }
