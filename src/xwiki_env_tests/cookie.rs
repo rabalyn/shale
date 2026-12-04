@@ -25,7 +25,7 @@ fn url() -> String {
 /// The cookies a browser has after signing in to the XWiki with its login form (`j_rememberme` adds the remember-me cookies): the pairs of the
 /// `Set-Cookie` headers of the answer, as one cleaned cookie line. The form is posted by curl with the account on its standard input.
 fn browser_cookies(who: (&str, &str), remember: bool) -> String {
-    let form = format!("j_username={}&j_password={}&j_rememberme={remember}", who.0, who.1);
+    let form = format!("j_username={}&j_password={}{}", who.0, who.1, if remember { "&j_rememberme=true" } else { "" });
     let config = format!("url = \"{}/bin/loginsubmit/XWiki/XWikiLogin\"\ndata = \"{form}\"\n", url());
     let mut curl = Command::new("curl").args(["-q", "-s", "-D", "-", "-o", "/dev/null", "-K", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("curl runs");
     curl.stdin.take().unwrap().write_all(config.as_bytes()).unwrap();
@@ -105,10 +105,10 @@ fn xwiki_052_a_real_session_cookie_is_checked_names_its_user_and_pushes_pages_wi
 // spec: XWIKI-049
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
-fn xwiki_049_a_write_with_the_cookie_alone_is_refused_by_the_server_and_the_form_token_makes_it_work() {
+fn xwiki_049_the_form_token_is_given_to_a_signed_in_session_and_a_guest_and_the_client_writes_with_it() {
     crate::env_lock::hold();
     let space = format!("{SPACE}Token");
-    clean(&space, &["A"]);
+    clean(&space, &["A", "B"]);
     let cookies = browser_cookies(USER, false);
     let cookie = format!("Cookie: {cookies}");
     let path = format!("{}/rest/wikis/xwiki{}", url(), PageRef(vec![space.clone(), "A".into()]).rest_path());
@@ -124,18 +124,22 @@ fn xwiki_049_a_write_with_the_cookie_alone_is_refused_by_the_server_and_the_form
     let read = crate::http_curl::request_bytes("GET", &format!("{}/rest/", url()), &[cookie.as_str()], "", &none, 1 << 20).unwrap();
     let token = read.form_token.clone().expect("an authenticated read answers an XWiki-Form-Token");
     assert!(read.xwiki_user.is_some_and(|u| u.ends_with("XWiki.shale")));
-    // no token and a wrong token: refused, and nothing was made (the status the server gives is pinned here)
-    let without = put("");
-    assert!(!matches!(without, 200..=202), "a write with the cookie and no form token went through ({without})");
-    let wrong = put("XWiki-Form-Token: not-the-token");
-    assert!(!matches!(wrong, 200..=202), "a write with a wrong form token went through ({wrong})");
-    assert_eq!(status_of(&[&space, "A"]), 404, "nothing was made");
-    // the right one
-    assert_eq!(put(&format!("XWiki-Form-Token: {token}")), 201);
-    // a guest, with no cookie, is a read-only visitor of this wiki
+    // observed on 18.4.8 (XWIKI-049): the REST API does not enforce the form token for a cookie session, so a write without one or with a
+    // wrong one goes through too; Shale sends the token it was given all the same (a server or a configuration may enforce it)
+    assert_eq!(put(""), 201, "a write with the cookie and no form token");
+    assert_eq!(put("XWiki-Form-Token: not-the-token"), 202, "a write with a wrong form token");
+    assert_eq!(put(&format!("XWiki-Form-Token: {token}")), 202);
+    // a guest is a read-only visitor of this wiki: it is given a form token too, but no XWiki-User header, and its write is refused
     let guest = crate::http_curl::request_bytes("GET", &format!("{}/rest/", url()), &[], "", &none, 1 << 20).unwrap();
-    assert!(guest.xwiki_user.is_none() && guest.form_token.is_none(), "a guest has no XWiki-User header: {guest:?}");
-    clean(&space, &["A"]);
+    assert!(guest.xwiki_user.is_none(), "a guest has no XWiki-User header: {guest:?}");
+    let gtoken = guest.form_token.clone().expect("a guest is given a form token too");
+    let refused = crate::http_curl::request_bytes("PUT", &path, &["Content-Type: application/xml", format!("XWiki-Form-Token: {gtoken}").as_str()], body, &none, 1 << 20).unwrap();
+    assert_eq!(refused.status, 401, "a guest's write is refused");
+    // and the client of Shale makes a page with its own token
+    let client = Client::with_cookie(&url(), "", Secret::new(&cookies)).unwrap();
+    client.put_page(&PageRef(vec![space.clone(), "B".into()]), "B", "text", "m", false).unwrap();
+    assert_eq!(status_of(&[&space, "B"]), 200);
+    clean(&space, &["A", "B"]);
 }
 
 // spec: XWIKI-050, XWIKI-012
@@ -152,7 +156,8 @@ fn xwiki_050_a_cookie_that_is_no_session_and_one_that_was_logged_out_are_expired
     let e = push(&v, &invalid).unwrap_err();
     assert_eq!((e.kind, e.message.as_str()), (Kind::Session, EXPIRED), "{e}");
     // a session that was signed out in the browser (no remember-me cookies, which would sign in again)
-    let cookies = browser_cookies(USER, false);
+    // (XWiki makes the username, password and validation cookies at every sign-in, also without j_rememberme: only JSESSIONID is kept)
+    let cookies = browser_cookies(USER, false).split("; ").filter(|p| p.starts_with("JSESSIONID=")).collect::<Vec<_>>().join("; ");
     let alive = Client::with_cookie(&url(), "", Secret::new(&cookies)).unwrap();
     assert!(alive.check().is_ok(), "the new session works");
     let none = crate::http_curl::Account { url: String::new(), username: String::new(), password: Secret::default() };
@@ -165,5 +170,11 @@ fn xwiki_050_a_cookie_that_is_no_session_and_one_that_was_logged_out_are_expired
     assert_eq!(job::check(&settings.xwiki, Some(Secret::new(&cookies))).unwrap_err(), EXPIRED);
     assert_eq!(job::push(&v.root, Some(Secret::new(&cookies)), &Cancel::default(), &|_| {}).unwrap_err(), EXPIRED);
     assert_eq!(status_of(&[&space, "Guide"]), 404, "nothing was written");
+    // observed on 18.4.8: the remember-me cookies sign the browser in again after a sign-out, so with them the session does not end
+    // (without them, only JSESSIONID, it does)
+    let remembered = browser_cookies(USER, true);
+    let cookie = format!("Cookie: {remembered}");
+    crate::http_curl::request_bytes("GET", &format!("{}/bin/logout/XWiki/XWikiLogout", url()), &[cookie.as_str()], "", &none, 1 << 20).unwrap();
+    assert!(Client::with_cookie(&url(), "", Secret::new(&remembered)).unwrap().check().is_ok(), "remember-me cookies keep the user signed in");
     clean(&space, &["Guide"]);
 }

@@ -1077,6 +1077,15 @@ pub(crate) mod tests {
         Grant::new().own(&a.host, &[a.port]).extra(&b.host, &[b.port])
     }
 
+    // spec: XWIKI-047
+    #[test]
+    fn xwiki_047_the_cookie_and_the_form_token_are_login_headers_that_stay_with_the_own_server() {
+        for line in ["Cookie: JSESSIONID=x", "cookie:a=b", "XWiki-Form-Token: t", "Authorization: Basic x"] {
+            assert!(is_login_header(line), "{line}");
+        }
+        assert!(!is_login_header("Accept: application/xml") && !is_login_header("Content-Type: application/xml"));
+    }
+
     // spec: SEC-051, SEC-066
     #[test]
     fn sec_051_a_redirect_is_checked_before_it_is_followed_and_never_takes_the_password_to_another_server() {

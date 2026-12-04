@@ -288,5 +288,8 @@ What to know:
 - **The session ends**: after a while the wiki signs you out (hours to days, the wiki decides). A check or a push then says
   *"The XWiki session has expired: sign in again in the browser and paste the new cookie"* and writes nothing. Sign in in the
   browser again and paste the new cookie.
+- **Remember-me cookies keep you signed in**: when `username`, `password`, `validation` and `rememberme` are pasted too, the wiki signs
+  Shale in again even after you sign out in the browser, until those cookies run out (about two weeks on a default XWiki). Paste only
+  `JSESSIONID` if you want a session that ends when the wiki or you end it.
 - **Treat the cookie like a password for the wiki**: anyone who has it can read and write in the wiki as you until the session
   ends (it is not your company password and opens nothing else). Share it with nobody and do not paste it into chats or tickets.
