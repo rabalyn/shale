@@ -36,7 +36,7 @@ pub(crate) const ACCOUNT: &str = "Work";
 pub(crate) const FOLDER: &str = "Zammad-Tickets";
 
 /// The timing of the tests of the units, with a heartbeat that a run behind a real connection cannot trip.
-fn patient() -> Timing {
+pub(crate) fn patient() -> Timing {
     Timing { heartbeat: Duration::from_secs(1), heartbeat_timeout: Duration::from_secs(60), ..quick() }
 }
 
@@ -44,8 +44,8 @@ fn patient() -> Timing {
 const MY_EDIT: &str = " (my edit ";
 
 /// Launches the add-on of the crate inside this process.
-struct InProcess {
-    data_root: PathBuf,
+pub(crate) struct InProcess {
+    pub(crate) data_root: PathBuf,
 }
 
 impl Launchers for InProcess {
@@ -238,7 +238,7 @@ fn shale_addon_zammad_version() -> String {
     toml::from_str::<shale_source_protocol::Manifest>(shale_addon_zammad::MANIFEST).expect("the manifest of the add-on reads").version
 }
 
-fn has_id(text: &str, id: u64) -> bool {
+pub(crate) fn has_id(text: &str, id: u64) -> bool {
     text.lines().take(40).any(|l| l == format!("zammad-id: {id}"))
 }
 
