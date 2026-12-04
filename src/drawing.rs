@@ -544,8 +544,7 @@ pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, d
             if pts.len() < 2 {
                 return;
             }
-            let closed_fill = e.kind == "line" && pts.len() > 3 && (pts[0] - pts[pts.len() - 1]).length() < 1.0;
-            if closed_fill {
+            if is_closed_line(e) {
                 if let Some(bg) = col(&e.background_color) {
                     out.push(Shape::convex_polygon(to_s(pts.clone()), bg, Stroke::NONE));
                 }
@@ -1370,12 +1369,12 @@ impl DrawingDoc {
                 let fid = font_id_for(font_family_of(&e), size);
                 let color = parse_color(&e.stroke_color).map(|c| if dark { dark_variant(c) } else { c }).unwrap_or(Color32::GRAY);
                 let galley = ui.painter().layout_no_wrap(format!("{}WW", self.text_buf), fid.clone(), color);
-                let container = container_of(&e).and_then(|c| self.scene.elements.iter().find(|x| x.id == c).map(|x| x.bounds()));
+                let container = container_of(&e).and_then(|c| self.scene.elements.iter().find(|x| x.id == c).map(|x| (x.bounds(), label_center(x))));
                 let (r, align) = match container {
-                    Some(cb) => {
+                    Some((cb, centre)) => {
                         let cr = Rect::from_min_max(view.to_screen(cb.min), view.to_screen(cb.max));
                         let h = (galley.size().y.max(size * 1.3) + 6.0).min(cr.height().max(size * 1.4));
-                        (Rect::from_center_size(cr.center(), Vec2::new((cr.width() - 8.0).max(60.0), h)), egui::Align::Center)
+                        (Rect::from_center_size(view.to_screen(centre), Vec2::new((cr.width() - 8.0).max(60.0), h)), egui::Align::Center)
                     }
                     None => {
                         let pos = view.to_screen(Pos2::new(e.x as f32, e.y as f32));
@@ -1864,7 +1863,7 @@ impl DrawingDoc {
             Tool::Text => self.start_text(wp, hit_text),
             Tool::Select if double => {
                 let free_text = hit_text.clone().filter(|id| self.scene.live().any(|e| e.id == *id && container_of(e).is_none()));
-                // a label (inside a shape or beside an arrow's line) edits the label of its container
+                // a label (inside a shape or on a line or arrow) edits the label of its container
                 let labelled = hit_text.and_then(|id| self.scene.live().find(|e| e.id == id).and_then(container_of)).filter(|c| self.scene.live().any(|e| e.id == *c && is_labelable(e)));
                 let shape = labelled.or_else(|| self.topmost_hit(wp, tol).filter(|id| self.scene.live().any(|e| e.id == *id && is_labelable(e))));
                 match (free_text, shape) {

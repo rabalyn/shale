@@ -844,7 +844,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - The style panel sets stroke and fill colours, fill style, stroke width, outline pattern,
   sloppiness, corners, label font, size, colour, background and alignment, opacity, and the
   order of shapes.
-- Double-click a shape or an arrow to label it (Enter does the same for the selected one); an arrow's label rides along in the middle of the arrow when it moves. Arrows snap to shapes and follow them when shapes move.
+- Double-click a shape, line or arrow to label it (Enter does the same for the selected one); the label of a line or arrow rides along in the middle of it when it moves. Lines and arrows snap to shapes and follow them when shapes move.
   Hold Shift to keep lines at 45° steps.
 - Select several shapes (Shift+click or a frame around them) and the whole selection gets one resize
   box: drag a corner to scale every shape, line, arrow, scribble and free text in it from the
@@ -1722,6 +1722,14 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   focused); a new message of an open room that notifies is announced by the notification center (CHAT-176: the
   room and the sender, never the text; a click opens the room scrolled to the message; Settings →
   Notifications → Chat messages).
+- **Unread and Favourites groups** (CHAT-541 to CHAT-545, #1043): the room list (the Chat tab and the sidebar's Chat pane)
+  starts with **Unread** (rooms and direct messages that are not muted and whose badge counts something) and **Favourites**
+  (those with Matrix's `m.favourite` tag, not in Unread), above the spaces, direct messages and other rooms. A room is shown
+  once; the group headings carry the badges of the rooms they show, so the account's count is unchanged; the search filters
+  both groups. **Add to favourites** / **Remove from favourites** in the room's **⋯** menu and the list's context menu (not for
+  a space) write the tag (`Room::set_is_favourite`, `matrix/chat_send.rs`, reached only through `ChatCommand::SetFavourite`,
+  CHAT-501); the entry says "Saving…" until the room list reports the tag, and a failure says why. A tag set in another
+  client reaches the list by the sync.
 - **Change a room's notification mode** (CHAT-530, CHAT-174, #800): the **⋯** menu of a room's header and the room
   list's context menu have **Notifications** with *All messages*, *Mentions and keywords only* and *Mute*, the current
   one ticked. A pick writes the account's push rule for that room (the one write of the chat so far:
@@ -1729,7 +1737,7 @@ TU Darmstadt (`matrix.tu-darmstadt.de`, login through `login.tu-darmstadt.de`): 
   until the settings subscription reports the mode; a failure says why and changes nothing. No keyword or global rule
   is touched.
 - The **Chat** view is laid out like a chat app: the rooms of every account on the left (spaces with their
-  rooms, then direct messages, then the other rooms, with unread counts; a resizable panel that scrolls), the
+  rooms, then direct messages, then the other rooms, with unread counts, and the Unread and Favourites groups above them; a resizable panel that scrolls), the
   chosen room on the right with its name, topic and "Encrypted", the connection ("Up to date", "Sync problem: …")
   and what the device still needs ("This device is not verified"). A click on a room shows it in the same tab;
   Shift or middle click opens a tab of its own. A **filter** field above the list narrows the rooms by name

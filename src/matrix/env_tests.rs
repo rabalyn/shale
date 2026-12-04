@@ -513,6 +513,7 @@ impl Watch {
             },
             ChatUpdate::Error(e) => self.errors.push(e),
             ChatUpdate::NotifyModeFailed { room, why } => self.errors.push(format!("{room}: {why}")),
+            ChatUpdate::FavouriteFailed { room, why } => self.errors.push(format!("{room}: {why}")),
             ChatUpdate::NotSent { room, why, .. } => self.errors.push(format!("{room}: {why}")),
             ChatUpdate::NotSentIn { timeline, why, .. } => self.errors.push(format!("{}: {why}", timeline.room)),
             ChatUpdate::EditNotSent { timeline, why, .. } => self.errors.push(format!("{}: {why}", timeline.room)),
@@ -680,6 +681,59 @@ fn matrix_env_send_alice_mutes_and_unmutes_a_room_and_the_push_rule_and_the_room
     signed.watch(&mut w, "the failure", |w| !w.errors.is_empty());
     assert!(w.errors[0].contains("This is not the address of a room."), "{:?}", w.errors);
     assert_eq!(w.rooms.get(&room).map(|r| r.notify), Some(NotifyMode::Mentions), "set back");
+    signed.sign_out(&alice.id);
+}
+
+/// Does the server's account data of the account for this room have the `m.favourite` tag (CHAT-543)? The server's truth, read by a
+/// bare client that holds the account's session: no tag event at all, or one without that tag, is "no".
+async fn favourite_on_server(client: &matrix_sdk::Client, user: &str, room: &str) -> bool {
+    use matrix_sdk::ruma::api::client::config::get_room_account_data::v3::Request;
+    use matrix_sdk::ruma::events::RoomAccountDataEventType;
+    let request = Request::new(matrix_sdk::ruma::UserId::parse(user).unwrap(), matrix_sdk::ruma::RoomId::parse(room).unwrap(), RoomAccountDataEventType::Tag);
+    match client.send(request).await {
+        Ok(answer) => serde_json::from_str::<serde_json::Value>(answer.account_data.json().get()).unwrap()["tags"].get("m.favourite").is_some(),
+        Err(_) => false,
+    }
+}
+
+// spec: CHAT-543, CHAT-542, CHAT-545
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (src/matrix/env_tests.rs)"]
+fn matrix_env_send_alice_marks_a_room_as_a_favourite_and_unmarks_it_and_the_account_data_and_the_room_list_follow() {
+    use crate::chat::ChatCommand;
+    let Some(stack) = Stack::up() else { return };
+    let Some(seed) = seed_manifest() else { return };
+    let dir = TestDir::new("matrix-env-send-favourite");
+    let mut signed = Signed::open(&dir);
+    let layout = root_of(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    // a seeded room that alice has joined (the one of the notification test), so the end state is the start state
+    let room = seed_room(&seed, "notify_mentions");
+    signed.watch(&mut w, "the seeded room and the connection", |w| w.syncing() && w.rooms.get(&room).is_some());
+    assert_eq!(w.rooms.get(&room).map(|r| r.favourite), Some(false), "the seed marks no favourite");
+    // a bare client with alice's session reads the server's account data (the tag is `m.favourite` of the room's account data)
+    let rt = runtime();
+    let session = session_of(&layout, &alice.id);
+    let client = rt.block_on(async {
+        let client = matrix_sdk::Client::builder().homeserver_url(&stack.env.homeserver).build().await.unwrap();
+        client.restore_session(session).await.unwrap();
+        client
+    });
+    assert!(!rt.block_on(favourite_on_server(&client, &alice.user_id, &room)), "not tagged at the start");
+    // each change is reported by the sync as the room list's new tag, and the server's account data has it
+    for on in [true, false] {
+        signed.chat(&alice.id, ChatCommand::SetFavourite { room: room.clone(), on });
+        signed.watch(&mut w, "the room list to report the tag", |w| w.rooms.get(&room).is_some_and(|r| r.favourite == on) || !w.errors.is_empty());
+        assert!(w.errors.is_empty(), "{:?}", w.errors);
+        assert_eq!(rt.block_on(favourite_on_server(&client, &alice.user_id, &room)), on, "the room's account data");
+    }
+    // an address that is no room is an error in words and changes nothing
+    signed.chat(&alice.id, ChatCommand::SetFavourite { room: "not a room".into(), on: true });
+    signed.watch(&mut w, "the failure", |w| !w.errors.is_empty());
+    assert!(w.errors[0].contains("This is not the address of a room."), "{:?}", w.errors);
+    assert_eq!(w.rooms.get(&room).map(|r| r.favourite), Some(false), "set back");
     signed.sign_out(&alice.id);
 }
 

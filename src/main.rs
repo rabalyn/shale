@@ -120,6 +120,7 @@ mod heading_levels_ui_tests;
 mod history;
 mod html_markdown;
 mod http_curl;
+mod http_redirect;
 mod image_cache;
 mod import;
 #[cfg(test)]
