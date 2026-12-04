@@ -10,7 +10,7 @@ use std::process::Command;
 const TRY: &str = "SHALE_SANDBOX_TRY";
 
 /// The child: does what `SHALE_SANDBOX_TRY` says (`read:<file>`, `write:<file>`, `connect:<port>`, `bigwrite:<file>`, `env:<name>`, `abstract:<name>`, `unixsock:<path>`, `reach:<path>|<path>…` (ends with a bit for each socket it
-/// connected to), `resolve:<name>`, `socketpair`, `uring`, `signal:<pid>`) and ends the
+/// connected to), `resolve:<name>`, `uid:<n>` (the user is `n`, not the unmapped 65534), `socketpair`, `uring`, `signal:<pid>`) and ends the
 /// process with 0 when it worked and 1 when it did not. Without the variable it is a test that passes.
 #[test]
 fn sec_037_child_of_the_sandbox_tests() {
@@ -22,6 +22,8 @@ fn sec_037_child_of_the_sandbox_tests() {
     }
     let worked = match kind {
         "resolve" => std::net::ToSocketAddrs::to_socket_addrs(&(arg, 80)).is_ok_and(|mut a| a.next().is_some()),
+        // SAFETY: `getuid` cannot fail
+        "uid" => unsafe { libc::getuid() == arg.parse::<libc::uid_t>().unwrap() },
         "read" => std::fs::read(arg).is_ok(),
         "list" => std::fs::read_dir(arg).is_ok(),
         "write" => std::fs::write(arg, b"x").is_ok(),
@@ -629,4 +631,69 @@ fn sec_060_ssh_reads_the_whole_system_configuration_chain_under_the_hiding_of_a_
     let out = crate::program::confined(ssh, &policy).args(["-G", "localhost"]).env("HOME", &d.dir).stdin(std::process::Stdio::null()).output().unwrap();
     assert!(out.status.success(), "ssh -G with the real /etc/ssh: {}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stdout).contains("hostname localhost"), "{}", String::from_utf8_lossy(&out.stdout));
+}
+
+const NODUMP: &str = "SHALE_SANDBOX_NODUMP";
+
+/// The not-dumpable parent (SEC-060): makes itself non-dumpable like Shale does, then starts the confined child that
+/// `SHALE_SANDBOX_NODUMP` names (`uid-hidden`: the curl policy, with the hidden roots; `uid-offline`: a policy without
+/// network or sockets; `resolve:<name>`: a lookup under the curl policy) and ends with 0 when that child worked.
+/// Without the variable it is a test that passes. It is a process of its own because `cargo test` runs the tests as
+/// threads of one process, and the dumpable flag of that process must stay as it is.
+#[test]
+fn sec_060_child_of_the_not_dumpable_tests() {
+    let Ok(mode) = std::env::var(NODUMP) else { return };
+    // SAFETY: `prctl` with `PR_SET_DUMPABLE` takes plain integers; `getuid` cannot fail
+    let uid = unsafe {
+        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+        libc::getuid()
+    };
+    use crate::sandbox::curl::{curl, Fetch};
+    let fetch = Fetch { url: "https://example.org/", follows: true, output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
+    let worked = match mode.split_once(':') {
+        Some(("resolve", name)) => attempt(&curl(&fetch), &format!("resolve:{name}")).0,
+        _ if mode == "uid-hidden" => attempt(&curl(&fetch), &format!("uid:{uid}")).0,
+        _ => attempt(&Policy::default(), &format!("uid:{uid}")).0,
+    };
+    // nothing of the start made this process dumpable: only the fresh image that confines the program is (it holds no secret)
+    // SAFETY: `prctl` with `PR_GET_DUMPABLE` takes plain integers
+    let dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
+    assert_eq!(dumpable, 0, "the not dumpable parent is still not dumpable after it started a confined program");
+    std::process::exit(i32::from(!worked));
+}
+
+/// Whether the confined child of `mode` worked under a parent that is not dumpable.
+fn not_dumpable(mode: &str) -> bool {
+    let exe = std::env::current_exe().unwrap();
+    Command::new(exe).args(["--exact", "sandbox_tests::sec_060_child_of_the_not_dumpable_tests", "--nocapture", "--test-threads=1"]).env(NODUMP, mode).output().unwrap().status.success()
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_a_confined_program_keeps_its_own_user_when_shale_is_not_dumpable() {
+    if !can_hide() {
+        return;
+    }
+    assert!(not_dumpable("uid-hidden"), "with the roots hidden the program runs as the real user, not as the unmapped 65534");
+    if can_stop_network() {
+        assert!(not_dumpable("uid-offline"), "in a network namespace of its own, too");
+    }
+}
+
+// spec: SEC-060
+#[test]
+fn sec_060_names_are_resolved_under_the_curl_policy_when_shale_is_not_dumpable() {
+    if !can_hide() {
+        return;
+    }
+    if free("resolve:localhost") {
+        assert!(not_dumpable("resolve:localhost"), "localhost is resolved: the resolver's files are there in the hidden /run");
+    } else {
+        eprintln!("skipping the lookup: this system cannot resolve localhost at all");
+    }
+    if !free("resolve:github.com") {
+        eprintln!("SKIPPED: github.com does not resolve outside the sandbox either (no network)");
+        return;
+    }
+    assert!(not_dumpable("resolve:github.com"), "a public name is resolved");
 }

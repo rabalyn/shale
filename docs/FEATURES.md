@@ -245,7 +245,7 @@ section of Settings → Keybindings that holds them.
 
 ![Moving a note into a folder](userguide/z_media/screenshots/tree-drag.png)
 
-- Back and forward with the mouse side buttons or Alt+←/→ (macOS: Cmd+[ / Cmd+]). You can sort the file list by name,
+- Back and forward with the mouse side buttons, the header buttons or Alt+←/→ (macOS: Cmd+[ / Cmd+]), also from a drawing opened out of a note, and across a switch to another tab that a link made (an already open target, or a pinned tab's new tab). You can sort the file list by name,
   date modified or date created.
 
 ![Suggestions while typing](userguide/z_media/screenshots/link-suggestions.png)
@@ -1150,7 +1150,8 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   the server (it does not even mark mail as read). Only your own actions are written back: mark
   read or unread, flag, move to another folder, delete (to Trash) and, inside Trash, delete
   forever. Passwords are checked over a TLS connection with the system's certificate store; there
-  is no unencrypted option.
+  is no unencrypted option. The connection prefers the post-quantum hybrid key exchange
+  X25519MLKEM768 and falls back to X25519 for servers that lack it.
 - **No HTML, no tracking.** The message text comes from the plain text part, or from the HTML
   turned into text. Nothing is rendered, no pictures are fetched, no scripts run. An attachment
   is opened from a private temporary copy through your default program (documents, pictures,
