@@ -4,7 +4,7 @@
 # there and pushes `main` only when all of them pass. One landing at a time: a lock in the git
 # folder makes a second `land.sh` (another agent) wait.
 #
-#   scripts/land.sh [--release] [--no-env-tests] [--fail-fast] <branch>…
+#   scripts/land.sh [--release] [--no-env-tests] [--fail-fast] [--recheck] <branch>…
 #   scripts/land.sh --check-only [--release] [--no-env-tests] [--fail-fast] <branch>
 #   scripts/land.sh --rerun-failed [--no-env-tests] <branch>
 #
@@ -24,12 +24,24 @@
 # podman suites of `failed-suites.txt`, then updates the files; other failed steps (fmt, clippy, …) are
 # listed, not run again: fix them and run --check-only. It needs the record of the same branch.
 #
+# The same tree is not checked twice (FORGE-034, #1047): a passing --check-only (and a --rerun-failed of the same merged tree after which
+# no failure is recorded any more) appends the merged tree's hash, its flags (--release, env tests) and the time to
+# `<git dir>/land/passed-trees.tsv` (last 50 lines). A landing whose merge has the same tree, flags at least as strict and a
+# record younger than LAND_PASSED_MAX_AGE seconds (default 43200, 12 h: some tests depend on the date) skips the checks, says so
+# and still makes the lines-of-code report, merges and pushes. --recheck runs the checks anyway.
+#
+# The real-server suites run beside the other checks (FORGE-035, #1047): once the nextest step passed, `env-tests.sh run` starts in
+# the background (output only in its step log, printed whole at the end) while the foreground runs the guide check, the
+# clippy variants (with their own target folder LAND_LINT_TARGET_DIR, default `<git dir>/land/target-lint`), the cross-check and
+# the benchmark tests. Only when MemAvailable is at least LAND_OVERLAP_MIN_MEM_GIB GiB (default 12); LAND_OVERLAP=no runs them
+# at the end as before. --fail-fast or an interrupt stops the background job with TERM.
+#
 # A branch is a local branch if one has the name, else `origin/<branch>`, else any commit.
 # The checks: every new commit names an issue (FORGE-008), a changed or removed property test changes
 # its spec row too or a commit says `rule-unchanged: ID why` (DEV-043), no added `.rs` line matches a failing evasion pattern
 # (`.ok();`, `cfg!(test)`, `#[allow(`, `#[coverage(off)]`, a bare `#[ignore]`) without a `pattern-ok: reason` comment or commit line
 # (DEV-060; `let _ =` and `_ =>` are only listed for review), `cargo fmt --check` (also of `tools/matrix-seed`, whose clippy runs when the change touches it), clippy with
-# `-D warnings` for Linux (also with `--features bench` and without the default feature `matrix`), and for macOS and Windows (`scripts/cross-check.sh`), the Word schemas of the docx tests fetched into their cache (`scripts/validate-docx.sh --fetch`, DEV-036), `cargo nextest run --locked --no-fail-fast` (#451; cargo-nextest is required, a landing without it stops at the start; `--test-threads` from RUST_TEST_THREADS or the cargo config's [env], because nextest does not read it itself; also `cargo test --features bench bench::` when the change touches the harness or the build, `scripts/bench-tests-wanted.sh` (BUILD-035, #449), or with --release, and also `cargo test --release` with --release, CHAT-008), and the real-server
+# `-D warnings` for Linux (also with `--features bench` and without the default feature `matrix`), and for macOS and Windows (`scripts/cross-check.sh`), the Word schemas of the docx tests fetched into their cache (`scripts/validate-docx.sh --fetch`, DEV-036), `cargo nextest run --locked --no-fail-fast` (#451; cargo-nextest is required, a landing without it stops at the start; `--test-threads` from RUST_TEST_THREADS or the cargo config's [env], because nextest does not read it itself; also `cargo test --features bench bench::` when the change touches the harness or its features, `scripts/bench-tests-wanted.sh` (BUILD-035, #449, #1047), or with --release, and also `cargo test --release` with --release, CHAT-008), and the real-server
 # suites of tests/caldav-env, tests/mail-env, tests/forgejo-env and tests/zammad-env, the LuaLaTeX suite of tests/tex-env, the Playwright suite of the browser extension (tests/ext-env, no network at test time) and the suite `matrix_env` against the
 # Matrix test stack on the homelab (CHAT-240; no podman stack, the LAN and ~/.config/shale-test/matrix-env.env), each only when the
 # change touches its code or environment (`.forgejo/scripts/env-tests.sh suites`, #447); --no-env-tests skips them and
@@ -54,6 +66,8 @@
 # what changed. Environment, for the test of this script: LAND_REMOTE (default origin),
 # LAND_CHECK_CMD (a shell command run in the worktree instead of the checks above; the user's-folders check still follows),
 # LAND_ENV_TESTS_SH (the script `run` of the podman suites, default .forgejo/scripts/env-tests.sh; the test of --rerun-failed),
+# LAND_ENV_SUITES (a suite list: with LAND_CHECK_CMD, `$LAND_ENV_TESTS_SH run` runs with it as the real-server suites, started in the
+# background before the check lines like the real ones; the test of FORGE-035),
 # LAND_REPORT_CMD (a shell command run in the worktree instead of the report command of DEV-045),
 # SHALE_LAND_LOCK_HELD=<pid of the parent> (the parent holds the lock already: release scripts).
 #
@@ -71,12 +85,14 @@ LAND_SCRIPTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 RELEASE=no
 ENV_TESTS=yes
 MODE=land
+RECHECK=no
 KEEP_GOING=yes
 BRANCHES=()
 for a in "$@"; do
   case $a in
     --release) RELEASE=yes ;;
     --no-env-tests) ENV_TESTS=no ;;
+    --recheck) RECHECK=yes ;;
     --check-only) MODE=check ;;
     --rerun-failed) MODE=rerun ;;
     --keep-going) KEEP_GOING=yes ;;
@@ -87,7 +103,7 @@ for a in "$@"; do
   esac
 done
 if [ ${#BRANCHES[@]} -eq 0 ]; then
-  echo "usage: scripts/land.sh [--release] [--no-env-tests] [--fail-fast] <branch>…" >&2
+  echo "usage: scripts/land.sh [--release] [--no-env-tests] [--fail-fast] [--recheck] <branch>…" >&2
   echo "       scripts/land.sh --check-only [--release] [--no-env-tests] <branch>" >&2
   echo "       scripts/land.sh --rerun-failed [--no-env-tests] <branch>" >&2
   exit 2
@@ -119,6 +135,8 @@ LOGS="$HOME_DIR/${P}logs"
 FAILED_TESTS="$HOME_DIR/failed-tests.txt"
 FAILED_SUITES="$HOME_DIR/failed-suites.txt"
 FAILED_STEPS="$HOME_DIR/failed-steps.txt"
+PASSED_TREES="$HOME_DIR/passed-trees.tsv"
+LAST_CHECK="$HOME_DIR/last-check.tsv"
 ENV_TESTS_SH=${LAND_ENV_TESTS_SH:-.forgejo/scripts/env-tests.sh}
 export CARGO_TARGET_DIR="${LAND_TARGET_DIR:-$HOME_DIR/target}"
 
@@ -230,6 +248,11 @@ on_exit() {
 }
 trap on_exit EXIT
 
+# The log file of the next step $1 in $LOGS: numbered by the files there.
+step_log_path() {
+  printf '%s/%s-%s.log' "$LOGS" "$(printf '%02d' $(($(ls "$LOGS" 2>/dev/null | wc -l) + 1)))" "$(printf '%s' "$1" | tr -c 'A-Za-z0-9' '-' | cut -c1-50)"
+}
+
 # One check: its name, then the command. Its output goes to the screen and to a log file of its
 # own in $LOGS (the summary of failures names it, FORGE-024). A failing one is reported with its
 # name. Every step returns its own status, so this holds without `set -e`, which bash ignores in a
@@ -237,7 +260,7 @@ trap on_exit EXIT
 step() {
   local name=$1 t0 rc=0 log
   shift
-  log="$LOGS/$(printf '%02d' $(($(ls "$LOGS" 2>/dev/null | wc -l) + 1)))-$(printf '%s' "$name" | tr -c 'A-Za-z0-9' '-' | cut -c1-50).log"
+  log=$(step_log_path "$name")
   echo "-- $name"
   t0=$(date +%s)
   write_current "$name" "$t0"
@@ -323,14 +346,121 @@ drop_test_homes() {
   sh "$LAND_SCRIPTS/clean-test-homes.sh" --grace 0 --newer "$XDG_SANDBOX/started" "${TMPDIR:-/tmp}"
 }
 
+# The real-server suites beside the other checks (FORGE-035, #1047). SUITES_CMD is their command (set by run_checks_list when they
+# are wanted), SUITES_STATE says where they are: none (not wanted), pending (not started yet), started (in the background,
+# SUITES_PID, output only in SUITES_LOG), late (to run at the end, in the foreground), done.
+SUITES_CMD=()
+SUITES_STATE=none
+SUITES_PID=""
+SUITES_LOG=""
+SUITES_T0=0
+SUITES_NAME="real-server suites (podman)"
+
+# Whether the suites may run beside the other checks: LAND_OVERLAP=no says no, and so does less than
+# LAND_OVERLAP_MIN_MEM_GIB (12) of MemAvailable. No /proc/meminfo: allowed. Prints the reason when not.
+overlap_reason() {
+  local kb need=${LAND_OVERLAP_MIN_MEM_GIB:-12}
+  if [ "${LAND_OVERLAP:-yes}" = no ]; then echo "LAND_OVERLAP=no"; return 1; fi
+  [ -r /proc/meminfo ] || return 0
+  kb=$(awk '/^MemAvailable:/ { print $2; exit }' /proc/meminfo 2>/dev/null || true)
+  case $kb in ''|*[!0-9]*) return 0 ;; esac
+  if ! awk -v kb="$kb" -v g="$need" 'BEGIN { exit !(kb >= g * 1048576) }'; then
+    echo "only $((kb / 1048576)) GiB of memory available, LAND_OVERLAP_MIN_MEM_GIB=$need"
+    return 1
+  fi
+}
+
+# Starts the command in the background: its output goes only to its step log (nothing on the screen); stdin and the landing lock are closed.
+suites_start_bg() {
+  SUITES_LOG=$(step_log_path "$SUITES_NAME")
+  : > "$SUITES_LOG"
+  SUITES_T0=$(date +%s)
+  echo "-- $SUITES_NAME: started in the background (FORGE-035), log $SUITES_LOG"
+  "$@" < /dev/null > "$SUITES_LOG" 2>&1 9>&- &
+  SUITES_PID=$!
+  SUITES_STATE=started
+}
+
+# Waits for the background job (`stop` as the argument: sends it TERM first), prints its log in one piece and records its step like
+# `step` does. Returns its status. Without a job it does nothing.
+suites_wait_bg() {
+  local rc=0 pid=$SUITES_PID
+  [ -n "$pid" ] || return 0
+  SUITES_PID=""
+  SUITES_STATE="done"
+  if [ "${1:-}" = stop ]; then kill -TERM "$pid" 2>/dev/null || true; fi
+  wait "$pid" 2>/dev/null || rc=$?
+  cat "$SUITES_LOG"
+  { printf '%s\t%s\t%s\t%s\n' "$SUITES_NAME" "$(($(date +%s) - SUITES_T0))" "$rc" "$SUITES_LOG" >> "$STEPS"; } 2>/dev/null || true
+  if [ "$rc" != 0 ]; then
+    echo "land.sh: check failed: $SUITES_NAME" >&2
+    return 1
+  fi
+}
+
+# Called once the tests are compiled and passed (or at the start in the test of this script): starts the suites when they are
+# wanted and memory allows, else says why they run at the end.
+suites_maybe_start() {
+  local reason
+  [ "$SUITES_STATE" = pending ] || return 0
+  if reason=$(overlap_reason); then
+    suites_start_bg "${SUITES_CMD[@]}"
+  else
+    echo "-- $SUITES_NAME: run after the other checks ($reason)"
+    SUITES_STATE=late
+  fi
+}
+
+# At the end of the list: a job still running is waited for, one never started (the tests failed) runs now.
+suites_finish() {
+  if [ "$SUITES_STATE" = pending ]; then
+    echo "-- $SUITES_NAME: run after the other checks (the tests did not pass)"
+    SUITES_STATE=late
+  fi
+  if [ "$SUITES_STATE" = started ]; then
+    suites_wait_bg || { ANY_FAILED=yes; [ "$KEEP_GOING" = yes ]; return; }
+  elif [ "$SUITES_STATE" = late ]; then
+    SUITES_STATE="done"
+    s "$SUITES_NAME" "${SUITES_CMD[@]}" || return 1
+  fi
+}
+
+# The clippy variants and the cross-check use a target folder of their own, so they never hold cargo's lock on the build folder
+# that the suites' `cargo test` needs.
+lint_cargo() {
+  env CARGO_TARGET_DIR="${LAND_LINT_TARGET_DIR:-$HOME_DIR/target-lint}" "$@"
+}
+
+# The checks of FORGE-011 on the merged tree in the current folder; when the list ended early (--fail-fast) or land.sh is
+# interrupted, the background job of the suites is stopped (FORGE-035): it never keeps running.
+run_checks() {
+  local rc=0
+  SUITES_CMD=()
+  SUITES_STATE=none
+  SUITES_PID=""
+  trap 'suites_wait_bg stop >/dev/null 2>&1 || true' EXIT
+  trap 'suites_wait_bg stop >/dev/null 2>&1 || true; exit 130' INT TERM
+  run_checks_list "$1" || rc=1
+  suites_wait_bg stop || true
+  trap - EXIT INT TERM
+  return $rc
+}
+
 # The checks of FORGE-011 on the merged tree in the current folder. LAND_CHECK_CMD replaces them
 # with its lines, each one a step run by `sh -c` (the test of this script).
-run_checks() {
-  local base=$1 line
+run_checks_list() {
+  local base=$1 line nextest_ok=no env_suites install_tests import_tests
   if [ -n "${LAND_CHECK_CMD:-}" ]; then
+    # LAND_ENV_SUITES: the test hook of the suites beside the checks (FORGE-035), started before the check lines
+    if [ -n "${LAND_ENV_SUITES:-}" ] && [ "$ENV_TESTS" = yes ]; then
+      SUITES_CMD=(env SHALE_ENV_TESTS_SUITES="$LAND_ENV_SUITES" sh "$ENV_TESTS_SH" run)
+      SUITES_STATE=pending
+      suites_maybe_start
+    fi
     while IFS= read -r line; do
       s "$line" sh -c "$line" || return 1
     done <<< "$LAND_CHECK_CMD"
+    suites_finish || return 1
     return 0
   fi
   s "commits name an issue (FORGE-008)" sh .forgejo/scripts/check-commit-issues.sh "$base" HEAD || return 1
@@ -340,37 +470,11 @@ run_checks() {
   # the Matrix seeding tool is a crate of its own (tools/matrix-seed, not a workspace member): its format always, its clippy
   # (a build of the whole SDK) only when the change touches it
   s "cargo fmt --check (tools/matrix-seed)" cargo fmt --check --manifest-path tools/matrix-seed/Cargo.toml || return 1
-  if git diff --name-only "$base" HEAD | command grep -q '^tools/matrix-seed/'; then
-    s "cargo clippy (tools/matrix-seed)" cargo clippy -q --all-targets --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir "${SHALE_MATRIX_SEED_TARGET:-$HOME/.cache/shale-test/matrix-seed-target}" -- -D warnings || return 1
-  fi
-  s "cargo clippy" cargo clippy -q --all-targets --locked -- -D warnings || return 1
-  # the benchmark harness is a cargo feature that no shipped build has: it must not rot (BUILD-035)
-  s "cargo clippy --features bench" cargo clippy -q --all-targets --locked --features bench -- -D warnings || return 1
-  # the Matrix client is a default cargo feature: the build without it must keep compiling (CHAT-008)
-  s "cargo clippy --no-default-features --features typst" cargo clippy -q --all-targets --locked --no-default-features --features typst -- -D warnings || return 1
-  # code used only from Linux-only `cfg` code is dead on macOS and Windows (BUILD-004, DEV-015)
-  s "macOS and Windows clippy (scripts/cross-check.sh)" sh scripts/cross-check.sh || return 1
-  # nextest runs all tests in one pool, ~30 % faster than libtest (#451); it does not read
-  # RUST_TEST_THREADS (only NEXTEST_TEST_THREADS), so the thread budget is passed on: the variable,
-  # else the `RUST_TEST_THREADS = "N"` of the cargo config's [env] (which only `cargo test` applies
-  # to libtest, so this shell does not have it), else nextest's default (all cores)
   # the Word schemas the docx tests check against (DEV-036): without them those checks skip, so a landing
   # fetches them once into the cache (about 1 s; nothing to do after that) and stops when it cannot
   s "Word schemas (scripts/validate-docx.sh --fetch)" bash scripts/validate-docx.sh --fetch || return 1
-  set_nextest_threads
-  s "cargo nextest run, no test leaves its temp folders (DEV-055)" nextest_in_private_tmp "${NEXTEST_THREADS[@]}" || return 1
-  # the user guide builds as a website with its own settings (DEV-062, #831): the program's site export and Hugo, offline, no Pagefind
-  s "the guide builds as a website (DEV-062)" sh scripts/userguide-site.sh --check || return 1
-  # its tests only when the change touches the harness or the build, and with --release (BUILD-035, #449)
-  if [ "$RELEASE" = yes ] || [ "$(sh scripts/bench-tests-wanted.sh "$base" HEAD)" = yes ]; then
-    s "cargo test --features bench bench::" cargo test -q --locked --features bench bench:: || return 1
-  else
-    echo "-- SKIPPED (the change touches neither the benchmark harness nor the build): cargo test --features bench bench:: did not run"
-  fi
-  if [ "$RELEASE" = yes ]; then
-    s "cargo test --release" cargo test -q --release --locked || return 1
-  fi
-  # only the suites the change touches (#447): CalDAV, mail, TeX export, or all of them for the CI files
+  # only the suites the change touches (#447): CalDAV, mail, TeX export, or all of them for the CI files. They start in the
+  # background once the tests compiled and passed (FORGE-035) and are waited for after the last check
   env_suites=$(sh .forgejo/scripts/env-tests.sh suites "$base" HEAD)
   if [ -n "$env_suites" ]; then
     if [ "$ENV_TESTS" = no ]; then
@@ -380,9 +484,44 @@ run_checks() {
       install_tests=$(sh .forgejo/scripts/env-tests.sh install-wanted "$base" HEAD)
       # and so are the downloads of the template sets
       import_tests=$(sh .forgejo/scripts/env-tests.sh import-wanted "$base" HEAD)
-      s "real-server suites (podman)" env SHALE_ENV_TESTS_SUITES="$env_suites" SHALE_ENV_TESTS_TEX_INSTALL="$install_tests" SHALE_ENV_TESTS_TEX_IMPORT="$import_tests" sh "$ENV_TESTS_SH" run || return 1
+      SUITES_CMD=(env SHALE_ENV_TESTS_SUITES="$env_suites" SHALE_ENV_TESTS_TEX_INSTALL="$install_tests" SHALE_ENV_TESTS_TEX_IMPORT="$import_tests" sh "$ENV_TESTS_SH" run)
+      SUITES_STATE=pending
     fi
   fi
+  # nextest runs all tests in one pool, ~30 % faster than libtest (#451); it does not read
+  # RUST_TEST_THREADS (only NEXTEST_TEST_THREADS), so the thread budget is passed on: the variable,
+  # else the `RUST_TEST_THREADS = "N"` of the cargo config's [env] (which only `cargo test` applies
+  # to libtest, so this shell does not have it), else nextest's default (all cores)
+  set_nextest_threads
+  if step "cargo nextest run, no test leaves its temp folders (DEV-055)" nextest_in_private_tmp "${NEXTEST_THREADS[@]}"; then
+    nextest_ok=yes
+  else
+    ANY_FAILED=yes
+    [ "$KEEP_GOING" = yes ] || return 1
+  fi
+  [ "$nextest_ok" = no ] || suites_maybe_start
+  # the user guide builds as a website with its own settings (DEV-062, #831): the program's site export and Hugo, offline, no Pagefind
+  s "the guide builds as a website (DEV-062)" sh scripts/userguide-site.sh --check || return 1
+  if git diff --name-only "$base" HEAD | command grep -q '^tools/matrix-seed/'; then
+    s "cargo clippy (tools/matrix-seed)" cargo clippy -q --all-targets --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir "${SHALE_MATRIX_SEED_TARGET:-$HOME/.cache/shale-test/matrix-seed-target}" -- -D warnings || return 1
+  fi
+  s "cargo clippy" lint_cargo cargo clippy -q --all-targets --locked -- -D warnings || return 1
+  # the benchmark harness is a cargo feature that no shipped build has: it must not rot (BUILD-035)
+  s "cargo clippy --features bench" lint_cargo cargo clippy -q --all-targets --locked --features bench -- -D warnings || return 1
+  # the Matrix client is a default cargo feature: the build without it must keep compiling (CHAT-008)
+  s "cargo clippy --no-default-features --features typst" lint_cargo cargo clippy -q --all-targets --locked --no-default-features --features typst -- -D warnings || return 1
+  # code used only from Linux-only `cfg` code is dead on macOS and Windows (BUILD-004, DEV-015)
+  s "macOS and Windows clippy (scripts/cross-check.sh)" lint_cargo sh scripts/cross-check.sh || return 1
+  # its tests only when the change touches the harness or its features, and with --release (BUILD-035, #449, #1047)
+  if [ "$RELEASE" = yes ] || [ "$(sh scripts/bench-tests-wanted.sh "$base" HEAD)" = yes ]; then
+    s "cargo test --features bench bench::" cargo test -q --locked --features bench bench:: || return 1
+  else
+    echo "-- SKIPPED (the change touches neither the benchmark harness nor its features): cargo test --features bench bench:: did not run"
+  fi
+  if [ "$RELEASE" = yes ]; then
+    s "cargo test --release" cargo test -q --release --locked || return 1
+  fi
+  suites_finish || return 1
 }
 
 # The thread budget of nextest (see run_checks): NEXTEST_THREADS is the argument list, empty or `--test-threads N`.
@@ -585,6 +724,41 @@ summarize() {
   } >&2
 }
 
+# The trees that passed a check (FORGE-034, #1047): `passed-trees.tsv` has one line per passing --check-only (or --rerun-failed that
+# cleared every record): tree, release yes|no, env tests yes|no, unix time, branch, merged commit; the last 50 lines are kept.
+# Writing never fails a run. A landing whose merge has the same tree skips the checks (see passed_tree_match).
+record_passed_tree() { # branch release env
+  {
+    local tree
+    tree=$(git -C "$WT" rev-parse 'HEAD^{tree}') || return 0
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$tree" "$2" "$3" "$(date +%s)" "$1" "$(git -C "$WT" rev-parse HEAD)" >> "$PASSED_TREES"
+    tail -n 50 "$PASSED_TREES" > "$PASSED_TREES.tmp" && mv -f "$PASSED_TREES.tmp" "$PASSED_TREES"
+  } 2>/dev/null || true
+}
+# A --rerun-failed that passed and left no failure recorded makes the tree good as well, with the flags of the full check
+# that made the records (last-check.tsv: branch, release, env, merged tree), but only when the rerun merged that same tree:
+# a rerun re-runs just the failed tests, so for another tree (origin/main or the branch moved) the rest was never checked.
+# Nothing is recorded for another branch, another tree or an old file without the tree.
+record_rerun_tree() { # branch
+  local lb lr le lt f
+  for f in "$FAILED_TESTS" "$FAILED_SUITES" "$FAILED_STEPS"; do
+    ! command grep -qv '^#' "$f" 2>/dev/null || return 0
+  done
+  IFS=$'\t' read -r lb lr le lt < "$LAST_CHECK" 2>/dev/null || return 0
+  [ "$lb" = "$1" ] || return 0
+  [ -n "$lt" ] && [ "$lt" = "$(git -C "$WT" rev-parse 'HEAD^{tree}' 2>/dev/null)" ] || return 0
+  record_passed_tree "$1" "$lr" "$le"
+}
+# Whether the merged tree in $WT passed before, strictly enough and recently enough: prints "<age in seconds><TAB><branch>".
+passed_tree_match() {
+  local tree
+  tree=$(git -C "$WT" rev-parse 'HEAD^{tree}' 2>/dev/null) || return 1
+  [ -s "$PASSED_TREES" ] || return 1
+  awk -F'\t' -v t="$tree" -v rel="$RELEASE" -v env="$ENV_TESTS" -v now="$(date +%s)" -v max="${LAND_PASSED_MAX_AGE:-43200}" '
+    $1 == t && ($2 == "yes" || rel != "yes") && ($3 == "yes" || env != "yes") && now - $4 <= max { age = now - $4; b = $5; ok = 1 }
+    END { if (ok) { print age "\t" b; exit 0 } exit 1 }' "$PASSED_TREES"
+}
+
 for b in "${BRANCHES[@]}"; do
   echo "== $b"
   if [ "$MODE" = rerun ]; then
@@ -628,9 +802,22 @@ for b in "${BRANCHES[@]}"; do
   if [ "$MODE" = rerun ]; then
     (cd "$WT" && checks "$base" run_rerun) || checks_ok=no
   else
-    (cd "$WT" && checks "$base") || checks_ok=no
+    if [ "$MODE" = land ] && [ "$RECHECK" = no ] && match=$(passed_tree_match); then
+      echo "-- SKIPPED: the checks: the merged tree $(git -C "$WT" rev-parse --short 'HEAD^{tree}') passed --check-only of ${match#*$'\t'} $((${match%%$'\t'*} / 60)) min ago (FORGE-034; --recheck runs them anyway)"
+      begin_step "checks skipped: same tree passed (FORGE-034)"
+      end_step 0
+    else
+      [ "$MODE" != check ] || { printf '%s\t%s\t%s\t%s\n' "$b" "$RELEASE" "$ENV_TESTS" "$(git -C "$WT" rev-parse 'HEAD^{tree}')" > "$LAST_CHECK"; } 2>/dev/null || true
+      (cd "$WT" && checks "$base") || checks_ok=no
+    fi
   fi
   summarize "$b" "$checks_ok"
+  if [ "$checks_ok" = yes ]; then
+    case $MODE in
+      check) record_passed_tree "$b" "$RELEASE" "$ENV_TESTS" ;;
+      rerun) record_rerun_tree "$b" ;;
+    esac
+  fi
   if [ "$checks_ok" = no ]; then
     if [ "$MODE" = land ]; then
       echo "land.sh: a check failed for $b; $REMOTE/main is unchanged." >&2
