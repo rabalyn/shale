@@ -114,6 +114,16 @@ impl Existing {
         self.values.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.clone()).unwrap_or_default()
     }
 
+    /// Changes every value of the front matter by `f` (the values are read once, from the lines, which a caller that rewrites the lines
+    /// changes too: a union list keeps these values).
+    pub fn map_values(&mut self, f: impl Fn(&str) -> String) {
+        for (_, v) in &mut self.values {
+            for item in v.iter_mut() {
+                *item = f(item);
+            }
+        }
+    }
+
     /// The first value of a key of the front matter.
     #[cfg(test)]
     pub fn first(&self, key: &str) -> Option<String> {

@@ -300,6 +300,8 @@ fn anonymize(layout: &NoteLayout, e: &mut Existing, pairs: &[[String; 2]]) {
     for en in &mut e.front {
         lines(&mut en.lines, false);
     }
+    // (the lists the merge keeps, such as the people of a ticket, are read from these values and not from the lines)
+    e.map_values(|v| replace_all(v, pairs));
     lines(&mut e.head, true);
     e.title = replace_all(&e.title, pairs);
     lines(&mut e.intro, true);
