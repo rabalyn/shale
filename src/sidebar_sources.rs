@@ -9,8 +9,11 @@
 //! an entry names a host-drawn family; it has no drawing code.
 //!
 //! What stays a closed set, on purpose: the core items of `sidebar::Item` (Files, Search, Tags, the
-//! graph, the panels, ...), `RightPanel`, `app::View` and `Modal`, whose variants carry state of the
-//! host, [`Pane`] (the families the host can draw) and the `keys::Action`s with their stored names.
+//! graph, the core panels, ...), the core variants of `RightPanel`, `app::View`, `Modal` and `keys::Scope`,
+//! [`Pane`] (the families the host can draw) and the `keys::Action`s with their stored names. What a
+//! source adds to those is a registry of its own: `view_sources` (the main view and the state of its
+//! tab), `open_sources` (the open actions), `modal_sources` (the dialogs), `panel_sources` (the panels of
+//! the right sidebar) and `keys::sources` (the key scopes), all EXT-047, EXT-065 to EXT-067.
 //!
 //! The stored form of an item (the `[sidebars]` tables of the settings file) is the bare name of a
 //! built-in source (`"mail"`, as before the registry) and the whole key for any other.
@@ -79,11 +82,11 @@ pub fn builtin() -> Registry<SidebarSourceDesc> {
             movable: true,
             hidden_by_default: false,
             after: "graph",
-            view: || View::Calendar,
-            shows: |v| *v == View::Calendar,
+            view: || View::calendar(),
+            shows: |v| *v == View::calendar(),
             pane: Pane::Calendar,
         },
-        SidebarSourceDesc { key: core("mail"), icon: Icon::Mail, name: "Mail", tip: "Mail (Ctrl+Shift+M)", movable: true, hidden_by_default: false, after: "calendar", view: || View::Mail, shows: |v| *v == View::Mail, pane: Pane::Mail },
+        SidebarSourceDesc { key: core("mail"), icon: Icon::Mail, name: "Mail", tip: "Mail (Ctrl+Shift+M)", movable: true, hidden_by_default: false, after: "calendar", view: || View::mail(), shows: |v| *v == View::mail(), pane: Pane::Mail },
         SidebarSourceDesc {
             key: core("social"),
             icon: Icon::Social,
@@ -92,8 +95,8 @@ pub fn builtin() -> Registry<SidebarSourceDesc> {
             movable: true,
             hidden_by_default: false,
             after: "boards",
-            view: || View::Social(None),
-            shows: |v| matches!(v, View::Social(_)),
+            view: || View::social(None),
+            shows: |v| v.is_social(),
             pane: Pane::Feeds,
         },
         SidebarSourceDesc {
@@ -104,8 +107,8 @@ pub fn builtin() -> Registry<SidebarSourceDesc> {
             movable: true,
             hidden_by_default: true,
             after: "social",
-            view: || View::Chat(None),
-            shows: |v| matches!(v, View::Chat(_)),
+            view: || View::chat(None),
+            shows: |v| v.is_chat(),
             pane: Pane::Chat,
         },
     ];

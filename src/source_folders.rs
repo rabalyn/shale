@@ -6,8 +6,10 @@
 //! ask the same list.
 //!
 //! Every source has its folder **below the addons folder** (ADR-0058, [`crate::addons`]); until the
-//! move of existing vaults has run, the folder the settings name today (vault-relative, outside
-//! the addons folder) is listed too.
+//! move of existing vaults has run, the folder the vault's own settings name today (the Zammad folders and the
+//! saved posts' folder, vault-relative, outside the addons folder) is listed too. **The two global
+//! settings, the chat archive folder and the clip folder, are always below the addons folder** and name no old
+//! vault folder (ADDON-039): a vault not moved yet finds its old chat and clip notes by type only.
 //!
 //! A person's own folders are never in it: the notes of their own address book (the people folder)
 //! and `z_media/` are theirs (ADDON-015). **Imported mails and events are not found by a folder**
@@ -48,10 +50,18 @@ pub struct SourceFolder {
     pub source: Source,
 }
 
+/// The folder of the files that a cleanup keeps for the notes that still link to them, `<addons folder>/shared` (ADDON-032): no
+/// source's folder (the name is reserved, ADDON-037), but Shale's own, so the data usage lists it and the ignore rule of the addons
+/// folder covers it (ADDON-037). `None` while the addons folder setting is not a usable name.
+pub fn shared_folder(vdata: &VaultData) -> Option<String> {
+    let addons = check_addons_name(&vdata.settings.addons_folder).ok()?;
+    Some(crate::vault::rel_to_string(&addons.as_path().join(crate::addons::shared::SHARED_DIR)))
+}
+
 /// The source folders of the vault `vdata` is the data of, from its settings and the global ones,
 /// in a fixed order, each folder once (the first source that names it wins). For every source
 /// the folder below the addons folder comes first, then the folder the setting names today
-/// outside it (until the move has run, ADDON-019, ADDON-027). A folder that is not a usable vault folder
+/// outside it (until the move has run, ADDON-019, ADDON-027; not for the global chat and clip settings, ADDON-039). A folder that is not a usable vault folder
 /// (empty, `..`, absolute, a name a platform cannot hold) is left out, and so is one that is the
 /// person's own (the people folder, `z_media/`, ADDON-015). Reads settings only; the disk is
 /// touched only to tell whether the clip vault is this one.
@@ -66,14 +76,17 @@ pub fn source_folders(vdata: &VaultData, config: &Config) -> Vec<SourceFolder> {
     // `value` is the setting: below the addons folder, and (`old`) as before until the move has run (ADDON-027)
     let moved = crate::addons::migrate::is_moved(&vdata.settings);
     let mut add = |value: &str, source: Source, old: bool| {
-        if let (Some(addons), Ok(sub)) = (&addons, check_relative(value)) {
+        // (`shared` is reserved below the addons folder, ADDON-037: it is no source's)
+        let sub = check_relative(value).ok().filter(|s| !s.as_path().components().next().is_some_and(|c| c.as_os_str().eq_ignore_ascii_case(crate::addons::shared::SHARED_DIR)));
+        if let (Some(addons), Some(sub)) = (&addons, sub) {
             push(format!("{addons}/{}", crate::vault::rel_to_string(sub.as_path())), source);
         }
         if let Some(folder) = clean_folder(value).filter(|_| old && !moved) {
             push(folder, source);
         }
     };
-    add(&config.chat_archive_folder, Source::Chat, true);
+    // the chat archive and clip folders are global and always below the addons folder: no vault reads them as an old vault folder (ADDON-039)
+    add(&config.chat_archive_folder, Source::Chat, false);
     add(ZAMMAD_TICKETS, Source::ZammadTickets, true);
     for e in &config.zammad_accounts {
         add(&e.account.folder_or_default(), Source::ZammadTickets, true);
@@ -84,7 +97,7 @@ pub fn source_folders(vdata: &VaultData, config: &Config) -> Vec<SourceFolder> {
         add(book.folder.trim().trim_matches('/'), Source::ZammadContacts, true);
     }
     if config.clipper.vault_path(&config.vaults).is_some_and(|v| is_same_vault(&v, &vdata.root)) {
-        add(config.clipper.folder(), Source::Clips, true);
+        add(config.clipper.folder(), Source::Clips, false);
     }
     add(if vdata.state.last_social_folder.is_empty() { SOCIAL_FOLDER } else { &vdata.state.last_social_folder }, Source::SocialImport, true);
     // the mail and event import has no folder setting (the Import dialog asks each time, IMP-006): its
@@ -153,9 +166,12 @@ mod tests {
     fn nav_076_the_default_settings_name_the_chat_the_zammad_and_the_social_folders_and_not_the_people_folder() {
         let dir = test_dir::TestDir::new("srcfolders-default");
         let list = source_folders(&data(&dir), &Config::default());
-        let want: Vec<(String, Source)> = [both("Chat", Source::Chat), both("Zammad-Tickets", Source::ZammadTickets), both("Zammad-Kontakte", Source::ZammadContacts), both("Social", Source::SocialImport)]
-            .concat()
+        // the chat folder is below the addons folder only (ADDON-039); the others are listed outside it as well until the move
+        let want: Vec<(String, Source)> = [(format!("{}/Chat", crate::addons::DEFAULT_FOLDER), Source::Chat)]
             .into_iter()
+            .chain(both("Zammad-Tickets", Source::ZammadTickets))
+            .chain(both("Zammad-Kontakte", Source::ZammadContacts))
+            .chain(both("Social", Source::SocialImport))
             .chain([("addons/Mail".to_string(), Source::MailImport)])
             .collect();
         assert_eq!(owned(&list), want);
@@ -169,7 +185,7 @@ mod tests {
         vdata.settings.address_books = vec![
             AddressBook { name: "Mine".into(), folder: "Leute".into(), kind: BookKind::Own },
             AddressBook { name: "Support".into(), folder: "/Kunden/Zammad/".into(), kind: BookKind::Zammad },
-            AddressBook { name: "Again".into(), folder: "Chat".into(), kind: BookKind::Zammad },
+            AddressBook { name: "Again".into(), folder: "Tickets/A".into(), kind: BookKind::Zammad },
         ];
         vdata.state.last_import_folder = "Post/Eingang".into();
         vdata.state.last_social_folder = "Feeds".into();
@@ -179,24 +195,21 @@ mod tests {
         let other = PathBuf::from("/nowhere/else");
         config.clipper.change(other, "Clips".into());
         let list = source_folders(&vdata, &config);
-        let want: Vec<(String, Source)> = [
-            both("Chat", Source::Chat),
-            both("Zammad-Tickets", Source::ZammadTickets),
-            both("Tickets/A", Source::ZammadTickets),
-            both("Zammad-Kontakte", Source::ZammadContacts),
-            both("Kunden/Zammad", Source::ZammadContacts),
-            both("Feeds", Source::SocialImport),
-        ]
-        .concat()
-        .into_iter()
-        .chain([("addons/Mail".to_string(), Source::MailImport)])
-        .collect();
-        assert_eq!(owned(&list), want, "the own book Leute is not a source; Chat is named twice and listed once; the clips go to another vault; the last import folder is not one");
+        let want: Vec<(String, Source)> = [("addons/Chat".to_string(), Source::Chat)]
+            .into_iter()
+            .chain(both("Zammad-Tickets", Source::ZammadTickets))
+            .chain(both("Tickets/A", Source::ZammadTickets))
+            .chain(both("Zammad-Kontakte", Source::ZammadContacts))
+            .chain(both("Kunden/Zammad", Source::ZammadContacts))
+            .chain(both("Feeds", Source::SocialImport))
+            .chain([("addons/Mail".to_string(), Source::MailImport)])
+            .collect();
+        assert_eq!(owned(&list), want, "the own book Leute is not a source; Tickets/A is named twice and listed once; the chat folder is read below the addons folder only; the clips go to another vault; the last import folder is not one");
         // the clip target is this vault
         config.clipper.change(dir.to_path_buf(), "Clips".into());
         let with_clips = source_folders(&vdata, &config);
-        assert!(with_clips.contains(&SourceFolder { folder: "Clips".into(), source: Source::Clips }));
         assert!(with_clips.contains(&SourceFolder { folder: "addons/Clips".into(), source: Source::Clips }));
+        assert!(!with_clips.iter().any(|f| f.folder == "Clips" || f.folder == "Chat"), "the two global settings name no old vault folder (ADDON-039): {with_clips:?}");
     }
 
     // spec: NAV-076
@@ -224,7 +237,7 @@ mod tests {
         // an addons folder that is no folder gives no folder below it, and the old folders stay listed
         vdata.settings.addons_folder = "../out".into();
         let list = source_folders(&vdata, &Config::default());
-        assert_eq!(folders(&list), [("Chat", Source::Chat), ("Zammad-Tickets", Source::ZammadTickets), ("Zammad-Kontakte", Source::ZammadContacts), ("Social", Source::SocialImport)]);
+        assert_eq!(folders(&list), [("Zammad-Tickets", Source::ZammadTickets), ("Zammad-Kontakte", Source::ZammadContacts), ("Social", Source::SocialImport)]);
     }
 
     // spec: ADDON-015, ADDON-019

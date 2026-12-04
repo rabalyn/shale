@@ -28,6 +28,10 @@ pub(crate) struct QueryState {
 pub(crate) struct AccountState {
     pub(crate) version: u64,
     pub(crate) queries: BTreeMap<String, QueryState>,
+    /// the start of the last pass that read the changed contacts (seconds since 1970), 0: none (ZAM-062)
+    pub(crate) contacts_ok: i64,
+    /// the start of the last pass that read every known contact one by one, 0: none; it runs at most once a day
+    pub(crate) contacts_full: i64,
 }
 
 impl Versioned for AccountState {

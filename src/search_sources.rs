@@ -17,10 +17,35 @@ use crate::search_all::query::{Cache, QueryError};
 use crate::search_all::{Query, Stores, CHAT, MAIL, NOTES, POSTS};
 use eframe::egui::{self, RichText, Ui};
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, OnceLock};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock};
 
-/// The most sources there can be (the width of a [`Selection`], [`Counts`] and [`Prefixes`]).
-pub const MAX_SOURCES: usize = 8;
+/// Slices that live for the whole run, one copy of each distinct value: what lets [`Selection`] and
+/// [`Prefixes`] hold one entry per registered source, however many there are, and still be `Copy`
+/// (EXT-050). The set of values is small: a selection or the letters change by a click or an edit in
+/// the settings, never per frame, and an equal value is found again instead of being added.
+struct Interner<T: 'static>(OnceLock<Mutex<HashSet<&'static [T]>>>);
+
+impl<T: 'static + Copy + Eq + std::hash::Hash> Interner<T> {
+    const fn new() -> Self {
+        Interner(OnceLock::new())
+    }
+
+    fn get(&self, values: Vec<T>) -> &'static [T] {
+        let mut set = self.0.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        match set.get(values.as_slice()) {
+            Some(known) => known,
+            None => {
+                let leaked: &'static [T] = Box::leak(values.into_boxed_slice());
+                set.insert(leaked);
+                leaked
+            }
+        }
+    }
+}
+
+static WORDS: Interner<u64> = Interner::new();
+static LETTERS: Interner<char> = Interner::new();
 
 /// When a source has a button: the stores a source reads are not always there.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -66,15 +91,12 @@ pub struct SearchSource {
     pub how: Searches,
 }
 
-/// Add a source to a registry. Refused: more than [`MAX_SOURCES`], a key or a settings word that is
+/// Add a source to a registry (there is no limit on how many, EXT-050). Refused: a key or a settings word that is
 /// there, a group name that is empty or there, a prefix that is no letter, or one that another
 /// source has (so `x:` can never name two sources).
 pub fn register(reg: &mut Registry<SearchSource>, src: SearchSource) -> Result<(), Error> {
     let prefix = src.prefix.to_lowercase().next().unwrap_or(src.prefix);
     let refuse = |why: String| Err(Error::Refused(why));
-    if reg.len() >= MAX_SOURCES {
-        return refuse(format!("{} cannot be registered: the search has {MAX_SOURCES} sources already.", src.key));
-    }
     if !prefix.is_alphabetic() || src.group.is_empty() || src.word.is_empty() {
         return refuse(format!("{} needs a name, a settings word and a letter as its prefix.", src.key));
     }
@@ -137,7 +159,7 @@ pub fn sources() -> &'static Registry<SearchSource> {
 
 /// A registered source of the search.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Kind(u8);
+pub struct Kind(u16);
 
 impl std::fmt::Debug for Kind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -154,7 +176,7 @@ impl Kind {
 
     /// The sources in the order they are listed and counted.
     pub fn all() -> impl Iterator<Item = Kind> + Clone {
-        (0..sources().len()).map(|i| Kind(i as u8))
+        (0..sources().len()).map(|i| Kind(i as u16))
     }
 
     pub fn source(self) -> &'static SearchSource {
@@ -185,27 +207,59 @@ impl Kind {
     }
 }
 
-/// A set of sources. It is never empty when it is made with [`Selection::from_ids`] or
-/// [`Selection::toggled`].
+/// A set of sources, as a bit for each registered source. It is never empty when it is made with
+/// [`Selection::from_ids`] or [`Selection::toggled`]. The words are interned (see [`Interner`]) and
+/// have no trailing zero word, so equal sets are equal values, and a lookup is one shift.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Selection(u16);
+pub struct Selection(&'static [u64]);
 
 impl Selection {
+    /// The set of these words; a trailing zero word is left off, so that equal sets are one value.
+    fn of_words(mut words: Vec<u64>) -> Selection {
+        while words.last() == Some(&0) {
+            words.pop();
+        }
+        Selection(WORDS.get(words))
+    }
+
+    /// The set of the sources at these positions.
+    fn of_indexes(indexes: impl Iterator<Item = usize>) -> Selection {
+        indexes.fold(Selection(&[]), |sel, i| sel.flipped(i, true))
+    }
+
+    /// This set with the bit of position `i` set (`on`) or cleared, whatever the set's width.
+    fn flipped(self, i: usize, on: bool) -> Selection {
+        let mut words = self.0.to_vec();
+        if words.len() <= i / 64 {
+            words.resize(i / 64 + 1, 0);
+        }
+        if on {
+            words[i / 64] |= 1 << (i % 64);
+        } else {
+            words[i / 64] &= !(1 << (i % 64));
+        }
+        Selection::of_words(words)
+    }
+
+    fn is_empty(self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Every registered source.
     pub fn all() -> Selection {
-        Selection(((1u32 << sources().len()) - 1) as u16)
+        Selection::of_indexes(0..sources().len())
     }
 
     pub fn only(kind: Kind) -> Selection {
-        Selection(1 << kind.index())
+        Selection::of_indexes(std::iter::once(kind.index()))
     }
 
     pub fn contains(self, kind: Kind) -> bool {
-        self.0 & (1 << kind.index()) != 0
+        self.0.get(kind.index() / 64).is_some_and(|w| w & (1 << (kind.index() % 64)) != 0)
     }
 
     fn with(self, kind: Kind) -> Selection {
-        Selection(self.0 | 1 << kind.index())
+        self.flipped(kind.index(), true)
     }
 
     /// The sources in the order of [`Kind::all`].
@@ -216,8 +270,8 @@ impl Selection {
     /// The selection with `kind` switched in or out; none when that would leave nothing (the
     /// last selected source cannot be switched off, NAV-053).
     pub fn toggled(self, kind: Kind) -> Option<Selection> {
-        let toggled = Selection(self.0 ^ (1 << kind.index()));
-        (toggled.0 != 0).then_some(toggled)
+        let toggled = self.flipped(kind.index(), !self.contains(kind));
+        (!toggled.is_empty()).then_some(toggled)
     }
 
     /// [`Selection::toggled`], where the last selected source among `available` stays: a source
@@ -230,8 +284,8 @@ impl Selection {
     /// The selection a list of words of the settings file stands for; words that are not a source
     /// are left out, and a list with none is every source (NAV-054).
     pub fn from_ids(ids: &[String]) -> Selection {
-        let sel = ids.iter().filter_map(|id| Kind::all().find(|k| k.id() == id.trim().to_lowercase())).fold(Selection(0), Selection::with);
-        if sel.0 == 0 {
+        let sel = ids.iter().filter_map(|id| Kind::all().find(|k| k.id() == id.trim().to_lowercase())).fold(Selection(&[]), Selection::with);
+        if sel.is_empty() {
             Selection::all()
         } else {
             sel
@@ -247,16 +301,13 @@ impl Selection {
 /// (NAV-050), one per registered source.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Prefixes {
-    letters: [char; MAX_SOURCES],
+    letters: &'static [char],
 }
 
 impl Default for Prefixes {
     fn default() -> Self {
-        let mut letters = [' '; MAX_SOURCES];
-        for k in Kind::all() {
-            letters[k.index()] = k.source().prefix;
-        }
-        Prefixes { letters }
+        static DEFAULT: OnceLock<Prefixes> = OnceLock::new();
+        *DEFAULT.get_or_init(|| Prefixes::of(Kind::all().map(|k| k.source().prefix).collect()))
     }
 }
 
@@ -269,15 +320,23 @@ pub struct Parsed<'a> {
 }
 
 impl Prefixes {
-    /// The letter of a source.
+    /// The prefixes of these letters, one per source in the order of [`Kind::all`].
+    fn of(letters: Vec<char>) -> Prefixes {
+        Prefixes { letters: LETTERS.get(letters) }
+    }
+
+    /// The letter of a source (a space for a source that was registered after these prefixes were made).
     pub fn letter(&self, kind: Kind) -> char {
-        self.letters[kind.index()]
+        self.letters.get(kind.index()).copied().unwrap_or(' ')
     }
 
     /// These prefixes with another letter for one source (no check, see [`check_prefixes`]).
-    pub fn with_letter(mut self, kind: Kind, letter: char) -> Prefixes {
-        self.letters[kind.index()] = letter;
-        self
+    #[cfg(test)]
+    pub fn with_letter(self, kind: Kind, letter: char) -> Prefixes {
+        let mut letters = self.letters.to_vec();
+        letters.resize(letters.len().max(kind.index() + 1), ' ');
+        letters[kind.index()] = letter;
+        Prefixes::of(letters)
     }
 
     fn kind_of(&self, c: char) -> Option<Kind> {
@@ -291,14 +350,14 @@ impl Prefixes {
     pub fn parse<'a>(&self, query: &'a str) -> Parsed<'a> {
         let none = Parsed { prefix: None, text: query };
         let Some((word, rest)) = query.trim_start().split_once(':') else { return none };
-        let mut sel = Selection(0);
+        let mut sel = Selection(&[]);
         for c in word.chars() {
             match self.kind_of(c) {
                 Some(k) if !sel.contains(k) => sel = sel.with(k),
                 _ => return none,
             }
         }
-        if sel.0 == 0 {
+        if sel.is_empty() {
             return none;
         }
         Parsed { prefix: Some(sel), text: rest.trim_start() }
@@ -324,14 +383,15 @@ pub fn check_prefixes(letters: &[&str]) -> Result<Prefixes, String> {
     if letters.len() != kinds.len() {
         return Err(format!("There are {} prefixes, not {}.", kinds.len(), letters.len()));
     }
-    let mut p = Prefixes::default();
+    let mut chosen: Vec<char> = Vec::with_capacity(kinds.len());
     for (kind, s) in kinds.iter().zip(letters) {
         let mut it = s.trim().chars();
         match (it.next(), it.next()) {
-            (Some(c), None) if c.is_alphabetic() => p = p.with_letter(*kind, c.to_lowercase().next().unwrap_or(c)),
+            (Some(c), None) if c.is_alphabetic() => chosen.push(c.to_lowercase().next().unwrap_or(c)),
             _ => return Err(format!("The prefix for {} is one letter.", kind.id())),
         }
     }
+    let p = Prefixes::of(chosen);
     for (i, a) in kinds.iter().enumerate() {
         if let Some(b) = kinds[i + 1..].iter().find(|b| p.letter(**b) == p.letter(*a)) {
             return Err(format!("“{}” is the prefix of {} and of {}.", p.letter(*a), a.id(), b.id()));
@@ -491,26 +551,25 @@ impl Filter {
 }
 
 /// How many hits each source found (at most the view's limit each); the sources not listed are counted too.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct Counts([u32; MAX_SOURCES]);
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Counts(Vec<u32>);
 
 impl Counts {
     pub fn get(&self, kind: Kind) -> usize {
-        self.0[kind.index()] as usize
+        self.0.get(kind.index()).copied().unwrap_or(0) as usize
     }
 
     pub fn set(&mut self, kind: Kind, n: usize) {
+        if self.0.len() <= kind.index() {
+            self.0.resize(kind.index() + 1, 0);
+        }
         self.0[kind.index()] = u32::try_from(n).unwrap_or(u32::MAX);
     }
 
     /// The counts of the first sources, in order (tests).
     #[cfg(test)]
     pub fn of(counts: &[usize]) -> Counts {
-        let mut c = Counts::default();
-        for (i, n) in counts.iter().enumerate() {
-            c.0[i] = *n as u32;
-        }
-        c
+        Counts(counts.iter().map(|n| *n as u32).collect())
     }
 
     /// "12 matches", "20+ matches": the hits of the sources that are listed, a plus when a source's were cut at `limit` (QUERY-024).
@@ -891,17 +950,40 @@ mod tests {
         assert_eq!(reg.len(), 5, "nothing refused was added");
     }
 
-    // spec: EXT-043, EXT-044
+    // spec: EXT-043, EXT-050
     #[test]
-    fn ext_044_the_search_has_room_for_eight_sources() {
+    fn ext_050_the_search_registry_grows_past_eight_sources() {
         let mut reg = builtin();
-        for i in 4..MAX_SOURCES {
+        for i in 4..100 {
             let name: &'static str = Box::leak(format!("n{i}").into_boxed_str());
-            assert_eq!(register(&mut reg, extra("x", name, name, "abdeghijklnopq".chars().nth(i - 4).unwrap())), Ok(()));
+            let letter = char::from_u32('\u{4e00}' as u32 + i as u32).unwrap();
+            assert_eq!(register(&mut reg, extra("x", name, name, letter)), Ok(()), "source {i}");
         }
-        let full = register(&mut reg, extra("x", "zzz", "Z", 'z')).unwrap_err().to_string();
-        assert!(full.contains("8 sources"), "{full}");
+        assert_eq!(reg.len(), 100);
+        assert_eq!(reg.position(&Key::new("x", "n99").unwrap()), Some(99), "a lookup by key finds the last one");
         let same = register(&mut builtin(), SearchSource { word: "mailx", ..extra("shale", "mail", "Mail again", 'q') });
         assert_eq!(same, Err(Error::Duplicate(Key::core("mail").unwrap())));
+    }
+
+    // spec: EXT-050
+    #[test]
+    fn ext_050_a_selection_a_set_of_letters_and_the_counts_have_a_place_for_a_source_past_the_64th() {
+        let far = Kind(70);
+        let sel = Selection::only(far);
+        assert!(sel.contains(far) && !sel.contains(Kind::NOTES) && !sel.contains(Kind(69)) && !sel.contains(Kind(71)));
+        assert_eq!(sel, Selection::only(far), "an equal set is an equal value");
+        let both = sel.with(Kind::MAIL);
+        assert!(both.contains(far) && both.contains(Kind::MAIL));
+        let back = both.toggled(Kind::MAIL).unwrap();
+        assert_eq!(back, sel, "switching a source off again leaves the set it was, whatever its words");
+        assert_eq!(sel.toggled(far), None, "the last source of a set cannot be switched off");
+        assert!(!Selection::all().contains(far), "the set of every registered source has only the registered ones");
+        let letters = Prefixes::default().with_letter(far, 'z');
+        assert_eq!(letters.letter(far), 'z');
+        assert_eq!(letters.letter(Kind::MAIL), 'm', "the others keep theirs");
+        assert_eq!(Prefixes::default().letter(far), ' ', "a source that was registered later has no letter yet");
+        let mut counts = Counts::default();
+        counts.set(far, 7);
+        assert_eq!((counts.get(far), counts.get(Kind::NOTES), counts.get(Kind(200))), (7, 0, 0));
     }
 }

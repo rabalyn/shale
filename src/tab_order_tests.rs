@@ -251,9 +251,9 @@ fn a_pinned_tab_is_never_replaced_by_opening_a_note_whichever_way_it_is_opened()
     w.assert_opened_beside_the_pin("T4.md", n + 3);
     // a view (a mail hit, a post hit, the calendar) too
     w.app.tabbar.active = 0;
-    w.app.show_view(View::Calendar, false);
+    w.app.show_view(View::calendar(), false);
     assert_eq!(w.app.tabbar.tabs[0].view, View::Note(PathBuf::from("Start here.md")));
-    assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::Calendar);
+    assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::calendar());
     // a note that is open already is just made the open one
     w.app.tabbar.active = 0;
     w.app.open(Path::new("Notes and links.md"), false);

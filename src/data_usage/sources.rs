@@ -143,7 +143,7 @@ mod tests {
         let named: Vec<&str> = SOURCES.iter().flat_map(|s| ids(s.caches)).collect();
         for id in &all {
             // (the tag words, the undo histories and the debug log keep Shale's own data, not an outside source's)
-            let own = ["tag_words", "undo_histories", "debug_log"];
+            let own = ["tag_words", "undo_histories", "debug_log", "media_hashes"];
             assert!(named.contains(&id.as_str()) || own.contains(&id.as_str()), "the cache {id} belongs to no source in data_usage/sources.rs");
         }
         for n in &named {

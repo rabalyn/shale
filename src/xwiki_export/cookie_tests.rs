@@ -105,6 +105,23 @@ fn xwiki_050_a_push_and_a_dry_run_with_an_expired_session_stop_before_any_page_i
     }
 }
 
+// spec: XWIKI-050
+#[test]
+fn xwiki_050_a_redirect_of_a_page_write_or_an_attachment_upload_is_an_expired_session_and_is_not_followed() {
+    let (base, h) = mock_http_with(2, |method, _, _, _| if method == "GET" { root("tok-1") } else { (302, "Location: https://idp.example.org/login\r\n".into(), String::new()) });
+    let c = client(&base);
+    let d = test_dir::TestDir::new("xwiki-cookie-redirect");
+    let file = d.join("a.bin");
+    std::fs::write(&file, "BYTES").unwrap();
+    let e = c.put_attachment(&page(), "a.bin", &file).unwrap_err();
+    assert_eq!((e.kind, e.message.as_str()), (Kind::Session, EXPIRED), "{e}");
+    assert_eq!(h.join().unwrap(), ["GET /rest/", "PUT /rest/wikis/xwiki/spaces/Docs/spaces/A%20b/pages/WebHome/attachments/a.bin"]);
+    let (base, h) = mock_http_with(2, |method, _, _, _| if method == "GET" { root("tok-1") } else { (302, "Location: /login\r\n".into(), String::new()) });
+    let e = client(&base).put_page(&page(), "t", "c", "m", false).unwrap_err();
+    assert_eq!(e.kind, Kind::Session, "{e}");
+    assert_eq!(h.join().unwrap().len(), 2, "the sign-in page was not asked for");
+}
+
 // spec: XWIKI-049
 #[test]
 fn xwiki_049_a_write_carries_the_form_token_of_an_authenticated_get_and_the_token_is_reused_for_the_run() {

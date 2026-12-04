@@ -42,6 +42,41 @@ fn addon_025_a_note_below_the_addons_folder_is_held_by_its_place_and_one_taken_o
     assert_eq!(env.git(&v, &["ls-files"]).lines().collect::<Vec<_>>(), vec!["Note.md"]);
 }
 
+// spec: ADDON-039, SYNC-092
+#[test]
+fn addon_039_a_chat_note_outside_the_addons_folder_is_held_from_the_push_until_it_is_moved() {
+    let env = Env::new("guard-chat-outside");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write(&v, "Note.md", "a note\n");
+    // a vault not moved yet: the chats lie in the old folder, which no setting names any more
+    write(&v, "Chat/ada.test/Dev/2026-11/Dev 2026-11-27.md", "---\ntype: chat-archive\n---\nprivate\n");
+    let o = Options { private_folders: vec!["addons".into()], ..env.opts("test") };
+    let r = sync_with(&env, &v, &o);
+    assert!(!r.pushed);
+    assert_eq!(r.blocked.iter().map(|f| (f.path.as_str(), f.why.clone())).collect::<Vec<_>>(), vec![("Chat/ada.test/Dev/2026-11/Dev 2026-11-27.md", guard::Why::Kind("chat-archive".into()))]);
+    assert_eq!(env.git(&v, &["ls-files"]).lines().collect::<Vec<_>>(), vec!["Note.md"]);
+    // after the move the note is below the addons folder, and the folder rule covers it
+    std::fs::create_dir_all(v.join("addons/Chat/ada.test/Dev/2026/11")).unwrap();
+    std::fs::rename(v.join("Chat/ada.test/Dev/2026-11/Dev 2026-11-27.md"), v.join("addons/Chat/ada.test/Dev/2026/11/Dev 2026-11-27.md")).unwrap();
+    let r = sync_with(&env, &v, &o);
+    assert_eq!(r.blocked.iter().map(|f| f.why.clone()).collect::<Vec<_>>(), vec![guard::Why::Folder("addons".into())]);
+}
+
+// spec: ADDON-039, CHAT-443, CHAT-448
+#[test]
+fn addon_039_a_chat_note_below_the_addons_folder_whose_rule_is_off_is_pushed_as_before() {
+    let env = Env::new("guard-chat-rule-off");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write(&v, "Note.md", "a note\n");
+    // the person turned the folder rule off to sync chats on purpose: the addons folder is no private folder
+    write(&v, "addons/Chat/ada.test/Dev/2026/11/Dev 2026-11-27.md", "---\ntype: chat-archive\n---\nsynced on purpose\n");
+    let r = sync_with(&env, &v, &env.opts("test"));
+    assert!(r.blocked.is_empty(), "{:?}", r.blocked);
+    assert!(remote_files(&env, &remote).contains(&"addons/Chat/ada.test/Dev/2026/11/Dev 2026-11-27.md".to_string()));
+}
+
 // spec: SYNC-092, ZAM-082
 #[test]
 fn a_file_in_a_personal_folder_is_held_back_and_the_push_does_not_happen() {
@@ -253,4 +288,55 @@ fn a_note_outside_every_private_folder_with_an_iban_is_held_push_anyway_lets_it_
     let r = sync_with(&env, &v, &o);
     assert_eq!(r.blocked.len(), 1, "a changed note is asked about again");
     assert!(!r.pushed);
+}
+
+// spec: ADDON-036, SYNC-092, ZAM-082
+#[test]
+fn addon_036_a_media_file_that_any_private_note_links_is_held_wherever_it_lies() {
+    let env = Env::new("guard-linked-media");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    // a public note and a private ticket share one PDF in z_media/; a mail outside the addons folder links another one
+    write(&v, "Note.md", "see ![[z_media/spec.pdf]] and ![[z_media/public.pdf]] and [[addons/shared/a.pdf]]\n");
+    write(&v, "addons/Zammad/Ticket 1.md", "---\ntype: zammad-ticket\n---\n![[z_media/spec.pdf]]\n");
+    write(&v, "Mail.md", "---\ntype: email\n---\n[[z_media/mail.pdf]]\n");
+    for f in ["z_media/spec.pdf", "z_media/public.pdf", "z_media/mail.pdf", "z_media/unlinked.pdf", "addons/shared/a.pdf"] {
+        write(&v, f, &format!("pdf {f}"));
+    }
+    let o = Options { private_folders: vec!["addons".into()], ..env.opts("test") };
+    let r = sync_with(&env, &v, &o);
+    assert!(!r.pushed, "nothing is pushed while a file waits for the check");
+    let mut why: Vec<(String, guard::Why)> = r.blocked.iter().map(|f| (f.path.clone(), f.why.clone())).collect();
+    why.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        why,
+        vec![
+            ("Mail.md".to_string(), guard::Why::Kind("email".into())),
+            ("addons/Zammad/Ticket 1.md".to_string(), guard::Why::Folder("addons".into())),
+            ("addons/shared/a.pdf".to_string(), guard::Why::Folder("addons".into())),
+            ("z_media/mail.pdf".to_string(), guard::Why::Linked),
+            ("z_media/spec.pdf".to_string(), guard::Why::Linked),
+        ]
+    );
+    // the files no private note links are committed like any other
+    assert_eq!(env.git(&v, &["ls-files"]).lines().collect::<Vec<_>>(), vec!["Note.md", "z_media/public.pdf", "z_media/unlinked.pdf"]);
+}
+
+// spec: ADDON-036, SYNC-095
+#[test]
+fn addon_036_a_checked_linked_file_is_pushed_with_the_next_sync() {
+    let env = Env::new("guard-linked-media-approved");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write(&v, "Note.md", "![[z_media/spec.pdf]]\n");
+    write(&v, "addons/Zammad/Ticket 1.md", "ticket ![[z_media/spec.pdf]]\n");
+    write(&v, "z_media/spec.pdf", "pdf");
+    let o = Options { private_folders: vec!["addons".into()], ..env.opts("test") };
+    let r = sync_with(&env, &v, &o);
+    assert_eq!(r.blocked.iter().filter(|f| f.why == guard::Why::Linked).count(), 1);
+    // "push anyway (I checked)" the PDF and the ticket: the next sync pushes
+    guard::approve(&v, &r.blocked).unwrap();
+    let r = sync_with(&env, &v, &o);
+    assert!(r.blocked.is_empty() && r.pushed, "{:?}", r.blocked);
+    assert!(remote_files(&env, &remote).contains(&"z_media/spec.pdf".to_string()));
 }

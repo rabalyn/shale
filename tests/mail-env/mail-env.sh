@@ -1,10 +1,14 @@
 #!/bin/sh
-# Helper for Shale's mail test environment. Usage: ./mail-env.sh up | down | reset | revoke | status | logs
+# Helper for Shale's mail test environment. Usage: ./mail-env.sh up | down | reset | revoke | oauth-token | status | logs
 #   up      make the certificates (first time), start the containers, wait until they answer
 #   down    stop and remove the containers (the mail stays in the volume)
 #   reset   down, and delete the volume too (the next up seeds the mailboxes again)
 #   revoke  restart the OAuth2 provider: it forgets its signing key and refresh tokens, so every
 #           token handed out before is dead (to try "the sign-in was revoked" by hand)
+#   oauth-token USER [CLIENT_ID]
+#           sign USER in at the provider without a browser (the login form is posted by curl, as the page would) and print
+#           the provider's answer: a JSON object with an access token and a refresh token, both only good on this stack
+#           (#956, DEV-115). Needs the stack running; takes no lock and changes nothing on the stack.
 #   status  show the containers
 #   logs    follow the containers' logs
 # up, down, reset and revoke take the machine-wide lock of the podman stacks (tests/env-lock.sh, DEV-034): two checkouts take turns.
@@ -75,10 +79,28 @@ case "${1:-}" in
     wait_for_imap 30 || { echo "Dovecot did not greet with IMAP within 30 s (see: $0 logs)" >&2; exit 1; }
     echo "The provider was restarted: all tokens it handed out are invalid now."
     ;;
+  oauth-token)
+    user=${2:?usage: $0 oauth-token USER [CLIENT_ID]}
+    client=${3:-shale-mail-env}
+    # the provider writes the address it was asked at into the token as the issuer, and Dovecot asks it at http://localhost:18080:
+    # so this asks at that name too (curl is told where it is), never at 127.0.0.1
+    base=http://localhost:18080/default
+    redirect=http%3A%2F%2F127.0.0.1%3A1%2F
+    headers=$(curl -sS --max-time 20 -o /dev/null -D - --resolve localhost:18080:127.0.0.1 \
+      --data-urlencode "username=$user" --data-urlencode "claims=" \
+      "$base/authorize?client_id=$client&response_type=code&redirect_uri=$redirect&scope=openid%20mail%20offline_access&state=seed") \
+      || { echo "the OAuth2 provider did not answer on localhost:18080 (is the stack up? $0 up)" >&2; exit 1; }
+    code=$(printf '%s\n' "$headers" | tr -d '\r' | sed -n 's/^[Ll]ocation: .*[?&]code=\([^&]*\).*/\1/p' | head -n 1)
+    [ -n "$code" ] || { echo "the provider's login page gave no code" >&2; exit 1; }
+    curl -sS --max-time 20 --resolve localhost:18080:127.0.0.1 \
+      --data-urlencode grant_type=authorization_code --data-urlencode "code=$code" --data-urlencode "client_id=$client" \
+      --data-urlencode "redirect_uri=http://127.0.0.1:1/" "$base/token"
+    echo
+    ;;
   status) $COMPOSE -f compose.yaml ps ;;
   logs) $COMPOSE -f compose.yaml logs -f ;;
   *)
-    echo "usage: $0 up | down | reset | revoke | status | logs" >&2
+    echo "usage: $0 up | down | reset | revoke | oauth-token USER [CLIENT_ID] | status | logs" >&2
     exit 2
     ;;
 esac

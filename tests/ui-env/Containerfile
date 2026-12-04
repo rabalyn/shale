@@ -1,6 +1,8 @@
 # The image the UI tests run Shale in (DEV-086, tests/ui-env/README.md): a host-built binary is mounted into it, so it holds only
 # what the binary loads at run time: a virtual X display (Xvfb), Mesa's software OpenGL and Vulkan drivers (llvmpipe, lavapipe),
-# the X, xkbcommon and ALSA libraries winit and the audio code load, fontconfig with two fonts (DejaVu, and WenQuanYi Micro Hei, the one small CJK font, so Chinese and Japanese text is drawn and not boxes, #944) and the CA bundle.
+# the X, xkbcommon and ALSA libraries winit and the audio code load, fontconfig with two fonts (DejaVu, and WenQuanYi Micro Hei, the one small CJK font, so Chinese and Japanese text is drawn and not boxes, #944), the CA bundle, and what git sync
+# needs (DEV-108, #962): git, git-lfs, curl (the wizard's API calls) and openssh, and a pretend `secret-tool` (a keyring of files in the profile, so the wizard can keep a token, SYNC-053),
+# and the real pandoc (DEV-118, #965) at /opt/pandoc/pandoc: not in /usr/bin, so a run finds no pandoc unless its scenario puts /opt/pandoc on PATH (the scenarios of "pandoc is missing" stay true).
 #
 # The base is Arch Linux, pinned by the digest of the image index. Why Arch: the binary is built on the developer's machine
 # (CachyOS/Arch, glibc 2.44) and needs a glibc at least as new as the symbols it uses; a binary built there needs GLIBC_2.44
@@ -17,14 +19,22 @@ ARG BASE_ARM64=docker.io/menci/archlinuxarm:base@sha256:3c8ac645c989ebec9c75caa5
 ARG BASE=${BASE_AMD64}
 FROM ${BASE}
 
+# socat carries one port of the container's own localhost to a stack's host name (DEV-114: the mail stack's OAuth2 provider)
 RUN pacman -Syu --noconfirm --needed \
         xorg-server-xvfb xorg-xauth \
         mesa vulkan-swrast vulkan-icd-loader libglvnd \
         libx11 libxcursor libxrandr libxi libxinerama libxcb libxkbcommon libxkbcommon-x11 xkeyboard-config \
         wayland alsa-lib fontconfig ttf-dejavu wqy-microhei \
-        ca-certificates iproute2 procps-ng \
+        ca-certificates iproute2 procps-ng socat \
+        git git-lfs curl openssh \
+        pandoc-cli \
+    && mkdir -p /opt/pandoc && mv /usr/bin/pandoc /opt/pandoc/pandoc \
     && pacman -Scc --noconfirm \
     && rm -rf /var/cache/pacman /var/lib/pacman/sync/*
+
+# a pretend keyring: the entries are files in the profile, gone with the run (tests/ui-env/secret-tool; the image has no Secret Service)
+COPY secret-tool /usr/local/bin/secret-tool
+RUN chmod 0755 /usr/local/bin/secret-tool
 
 # no user data, no display manager, no session bus: the entry point (ui-env.sh run) sets the profile
 ENV LIBGL_ALWAYS_SOFTWARE=1 \

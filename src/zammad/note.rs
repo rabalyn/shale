@@ -12,7 +12,7 @@
 use super::body::Inline;
 use super::client::{iso_utc, parse_iso_utc, Article, Ticket};
 use crate::markdown;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// The heading of the part of the note that the sync never touches (ZAM-038).
 pub(crate) const MY_NOTES: &str = "## My notes";
@@ -32,6 +32,9 @@ const HASH_KEY: &str = "zammad-hash";
 pub(crate) enum Att {
     /// saved in the vault: the vault-relative path (with `/`), the name as Zammad has it
     Saved { id: u64, rel: String, name: String, image: bool },
+    /// the vault held the same bytes already (ZAM-121): not saved again, the link to the existing file with the
+    /// attachment's name as its text (IMP-103), made in the vault's link style
+    Shared { id: u64, name: String, link: String },
     /// over the cap: not downloaded, the note links back to the ticket
     TooBig { id: u64, name: String, size: u64 },
 }
@@ -39,7 +42,7 @@ pub(crate) enum Att {
 impl Att {
     fn id(&self) -> u64 {
         match self {
-            Att::Saved { id, .. } | Att::TooBig { id, .. } => *id,
+            Att::Saved { id, .. } | Att::Shared { id, .. } | Att::TooBig { id, .. } => *id,
         }
     }
 
@@ -49,6 +52,7 @@ impl Att {
         match self {
             Att::Saved { rel, image: true, .. } => format!("![[{rel}]]"),
             Att::Saved { rel, .. } => format!("[[{rel}]]"),
+            Att::Shared { link, .. } => link.clone(),
             Att::TooBig { name, size, .. } => format!("{NOT_DOWNLOADED}{name}, {}, {OPEN_IN_ZAMMAD}({ticket_url})", megabytes(*size)),
         }
     }
@@ -80,6 +84,9 @@ pub(crate) struct TicketIn<'a> {
     /// the names of the owner and the customer, when they could be read (ZAM-008)
     pub(crate) owner: Option<String>,
     pub(crate) customer: Option<String>,
+    /// the people Zammad knows: the lower-case name to the link to their note in the contacts book (ZAM-056); None: the
+    /// names stay as they are (the note was not looked at again, or the token may not read users)
+    pub(crate) links: Option<&'a HashMap<String, String>>,
     /// the articles; None: keep the sections of the note as they are
     pub(crate) articles: Option<&'a [ArticleIn]>,
 }
@@ -117,7 +124,7 @@ pub(crate) fn scalar(s: &str) -> String {
     }
 }
 
-fn flow_list(items: &[String]) -> String {
+pub(crate) fn flow_list(items: &[String]) -> String {
     format!("[{}]", items.iter().map(|i| scalar(i)).collect::<Vec<_>>().join(", "))
 }
 
@@ -209,7 +216,7 @@ fn block(a: &Article, atts: &[Att]) -> String {
     let names: Vec<String> = atts
         .iter()
         .map(|x| match x {
-            Att::Saved { name, .. } | Att::TooBig { name, .. } => name.clone(),
+            Att::Saved { name, .. } | Att::Shared { name, .. } | Att::TooBig { name, .. } => name.clone(),
         })
         .collect();
     if !names.is_empty() {
@@ -509,12 +516,22 @@ fn text_of(v: &serde_json::Value, key: &str) -> String {
     }
 }
 
-/// The people the note names: the customer, the owner and the authors of the articles (by name).
+/// A person as the note names them: the `[[link]]` to their note in the contacts book when Zammad knows them
+/// (ZAM-056), else the name as it is; a link the note has already stays.
+fn linked(t: &TicketIn, name: &str) -> String {
+    if name.starts_with("[[") {
+        return name.to_string();
+    }
+    t.links.and_then(|m| m.get(&name.trim().to_lowercase())).cloned().unwrap_or_else(|| name.to_string())
+}
+
+/// The people the note names: the customer, the owner and the authors of the articles (by name), each as a link
+/// to the contact note when there is one.
 fn people(t: &TicketIn, authors: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for p in [t.customer.clone(), t.owner.clone()].into_iter().flatten().chain(authors.iter().cloned()) {
         // an agent's reply says "Julia Agent via Support"
-        let p = p.split(" via ").next().unwrap_or("").trim().to_string();
+        let p = if p.starts_with("[[") { p } else { linked(t, p.split(" via ").next().unwrap_or("").trim()) };
         // a bare address or a login is not a name worth a property
         if !p.is_empty() && !p.contains('@') && !out.iter().any(|o| o.eq_ignore_ascii_case(&p)) {
             out.push(p);
@@ -589,8 +606,8 @@ pub(crate) fn render(t: &TicketIn, existing: Option<&Existing>) -> String {
         ("state".into(), scalar(&tk.state)),
         ("priority".into(), scalar(&text_of(&tk.raw, "priority"))),
         ("group".into(), scalar(&text_of(&tk.raw, "group"))),
-        ("owner".into(), t.owner.as_deref().map(scalar).unwrap_or_default()),
-        ("customer".into(), t.customer.as_deref().map(scalar).unwrap_or_default()),
+        ("owner".into(), t.owner.as_deref().map(|o| scalar(&linked(t, o))).unwrap_or_default()),
+        ("customer".into(), t.customer.as_deref().map(|c| scalar(&linked(t, c))).unwrap_or_default()),
         ("people".into(), if people.is_empty() { String::new() } else { flow_list(&people) }),
         ("organization".into(), scalar(&text_of(&tk.raw, "organization"))),
         ("tags".into(), if tags.is_empty() { String::new() } else { flow_list(&tags) }),

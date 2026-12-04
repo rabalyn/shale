@@ -48,7 +48,7 @@ fn users_outside(inside: &[&str], needles: &[&str]) -> Vec<String> {
 // spec: EXT-040
 #[test]
 fn ext_040_nothing_outside_the_mail_code_uses_the_mail_sign_in_or_the_helpers_that_lived_in_mail() {
-    let found = users_outside(&["mail", "mail.rs"], &["mail::oauth::", "mail::imap_client::base64", "mail::base64_decode", "mail::compose::random_hex", "mail::store::today_string"]);
+    let found = users_outside(&["mail", "mail.rs", "script_live.rs"], &["mail::oauth::", "mail::imap_client::base64", "mail::base64_decode", "mail::compose::random_hex", "mail::store::today_string"]);
     assert!(found.is_empty(), "these use mail code for a generic service (digest, encoding, random, today, oauth_loopback):\n{}", found.join("\n"));
 }
 

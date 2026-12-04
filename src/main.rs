@@ -21,6 +21,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
+// the typed settings of extensions (EXT-048): nothing starts an extension yet (EXT-001), so only the tests build it
+#[cfg(test)]
+mod addon_settings;
 mod addons;
 #[cfg(test)]
 mod align_ui_tests;
@@ -120,6 +123,7 @@ mod heading_levels_ui_tests;
 mod history;
 mod html_markdown;
 mod http_curl;
+mod http_redirect;
 mod image_cache;
 mod import;
 #[cfg(test)]
@@ -130,6 +134,8 @@ mod jobs;
 mod key_badges;
 mod keymap_view;
 mod keys;
+#[cfg(test)]
+mod keys_sources_tests;
 mod keys_ui;
 mod known_vaults;
 mod layout;
@@ -157,6 +163,9 @@ mod mermaid;
 mod mermaid_editor_ui_tests;
 #[cfg(test)]
 mod modal_keys_ui_tests;
+mod modal_sources;
+#[cfg(test)]
+mod modal_sources_tests;
 mod netguard;
 #[cfg(test)]
 mod netshare_env_tests;
@@ -165,6 +174,9 @@ mod note_props;
 mod notes_vault_tests;
 mod notify;
 mod oauth_loopback;
+mod open_sources;
+#[cfg(test)]
+mod open_sources_tests;
 mod opener;
 mod overlay;
 #[cfg(test)]
@@ -172,6 +184,9 @@ mod page_break_ui_tests;
 mod pandoc_limit;
 #[cfg(test)]
 mod pandoc_limit_tests;
+mod panel_sources;
+#[cfg(test)]
+mod panel_sources_tests;
 mod panels;
 #[cfg(test)]
 mod panes_ui_tests;
@@ -209,6 +224,7 @@ mod sandbox_profile_tests;
 mod sandbox_tests;
 mod script;
 mod script_live;
+mod script_pdf;
 mod search_all;
 mod search_form;
 #[cfg(test)]
@@ -295,6 +311,9 @@ mod vault_path;
 mod vault_path_tests;
 mod vault_state;
 mod vault_watch;
+mod view_sources;
+#[cfg(test)]
+mod view_sources_tests;
 mod vim;
 mod virtual_list;
 mod web_images;
@@ -418,6 +437,16 @@ fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Optio
 }
 
 fn main() -> eframe::Result {
+    // the image that confines a program on Linux (SEC-060, `sandbox/confine_exec.rs`): the very first thing, before the process
+    // is made undumpable (it must be dumpable to write the id maps of its user namespace), before logging, configuration, the
+    // keyring, a vault or a window: it holds no secret, confines itself and executes the program
+    #[cfg(target_os = "linux")]
+    {
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        if sandbox::confine_exec::requested(&args) {
+            std::process::exit(sandbox::confine_exec::run(&args));
+        }
+    }
     // first of all: nothing below prints before the streams point at the terminal (BUILD-042)
     #[cfg(windows)]
     console::attach_parent();
@@ -520,6 +549,8 @@ fn main() -> eframe::Result {
         }
     }
     let screenshot = screenshot.or(record);
+    // a script run of the UI tests may slow its background jobs down, to look at them and cancel them (DEV-117)
+    script_live::init_job_delay(screenshot.is_some(), keys.is_some());
 
     // Not for screenshots: they use their own temporary folders and may run beside the real app. A script run of the UI
     // tests that asks for it (SHALE_SCRIPT_INSTANCE=1, in the fence's profile of its own) is the one exception (DEV-103).

@@ -4,7 +4,7 @@
 use serde::de::DeserializeOwned;
 use shale_source_protocol::framing::{Message, Request, Response};
 use shale_source_protocol::validate::{Validate, ValidationError};
-use shale_source_protocol::{is_experimental, methods, Changes, Hello, Notify, TaskProgress};
+use shale_source_protocol::{is_experimental, methods, Changes, Hello, NetAck, NetClose, NetData, Notify, TaskProgress, MAX_STREAM_CHUNK};
 use std::collections::HashSet;
 
 /// A notification of the extension that passed the checks, ready for the rest of Shale.
@@ -15,12 +15,23 @@ pub enum Incoming {
     Notify(Notify),
 }
 
+/// What the extension says about a stream of `net/connect` (EXT-061), checked: the bytes are decoded and no bigger than a
+/// chunk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamEvent {
+    Data { stream: u64, bytes: Vec<u8> },
+    Ack { stream: u64, bytes: u64 },
+    Close { stream: u64 },
+}
+
 /// A message that passed [`check`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Checked {
     /// The answer to a request of the host; whether that request exists is for the supervisor to see.
     Response(Response),
     Incoming(Incoming),
+    /// A `net/data`, `net/ack` or `net/close` of a stream.
+    Stream(StreamEvent),
     /// A request for a service of the host (`oauth/start`, `http/request`, ...).
     ServiceRequest(Request),
 }
@@ -36,6 +47,22 @@ fn parse<T: DeserializeOwned + Validate>(params: &serde_json::Value) -> Result<T
     let value: T = serde_json::from_value(params.clone()).map_err(|e| refuse("params", e.to_string()))?;
     value.validate()?;
     Ok(value)
+}
+
+/// Params with no `validate` of their own (the stream messages); the checks are the caller's.
+fn parse_plain<T: DeserializeOwned>(params: &serde_json::Value) -> Result<T, ValidationError> {
+    serde_json::from_value(params.clone()).map_err(|e| refuse("params", e.to_string()))
+}
+
+/// The raw bytes of a `net/data` chunk: valid base64, and no more than [`MAX_STREAM_CHUNK`].
+fn decode_chunk(b64: &str) -> Result<Vec<u8>, ValidationError> {
+    if b64.len() > MAX_STREAM_CHUNK.div_ceil(3) * 4 {
+        return Err(refuse("net/data.data_base64", "is longer than a chunk"));
+    }
+    if !b64.len().is_multiple_of(4) || !b64.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')) {
+        return Err(refuse("net/data.data_base64", "is not base64"));
+    }
+    Ok(crate::encoding::base64_decode(b64.as_bytes()))
 }
 
 fn known(field: &str, account: &str, accounts: &HashSet<String>) -> Result<(), ValidationError> {
@@ -69,6 +96,15 @@ pub fn check(message: Message, accounts: &HashSet<String>) -> Result<Checked, Va
                 known("notify.account", &notify.account, accounts)?;
                 Ok(Checked::Incoming(Incoming::Notify(notify)))
             }
+            methods::NET_DATA => {
+                let d: NetData = parse_plain(&n.params)?;
+                Ok(Checked::Stream(StreamEvent::Data { stream: d.stream, bytes: decode_chunk(&d.data_base64)? }))
+            }
+            methods::NET_ACK => {
+                let a: NetAck = parse_plain(&n.params)?;
+                Ok(Checked::Stream(StreamEvent::Ack { stream: a.stream, bytes: a.bytes }))
+            }
+            methods::NET_CLOSE => Ok(Checked::Stream(StreamEvent::Close { stream: parse_plain::<NetClose>(&n.params)?.stream })),
             other => Err(refuse("method", format!("{other} is not a notification an extension may send"))),
         },
     }

@@ -718,11 +718,8 @@ impl ShaleApp {
             View::Keymap => "Keymap".into(),
             View::Unlinked => "Unlinked notes".into(),
             View::Trash => "Trash".into(),
-            View::Calendar => "Calendar".into(),
-            View::Mail => "Mail".into(),
             View::SettingsFile => "Settings file".into(),
-            View::Social(f) => self.social_title(f.as_ref()),
-            View::Chat(c) => self.chat_title(c.as_ref()),
+            View::Source(s) => self.source_title(s),
             View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) => self.vault.as_ref().and_then(|v| v.shown_title(p)).unwrap_or_else(|| rel_to_string(p)),
         }
     }
@@ -856,8 +853,9 @@ impl ShaleApp {
     fn view_header(&mut self, ui: &mut Ui) {
         let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return };
         let view = tab.view.clone();
-        let can_back = !tab.back.is_empty();
-        let can_fwd = !tab.fwd.is_empty();
+        // a step across tabs counts too (NAV-078)
+        let can_back = !tab.back.is_empty() || self.tabbar.jump_back_target().is_some();
+        let can_fwd = !tab.fwd.is_empty() || self.tabbar.jump_forward_target().is_some();
         let reading = tab.reading;
         let tab_id = tab.id;
         let badges = self.key_badges(ui);
@@ -1011,7 +1009,7 @@ impl ShaleApp {
         let area = ui.available_rect_before_wrap();
         match &view {
             View::Note(rel) => self.drag.add_drop_zone(area, rel.parent().map(|p| p.to_path_buf()).unwrap_or_default(), Some(rel.clone())),
-            View::Calendar => self.drag.add_calendar_area(area),
+            View::Source(s) => (s.descriptor().area)(self, area),
             _ => {}
         }
         match view {
@@ -1040,30 +1038,7 @@ impl ShaleApp {
             View::Unlinked => self.unlinked_view(ui),
             View::Trash => self.trash_tab(ui),
             View::SettingsFile => self.settings_file_view(ui),
-            View::Social(f) => self.social_view(ui, f.clone()),
-            View::Chat(c) => self.chat_view(ui, c.clone()),
-            View::Calendar => {
-                let monday = self.cfg.week_starts_monday;
-                let mut act = None;
-                let font = self.fonts.area(crate::fonts::Area::Calendar);
-                crate::fonts::with_area(ui, &font, |ui| {
-                    egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
-                        act = self.cal.main.show(ui, &self.calendar, monday, true);
-                    });
-                });
-                if let Some(a) = act {
-                    self.calendar_action(a);
-                }
-            }
-            View::Mail => {
-                let modal_open = self.modal.is_some();
-                self.mail.away = self.tree.sel.is_some() || self.search.sel.is_some();
-                let font = self.fonts.area(crate::fonts::Area::Mail);
-                let acts = crate::fonts::with_area(ui, &font, |ui| self.mail.show(ui, &self.cfg, &mut self.keymap, modal_open));
-                for a in acts {
-                    self.mail_action(a);
-                }
-            }
+            View::Source(s) => self.source_view(ui, &s),
             View::Graph => {
                 let cur = self.tabbar.tabs.iter().rev().find_map(|t| match &t.view {
                     View::Note(p) => Some(p.clone()),

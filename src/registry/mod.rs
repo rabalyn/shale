@@ -11,7 +11,12 @@
 //! `Registry<Descriptor>` built by its own `builtin()` function) and checks what is specific to it
 //! (a prefix letter that must be unique, say) before it calls [`Registry::register`].
 
+use std::collections::HashMap;
 use std::fmt;
+
+pub mod payload;
+
+pub use payload::Payload;
 
 /// The addon id of everything that is built into Shale.
 pub const CORE: &str = "shale";
@@ -128,15 +133,31 @@ impl std::str::FromStr for Key {
     }
 }
 
+/// A key is stored as its text and read back with the checks of [`Key::parse`].
+impl serde::Serialize for Key {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.text)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Key {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Key, D::Error> {
+        let text = String::deserialize(d)?;
+        Key::parse(&text).map_err(serde::de::Error::custom)
+    }
+}
+
 /// An ordered list of entries, each under a [`Key`].
 #[derive(Debug, Clone)]
 pub struct Registry<T> {
     entries: Vec<(Key, T)>,
+    /// the place of each key in `entries`, so that a lookup does not walk the list (EXT-050)
+    places: HashMap<Key, usize>,
 }
 
 impl<T> Default for Registry<T> {
     fn default() -> Self {
-        Registry { entries: Vec::new() }
+        Registry { entries: Vec::new(), places: HashMap::new() }
     }
 }
 
@@ -151,13 +172,14 @@ impl<T> Registry<T> {
         if self.contains(&key) {
             return Err(Error::Duplicate(key));
         }
+        self.places.insert(key.clone(), self.entries.len());
         self.entries.push((key, value));
         Ok(self.entries.len() - 1)
     }
 
     /// The position of an entry, which is its place in the order.
     pub fn position(&self, key: &Key) -> Option<usize> {
-        self.entries.iter().position(|(k, _)| k == key)
+        self.places.get(key).copied()
     }
 
     /// The entry at a position of the order.

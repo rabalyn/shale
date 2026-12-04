@@ -54,7 +54,7 @@ Your other data:
 - [[Feeds]]: Mastodon and Bluesky.
 - [[Zammad]]: the tickets of your helpdesk as notes: queries, an incremental sync, attachments, tags.
 - [[Paperless]]: the Paperless-ngx server of a vault: its address and token, the `[[d` prefix, links or downloads.
-- [[Chat]]: Matrix rooms, read-only. [[Matrix at TU Darmstadt]]: signing in, verifying the device and archiving a room, step by step.
+- [[Chat]]: Matrix rooms, read-only. [[Matrix at Northfield University]]: signing in, verifying the device and archiving a room, step by step.
 - [[Import]]: mails, events and files become notes, and notes become Word files.
 - [[Web clipper]]: save the web page or the selection you are reading in a browser as a note.
 - [[Thread view]]: the mails of one conversation, in date order, and keys to step through them.
@@ -67,6 +67,7 @@ Keeping it safe and tidy:
 - [[Git sync]]: the same vault on several computers.
 - [[File history]]: earlier versions of a note, and getting a deleted note back.
 - [[Vaults in cloud and network folders]]: Nextcloud, Dropbox, OneDrive, network drives: what is safe.
+- [[Connection security and keys]]: which keys and connections hold up against a future quantum computer, and what to choose.
 - [[Vault settings]]: what travels with a vault.
 - [[Data usage and caches]]: what Shale keeps on disk.
 - [[Notifications]]: the bell, the banner and the list of what happened, and which sources notify.

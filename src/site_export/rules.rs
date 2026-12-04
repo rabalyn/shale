@@ -2,7 +2,7 @@
 //! `.shale/settings.json` applied to a note. Reading only (SITE-059): nothing here writes a file.
 
 use crate::markdown;
-use crate::vault::name_key;
+use crate::vault::{name_key, Vault};
 use crate::vault_state::{PublishSettings, VaultSettings};
 use std::path::Path;
 
@@ -101,6 +101,13 @@ pub fn private_folders(settings: &VaultSettings) -> Vec<(String, &'static str)> 
 /// the addons folder stays private, ADDON-025), or the kind of the private folder it is in.
 fn private_kind(settings: &VaultSettings, c: &Candidate) -> Option<String> {
     note_type(c.text).filter(|t| PRIVATE_TYPES.contains(&t.as_str())).or_else(|| private_folders(settings).into_iter().find(|(dir, _)| !dir.trim_matches('/').is_empty() && in_folder(c.rel, dir)).map(|(_, kind)| kind.to_string()))
+}
+
+/// The files that a private note links to which is not published itself (ADDON-036): such a file counts as private,
+/// wherever it lies (`z_media/`, `addons/shared/`, another source's folder), because the link index decides, not the folder.
+/// A private note that the rules or its own `publish: true` choose (`published`) is published with its files.
+pub fn private_linked_files(vault: &Vault, settings: &VaultSettings, published: &std::collections::HashSet<&Path>) -> std::collections::BTreeSet<std::path::PathBuf> {
+    vault.linked_by(&|rel, text| !published.contains(rel) && private_kind(settings, &Candidate { rel, text, tags: &[] }).is_some())
 }
 
 /// Whether a note is of a private kind that is not ticked in the settings (SITE-056).

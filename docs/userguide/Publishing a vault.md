@@ -46,7 +46,7 @@ decide for itself with a property, which wins over every rule: `publish: true` o
 
 A private note (mail, event, post, chat, contact, ticket, or a note in the people folder) is published only by its own
 `publish: true` or because its kind is ticked in **Also publish**. "All notes", a folder rule and a tag rule never choose
-it; the Publishing page counts the private notes the rules would have chosen and says they are held back.
+it; the Publishing page counts the private notes the rules would have chosen and says they are held back. A file that a private note that is not published links (a ticket's PDF that a public note shares) counts as private too: it is not copied, wherever it lies, and the public note shows the link as text with a warning.
 
 Changing a rule changes no note. Shale reads the rules and your notes and never writes to the vault.
 
@@ -54,7 +54,7 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
 
 - Only the chosen notes. A link from a published note to a note that is **not** published is written as its text,
   without the address, and nothing of the other note (its text, name, tags, links, backlinks) is in the site.
-- A picture, sound, video, PDF or other file is written only when a published note embeds or links it.
+- A picture, sound, video, PDF or other file is written only when a published note embeds or links it, also when it lies outside the note's folder (in `z_media/`, `addons/shared/` or another folder).
 - Never written: files and folders that start with a dot (`.shale`, `.trash`), conflict copies (`Name (conflict
   2026-11-20 1005).md`), temporary files, and mail originals (`.eml`, `.ics`).
 - A media file outside the vault (`![[@Videos/clip.mp4]]` or a `file://` link, [[Sounds and videos]]) is copied only

@@ -147,18 +147,18 @@ impl ShaleApp {
             Target::FeedPost { account, feed, post } => {
                 let found = self.social.timelines.get(&(account.clone(), feed.clone())).and_then(|t| t.posts.iter().chain(&t.waiting).find(|p| p.id == *post));
                 match found {
-                    Some(p) => vec![Action::OpenFeedPost { feed: FeedRef::new(account.clone(), feed.clone()), post: Box::new(p.clone()) }],
-                    None => vec![Action::OpenFeed(FeedRef::new(account.clone(), feed.clone()))],
+                    Some(p) => vec![Action::open_feed_post(FeedRef::new(account.clone(), feed.clone()), p.clone())],
+                    None => vec![Action::open_feed(FeedRef::new(account.clone(), feed.clone()))],
                 }
             }
-            Target::Feed { account, feed } => vec![Action::OpenFeed(FeedRef::new(account.clone(), feed.clone()))],
+            Target::Feed { account, feed } => vec![Action::open_feed(FeedRef::new(account.clone(), feed.clone()))],
             _ => Vec::new(),
         }
     }
 
     /// Show a feed: in the tab that shows it already, else in a new tab (NOTIF-044).
     pub(crate) fn open_feed_reusing_tab(&mut self, feed: FeedRef) {
-        let at = self.tabbar.tabs.iter().position(|t| matches!(&t.view, crate::app::View::Social(Some(f)) if f.account == feed.account && f.feed == feed.feed));
+        let at = self.tabbar.tabs.iter().position(|t| t.view.feed().is_some_and(|f| f.account == feed.account && f.feed == feed.feed));
         match at {
             Some(i) => self.tabbar.active = i,
             None => self.open_feed(feed, true),

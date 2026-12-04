@@ -238,9 +238,24 @@ impl Task {
     /// received, also when `f` panics (the result is then an error message). `notify` is called
     /// after the result is sent.
     pub fn run<T: Send + 'static>(self, f: impl FnOnce() -> T + Send + 'static, notify: impl FnOnce() + Send + 'static) -> Job<T> {
+        self.run_slowed(crate::script_live::job_delay(), f, notify)
+    }
+
+    /// [`Task::run`] that first waits `delay` (none: not at all), for a script run that slows the jobs down so that a check
+    /// can look at a running one or cancel it (DEV-117). Only a task that the indicator lists at once waits: the
+    /// housekeeping of [`Busy::spawn_quiet`] never does. Cancel ends the wait, and the job then runs and sees the request.
+    fn run_slowed<T: Send + 'static>(self, delay: Option<Duration>, f: impl FnOnce() -> T + Send + 'static, notify: impl FnOnce() + Send + 'static) -> Job<T> {
         let (tx, rx) = channel();
         let cancel = self.cancel.clone();
-        jobs::run(f, move |r| {
+        let wait = delay.filter(|_| self.busy.tasks().list.iter().any(|e| e.id == self.id && e.listed_after.is_zero()));
+        let waiting_cancel = cancel.clone();
+        let work = move || {
+            if let Some(delay) = wait {
+                crate::script_live::wait_unless_cancelled(delay, || waiting_cancel.as_ref().is_some_and(Cancel::is_cancelled));
+            }
+            f()
+        };
+        jobs::run(work, move |r| {
             drop(self);
             let _ = tx.send(r);
             notify();

@@ -681,3 +681,25 @@ fn sec_064_the_mermaid_helper_gets_a_clean_environment_with_only_the_cache_home_
         assert!(!names.iter().any(|n| n == never), "{never}");
     }
 }
+
+// spec: EXT-068, EXT-031
+#[test]
+fn ext_068_the_helper_policy_keeps_its_data_folder_and_nothing_else() {
+    let dir = test_dir::TestDir::new("policy-ext-kept");
+    let data = crate::extension::launch::work_dir(dir.as_ref(), "mail");
+    let p = extension_helper(&dir.join("bin").join("shale-source-mail"), &data, false, &[]);
+    assert_eq!(p.kept, vec![data.clone()], "the data folder alone is kept");
+    assert!(p.kept.iter().all(|k| p.write.contains(k)), "a kept folder is a write folder too");
+    assert!(!p.read.iter().any(|r| r == Path::new("/Volumes")), "no other drives");
+}
+
+// spec: EXT-069
+#[test]
+fn ext_069_a_helper_does_not_read_the_volumes_folder_of_macos() {
+    let mut read: Vec<PathBuf> = SYSTEM_READ.iter().chain(&MACOS_READ).map(PathBuf::from).collect();
+    assert!(read.iter().any(|r| r == Path::new("/Volumes")), "the system folders of macOS list it");
+    read.push(PathBuf::from("/Users/ann/bin"));
+    let kept = without_volumes(read);
+    assert!(!kept.iter().any(|r| r == Path::new("/Volumes")));
+    assert!(kept.iter().any(|r| r == Path::new("/System")) && kept.iter().any(|r| r == Path::new("/Users/ann/bin")), "everything else stays: {kept:?}");
+}

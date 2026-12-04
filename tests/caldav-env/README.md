@@ -17,6 +17,12 @@ tests/caldav-env/caldav-env.sh down     # stop (the calendars stay in the volume
 tests/caldav-env/caldav-env.sh reset    # stop and delete the calendars; the next `up` seeds them again
 ```
 
+```sh
+tests/caldav-env/caldav-env.sh change-event work "Server lunch" "Server lunch by others"
+```
+
+`change-event <calendar> <title> <new title>` (DEV-107) does what another CalDAV client does: the event of `work`, `private` or `moves` whose title is exactly `<title>` is given the new title on the server (a `PUT` with the ETag it just read), so a window that still shows the old version has a conflict (CAL-004). Titles hold letters, digits, space and `. : _ -` only. The UI test runner calls it for the `server` key of a scenario (DEV-105, DEV-106, `tests/ui/README.md`); its tests are `tests/caldav_env_files.rs` (a stand-in `curl`).
+
 `SHALE_CALDAV_ENV_COMPOSE="docker compose"` selects Docker. The seeded events are dated relative
 to the first `up` (a few days around today, so they are inside the window Shale loads, 4 months
 back to 13 months ahead), and the certificate lasts a year: after a long time, `rm -r

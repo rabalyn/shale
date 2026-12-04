@@ -1,0 +1,17 @@
+# The OAuth2 account of the mail stack (tests/mail-env/), as the settings file of a UI scenario (#956, DEV-113): the dialog cannot sign
+# in (it opens the system browser, which the fence does not have), so the account is here and its refresh token is seeded by the
+# scenario key `mail-oauth` (a debug build only, DEV-112). The token address is `localhost:18080`: the fence forwards that port to
+# the stack's provider (DEV-114), and the provider's tokens carry the address they were asked at as the issuer, which Dovecot checks.
+# Nothing here is a secret: the client ID is any text, there is no client secret, and the user exists on the test stack only.
+[[mail_accounts]]
+id = "mailenv-oauth"
+name = "OAuth user"
+host = "dovecot"
+port = 31993
+user = "oauth@shale.test"
+auth = "OAuth2"
+oauth_provider = "Custom"
+oauth_client_id = "shale-mail-env"
+oauth_auth_url = "http://localhost:18080/default/authorize"
+oauth_token_url = "http://localhost:18080/default/token"
+oauth_scope = "openid mail offline_access"

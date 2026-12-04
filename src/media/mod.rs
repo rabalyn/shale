@@ -8,6 +8,7 @@ pub mod chime;
 pub mod copy_in;
 pub mod cover;
 pub mod decode;
+pub mod dedup;
 pub mod download;
 pub mod embed;
 pub mod engine;
@@ -22,6 +23,7 @@ pub mod look;
 pub mod output;
 pub mod outside;
 pub mod player;
+pub mod shared_edit;
 #[cfg(test)]
 pub mod testdata;
 #[cfg(test)]
@@ -465,10 +467,25 @@ pub fn import_file(vault_root: &Path, src: &Path, date: (i32, u32, u32)) -> io::
         let rel = free_media_path(vault_root, &folder, &name, date)?;
         match crate::fsutil::copy_new(src, &vault_root.join(&rel)) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            r => return r.map(|_| rel),
+            Err(e) => return Err(e),
+            Ok(()) => {
+                dedup::record(vault_root, &rel);
+                return Ok(rel);
+            }
         }
     }
     Err(io::Error::other("no free name for the file"))
+}
+
+/// [`import_file`] for the Import dialog (IMP-104, IMP-102): a file from outside whose bytes the vault holds already
+/// is not copied again, its existing path comes back as [`dedup::Stored::Reused`]; a new file is copied as before
+/// (IMP-004's naming) and added to the index. A file that lies in the vault is linked where it is.
+pub fn import_file_deduped(vault_root: &Path, src: &Path, date: (i32, u32, u32)) -> io::Result<dedup::Stored> {
+    let root = vault_root.canonicalize().unwrap_or_else(|_| vault_root.to_path_buf());
+    if let Ok(rel) = src.canonicalize()?.strip_prefix(&root) {
+        return Ok(dedup::Stored::New(rel.to_path_buf()));
+    }
+    dedup::store_file(vault_root, src, || import_file(vault_root, src, date))
 }
 
 /// The bytes of the `YYMMDD_` that starts the name of every saved file, in a dated folder or not (VAULT-053).
@@ -594,10 +611,20 @@ pub fn save_bytes(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u
         let rel = free_media_path(vault_root, &folder, if clean.is_empty() { "file" } else { clean }, date)?;
         match crate::fsutil::create_new(&vault_root.join(&rel), data) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            r => return r.map(|_| rel),
+            Err(e) => return Err(e),
+            Ok(()) => {
+                dedup::record(vault_root, &rel);
+                return Ok(rel);
+            }
         }
     }
     Err(io::Error::other("no free name for the file"))
+}
+
+/// [`save_bytes`] for the Import dialog (IMP-104, IMP-102): bytes that the vault holds already are not written again,
+/// the existing path comes back as [`dedup::Stored::Reused`]; new bytes are saved as before and added to the index.
+pub fn save_bytes_deduped(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<dedup::Stored> {
+    dedup::store(vault_root, data, || save_bytes(vault_root, name, data, date))
 }
 
 /// The markdown to insert: images, sounds and videos are embedded `![[…]]` (so they show a picture or

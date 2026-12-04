@@ -74,6 +74,8 @@ pub enum ReaderAction {
     OpenDay(i64),
     /// "Copy into the vault" on an outside embed: the link target whose file is to be copied (MEDIA-021)
     CopyOutside(String),
+    /// Confirm or Reject on the possible matches of a Zammad contact with the own address book (ZAM-064, ZAM-066)
+    MatchContact(crate::zammad::matching::Decision),
 }
 
 mod details;

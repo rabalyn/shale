@@ -183,8 +183,8 @@ impl Client {
         let login = self.login_headers(method)?;
         let mut all: Vec<&str> = headers.to_vec();
         all.extend(login.iter().map(|h| h.as_str()));
-        let (r, location) = http_curl::request_once(method, url, &all, body, &self.acct, MAX_ANSWER, false).map_err(|e| err(Kind::Server, e))?;
-        if location.is_some() && matches!(r.status, 301 | 302 | 303 | 307 | 308) {
+        let r = http_curl::request_bytes_nofollow(method, url, &all, body, &self.acct, MAX_ANSWER).map_err(|e| err(Kind::Server, e))?;
+        if matches!(r.status, 301 | 302 | 303 | 307 | 308) {
             return Err(err(Kind::Session, EXPIRED));
         }
         if let (Some(t), Ok(mut slot)) = (&r.form_token, self.token.lock()) {
@@ -294,7 +294,10 @@ impl Client {
         let login = self.login_headers("PUT")?;
         let mut headers = vec!["Content-Type: application/octet-stream", "Accept: application/xml"];
         headers.extend(login.iter().map(|h| h.as_str()));
-        let r = http_curl::request_upload("PUT", &url, &headers, http_curl::Upload::Raw { path: file }, &self.acct, MAX_ANSWER).map_err(|e| err(Kind::Server, e))?;
+        let r = http_curl::request_upload_opts("PUT", &url, &headers, http_curl::Upload::Raw { path: file }, &self.acct, MAX_ANSWER, self.cookie.is_none()).map_err(|e| err(Kind::Server, e))?;
+        if self.cookie.is_some() && matches!(r.status, 301 | 302 | 303 | 307 | 308) {
+            return Err(err(Kind::Session, EXPIRED));
+        }
         match self.checked(r)?.status {
             201 | 202 => Ok(()),
             s => Err(err(Kind::Page, format!("{name}: the server answered with status {s}"))),

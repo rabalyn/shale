@@ -89,6 +89,7 @@ the settings themselves in [[Settings reference]].
 | Help | Open this user guide as a vault ([[Start here]]) | `F1` | Everywhere |
 | Horizontal rule and page break | Buttons of the toolbar ([[Editor]], [[PDF]]) | `Alt+R` `Alt+J` | Note view |
 | Hugo | Your notes as a website ([[Publishing a vault]], [[Publishing to a server]]) | none | none |
+| Hybrid key exchange | A classical and a post-quantum key exchange used together (X25519MLKEM768 for mail and Matrix connections); see [[Connection security and keys]] | none | none |
 
 # I
 
@@ -119,7 +120,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
-| Matrix (sign in, verify, recovery key, TU Darmstadt) | The first run of the Chat view step by step, and other Matrix servers ([[Matrix at TU Darmstadt]]) | none | none |
+| Matrix (sign in, verify, recovery key, Northfield University) | The first run of the Chat view step by step, and other Matrix servers ([[Matrix at Northfield University]]) | none | none |
 | Mail | IMAP, writing, signing and encrypting ([[Mail]]); the view opens with `Ctrl+Shift+M` | `Ctrl+Shift+M` | Everywhere |
 | Mail view keys | Move: `j` `↓` `k` `↑` and `Ctrl+J` `Ctrl+K` for folders ([[Mail]]); mark with `x`; search with `/` and `t` | `j` `↓` `k` `↑` `Ctrl+J` `Ctrl+K` `x` `/` `t` | Mail view |
 | Mail actions | Read `u`, flag `s` `f`, delete `d` `Delete` and `Shift+D` for the local copy, move `m`, write `c`, reply `r`, reply all `Shift+R`, forward `Shift+F`, sync `Ctrl+R`, accounts `a` | `u` `s` `f` `d` `Delete` `Shift+D` `m` `c` `r` `Shift+R` `Shift+F` `Ctrl+R` `a` | Mail view |
@@ -147,6 +148,7 @@ the settings themselves in [[Settings reference]].
 | Paste as Markdown | Paste the web page on the clipboard as Markdown at the cursor ([[Web clipper]]) | none (bind one in Settings → Keybindings) | Format |
 | PDF | Export notes, read PDFs ([[PDF]]) | none | none |
 | People | Contact notes ([[Tags and people]]) | none | none |
+| Post-quantum | Keys and connections that a future quantum computer cannot read from recorded traffic; which ones Shale uses and what to choose ([[Connection security and keys]]) | none | none |
 
 # Q
 

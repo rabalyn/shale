@@ -178,9 +178,18 @@ Shale runs and when the vault opens, and a message says which days. Settings →
 turns the emptying off (**Empty the trash after**, [[Settings reference]]). The text of a deleted note stays in the file history for
 longer ([[File history]]).
 
+# Files that several notes link to
+
+A file can be linked by more than one note (a picture, a PDF or a drawing that mails, tickets, clips and your own notes all show). Shale keeps such a file once, so changing or deleting it reaches every note that links it, and it asks first.
+
+- **Changing it.** When you change a file that more than one note links to (today: saving a drawing, [[Drawings]]), Shale lists every note that links to it and asks: **Change it for all these notes** changes the file where it is, so every note shows the new version; **Make a copy for this note** saves your change as a new file next to this note's files (in the note's own files folder, or in the media folder for a note of your own; a taken name gets a number) and changes only this note's link, keeping its text, so the other notes keep the old file. **Cancel** changes nothing and your edit is not saved. Nothing is written before you answer, and neither button is chosen for you: Enter does not answer.
+- **In a batch.** When one action changes several files, the question is asked for each file that several notes link to, with the box **The same for the rest of this batch** to answer the rest the same way. **Cancel** stops the batch and keeps the files done so far.
+- **Deleting it.** Moving a file that other notes link to to the trash first lists those notes; **Cancel** keeps the file. A file no note links to goes to the trash as before.
+- **Limit.** Shale can only ask about what it writes itself. If another program changes the file (an image editor, a sync tool), every note that links it simply shows the new version; Shale notices afterwards and cannot ask.
+
 # Go back and forward
 
-Mouse side buttons or Alt+← / Alt+→ (macOS: Cmd+[ / Cmd+]). Sort the file list by name, date modified or date
+Mouse side buttons, the Back and Forward buttons in the header or Alt+← / Alt+→ (macOS: Cmd+[ / Cmd+]). They walk through notes and drawings alike: a drawing opened from a note is a step, and Back returns to the note. A link that switches to a tab where the target is already open, or that a pinned tab sends to a new tab, is a step too: Back there returns to the tab you came from, and Forward goes there again (clicking a tab yourself is not a step). Sort the file list by name, date modified or date
 created (the sort icon above the list).
 
 Next: [[Editor]], [[Tabs]], [[Search and pickers]].

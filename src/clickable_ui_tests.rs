@@ -176,19 +176,19 @@ fn lay_038_the_task_list_has_button_cursors_and_hover_looks() {
 
 #[test]
 fn lay_038_the_calendar_has_button_cursors_and_hover_looks() {
-    check("calendar", |w| w.app.show_view(View::Calendar, false));
+    check("calendar", |w| w.app.show_view(View::calendar(), false));
 }
 
 #[test]
 fn lay_038_the_panels_of_a_note_have_button_cursors_and_hover_looks() {
-    for panel in [RightPanel::Backlinks, RightPanel::Outgoing, RightPanel::Outline, RightPanel::Calendar, RightPanel::History] {
+    for panel in [RightPanel::Backlinks, RightPanel::Outgoing, RightPanel::Outline, RightPanel::CALENDAR, RightPanel::History] {
         check(&format!("{panel:?} panel"), |w| w.app.side.peek = Some(panel));
     }
 }
 
 #[test]
 fn lay_038_the_main_views_have_button_cursors_and_hover_looks() {
-    for (name, view) in [("graph", View::Graph), ("boards", View::Boards), ("mail", View::Mail), ("feeds", View::Social(None))] {
+    for (name, view) in [("graph", View::Graph), ("boards", View::Boards), ("mail", View::mail()), ("feeds", View::social(None))] {
         check(name, |w| {
             if name == "boards" {
                 // the cards of a board have no hover look yet; the scene is the view with no board, as it was before the guide was the demo vault

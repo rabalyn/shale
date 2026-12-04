@@ -51,12 +51,9 @@ pub enum View {
     Unlinked,
     /// the trash of the vault, with Restore and Empty trash now (VAULT-056); its state is `ShaleApp::trash_view`
     Trash,
-    Calendar,
-    Mail,
-    /// Mastodon / Bluesky feeds: the feed of this tab (None: not chosen yet, the last one is shown)
-    Social(Option<crate::social::FeedRef>),
-    /// Matrix chat: the room of this tab (None: not chosen yet, the rooms are listed)
-    Chat(Option<crate::chat::ChatRef>),
+    /// the main view of a source (Calendar, Mail, Feeds, Chat, ...): a handle to its registry entry and the state of the tab,
+    /// of the type the source says (EXT-047, `view_sources`)
+    Source(crate::view_sources::SourceView),
     /// The text of the settings file (`~/.config/shale/config.toml`), outside every vault (CFG-011)
     SettingsFile,
 }
@@ -89,6 +86,8 @@ pub struct Tab {
     pub title_shown: String,
     /// The thesis bar was switched on for this tab (`note.thesis_bar`, the ⋯ menu; EDIT-130): not saved.
     pub thesis_bar: bool,
+    /// The steps across tabs that Back and Forward make in this tab (NAV-078): not saved.
+    pub jumps: tab_jumps::TabJumps,
 }
 
 /// Where a note tab is looked at: the selection (char indices) and the scroll offset of the last frame
@@ -175,7 +174,8 @@ pub enum RightPanel {
     Outgoing,
     Outline,
     LocalGraph,
-    Calendar,
+    /// the panel of a source (Calendar, ...): a handle to its registry entry (EXT-047, `panel_sources`)
+    Source(crate::panel_sources::PanelSource),
     /// the file history of the note (HIST-002)
     History,
     /// the thread of the note: its mails, oldest first (NAV-070)
@@ -230,6 +230,7 @@ mod include_books_tests;
 mod lfs_convert;
 mod link_preview;
 mod mail;
+mod media_index;
 mod outside_copy;
 mod property_edit;
 #[cfg(test)]
@@ -240,6 +241,9 @@ mod remote;
 mod remote_tests;
 #[cfg(test)]
 mod script_check_tests;
+mod shared_edit;
+#[cfg(test)]
+mod shared_edit_tests;
 mod trash_ui;
 pub(crate) use outside_copy::OUTSIDE_COPY;
 mod chat;
@@ -256,6 +260,7 @@ mod rescan_watch;
 mod screenshot;
 mod social;
 pub(crate) mod sync;
+pub(crate) mod tab_jumps;
 mod tabs;
 mod tex_newdoc;
 mod tex_setup;
@@ -320,6 +325,8 @@ pub enum Modal {
         /// The search over all settings at the top (CFG-072).
         find: Box<crate::settings::Find>,
     },
+    /// the dialog of a source (calendar settings, an event, mail and feed accounts, ...): a registry entry and the state of the dialog (EXT-047, `modal_sources`)
+    Source(crate::modal_sources::SourceModal),
     /// the Data usage dialog (USE-001)
     DataUsage,
     /// the deleted notes (SYNC-040); its state is `ShaleApp::history.deleted`
@@ -341,13 +348,9 @@ pub enum Modal {
     TexSetup,
     /// the "New document from a template" wizard (TEX-071)
     NewTexDocument(Box<crate::pdf::tex::newdoc::Wizard>),
-    Calendars(Box<crate::calendar::dialog::CalendarDialog>),
-    Event(Box<crate::calendar::dialog::EventDialog>),
     Import(Box<crate::import::dialog::ImportDialog>),
     /// what an import of two or more items made (IMP-056)
     ImportSummary(Box<crate::import::summary::ImportSummary>),
-    MailAccounts(Box<crate::mail::dialog::MailDialog>),
-    Social(Box<crate::social::accounts_ui::SocialDialog>),
     /// pasted text with headings, none of them `#`: lift them? (EDIT-038)
     LiftPaste {
         text: String,
@@ -482,6 +485,11 @@ pub enum Action {
         key: String,
         value: crate::properties::Value,
     },
+    /// Confirm or Reject on the possible matches of the Zammad contact `rel` (ZAM-064): write the person's decision into it.
+    MatchContact {
+        rel: PathBuf,
+        decision: crate::zammad::matching::Decision,
+    },
     /// A property of the edited card was deleted: take it out of the note (EDIT-182).
     RemoveProperty {
         rel: PathBuf,
@@ -521,40 +529,10 @@ pub enum Action {
     },
     ShowView(View),
     ShowViewInNewTab(View),
-    /// show a day (a day number) in the calendar: the sidebar's, else the big one (EDIT-108)
-    OpenCalendarDay(i64),
     /// the Vault tab of Settings, where the bibliography file is chosen (EDIT-124)
     OpenVaultSettings,
-    /// show an event in the Calendar tab (opened when there is none), from the sidebar's Calendar pane (LAY-033)
-    OpenCalendarEvent(Box<crate::calendar::store::Occ>),
-    /// open the conversation of a post of the sidebar's Feeds pane in a Feeds tab (opened when there is none, LAY-034)
-    OpenFeedPost {
-        feed: crate::social::FeedRef,
-        post: Box<crate::social::Post>,
-    },
-    /// show a feed in the tab that shows it, else in a new tab (a notification of a feed, NOTIF-044)
-    OpenFeed(crate::social::FeedRef),
-    /// open a post found by the search in its feed, in a new tab (SOC-035)
-    OpenPost(Box<crate::social::post_index::PostHit>),
-    /// open a room of the sidebar's Chat pane in a chat tab (CHAT-109)
-    OpenChat {
-        chat: crate::chat::ChatRef,
-        new_tab: bool,
-    },
-    /// open a chat message found by the search: its room, scrolled to the message (a reply: its
-    /// thread beside the room) and highlighted (CHAT-419)
-    OpenChatMessage {
-        chat: crate::chat::ChatRef,
-        event: String,
-        thread: Option<String>,
-    },
-    /// open a mail found by the search in the mail view (NAV-025)
-    OpenMail(Box<crate::mail::db::MessageSummary>),
-    /// open a folder in the mail view, as the server spells it (NOTIF-043)
-    OpenMailFolder {
-        account: String,
-        folder: String,
-    },
+    /// an open action of a source (a day of the calendar, a mail, a post, a room, ...): a registry entry and what it needs (EXT-047, `open_sources`)
+    OpenSource(crate::open_sources::OpenRequest),
     CloseTab(usize),
     /// open tab `tab` of pane `pane` in a new pane to its right (NAV-033)
     SplitTabRight {
@@ -691,6 +669,8 @@ pub struct ShaleApp {
     pub status: crate::editor_cache::StatusCache,
     /// backlinks, unlinked mentions and tasks of the vault, kept while it does not change (PERF-001)
     pub vault_cache: crate::vault_cache::VaultCache,
+    /// the question before a file that several notes link to is changed (VAULT-063 to VAULT-066)
+    pub shared_edit: shared_edit::SharedEdit,
     /// the calendar views, the jobs of their popups and the default calendar for new events
     pub cal: crate::calendar::ui::CalendarUi,
     /// the feed view (Mastodon / Bluesky)
@@ -720,6 +700,8 @@ pub struct ShaleApp {
     pub usage: crate::data_usage::DataUsage,
     /// the files of a note's outside links being copied into the vault (MEDIA-021)
     pub(crate) outside_copy: Option<outside_copy::OutsideCopy>,
+    /// the read of the vault's media into the hash index (IMP-100)
+    pub(crate) media_index: media_index::MediaIndex,
     /// the import of the web clipper's spool (CLIP-009, CLIP-067)
     pub(crate) clip_import: clip_import::ClipImport,
     /// outside files a click is opening, in background jobs (MEDIA-017, MEDIA-024)
@@ -819,7 +801,7 @@ pub(crate) fn toast_life() -> Duration {
 /// A pinned Chat tab pins the chat, not one room: a step from one Chat view to another stays inside
 /// it, for opening a room and for Back and Forward (CHAT-109, NAV-062).
 fn chat_in_chat(from: &View, to: &View) -> bool {
-    matches!(from, View::Chat(_)) && matches!(to, View::Chat(_))
+    from.is_chat() && to.is_chat()
 }
 
 impl ShaleApp {
@@ -953,6 +935,10 @@ impl ShaleApp {
             }
         }
         let config_kept = !persist && crate::script_live::keeps_config(opts.screenshot.is_some(), opts.keys.is_some());
+        // a debug build's script run may be given a refresh token for a mail account (DEV-112); a release build does nothing here
+        if !persist {
+            crate::script_live::load_mail_oauth_seed(opts.screenshot.is_some(), opts.keys.is_some());
+        }
         let (mut cfg, cfg_problem) = if persist || config_kept { Config::load() } else { (Config::default(), None) };
         let persist_config = persist;
         crate::data_usage::dialog::sanitize(&mut cfg.caches);
@@ -1091,6 +1077,7 @@ impl ShaleApp {
             mail: crate::mail::ui::MailView::new(mail_root),
             status: Default::default(),
             vault_cache: Default::default(),
+            shared_edit: Default::default(),
             cal: crate::calendar::ui::CalendarUi::new(),
             social: {
                 let mut s = crate::social::state::SocialState::new(social_dir);
@@ -1129,11 +1116,16 @@ impl ShaleApp {
             sf: crate::settings_file::SettingsFile::new(),
             fonts: crate::fonts::FontState::new(),
             themes: crate::themes::ThemeState::new(persist),
-            script: crate::script::ScriptRun::new(opts.keys.as_deref().map(|k| crate::script::parse(k).unwrap_or_default().into()).unwrap_or_default(), opts.keys.as_deref().unwrap_or_default()),
+            script: {
+                let mut script = crate::script::ScriptRun::new(opts.keys.as_deref().map(|k| crate::script::parse(k).unwrap_or_default().into()).unwrap_or_default(), opts.keys.as_deref().unwrap_or_default());
+                script.server.dir = crate::script_live::server_dir(opts.screenshot.is_some(), opts.keys.is_some());
+                script
+            },
             recovery: crate::recovery::RecoveryState { root: recovery_root, notice: vec![] },
             link_preview: Default::default(),
             usage: crate::data_usage::DataUsage::new(places),
             outside_copy: None,
+            media_index: Default::default(),
             clip_import: clip_import::ClipImport::new(),
             outside_opens: Vec::new(),
             busy: Default::default(),
@@ -1233,10 +1225,10 @@ impl ShaleApp {
     /// What `--view` asked for, shown once the vault is open (NET-019: when it has arrived).
     pub(crate) fn show_start_view(&mut self, view: Option<&str>) {
         match view {
-            Some("calendar") => self.show_view(View::Calendar, false),
-            Some("mail") => self.show_view(View::Mail, false),
+            Some("calendar") => self.show_view(View::calendar(), false),
+            Some("mail") => self.show_view(View::mail(), false),
             Some("calendar-side") => {
-                self.side.layout.show_panel(RightPanel::Calendar);
+                self.side.layout.show_panel(RightPanel::CALENDAR);
             }
             // the vault as it is, with the made-up mail and posts indexed, so that a search finds all three sources
             Some("search") => {
@@ -1299,18 +1291,18 @@ impl ShaleApp {
                 let demo = crate::social::demo::account();
                 self.cfg.social_accounts = vec![demo.clone()];
                 self.social.load_demo(&demo);
-                self.show_view(View::Social(None), false);
+                self.show_view(View::social(None), false);
                 if v == "social-thread" {
                     // the conversation of the first reply to the demo thread (SOC-045)
                     let post = crate::social::demo::replies().remove(0).post;
                     self.social.threads.open(&demo.account.id, &post);
-                    self.show_view(View::Social(Some(crate::social::FeedRef { thread: Some(post.id), ..crate::social::FeedRef::new(demo.account.id.clone(), "home") })), false);
+                    self.show_view(View::social(Some(crate::social::FeedRef { thread: Some(post.id), ..crate::social::FeedRef::new(demo.account.id.clone(), "home") })), false);
                 }
                 if v == "social-notifications" {
                     // the Notifications feed of the demo account, loaded already (SOC-078)
                     let key = (demo.account.id.clone(), crate::social::notifications::NOTIFICATIONS.to_string());
                     self.social.timelines.insert(key.clone(), crate::social::state::Timeline { posts: crate::social::demo::notifications(), loaded: true, ..Default::default() });
-                    self.show_view(View::Social(Some(crate::social::FeedRef::new(key.0, key.1))), false);
+                    self.show_view(View::social(Some(crate::social::FeedRef::new(key.0, key.1))), false);
                 }
                 if v == "social-import" {
                     let posts = crate::social::demo::posts();
@@ -1541,11 +1533,11 @@ impl ShaleApp {
                     self.panes.park(pane, k, st.clone());
                 }
             } else if let Some(c) = st.chat.as_ref().filter(|c| self.cfg.chat_accounts.iter().any(|e| e.id == c.account)) {
-                self.show_view(View::Chat(Some(c.clone())), new_tab);
+                self.show_view(View::chat(Some(c.clone())), new_tab);
             } else if let Some(f) = &st.feed {
                 // (the account must still exist)
                 if self.cfg.social_accounts.iter().any(|e| e.account.id == f.account) {
-                    self.show_view(View::Social(Some(f.clone())), new_tab);
+                    self.show_view(View::social(Some(f.clone())), new_tab);
                 }
             }
             if self.tabbar.tabs.len() > before {
@@ -1580,7 +1572,7 @@ impl ShaleApp {
                 if self.mail.restore.is_none() {
                     self.mail.restore = st.mail.clone().filter(|m| !m.account.is_empty());
                 }
-                View::Mail
+                View::mail()
             }
             SavedTab::CALENDAR => {
                 if let Some(c) = st.calendar.as_ref().filter(|c| c.day != 0) {
@@ -1590,7 +1582,7 @@ impl ShaleApp {
                     self.cal.main.anchor = c.day;
                     self.cal.main.selected = c.day;
                 }
-                View::Calendar
+                View::calendar()
             }
             SavedTab::TASKS => {
                 if let Some(t) = &st.tasks {
@@ -1645,18 +1637,22 @@ impl ShaleApp {
         // the Feeds button always opens a new Feeds tab (to add a feed to the workflow); the same
         // feed may be open in several tabs, so a feed is never "found" by equality. A new tab that
         // is still empty becomes the Feeds tab instead of leaving an empty one behind.
-        if view == View::Social(None) && self.tabbar.tabs[self.tabbar.active].view != View::Empty {
+        if view == View::social(None) && self.tabbar.tabs[self.tabbar.active].view != View::Empty {
             self.tabbar.new_tab(view);
             return;
         }
+        // a switch to another tab is a step of the tab it lands in (NAV-078)
+        let origin = self.tabbar.tabs[self.tabbar.active].id;
         // reuse a tab already showing it
-        if let Some(i) = self.tabbar.tabs.iter().position(|t| t.view == view && !matches!(t.view, View::Social(_))) {
+        if let Some(i) = self.tabbar.tabs.iter().position(|t| t.view == view && !t.view.is_social()) {
             self.tabbar.active = i;
+            self.note_jump(origin);
             return;
         }
         let tab = &mut self.tabbar.tabs[self.tabbar.active];
         if tab.pinned && tab.view != view && !chat_in_chat(&tab.view, &view) {
             self.tabbar.new_tab(view);
+            self.note_jump(origin);
             return;
         }
         if tab.view != view {
@@ -1665,6 +1661,7 @@ impl ShaleApp {
                 tab.back.push(old);
             }
             tab.fwd.clear();
+            tab.jumps.forget_forward();
         }
     }
 
@@ -2229,6 +2226,13 @@ impl ShaleApp {
 
     /// Like [`ShaleApp::save_note`], for an open drawing.
     pub fn save_drawing(&mut self, rel: &Path) {
+        if !self.drawings.get(rel).is_some_and(|d| d.dirty) {
+            return;
+        }
+        // a drawing that several notes link to is not written before the question is answered (VAULT-063)
+        if !self.guard_shared_edit(rel) {
+            return;
+        }
         let (Some(v), Some(d)) = (self.vault.as_mut(), self.drawings.get_mut(rel)) else { return };
         if !d.dirty {
             return;
@@ -2781,7 +2785,7 @@ impl ShaleApp {
     /// Show `day` in the calendar (EDIT-108): the panel of the sidebar when a view has it (the sidebar
     /// is shown), else the calendar tab; its month grid selects the day.
     pub fn open_calendar_day(&mut self, day: i64) {
-        let side = self.side.layout.show_panel(RightPanel::Calendar);
+        let side = self.side.layout.show_panel(RightPanel::CALENDAR);
         let view = if side { &mut self.cal.side } else { &mut self.cal.main };
         view.mode = crate::calendar::ui::Mode::Month;
         view.anchor = day;
@@ -2789,7 +2793,7 @@ impl ShaleApp {
         if side {
             self.cfg.show_right = true;
         } else {
-            self.show_view(View::Calendar, false);
+            self.show_view(View::calendar(), false);
         }
     }
 
@@ -2798,7 +2802,7 @@ impl ShaleApp {
     /// details popup open.
     pub fn open_calendar_event(&mut self, occ: crate::calendar::store::Occ) {
         let day = occ.start_day();
-        self.show_view(View::Calendar, false);
+        self.show_view(View::calendar(), false);
         let view = &mut self.cal.main;
         view.mode = crate::calendar::ui::Mode::Month;
         view.anchor = day;
@@ -2817,7 +2821,7 @@ impl ShaleApp {
                     self.toast(e);
                 }
             }
-            CalAction::OpenLarge => self.show_view(View::Calendar, false),
+            CalAction::OpenLarge => self.show_view(View::calendar(), false),
             CalAction::Import(occ) => {
                 if let Some(drag) = crate::calendar::ui::CalDrag::new(&self.calendar, &occ) {
                     self.import_calendar_event(&drag, None);
@@ -2842,7 +2846,7 @@ impl ShaleApp {
                     Some(id) => {
                         let mut d = crate::calendar::dialog::EventDialog::new_at(id, start);
                         d.week_monday = self.cfg.week_starts_monday;
-                        self.modal = Some(Modal::Event(Box::new(d)));
+                        self.modal = Some(Modal::event(d));
                     }
                     None => self.open_calendar_settings(),
                 }
@@ -2855,7 +2859,7 @@ impl ShaleApp {
                     let ev = if ev.recurrence_id.is_some() { series.unwrap_or(ev) } else { ev };
                     let mut d = crate::calendar::dialog::EventDialog::edit(sid, ev);
                     d.week_monday = self.cfg.week_starts_monday;
-                    self.modal = Some(Modal::Event(Box::new(d)));
+                    self.modal = Some(Modal::event(d));
                 }
             }
             CalAction::EditOne(occ) => {
@@ -2865,7 +2869,7 @@ impl ShaleApp {
                     let one = if ev.recurrence_id.is_some() { ev } else { ev.override_at(occ.start, occ.end) };
                     let mut d = crate::calendar::dialog::EventDialog::edit(sid, one);
                     d.week_monday = self.cfg.week_starts_monday;
-                    self.modal = Some(Modal::Event(Box::new(d)));
+                    self.modal = Some(Modal::event(d));
                 }
             }
             CalAction::DeleteOne(occ) => {
@@ -2890,7 +2894,7 @@ impl ShaleApp {
     }
 
     pub fn open_calendar_settings(&mut self) {
-        self.modal = Some(Modal::Calendars(Box::new(crate::calendar::dialog::CalendarDialog::new(self.cfg.calendars.clone(), self.cfg.week_starts_monday))));
+        self.modal = Some(Modal::calendars(crate::calendar::dialog::CalendarDialog::new(self.cfg.calendars.clone(), self.cfg.week_starts_monday)));
     }
 
     /// Apply a calendar settings dialog action. Returns true when the dialog should close.
@@ -3291,9 +3295,11 @@ impl ShaleApp {
             return false;
         }
         let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return false };
-        match tab.view {
+        match &tab.view {
             View::Note(_) if !tab.reading => tab.editor.vim_normal_keys(ctx),
-            View::Mail | View::Drawing(_) => false,
+            View::Drawing(_) => false,
+            // the view of a source may keep the keys of normal mode for itself (Space and f are mail keys, MAIL-061, MAIL-110)
+            View::Source(s) if !s.descriptor().vim_normal => false,
             // the editor of the peek of a card has the keyboard in normal mode (BOARD-013)
             View::Boards if self.boards.peek.as_ref().is_some_and(|p| p.editor.vim_normal_keys(ctx)) => true,
             _ => ctx.memory(|m| m.focused().is_none()),
@@ -3309,11 +3315,15 @@ impl ShaleApp {
             return false;
         }
         let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return false };
-        match tab.view {
+        match &tab.view {
             View::Note(_) if !tab.reading => tab.editor.vim_normal_keys(ctx) || ctx.memory(|m| m.focused().is_none()),
             View::Drawing(_) => false,
             View::Boards if self.boards.peek.as_ref().is_some_and(|p| p.editor.vim_normal_keys(ctx)) => true,
-            View::Mail => self.mail.compose.is_none() && !self.mail.away && !ctx.text_edit_focused(),
+            // a view of a source says when the keys are read in it (the compose window of mail keeps them)
+            View::Source(s) => match s.descriptor().main_keys {
+                Some(read) => read(self, ctx),
+                None => ctx.memory(|m| m.focused().is_none()),
+            },
             // another widget with the keyboard (a player after a click, a button after Tab) keeps Space
             _ => ctx.memory(|m| m.focused().is_none()),
         }
@@ -3371,6 +3381,11 @@ impl ShaleApp {
     }
 
     pub fn go_back(&mut self) {
+        // a switch to this tab from another is the newest step (NAV-078)
+        if self.jump_back() {
+            self.remember_open_files();
+            return;
+        }
         // a pinned tab is never navigated away from (NAV-062): the earlier view opens beside it
         if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active).filter(|t| t.pinned && !t.back.last().is_some_and(|v| chat_in_chat(&t.view, v))) {
             if let Some(prev) = t.back.last().cloned() {
@@ -3389,6 +3404,10 @@ impl ShaleApp {
     }
 
     pub fn go_forward(&mut self) {
+        if self.jump_forward() {
+            self.remember_open_files();
+            return;
+        }
         if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active).filter(|t| t.pinned && !t.fwd.last().is_some_and(|v| chat_in_chat(&t.view, v))) {
             if let Some(next) = t.fwd.last().cloned() {
                 self.tabbar.new_tab(next);
@@ -3437,6 +3456,7 @@ impl ShaleApp {
                 Action::AddBlockId { from, note, line, text, id } => self.add_block_id(&from, &note, line, &text, &id),
                 Action::FoldCallout { rel, offset, to } => self.fold_callout(&rel, offset, to),
                 Action::SetProperty { rel, key, value } => self.set_property(&rel, &key, &value),
+                Action::MatchContact { rel, decision } => self.match_contact(&rel, &decision),
                 Action::RemoveProperty { rel, key } => self.remove_property(&rel, &key),
                 Action::AddProperty { rel, key, ty } => self.add_property(&rel, &key, ty),
                 Action::DeclareType { rel, key, ty } => self.set_property_type(&rel, &key, ty),
@@ -3446,16 +3466,8 @@ impl ShaleApp {
                 Action::ShowFocusTimer => self.show_focus_timer(),
                 Action::ShowView(v) => self.show_view(v, false),
                 Action::ShowViewInNewTab(v) => self.show_view(v, true),
-                Action::OpenCalendarDay(day) => self.open_calendar_day(day),
                 Action::OpenVaultSettings => self.open_settings(SettingsTab::Vault),
-                Action::OpenPost(hit) => self.open_post_hit(&hit),
-                Action::OpenChat { chat, new_tab } => self.open_chat_room(chat, new_tab),
-                Action::OpenChatMessage { chat, event, thread } => self.open_chat_message(chat, &event, thread.as_deref()),
-                Action::OpenFeed(feed) => self.open_feed_reusing_tab(feed),
-                Action::OpenFeedPost { feed, post } => self.open_feed_post(feed, &post),
-                Action::OpenMail(msg) => self.open_mail_hit(*msg),
-                Action::OpenMailFolder { account, folder } => self.open_mail_folder(&account, &folder),
-                Action::OpenCalendarEvent(occ) => self.open_calendar_event(*occ),
+                Action::OpenSource(req) => self.run_open_source(req),
                 Action::CloseTab(i) => self.close_tab(i),
                 Action::SplitTabRight { pane, tab } => {
                     self.focus_pane(pane);
@@ -3585,11 +3597,11 @@ impl ShaleApp {
         }
         // the buttons of the chat's input box come first as well, while that box has the keyboard (CHAT-522)
         if std::mem::take(&mut self.chat.composer.focused) {
-            if let Some(a) = ui.input_mut(|i| self.keymap.poll(i, Scope::ChatBox)) {
+            if let Some(a) = ui.input_mut(|i| self.keymap.poll(i, Scope::CHAT_BOX)) {
                 self.chat.composer.press(a);
             }
         } else {
-            self.keymap.cancel(Scope::ChatBox);
+            self.keymap.cancel(Scope::CHAT_BOX);
         }
         let action = ui.input_mut(|i| self.keymap.poll(i, Scope::Global));
         let is = |k: KeyAction| action == Some(k);
@@ -3673,12 +3685,12 @@ impl ShaleApp {
             self.keymap.cancel(Scope::MainViews);
             self.keymap.cancel(Scope::EditorNormal);
         }
-        let in_mail = matches!(self.tabbar.tabs.get(self.tabbar.active).map(|t| &t.view), Some(View::Mail));
+        let in_mail = self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.view.is_mail());
         let sidebar_keys = self.tree.sel.is_some() || self.search.sel.is_some();
         // the left sidebar has the keyboard: a marked row, or the search box
         let in_sidebar = sidebar_keys || ui.ctx().memory(|m| m.has_focus(egui::Id::unique("search-input")));
         if mail_view {
-            self.show_view(View::Mail, false);
+            self.show_view(View::mail(), false);
         }
         if quick {
             self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 });
@@ -3707,7 +3719,7 @@ impl ShaleApp {
             if in_sidebar {
                 self.focus_pane(0);
             }
-            let in_mail = matches!(self.tabbar.tabs.get(self.tabbar.active).map(|t| &t.view), Some(View::Mail));
+            let in_mail = self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.view.is_mail());
             // in the mail view the keyboard goes to its panes (MAIL-063)
             if in_mail && self.mail.step_pane(ui.ctx(), &self.cfg, 1, sidebar_keys) {
                 self.tree.sel = None;
@@ -3873,7 +3885,7 @@ impl ShaleApp {
                     self.script.push_front(Step::Wait(n - 1));
                 }
             }
-            Step::WaitFor(..) | Step::Expect(..) | Step::Absent(..) | Step::ExpectFile(..) | Step::AbsentFile(..) => {}
+            Step::WaitFor(..) | Step::Expect(..) | Step::Absent(..) | Step::ExpectFile(..) | Step::AbsentFile(..) | Step::ExpectPdf(..) | Step::AbsentPdf(..) | Step::ServerWait(..) => {}
             Step::Timeout(secs) => self.script.timeout = Duration::from_secs(u64::from(*secs)),
             Step::ExpectConfig(_) | Step::AbsentConfig(_) => {}
             // (only a run that keeps its settings file may replace it, and only one that listens may start a second process:
@@ -3886,6 +3898,15 @@ impl ShaleApp {
                     return self.script_failed(&step, &message);
                 }
             }
+            // the runner is asked to change a test server; the wait for its answer is a check that takes the front of the script (DEV-105)
+            Step::Server(name) => match self.script.server.request(name) {
+                Ok(done) => self.script.push_front(Step::ServerWait(done, name.clone())),
+                Err(message) => {
+                    self.script.steps.clear();
+                    self.script.report.fail(message.clone());
+                    return self.script_failed(&step, &message);
+                }
+            },
             Step::SpawnMcp(request) => {
                 let done = if self.handover.is_some() { self.script.children.spawn_mcp(request) } else { Err("spawn-mcp needs a run that listens for a second process (SHALE_SCRIPT_INSTANCE=1)".into()) };
                 if let Err(message) = done {
@@ -3980,7 +4001,7 @@ impl ShaleApp {
     /// Passwords are typed in the calendar and mail account settings and in every other password
     /// field (`secrets::password_edit`): no key of theirs is recorded (MAIL-041, SEC-009).
     pub(crate) fn input_is_secret(&self) -> bool {
-        matches!(self.modal, Some(Modal::Calendars(_)) | Some(Modal::MailAccounts(_))) | crate::secrets::secret_field_shown()
+        self.modal.as_ref().is_some_and(Modal::is_secret_input) | crate::secrets::secret_field_shown()
     }
 
     /// Append the keyboard-related events of this frame, plus the editor's picker state.
@@ -4128,6 +4149,7 @@ impl ShaleApp {
         let ctx = ui.ctx().clone();
         self.media_tick(&ctx);
         self.outside_copy_tick();
+        self.media_index_tick(&ctx);
         self.clip_import_tick(&ctx);
         self.outside_open_tick();
         self.tex.poll(&ctx);
@@ -4284,7 +4306,7 @@ pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from
         EditorAction::OpenLink { target, heading, new_tab } => app_actions.push(Action::OpenLink { target, heading, from: Some(from.to_path_buf()), new_tab }),
         EditorAction::PaperlessPick { id, title, flip } => app_actions.push(Action::PaperlessPick { id, title, note: from.to_path_buf(), flip }),
         EditorAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
-        EditorAction::OpenDay(day) => app_actions.push(Action::OpenCalendarDay(day)),
+        EditorAction::OpenDay(day) => app_actions.push(Action::open_calendar_day(day)),
         EditorAction::FilesChanged => app_actions.push(Action::Rescan),
         EditorAction::Pasted(msg) => {
             app_actions.push(Action::Rescan);
@@ -4306,6 +4328,7 @@ pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from
         ReaderAction::OpenLink { target, heading, new_tab } => app_actions.push(Action::OpenLink { target, heading, from: Some(from.to_path_buf()), new_tab }),
         ReaderAction::ToggleTask(offset) => app_actions.push(Action::ToggleTask { rel: from.to_path_buf(), offset }),
         ReaderAction::SetProperty { key, value } => app_actions.push(Action::SetProperty { rel: from.to_path_buf(), key, value }),
+        ReaderAction::MatchContact(decision) => app_actions.push(Action::MatchContact { rel: from.to_path_buf(), decision }),
         ReaderAction::RemoveProperty(key) => app_actions.push(Action::RemoveProperty { rel: from.to_path_buf(), key }),
         ReaderAction::AddProperty { key, ty } => app_actions.push(Action::AddProperty { rel: from.to_path_buf(), key, ty }),
         ReaderAction::DeclareType { key, ty } => app_actions.push(Action::DeclareType { rel: from.to_path_buf(), key, ty }),
@@ -4313,7 +4336,7 @@ pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from
         ReaderAction::OpenFile(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
         ReaderAction::OpenInProgram(rel) => app_actions.push(Action::OpenInProgram(rel)),
         ReaderAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
-        ReaderAction::OpenDay(day) => app_actions.push(Action::OpenCalendarDay(day)),
+        ReaderAction::OpenDay(day) => app_actions.push(Action::open_calendar_day(day)),
         ReaderAction::CopyOutside(target) => app_actions.push(Action::CopyOutside { rel: from.to_path_buf(), target: Some(target) }),
     }
 }

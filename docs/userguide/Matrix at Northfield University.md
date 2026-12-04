@@ -1,4 +1,4 @@
-The step-by-step first run of the [[Chat]] view with a TU Darmstadt account, from the first sign-in to
+The step-by-step first run of the [[Chat]] view with an account at a made-up university, Northfield University, from the first sign-in to
 the first saved room, and what to know about other Matrix servers. Back to [[Start here]].
 
 # Before you start
@@ -6,8 +6,8 @@ the first saved room, and what to know about other Matrix servers. Back to [[Sta
 - Use a Shale with Matrix support. The released builds have it, and so has a build from source
   (the cargo feature `matrix` is on by default; with `--no-default-features` Settings → Matrix offers only the made-up demo
   account).
-- Your account is `@<your TU-ID>:tu-darmstadt.de`, the server `matrix.tu-darmstadt.de`. You sign in with
-  your normal TU login in the browser, so Shale never sees your password.
+- Your account is `@<your user ID>:northfield.example`, the server `matrix.northfield.example`. You sign in with
+  your normal university login in the browser, so Shale never sees your password.
 - Have the **recovery key** of your Matrix account at hand (or its passphrase), the one that was shown
   when the key backup was set up, usually in Element. Without it the encrypted history from before this
   sign-in stays unreadable. Also useful: Element (or another Matrix client) on a device that is already
@@ -15,9 +15,9 @@ the first saved room, and what to know about other Matrix servers. Back to [[Sta
 
 # Sign in
 
-1. Open **Settings → Matrix**, type `@<your TU-ID>:tu-darmstadt.de` or `matrix.tu-darmstadt.de` and press
+1. Open **Settings → Matrix**, type `@<your user ID>:northfield.example` or `matrix.northfield.example` and press
    **Sign in**.
-2. The browser opens `auth.matrix.tu-darmstadt.de`, which hands you on to `login.tu-darmstadt.de`. Log
+2. The browser opens `auth.matrix.northfield.example`, which hands you on to `login.northfield.example`. Log
    in there as you always do (with the second factor, if you use one).
 3. Back in Shale the account says **Up to date** and the rooms appear in the **Chat** view (the speech
    bubble in the ribbon). If the browser did not open, the settings show the address as a link to click or
@@ -99,7 +99,7 @@ nothing is removed and **Forget locally** removes the account here only.)
 
 Other homeservers work the same way: type `@you:example.org` or just `example.org`.
 
-- **Servers with an account service (OAuth, Matrix Authentication Service)**, like the TU's: the browser opens
+- **Servers with an account service (OAuth, Matrix Authentication Service)**, like Northfield's: the browser opens
   the server's login, Shale registers itself with the server once and remembers it.
 - **Older servers with single sign-on (SSO) only**: open **Advanced** and tick **Sign in with the older single
   sign-on**; the browser then shows the homeserver's own login page. A server that only knows passwords

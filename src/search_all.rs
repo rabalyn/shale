@@ -441,7 +441,7 @@ pub fn mail_hits(db: &Connection, query: &Query) -> Vec<Hit> {
         .map(|m| {
             let title = if m.subject.trim().is_empty() { "(no subject)".to_string() } else { m.subject.clone() };
             let marks = crate::search_render::word_marks(&title, query.text);
-            Hit::new(MAIL, title, format!("{}  ·  {}", m.from, m.folder), Action::OpenMail(Box::new(m))).marked(marks)
+            Hit::new(MAIL, title, format!("{}  ·  {}", m.from, m.folder), Action::open_mail(m)).marked(marks)
         })
         .collect()
 }
@@ -454,7 +454,7 @@ pub fn post_hits(index: &PostIndex, query: &Query) -> Vec<Hit> {
         .map(|h| {
             let age = crate::social::feed_ui::age_text(h.created_at, now);
             let marks = crate::search_render::word_marks(&h.snippet, query.text);
-            Hit::new(POSTS, h.snippet.clone(), format!("{}  ·  @{}  ·  {age}", h.author_name, h.author_handle), Action::OpenPost(Box::new(h))).marked(marks)
+            Hit::new(POSTS, h.snippet.clone(), format!("{}  ·  @{}  ·  {age}", h.author_name, h.author_handle), Action::open_post(h)).marked(marks)
         })
         .collect()
 }
@@ -469,7 +469,7 @@ pub fn chat_hits(chat: &ChatSnapshot, query: &Query) -> Vec<Hit> {
         .map(|h| {
             let age = crate::social::feed_ui::age_text(h.ts, now);
             let marks = crate::search_render::word_marks(&h.snippet, query.text);
-            Hit::new(CHAT, h.snippet.clone(), format!("{}  ·  {}  ·  {age}", h.sender, h.room_name), Action::OpenChatMessage { chat: h.chat, event: h.event_id, thread: h.thread }).marked(marks)
+            Hit::new(CHAT, h.snippet.clone(), format!("{}  ·  {}  ·  {age}", h.sender, h.room_name), Action::open_chat_message(h.chat, h.event_id, h.thread)).marked(marks)
         })
         .collect()
 }
@@ -1077,7 +1077,7 @@ mod tests {
             ("Mail/Old mail.md", "---\ntype: email\n---\nan older mail without the mark\n"),
             ("Mail/Old event.md", "---\ntype: event\nstart: 2026-12-02 10:00\n---\nan older event without the mark\n"),
             ("Zammad-Tickets/T1.md", "ticket\n"),
-            ("Chat/a/room/2026-11-03.md", "chat\n"),
+            ("addons/Chat/a/room/2026-11-03.md", "chat\n"),
             ("Adressbuch/Ada.md", "ada\n"),
         ] {
             let f = dir.join(name);
@@ -1111,7 +1111,7 @@ mod tests {
             ("addons/Zammad-Tickets/2026/12/T1.md", "ticket\n"),
             ("addons/Clips/2026/12/Clip.md", "a clip\n"),
             ("addons/Mail/2026/12/Plain.md", "a note with no mark in a source folder\n"),
-            ("Chat/b/room/2026-11-04.md", "an old chat, not moved yet\n"),
+            ("Zammad-Tickets/b/2026-11-04.md", "an old ticket, not moved yet\n"),
         ] {
             let f = dir.join(name);
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
@@ -1123,14 +1123,14 @@ mod tests {
         v.set_source_folders(&crate::source_folders::unlinked_folders(&vdata, &config));
         let mut t: Vec<String> = note_hits(&v, &Query::sidebar("orphan")).into_iter().map(|h| h.title).collect();
         t.sort();
-        assert_eq!(t, ["Ada", "Own"], "below the addons folder and the old chat folder leave; the people folder's note stays");
+        assert_eq!(t, ["Ada", "Own"], "below the addons folder and the old ticket folder leave; the people folder's note stays");
         // another addons folder from the setting is the one that counts
         let mut vdata = vdata;
         vdata.settings.addons_folder = "Sources".into();
         v.set_source_folders(&crate::source_folders::unlinked_folders(&vdata, &config));
         let mut t: Vec<String> = note_hits(&v, &Query::sidebar("orphan")).into_iter().map(|h| h.title).collect();
         t.sort();
-        assert_eq!(t.len(), 6, "{t:?}: with `Sources` as the addons folder, `addons/` is the person's own folder; the old chat folder still leaves");
+        assert_eq!(t.len(), 6, "{t:?}: with `Sources` as the addons folder, `addons/` is the person's own folder; the old ticket folder still leaves");
     }
 
     // spec: QUERY-005
@@ -1306,11 +1306,11 @@ mod tests {
         let mail: Vec<&Hit> = hits.iter().filter(|h| h.group == MAIL).collect();
         assert_eq!(mail.len(), 2, "a word is a prefix: banana finds bananas");
         assert_eq!(mail[0].title, "Bananas again", "newest first");
-        assert!(matches!(&mail[0].action, Action::OpenMail(m) if m.subject == "Bananas again"));
+        assert!(mail[0].action.as_open_mail().is_some_and(|m| m.subject == "Bananas again"));
         let posts_hit = hits.iter().find(|h| h.group == POSTS).unwrap();
         assert_eq!(posts_hit.title, "banana republic");
         assert!(posts_hit.detail.contains("@ada@m.test"), "{}", posts_hit.detail);
-        assert!(matches!(&posts_hit.action, Action::OpenPost(h) if h.post.id == "p1"));
+        assert!(posts_hit.action.as_open_post().is_some_and(|h| h.post.id == "p1"));
         // a prefix finds the plural in mail, newest first
         let subjects = |q: &str| all_hits(&ctx, &Query::picker(q)).into_iter().filter(|h| h.group == MAIL).map(|h| h.title).collect::<Vec<_>>();
         assert_eq!(subjects("banana*"), ["Bananas again", "Banana order"]);
@@ -1354,7 +1354,7 @@ mod tests {
         let first = hits.iter().find(|h| h.title.starts_with("Release plan")).unwrap();
         assert!(first.detail.starts_with("Ben Weber  ·  Development  ·  "), "{}", first.detail);
         assert_eq!(first.marks.first().map(|r| &first.title[r.clone()]), Some("Release"), "the found word is marked");
-        assert!(matches!(&first.action, Action::OpenChatMessage { chat, event, thread: None } if chat.room == crate::chat::fake::DEV && !event.is_empty()));
+        assert!(first.action.as_open_chat_message().is_some_and(|m| m.chat.room == crate::chat::fake::DEV && !m.event.is_empty() && m.thread.is_none()));
         // the fields: from: the sender, in: the room, a phrase in quotes
         let titles = |q: &str| all_hits(&ctx, &Query::picker(q)).into_iter().filter(|h| h.group == CHAT).map(|h| h.detail).collect::<Vec<_>>();
         assert!(titles("c:from:carla").iter().all(|d| d.starts_with("Carla Ruiz")) && !titles("c:from:carla").is_empty());

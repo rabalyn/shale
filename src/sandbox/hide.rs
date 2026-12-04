@@ -53,50 +53,60 @@ pub fn id_maps() -> (Vec<u8>, Vec<u8>) {
     (format!("{uid} {uid} 1\n").into_bytes(), format!("{gid} {gid} 1\n").into_bytes())
 }
 
-/// Write `text` into the file `path` (a NUL-terminated name) with system calls only.
-pub fn write_proc(path: &[u8], text: &[u8]) {
+/// Write `text` into the file `path` (a NUL-terminated name) with system calls only; whether it was all written.
+pub fn write_proc(path: &[u8], text: &[u8]) -> bool {
     // SAFETY: `path` ends with NUL; `text` is valid for its length; the descriptor is closed again
     unsafe {
         let fd = libc::open(path.as_ptr().cast(), libc::O_WRONLY | libc::O_CLOEXEC);
-        if fd >= 0 {
-            libc::write(fd, text.as_ptr().cast(), text.len());
-            libc::close(fd);
+        if fd < 0 {
+            return false;
         }
+        let written = libc::write(fd, text.as_ptr().cast(), text.len());
+        libc::close(fd);
+        usize::try_from(written).is_ok_and(|n| n == text.len())
     }
 }
 
-/// Write the id maps of a fresh user namespace (the group map needs `setgroups` off first).
-pub fn write_maps(uid_map: &[u8], gid_map: &[u8]) {
-    write_proc(b"/proc/self/setgroups\0", b"deny");
-    write_proc(b"/proc/self/uid_map\0", uid_map);
-    write_proc(b"/proc/self/gid_map\0", gid_map);
+/// Write the id maps of a fresh user namespace (the group map needs `setgroups` off first); whether all three writes
+/// worked.
+///
+/// This only works in a process that is dumpable: in one that is not, `/proc/self/{setgroups,uid_map,gid_map}` belong to
+/// root and the program would run as the unmapped user 65534 (which cannot even make the mount points of the hidden
+/// roots). Shale itself is not dumpable (no core dump holds a secret, SEC-019), and a forked child of it is not either
+/// (the flag is inherited), nor can the parent write the child's maps (`/proc/<child>/uid_map` belongs to root too). So
+/// nothing of Shale's makes itself dumpable: the child of Shale only executes a fresh image of Shale
+/// ([`super::confine_exec`]), which holds no secret and is dumpable like any new program, and that image writes the maps.
+pub fn write_maps(uid_map: &[u8], gid_map: &[u8]) -> bool {
+    let setgroups = write_proc(b"/proc/self/setgroups\0", b"deny");
+    let uid = write_proc(b"/proc/self/uid_map\0", uid_map);
+    let gid = write_proc(b"/proc/self/gid_map\0", gid_map);
+    setgroups && uid && gid
 }
 
 /// Whether an ordinary user may make the user, mount and network namespaces and change the propagation of `/` in them:
-/// tried once in a child that does nothing else (a restriction such as Ubuntu's AppArmor lets `unshare` pass but takes
-/// the rights of the new namespace away, so the mount fails).
+/// tried once in a fresh image of Shale that does nothing else ([`super::confine_exec`]; a restriction such as Ubuntu's
+/// AppArmor lets `unshare` pass but takes the rights of the new namespace away, so the mount fails). A fresh image, not a
+/// fork: Shale is not dumpable, and a fork of it could not write the id maps.
 pub fn hiding_works() -> bool {
     static WORKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *WORKS.get_or_init(probe)
 }
 
 fn probe() -> bool {
+    let Some(exe) = super::confine_exec::own_image() else { return false };
+    let mut cmd = crate::program::unconfined(exe, crate::program::Why::InstallsShale);
+    cmd.args(super::confine_exec::prefix(true)).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    crate::program::spawn(&mut cmd).and_then(|mut child| child.wait()).is_ok_and(|status| status.success())
+}
+
+/// What the probe image does: the namespaces, their id maps (written by `write`) and the propagation of `/`, the same as
+/// the start of a confined program. A namespace whose maps cannot be written is not used (SEC-060). Only for a process
+/// that has no other thread (`unshare` of a user namespace needs that).
+pub fn namespaces_work(write: fn(&[u8], &[u8]) -> bool) -> bool {
     let (uid_map, gid_map) = id_maps();
-    // SAFETY: the child only makes system calls and ends with `_exit` (safe after a fork in a program with threads); the parent waits for it
+    // SAFETY: `unshare` takes flags only; `mount` is given a null source and type and a NUL-terminated path
     unsafe {
-        let pid = libc::fork();
-        if pid < 0 {
-            return false;
-        }
-        if pid == 0 {
-            let ok = libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS | libc::CLONE_NEWNET) == 0 && {
-                write_maps(&uid_map, &gid_map);
-                libc::mount(std::ptr::null(), c"/".as_ptr(), std::ptr::null(), libc::MS_REC | libc::MS_PRIVATE, std::ptr::null()) == 0
-            };
-            libc::_exit(i32::from(!ok));
-        }
-        let mut status = 0;
-        libc::waitpid(pid, &mut status, 0) == pid && libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0
+        libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS | libc::CLONE_NEWNET) == 0 && write(&uid_map, &gid_map) && libc::mount(std::ptr::null(), c"/".as_ptr(), std::ptr::null(), libc::MS_REC | libc::MS_PRIVATE, std::ptr::null()) == 0
     }
 }
 

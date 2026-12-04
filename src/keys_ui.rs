@@ -732,8 +732,8 @@ mod tests {
             .iter()
             .map(|t| match &t.view {
                 View::Note(p) => p.to_string_lossy().replace('\\', "/"),
-                View::Calendar => "calendar".into(),
-                View::Mail => "mail".into(),
+                v if v.is_calendar() => "calendar".into(),
+                v if v.is_mail() => "mail".into(),
                 _ => "other".into(),
             })
             .collect()
@@ -748,7 +748,7 @@ mod tests {
         w.press(Key::PageUp, CTRL);
         assert_eq!((w.app.tabbar.tabs.len(), w.app.tabbar.active), (1, 0));
         w.app.open(Path::new("B.md"), true);
-        w.app.show_view(View::Calendar, true);
+        w.app.show_view(View::calendar(), true);
         assert_eq!((views(&w), w.app.tabbar.active), (vec!["A.md".into(), "B.md".into(), "calendar".into()], 2));
         // Next from the last tab wraps to the first, Previous from the first to the last
         w.press(Key::PageDown, CTRL);
@@ -855,7 +855,7 @@ mod tests {
         typed(&mut w, Key::Space, " ");
         typed(&mut w, Key::Tab, "");
         assert_eq!(views(&w), ["A.md"]);
-        w.app.show_view(View::Calendar, false);
+        w.app.show_view(View::calendar(), false);
         settle(&mut w);
         assert_eq!(views(&w), ["calendar"]);
         // calendar -> note, note -> calendar, and again
@@ -920,14 +920,14 @@ mod tests {
         // with Vim-style editing off the scope is not read at all
         w.press(Key::Escape, Modifiers::NONE);
         w.app.cfg.vim_mode = false;
-        w.app.show_view(View::Calendar, false);
+        w.app.show_view(View::calendar(), false);
         settle(&mut w);
         typed(&mut w, Key::Space, " ");
         typed(&mut w, Key::Tab, "");
         assert_eq!(views(&w), ["calendar"]);
         // and the mail view keeps Space and f for itself
         w.app.cfg.vim_mode = true;
-        w.app.show_view(View::Mail, false);
+        w.app.show_view(View::mail(), false);
         settle(&mut w);
         assert!(!w.app.normal_keys_active(&w.ctx));
     }
@@ -1035,7 +1035,7 @@ mod tests {
         // a note in the reading view, then the other views
         w.app.toggle_reading_view();
         settle(&mut w);
-        let views = [None, Some(View::Calendar), Some(View::Mail), Some(View::Social(None)), Some(View::Graph), Some(View::Tasks), Some(View::Empty)];
+        let views = [None, Some(View::calendar()), Some(View::mail()), Some(View::social(None)), Some(View::Graph), Some(View::Tasks), Some(View::Empty)];
         for view in views {
             if let Some(v) = view.clone() {
                 w.app.show_view(v, false);
@@ -1065,7 +1065,7 @@ mod tests {
     #[test]
     fn key_042_not_while_a_text_field_has_the_keyboard_and_not_under_a_dialog() {
         let mut w = W::new("main-views-blocked");
-        w.app.show_view(View::Mail, false);
+        w.app.show_view(View::mail(), false);
         settle(&mut w);
         // the search field of the mail view has the keyboard: the keys are typed
         let search = egui::Id::unique("mail-search");
@@ -1084,7 +1084,7 @@ mod tests {
         assert!(note_text(&w).contains(" fg"), "the keys were typed: {:?}", note_text(&w));
         // under a modal dialog nothing fires, a half typed sequence is forgotten
         let mut w = W::new("main-views-modal");
-        w.app.show_view(View::Calendar, false);
+        w.app.show_view(View::calendar(), false);
         settle(&mut w);
         typed(&mut w, Key::Space, " ");
         w.app.open_settings(SettingsTab::Vault);
@@ -1106,7 +1106,7 @@ mod tests {
     #[test]
     fn key_043_in_the_mail_view_space_is_a_leader_and_its_single_keys_still_work() {
         let mut w = W::new("main-views-mail");
-        w.app.show_view(View::Mail, false);
+        w.app.show_view(View::mail(), false);
         settle(&mut w);
         space_f(&mut w, (Key::G, "g"));
         assert_eq!(open_source(&w), Some(crate::picker::Source::Everything));
@@ -1120,7 +1120,7 @@ mod tests {
         assert_eq!(w.app.keymap.pending_text(w.t), None);
         // Space then another key: the sequence ends, the key works as a mail key afterwards
         let mut w = W::new("main-views-mail2");
-        w.app.show_view(View::Mail, false);
+        w.app.show_view(View::mail(), false);
         settle(&mut w);
         typed(&mut w, Key::Space, " ");
         assert!(w.app.keymap.pending_text(w.t).is_some(), "Space started a sequence");
@@ -1244,7 +1244,7 @@ mod tests {
     fn kind(w: &W) -> &'static str {
         match w.app.tabbar.tabs[w.app.tabbar.active].view {
             View::Note(_) => "note",
-            View::Mail => "mail",
+            ref v if v.is_mail() => "mail",
             View::Drawing(_) => "drawing",
             _ => "other",
         }
@@ -1398,11 +1398,11 @@ mod tests {
         let second = w.app.current_path().expect("the link opened a note");
         assert_ne!(second, first);
         // a second tab has a history of its own: it is empty, so back does nothing there
-        w.app.tabbar.new_tab(View::Calendar);
+        w.app.tabbar.new_tab(View::calendar());
         settle(&mut w);
         let alt = Modifiers { alt: true, ..Modifiers::NONE };
         w.press(Key::ArrowLeft, alt);
-        assert_eq!(w.app.tabbar.tabs[1].view, View::Calendar, "the history of the first tab is not the second tab's");
+        assert_eq!(w.app.tabbar.tabs[1].view, View::calendar(), "the history of the first tab is not the second tab's");
         assert_eq!(w.app.tabbar.tabs[0].view, View::Note(second.clone()));
         // back and forward in the first tab, by the keys
         w.app.tabbar.active = 0;
@@ -1419,6 +1419,180 @@ mod tests {
         w.frame(vec![side(egui::PointerButton::Extra2, true)]);
         w.frame(vec![side(egui::PointerButton::Extra2, false)]);
         assert_eq!(w.app.current_path(), Some(second), "the forward button goes forward");
+    }
+
+    /// Where the canvas of the drawing shown now and the Back and Forward buttons of the view header above it are.
+    fn drawing_header_buttons(w: &W, drawing: &Path) -> (egui::Rect, Pos2, Pos2) {
+        let canvas = w.app.drawings[drawing].ui_rects.iter().find(|r| r.0 == "canvas").expect("the canvas was drawn").1;
+        let sp = w.ctx.global_style().spacing.item_spacing;
+        let y = canvas.min.y - 2.0 - sp.y - 13.0;
+        let back_button = Pos2::new(canvas.min.x + 8.0 + 13.0, y);
+        let fwd_button = Pos2::new(back_button.x + 26.0 + sp.x, y);
+        (canvas, back_button, fwd_button)
+    }
+
+    // spec: NAV-001
+    #[test]
+    fn nav_001_back_and_forward_walk_through_a_drawing_opened_from_a_note() {
+        let mut w = W::new("drawing-history");
+        let note = Path::new("projects").join("Roadmap.md");
+        let drawing = std::path::PathBuf::from("Map.excalidraw");
+        w.app.open(&note, false);
+        settle(&mut w);
+        assert_eq!(w.app.current_path(), Some(note.clone()));
+        let tabs = w.app.tabbar.tabs.len();
+        // the link of the note is followed (a drawing is a step like a note: no new tab, the note is the history)
+        w.app.open_link("Map.excalidraw", None, Some(note.clone()), false);
+        settle(&mut w);
+        assert_eq!(w.app.tabbar.tabs.len(), tabs, "following a link to a drawing opens it in the tab");
+        let tab = &w.app.tabbar.tabs[w.app.tabbar.active];
+        assert_eq!(tab.view, View::Drawing(drawing.clone()));
+        assert_eq!(tab.back.last(), Some(&View::Note(note.clone())), "the note is the step before the drawing");
+        let (canvas, back_button, fwd_button) = drawing_header_buttons(&w, &drawing);
+        let side = |button, pressed| Event::PointerButton { pos: canvas.center(), button, pressed, modifiers: Modifiers::NONE };
+        let shown = |w: &W| w.app.tabbar.tabs[w.app.tabbar.active].view.clone();
+        // the mouse side buttons, with the pointer over the drawing
+        w.frame(vec![Event::PointerMoved(canvas.center())]);
+        w.frame(vec![side(egui::PointerButton::Extra1, true)]);
+        w.frame(vec![side(egui::PointerButton::Extra1, false)]);
+        assert_eq!(shown(&w), View::Note(note.clone()), "the back button returns from the drawing to the note");
+        w.frame(vec![side(egui::PointerButton::Extra2, true)]);
+        w.frame(vec![side(egui::PointerButton::Extra2, false)]);
+        assert_eq!(shown(&w), View::Drawing(drawing.clone()), "the forward button shows the drawing again");
+        // Alt+Left from the drawing
+        w.press(Key::ArrowLeft, Modifiers::ALT);
+        assert_eq!(shown(&w), View::Note(note.clone()), "Alt+Left returns to the note");
+        w.press(Key::ArrowRight, Modifiers::ALT);
+        assert_eq!(shown(&w), View::Drawing(drawing.clone()));
+        settle(&mut w);
+        // the Back and Forward buttons of the view header
+        click_at(&mut w, back_button);
+        assert_eq!(shown(&w), View::Note(note.clone()), "the Back button of the header returns to the note");
+        click_at(&mut w, fwd_button);
+        assert_eq!(shown(&w), View::Drawing(drawing), "the Forward button of the header shows the drawing again");
+    }
+
+    /// A window with the drawing in tab 0 and the note `A.md` in a second tab, which is the open one.
+    fn drawing_and_note_tabs(tag: &str) -> W {
+        let mut w = W::new(tag);
+        w.app.open(Path::new("Map.excalidraw"), false);
+        settle(&mut w);
+        w.app.open(Path::new("A.md"), true);
+        settle(&mut w);
+        assert_eq!((w.app.tabbar.tabs.len(), w.app.tabbar.active), (2, 1), "the note is in a second tab");
+        w
+    }
+
+    // spec: NAV-078
+    #[test]
+    fn nav_078_back_returns_from_a_drawing_already_open_in_another_tab() {
+        let mut w = drawing_and_note_tabs("jump-drawing");
+        let note = Path::new("A.md").to_path_buf();
+        let drawing = Path::new("Map.excalidraw").to_path_buf();
+        let shown = |w: &W| (w.app.tabbar.active, w.app.tabbar.tabs[w.app.tabbar.active].view.clone());
+        // the link of the note switches to the tab that shows the drawing
+        w.app.open_link("Map.excalidraw", None, Some(note.clone()), false);
+        settle(&mut w);
+        assert_eq!(shown(&w), (0, View::Drawing(drawing.clone())), "the link switches to the tab of the drawing");
+        assert_eq!(w.app.tabbar.tabs.len(), 2, "no tab is added");
+        let (canvas, back_button, fwd_button) = drawing_header_buttons(&w, &drawing);
+        let side = |button, pressed| Event::PointerButton { pos: canvas.center(), button, pressed, modifiers: Modifiers::NONE };
+        // the mouse side buttons
+        w.frame(vec![Event::PointerMoved(canvas.center())]);
+        w.frame(vec![side(egui::PointerButton::Extra1, true)]);
+        w.frame(vec![side(egui::PointerButton::Extra1, false)]);
+        assert_eq!(shown(&w), (1, View::Note(note.clone())), "Back returns to the tab the link came from");
+        w.frame(vec![side(egui::PointerButton::Extra2, true)]);
+        w.frame(vec![side(egui::PointerButton::Extra2, false)]);
+        assert_eq!(shown(&w), (0, View::Drawing(drawing.clone())), "Forward switches to the drawing's tab again");
+        // Alt+Left and Alt+Right
+        w.press(Key::ArrowLeft, Modifiers::ALT);
+        assert_eq!(shown(&w), (1, View::Note(note.clone())), "Alt+Left returns to the note's tab");
+        w.press(Key::ArrowRight, Modifiers::ALT);
+        assert_eq!(shown(&w), (0, View::Drawing(drawing.clone())), "Alt+Right switches to the drawing's tab");
+        settle(&mut w);
+        // the buttons of the view header
+        click_at(&mut w, back_button);
+        assert_eq!(shown(&w), (1, View::Note(note.clone())), "the Back button of the header returns to the note's tab");
+        click_at(&mut w, fwd_button);
+        assert_eq!(shown(&w), (0, View::Drawing(drawing)), "the Forward button of the header switches to the drawing's tab");
+    }
+
+    // spec: NAV-078
+    #[test]
+    fn nav_078_steps_in_the_reached_tab_come_first_and_a_closed_tab_is_skipped() {
+        let mut w = drawing_and_note_tabs("jump-steps");
+        let note = Path::new("A.md").to_path_buf();
+        let drawing = Path::new("Map.excalidraw").to_path_buf();
+        let other = Path::new("C.md").to_path_buf();
+        let shown = |w: &W| (w.app.tabbar.active, w.app.tabbar.tabs[w.app.tabbar.active].view.clone());
+        w.app.open_link("Map.excalidraw", None, Some(note.clone()), false);
+        settle(&mut w);
+        assert_eq!(shown(&w).0, 0, "the link switched to the drawing's tab");
+        // a step taken in the drawing's tab after the switch
+        w.app.open(&other, false);
+        settle(&mut w);
+        assert_eq!(shown(&w), (0, View::Note(other.clone())));
+        w.app.go_back();
+        assert_eq!(shown(&w), (0, View::Drawing(drawing.clone())), "the tab's own step comes first");
+        w.app.go_back();
+        assert_eq!(shown(&w), (1, View::Note(note.clone())), "then Back crosses to the tab the link came from");
+        w.app.go_forward();
+        assert_eq!(shown(&w), (0, View::Drawing(drawing.clone())), "Forward switches to the drawing's tab again");
+        // a new line in the tab forgets the way forward
+        w.app.go_back();
+        assert_eq!(w.app.tabbar.active, 1);
+        w.app.open(&other, false);
+        settle(&mut w);
+        assert!(w.app.tabbar.jump_forward_target().is_none(), "a new step in a tab clears its way forward across tabs");
+        // jump again, then close the tab it came from
+        w.app.open(&note, true);
+        settle(&mut w);
+        let origin = w.app.tabbar.active;
+        w.app.open_link("Map.excalidraw", None, Some(note), false);
+        settle(&mut w);
+        assert_eq!(shown(&w), (0, View::Drawing(drawing.clone())));
+        w.app.close_tab(origin);
+        settle(&mut w);
+        let at = w.app.tabbar.tabs.iter().position(|t| t.view == View::Drawing(drawing.clone())).expect("the drawing is still open");
+        w.app.tabbar.active = at;
+        let tabs = w.app.tabbar.tabs.len();
+        assert!(w.app.tabbar.jump_back_target().is_none(), "the closed tab is not a target");
+        let own = w.app.tabbar.tabs[at].back.last().cloned().expect("the drawing's tab has a history of its own (the note it first showed)");
+        w.app.go_back();
+        assert_eq!((w.app.tabbar.tabs.len(), shown(&w)), (tabs, (at, own)), "Back with the origin closed walks the tab's own history");
+    }
+
+    // spec: NAV-078
+    #[test]
+    fn nav_078_a_tab_click_is_not_a_step() {
+        let mut w = drawing_and_note_tabs("jump-click");
+        let before = w.app.tabbar.active;
+        w.app.tabbar.active = 0;
+        w.app.go_back();
+        assert_eq!(w.app.tabbar.active, 0, "Back after switching tabs by hand does not switch back");
+        w.app.step_tab(1);
+        assert_eq!(w.app.tabbar.active, before, "Ctrl+Tab switches to the other tab");
+        w.app.go_back();
+        assert_eq!(w.app.tabbar.active, before, "Back after Ctrl+Tab does not switch tabs either");
+        assert!(w.app.tabbar.jump_back_target().is_none() && w.app.tabbar.jump_forward_target().is_none());
+    }
+
+    // spec: NAV-078
+    #[test]
+    fn nav_078_back_returns_to_a_pinned_tab_that_sent_the_view_to_a_new_tab() {
+        let mut w = W::new("jump-pinned");
+        w.app.open(Path::new("A.md"), false);
+        settle(&mut w);
+        w.app.set_tab_pinned(0, true);
+        w.app.open(Path::new("B.md"), false);
+        settle(&mut w);
+        assert_eq!((w.app.tabbar.tabs.len(), w.app.tabbar.active), (2, 1), "the pinned tab keeps its note: B.md has a new tab");
+        w.app.go_back();
+        assert_eq!(w.app.tabbar.active, 0, "Back makes the pinned tab the open one again");
+        assert_eq!(w.app.tabbar.tabs.len(), 2, "no tab is added by Back");
+        w.app.go_forward();
+        assert_eq!(w.app.tabbar.active, 1, "Forward switches to the new tab");
     }
 
     // spec: NAV-005
@@ -1537,7 +1711,7 @@ mod tests {
         w.app.cfg.mail_sync_minutes = 0;
         w.app.cfg.mail_accounts = vec![crate::config::MailAccount { id: "acct".into(), name: "Acct".into(), host: "localhost".into(), user: "u".into(), ..Default::default() }];
         w.app.mail.root = root;
-        w.app.show_view(View::Mail, false);
+        w.app.show_view(View::mail(), false);
         for _ in 0..200 {
             w.frame(vec![]);
             if w.app.mail.index().is_some() {
@@ -1659,7 +1833,7 @@ mod tests {
         assert!(w.app.modal.is_none());
         assert_eq!(w.app.tabbar.tabs.len(), tabs + 1, "a new tab");
         let feed = crate::social::FeedRef::new(crate::social::demo::account().account.id, "home");
-        assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::Social(Some(feed)));
+        assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::social(Some(feed)));
         assert_eq!(w.app.notes[Path::new("A.md")].text, "# A\n");
     }
 
@@ -1707,7 +1881,7 @@ mod tests {
         assert!(shows(&w, RENDERED_HIT), "{:?}", w.texts);
         // a view that is not a note is not a reading view
         w.app.tabbar.tabs[0].reading = false;
-        w.app.show_view(View::Calendar, false);
+        w.app.show_view(View::calendar(), false);
         w.app.tabbar.tabs[w.app.tabbar.active].reading = true;
         assert!(!w.app.search_rendered());
     }
@@ -1786,7 +1960,7 @@ mod tests {
         settle(&mut w);
         assert_eq!(w.app.tabbar.tabs.len(), tabs + 1);
         let feed = crate::social::FeedRef::new(crate::social::demo::account().account.id, "home");
-        assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::Social(Some(feed)));
+        assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].view, View::social(Some(feed)));
         // Enter on a note line puts the cursor on the found text
         browse_sidebar(&mut w, "ban*");
         let (crate::app::Action::GotoMatch { rel, .. } | crate::app::Action::Open { rel, .. }) = &w.app.search.listed()[0].action else { panic!("the first hit is a note") };
