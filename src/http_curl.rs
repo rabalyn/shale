@@ -711,7 +711,7 @@ pub(crate) mod tests {
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         // (on macOS the sandbox's own arguments and the program come before)
         let q = args.iter().position(|a| a == "-q").expect("-q is there");
-        assert!(q == 0 || args[q - 1] == "curl", "-q is the first argument of curl: {args:?}");
+        assert!(q == 0 || args[q - 1] == "curl" || std::path::Path::new(&args[q - 1]).file_name().is_some_and(|n| n == "curl"), "-q is the first argument of curl: {args:?}");
         let k = args.iter().position(|a| a == "-K").expect("the configuration is read with -K");
         assert_eq!(args[k + 1], "-", "{args:?}");
         for banned in ["--user", "-u", "--data", "-d", "--data-binary", "-H", "--header", "--form", "-F"] {
