@@ -225,8 +225,10 @@ the window has it, typing you have not saved yet included.
 A formula SVG in the note (`![[… formula 1.svg]]`, see [[Editor#A formula as an SVG file]]) goes to Word as the math of the TeX in the file, `$…$` in a line and `$$…$$` alone on its line, so it becomes an equation that Word can edit, not a picture.
 
 A note that was imported from a Word file, with its original kept, has the box **Use the original Word file as the template**
-(ticked): the new file takes the styles, fonts, numbering, headers and footers of the original, so a Word file that goes into
-Shale and comes out again looks like itself (an original in the Strict format of Word, ISO 29500, is converted to the usual one first). Without it, or for a note you wrote, the look comes from the note's `print-*`
+(ticked, with the file's name shown under it): the new file takes the styles, fonts, numbering, headers and footers of the original, so a Word file that goes into
+Shale and comes out again looks like itself (an original in the Strict format of Word, ISO 29500, is converted to the usual one first).
+Only what styles the file comes from the original: its text, remote templates, links to other files, embedded objects, macros and fields that fetch
+something are left out, and so is any link in your note that is not a web, mail or phone address or a place in the file (it stays as its words). Without it, or for a note you wrote, the look comes from the note's `print-*`
 properties ([[PDF#Print properties of a note]]): the paper and margins of the page, the font, size, line and paragraph
 spacing, justified text, the colour, weight and sizes of the headings and the headings that start a page. A note that says
 nothing gets pandoc's own look.

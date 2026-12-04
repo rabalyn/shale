@@ -106,7 +106,7 @@ pub fn to_transitional(xml: &str) -> String {
     STRICT.iter().fold(xml.to_string(), |text, (strict, transitional)| text.replace(strict, transitional))
 }
 
-/// The reference document made of the original Word file (`original`: its bytes), DOCX-007: its parts, its
+/// The reference document made of the original Word file (`original`: its bytes), DOCX-007: the parts that style (SEC-094), its
 /// styles with pandoc's merged in (`default`: pandoc's default reference document). A Strict original (ISO 29500) is converted to Transitional first.
 pub fn from_original(original: &[u8], default: &[u8]) -> Result<Vec<u8>, String> {
     let mut file = Package::read(original).map_err(|e| format!("the original Word file cannot be the template: {e}"))?;
@@ -115,6 +115,8 @@ pub fn from_original(original: &[u8], default: &[u8]) -> Result<Vec<u8>, String>
     file.map_xml(to_transitional);
     let merged = merge_styles(file.text(STYLES).map_err(|e| format!("the original Word file cannot be the template: {e}"))?, theirs.text(STYLES)?).map_err(|e| format!("the original Word file cannot be the template: {e}"))?;
     file.set(STYLES, merged);
+    // only what pandoc styles by: no remote template, field, object or macro of the original reaches the export (SEC-094)
+    super::clean::styling_only(&mut file).map_err(|e| format!("the original Word file cannot be the template: {e}"))?;
     file.pack()
 }
 

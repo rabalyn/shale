@@ -61,10 +61,14 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
   when **Settings → Publishing → Include files from outside the vault** is ticked (off by default: copying makes the
   file public) and the file is found on this computer. Otherwise, and when it is not found, the page shows the file's
   name instead and the build has a warning.
-- A web page of the vault (`.html`) and a picture (`.svg`) that carries a script are not copied; the link is its text and
-  the build has a warning. A link whose address is not a web, mail, phone or site address (`javascript:` and the like)
-  is its text as well, and every page tells the browser to run no script of the note and to load nothing from another
-  site but pictures.
+- Only pictures (PNG, JPEG, GIF, WebP, AVIF, BMP, icons and SVG), sounds, videos, PDFs and plain documents (text,
+  Markdown, CSV, and OpenDocument, Word, Excel and PowerPoint files) are copied to the site. A script (`.js`), a web
+  page (`.html`), an XML or XSL file, a WebAssembly module or an applet is not copied, and neither is an SVG picture that
+  holds a script, an embedded page or a link to a file or script, or that is not UTF-8 text: the link is its text and
+  the build has a warning. This holds for files from outside the vault too. A link whose address is not a web, mail,
+  phone or site address (`javascript:` and the like) is its text as well. Raw HTML in a note stays on the page (colours
+  and spans); every page tells the browser to run only the scripts of the site itself, to load no plug-in or frame and to
+  load nothing from another site but pictures, and the file list above keeps a note from adding a script of its own.
 
 # What a page looks like
 
@@ -77,12 +81,12 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
   browser runs no script for it. A formula SVG (see [[Editor#A formula as an SVG file]]) is copied as a picture and set
   on the baseline of its line, or as a centred block when it stands alone on its line. Page-break lines are left out, and a `<div align="center">` block stays aligned.
 - A picture keeps its width and its alias (`![[sea.png|Sea at dusk|300]]`). An embedded sound, video or PDF
-  (`![[song.mp3]]`, `![[clip.mp4|480]]`, `![[paper.pdf]]`) is shown with a player in the page, the PDF in a frame, and
-  a link to the file inside for a browser that cannot show it; the width works for them too. A picture or a video with a width and a height (`![[sea.png|300x200]]`) is shown exactly that size, and a PDF with `#page=3` opens at that page and with `#height=400` is that high, as in the editor. A plain link
+  (`![[song.mp3]]`, `![[clip.mp4|480]]`, `![[paper.pdf]]`) is shown with a player in the page (the PDF as a link that downloads
+  it, opening at its page when you name one); the width works for sounds and videos. A picture or a video with a width and a height (`![[sea.png|300x200]]`) is shown exactly that size, and a PDF with `#page=3` opens at that page and with `#height=400` is that high, as in the editor. A plain link
   (`[[song.mp3]]`) stays a link.
 - A drawing (`.excalidraw`, `.excalidraw.md` or an Obsidian `.canvas`) that a note **embeds** (`![[Map.excalidraw]]`)
-  is drawn to a picture (SVG) in the site, with the width and alias of a picture. A link in the drawing to a note that
-  is published works; a link to a note that is not is only its text. A drawing that no published note embeds is not
+  is drawn to a picture (SVG) in the site, with the width and alias of a picture. The page shows it as an image, so the
+  links in the drawing do not work on the page (they are in the picture file); a link to a note that is not published is only its text. A drawing that no published note embeds is not
   written, and a drawing is never a page of its own.
 - Notes whose `type` is `email`, `event`, `post` (a saved post) or `person` show a header with their properties (an
   e-mail: from, to, date; an event: when, where, who; a post: author, date, source; a contact: e-mail, phone,
