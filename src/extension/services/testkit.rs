@@ -21,9 +21,14 @@ pub fn host(id: &str, services: Option<Arc<dyn ServiceHandler>>, on_invoke: Vec<
 
 /// [`host`] where `invoke` is answered with `result`.
 pub fn host_answering(id: &str, services: Option<Arc<dyn ServiceHandler>>, on_invoke: Vec<Message>, result: Value) -> (Host, Receiver<Message>) {
+    host_featured(id, services, on_invoke, result, &[])
+}
+
+/// [`host_answering`] where both sides list `features` in their `hello`, so the host negotiates them (EXT-004).
+pub fn host_featured(id: &str, services: Option<Arc<dyn ServiceHandler>>, on_invoke: Vec<Message>, result: Value, features: &[&str]) -> (Host, Receiver<Message>) {
     let (tx, rx) = channel::<Message>();
     let tx = Mutex::new(tx);
-    let mut hello = Hello::new(vec![ProtocolVersion::CURRENT], &[]);
+    let mut hello = Hello::new(vec![ProtocolVersion::CURRENT], features);
     hello.extension = Some(ExtensionInfo { id: id.into(), version: "1".into(), manifest_hash: String::new() });
     let launcher = InProcessLauncher::new(move |mut end| loop {
         match end.recv() {
@@ -53,6 +58,7 @@ pub fn host_answering(id: &str, services: Option<Arc<dyn ServiceHandler>>, on_in
     let mut config = Config::new(id, Arc::new(|| {}));
     config.timing = Timing { heartbeat: Duration::from_secs(600), ..Timing::default() };
     config.services = services;
+    config.features = features.iter().map(|f| (*f).to_string()).collect();
     (Host::new(config, Box::new(launcher)).expect("the host starts its thread"), rx)
 }
 

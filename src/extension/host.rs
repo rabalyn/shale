@@ -658,8 +658,9 @@ impl Supervisor {
             },
             // a service of the host (EXT-055): its handler answers; without one an error value, so the extension goes on
             Ok(Checked::ServiceRequest(r)) => {
+                let features = lock(&self.shared.negotiated).as_ref().map(|n| n.features.clone()).unwrap_or_default();
                 let outcome = match &self.cfg.services {
-                    Some(handler) => handler.handle(&r, &lock(&self.shared.accounts)),
+                    Some(handler) => handler.handle(&r, &lock(&self.shared.accounts), &features),
                     None => Err(RpcError::new(METHOD_NOT_FOUND, "the host does not offer this service yet")),
                 };
                 self.send(match outcome {

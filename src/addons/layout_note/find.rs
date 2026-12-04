@@ -1,0 +1,198 @@
+//! Finding the note of an item and naming a new one (EXT-099, ZAM-050, ADDON-010, ADDON-012, ADDON-013, ADDON-026):
+//! the host finds an add-on's note by the identity keys of the layout in the front matter of the files below the
+//! account's folder (the `data/` folder apart, a conflict copy skipped), so a note that the person renamed or moved there
+//! is still the note, is updated where it is and never moved back. The host keeps no map of written notes: a scan is made
+//! when a batch of proposals is written.
+
+use super::{HEADER_BYTES, MY_EDIT};
+use crate::addons::layout::{self, Month};
+use crate::markdown::front_matter_values;
+use shale_source_protocol::{LayoutProposal, NoteLayout};
+use std::collections::HashMap;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+/// How deep below the account's folder a note is looked for.
+const MAX_DEPTH: usize = 8;
+
+/// The notes below a folder, the folder of the files (`data/`, ADDON-009) left out at the top; the folders are read in
+/// name order. A link to a folder is not followed: the walk stays inside the folder.
+pub fn notes_below(dir: &Path, top: bool, depth: usize, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for p in entries {
+        let Ok(meta) = std::fs::symlink_metadata(&p) else { continue };
+        if meta.is_dir() {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if depth < MAX_DEPTH && !(top && name == layout::DATA_DIR) {
+                notes_below(&p, false, depth + 1, out);
+            }
+        } else if meta.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
+            out.push(p);
+        }
+    }
+}
+
+/// Whether a file name is the copy of a note the person edited (EXT-098): it is never the note of an item.
+pub fn is_conflict_copy(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| n.to_string_lossy().contains(MY_EDIT))
+}
+
+/// The head of a note as text: its first bytes.
+fn read_head(path: &Path) -> Option<String> {
+    let mut f = crate::fsutil::open_read(path).ok()?;
+    let mut buf = Vec::new();
+    (&mut f).take(HEADER_BYTES as u64).read_to_end(&mut buf).ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// The front matter of a note, read from its first bytes.
+pub fn read_front(path: &Path) -> Option<Vec<(String, Vec<String>)>> {
+    read_head(path).map(|h| front_matter_values(&h))
+}
+
+/// The front matter of a note with, per key, whether its value was written as one plain value and not as a list.
+pub fn read_entries(path: &Path) -> Option<Vec<(String, Vec<String>, bool)>> {
+    read_head(path).map(|h| crate::markdown::front_matter_entries(&h))
+}
+
+fn first_of(values: &[(String, Vec<String>)], key: &str) -> Option<String> {
+    values.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).and_then(|(_, v)| v.first().cloned())
+}
+
+/// The values of the identity keys of a note, in the layout's order; `None` when the note lacks one of them.
+pub fn identity_of(layout: &NoteLayout, values: &[(String, Vec<String>)]) -> Option<Vec<String>> {
+    layout.identity_keys.iter().map(|k| first_of(values, k)).collect()
+}
+
+/// The values of the identity keys a proposal names, in the layout's order (a number as written); `None` when it names
+/// no value for one of them.
+pub fn identity_of_proposal(layout: &NoteLayout, proposal: &LayoutProposal) -> Option<Vec<String>> {
+    layout.identity_keys.iter().map(|k| proposal.keys.iter().find(|x| &x.key == k).and_then(|x| super::scalar::identity_text(&x.value))).collect()
+}
+
+/// The notes of an account by their identity.
+#[derive(Debug, Default)]
+pub struct Index {
+    by_identity: HashMap<Vec<String>, PathBuf>,
+}
+
+impl Index {
+    /// Scan the notes below `dir` (absolute); of two notes with the same identity the first by path is the note.
+    pub fn scan(dir: &Path, layout: &NoteLayout) -> Index {
+        let mut files = Vec::new();
+        notes_below(dir, true, 0, &mut files);
+        let mut by_identity = HashMap::new();
+        for p in files {
+            if is_conflict_copy(&p) {
+                continue;
+            }
+            if let Some(id) = read_front(&p).and_then(|v| identity_of(layout, &v)) {
+                by_identity.entry(id).or_insert(p);
+            }
+        }
+        Index { by_identity }
+    }
+
+    pub fn get(&self, identity: &[String]) -> Option<&PathBuf> {
+        self.by_identity.get(identity)
+    }
+
+    /// A note written in this batch.
+    pub fn insert(&mut self, identity: Vec<String>, path: PathBuf) {
+        self.by_identity.insert(identity, path);
+    }
+}
+
+/// The name of a new note (without `.md`'s number): the proposal's `name` hint, which is frozen at creation, with only the
+/// title part shortened on Windows (ADDON-026); a taken name gets a number (ADDON-013). `prefix` is the part of the hint
+/// that stays (`<number> `), `longest_file` the length of the longest file name of the note's files in UTF-16 units.
+/// `notes` and `data` are the absolute folders of the month's notes and of its files (ADDON-009).
+pub fn new_name(limit: Option<usize>, notes: &Path, data: &Path, longest_file: usize, hint: &str, prefix_value: Option<&str>) -> String {
+    let hint: String = hint.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string();
+    let (prefix, title) = match prefix_value.map(|v| crate::fsutil::portable_name(v, 40)).filter(|v| !v.is_empty()) {
+        Some(v) if hint.strip_prefix(v.as_str()).is_some_and(|r| r.starts_with(' ')) => (format!("{v} "), hint[v.len()..].trim().to_string()),
+        _ => (String::new(), hint),
+    };
+    let title = crate::fsutil::portable_name(&title, crate::fsutil::MADE_NAME_MAX.saturating_sub(3 + prefix.len()));
+    let name = if title.trim().is_empty() {
+        let stem = prefix.trim_end();
+        if stem.is_empty() {
+            "Untitled.md".to_string()
+        } else {
+            format!("{stem}.md")
+        }
+    } else {
+        layout::fit_name(limit, notes, data, longest_file, &prefix, &title, ".md")
+    };
+    layout::free_name(notes, &name, false)
+}
+
+/// The vault-relative path of a new note: `<account folder>/<YYYY>/<MM>/<name>.md` (EXT-099). `account` is the account's
+/// folder, vault-relative; `root` the vault's folder.
+pub fn new_path(root: &Path, account: &Path, month: Month, hint: &str, prefix_value: Option<&str>, longest_file: usize) -> Result<PathBuf, String> {
+    let notes_rel = layout::notes_dir(account, None, month).map_err(|r| r.to_string())?;
+    let notes = root.join(&notes_rel);
+    let data = root.join(layout::data_dir(account, month));
+    Ok(notes_rel.join(new_name(layout::platform_limit(), &notes, &data, longest_file, hint, prefix_value)))
+}
+
+/// `YYYY-MM` as a month.
+pub fn parse_month(text: &str) -> Option<Month> {
+    let (y, m) = text.split_once('-')?;
+    let (y, m): (i32, u32) = (y.parse().ok()?, m.parse().ok()?);
+    (text.len() == 7 && (1..=12).contains(&m)).then_some((y, m))
+}
+
+/// The folder of the files that an item has in the data folder of `month` below the account's folder, when one is there:
+/// a name that starts with the value of the layout's files-folder key and ends with ` files` (the title between them is the
+/// note's; the folder is found by the value, so it is still found when the person renamed the note).
+pub fn find_files_dir(root: &Path, account: &Path, month: Month, value: &str) -> Option<String> {
+    let value = crate::fsutil::portable_name(value, 40);
+    if value.is_empty() {
+        return None;
+    }
+    let abs = root.join(layout::data_dir(account, month));
+    let mut names: Vec<String> = std::fs::read_dir(abs).ok()?.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names.into_iter().find(|n| n.strip_prefix(value.as_str()).is_some_and(|rest| rest == " files" || (rest.starts_with(' ') && rest.ends_with(" files"))))
+}
+
+/// Every folder of an item's files below the account's folder, in any month, found by the value of the files-folder key
+/// (the files of an item whose month is not known, as the retention sees it): absolute paths, in name order.
+pub fn find_files_dirs(root: &Path, account: &Path, value: &str) -> Vec<PathBuf> {
+    let value = crate::fsutil::portable_name(value, 40);
+    let mut found = Vec::new();
+    if value.is_empty() {
+        return found;
+    }
+    let subdirs = |dir: &Path| -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect();
+        v.sort();
+        v
+    };
+    for year in subdirs(&root.join(account).join(layout::DATA_DIR)) {
+        for month in subdirs(&year) {
+            for dir in subdirs(&month) {
+                let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                if name.strip_prefix(value.as_str()).is_some_and(|rest| rest == " files" || (rest.starts_with(' ') && rest.ends_with(" files"))) {
+                    found.push(dir);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The folder of an item's files below the vault root and the same folder as a vault path:
+/// `<account>/data/<YYYY>/<MM>/<name> files` (EXT-101): the one that is there for the item (found by the value of the
+/// files-folder key), else the one named like the note `note_name`.
+pub fn files_dir(root: &Path, account: &Path, month: Month, value: Option<&str>, note_name: &str) -> (PathBuf, String) {
+    let rel = match value.and_then(|v| find_files_dir(root, account, month, v)) {
+        Some(name) => layout::data_dir(account, month).join(name),
+        None => layout::item_files_dir(account, month, note_name),
+    };
+    let rel = crate::vault::rel_to_string(&rel);
+    (root.join(&rel), rel)
+}
