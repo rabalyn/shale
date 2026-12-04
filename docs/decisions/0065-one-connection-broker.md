@@ -1,10 +1,10 @@
 # ADR-0065: One connection broker: Shale alone resolves, checks and opens every connection of a confined program
 
-- **Status**: Proposed (2026-12-04; the owner reads it before work continues)
+- **Status**: Accepted (2026-12-04, owner decision on #1042)
 - **Date**: 2026-12-04
 - **Specs**: SEC-071 to SEC-078 ([`docs/spec/features.md`](../spec/features.md), all SHOULD BE); SEC-067 is reworded
 - **Issues**: #1042 (the broker); #994 (part 1 is the core of the broker); #995 (closed, its scope moved into #1042); #1030 (extensions: the other transport); #996 (macOS Local Network, unchanged)
-- **Builds on**: [ADR-0055](0055-confinement-at-the-program-chokepoint.md) (confinement), [ADR-0064](0064-network-allowlist-and-socket-relay.md) (allowlist, core-followed redirects, relay), ADR-0056 (add-on API, decisions 3 and 12; still Proposed)
+- **Builds on**: [ADR-0055](0055-confinement-at-the-program-chokepoint.md) (confinement), [ADR-0064](0064-network-allowlist-and-socket-relay.md) (allowlist, core-followed redirects, relay), ADR-0056 (add-on API, decisions 3 and 12; Accepted)
 - **Supersedes in part**: ADR-0064 section 3 (the relay, SEC-067); sections 1, 2 and 4 stay
 
 ## Context
