@@ -170,7 +170,7 @@ impl Rig {
 
     /// One sync of the account by hand: the scheduler asks, the add-on runs, and the host writes the notes that were proposed.
     pub(crate) fn run(&mut self, confirmed: bool) -> Done {
-        self.app.sync_now(&self.addons, "zammad", ACCOUNT, &self.root, confirmed, &self.enabled, &waker()).unwrap();
+        self.app.sync_now(&self.addons, "zammad", ACCOUNT, &self.root, confirmed, &crate::extension::app::RunEnv { enabled: &self.enabled, waker: &waker() }).unwrap();
         self.finish()
     }
 
@@ -187,7 +187,7 @@ impl Rig {
 
     /// The person's answer to the question of a big first sync.
     pub(crate) fn answer(&mut self, yes: bool) {
-        self.app.answer_sync(&self.addons, "zammad", ACCOUNT, yes, Some(&self.root), &self.enabled, &waker()).unwrap();
+        self.app.answer_sync(&self.addons, "zammad", ACCOUNT, yes, Some(&self.root), &crate::extension::app::RunEnv { enabled: &self.enabled, waker: &waker() }).unwrap();
     }
 
     /// The last result of the account as its row in Settings → Add-ons shows it (ZAM-035).
@@ -198,7 +198,7 @@ impl Rig {
 
     /// Starts a sync and says why it did not start (the folder of the account is checked first, ZAM-045).
     pub(crate) fn try_start(&mut self) -> Result<(), String> {
-        self.app.sync_now(&self.addons, "zammad", ACCOUNT, &self.root, true, &self.enabled, &waker())
+        self.app.sync_now(&self.addons, "zammad", ACCOUNT, &self.root, true, &crate::extension::app::RunEnv { enabled: &self.enabled, waker: &waker() })
     }
 
     /// The notes of the account with their text, by vault path.

@@ -27,5 +27,5 @@ pub fn record_of(account: &Account, manifest: Option<&Manifest>) -> AccountRecor
 /// The target of a run of `account` in the vault at `root` (EXT-105): the vault id, the zone of this computer, the record and the
 /// horizon of the fetch.
 pub fn target_of(root: &Path, account: &Account, manifest: Option<&Manifest>, horizon_months: Option<u32>) -> Target {
-    Target { vault: Some(vault_id(root)), time_zone: Some(crate::time::local_tz_rule()), record: Some(record_of(account, manifest)), horizon_months }
+    Target { vault: Some(vault_id(root)), time_zone: Some(crate::time::local_tz_rule()), record: Some(record_of(account, manifest)), horizon_months, confirmed: false }
 }

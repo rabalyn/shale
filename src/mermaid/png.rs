@@ -36,13 +36,20 @@ fn fonts() -> Arc<usvg::fontdb::Database> {
     Arc::new(db)
 }
 
+/// The options of the SVG reader: the fonts of Shale, and a picture reference (a file name, a data address) that resolves to
+/// nothing, so no file of the computer is ever read for a diagram (SEC-059).
+fn options() -> usvg::Options<'static> {
+    let image_href_resolver = usvg::ImageHrefResolver { resolve_data: Box::new(|_, _, _| None), resolve_string: Box::new(|_, _| None) };
+    usvg::Options { fontdb: fonts(), image_href_resolver, ..usvg::Options::default() }
+}
+
 /// The PNG of `list`, [`size`] pixels, on a transparent ground; or why it could not be made.
 pub fn png(list: &PaintList) -> Result<Vec<u8>, String> {
     let (w, h) = size(list);
     if w > MAX_SIDE || h > MAX_SIDE {
         return Err(format!("the picture of the diagram would be {w} x {h} pixels, more than {MAX_SIDE}"));
     }
-    let options = usvg::Options { fontdb: fonts(), ..usvg::Options::default() };
+    let options = options();
     let tree = usvg::Tree::from_str(&super::svg::write(list), &options).map_err(|e| format!("the picture of the diagram could not be read: {e}"))?;
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or_else(|| "the picture of the diagram has no size".to_string())?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(PNG_SCALE, PNG_SCALE), &mut pixmap.as_mut());

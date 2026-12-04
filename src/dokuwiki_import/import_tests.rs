@@ -302,3 +302,22 @@ fn imp_098_a_failed_write_leaves_the_vault_as_it_was() {
     assert_eq!(read(v.join(&top)), "a file where the media folder should be");
     assert!(!v.join(".shale/import-stage").exists());
 }
+
+// spec: SEC-047, SEC-056, SEC-079
+#[test]
+fn sec_056_a_linked_media_folder_gets_no_file_and_the_import_is_rolled_back() {
+    let d = TestDir::new("doku-import-link");
+    let v = vault(&d);
+    write_tree(&d.join("src"), &wiki_files(""));
+    let p = plan(&d.join("src"), &v, Path::new("Office")).unwrap();
+    let outside = d.join("elsewhere");
+    std::fs::create_dir_all(&outside).unwrap();
+    let top = today_media_dir(&v).split('/').next().unwrap().to_string();
+    if !crate::test_links::link_dir(&outside, &v.join(&top)) {
+        return;
+    }
+    let e = write(&p, &v).unwrap_err();
+    assert!(e.contains("nothing was imported"), "{e}");
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing reached the folder behind the link");
+    assert!(!v.join("Office").exists());
+}

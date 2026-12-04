@@ -59,6 +59,8 @@ const SOCIAL: &str = "shale-social";
 const GIT: &str = "shale-git";
 /// Keyring application name of XWiki passwords (`xwiki_export/`, XWIKI-011): their own entries too.
 const XWIKI: &str = "shale-xwiki";
+/// Keyring application name of XWiki session cookies (XWIKI-048): not the passwords' entries, so a cookie is never read as a password.
+const XWIKI_COOKIE: &str = "shale-xwiki-cookie";
 /// Keyring application name of the Paperless-ngx token (`dms/`, DMS-011): its own entries too.
 const PAPERLESS: &str = "shale-paperless";
 /// Keyring application name of Matrix accounts (`matrix/`, CHAT-005, CHAT-230): their own entries too.
@@ -377,6 +379,19 @@ pub fn xwiki_store(server: &str, user: &str, secret: &str) -> bool {
     backend::store(XWIKI, server, user, secret)
 }
 
+/// The account name of the one session cookie line an XWiki address has in the keyring.
+const XWIKI_COOKIE_ACCOUNT: &str = "session";
+
+/// The browser session cookies (one line, `name=value; name=value`) of the login to the XWiki at `server`, from the keyring (XWIKI-048).
+pub fn xwiki_cookie_lookup(server: &str) -> Option<Secret> {
+    backend::lookup(XWIKI_COOKIE, server, XWIKI_COOKIE_ACCOUNT)
+}
+
+/// Put the cookie line into the keyring. False when no keyring works.
+pub fn xwiki_cookie_store(server: &str, cookie: &str) -> bool {
+    backend::store(XWIKI_COOKIE, server, XWIKI_COOKIE_ACCOUNT, cookie)
+}
+
 // ---------------------------------------------------------------- Paperless-ngx (DMS-011)
 
 /// The API token of a Paperless server, from the keyring. `server` is the base address of the vault's server.
@@ -686,6 +701,8 @@ mod backend {
                 "Shale git"
             } else if app == "shale-zammad" {
                 "Shale Zammad"
+            } else if app == "shale-xwiki-cookie" {
+                "Shale XWiki session"
             } else if app == "shale-xwiki" {
                 "Shale XWiki"
             } else if app == "shale-paperless" {

@@ -51,7 +51,7 @@ fn ext_105_a_name_that_only_the_old_file_holds_is_taken_into_the_settings_once_a
 #[test]
 fn ext_105_a_claim_never_writes_through_a_link_that_leaves_the_vault() {
     let (vault, outside) = (TestDir::new("device-vault"), TestDir::new("device-outside"));
-    std::os::unix::fs::symlink(outside.to_path_buf(), vault.join(".shale")).unwrap();
-    assert!(claim(&vault.to_path_buf(), "zammad", "laptop").is_err());
-    assert!(std::fs::read_dir(outside.to_path_buf()).unwrap().next().is_none(), "nothing was written outside the vault");
+    std::os::unix::fs::symlink(&outside, vault.join(".shale")).unwrap();
+    assert!(claim(&vault, "zammad", "laptop").is_err());
+    assert!(std::fs::read_dir(&outside).unwrap().next().is_none(), "nothing was written outside the vault");
 }

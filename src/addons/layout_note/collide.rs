@@ -52,7 +52,8 @@ mod tests {
         let zammad = zammad_layout();
         assert_eq!(collision(&zammad, &other(|_| {})), None, "two layouts of their own names do not collide");
         assert_eq!(collision(&zammad, &zammad).as_deref(), Some("both use the key \"zammad-account\" to tell their notes"), "a layout collides with itself");
-        let cases: [(&str, Box<dyn FnOnce(&mut NoteLayout)>, &str); 5] = [
+        type Change = Box<dyn FnOnce(&mut NoteLayout)>;
+        let cases: [(&str, Change, &str); 5] = [
             ("the same identity key", Box::new(|l| l.identity_keys.push("zammad-id".into())), "both use the key \"zammad-id\""),
             ("the same hash key", Box::new(|l| l.hash_key = "zammad-hash".into()), "both use the key \"zammad-hash\""),
             ("the same frozen key", Box::new(|l| l.frozen_key = Some("zammad-anonymized".into())), "both use the key \"zammad-anonymized\""),

@@ -37,9 +37,9 @@ fn ext_105_a_run_asks_for_everything_of_the_account_until_there_is_no_more_and_o
     let host = testkit::host("ext105run", &script, None);
     let mut s = Scheduler::default();
     let vault = Path::new("vault-a");
-    s.start(host.requester(), "ext105run", "a1", vault, &Target::default(), false, || {}).unwrap();
+    s.start(host.requester(), "ext105run", "a1", vault, &Target::default(), || {}).unwrap();
     assert!(s.is_running("ext105run", "a1") && !s.is_running("ext105run", "a2"));
-    let again = s.start(host.requester(), "ext105run", "a1", vault, &Target::default(), false, || {});
+    let again = s.start(host.requester(), "ext105run", "a1", vault, &Target::default(), || {});
     assert!(again.unwrap_err().contains("running already"), "a second start of the same account is told so");
     let done = finished(&mut s);
     assert_eq!(done, Done { addon: "ext105run".into(), account: "a1".into(), outcome: Outcome::Done, counts: None });
@@ -50,8 +50,8 @@ fn ext_105_a_run_asks_for_everything_of_the_account_until_there_is_no_more_and_o
     assert_eq!(calls, vec![json!({"account": "a1", "collection": "*"}); 2]);
     // the vault, the time zone, the account's record and the horizon are sent when the caller has them (EXT-099, EXT-103, EXT-104)
     let record = AccountRecord { name: "Work".into(), url: "https://zammad.example".into(), folder: "Tickets".into(), values: serde_json::Map::from_iter([("max_file_mb".to_string(), json!(25))]) };
-    let target = Target { vault: Some("v1".into()), time_zone: Some("UTC0".into()), record: Some(record), horizon_months: Some(6) };
-    s.start(host.requester(), "ext105run", "a2", vault, &target, false, || {}).unwrap();
+    let target = Target { vault: Some("v1".into()), time_zone: Some("UTC0".into()), record: Some(record), horizon_months: Some(6), confirmed: false };
+    s.start(host.requester(), "ext105run", "a2", vault, &target, || {}).unwrap();
     finished(&mut s);
     assert_eq!(
         script.seen(methods::SYNC).last().unwrap(),
@@ -66,7 +66,7 @@ fn ext_105_a_big_first_sync_waits_for_a_yes_and_only_a_yes_calls_sync_again_with
     let host = testkit::host("ext105ask", &script, None);
     let mut s = Scheduler::default();
     let vault = Path::new("vault-a");
-    s.start(host.requester(), "ext105ask", "a1", vault, &Target::default(), false, || {}).unwrap();
+    s.start(host.requester(), "ext105ask", "a1", vault, &Target::default(), || {}).unwrap();
     let done = finished(&mut s);
     let Outcome::NeedsConfirm(n) = &done.outcome else { panic!("{done:?}") };
     assert_eq!((n.count, n.what.as_deref()), (2500, Some("tickets")));
@@ -77,14 +77,14 @@ fn ext_105_a_big_first_sync_waits_for_a_yes_and_only_a_yes_calls_sync_again_with
     // a yes: the question is gone, the run starts again with `confirmed`
     assert!(s.answer("ext105ask", "a1"));
     assert!(!s.answer("ext105ask", "a1") && s.ask("ext105ask", "a1").is_none());
-    s.start(host.requester(), "ext105ask", "a1", vault, &Target::default(), true, || {}).unwrap();
+    s.start(host.requester(), "ext105ask", "a1", vault, &Target { confirmed: true, ..Target::default() }, || {}).unwrap();
     assert_eq!(finished(&mut s).outcome, Outcome::Done);
     let calls = script.seen(methods::SYNC);
     assert_eq!((calls.len(), calls[0].get("confirmed"), &calls[1]["confirmed"]), (2, None, &json!(true)));
     // a no: it ends and writes nothing, and the add-on is not called again
     let script = Script::with_sync(&FEATURES, vec![big()], false);
     let host = testkit::host("ext105no", &script, None);
-    s.start(host.requester(), "ext105no", "a1", vault, &Target::default(), false, || {}).unwrap();
+    s.start(host.requester(), "ext105no", "a1", vault, &Target::default(), || {}).unwrap();
     finished(&mut s);
     assert!(s.answer("ext105no", "a1"));
     assert!(!s.is_running("ext105no", "a1") && s.ask("ext105no", "a1").is_none());
@@ -97,7 +97,7 @@ fn ext_105_cancel_sends_tasks_cancel_with_the_key_of_the_run_and_the_run_ends_ca
     let script = Script::with_sync(&FEATURES, vec![], true);
     let host = testkit::host("ext105cancel", &script, None);
     let mut s = Scheduler::default();
-    s.start(host.requester(), "ext105cancel", "a1", Path::new("v"), &Target::default(), false, || {}).unwrap();
+    s.start(host.requester(), "ext105cancel", "a1", Path::new("v"), &Target::default(), || {}).unwrap();
     wait_for("the sync request", || !script.seen(methods::SYNC).is_empty());
     assert!(s.poll().is_empty(), "the add-on holds the answer");
     s.cancel("ext105cancel", "a1");
@@ -114,14 +114,14 @@ fn ext_105_an_answer_that_is_not_a_result_and_a_stopped_add_on_end_the_run_as_fa
     let script = Script::with_sync(&FEATURES, vec![json!("nonsense")], false);
     let host = testkit::host("ext105bad", &script, None);
     let mut s = Scheduler::default();
-    s.start(host.requester(), "ext105bad", "a1", Path::new("v"), &Target::default(), false, || {}).unwrap();
+    s.start(host.requester(), "ext105bad", "a1", Path::new("v"), &Target::default(), || {}).unwrap();
     let Outcome::Failed(why) = finished(&mut s).outcome else { panic!("a failure") };
     assert!(why.contains("not a result"), "{why}");
     assert!(s.last("ext105bad", "a1").unwrap().text().starts_with("The last sync failed: "));
     // an add-on that is gone answers every request with an error
     let requester = host.requester();
     drop(host);
-    s.start(requester, "ext105bad", "a1", Path::new("v"), &Target::default(), false, || {}).unwrap();
+    s.start(requester, "ext105bad", "a1", Path::new("v"), &Target::default(), || {}).unwrap();
     assert!(matches!(finished(&mut s).outcome, Outcome::Failed(_)));
 }
 

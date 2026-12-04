@@ -8,6 +8,7 @@ pub(crate) mod choice;
 pub(crate) mod files;
 pub(crate) mod lists;
 pub(crate) mod rules;
+pub(crate) mod svg_check;
 
 /// What the memory of decisions about personal data calls the check that a publish runs
 /// (`site_export::personal`) and that the chat archive's file handling asks for too.

@@ -183,8 +183,22 @@ fn start(args: &[OsString]) -> Result<std::convert::Infallible, String> {
     Err(format!("the program could not be started: {e}"))
 }
 
+/// Whether `fd` is a file that nobody can change any more (sealed against writes and shrinking, as [`payload`] makes it): a
+/// descriptor that is anything else was not put there by the caller of the image, and its content is not a policy to trust
+/// (SEC-060).
+fn ensure_sealed(fd: std::os::fd::RawFd) -> Result<(), String> {
+    // SAFETY: `fcntl` with `F_GET_SEALS` takes the descriptor only; a descriptor that is not open gives -1
+    let seals = unsafe { libc::fcntl(fd, libc::F_GET_SEALS) };
+    let needed = libc::F_SEAL_WRITE | libc::F_SEAL_SHRINK;
+    if seals < 0 || seals & needed != needed {
+        return Err("the policy is not in a sealed file".into());
+    }
+    Ok(())
+}
+
 /// Read the policy from [`PAYLOAD_FD`] and close it, so the program never has it.
 fn read_payload() -> Result<Wire, String> {
+    ensure_sealed(PAYLOAD_FD)?;
     // SAFETY: the descriptor is the one the caller put there (a sealed in-memory file); nothing else in this image owns it
     let mut file = unsafe { std::fs::File::from_raw_fd(PAYLOAD_FD) };
     let mut text = vec![];

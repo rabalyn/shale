@@ -674,6 +674,19 @@ mod tests {
         assert!(note.contains("[[Ada]]"), "the person's own links stay: {note}");
     }
 
+    // spec: SEC-041
+    #[test]
+    fn sec_041_a_post_with_escaped_html_writes_no_raw_tag_and_a_less_than_sign_stays() {
+        let mut p = post("1", "eve", 1_715_941_800, None);
+        p.text_markdown = crate::html_markdown::html_to_markdown("<p>&lt;meta http-equiv=refresh content=0&gt; &lt;script src=/a.js&gt;&lt;/script&gt; a &lt; b</p>");
+        let note = post_note(&saved_of(vec![p]), &[], &[], &[], true, &Default::default());
+        for (i, _) in note.match_indices('<') {
+            let tag = note[i + 1..].chars().next().is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'));
+            assert!(!tag || note[..i].ends_with('\\'), "raw HTML in {note}");
+        }
+        assert!(note.contains("\\<meta http-equiv=refresh") && note.contains("a < b"), "{note}");
+    }
+
     // spec: SEC-057
     #[test]
     fn sec_057_handles_ids_and_addresses_of_a_post_are_one_inert_line() {

@@ -24,6 +24,7 @@ pub fn article(id: u64, body: &str) -> Article {
         cc: String::new(),
         subject: "VPN bricht ab".into(),
         created_by: "max".into(),
+        created_by_id: None,
         internal: false,
         content_type: "text/plain".into(),
         body: body.into(),
@@ -41,7 +42,7 @@ pub fn names(list: &[&str]) -> Vec<String> {
 }
 
 pub fn input<'a>(t: &'a Ticket, articles: Option<&'a [ArticleIn]>, tags: Option<&'a [String]>, queries: &'a [String]) -> TicketIn<'a> {
-    TicketIn { account: "Work", base_url: "https://zammad.example/", ticket: t, tags, queries, extra: &[], owner: Some("Julia Agent".into()), customer: Some("Max Mustermann".into()), articles }
+    TicketIn { account: "Work", base_url: "https://zammad.example/", ticket: t, tags, queries, extra: &[], owner: Some("Julia Agent".into()), customer: Some("Max Mustermann".into()), articles, links: None }
 }
 
 fn text(v: &str) -> KeyValue {

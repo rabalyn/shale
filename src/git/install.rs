@@ -207,7 +207,7 @@ fn build(plan: &Plan, partial: &Path, handle: &Handle, notify: &dyn Fn()) -> Res
     }
     let installed = manifest(plan);
     let text = serde_json::to_vec_pretty(&installed).map_err(|e| e.to_string())?;
-    crate::fsutil::write_atomic(&partial.join(MANIFEST), &text).map_err(|e| format!("the manifest could not be written ({e})"))?;
+    crate::fsutil::write_atomic_follow(&partial.join(MANIFEST), &text).map_err(|e| format!("the manifest could not be written ({e})"))?;
     handle.check()?;
     Ok(installed)
 }

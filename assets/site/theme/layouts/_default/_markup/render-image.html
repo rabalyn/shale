@@ -26,7 +26,7 @@
 {{- else if eq $player "video" -}}
 <video class="player" controls preload="metadata" src="{{ $d | safeURL }}"{{ with $w }} width="{{ . }}"{{ end }}{{ with $h }} height="{{ . }}"{{ end }}><a href="{{ $d | safeURL }}">{{ $label }}</a></video>
 {{- else if eq $player "pdf" -}}
-<object class="player pdf" data="{{ $d | safeURL }}{{ with $page }}#page={{ . }}{{ end }}" type="application/pdf"{{ if or $w $h }} style="{{ with $w }}width: {{ . }}px{{ end }}{{ with $h }}{{ if $w }}; {{ end }}height: {{ . }}px; aspect-ratio: auto{{ end }}"{{ end }}><a href="{{ $d | safeURL }}" download>{{ $label }}</a></object>
+<a class="player pdf" href="{{ $d | safeURL }}{{ with $page }}#page={{ . }}{{ end }}" download>{{ $label }}</a>
 {{- else if $formula -}}
 {{- $f := split $formula "x" -}}
 {{- /* the alt text is the TeX: the exporter escaped its backslashes and Markdown characters, which goldmark hands on as written */ -}}
@@ -40,7 +40,7 @@
 {{- else if $drawing -}}
 {{- $size := split $drawing "x" -}}{{- $dw := int (index $size 0) -}}{{- $dh := int (index $size 1) -}}
 {{- $shown := $w | default $dw -}}
-<object class="drawing" data="{{ $d | safeURL }}" type="image/svg+xml" width="{{ $shown }}" height="{{ div (mul $shown $dh) (cond (gt $dw 0) $dw 1) }}"><img src="{{ $d | safeURL }}" alt="{{ .PlainText }}" loading="lazy"></object>
+<img class="drawing" src="{{ $d | safeURL }}" alt="{{ .PlainText }}" width="{{ $shown }}" height="{{ div (mul $shown $dh) (cond (gt $dw 0) $dw 1) }}" loading="lazy">
 {{- else -}}
 <img src="{{ $d | safeURL }}" alt="{{ .PlainText }}"{{ with $w }} width="{{ . }}"{{ end }}{{ with $h }} height="{{ . }}"{{ end }}{{ with $title }} title="{{ . }}"{{ end }} loading="lazy">
 {{- end -}}

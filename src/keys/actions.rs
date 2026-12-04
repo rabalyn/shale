@@ -182,7 +182,8 @@ pub fn actions() -> &'static Live<ActionEntry> {
 /// The order is made again when an action was registered or unregistered since (EXT-091).
 pub fn all_defs() -> impl Iterator<Item = &'static Def> {
     // (made again when the registry changed; the registry itself is part of what the order was made from, for the tests' per-thread ones)
-    static ORDER: Mutex<Option<((usize, u64), Arc<Vec<&'static Def>>)>> = Mutex::new(None);
+    type Made = ((usize, u64), Arc<Vec<&'static Def>>);
+    static ORDER: Mutex<Option<Made>> = Mutex::new(None);
     let generation = (std::ptr::from_ref(actions()) as usize, actions().generation());
     let order = {
         let mut cached = ORDER.lock().unwrap_or_else(|e| e.into_inner());

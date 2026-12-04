@@ -486,6 +486,18 @@ impl TokenSource {
         self.lock().access = None;
     }
 
+    /// Take `refresh` as the account's sign-in without asking the keyring and without writing it there (DEV-113): the seed of a
+    /// debug build's script run (`script_live::mail_oauth_seed`), which signs in where no browser can. The access token is
+    /// fetched from it at the first use.
+    pub fn seed(&self, refresh: Secret) {
+        let mut g = self.lock();
+        g.loaded = true;
+        g.access = None;
+        g.refresh = Some(refresh);
+        g.unsaved = false;
+        g.told = false;
+    }
+
     /// Keep the tokens of a finished sign-in. Returns whether the keyring has the refresh token
     /// (if not, it is remembered for this run only).
     pub fn adopt(&self, t: &Tokens) -> bool {
@@ -540,6 +552,10 @@ pub fn shared_source(account_id: &str, cfg: OAuthConfig) -> Arc<TokenSource> {
         return s.clone();
     }
     let s = Arc::new(TokenSource::new(cfg, Arc::new(KeyringStore { account_id: account_id.to_string() })));
+    // a debug build's script run may hand the account a refresh token (DEV-112); nothing else ever does
+    if let Some(token) = crate::script_live::mail_oauth_seed(account_id) {
+        s.seed(token);
+    }
     r.insert(account_id.to_string(), s.clone());
     s
 }
@@ -559,7 +575,7 @@ pub fn forget_source(account_id: &str) {
 pub fn is_signed_in(account: &MailAccount) -> bool {
     match registry().lock().unwrap_or_else(|e| e.into_inner()).get(&account.id).cloned() {
         Some(s) => s.signed_in(),
-        None => secrets::mail_secret(&account.id, MailSecret::RefreshToken).is_some(),
+        None => secrets::mail_secret(&account.id, MailSecret::RefreshToken).is_some() || crate::script_live::mail_oauth_seed(&account.id).is_some(),
     }
 }
 
@@ -1014,6 +1030,36 @@ mod tests {
         let with = OAuthConfig { client_secret: Some("s3cret".into()), ..cfg };
         let code = f.issue_code(&pkce_challenge("v4"), "http://127.0.0.1:1/");
         assert!(exchange_code(&with, &code, "http://127.0.0.1:1/", "v4").is_ok());
+    }
+
+    // spec: DEV-113
+    #[test]
+    fn dev_113_a_seeded_refresh_token_signs_the_account_in_without_the_keyring_and_a_revoked_one_is_dropped() {
+        if !has_curl() {
+            return;
+        }
+        let f = FakeOAuth::start();
+        let rt = f.new_refresh_token();
+        // the keyring has nothing for the account
+        let store = Arc::new(MemStore(Mutex::new(None)));
+        let src = TokenSource::new(cfg_for(&f), store.clone());
+        assert!(!src.signed_in() && src.access_token().unwrap_err() == OAuthError::NotSignedIn);
+        src.seed(Secret::new(&rt));
+        assert!(src.signed_in());
+        let a1 = src.access_token().expect("the seed is exchanged for an access token");
+        assert_eq!(src.refresh_count(), 1);
+        assert_eq!(src.access_token().unwrap(), a1, "the access token is kept in memory like any other");
+        assert_eq!(store.load(), None, "the seed is never written to the keyring");
+        // the server refuses the access token: a new one comes from the seeded refresh token
+        src.reject();
+        assert_ne!(src.access_token().unwrap(), a1);
+        // a provider that no longer knows the refresh token: the words to sign in again, and the seed is gone
+        f.state.lock().unwrap().revoked = true;
+        src.reject();
+        let e = src.access_token().unwrap_err();
+        assert_eq!(e, OAuthError::Revoked);
+        assert!(needs_sign_in(&e.to_string()));
+        assert_eq!(src.access_token().unwrap_err(), OAuthError::NotSignedIn);
     }
 
     // spec: MAIL-083

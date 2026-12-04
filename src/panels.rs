@@ -922,6 +922,29 @@ impl ShaleApp {
                     keep = false;
                 }
             }
+            // a vault file of a type that does not open at once: nothing opens until the button is pressed (Enter does not confirm, Esc and Cancel leave it shut, SEC-090)
+            Modal::OpenUnlisted { path, question } => {
+                let mut yes = false;
+                let resp = crate::dialog::Dialog::new("open-unlisted", "Open this file?").width(420.0).show(&ctx, |ui| {
+                    crate::theme::paragraph(ui, question.clone());
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                        if ui.button(egui::RichText::new("Open anyway").color(theme::palette().link_missing)).clicked() {
+                            yes = true;
+                            keep = false;
+                        }
+                    });
+                });
+                if resp.should_close() {
+                    keep = false;
+                }
+                if yes {
+                    let p = path.clone();
+                    self.open_in_program_asked(&p);
+                }
+            }
             Modal::UserGuide(edits) => {
                 let resp = crate::dialog::Dialog::new("user-guide", "User guide").width(480.0).show(&ctx, |ui| {
                     let n = |v: &[String]| v.len();

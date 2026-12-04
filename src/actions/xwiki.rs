@@ -1,6 +1,7 @@
 //! `export xwiki` and `publish xwiki` (CLI-040, CLI-041, XWIKI-041): the notes the vault's XWiki rules choose, as XWiki 2.1 pages in a
 //! folder for a look, or pushed to the XWiki. The password is in the keyring (XWIKI-011); `--password-stdin` stores one read from the
-//! standard input there, and `SHALE_XWIKI_PASSWORD` is used for a run when the keyring has none (a computer with no keyring).
+//! standard input there, and `SHALE_XWIKI_PASSWORD` is used for a run when the keyring has none (a computer with no keyring). A vault whose
+//! login is the browser session (XWIKI-047) takes the pasted cookies the same way: `--cookie-stdin` and `SHALE_XWIKI_COOKIE`.
 
 use super::{Ctx, Failure, Outcome};
 use crate::cli::exit::Exit;
@@ -8,7 +9,8 @@ use crate::cli::parse::Invocation;
 use crate::publish_rules::rules;
 use crate::vault::Vault;
 use crate::xwiki_export::client::{Client, Kind};
-use crate::xwiki_export::job::password_of;
+use crate::xwiki_export::job::{clean_cookie, password_of};
+use crate::xwiki_export::login::{self, LoginKind};
 use crate::xwiki_export::{plan, publish};
 use serde_json::json;
 
@@ -60,12 +62,29 @@ pub fn publish(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
             return Err(Failure::new(Exit::SignIn, "the password could not be put into the keyring (is one running?); set SHALE_XWIKI_PASSWORD for this run instead"));
         }
     }
-    let password = password_of(crate::secrets::xwiki_lookup(&url, xw.user.trim()), std::env::var("SHALE_XWIKI_PASSWORD").ok())
-        .ok_or_else(|| Failure::new(Exit::SignIn, "no password for the XWiki is stored: run `shale publish xwiki --password-stdin` and type it (it goes into the keyring)"))?;
-    let client = Client::new(&url, &xw.wiki, &xw.user, password).map_err(Failure::failed)?;
+    if inv.flag("cookie-stdin") && !ctx.global.dry_run {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).map_err(|e| Failure::failed(format!("the cookie could not be read ({e})")))?;
+        let line = zeroize::Zeroizing::new(login::cookie_line(&line).map_err(Failure::failed)?);
+        if !crate::secrets::xwiki_cookie_store(&url, &line) {
+            return Err(Failure::new(Exit::SignIn, "the cookie could not be put into the keyring (is one running?); set SHALE_XWIKI_COOKIE for this run instead"));
+        }
+    }
+    let client = match xw.login {
+        LoginKind::Basic => {
+            let password = password_of(crate::secrets::xwiki_lookup(&url, xw.user.trim()), std::env::var("SHALE_XWIKI_PASSWORD").ok())
+                .ok_or_else(|| Failure::new(Exit::SignIn, "no password for the XWiki is stored: run `shale publish xwiki --password-stdin` and type it (it goes into the keyring)"))?;
+            Client::new(&url, &xw.wiki, &xw.user, password).map_err(Failure::failed)?
+        }
+        LoginKind::Cookie => {
+            let cookie = password_of(crate::secrets::xwiki_cookie_lookup(&url), std::env::var("SHALE_XWIKI_COOKIE").ok())
+                .ok_or_else(|| Failure::new(Exit::SignIn, "no session cookie for the XWiki is stored: sign in to the wiki in the browser, copy the cookies and run `shale publish xwiki --cookie-stdin` (they go into the keyring)"))?;
+            Client::with_cookie(&url, &xw.wiki, clean_cookie(&cookie).map_err(Failure::failed)?).map_err(Failure::failed)?
+        }
+    };
     let wiki = if xw.wiki.trim().is_empty() { "xwiki" } else { xw.wiki.trim() };
     let run = publish::Run { client: &client, root: &root, server: &url, wiki, dry_run: ctx.global.dry_run, cancel: &ctx.cancel, say: ctx.say };
-    let o = publish::run(&plan, &run).map_err(|e| Failure::new(if e.kind == Kind::Login { Exit::SignIn } else { Exit::Failed }, e.message))?;
+    let o = publish::run(&plan, &run).map_err(|e| Failure::new(if e.kind == Kind::Login || e.kind == Kind::Session { Exit::SignIn } else { Exit::Failed }, e.message))?;
     let would = if ctx.global.dry_run { "would be " } else { "" };
     let mut text = format!("XWiki {} at {url}, space {}: {} {would}created, {} {would}changed, {} unchanged, {} attachment(s) {would}sent.\n", o.server_version, plan.space, o.created.len(), o.changed.len(), o.unchanged, o.attachments);
     for (page, why) in &o.refused {
@@ -153,6 +172,27 @@ mod tests {
         let (code, text, err) = cli(&["publish", "xwiki", "--vault", v.to_str().unwrap()], env(&d));
         assert_eq!((code, text.as_str()), (4, ""), "{err}");
         assert!(err.contains("--password-stdin"), "{err}");
+        assert!(!v.join(".shale/xwiki-state.json").exists());
+    }
+
+    // spec: CLI-041, XWIKI-047, XWIKI-050, XWIKI-048
+    #[test]
+    fn cli_041_a_vault_with_the_cookie_login_needs_a_stored_cookie_and_an_expired_session_is_exit_4_before_any_write() {
+        let (base, h) = crate::http_curl::tests::mock_http_with(1, |_, _, _, _| (200, String::new(), "<xwiki xmlns=\"http://www.xwiki.org\"><version>18.4.8</version></xwiki>".into()));
+        let (d, v) = world("cli-xwiki-cookie", true);
+        let settings = format!("{{\"version\": 1, \"xwiki\": {{\"enabled\": true, \"url\": \"{base}\", \"login\": \"cookie\", \"rules\": {{\"all_notes\": true}}}}}}");
+        std::fs::write(v.join(".shale/settings.json"), settings).unwrap();
+        let at = v.to_str().unwrap();
+        // no cookie stored: exit 4 and the way to store it; nothing is sent
+        let (code, text, err) = cli(&["publish", "xwiki", "--vault", at], env(&d));
+        assert_eq!((code, text.as_str()), (4, ""), "{err}");
+        assert!(err.contains("--cookie-stdin") && !err.contains("--password-stdin"), "{err}");
+        // a stored cookie of a session that is over (the server answers as a guest): exit 4, the words of XWIKI-049, no state, one request
+        assert!(crate::secrets::xwiki_cookie_store(&base, "JSESSIONID=sess-cli-041"));
+        let (code, text, err) = cli(&["publish", "xwiki", "--vault", at], env(&d));
+        assert_eq!((code, text.as_str()), (4, ""), "{err}");
+        assert!(err.contains(crate::xwiki_export::login::EXPIRED) && !err.contains("sess-cli-041"), "{err}");
+        assert_eq!(h.join().unwrap(), ["GET /rest/"]);
         assert!(!v.join(".shale/xwiki-state.json").exists());
     }
 }

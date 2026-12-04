@@ -31,7 +31,7 @@ pub mod services;
 pub mod target;
 mod wired;
 
-pub use accounts::{AddonAccounts, Prune};
+pub use accounts::{AddonAccounts, Prune, RunEnv};
 
 pub use wired::{IndexHandle, Post};
 pub mod settings;

@@ -66,24 +66,51 @@ impl Out {
 impl Git {
     /// `git -C <dir> args…` with stdin closed, no prompts and no inherited repository variables.
     pub(crate) fn command(&self, dir: &Path, args: &[&OsStr]) -> GitCommand {
+        self.prepare(dir, args).0
+    }
+
+    /// [`Git::command`], and when the call is refused for a reason the person can act on (the repository's settings changed
+    /// since it was trusted, or it names a program git would start), that reason in words (SEC-084, SEC-085).
+    fn prepare(&self, dir: &Path, args: &[&OsStr]) -> (GitCommand, Option<String>) {
         // SEC-060: git, and whatever a repository's own configuration makes it start, runs inside a sandbox
         let mut c = crate::program::confined(&self.program, &confine::policy(self, dir, args));
-        if refuses(dir, args) {
-            // SEC-029: nothing runs in a repository that is not trusted; git is pointed at a
-            // folder that is none, and fails
-            c.arg("--git-dir").arg(no_hooks_dir().join("not-a-repository")).args(["rev-parse", "--git-dir"]);
-            return GitCommand { cmd: self.finish_command(c), _lease: None };
-        }
-        c.args(hardening(args.first().is_some_and(|a| *a == "lfs") && args.get(1).is_some_and(|a| *a == "install")));
+        let vetted = match vet(dir, args) {
+            Ok(v) => v,
+            Err(denial) => {
+                // SEC-029: nothing runs in a repository that is not trusted; git is pointed at a
+                // folder that is none, and fails
+                c.arg("--git-dir").arg(no_hooks_dir().join("not-a-repository")).args(["rev-parse", "--git-dir"]);
+                let why = match denial {
+                    Denial::Reason(why) => Some(why),
+                    Denial::Untrusted => None,
+                };
+                return (GitCommand { cmd: self.finish_command(c), _lease: None }, why);
+            }
+        };
+        c.args(hardening(args.first().is_some_and(|a| *a == "lfs") && args.get(1).is_some_and(|a| *a == "install"), &self.pins(&vetted)));
         c.arg("-C").arg(dir);
         // hidden git-lfs (tests): `git lfs …` becomes an unknown git command, which fails everywhere
         #[cfg(test)]
         if args.first().is_some_and(|a| *a == "lfs") && self.env.iter().any(|(k, _)| k == NO_LFS) {
             c.arg("lfs-is-hidden-by-the-test");
-            return GitCommand { cmd: self.finish_command(c), _lease: None };
+            return (GitCommand { cmd: self.finish_command(c), _lease: None }, None);
         }
         c.args(args);
-        self.leased(self.finish_command(c))
+        (self.leased(self.finish_command(c)), None)
+    }
+
+    /// The value of the variable `name` in the environment a run gets: this `Git`'s own, else the process's.
+    fn env_value(&self, name: &str) -> Option<OsString> {
+        self.env.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.clone()).or_else(|| std::env::var_os(name))
+    }
+
+    /// What the command line of a run pins (SEC-083): the ssh command, and the credential helpers of the person's own
+    /// configuration, never those of the repository.
+    fn pins(&self, vetted: &Vetted) -> Pins {
+        let person = scan::person_settings(&|name| self.env_value(name));
+        // `GIT_SSH` is below `core.sshCommand`: with no command named anywhere, a pin to plain ssh would hide it
+        let ssh_command = vetted.ssh_command.clone().or_else(|| scan::last_value(&person, "core", "sshcommand")).or_else(|| self.env_value("GIT_SSH").is_none().then(|| "ssh".to_string()));
+        Pins { ssh_command, helpers: scan::credential_helpers(&person) }
     }
 
     /// `c` as the run of a git that asks Shale for passwords gets it: with the nonce and the channel
@@ -112,14 +139,25 @@ impl Git {
         for (k, v) in &self.env {
             c.env(k, v);
         }
+        // SEC-083: no empty or relative entry in `PATH`: it would mean the vault, where git runs
+        if let Some(path) = self.env_value("PATH") {
+            c.env("PATH", crate::program::clean_path(&path));
+        }
         c
     }
 
     pub(crate) fn run(&self, dir: &Path, args: &[&OsStr]) -> Result<Out, String> {
         // a repository that Shale makes itself is one it trusts (SYNC-004, SYNC-076)
         let makes = args.first().is_some_and(|a| *a == "init") && !is_repo(dir);
-        let o: Output = self.command(dir, args).output().map_err(|e| format!("git could not be started ({}): {e}", self.program.display()))?;
-        if makes && o.status.success() {
+        // a setting that Shale itself writes into the repository it trusts (the ssh key of the wizard, the LFS filter, the removal of
+        // `core.worktree`) is Shale's, not a change that asks the person again (SEC-084)
+        let rewrites = rewrites_config(args) && uses_repo(dir);
+        let (mut cmd, denied) = self.prepare(dir, args);
+        if let Some(why) = denied {
+            return Err(why);
+        }
+        let o: Output = cmd.output().map_err(|e| format!("git could not be started ({}): {e}", self.program.display()))?;
+        if (makes || rewrites) && o.status.success() {
             known::trust(dir).map_err(|e| e.to_string())?;
         }
         Ok(Out { ok: o.status.success(), stdout: o.stdout, stderr: hide_passwords(String::from_utf8_lossy(&o.stderr).trim()) })
@@ -147,7 +185,7 @@ impl Git {
 
 /// Short way to build argument lists.
 macro_rules! args {
-    ($($a:expr),* $(,)?) => { &[$(AsRef::<OsStr>::as_ref(&$a)),*] };
+    ($($a:expr),* $(,)?) => { &[$(AsRef::<std::ffi::OsStr>::as_ref(&$a)),*] };
 }
 
 /// The vault itself is a git repository (a repository in a parent folder does not count).
@@ -184,14 +222,52 @@ fn hooks_blocker() -> &'static Path {
     })
 }
 
+/// What a run pins on its command line besides the fixed settings (SEC-083).
+struct Pins {
+    /// `core.sshCommand`: the repository's own as the run checked it, else the person's, else plain `ssh`. None: leave it
+    /// alone (`GIT_SSH` names the program and `core.sshCommand` would override it).
+    ssh_command: Option<String>,
+    /// The credential helpers of the person's own configuration, `(setting, value)`.
+    helpers: Vec<(String, String)>,
+}
+
 /// Settings every git call gets on its command line, which beat those of a repository's own
-/// `config` (SEC-029): no file system monitor, no hooks, no signing, no untracked cache, and no symbolic
-/// links: one in the repository is checked out as a plain file holding its target (SEC-056).
-fn hardening(keep_hooks_folder: bool) -> Vec<OsString> {
+/// `config` (SEC-029, SEC-083): no file system monitor, no hooks, no signing, no untracked cache, and no symbolic
+/// links (one in the repository is checked out as a plain file holding its target, SEC-056); no pager and no editor;
+/// the credential helpers of the person's own configuration and none of the repository's (an empty `credential.helper`
+/// clears the list, the person's are then set again); the ssh command pinned; and only the protocols a remote of Shale can
+/// use (https, http and git for this computer, ssh, a local folder), never `ext::` or `fd::`.
+fn hardening(keep_hooks_folder: bool, pins: &Pins) -> Vec<OsString> {
     let mut hooks = OsString::from("core.hooksPath=");
     hooks.push(hooks_blocker());
     let mut out = vec![];
-    let mut settings = vec![OsString::from("core.fsmonitor=false"), OsString::from("commit.gpgsign=false"), OsString::from("core.untrackedCache=false"), OsString::from("core.symlinks=false")];
+    let mut settings: Vec<OsString> = [
+        "core.fsmonitor=false",
+        "commit.gpgsign=false",
+        "core.untrackedCache=false",
+        "core.symlinks=false",
+        "core.pager=cat",
+        "core.editor=false",
+        "sequence.editor=false",
+        "protocol.allow=never",
+        "protocol.https.allow=always",
+        "protocol.http.allow=always",
+        "protocol.git.allow=always",
+        "protocol.ssh.allow=always",
+        "protocol.file.allow=always",
+        "protocol.ext.allow=never",
+        "protocol.fd.allow=never",
+        "credential.helper=",
+    ]
+    .iter()
+    .map(|s| OsString::from(*s))
+    .collect();
+    for (name, value) in &pins.helpers {
+        settings.push(format!("{name}={value}").into());
+    }
+    if let Some(ssh) = &pins.ssh_command {
+        settings.push(format!("core.sshCommand={ssh}").into());
+    }
     // `git lfs install` writes its hooks into the folder `core.hooksPath` names: for the person who uses git by hand, they belong in the repository's own
     if !keep_hooks_folder {
         settings.push(hooks);
@@ -203,11 +279,55 @@ fn hardening(keep_hooks_folder: bool) -> Vec<OsString> {
     out
 }
 
-/// A call in a folder whose own `.git` is not trusted, and that does not name another git
-/// directory (the separate history store does): it is not started (SEC-029).
-fn refuses(dir: &Path, args: &[&OsStr]) -> bool {
+/// What the checks before a run found.
+#[derive(Default)]
+struct Vetted {
+    /// The `core.sshCommand` of the repository as the run checked it.
+    ssh_command: Option<String>,
+}
+
+/// Why a call is not started.
+enum Denial {
+    /// The repository is not trusted (SEC-029): the call fails like a call in a folder that is no repository.
+    Untrusted,
+    /// The repository was trusted, but it is not safe to run in now: the reason, for the person.
+    Reason(String),
+}
+
+/// The checks before every call in a folder that has its own `.git` and does not name another git directory (the
+/// separate history store does): the repository is trusted (SEC-029), its risky settings are the ones that were trusted
+/// (SEC-084), and neither its settings nor its attributes name a program git would start (SEC-085). Reads only the small
+/// files of the git directory.
+fn vet(dir: &Path, args: &[&OsStr]) -> Result<Vetted, Denial> {
     let named = args.first().is_some_and(|a| a.to_string_lossy().starts_with("--git-dir"));
-    !named && is_repo(dir) && !known::is_trusted(dir)
+    if named || !is_repo(dir) {
+        return Ok(Vetted::default());
+    }
+    let Some(git_dir) = known::git_dir(dir) else { return Err(Denial::Untrusted) };
+    let settings = scan::settings(&git_dir);
+    match known::standing(dir, &settings) {
+        known::Standing::Untrusted => return Err(Denial::Untrusted),
+        known::Standing::Changed => {
+            return Err(Denial::Reason("The settings of this vault's git repository changed since you trusted it, so git was not started. Open the vault again or use Settings → Sync to look at it and decide again.".into()));
+        }
+        known::Standing::Trusted => {}
+    }
+    if let Some(why) = scan::blocked_by_settings(&settings).or_else(|| scan::blocked_by_attributes(&git_dir, dir)) {
+        return Err(Denial::Reason(format!("Git was not started in this vault's repository: {why}.")));
+    }
+    Ok(Vetted { ssh_command: scan::last_value(&settings, "core", "sshcommand") })
+}
+
+/// A call that writes the repository's own configuration (`git config …` that is no read, `git lfs install`).
+fn rewrites_config(args: &[&OsStr]) -> bool {
+    match args.first().map(|a| a.to_string_lossy()).as_deref() {
+        Some("config") => !args.iter().any(|a| {
+            let a = a.to_string_lossy();
+            a.starts_with("--get") || a == "--list" || a == "-l"
+        }),
+        Some("lfs") => args.get(1).is_some_and(|a| *a == "install"),
+        _ => false,
+    }
 }
 
 /// The URL of `origin`, if there is one.
@@ -623,6 +743,8 @@ mod install_ui_tests;
 mod known_tests;
 #[cfg(test)]
 mod managed_tests;
+#[cfg(test)]
+mod scan_tests;
 #[cfg(test)]
 mod sources_tests;
 #[cfg(test)]

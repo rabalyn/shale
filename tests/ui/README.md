@@ -60,7 +60,11 @@ spec  = DEV-080 DEV-081
 | `vault` | a folder below `tests/ui/fixtures/` that is copied for the run (`dot-git` becomes `.git`, `dot-gitignore` `.gitignore`); default: the demo vault |
 | `env` | `NAME=value` words; `_` is a space. `TZ=UTC` and `SHALE_FAKE_NOW=2026-11-15T10:00:00` are always set, a scenario may override them |
 | `config` | a file below `tests/ui/fixtures/` (for example `config/keybinding.toml`) that is the `config.toml` of the fresh profile, and the run keeps its settings file (DEV-101): bad TOML, an edit from outside and keybindings of the file can be tested. Without it a script run keeps no settings file |
+| `remote` | a folder below `tests/ui/fixtures/` that holds a **bare repository** (DEV-110): it is copied fresh for the run and mounted read-write at `/remote`, so the scenario can use the absolute path `/remote` as the remote of git sync (SYNC-004) and test push, pull and conflict copies without a stack. Fixtures: `remote-notes` (two commits, `Alpha.md` "remote text", `Second.md`, `Server note.md`) and `remote-empty`. The vault should have no `.git` of its own (a foreign `.git` is not trusted, SYNC-076); the wizard and Advanced → Connect make one. `env = SHALE_UI_NO_GIT=1` runs the scenario on a computer without git (DEV-108) |
 | `stacks` | the test stacks it talks to: `mail`, `caldav`, `forgejo` (reached by name inside the fence, DEV-085) |
+| `mail-oauth` | `<account id> <user name>` (needs `stacks = mail`): the runner signs the user in at the mail stack's pretend OAuth2 provider just before the run (`mail-env.sh oauth-token`) and seeds the refresh token into that account of the settings file (DEV-112, DEV-115). **A debug binary only**: run with `--shale target/debug/shale`; a release binary never accepts a seeded token. The account itself comes from `config` (`config/mail-oauth.toml`, token address `http://localhost:18080/default/token`, which the fence forwards to the provider, DEV-114) |
+| `mail-oauth-revoked` | `yes` (needs `mail-oauth`): the provider is restarted after the token was made (`mail-env.sh revoke`), so the token is dead when the run starts. No `reset = yes` is needed: the stack's mail is not changed |
+| `server` | `<name> <stack> <verb> [word…]`, repeatable: a command the runner may run for the step `server:<name>` (DEV-105, DEV-106); see below. Needs `reset = yes` and the stack in `stacks` |
 | `reset` | `yes` when it changes the data of its stacks: they are reset to their seeded data before the next scenario that needs them, or at the end of the run when none does (also after Ctrl+C), so no later run or other suite starts from the changed data |
 
 The checks of a script (DEV-080, DEV-081) are what make a scenario a test:
@@ -68,15 +72,40 @@ The checks of a script (DEV-080, DEV-081) are what make a scenario a test:
 - `expect:@label`, `absent:@label`, `waitfor:@label` (the label is drawn / is not; tried again until `timeout:N`, default 20 s)
 - `expect-config:text`, `absent-config:text` check the settings file of the profile (`\n` in the text is a line break); `write-config:text` replaces it, as another program would (CFG-013). They need `config` (DEV-102)
 - `expect-file:path`, `expect-file:path~text`, `absent-file:path` (a vault-relative path with `/`), `absent-file:path~text` (the file exists and does not hold the text; a missing file fails it, so use `absent-file:path` for no file)
+- `expect-pdf:path~text`, `absent-pdf:path~text` check the **text of the pages** of a PDF of the built-in export (DEV-116): its deflated page streams are read back, so the words of a note can be checked (`expect-pdf:exports/Report.pdf~Numbers`). The text must stand on one line of the page; the Typst engine (glyph numbers) and text drawn as outlines (math, the hand-drawn font) give none. A missing file fails `absent-pdf`
 - a `|` inside a step is written `\|` (`text:[[a\|b]]`, `expect-file:T.md~\| a \| b \|`) and a backslash `\\`; a backslash before another character stays as it is (DEV-081)
 - `timeout:N` sets the timeout of the waits and checks after it; `dump` lists every drawn text to the log, to find a label
 - `wait:N` only waits: it does not repaint the window, so a result that arrives meanwhile may be missing from the picture; wait for a label with `waitfor:@…` instead
+
+Past the dialogs of an export (DEV-117 to DEV-120, #965, `exports.conf` has the examples):
+
+- **Word**: the image has the real pandoc at `/opt/pandoc/pandoc`, not on the default `PATH` (a run finds none). `env = PATH=/opt/pandoc:/usr/local/bin:/usr/bin:/bin` makes it found; a .docx is checked by its zip names (`expect-file:exports/Report.docx~word/document.xml`).
+- **Site**: `vault = site-publish-vault` (publish address `/remote`, a fixed vault ID) with `remote = remote-empty` (or `remote-notes`, a branch of another author) and `env = XDG_DATA_HOME=/vault/.data SHALE_FAKE_DATA_DIR=/vault/.data` puts the publish repository inside the vault (a script run has no data folder of its own: the publish repository goes to a temporary one unless `SHALE_FAKE_DATA_DIR` names it): the site is `.data/shale/vaults/<id>/publish/content/…` (the ID is in `.shale/history-id` of the fixture). The remote itself cannot be read.
+- **LaTeX**: `vault = export-tex-vault` and `env = SHALE_FAKE_DATA_DIR=/vault/.texdata` make the pretend TeX of the screenshots (TEX-034) the managed TeX Live; the "compile" writes a one-page pretend PDF (`%PDF-1.4`).
+- **A running export**: `env = SHALE_UI_SLOW_JOBS=30000` makes every task that the indicator lists at once wait that many milliseconds (at most 60000) before its job starts, in a `--keys` script run only (DEV-117). The dialog shows the running export; Esc (or Cancel) stops it at once and the next one can start. Without a cancel the scenario would wait the whole time, so cancel every scenario that sets it.
 
 A scenario may start a second process (DEV-103, DEV-104): `env = SHALE_SCRIPT_INSTANCE=1` makes the window the running Shale of its profile (it takes the lock and the socket like a normal start), and the step
 `spawn-mcp:{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export.site","arguments":{"out":"/tmp/site","vault":"/vault"}}}` starts `shale mcp` (the binary under test, in the same
 profile and fence) and sends it that request, a line of JSON without `|`; it stays connected until the run ends. `shale mcp` runs only when the settings file has `mcp_enabled = true`
 (`config`). The window then asks "Let an AI tool run this?" for a tool that changes things (CLI-029); the next steps answer it (`waitfor:@Allow`, `click:@Deny`). What `shale mcp` answers is not read: the
 scenario checks what the window shows. See `settings.conf` for the examples.
+
+A scenario may change the data of a test server while the window runs, for a conflict (an event changed on the server and in Shale, CAL-004). The window is in the fence and cannot run
+the stack scripts, so it asks the runner: the scenario prepares a command with a key, and the step `server:<name>` asks for it and holds the script until the runner has run it.
+
+```ini
+server = rename-lunch caldav change-event work Server_lunch Server_lunch_by_others   # a _ in a word is a space
+steps  = …|timeout:60|server:rename-lunch|timeout:20|click:@10:00 Server lunch|…
+```
+
+- The runner runs `tests/<stack>-env/<stack>-env.sh <verb> <words>` (under the stacks' lock, DEV-034). Only the commands in the table `SERVER_VERBS` of `scripts/ui-tests.sh` can be prepared
+  (now `caldav:change-event <calendar> <title> <new title>`, DEV-107); a key never holds a command of its own. To offer another (for example a git change for the Forgejo stack), add the verb to
+  the stack script with its tests, then to the table.
+- The step carries only the name. The window writes `<n>.req` into a folder of its own (`SHALE_UI_SERVER_DIR`, mounted at `/server`), the runner compares the name with the scenario's keys,
+  runs the command and writes `<n>.done` (`ok`, or `failed (exit N)` and the end of its output, which fails the run). At most 20 requests per run. What a command printed is in `<name>.server.log` of the report.
+- The step waits up to `timeout:N` (default 20 s) for the answer; the stack script may wait for the lock, so use `timeout:60` for the step and put the usual timeout back after it.
+- The command changes the stack, so the scenario needs `reset = yes` and the stack in `stacks`; a mistake in the key or a step without a key is exit 2 before anything runs.
+- A step `server:` outside a run of this runner fails the run (there is no runner to answer), so the step is harmless in a person's own window.
 
 A run passes when shale exits with 0 and the result file says `"ok":true`; otherwise the report shows the failed step, what was
 expected and what was seen, the picture of the window when it failed and the log. A scenario that passes only sometimes is a bug

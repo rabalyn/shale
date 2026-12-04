@@ -320,9 +320,9 @@ pub(crate) fn check_media(dir: &Path, max_bytes: u64, max_files: usize) -> Resul
 /// embed `![[…]]` of the filter stays only when it names a file of the import folder `folder` that
 /// pandoc extracted (no `..`, no address, no other folder); any other (a picture the file links at a
 /// `file:` address or in another folder of the vault) becomes a line of text that says it was left
-/// out. All other text gets `[[` escaped and `file:` addresses broken (`remote_text::neutralise`).
+/// out. All other text gets `[[` escaped and `file:` addresses broken (`remote_text::neutralise_markdown`); the HTML of pandoc stays, because the text of the file has its `<` escaped by pandoc.
 pub(crate) fn inert_text(text: &str, folder: &str) -> String {
-    use crate::remote_text::neutralise;
+    use crate::remote_text::neutralise_markdown as neutralise;
     let own = |t: &str| t.strip_prefix(folder).and_then(|r| r.strip_prefix('/')).is_some_and(|r| !r.is_empty() && !r.contains([':', '\\', '|', '\n']) && r.split('/').all(|c| !c.is_empty() && c != ".." && c != "."));
     // an embed `path|alt|width` (IMP-037): the path is one of the folder, the other parts are a width in points or words
     let embed = |t: &str| -> Option<String> {

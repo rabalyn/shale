@@ -184,7 +184,7 @@ pub fn save_details(vault: &VaultRef, set: &SetInfo, d: &Details) -> Result<(), 
     let s = d.apply(&set.settings);
     s.check()?;
     let _lock = vault.tree.hold_for(Duration::from_secs(5)).ok_or("The sync is still changing files in the vault: try again in a moment.")?;
-    tracing::info_span!("flow.tex_setup.save_details", peer = "vault").in_scope(|| sets::save_settings(&set.dir, &s))
+    tracing::info_span!("flow.tex_setup.save_details", peer = "vault").in_scope(|| sets::save_settings_in(&vault.root, &set.dir, &s))
 }
 
 /// The note of the test page.

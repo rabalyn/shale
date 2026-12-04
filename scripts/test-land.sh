@@ -461,6 +461,165 @@ export LAND_CHECK_CMD=true
 expect "build_055: --rerun-failed --all-tests selects everything" 0 "build-packages=[--workspace] filter=[]" --rerun-failed --all-tests pk3
 unset LAND_NEXTEST_BUILD_CMD LAND_NEXTEST_RUN_CMD
 rm -f "$LANDDIR/failed-tests.txt"
+# FORGE-034, #1047: a landing does not repeat a check that passed on the same tree. The check command counts its runs.
+export F34_COUNT="$TMP/f34-count"
+: > "$F34_COUNT"
+f34_runs() { wc -l < "$F34_COUNT" | tr -d ' '; }
+f34_ran() { [ "$(f34_runs)" = "$1" ]; }
+export LAND_CHECK_CMD='echo run >> "$F34_COUNT"'
+PASSED="$LANDDIR/passed-trees.tsv"
+branch f34a f34a.txt a
+bash "$LAND" --check-only f34a > "$TMP/f34.out" 2>&1
+check "forge_034: a passing --check-only ran the checks and recorded its tree, flags, time, branch and commit" 'f34_ran 1 && rec=$(tail -n 1 "$PASSED") && [ "$(printf "%s" "$rec" | cut -f1 | grep -Ec "^[0-9a-f]{40}$")" = 1 ] && [ "$(printf "%s" "$rec" | cut -f2,3,5 | tr "\t" " ")" = "no yes f34a" ] && [ "$(printf "%s" "$rec" | cut -f4 | grep -Ec "^[0-9]+$")" = 1 ] && [ "$(printf "%s" "$rec" | cut -f6 | grep -Ec "^[0-9a-f]{40}$")" = 1 ]'
+check "forge_034: a full --check-only wrote last-check.tsv" '[ "$(cut -f1-3 "$LANDDIR/last-check.tsv")" = "$(printf "f34a\tno\tyes")" ] && [ "$(cut -f4 "$LANDDIR/last-check.tsv" | grep -Ec "^[0-9a-f]{40}$")" = 1 ]'
+before=$(git rev-parse origin/main)
+expect "forge_034: the landing of the same tree skips the checks and says so" 0 "-- SKIPPED: the checks: the merged tree " f34a
+check "forge_034: the skipped landing ran no check, names the branch and the option, pushed, and has the step in its history" 'f34_ran 1 && printf "%s" "$OUT" | grep -Fq "passed --check-only of f34a 0 min ago (FORGE-034; --recheck runs them anyway)" && ! main_is $before && hist_is landed f34a "" && last_hist | tr "\t" "\n" | grep -Eq "^checks skipped: same tree passed \(FORGE-034\)=[0-9]+$"'
+# origin/main moved in between: another tree
+branch f34b f34b.txt b
+bash "$LAND" --check-only f34b > "$TMP/f34.out" 2>&1
+branch f34x f34x.txt x
+bash "$LAND" f34x > "$TMP/f34.out" 2>&1
+n=$(f34_runs)
+expect "forge_034: when origin/main moved (another tree) the checks run" 0 "landed f34b" f34b
+check "forge_034: the moved landing ran the checks and did not skip" 'f34_ran $((n + 1)) && ! printf "%s" "$OUT" | grep -Fq "SKIPPED: the checks"'
+branch f34c f34c.txt c
+bash "$LAND" --check-only f34c > "$TMP/f34.out" 2>&1
+n=$(f34_runs)
+expect "forge_034: --recheck runs the checks anyway" 0 "landed f34c" --recheck f34c
+check "forge_034: --recheck ran the checks" 'f34_ran $((n + 1)) && ! printf "%s" "$OUT" | grep -Fq "SKIPPED: the checks"'
+branch f34d f34d.txt d
+bash "$LAND" --check-only f34d > "$TMP/f34.out" 2>&1
+awk -F'\t' -v OFS='\t' '{ $4 = 1000 } 1' "$PASSED" > "$PASSED.new" && mv "$PASSED.new" "$PASSED"
+n=$(f34_runs)
+expect "forge_034: a record older than the maximum age is not trusted" 0 "landed f34d" f34d
+check "forge_034: the old record's landing ran the checks" 'f34_ran $((n + 1))'
+branch f34e f34e.txt e
+bash "$LAND" --check-only --no-env-tests f34e > "$TMP/f34.out" 2>&1
+n=$(f34_runs)
+expect "forge_034: a check without the suites does not count for a landing with them" 0 "landed f34e" f34e
+check "forge_034: that landing ran the checks" 'f34_ran $((n + 1))'
+branch f34f f34f.txt f
+bash "$LAND" --check-only f34f > "$TMP/f34.out" 2>&1
+n=$(f34_runs)
+expect "forge_034: a stricter check (with the suites) counts for a landing without them" 0 "-- SKIPPED: the checks" --no-env-tests f34f
+check "forge_034: that landing ran no check" 'f34_ran $n'
+branch f34g f34g.txt g
+bash "$LAND" --check-only f34g > "$TMP/f34.out" 2>&1
+n=$(f34_runs)
+expect "forge_034: a check without --release does not count for a landing with --release" 0 "landed f34g" --release f34g
+check "forge_034: the --release landing ran the checks" 'f34_ran $((n + 1))'
+# LAND_PASSED_MAX_AGE: a fresh record is too old for a maximum of 0 once a second has passed
+branch f34m f34m.txt m
+bash "$LAND" --check-only f34m > "$TMP/f34.out" 2>&1
+n=$(f34_runs)
+sleep 1
+LAND_PASSED_MAX_AGE=0 expect "forge_034: LAND_PASSED_MAX_AGE sets the maximum age" 0 "landed f34m" f34m
+check "forge_034: the landing with a maximum age of 0 ran the checks" 'f34_ran $((n + 1))'
+# a failed check-only records nothing
+branch f34h f34h.txt h
+lines=$(wc -l < "$PASSED")
+LAND_CHECK_CMD='false' bash "$LAND" --check-only f34h > "$TMP/f34.out" 2>&1
+check "forge_034: a failed --check-only records no tree" '[ "$(wc -l < "$PASSED")" = "$lines" ] && ! grep -Fq "f34h" "$PASSED"'
+# only the last 50 lines are kept
+for i in $(seq 1 55); do printf 'tree%s\tno\tno\t1000\tb\tc\n' "$i" >> "$PASSED"; done
+branch f34n f34n.txt n
+bash "$LAND" --check-only f34n > "$TMP/f34.out" 2>&1
+check "forge_034: only the last 50 records are kept" '[ "$(wc -l < "$PASSED")" = 50 ] && [ "$(tail -n 1 "$PASSED" | cut -f5)" = f34n ]'
+# a --rerun-failed that leaves no failure recorded makes the tree good, with the flags of the full check
+FAKE4="$TMP/fakebin4"
+mkdir -p "$FAKE4"
+cat > "$FAKE4/cargo" <<'FAKEEND'
+#!/bin/sh
+[ "$1 $2" = "nextest --version" ] && exit 0
+case $* in *--no-run*) exit 0 ;; esac
+case $* in *" -E "*) exit 0 ;; esac
+echo "        FAIL [   0.010s] (1/1) a::bin/a t1"
+exit 100
+FAKEEND
+printf '#!/bin/sh\necho "FAILED suites: mail_env" >&2\nexit 1\n' > "$FAKE4/real-server"
+chmod +x "$FAKE4/cargo" "$FAKE4/real-server"
+branch f34r f34r.txt r
+PATH="$FAKE4:$PATH" LAND_CHECK_CMD=$'cargo nextest run\nreal-server suites podman' bash "$LAND" --check-only f34r > "$TMP/f34.out" 2>&1
+lines=$(grep -c "f34r" "$PASSED")
+check "forge_034: the failed check recorded no tree, but its flags" '[ "$lines" = 0 ] && [ "$(cut -f1-3 "$LANDDIR/last-check.tsv")" = "$(printf "f34r\tno\tyes")" ]'
+: > "$FAKE_REC"
+PATH="$FAKE4:$PATH" FAKE_SUITE=pass LAND_ENV_TESTS_SH="$TMP/fake-env-tests.sh" expect "forge_034: --rerun-failed clears the records" 0 "all checks passed; nothing was pushed" --rerun-failed f34r
+check "forge_034: the rerun that left no record recorded the tree with the flags of the full check" '[ "$(grep -vc "^#" "$LANDDIR/failed-steps.txt")" = 0 ] && [ "$(tail -n 1 "$PASSED" | cut -f2,3,5 | tr "\t" " ")" = "no yes f34r" ]'
+n=$(f34_runs)
+expect "forge_034: the landing after that rerun skips the checks" 0 "-- SKIPPED: the checks" f34r
+check "forge_034: and ran none" 'f34_ran $n'
+# a rerun that still leaves a failed step records nothing
+branch f34s f34s.txt s
+PATH="$FAKE4:$PATH" LAND_CHECK_CMD=$'cargo nextest run\nfalse' bash "$LAND" --check-only f34s > "$TMP/f34.out" 2>&1
+PATH="$FAKE4:$PATH" bash "$LAND" --rerun-failed f34s > "$TMP/f34.out" 2>&1
+check "forge_034: a rerun after which a failed step is still recorded records no tree" '! grep -Fq "f34s" "$PASSED"'
+# a rerun of another tree (origin/main moved after the full check) records nothing, so the landing runs its checks
+branch f34t f34t.txt t
+PATH="$FAKE4:$PATH" LAND_CHECK_CMD=$'cargo nextest run\nreal-server suites podman' bash "$LAND" --check-only f34t > "$TMP/f34.out" 2>&1
+git fetch -q origin && git checkout -q --detach origin/main && printf 'y\n' > f34y.txt && git add f34y.txt && git commit -qm "f34y (Refs #1)" && git push -q origin HEAD:main
+PATH="$FAKE4:$PATH" FAKE_SUITE=pass LAND_ENV_TESTS_SH="$TMP/fake-env-tests.sh" expect "forge_034: the rerun of another tree passes" 0 "all checks passed; nothing was pushed" --rerun-failed f34t
+check "forge_034: a rerun of another tree records nothing" '! grep -Fq "f34t" "$PASSED"'
+n=$(f34_runs)
+expect "forge_034: the landing after that rerun runs its checks" 0 "landed f34t" f34t
+check "forge_034: and did not skip them" 'f34_ran $((n + 1)) && ! printf "%s" "$OUT" | grep -Fq "SKIPPED: the checks"'
+unset F34_COUNT
+export LAND_CHECK_CMD=true
+
+# FORGE-035, #1047: the real-server suites run beside the other checks. A fake suites script marks its start and end and prints three lines
+FS="$TMP/fake-suites.sh"
+cat > "$FS" <<'FAKEEND'
+#!/bin/sh
+touch "$SUITES_MARK.start"
+if [ "$FAKE_SUITES" = hang ]; then
+  trap 'kill $SP 2>/dev/null; touch "$SUITES_MARK.term"; exit 143' TERM
+  sleep 30 &
+  SP=$!
+  wait $SP
+  exit 0
+fi
+echo "SUITE-LINE-1 $SHALE_ENV_TESTS_SUITES"
+sleep 1
+echo "SUITE-LINE-2"
+echo "SUITE-LINE-3"
+touch "$SUITES_MARK.done"
+if [ "$FAKE_SUITES" = fail ]; then echo "FAILED suites: mail_env" >&2; exit 1; fi
+exit 0
+FAKEEND
+export SUITES_MARK="$TMP/suites-mark"
+f35_clean() { rm -f "$SUITES_MARK".start "$SUITES_MARK".done "$SUITES_MARK".term; }
+WAIT_START='for i in $(seq 1 100); do [ -e "$SUITES_MARK.start" ] && break; sleep 0.1; done'
+LINE_OVERLAP="$WAIT_START"$'; [ -e "$SUITES_MARK.start" ] && [ ! -e "$SUITES_MARK.done" ] && echo CHECK-OVERLAPPED'
+f35_clean
+branch f35a f35a.txt a
+LAND_ENV_TESTS_SH="$FS" LAND_ENV_SUITES=mail_env LAND_OVERLAP_MIN_MEM_GIB=0 LAND_CHECK_CMD="$LINE_OVERLAP"$'\necho CHECK-AFTER' expect "forge_035: the suites run beside the check lines and the landing succeeds" 0 "landed f35a" f35a
+check "forge_035: the suites were started before a check line that needs them running, and still ran when it ended" 'printf "%s" "$OUT" | grep -Fq "CHECK-OVERLAPPED" && printf "%s" "$OUT" | grep -Fq "real-server suites (podman): started in the background (FORGE-035), log "'
+check "forge_035: their output is printed once, unbroken, after the check lines, with the suite list" '[ "$(printf "%s\n" "$OUT" | grep -c "SUITE-LINE")" = 3 ] && [ "$(printf "%s\n" "$OUT" | grep -n "SUITE-LINE" | cut -d: -f1 | paste -sd" ")" = "$(printf "%s\n" "$OUT" | grep -n "SUITE-LINE-1" | cut -d: -f1 | awk "{ print \$1, \$1+1, \$1+2 }")" ] && printf "%s\n" "$OUT" | grep -Fq "SUITE-LINE-1 mail_env" && [ "$(printf "%s\n" "$OUT" | grep -nx CHECK-AFTER | cut -d: -f1)" -lt "$(printf "%s\n" "$OUT" | grep -n SUITE-LINE-1 | cut -d: -f1)" ]'
+check "forge_035: the suites have a step in the history and a log with their output" 'last_hist | tr "\t" "\n" | grep -Eq "^real-server suites \(podman\)=[0-9]+$" && grep -Fq "SUITE-LINE-3" "$LANDDIR"/logs/*real-server*.log'
+# a failing suite and a failing check line: one summary with both
+f35_clean
+branch f35b f35b.txt b
+LAND_ENV_TESTS_SH="$FS" LAND_ENV_SUITES=mail_env LAND_OVERLAP_MIN_MEM_GIB=0 FAKE_SUITES=fail LAND_CHECK_CMD="$LINE_OVERLAP"$'\nfalse' expect "forge_035: a failing suite and a failing check line fail the landing with one summary" 1 "1 podman suites" f35b
+check "forge_035: one summary names the suite and both failed steps; the record has them" '[ "$(printf "%s\n" "$OUT" | grep -c "== failures of")" = 1 ] && printf "%s" "$OUT" | grep -Fq "failed podman suite: mail_env" && printf "%s" "$OUT" | grep -Fq "failed step: real-server suites (podman)" && [ "$(grep -v "^#" "$LANDDIR/failed-suites.txt")" = mail_env ] && grep -Fxq "real-server suites (podman)" "$LANDDIR/failed-steps.txt" && grep -Fxq false "$LANDDIR/failed-steps.txt"'
+# LAND_OVERLAP=no: after the check lines
+f35_clean
+branch f35c f35c.txt c
+LAND_ENV_TESTS_SH="$FS" LAND_ENV_SUITES=mail_env LAND_OVERLAP=no LAND_CHECK_CMD='[ ! -e "$SUITES_MARK.start" ] && echo CHECK-BEFORE-SUITES' expect "forge_035: LAND_OVERLAP=no runs the suites after the check lines" 0 "real-server suites (podman): run after the other checks (LAND_OVERLAP=no)" f35c
+check "forge_035: with LAND_OVERLAP=no the check line ran before the suites started, and their output is there" 'printf "%s" "$OUT" | grep -Fq CHECK-BEFORE-SUITES && ! printf "%s" "$OUT" | grep -Fq "started in the background" && printf "%s" "$OUT" | grep -Fq SUITE-LINE-3'
+# too little memory
+if [ -r /proc/meminfo ]; then
+  f35_clean
+  branch f35d f35d.txt d
+  LAND_ENV_TESTS_SH="$FS" LAND_ENV_SUITES=mail_env LAND_OVERLAP_MIN_MEM_GIB=100000 LAND_CHECK_CMD='[ ! -e "$SUITES_MARK.start" ] && echo CHECK-BEFORE-SUITES' expect "forge_035: too little memory runs the suites after the check lines and says why" 0 "run after the other checks (only " f35d
+  check "forge_035: the reason names the setting and the check line ran first" 'printf "%s" "$OUT" | grep -Fq "LAND_OVERLAP_MIN_MEM_GIB=100000" && printf "%s" "$OUT" | grep -Fq CHECK-BEFORE-SUITES && printf "%s" "$OUT" | grep -Fq SUITE-LINE-3'
+fi
+# --fail-fast with a failing check line stops the background job
+f35_clean
+branch f35e f35e.txt e
+t0=$(date +%s)
+LAND_ENV_TESTS_SH="$FS" LAND_ENV_SUITES=mail_env LAND_OVERLAP_MIN_MEM_GIB=0 FAKE_SUITES=hang LAND_CHECK_CMD="$WAIT_START"$'; false' expect "forge_035: --fail-fast with a failing check line fails the landing" 1 "check failed: " --fail-fast f35e
+check "forge_035: --fail-fast sent TERM to the background suites, quickly, and left no process behind" '[ -e "$SUITES_MARK.term" ] && [ $(($(date +%s) - t0)) -lt 25 ] && ! pgrep -f "$FS" >/dev/null && last_hist | tr "\t" "\n" | grep -Eq "^real-server suites \(podman\)=[0-9]+$"'
+unset SUITES_MARK
 export LAND_CHECK_CMD=true
 
 # the lock held by a release script (FORGE-011, #348): trusted only from the parent that names itself

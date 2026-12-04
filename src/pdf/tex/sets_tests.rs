@@ -553,3 +553,28 @@ fn tex_109_every_language_has_its_babel_name_code_and_label_and_a_set_can_say_it
         assert_eq!(load_settings(&d).unwrap(), s);
     }
 }
+
+// spec: SEC-047, SEC-056, SEC-079
+#[test]
+fn sec_056_a_linked_logo_folder_or_set_folder_gets_no_logo_and_no_settings() {
+    let v = vault("logo-link");
+    let behind = vault("logo-link-behind");
+    let dir = make_set(&v, "mine", META, &[("article", MINIMAL_KIND)]);
+    let set = read_set("mine", &dir).unwrap();
+    let from = v.join("Downloads").join("any name.pdf");
+    std::fs::create_dir_all(from.parent().unwrap()).unwrap();
+    std::fs::write(&from, a_pdf()).unwrap();
+    if !crate::test_links::link_dir(&behind, &dir.join("logo")) {
+        return;
+    }
+    assert!(choose_logo(&v, &set, &from).is_err());
+    assert_eq!(std::fs::read_dir(&*behind).unwrap().count(), 0, "nothing reached the folder behind the link");
+    assert!(save_settings_in(&v, &dir, &SetSettings::default()).is_ok(), "the settings file itself is not behind a link");
+    let other = vault("logo-link-set");
+    let linked_set = other.join(SETS_DIR).join("linked");
+    std::fs::create_dir_all(linked_set.parent().unwrap()).unwrap();
+    if crate::test_links::link_dir(&behind, &linked_set) {
+        assert!(save_settings_in(&other, &linked_set, &SetSettings::default()).is_err());
+        assert_eq!(std::fs::read_dir(&*behind).unwrap().count(), 0);
+    }
+}

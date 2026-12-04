@@ -49,7 +49,7 @@ fn zam_002_the_check_says_who_the_token_is_and_that_it_may_read_tickets_and_the_
     assert_eq!(lines[0], "Signed in as Julia Agent (julia), roles: Agent.");
     assert!(lines[1].contains("may read tickets") && lines.len() == 2, "{lines:?}");
     // the probe is another user, not users/me (findings §8)
-    assert!(fake.requests().iter().any(|r| r == "GET /api/v1/users/1"), "{:?}", fake.requests());
+    assert!(fake.requests().iter().any(|r| r == "GET /api/v1/users/1?expand=true"), "{:?}", fake.requests());
 }
 
 // spec: ZAM-002

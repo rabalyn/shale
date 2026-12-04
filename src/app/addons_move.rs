@@ -203,13 +203,7 @@ impl ShaleApp {
                 }
             }
         }
-        if let Some(chat) = &report.settings.chat {
-            self.cfg.chat_archive_folder = chat.clone();
-        }
-        if let (Some(clips), Some(vault)) = (&report.settings.clips, self.cfg.clipper.vault_path(&self.cfg.vaults)) {
-            self.cfg.clipper.change(vault, clips.clone());
-        }
-        if report.settings.forget_import_folders {
+        if report.forget_import_folders {
             self.vdata.state.last_social_folder.clear();
             self.vdata.state.last_import_folder.clear();
         }

@@ -89,7 +89,7 @@ fn zam_049_a_retention_never_runs_together_with_a_sync_of_the_account_and_a_sync
     old_ticket(&rig);
     assert_eq!(rig.sync().outcome, Ran::Done);
     // a sync is going: the retention of the account is told so and starts nothing
-    rig.app.sync_now(&rig.addons, "zammad", ACCOUNT, &rig.root, true, &rig.enabled, &waker()).unwrap();
+    rig.app.sync_now(&rig.addons, "zammad", ACCOUNT, &rig.root, true, &crate::extension::app::RunEnv { enabled: &rig.enabled, waker: &waker() }).unwrap();
     let started = prune(&mut rig, PruneAction::Delete);
     assert!(started[0].1.as_ref().unwrap_err().contains("running"), "{started:?}");
     rig.finish();

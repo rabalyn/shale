@@ -604,6 +604,8 @@ fn place(req: &Request, out: &Path, imported: &mut Imported, handle: &Handle) ->
             made.push(dir);
         }
     }
+    // a link in `templates` or `templates/tex` leads out of the vault: nothing is made or placed behind it (SEC-047)
+    crate::vault::write_path(&req.vault, &root).map_err(|e| format!("{} could not be made ({e})", root.display()))?;
     std::fs::create_dir_all(&root).map_err(|e| format!("{} could not be made ({e})", root.display()))?;
     let staging = root.join(format!(".{}.staging", imported.id));
     let target = root.join(&imported.id);

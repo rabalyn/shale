@@ -43,6 +43,8 @@ mod hugo_sitemap_tests;
 #[cfg(test)]
 mod hugo_tests;
 #[cfg(test)]
+mod svg_check_tests;
+#[cfg(test)]
 mod svg_tests;
 #[cfg(test)]
 pub(crate) mod test_support;

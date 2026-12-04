@@ -150,7 +150,7 @@ impl ShaleApp {
         match action {
             Action::Enable(id, on) => {
                 let list = &mut self.cfg.enabled_addons;
-                let was = list.iter().any(|e| *e == id);
+                let was = list.contains(&id);
                 if on && !was {
                     list.push(id);
                     list.sort();
@@ -241,7 +241,7 @@ impl ShaleApp {
                     self.toast("Open a vault to sync into.".to_string());
                     return false;
                 };
-                let started = self.addon_start(ctx, &id).and_then(|()| self.addons_app.sync_now(&self.cfg.addons, &id, &account, &root, false, &self.cfg.enabled_addons, &waker));
+                let started = self.addon_start(ctx, &id).and_then(|()| self.addons_app.sync_now(&self.cfg.addons, &id, &account, &root, false, &crate::extension::app::RunEnv { enabled: &self.cfg.enabled_addons, waker: &waker }));
                 if let Err(why) = started {
                     self.toast(why);
                 }
@@ -252,7 +252,7 @@ impl ShaleApp {
                 false
             }
             AccountAction::Answer(id, account, yes) => {
-                if let Err(why) = self.addons_app.answer_sync(&self.cfg.addons, &id, &account, yes, root.as_deref(), &self.cfg.enabled_addons, &waker) {
+                if let Err(why) = self.addons_app.answer_sync(&self.cfg.addons, &id, &account, yes, root.as_deref(), &crate::extension::app::RunEnv { enabled: &self.cfg.enabled_addons, waker: &waker }) {
                     self.toast(why);
                 }
                 false

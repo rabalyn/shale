@@ -53,6 +53,8 @@ pub(super) fn safe_path(raw: &str) -> Result<PathBuf, String> {
             "" | "." => {}
             ".." => return bad("it climbs out of the folder"),
             p if p.contains(':') => return bad("a drive or stream name"),
+            // a name Windows cannot hold or changes (a device name, a trailing dot or space): the set would differ per system
+            p if p.ends_with(' ') || !crate::fsutil::portable_problems(p, 255).is_empty() => return bad("a name Windows does not allow, such as a device name or a trailing dot or space"),
             p => out.push(p),
         }
     }

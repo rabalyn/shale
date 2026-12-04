@@ -122,8 +122,12 @@ fn xwiki_023_the_media_of_a_chosen_note_are_its_attachments_and_the_title_comes_
 // spec: XWIKI-023, XWIKI-001
 #[test]
 fn xwiki_023_a_page_or_a_picture_with_script_is_not_pushed() {
-    let (_d, v) =
-        vault("xwiki-plan-active", "\"all_notes\": true", "", &[("N.md", "![[bad.svg]]\n\n[[page.html]]\n\n![[mail.eml]]\n"), ("bad.svg", "<svg><script>alert(1)</script></svg>"), ("page.html", "<b>x</b>"), ("mail.eml", "From: a")]);
+    let (_d, v) = vault(
+        "xwiki-plan-active",
+        "\"all_notes\": true",
+        "",
+        &[("N.md", "![[bad.svg]]\n\n[[page.html]]\n\n![[mail.eml]]\n"), ("bad.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>"), ("page.html", "<b>x</b>"), ("mail.eml", "From: a")],
+    );
     let p = plan_of(&v).unwrap();
     assert!(p.pages[0].attachments.is_empty(), "{:?}", p.pages[0].attachments);
     assert!(p.warnings.iter().any(|w| w.contains("bad.svg") && w.contains("script")), "{:?}", p.warnings);

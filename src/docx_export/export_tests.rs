@@ -417,13 +417,13 @@ fn a_style_that_names_another_of_pandoc_is_renamed_to_the_id_the_original_has_fo
 
 // spec: DOCX-007
 #[test]
-fn the_template_is_a_copy_of_the_original_with_its_parts_and_the_merged_styles() {
+fn the_template_is_the_styling_parts_of_the_original_with_the_merged_styles() {
     let original_styles = styles_xml("<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>");
     let original = zip_of(&[("[Content_Types].xml", "<t/>"), ("word/document.xml", "<d>original body</d>"), ("word/styles.xml", &original_styles), ("word/header1.xml", "<h/>"), ("word/media/logo.png", "PNG")]);
     let default = zip_of(&[("[Content_Types].xml", "<t/>"), ("word/styles.xml", &pandoc_styles())]);
     let made = reference::from_original(&original, &default).unwrap();
     let p = Package::read(&made).unwrap();
-    assert_eq!(p.names().collect::<Vec<_>>(), ["[Content_Types].xml", "word/document.xml", "word/styles.xml", "word/header1.xml", "word/media/logo.png"], "the parts of the original");
+    assert_eq!(p.names().collect::<Vec<_>>(), ["[Content_Types].xml", "word/document.xml", "word/styles.xml", "word/header1.xml"], "the parts that style (SEC-094); a picture that no relationship names is not kept");
     assert_eq!(p.text("word/header1.xml").unwrap(), "<h/>");
     assert!(style_ids(p.text("word/styles.xml").unwrap()).contains(&"Heading2".to_string()));
     // what cannot be the template says why
@@ -441,10 +441,10 @@ fn a_strict_original_is_converted_to_transitional_so_its_styles_are_found_and_th
     let styles = |ns: &str| {
         format!("<w:styles xmlns:w=\"{ns}\"><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"DefaultParagraphFont\"><w:name w:val=\"Default Paragraph Font\"/></w:style></w:styles>")
     };
-    let rels = "<Relationships><Relationship Id=\"rId1\" Type=\"http://purl.oclc.org/ooxml/officeDocument/relationships/styles\" Target=\"styles.xml\"/></Relationships>";
+    let rels = "<Relationships><Relationship Id=\"rId1\" Type=\"http://purl.oclc.org/ooxml/officeDocument/relationships/styles\" Target=\"styles.xml\"/><Relationship Id=\"rId2\" Type=\"http://purl.oclc.org/ooxml/officeDocument/relationships/image\" Target=\"media/logo.png\"/></Relationships>";
     let original = zip_of(&[
         ("[Content_Types].xml", "<t/>"),
-        ("word/document.xml", &format!("<w:document xmlns:w=\"{strict_w}\" xmlns:a=\"http://purl.oclc.org/ooxml/drawingml/main\"><w:body/></w:document>")),
+        ("word/document.xml", &format!("<w:document xmlns:w=\"{strict_w}\" xmlns:a=\"http://purl.oclc.org/ooxml/drawingml/main\"><w:body><w:sectPr/></w:body></w:document>")),
         ("word/styles.xml", &styles(strict_w)),
         ("word/_rels/document.xml.rels", rels),
         ("word/media/logo.png", "http://purl.oclc.org/ooxml/wordprocessingml/main"),
@@ -845,7 +845,10 @@ fn a_picture_that_its_part_does_not_use_is_left_out_with_its_relationship_and_th
         "the pictures of the document and of the header that they use (also by a path with . and .., from the root, through r:link); a part that is not there keeps all its relationships"
     );
     let doc_rels = part(&made, "word/_rels/document.xml.rels");
-    assert!(!doc_rels.contains("pandoc-copy") && doc_rels.contains("media/used.png") && doc_rels.contains("styles.xml") && doc_rels.contains("external.png"), "the relationship goes with the picture; others stay: {doc_rels}");
+    assert!(
+        !doc_rels.contains("pandoc-copy") && doc_rels.contains("media/used.png") && doc_rels.contains("styles.xml") && !doc_rels.contains("external.png"),
+        "the relationship goes with the picture; an external one goes (SEC-094); others stay: {doc_rels}"
+    );
     roxmltree::Document::parse(&doc_rels).unwrap();
     assert!(!part(&made, "word/_rels/header1.xml.rels").contains("header-copy"));
     let all = names(&made);
@@ -1006,7 +1009,10 @@ fn styled_comes_back_with_its_colours_highlights_page_breaks_title_and_paper() {
     assert!(document.contains("<w:pgSz w:w=\"12240\" w:h=\"15840\"/>"), "Letter paper, not the page of the first section");
     assert!(!document.contains("_shale_jc_") && !trip.text.is_empty());
     // the note's look is the original's: its numbers are in the last section
-    assert!(document.contains("w:top=\"1134\" w:right=\"1417\" w:bottom=\"1134\" w:left=\"1701\""), "{document}");
+    // (the writer of the cleaned part puts the attributes in name order, SEC-094)
+    for margin in ["w:top=\"1134\"", "w:right=\"1417\"", "w:bottom=\"1134\"", "w:left=\"1701\""] {
+        assert!(document.contains(margin), "{margin} in {document}");
+    }
 }
 
 // spec: DOCX-010, DOCX-005
@@ -1556,6 +1562,30 @@ fn docx_023_only_pictures_of_the_vault_and_the_ones_shale_wrote_reach_the_word_f
     let written = media_args(std::slice::from_ref(&address));
     assert_eq!(written.len(), 2);
     assert_eq!(written[1].to_string_lossy(), format!("shale-media={address}"));
+}
+
+// spec: DOCX-023, SEC-095
+#[test]
+fn sec_095_a_link_of_the_word_file_goes_to_a_web_mail_or_phone_address_or_a_place_in_the_file() {
+    // the filter's text, always: only these schemes are kept, and a link of another one is its words
+    assert!(FILTER.contains("local function vet_link") && FILTER.contains("{Link = vet_link}"), "the filter has a link handler");
+    for kept in ["^https?:", "^mailto:", "^tel:", "^#"] {
+        assert!(FILTER.contains(kept), "{kept} is kept");
+    }
+    let Some(pandoc) = real_pandoc() else { return };
+    let dir = temp_dir("links");
+    let text = "[w](https://example.org/a) [m](mailto:a@example.org) [t](tel:+4912345) [h](#head) [f](file:///etc/passwd) [u](<\\\\host\\share>) [j](JavaScript:alert(1)) [r](other.txt)\n\n# Head\n".to_string();
+    let job = Job { pandoc, root: dir.to_path_buf(), text, look: PrintLook::default(), original: None, toc: false, timeout: TIMEOUT, thesis: None, warnings: vec![], web_images: false, web_warnings: Default::default(), note: String::new() };
+    let bytes = export_valid(&job);
+    let rels = part(&bytes, "word/_rels/document.xml.rels");
+    for kept in ["https://example.org/a", "mailto:a@example.org", "tel:+4912345"] {
+        assert!(rels.contains(kept), "{kept}: {rels}");
+    }
+    for gone in ["file:///", "host", "other.txt", "JavaScript"] {
+        assert!(!rels.contains(gone), "{gone} is not a hyperlink of the file: {rels}");
+    }
+    let words = text_of(&part(&bytes, "word/document.xml"));
+    assert!(words.contains("f u j r"), "a link of another scheme is its words: {words}");
 }
 
 // ---------------------------------------------------------------- DOCX-008: a note without an original

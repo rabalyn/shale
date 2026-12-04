@@ -101,14 +101,18 @@ fn linked_elsewhere(io: &dyn NoteIo, root: &Path, file: &Path) -> bool {
 /// The copies of the note and of the files in `.trash/<day>/` (also those the trash numbered): the note loses the text
 /// where it is, the files go. Their paths are added to what the history is purged of.
 fn scrub_trash(root: &Path, rel: &Path, event_id: &str, files: &mut Vec<String>, also: &mut Vec<String>) -> io::Result<()> {
-    let trash = root.join(crate::vault::TRASH_DIR);
+    // nothing is read or removed through a link: not the trash, not a day, not a folder of a copy (SEC-032, SEC-047)
+    let Some(trash) = purge::confined(root, Path::new(crate::vault::TRASH_DIR)) else { return Ok(()) };
     let Ok(days) = std::fs::read_dir(&trash) else { return Ok(()) };
     let mut failure = None;
     let mut trashed_files = vec![];
     for day in days.flatten().filter(|d| d.file_type().is_ok_and(|t| t.is_dir())) {
         let day_rel = Path::new(crate::vault::TRASH_DIR).join(day.file_name());
+        if purge::confined(root, &day_rel).is_none() {
+            continue;
+        }
         let in_trash = |copy: &Path| crate::vault::rel_to_string(&day_rel.join(copy.strip_prefix(day.path()).unwrap_or(copy)));
-        for copy in variants(&day.path(), rel) {
+        for copy in variants(root, &day.path(), rel) {
             let Ok(text) = crate::fsutil::read_to_string(&copy) else { continue };
             if let Some(new) = super::follow::redact_text(&text, event_id) {
                 if let Err(e) = crate::fsutil::write_atomic_in(root, &copy, new.as_bytes()) {
@@ -118,7 +122,7 @@ fn scrub_trash(root: &Path, rel: &Path, event_id: &str, files: &mut Vec<String>,
             }
         }
         for f in files.iter() {
-            for copy in variants(&day.path(), Path::new(f)) {
+            for copy in variants(root, &day.path(), Path::new(f)) {
                 if let Err(e) = remove_file(&copy) {
                     failure.get_or_insert(e);
                 }
@@ -130,14 +134,19 @@ fn scrub_trash(root: &Path, rel: &Path, event_id: &str, files: &mut Vec<String>,
     failure.map_or(Ok(()), Err)
 }
 
-/// The file `rel` below `base` and the copies the trash numbered (`name (2).md`).
-fn variants(base: &Path, rel: &Path) -> Vec<PathBuf> {
+/// The file `rel` below `base` (in the vault `root`) and the copies the trash numbered (`name (2).md`); none when a folder
+/// of the way is a link, and never a link as a file.
+fn variants(root: &Path, base: &Path, rel: &Path) -> Vec<PathBuf> {
     let (Some(parent), Some(name)) = (rel.parent(), rel.file_name().map(|n| n.to_string_lossy().into_owned())) else { return vec![] };
     let (stem, ext) = match name.rsplit_once('.') {
         Some((s, e)) => (s.to_string(), format!(".{e}")),
         None => (name.clone(), String::new()),
     };
     let dir = base.join(parent);
+    match dir.strip_prefix(root) {
+        Ok(dir_rel) if purge::confined(root, dir_rel).is_some() => {}
+        _ => return vec![],
+    }
     let Ok(entries) = std::fs::read_dir(&dir) else { return vec![] };
     let mut out: Vec<PathBuf> = entries
         .flatten()
@@ -191,9 +200,26 @@ mod tests {
         for n in ["Day.md", "Day (2).md", "Day (x).md", "Day 2.md", "Other.md"] {
             std::fs::write(dir.join(n), "x").unwrap();
         }
-        let names: Vec<String> = variants(&d.join("2026-11-28"), &Path::new("Chat").join("Day.md")).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        let names: Vec<String> = variants(&d, &d.join("2026-11-28"), &Path::new("Chat").join("Day.md")).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, vec!["Day (2).md", "Day.md"]);
-        assert!(variants(&d.join("2026-11-28"), Path::new("Nowhere/Day.md")).is_empty());
+        assert!(variants(&d, &d.join("2026-11-28"), Path::new("Nowhere/Day.md")).is_empty());
+    }
+
+    // spec: SEC-032, SEC-047, SEC-079
+    #[test]
+    fn sec_047_the_scrub_of_the_trash_does_not_follow_a_linked_folder_and_removes_nothing_outside() {
+        let d = test_dir::TestDir::new("chat-purge-trash-link");
+        let outside = test_dir::TestDir::new("chat-purge-trash-outside");
+        std::fs::create_dir_all(d.join(".trash").join("2026-11-28")).unwrap();
+        std::fs::write(outside.join("a.png"), "keep").unwrap();
+        if !crate::test_links::link_dir(&outside, &d.join(".trash").join("2026-11-28").join("z_media")) {
+            return;
+        }
+        let mut files = vec!["z_media/a.png".to_string()];
+        let mut also = vec![];
+        scrub_trash(&d, Path::new("Chat/Day.md"), "$e:x", &mut files, &mut also).unwrap();
+        assert!(outside.join("a.png").exists(), "the file behind the link is not removed");
+        assert!(variants(&d, &d.join(".trash").join("2026-11-28"), Path::new("z_media/a.png")).is_empty());
     }
 
     // spec: CHAT-444, SEC-033

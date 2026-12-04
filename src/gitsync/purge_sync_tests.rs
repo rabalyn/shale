@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const NOTE: &str = "Chat/ada-x/Dev/2026-11/Dev 2026-11-27.md";
+const NOTE: &str = "addons/Chat/ada-x/Dev/2026/11/Dev 2026-11-27.md";
 const PIC: &str = "z_media/2026/11/pw.png";
 const EVENT: &str = "$secret:x";
 const SECRET: &str = "The password is hunter2";
@@ -320,7 +320,7 @@ fn a_history_that_was_never_made_holds_nothing_to_purge() {
     assert!(!repo.git_dir.unwrap().join("HEAD").exists(), "nothing was made for it");
 }
 
-const OTHER: &str = "Chat/ada-x/Dev/2026-11/Dev 2026-11-28.md";
+const OTHER: &str = "addons/Chat/ada-x/Dev/2026/11/Dev 2026-11-28.md";
 
 /// A note of another day with a reply that quotes the message (the link carries its block id).
 fn reply_note() -> String {
@@ -488,4 +488,22 @@ fn sec_032_chat_444_a_file_below_the_addons_folder_may_be_removed_by_a_redaction
 /// The block id of a chat message, as the archive writes it (`m-` and 16 hex digits of the event id's hash).
 fn anchor(event_id: &str) -> String {
     format!("m-{:016x}", crate::digest::fnv(event_id))
+}
+
+// spec: SEC-047, SEC-056, SEC-079
+#[cfg(unix)]
+#[test]
+fn sec_056_the_rewrites_marker_is_not_written_through_a_link() {
+    let d = devices("purge-marker-link");
+    let repo = a_repo(&d);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    let outside = test_dir::TestDir::new("purge-marker-outside");
+    fs::write(outside.join("target"), "keep").unwrap();
+    fs::create_dir_all(d.a.join(".shale")).unwrap();
+    let marker = d.a.join(MARKER);
+    let _ = fs::remove_file(&marker);
+    std::os::unix::fs::symlink(outside.join("target"), &marker).unwrap();
+    let r = run(&repo, &d.env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::Given { tip: a.tip.clone().unwrap() });
+    assert!(r.is_err(), "the purge stops at a linked marker");
+    assert_eq!(fs::read_to_string(outside.join("target")).unwrap(), "keep", "nothing was written behind the link");
 }

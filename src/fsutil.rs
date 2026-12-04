@@ -39,9 +39,27 @@ enum Perms {
 }
 
 /// Replace `path` with `bytes` in one step (see the module comment). Makes no folders.
-/// An existing file keeps its permissions; a new one gets the default for new files.
+/// An existing file keeps its permissions; a new one gets the default for new files. A link at
+/// `path` is an error that names the file, never followed (SEC-047); a file that is meant to be a
+/// link, one of Shale's own files outside a vault, is written with [`write_atomic_follow`].
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    refuse_link_at(path)?;
+    write_atomic_with(path, Perms::Normal, false, |f| f.write_all(bytes))
+}
+
+/// [`write_atomic`] for a file of Shale's own outside any vault (settings, caches, the autostart
+/// entry, `known_hosts`), which a person may keep as a link (a dotfile manager does): a link at
+/// `path` is followed, and the write goes to what it points at. Never for a path inside a vault.
+pub fn write_atomic_follow(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_atomic_with(path, Perms::Normal, true, |f| f.write_all(bytes))
+}
+
+/// An error naming `path` when it is a link (a symbolic link, on Windows also a junction).
+fn refuse_link_at(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if is_link(&m) => Err(named(path, io::Error::new(io::ErrorKind::PermissionDenied, "a link: Shale does not write through links in a vault"))),
+        _ => Ok(()),
+    }
 }
 
 /// [`write_atomic`] for a file inside the vault `root` (SEC-056): a link at `path`, or in a folder
@@ -1238,7 +1256,7 @@ mod tests {
         assert_eq!(names(&d), vec!["folder"]);
     }
 
-    // spec: DATA-004
+    // spec: DATA-004, SEC-079
     #[cfg(unix)]
     #[test]
     fn writing_through_a_symlink_keeps_the_link() {
@@ -1247,9 +1265,27 @@ mod tests {
         let link = d.join("link.md");
         fs::write(&real, "old").unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        write_atomic(&link, b"new").unwrap();
+        write_atomic_follow(&link, b"new").unwrap();
         assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(fs::read(&real).unwrap(), b"new");
+    }
+
+    // spec: SEC-047, SEC-056, SEC-079
+    #[test]
+    fn sec_047_write_atomic_refuses_a_link_at_the_target() {
+        let d = tmp("plain-nolink");
+        let outside = tmp("plain-nolink-outside");
+        fs::write(outside.join("f"), "outside").unwrap();
+        if !super::try_link(&outside.join("f"), &d.join("note.md")) {
+            println!("sec_047: no link can be made here, skipped");
+            return;
+        }
+        let err = write_atomic(&d.join("note.md"), b"new").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(err.to_string().contains("note.md"), "the error names the file: {err}");
+        assert_eq!(fs::read_to_string(outside.join("f")).unwrap(), "outside");
+        write_atomic_follow(&d.join("note.md"), b"followed").unwrap();
+        assert_eq!(fs::read_to_string(outside.join("f")).unwrap(), "followed");
     }
 
     // spec: DATA-004

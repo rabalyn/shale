@@ -11,8 +11,8 @@ It shows rooms, threads, replies, edits, deleted messages, reactions, pictures a
 (see **Writing messages** below: messages, replies, thread replies, reactions, and editing and deleting your own
 messages). Nothing is sent that you did not start yourself in the box or in a menu, and "read" marks and typing notices
 are off unless you turn them on. Messages can be saved into the vault as notes
-(see **Saving chats into the vault** below). New to it? [[Matrix at TU Darmstadt]] walks through the first
-sign-in, the verification and the first archived room (for any server, not only the TU's).
+(see **Saving chats into the vault** below). New to it? [[Matrix at Northfield University]] walks through the first
+sign-in, the verification and the first archived room (for any server, not only Northfield's).
 Related: [[Feeds]] (Mastodon and Bluesky), [[Mail]].
 
 # Accounts

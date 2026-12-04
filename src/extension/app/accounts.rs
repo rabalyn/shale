@@ -5,7 +5,7 @@
 use super::device::{self, Devices};
 use super::grant::WriteGrant;
 use super::page::name_of;
-use super::scheduler::{Done, Outcome};
+use super::scheduler::{Done, Outcome, Target};
 use super::target::target_of;
 use super::AddonsApp;
 use crate::chat::Waker;
@@ -38,6 +38,13 @@ pub struct AccountRow {
     pub result: Option<String>,
     /// The question of a first sync that waits for the person's yes.
     pub ask: Option<NeedsConfirm>,
+}
+
+/// What the window hands to a sync it starts: the ids of the add-ons that are switched on and the way to wake the window when a run ends.
+#[derive(Clone, Copy)]
+pub struct RunEnv<'a> {
+    pub enabled: &'a [String],
+    pub waker: &'a Waker,
 }
 
 /// An add-on that has accounts to show: its manifest says what an account is (EXT-104).
@@ -244,20 +251,20 @@ impl AddonsApp {
 
     /// Starts a sync of account `account` of add-on `id` into the vault at `vault` (by hand, or after a yes). The add-on is started
     /// first when it is not running. An error says why not: no such account, the add-on cannot start, or a run is going.
-    pub fn sync_now(&mut self, addons: &Map<String, Value>, id: &str, account: &str, vault: &Path, confirmed: bool, enabled: &[String], waker: &Waker) -> Result<(), String> {
+    pub fn sync_now(&mut self, addons: &Map<String, Value>, id: &str, account: &str, vault: &Path, confirmed: bool, env: &RunEnv) -> Result<(), String> {
         let Some(record) = model::read(addons, id).into_iter().find(|a| a.id == account) else { return Err("there is no such account".to_string()) };
         // the folder of the account's notes is below the addons folder and is checked on every run, on the resolved path: a folder that
         // escapes it (a name with `..`, a link that leads out) stops the run, names the setting and writes nothing (ZAM-045, ADDON-006)
         let addons_folder = self.vault.as_ref().filter(|(root, _)| root == vault).map_or(crate::addons::DEFAULT_FOLDER.to_string(), |(_, f)| f.clone());
         let folder = Some(record.folder.trim()).filter(|f| !f.is_empty()).map_or_else(|| name_of(id), str::to_string);
         crate::addons::path::addon_path(vault, &addons_folder, "Account folder", &folder).map_err(|e| e.to_string())?;
-        self.start(id, enabled, waker)?;
+        self.start(id, env.enabled, env.waker)?;
         let running = self.hosts.get(id).ok_or("the add-on did not start")?;
         running.services.bind(Some(vault), &addons_folder);
         let requester = running.host.requester();
-        let target = target_of(vault, &record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied());
-        let waker = waker.clone();
-        self.scheduler.start(requester, id, account, vault, &target, confirmed, move || waker())
+        let target = Target { confirmed, ..target_of(vault, &record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied()) };
+        let waker = env.waker.clone();
+        self.scheduler.start(requester, id, account, vault, &target, move || waker())
     }
 
     /// Every frame: starts the syncs that are due (EXT-105): of the accounts of add-ons that are installed and switched on, in the
@@ -271,7 +278,7 @@ impl AddonsApp {
                 continue;
             }
             for account in model::read(addons, id) {
-                if self.scheduler.due(id, &account, root, now) && self.sync_now(addons, id, &account.id, root, false, enabled, waker).is_ok() && !started.contains(id) {
+                if self.scheduler.due(id, &account, root, now) && self.sync_now(addons, id, &account.id, root, false, &RunEnv { enabled, waker }).is_ok() && !started.contains(id) {
                     started.push(id.clone());
                 }
             }
@@ -335,12 +342,12 @@ impl AddonsApp {
 
     /// The person's answer to the question of a first sync that waits for a yes (EXT-105): a yes runs it again with `confirmed`, a
     /// no ends it and writes nothing.
-    pub fn answer_sync(&mut self, addons: &Map<String, Value>, id: &str, account: &str, yes: bool, vault: Option<&Path>, enabled: &[String], waker: &Waker) -> Result<(), String> {
+    pub fn answer_sync(&mut self, addons: &Map<String, Value>, id: &str, account: &str, yes: bool, vault: Option<&Path>, env: &RunEnv) -> Result<(), String> {
         if !self.scheduler.answer(id, account) || !yes {
             return Ok(());
         }
         let root = vault.ok_or("no vault is open")?;
-        self.sync_now(addons, id, account, root, true, enabled, waker)
+        self.sync_now(addons, id, account, root, true, env)
     }
 
     // ---------------------------------------------------------------- what the page lists

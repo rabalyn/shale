@@ -75,7 +75,8 @@ fn percent_decode(s: &str) -> String {
 }
 
 /// A plain-text body: line ends are normalised and trailing spaces dropped; the author's own `>`
-/// lines stay as they are (not doubled, not escaped).
+/// lines stay as they are (not doubled, not escaped). The text is made inert like any remote text
+/// (`remote_text::neutralise`).
 pub(crate) fn text_to_markdown(text: &str) -> String {
     let normal = text.replace("\r\n", "\n").replace('\r', "\n").replace('\0', "");
     let mut lines: Vec<&str> = normal.split('\n').map(str::trim_end).collect();
@@ -83,7 +84,8 @@ pub(crate) fn text_to_markdown(text: &str) -> String {
         lines.pop();
     }
     let first = lines.iter().position(|l| !l.is_empty()).unwrap_or(lines.len());
-    lines[first..].join("\n")
+    // text of a stranger: `[[`, `![[`, `file:` addresses and raw HTML stay text (SEC-041)
+    crate::remote_text::neutralise(&lines[first..].join("\n"))
 }
 
 /// The lines written so far: (quote level, text); an empty text is a blank line.

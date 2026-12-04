@@ -14,6 +14,7 @@ mod env_tests;
 #[cfg(test)]
 pub(crate) mod fake_server;
 pub(crate) mod note;
+pub(crate) mod people;
 pub mod query;
 pub mod retention;
 pub(crate) mod state;

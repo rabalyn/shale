@@ -28,12 +28,15 @@ fn numbered(name: &str, i: u32) -> String {
 /// Save `data` as a file called `name` in the vault folder `dir` (vault-relative, made when missing; a number is
 /// added when the name is taken) with mode 0600. With `reuse`, a file of that name (or of a numbered variant) that
 /// holds exactly these bytes is kept and nothing is written: what an earlier, interrupted save left (CHAT-425).
-/// Returns the vault-relative path, and true when it was there already.
+/// Returns the vault-relative path, and true when it was there already. The file comes from a server, so
+/// its name gets the harmless suffix of a type that does not open at once and a new file is marked as
+/// downloaded (SEC-091).
 pub fn save_private(vault_root: &Path, dir: &Path, name: &str, data: &[u8], reuse: bool) -> io::Result<(PathBuf, bool)> {
     // the folder is never reached through a link (SEC-047)
     crate::vault::write_path(vault_root, &vault_root.join(dir))?;
+    let name = crate::opener::remote_file_name(name);
     for i in 1..=MAX_TRIES {
-        let rel = dir.join(numbered(name, i));
+        let rel = dir.join(numbered(&name, i));
         let abs = vault_root.join(&rel);
         // a link is no file to reuse (SEC-056): it is stepped over like anything else that is there
         match fs::symlink_metadata(&abs) {
@@ -44,7 +47,12 @@ pub fn save_private(vault_root: &Path, dir: &Path, name: &str, data: &[u8], reus
         fs::create_dir_all(vault_root.join(dir))?;
         match crate::fsutil::create_new_private(&abs, data) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            r => return r.map(|_| (rel, false)),
+            r => {
+                r?;
+                // marked as coming from outside, so the system asks before it runs anything (SEC-091)
+                let _ = crate::opener::mark_downloaded(&abs, None);
+                return Ok((rel, false));
+            }
         }
     }
     Err(io::Error::other("no free name for the file"))
@@ -68,6 +76,26 @@ mod tests {
         assert_eq!((c, again), (b, true), "an interrupted save's file is reused");
         let (n, _) = save_private(&d, &dir, "notes.md", b"x", false).unwrap();
         assert_eq!(n, dir.join("notes.md.txt"), "a file from outside is never a note (SEC-041)");
+    }
+
+    // spec: SEC-091
+    #[test]
+    fn sec_091_a_chat_file_of_a_type_that_does_not_open_at_once_gets_the_download_suffix_and_a_picture_keeps_its_name() {
+        let d = test_dir::TestDir::new("media-in-folder-suffix");
+        let dir = Path::new("addons").join("Chat").join("data").join("2026").join("11").join("Dev files");
+        let (a, _) = save_private(&d, &dir, "setup.pyz", b"x", false).unwrap();
+        assert_eq!(a, dir.join("setup.pyz.download"));
+        let (b, again) = save_private(&d, &dir, "setup.pyz", b"x", true).unwrap();
+        assert_eq!((b, again), (a.clone(), true), "an interrupted save's file is found under its suffixed name");
+        let (c, _) = save_private(&d, &dir, "scan.pdf", b"x", false).unwrap();
+        assert_eq!(c, dir.join("scan.pdf"));
+        // Windows: the file carries the Zone.Identifier stream of a download
+        #[cfg(windows)]
+        {
+            let mut stream = d.join(&a).into_os_string();
+            stream.push(":Zone.Identifier");
+            assert!(fs::read_to_string(stream).unwrap().contains("ZoneId=3"));
+        }
     }
 
     // spec: SEC-048

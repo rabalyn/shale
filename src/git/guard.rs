@@ -2,7 +2,7 @@
 //!
 //! What counts as personal data: the files in the folders of Shale's default ignore rules (everything below the addons
 //! folder, the address books, and the old source folders of a vault not moved yet, ADDON-019) and the notes of a type that
-//! SITE-056 calls private (`email`, `person`, `post`, `zammad-ticket`, …; not the chats, which the addons folder covers).
+//! SITE-056 calls private (`email`, `person`, `post`, `zammad-ticket`, …). A saved chat is known by its folder below the addons folder; **a chat note (`chat-*`) outside every private folder is held by its type** (ADDON-039: a vault not moved yet may have its chats anywhere, since no setting names an old chat folder).
 //! A note dragged out of the addons folder is held by its type (ADDON-025). A media file that any such private note links is held too,
 //! wherever it lies (ADDON-036; the link index decides, not the folder). A file the person turned the rule off for, or that was committed before the rule, would reach
 //! the remote with the next push; the sync holds it back (it does not commit it) or, when it is committed already,
@@ -93,9 +93,9 @@ fn in_folder(path: &str, folder: &str) -> bool {
     path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The note types the push check knows by their type: SITE-056's private types without the chats. A saved chat is
-/// known by its folder (the chat archive, SYNC-089): a person who turned that rule off syncs chats on purpose (CHAT-443,
-/// CHAT-448), and a chat note changes with every message, so asking for each version would never end.
+/// The note types the push check knows by their type: SITE-056's private types without the chats. A saved chat below the
+/// addons folder is known by its folder (SYNC-089); one outside every private folder is held by its `chat-*` type (see `classify`,
+/// ADDON-039).
 const KINDS: [&str; 6] = ["email", "event", "post", "social-post", "person", "zammad-ticket"];
 
 /// How much of a note is read to find its type.
@@ -111,6 +111,13 @@ fn private_type(bytes: &[u8]) -> Option<String> {
     crate::publish_rules::rules::note_type(&head).filter(|t| KINDS.contains(&t.as_str()))
 }
 
+/// The `chat-*` type of a saved chat that its first bytes name (ADDON-039).
+fn chat_type(bytes: &[u8]) -> Option<String> {
+    // a cut in the middle of a character is harmless: only the front matter is read for the type
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]);
+    crate::publish_rules::rules::note_type(&head).filter(|t| t.starts_with("chat-"))
+}
+
 /// The files that a private note of the vault links (ADDON-036): a note in one of the private `folders`, or of a private
 /// type. The link index (`Vault::linked_by`) decides, so the file may lie anywhere (`z_media/`, `addons/shared/`).
 fn private_links(vault: &Path, folders: &[String]) -> std::collections::BTreeSet<PathBuf> {
@@ -124,7 +131,7 @@ fn in_any_folder(path: &str, folders: &[String]) -> bool {
 
 /// Why `path` looks like personal data, or None. **The one place of the personal-data check:** the folders, the note types of
 /// SITE-056 and the check of #835 (what the text of a note says, `personal_data::scan_files`, SYNC-092).
-fn classify(git: &Git, vault: &Path, folders: &[String], path: &str, blob: &str, committed: bool) -> Option<Why> {
+fn classify(git: &Git, vault: &Path, folders: &[String], addons: &str, path: &str, blob: &str, committed: bool) -> Option<Why> {
     if let Some(f) = folders.iter().find(|f| in_folder(path, f)) {
         return Some(Why::Folder(f.clone()));
     }
@@ -139,7 +146,9 @@ fn classify(git: &Git, vault: &Path, folders: &[String], path: &str, blob: &str,
         std::io::Read::read_to_end(&mut std::io::Read::take(crate::fsutil::open_read(vault.join(path)).ok()?, MAX_SCAN), &mut buf).ok()?;
         buf
     };
-    if let Some(t) = private_type(&bytes) {
+    // (the folders were looked at first: a chat note that gets here lies outside them, in a vault not moved yet, ADDON-039; one below
+    // the addons folder whose rule the person turned off is synced on purpose, CHAT-443, CHAT-448, so only the private types hold it there)
+    if let Some(t) = private_type(&bytes).or_else(|| chat_type(&bytes).filter(|_| !in_folder(path, addons))) {
         return Some(Why::Kind(t));
     }
     // the check of #835 (SITE-090, ZAM-082): what the text says, locally; the first finding is named by kind and line
@@ -187,11 +196,15 @@ pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[(String, S
     let checked = Checked::load(vault);
     // the link index is read once, and only when a file that is no note is in the push (a media file a private note links, ADDON-036)
     let links = std::cell::OnceCell::new();
+    // the vault's addons folder, read once and only when a note is looked at (ADDON-039)
+    let addons = std::cell::OnceCell::new();
+    let addons_folder =
+        || -> String { addons.get_or_init(|| crate::addons::path::check_addons_name(&crate::vault_state::VaultData::load(vault).0.settings.addons_folder).map(|p| crate::vault::rel_to_string(p.as_path())).unwrap_or_default()).clone() };
     let linked = |p: &str| !p.to_ascii_lowercase().ends_with(".md") && links.get_or_init(|| private_links(vault, folders)).contains(Path::new(p));
     files
         .iter()
         .filter(|(p, b)| !checked.has(p, b))
-        .filter_map(|(p, b)| classify(git, vault, folders, p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).map(|why| Finding { path: p.clone(), blob: b.clone(), why, committed }))
+        .filter_map(|(p, b)| classify(git, vault, folders, &addons_folder(), p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).map(|why| Finding { path: p.clone(), blob: b.clone(), why, committed }))
         .collect()
 }
 

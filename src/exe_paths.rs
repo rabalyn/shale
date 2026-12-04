@@ -5,9 +5,14 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-/// `PATH` with `dir` in front.
+/// `PATH` with `dir` in front, and without its empty and relative entries (SEC-083).
 pub fn path_with(dir: &Path) -> OsString {
-    let old = std::env::var_os("PATH").unwrap_or_default();
+    path_with_in(dir, &std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// [`path_with`] for the `PATH` value `old`.
+pub(crate) fn path_with_in(dir: &Path, old: &OsStr) -> OsString {
+    let old = crate::program::clean_path(old);
     let all = std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&old));
     std::env::join_paths(all).unwrap_or(old)
 }

@@ -14,7 +14,7 @@
 
 use crate::connect::Grant;
 use crate::http_redirect::{self, HttpError};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::process::Stdio;
 use zeroize::{Zeroize, Zeroizing};
@@ -275,6 +275,10 @@ pub struct BytesResponse {
     pub date: Option<String>,
     /// the `Retry-After` header of the answer, when it holds no control character
     pub retry_after: Option<String>,
+    /// the `XWiki-Form-Token` header of the answer (XWIKI-049), when it holds no control character
+    pub form_token: Option<String>,
+    /// the `XWiki-User` header of the answer: the signed-in user, absent for a guest (XWIKI-050)
+    pub xwiki_user: Option<String>,
 }
 
 /// One HTTP request with any headers and a binary answer of at most `max_bytes` (bigger answers
@@ -285,6 +289,13 @@ pub struct BytesResponse {
 pub fn request_bytes(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64) -> Result<BytesResponse, String> {
     let grant = own_grant(url)?;
     Ok(request_bytes_granted(method, url, headers, body, acct, max_bytes, &grant)?)
+}
+
+/// Like [`request_bytes`], but a redirect is not followed: the answer is the `3xx` itself (the XWiki session cookie login, XWIKI-047:
+/// a redirect of a REST call is a sign-in page).
+pub fn request_bytes_nofollow(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account, max_bytes: u64) -> Result<BytesResponse, String> {
+    let grant = own_grant(url)?;
+    Ok(request_bytes_opts(method, url, headers, body, acct, max_bytes, How { follow: false, upload: None, grant: &grant })?)
 }
 
 /// Like [`request_bytes`] with the hosts of `grant` (the account's own server and the hosts a redirect may go to) and a
@@ -298,10 +309,10 @@ fn own_grant(url: &str) -> Result<Grant, String> {
     Grant::new().own_url(url)
 }
 
-/// Whether a header line carries a login (`Authorization`, `Cookie`, `Proxy-Authorization`): it goes only to the own server.
+/// Whether a header line carries a login (`Authorization`, `Cookie`, `Proxy-Authorization`, the XWiki form token): it goes only to the own server.
 fn is_login_header(line: &str) -> bool {
     let name = line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
-    matches!(name.as_str(), "authorization" | "cookie" | "proxy-authorization")
+    matches!(name.as_str(), "authorization" | "cookie" | "proxy-authorization" | "xwiki-form-token")
 }
 
 /// Like [`request_bytes`] for an address that another person supplied (a picture of a post, the host of a `did:web`
@@ -343,6 +354,11 @@ fn curl_plain(s: &str) -> bool {
 /// Like [`request_bytes`] with a file as the body (SOC-053). The path must be one Shale made (no
 /// `"`, `;`, `,` or control character in it; a backslash is a normal part of a Windows path). Uploads may take longer than other requests.
 pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload, acct: &Account, max_bytes: u64) -> Result<BytesResponse, String> {
+    request_upload_opts(method, url, headers, upload, acct, max_bytes, true)
+}
+
+/// Like [`request_upload`]; `follow` = false follows no redirect: the answer is the `3xx` itself (XWIKI-047).
+pub fn request_upload_opts(method: &str, url: &str, headers: &[&str], upload: Upload, acct: &Account, max_bytes: u64, follow: bool) -> Result<BytesResponse, String> {
     let (path, mime) = match upload {
         Upload::Raw { path } => (path, ""),
         Upload::Form { path, mime, .. } => (path, mime),
@@ -352,7 +368,7 @@ pub fn request_upload(method: &str, url: &str, headers: &[&str], upload: Upload,
         return Err("the file cannot be sent (its name or type has special characters)".into());
     }
     let grant = own_grant(url)?;
-    Ok(request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow: true, upload: Some(upload), grant: &grant })?)
+    Ok(request_bytes_opts(method, url, headers, "", acct, max_bytes, How { follow, upload: Some(upload), grant: &grant })?)
 }
 
 /// The curl command of a request: its arguments hold no user name, password, header or body (they
@@ -466,7 +482,7 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     let mut child = curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
     child.stdin.take().unwrap().write_all(cfg.as_bytes()).map_err(|e| e.to_string())?;
     drop(cfg);
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let out = finish_capped(child, max_bytes)?;
     // curl failed: whatever status line was parsed (the last 302 of a redirect loop, the 200 of an answer
     // cut short) is not an answer, so the person gets the reason in words (CAL-030)
     match out.status.code() {
@@ -503,7 +519,65 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     // curl followed nothing: the answer is the one of `url`
     let location = last_header(&head, "location").filter(|l| !l.is_empty() && !has_control(l));
     let plain_header = |name: &str| last_header(&head, name).filter(|v| !v.is_empty() && !has_control(v));
-    Ok((BytesResponse { status, body, url: url.to_string(), etag: clean_etag(&etag), content_type, date: plain_header("date"), retry_after: plain_header("retry-after") }, location))
+    Ok((
+        BytesResponse {
+            status,
+            body,
+            url: url.to_string(),
+            etag: clean_etag(&etag),
+            content_type,
+            date: plain_header("date"),
+            retry_after: plain_header("retry-after"),
+            form_token: plain_header("xwiki-form-token"),
+            xwiki_user: plain_header("xwiki-user"),
+        },
+        location,
+    ))
+}
+
+/// Room beyond the body for curl's header lines and the write-out mark in what it prints.
+const OUTPUT_ROOM: u64 = 1 << 20;
+/// The most of curl's error output that is kept; the rest is read and dropped so curl never blocks on it.
+const MAX_STDERR: u64 = 64 << 10;
+
+/// Read at most `cap` bytes of `from`; the flag says that there was more (SEC-059).
+fn read_capped(from: impl Read, cap: u64) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut buf = Vec::new();
+    from.take(cap.saturating_add(1)).read_to_end(&mut buf)?;
+    let over = buf.len() as u64 > cap;
+    if over {
+        buf.truncate(usize::try_from(cap).unwrap_or(usize::MAX));
+    }
+    Ok((buf, over))
+}
+
+/// Like `wait_with_output`, but what curl prints is read through a cap of `max_bytes` and room for the headers: `--max-filesize`
+/// does not hold for an answer with no length, so past the cap curl is killed and the answer is too big (SEC-059).
+fn finish_capped(mut child: std::process::Child, max_bytes: u64) -> Result<std::process::Output, String> {
+    let stderr = child.stderr.take();
+    let errors = std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        if let Some(mut e) = stderr {
+            let _ = (&mut e).take(MAX_STDERR).read_to_end(&mut kept);
+            let _ = std::io::copy(&mut e, &mut std::io::sink());
+        }
+        kept
+    });
+    let Some(stdout) = child.stdout.take() else {
+        return Err("curl has no output".into());
+    };
+    let read = read_capped(stdout, max_bytes.saturating_add(OUTPUT_ROOM));
+    if !matches!(read, Ok((_, false))) {
+        // too much, or unreadable: curl is stopped, and so is waiting for it
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|e| e.to_string());
+    let stderr = errors.join().unwrap_or_default();
+    let (stdout, over) = read.map_err(|e| e.to_string())?;
+    if over {
+        return Err(too_big(max_bytes));
+    }
+    Ok(std::process::Output { status: status?, stdout, stderr })
 }
 
 /// The words for a curl exit code other than 0 (CAL-030). Unknown codes say the number, so a report can name it.
@@ -690,7 +764,7 @@ pub(crate) mod tests {
         assert_eq!(s, "\"a\\\"b:c\\\\d\\r\\n\\te\"");
     }
 
-    // spec: SEC-002, SEC-051
+    // spec: SEC-002, SEC-051, XWIKI-047
     #[test]
     fn the_curl_command_has_no_secret_in_it_and_ignores_the_curlrc() {
         let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", (None, crate::sandbox::Target::Public), None);
@@ -700,7 +774,7 @@ pub(crate) mod tests {
         assert!(q == 0 || args[q - 1] == "curl" || std::path::Path::new(&args[q - 1]).file_name().is_some_and(|n| n == "curl"), "-q is the first argument of curl: {args:?}");
         let k = args.iter().position(|a| a == "-K").expect("the configuration is read with -K");
         assert_eq!(args[k + 1], "-", "{args:?}");
-        for banned in ["--user", "-u", "--data", "-d", "--data-binary", "-H", "--header", "--form", "-F"] {
+        for banned in ["--user", "-u", "--data", "-d", "--data-binary", "-H", "--header", "--form", "-F", "-b", "--cookie"] {
             assert!(!args.iter().any(|a| a == banned), "{banned} is on the command line: {args:?}");
         }
         // nothing but fixed words, numbers and the method and address is on the line
@@ -971,6 +1045,17 @@ pub(crate) mod tests {
         assert!(request_upload("POST", &format!("{base}/form"), &hs, odd_mime, &nobody, 1000).is_err());
     }
 
+    // spec: SEC-059
+    #[test]
+    fn sec_059_curls_output_is_read_through_a_cap_and_an_endless_one_is_too_big() {
+        let (buf, over) = read_capped(std::io::repeat(b'x'), 1000).unwrap();
+        assert!(over && buf.len() == 1000);
+        let (buf, over) = read_capped(&b"abc"[..], 1000).unwrap();
+        assert!(!over && buf == b"abc");
+        let (buf, over) = read_capped(&[7u8; 1000][..], 1000).unwrap();
+        assert!(!over && buf.len() == 1000, "an answer exactly at the cap is not over it");
+    }
+
     // spec: SEC-026
     #[test]
     fn a_windows_path_is_plain_for_curl_and_quoted_in_its_config_and_curl_syntax_is_not() {
@@ -1048,7 +1133,16 @@ pub(crate) mod tests {
         Grant::new().own(&a.host, &[a.port]).extra(&b.host, &[b.port])
     }
 
-    // spec: SEC-051, SEC-066
+    // spec: XWIKI-047
+    #[test]
+    fn xwiki_047_the_cookie_and_the_form_token_are_login_headers_that_stay_with_the_own_server() {
+        for line in ["Cookie: JSESSIONID=x", "cookie:a=b", "XWiki-Form-Token: t", "Authorization: Basic x"] {
+            assert!(is_login_header(line), "{line}");
+        }
+        assert!(!is_login_header("Accept: application/xml") && !is_login_header("Content-Type: application/xml"));
+    }
+
+    // spec: SEC-051, SEC-066, XWIKI-047
     #[test]
     fn sec_051_a_redirect_is_checked_before_it_is_followed_and_never_takes_the_password_to_another_server() {
         if !has_curl() {
