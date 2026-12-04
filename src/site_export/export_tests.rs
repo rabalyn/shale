@@ -1042,3 +1042,38 @@ fn addon_019_everything_below_the_addons_folder_is_private_and_a_note_taken_out_
     f.file("Quellen/Mail/Ok.md", "---\npublish: true\n---\nx\n");
     assert!(written_notes(&f.export()).contains(&"Quellen/Mail/Ok.md"));
 }
+
+// spec: ADDON-036, SITE-056
+#[test]
+fn addon_036_a_file_that_a_private_note_links_is_not_published_with_a_public_note_unless_the_private_note_is_too() {
+    let files = [("Note.md", "see [the spec](z_media/spec.pdf) and ![[z_media/public.pdf]]\n"), ("addons/Zammad/Ticket 1.md", "---\ntype: zammad-ticket\n---\nattached ![[z_media/spec.pdf]]\n")];
+    let f = Fixture::with("a036", "\"all_notes\": true", &files);
+    f.bytes("z_media/spec.pdf", b"ticket attachment");
+    f.bytes("z_media/public.pdf", b"public file");
+    let e = f.export();
+    assert_eq!(written_notes(&e), ["Note.md"]);
+    assert_eq!(e.media, ["static/media/files/z_media/public.pdf"], "the shared file is private, wherever it lies");
+    assert!(!everything(&e).contains("ticket attachment") && !everything(&e).contains("spec.pdf)"), "no copy and no link to it");
+    assert!(e.warnings.iter().any(|w| w.contains("z_media/spec.pdf") && w.contains("a private note links it")), "{:?}", e.warnings);
+    // a file that no private note links is published as before, and ticking the kind publishes the ticket with its file
+    let f = Fixture::with("a036b", "\"all_notes\": true, \"private_types\": [\"zammad-ticket\"]", &files);
+    f.bytes("z_media/spec.pdf", b"ticket attachment");
+    f.bytes("z_media/public.pdf", b"public file");
+    let e = f.export();
+    let mut media = e.media.clone();
+    media.sort();
+    assert_eq!(media, ["static/media/files/z_media/public.pdf", "static/media/files/z_media/spec.pdf"]);
+}
+
+// spec: SITE-097
+#[test]
+fn site_097_publishing_copies_the_files_a_note_links_also_when_they_lie_outside_its_folder() {
+    let f = Fixture::with("s097", "\"all_notes\": true", &[("Docs/Note.md", "![[z_media/2026/12/a.pdf]] [[addons/shared/b.png]] [c](../Other/files/c.pdf)\n"), ("Other/Elsewhere.md", "![[addons/shared/b.png]]\n")]);
+    for n in ["z_media/2026/12/a.pdf", "addons/shared/b.png", "Other/files/c.pdf", "z_media/unlinked.pdf"] {
+        f.bytes(n, b"data");
+    }
+    let e = f.export();
+    let mut media = e.media.clone();
+    media.sort();
+    assert_eq!(media, ["static/media/files/Other/files/c.pdf", "static/media/files/addons/shared/b.png", "static/media/files/z_media/2026/12/a.pdf"], "each file once, the unlinked one not at all");
+}

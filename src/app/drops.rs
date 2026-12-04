@@ -375,14 +375,14 @@ impl ShaleApp {
                         }
                     }
                 }
-                let import::Imported { notes: made, files, linked, errors, touched } = import::import(v, &d.items, &opts);
+                let import::Imported { notes: made, files, linked, reused, errors, touched } = import::import(v, &d.items, &opts);
                 // the open buffers of the neighbours show the line that was written
                 for c in &touched {
                     if let (Some(doc), Some(n)) = (self.notes.get_mut(c), v.notes.get(c)) {
                         doc.reload(n.text.clone(), n.unreadable.clone());
                     }
                 }
-                if made.is_empty() && files.is_empty() && linked.is_empty() {
+                if made.is_empty() && files.is_empty() && linked.is_empty() && reused.is_empty() {
                     d.error = Some(if errors.is_empty() { "Nothing was imported.".into() } else { errors.join("\n") });
                     d.forget_conversions();
                     return false;
@@ -392,7 +392,7 @@ impl ShaleApp {
                 self.clip_dialog_done(&d.items);
                 if d.link_on {
                     if let Some(note) = d.link_into.clone() {
-                        self.add_links(&note, &made, &files, &linked);
+                        self.add_links(&note, &made, &files, &linked, &reused);
                     }
                 }
                 // remember the folder and tags for next time
@@ -439,9 +439,14 @@ impl ShaleApp {
                     1 => "Linked 1 file where it is".to_string(),
                     n => format!("Linked {n} files where they are"),
                 };
-                self.toast([note_text, file_text, linked_text].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". "));
+                let reused_text = match reused.len() {
+                    0 => String::new(),
+                    1 => "Linked 1 file the vault has already".to_string(),
+                    n => format!("Linked {n} files the vault has already"),
+                };
+                self.toast([note_text, file_text, linked_text, reused_text].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". "));
                 // two or more results: a window says what was made (IMP-056); else the one is opened
-                let summary = made.len() + files.len() + linked.len() >= 2;
+                let summary = made.len() + files.len() + linked.len() + reused.len() >= 2;
                 let mut errors = errors;
                 if !summary {
                     for e in errors.drain(..) {
@@ -480,10 +485,12 @@ impl ShaleApp {
     /// Add "- [[note]]" lines for the new notes and "- ![[file]]" / "- [[file]]" lines for the saved
     /// media files, and a line with the link of each file that stays where it is, at the end of
     /// `note` (also when it is open).
-    fn add_links(&mut self, note: &Path, made: &[PathBuf], files: &[PathBuf], linked: &[import::Linked]) {
+    fn add_links(&mut self, note: &Path, made: &[PathBuf], files: &[PathBuf], linked: &[import::Linked], reused: &[import::Reused]) {
         let mut lines: String = made.iter().map(|m| format!("- [[{}]]\n", crate::markdown::strip_md_ext(&m.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))).collect();
         lines.extend(files.iter().map(|f| format!("- {}\n", crate::media::link_for(f))));
         lines.extend(linked.iter().map(|l| format!("- {}\n", l.link)));
+        // files the vault held already: linked with their own name as the text (IMP-103)
+        lines.extend(reused.iter().map(|r| format!("- {}\n", r.link)));
         let join = |text: &str| -> String {
             let mut t = text.to_string();
             if !t.is_empty() && !t.ends_with('\n') {

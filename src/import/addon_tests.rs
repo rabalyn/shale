@@ -242,3 +242,63 @@ fn addon_011_a_saved_file_is_never_a_note_or_a_name_clash_and_stays_below_its_fo
     assert_eq!(std::fs::read(d.join(&a)).unwrap(), b"1");
     assert_eq!(std::fs::read(d.join(&b)).unwrap(), b"2");
 }
+
+/// The bytes of a file of the vault above the 4 KiB limit of the index (IMP-106).
+fn big_bytes(seed: u8) -> Vec<u8> {
+    (0..6000u32).map(|i| (i as u8).wrapping_mul(seed.wrapping_mul(2).wrapping_add(1)).wrapping_add(seed)).collect()
+}
+
+// spec: IMP-102, IMP-103, ADDON-031
+#[test]
+fn imp_102_a_mail_attachment_whose_bytes_the_vault_holds_is_linked_with_its_own_name_and_not_stored_again() {
+    let (mut v, _d) = vault("dedup-mail");
+    let data = big_bytes(1);
+    let old = PathBuf::from("z_media/2026/11/261101_old.pdf");
+    std::fs::create_dir_all(v.root.join("z_media/2026/11")).unwrap();
+    std::fs::write(v.root.join(&old), &data).unwrap();
+    crate::media::dedup::record(&v.root, &old);
+    let mut item = mail_item();
+    if let Source::Email { mail, .. } = &mut item.source {
+        mail.attachments = vec![crate::mail::Attachment { name: "Bericht Q4.pdf".into(), data: data.clone(), ..Default::default() }];
+    }
+    item.att_on = vec![true];
+    let Imported { notes, errors, .. } = import(&mut v, &[item], &options(""));
+    assert!(errors.is_empty(), "{errors:?}");
+    let text = std::fs::read_to_string(v.root.join(&notes[0])).unwrap();
+    assert!(text.contains("- [[z_media/2026/11/261101_old.pdf|Bericht Q4.pdf]]"), "{text}");
+    let data_dir = files_below(&v.root.join("addons/Mail/data"));
+    assert!(data_dir.iter().all(|f| !f.ends_with("Bericht Q4.pdf")), "no copy in the mail's own folder: {data_dir:?}");
+    // another attachment of other bytes is stored as before (ADDON-011)
+    let mut other = mail_item();
+    if let Source::Email { mail, .. } = &mut other.source {
+        mail.attachments = vec![crate::mail::Attachment { name: "Plan.pdf".into(), data: big_bytes(2), ..Default::default() }];
+        mail.message_id = "<other@x>".into();
+        mail.subject = "Other".into();
+    }
+    other.att_on = vec![true];
+    let Imported { errors, .. } = import(&mut v, &[other], &options(""));
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(files_below(&v.root.join("addons/Mail/data")).iter().any(|f| f.ends_with("Plan.pdf")));
+}
+
+// spec: IMP-102, IMP-103, IMP-104
+#[test]
+fn imp_104_a_file_of_the_import_dialog_that_the_vault_holds_is_linked_with_its_name_and_a_new_one_keeps_the_naming() {
+    let (mut v, _d) = vault("dedup-dialog");
+    let src = test_dir::TestDir::new("import-dedup-dialog-src");
+    let data = big_bytes(3);
+    let pdf = src.join("Bericht Q4.pdf");
+    std::fs::write(&pdf, &data).unwrap();
+    let (items, _) = items_from_paths(std::slice::from_ref(&pdf));
+    let Imported { files, reused, errors, .. } = import(&mut v, &items, &options(""));
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(files.len(), 1, "the first file is new: {files:?}");
+    assert!(files[0].to_string_lossy().ends_with("_Bericht Q4.pdf") && files[0].starts_with("z_media"), "IMP-004's naming: {files:?}");
+    assert!(reused.is_empty());
+    let (items, _) = items_from_paths(std::slice::from_ref(&pdf));
+    let Imported { files, reused, errors, .. } = import(&mut v, &items, &options(""));
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(files.is_empty(), "{files:?}");
+    assert_eq!(reused.len(), 1);
+    assert!(reused[0].link.ends_with("|Bericht Q4.pdf]]") && reused[0].link.starts_with("[[z_media/"), "{}", reused[0].link);
+}

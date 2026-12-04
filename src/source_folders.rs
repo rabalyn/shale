@@ -48,6 +48,14 @@ pub struct SourceFolder {
     pub source: Source,
 }
 
+/// The folder of the files that a cleanup keeps for the notes that still link to them, `<addons folder>/shared` (ADDON-032): no
+/// source's folder (the name is reserved, ADDON-037), but Shale's own, so the data usage lists it and the ignore rule of the addons
+/// folder covers it (ADDON-037). `None` while the addons folder setting is not a usable name.
+pub fn shared_folder(vdata: &VaultData) -> Option<String> {
+    let addons = check_addons_name(&vdata.settings.addons_folder).ok()?;
+    Some(crate::vault::rel_to_string(&addons.as_path().join(crate::addons::shared::SHARED_DIR)))
+}
+
 /// The source folders of the vault `vdata` is the data of, from its settings and the global ones,
 /// in a fixed order, each folder once (the first source that names it wins). For every source
 /// the folder below the addons folder comes first, then the folder the setting names today
@@ -66,7 +74,9 @@ pub fn source_folders(vdata: &VaultData, config: &Config) -> Vec<SourceFolder> {
     // `value` is the setting: below the addons folder, and (`old`) as before until the move has run (ADDON-027)
     let moved = crate::addons::migrate::is_moved(&vdata.settings);
     let mut add = |value: &str, source: Source, old: bool| {
-        if let (Some(addons), Ok(sub)) = (&addons, check_relative(value)) {
+        // (`shared` is reserved below the addons folder, ADDON-037: it is no source's)
+        let sub = check_relative(value).ok().filter(|s| !s.as_path().components().next().is_some_and(|c| c.as_os_str().eq_ignore_ascii_case(crate::addons::shared::SHARED_DIR)));
+        if let (Some(addons), Some(sub)) = (&addons, sub) {
             push(format!("{addons}/{}", crate::vault::rel_to_string(sub.as_path())), source);
         }
         if let Some(folder) = clean_folder(value).filter(|_| old && !moved) {

@@ -59,6 +59,9 @@ pub struct AccountRt {
     /// the rooms whose notification mode was asked to change (CHAT-530), with the mode asked for: "Saving…" until the
     /// list of rooms reports it
     pub notify_saving: HashMap<String, NotifyMode>,
+    /// the rooms whose favourite mark was asked to change (CHAT-543), with what was asked for: "Saving…" until the list of rooms
+    /// reports the tag
+    pub favourite_saving: HashMap<String, bool>,
     /// the account's client is being built again because `chat_exclude_insecure_devices` changed (CHAT-516), since this time of
     /// the window's clock: a task of the busy registry until the client says it is done (CHAT-529)
     pub rebuilding: Option<f64>,
@@ -600,7 +603,7 @@ impl ChatState {
             Err(e) => (None, Some(e)),
         };
         let info = AccountInfo { display_name: entry.display_name.clone(), ..Default::default() };
-        self.accounts.push(AccountRt { entry, source, problem, info, trust: Default::default(), rooms: RoomList::default(), timelines: HashMap::new(), notify_saving: HashMap::new(), rebuilding: None });
+        self.accounts.push(AccountRt { entry, source, problem, info, trust: Default::default(), rooms: RoomList::default(), timelines: HashMap::new(), notify_saving: HashMap::new(), favourite_saving: HashMap::new(), rebuilding: None });
     }
 
     /// Collect what the sources delivered and apply it. True when anything came.
@@ -619,6 +622,13 @@ impl ChatState {
                         // the subscription reports the mode: the change is done (a room that is gone is not waited for)
                         let rooms = &a.rooms;
                         a.notify_saving.retain(|room, mode| rooms.get(room).is_some_and(|r| r.notify != *mode));
+                        // the same for the favourite tag (CHAT-543)
+                        a.favourite_saving.retain(|room, on| rooms.get(room).is_some_and(|r| r.favourite != *on));
+                    }
+                    ChatUpdate::FavouriteFailed { room, why } => {
+                        a.favourite_saving.remove(&room);
+                        let name = a.rooms.get(&room).map_or(room, |r| r.name.clone());
+                        self.messages.push(format!("{}: {name} was not changed in your favourites. {why}", a.entry.user_id));
                     }
                     ChatUpdate::NotifyModeFailed { room, why } => {
                         a.notify_saving.remove(&room);
@@ -745,6 +755,17 @@ impl ChatState {
         }
         a.notify_saving.insert(room.into(), mode);
         a.send(ChatCommand::SetNotifyMode { room: room.into(), mode });
+    }
+
+    /// Mark a room as a favourite or take the mark off (CHAT-543): the room says "Saving…" until the list of rooms reports the
+    /// tag. What the room is already, a room that is being saved, a space and a room that is not there ask for nothing.
+    pub fn set_favourite(&mut self, account: &str, room: &str, on: bool) {
+        let Some(a) = self.account_mut(account) else { return };
+        if a.favourite_saving.contains_key(room) || a.rooms.get(room).is_none_or(|r| r.favourite == on || r.kind == RoomKind::Space) {
+            return;
+        }
+        a.favourite_saving.insert(room.into(), on);
+        a.send(ChatCommand::SetFavourite { room: room.into(), on });
     }
 
     /// Open a dialog of an account's trust (CHAT-301, CHAT-305): the list of the account's devices is asked for too.
@@ -1188,5 +1209,45 @@ mod tests {
         script.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![])]));
         st.poll();
         assert!(st.accounts[0].notify_saving.is_empty());
+    }
+
+    // spec: CHAT-543
+    #[test]
+    fn chat_543_a_room_is_saving_until_the_list_reports_the_tag_and_a_failure_changes_nothing() {
+        let (mut st, script) = state_with("ada");
+        let account = st.accounts[0].entry.id.clone();
+        let dev = room("!a", "Dev", RoomKind::Room, 1);
+        script.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![dev.clone(), room("!s", "Space", RoomKind::Space, 1)])]));
+        st.poll();
+        // what the room is already, a room that is not there and a space: nothing is asked
+        st.set_favourite(&account, "!a", false);
+        st.set_favourite(&account, "!gone", true);
+        st.set_favourite(&account, "!s", true);
+        assert!(script.commands().is_empty() && st.accounts[0].favourite_saving.is_empty());
+        st.set_favourite(&account, "!a", true);
+        st.set_favourite(&account, "!a", false);
+        assert_eq!(script.commands(), [ChatCommand::SetFavourite { room: "!a".into(), on: true }], "one change at a time");
+        // a list that still has the old tag (another change of the room) does not end it
+        script.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(RoomSummary { unread: 2, ..dev.clone() })]));
+        st.poll();
+        assert_eq!(st.accounts[0].favourite_saving.get("!a"), Some(&true));
+        assert_eq!(st.accounts[0].rooms.get("!a").map(|r| r.favourite), Some(false), "the room moves from the server's truth, not from the click");
+        script.push(ChatUpdate::Rooms(vec![RoomDiff::Upsert(RoomSummary { favourite: true, ..dev.clone() })]));
+        st.poll();
+        assert!(st.accounts[0].favourite_saving.is_empty(), "the subscription reported the tag");
+        assert_eq!(st.accounts[0].rooms.get("!a").map(|r| r.favourite), Some(true));
+        // a failure: the tag stays, the waiting ends, the person is told why
+        st.set_favourite(&account, "!a", false);
+        assert!(st.accounts[0].favourite_saving.contains_key("!a"));
+        script.push(ChatUpdate::FavouriteFailed { room: "!a".into(), why: "The server said no.".into() });
+        st.poll();
+        assert!(st.accounts[0].favourite_saving.is_empty());
+        assert_eq!(st.accounts[0].rooms.get("!a").map(|r| r.favourite), Some(true));
+        assert_eq!(st.messages, ["@ada:x: Dev was not changed in your favourites. The server said no."]);
+        // a room that vanishes while it saves is not waited for
+        st.set_favourite(&account, "!a", false);
+        script.push(ChatUpdate::Rooms(vec![RoomDiff::Reset(vec![])]));
+        st.poll();
+        assert!(st.accounts[0].favourite_saving.is_empty());
     }
 }

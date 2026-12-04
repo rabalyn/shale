@@ -41,6 +41,7 @@ fn ext_045_the_caches_are_registered_from_inside_the_binary_under_core_keys_in_t
             "shale/zammad_tickets",
             "shale/zammad_state",
             "shale/mermaid_fonts",
+            "shale/media_hashes",
         ]
     );
     let consts = [
@@ -57,6 +58,7 @@ fn ext_045_the_caches_are_registered_from_inside_the_binary_under_core_keys_in_t
         CacheId::ZAMMAD_TICKETS,
         CacheId::ZAMMAD_STATE,
         CacheId::MERMAID_FONTS,
+        CacheId::MEDIA_HASHES,
     ];
     assert_eq!(CacheId::all(), consts);
     assert_eq!(CacheId::of_key(&Key::core("mail_index").unwrap()), Some(CacheId::MAIL_INDEX));

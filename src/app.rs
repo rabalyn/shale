@@ -230,6 +230,7 @@ mod include_books_tests;
 mod lfs_convert;
 mod link_preview;
 mod mail;
+mod media_index;
 mod outside_copy;
 mod property_edit;
 #[cfg(test)]
@@ -240,6 +241,9 @@ mod remote;
 mod remote_tests;
 #[cfg(test)]
 mod script_check_tests;
+mod shared_edit;
+#[cfg(test)]
+mod shared_edit_tests;
 mod trash_ui;
 pub(crate) use outside_copy::OUTSIDE_COPY;
 mod chat;
@@ -660,6 +664,8 @@ pub struct ShaleApp {
     pub status: crate::editor_cache::StatusCache,
     /// backlinks, unlinked mentions and tasks of the vault, kept while it does not change (PERF-001)
     pub vault_cache: crate::vault_cache::VaultCache,
+    /// the question before a file that several notes link to is changed (VAULT-063 to VAULT-066)
+    pub shared_edit: shared_edit::SharedEdit,
     /// the calendar views, the jobs of their popups and the default calendar for new events
     pub cal: crate::calendar::ui::CalendarUi,
     /// the feed view (Mastodon / Bluesky)
@@ -689,6 +695,8 @@ pub struct ShaleApp {
     pub usage: crate::data_usage::DataUsage,
     /// the files of a note's outside links being copied into the vault (MEDIA-021)
     pub(crate) outside_copy: Option<outside_copy::OutsideCopy>,
+    /// the read of the vault's media into the hash index (IMP-100)
+    pub(crate) media_index: media_index::MediaIndex,
     /// the import of the web clipper's spool (CLIP-009, CLIP-067)
     pub(crate) clip_import: clip_import::ClipImport,
     /// outside files a click is opening, in background jobs (MEDIA-017, MEDIA-024)
@@ -1060,6 +1068,7 @@ impl ShaleApp {
             mail: crate::mail::ui::MailView::new(mail_root),
             status: Default::default(),
             vault_cache: Default::default(),
+            shared_edit: Default::default(),
             cal: crate::calendar::ui::CalendarUi::new(),
             social: {
                 let mut s = crate::social::state::SocialState::new(social_dir);
@@ -1103,6 +1112,7 @@ impl ShaleApp {
             link_preview: Default::default(),
             usage: crate::data_usage::DataUsage::new(places),
             outside_copy: None,
+            media_index: Default::default(),
             clip_import: clip_import::ClipImport::new(),
             outside_opens: Vec::new(),
             busy: Default::default(),
@@ -2203,6 +2213,13 @@ impl ShaleApp {
 
     /// Like [`ShaleApp::save_note`], for an open drawing.
     pub fn save_drawing(&mut self, rel: &Path) {
+        if !self.drawings.get(rel).is_some_and(|d| d.dirty) {
+            return;
+        }
+        // a drawing that several notes link to is not written before the question is answered (VAULT-063)
+        if !self.guard_shared_edit(rel) {
+            return;
+        }
         let (Some(v), Some(d)) = (self.vault.as_mut(), self.drawings.get_mut(rel)) else { return };
         if !d.dirty {
             return;
@@ -4109,6 +4126,7 @@ impl ShaleApp {
         let ctx = ui.ctx().clone();
         self.media_tick(&ctx);
         self.outside_copy_tick();
+        self.media_index_tick(&ctx);
         self.clip_import_tick(&ctx);
         self.outside_open_tick();
         self.tex.poll(&ctx);

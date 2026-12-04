@@ -39,7 +39,7 @@ fn link_in_text(text: &str) -> Option<ElementLink> {
     crate::lists::find_web_links(text).into_iter().next().map(|w| ElementLink::Url(w.url))
 }
 
-/// Where `e` links to: its Excalidraw `link` field, else a link in its text (a shape or arrow: its label).
+/// Where `e` links to: its Excalidraw `link` field, else a link in its text (a shape, line or arrow: its label).
 /// Labels themselves have no link of their own; their shape carries it.
 pub fn element_link(scene: &Scene, e: &Element) -> Option<ElementLink> {
     if let Some(l) = e.extra.get("link").and_then(Value::as_str).map(str::trim).filter(|l| !l.is_empty()) {
@@ -290,15 +290,19 @@ mod tests {
 
     // spec: DRAW-021
     #[test]
-    fn an_arrow_links_through_its_label() {
+    fn lines_and_arrows_link_through_their_labels() {
         let s = scene_with(
             r#"{"id":"a","type":"arrow","x":0,"y":0,"width":100,"height":0,"points":[[0,0],[100,0]],"boundElements":[{"id":"al","type":"text"}]},
                {"id":"al","type":"text","x":10,"y":-10,"text":"see [[Plan]]","containerId":"a"},
-               {"id":"b","type":"line","x":0,"y":50,"width":100,"height":0,"points":[[0,0],[100,0]]}"#,
+               {"id":"b","type":"line","x":0,"y":50,"width":100,"height":0,"points":[[0,0],[100,0]],"boundElements":[{"id":"bl","type":"text"}]},
+               {"id":"bl","type":"text","x":10,"y":40,"text":"see [[Other]]","containerId":"b"},
+               {"id":"c","type":"line","x":0,"y":90,"width":100,"height":0,"points":[[0,0],[100,0]]}"#,
         );
         let link = |id: &str| element_link(&s, s.elements.iter().find(|e| e.id == id).unwrap());
         assert_eq!(link("a"), Some(ElementLink::Note { target: "Plan".into(), heading: None }));
         assert_eq!(link("al"), None);
-        assert_eq!(link("b"), None);
+        assert_eq!(link("b"), Some(ElementLink::Note { target: "Other".into(), heading: None }));
+        assert_eq!(link("bl"), None);
+        assert_eq!(link("c"), None);
     }
 }

@@ -221,7 +221,9 @@ fn starts_with_heading(body: &str, title: &str) -> bool {
 pub fn render_body(root: &Path, clip: &Clip, media_dir: &Path) -> Result<(String, Vec<PathBuf>), Cannot> {
     // the images: each of the page's addresses is its picture, or a link (CLIP-048)
     let mut used = 0;
-    let mut made: HashMap<&str, Option<PathBuf>> = HashMap::new();
+    // the picture of each address: its path, and whether the vault held it already (CLIP-090)
+    let mut made: HashMap<&str, Option<(PathBuf, bool)>> = HashMap::new();
+    let style = crate::media::dedup::LinkStyle::of(root);
     let mut images: Vec<PathBuf> = Vec::new();
     for image in &clip.images {
         if made.contains_key(image.src.as_str()) {
@@ -234,28 +236,37 @@ pub fn render_body(root: &Path, clip: &Clip, media_dir: &Path) -> Result<(String
                 continue;
             }
         };
-        let rel = media_dir.join(&stored.name);
-        let full = root.join(&rel);
-        std::fs::create_dir_all(full.parent().unwrap_or(root))?;
-        match crate::fsutil::create_new(&full, &stored.bytes) {
-            Ok(()) => {}
-            // the same picture is one file (CLIP-046)
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e.into()),
-        }
-        if !images.contains(&rel) {
+        // the bytes anywhere in the vault are linked, not written again; a new picture goes to the clip's own folder (CLIP-090, CLIP-091)
+        let own = media_dir.join(&stored.name);
+        let put = crate::media::dedup::store(root, &stored.bytes, || {
+            let full = root.join(&own);
+            std::fs::create_dir_all(full.parent().unwrap_or(root))?;
+            match crate::fsutil::create_new(&full, &stored.bytes) {
+                Ok(()) => {}
+                // the same picture is one file (CLIP-046)
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+            Ok(own.clone())
+        })?;
+        let reused = matches!(put, crate::media::dedup::Stored::Reused(_));
+        let rel = put.rel().to_path_buf();
+        if !reused && !images.contains(&rel) {
             images.push(rel.clone());
         }
-        made.insert(&image.src, Some(rel));
+        made.insert(&image.src, Some((rel, reused)));
     }
 
     let mut sink = |src: &str, alt: &str, _title: &str, size: Option<(u32, u32)>| match made.get(src) {
-        Some(Some(rel)) => {
+        Some(Some((rel, reused))) => {
             let words = caption(alt);
             let path = crate::vault::rel_to_string(rel);
             // CLIP-083: a small picture keeps the size the page drew it at; the size form of Obsidian has no room for words
             if let Some((w, h)) = size.filter(|&(w, h)| w <= SMALL_WIDTH && h <= SMALL_HEIGHT) {
                 format!("![[{path}|{w}x{h}]]")
+            } else if *reused {
+                // CLIP-092: the picture's alt text is the text of the link, in the vault's link style
+                style.link(rel, &words, true, None)
             } else if words.is_empty() {
                 format!("![[{path}]]")
             } else {
@@ -265,6 +276,8 @@ pub fn render_body(root: &Path, clip: &Clip, media_dir: &Path) -> Result<(String
         _ => image_link(src, alt),
     };
     let body = to_markdown(&clip.html, &mut sink);
+    // the index is written once the pictures are (IMP-100)
+    let _ = crate::media::dedup::flush(root);
     Ok((body, images))
 }
 

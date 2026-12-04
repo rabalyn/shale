@@ -211,3 +211,21 @@ fn addon_007_a_link_that_leads_nowhere_is_refused() {
     // on Windows a junction to a removed folder may still be listed; either way it is no folder to write into
     assert!(addon_path(&d, "addons", "Chat archive folder", "Chat").is_err());
 }
+
+// spec: ADDON-037, ADDON-007
+#[test]
+fn addon_037_shared_is_reserved_below_the_addons_folder_in_every_spelling_and_through_a_link() {
+    let d = vault("addon-path-shared");
+    for value in ["shared", "Shared", "SHARED/Mail", "shared/data"] {
+        let e = addon_path(&d, "addons", "Mail import folder", value).unwrap_err();
+        assert_eq!((e.what.as_str(), e.why), ("Mail import folder", Refusal::Reserved("shared")), "{value}");
+    }
+    // a name that only starts with it, and `shared` deeper down, are ordinary folders
+    assert!(addon_path(&d, "addons", "Mail import folder", "sharedmail").is_ok());
+    assert!(addon_path(&d, "addons", "Mail import folder", "Mail/shared").is_ok());
+    // a link below the addons folder that leads into `shared/` is no way round the name
+    fs::create_dir_all(d.join("addons/shared")).unwrap();
+    if link_dir(&d.join("addons/shared"), &d.join("addons/Alias")) {
+        assert_eq!(addon_path(&d, "addons", "Mail import folder", "Alias").unwrap_err().why, Refusal::Reserved("shared"));
+    }
+}
