@@ -1,6 +1,6 @@
 //! The command line of the Windows trampoline (SEC-060, ADR-0055): `shale --confine-exec [--write <folder>]…
 //! [--memory <bytes>] [--cpu <seconds>] -- <program> <arguments…>` for the low integrity level, and
-//! `shale --confine-exec --appcontainer [--net] [--grant <kind> <path>]… [--keep <folder>]… [--memory <bytes>] [--cpu <seconds>] --
+//! `shale --confine-exec --appcontainer [--net] [--grant <kind> <path>]… [--profile <name>] [--keep <folder>]… [--memory <bytes>] [--cpu <seconds>] --
 //! <program> <arguments…>` for the AppContainer (ADR-0055, SEC-B14: the permissions the container's SID gets, the folders
 //! whose permission stays (EXT-068), and whether it has the network). `std::process::Command` cannot start a program
 //! with a token of its own, so [`crate::program::confined`] starts Shale again with these arguments and the
@@ -21,6 +21,8 @@ pub struct Spec {
     pub write: Vec<PathBuf>,
     /// run in the AppContainer (and not at the low integrity level)
     pub appcontainer: bool,
+    /// the AppContainer profile to run in (`Shale.Addon.<id>` for an extension helper, EXT-078); empty means Shale's shared one
+    pub profile: String,
     /// the AppContainer has the `internetClient` capability
     pub network: bool,
     /// the AppContainer has the `privateNetworkClientServer` capability (a server of the local network)
@@ -98,6 +100,12 @@ pub fn encode(policy: &Policy) -> Vec<OsString> {
 /// policy's network needs, up to and including the `--`.
 pub fn encode_appcontainer(policy: &Policy, grants: &[Grant]) -> Vec<OsString> {
     let mut args = vec![OsString::from(FLAG), "--appcontainer".into()];
+    // an extension helper runs in a profile of its own (EXT-078); the shared one is the default and needs no argument
+    if let Ok(profile) = appcontainer::profile_of(policy) {
+        if profile != appcontainer::PROFILE {
+            args.extend([OsString::from("--profile"), profile.into()]);
+        }
+    }
     for c in appcontainer::capabilities(policy) {
         args.push(
             match c {
@@ -177,6 +185,7 @@ fn parse(args: &[OsString]) -> Result<Invocation, String> {
         match opt {
             "--write" => spec.write.push(PathBuf::from(value)),
             "--keep" => spec.keep.push(PathBuf::from(value)),
+            "--profile" => spec.profile = value.to_str().ok_or("--profile needs a name")?.to_string(),
             "--memory" => spec.memory = Some(number()?),
             "--cpu" => spec.cpu_secs = Some(number()?),
             _ => return Err(format!("unknown option {}", args[i].to_string_lossy())),
@@ -273,6 +282,26 @@ mod tests {
         let plain = Policy { write: vec![dir.join("w")], ..Policy::default() };
         assert!(decode(&encode_appcontainer(&plain, &[]).into_iter().chain([OsString::from("p")]).collect::<Vec<_>>()).unwrap().unwrap().spec.keep.is_empty());
         assert!(decode(&os(&[FLAG, "--appcontainer", "--keep"])).expect("a trampoline start").is_err());
+    }
+
+    // spec: EXT-078
+    #[test]
+    fn ext_078_an_extension_helper_goes_to_the_trampoline_with_its_own_profile_and_others_without_one() {
+        let dir = test_dir::TestDir::new("trampoline-profile");
+        let data = dir.join("data").join("shale").join("addons").join("mail");
+        let policy = Policy { read: vec![data.clone()], write: vec![data.clone()], kept: vec![data.clone()], ..Policy::default() };
+        let mut args = encode_appcontainer(&policy, &[]);
+        assert!(args.windows(2).any(|w| w[0] == "--profile" && w[1] == "Shale.Addon.mail"), "{args:?}");
+        args.push("helper.exe".into());
+        let got = decode(&args).expect("a trampoline start").expect("valid");
+        assert_eq!(got.spec.profile, "Shale.Addon.mail");
+        assert_eq!(appcontainer::check_profile(&got.spec.profile, &got.spec.keep), Ok("Shale.Addon.mail".to_string()));
+        // any other confined program has no argument and so the shared profile
+        let plain = encode_appcontainer(&Policy::default(), &[]);
+        assert!(!plain.iter().any(|a| a == "--profile"), "{plain:?}");
+        let got = decode(&plain.into_iter().chain([OsString::from("p")]).collect::<Vec<_>>()).unwrap().unwrap();
+        assert_eq!(appcontainer::check_profile(&got.spec.profile, &got.spec.keep), Ok(appcontainer::PROFILE.to_string()));
+        assert!(decode(&os(&[FLAG, "--appcontainer", "--profile"])).expect("a trampoline start").is_err(), "the option needs its value");
     }
 
     // spec: SEC-060

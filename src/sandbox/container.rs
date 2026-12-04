@@ -6,7 +6,7 @@
 //!    its own **lease** (the paths it is about to give permissions on) and adds the **permissions** of the policy for
 //!    the SID of Shale's AppContainer profile (`GRANT_ACCESS`, inherited for a folder), then lets the lock go;
 //! 2. makes a **job object** (kill on close, the budget's limits) and starts the program with
-//!    `CreateProcessW` and `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` (the profile's SID and, for a policy with the
+//!    `CreateProcessW` and `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` (the profile's SID, Shale.Confined or an extension's own Shale.Addon.<id> (EXT-078), and, for a policy with the
 //!    network, the `internetClient` capability, or `privateNetworkClientServer` for a server of the local network), suspended, puts the process in the job, and resumes it. The
 //!    trampoline itself stays outside the job and the container: it is Shale's own code at the person's rights, and
 //!    it is the process whose death closes the job and so kills the program's processes;
@@ -27,6 +27,8 @@ use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, LocalFree, ERROR
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSidToSidW, GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW, EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
 };
+#[cfg(test)]
+use windows_sys::Win32::Security::Isolation::DeleteAppContainerProfile;
 use windows_sys::Win32::Security::Isolation::{CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName};
 use windows_sys::Win32::Security::{
     AclSizeInformation, EqualSid, FreeSid, GetAce, GetAclInformation, GetLengthSid, ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES,
@@ -90,10 +92,10 @@ impl OwnedSid {
     }
 }
 
-/// The SID of Shale's AppContainer profile (it is a function of the name alone, so it is the same whether or not the
-/// profile exists yet). Does not make the profile.
-pub fn derived_sid() -> Result<OwnedSid, String> {
-    let name = wide(OsStr::new(appcontainer::PROFILE))?;
+/// The SID of the AppContainer profile `profile` (it is a function of the name alone, so it is the same whether or not the
+/// profile exists yet, and a lease that records the name records the SID). Does not make the profile.
+pub fn derived_sid(profile: &str) -> Result<OwnedSid, String> {
+    let name = wide(OsStr::new(profile))?;
     let mut sid: PSID = std::ptr::null_mut();
     // SAFETY: `name` is NUL-terminated; the SID returned is copied and freed with `FreeSid`
     let hr = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid) };
@@ -106,10 +108,12 @@ pub fn derived_sid() -> Result<OwnedSid, String> {
     Ok(owned)
 }
 
-/// Make Shale's AppContainer profile when it is not there yet (one per person, kept: it holds no data) and return its SID.
-pub fn profile_sid() -> Result<OwnedSid, String> {
-    let name = wide(OsStr::new(appcontainer::PROFILE))?;
-    let display = wide(OsStr::new("Shale"))?;
+/// Make the AppContainer profile `profile` when it is not there yet (per person, kept: it holds no data) and return its SID.
+/// `Shale.Confined` is the profile of every confined program but an extension helper; an extension helper has one of its own
+/// (`Shale.Addon.<id>`, EXT-078), so the entry on its data folder is for its SID alone.
+pub fn profile_sid(profile: &str) -> Result<OwnedSid, String> {
+    let name = wide(OsStr::new(profile))?;
+    let display = wide(OsStr::new(if profile == appcontainer::PROFILE { "Shale" } else { "Shale add-on" }))?;
     let description = wide(OsStr::new("Programs that Shale runs on files and addresses of other people"))?;
     let mut sid: PSID = std::ptr::null_mut();
     // SAFETY: the strings are NUL-terminated; no capabilities (the profile has none of its own, each run names its capabilities); the SID returned is copied and freed with `FreeSid`
@@ -121,7 +125,7 @@ pub fn profile_sid() -> Result<OwnedSid, String> {
         return Ok(owned);
     }
     if hr == PROFILE_EXISTS {
-        return derived_sid();
+        return derived_sid(profile);
     }
     Err(format!("CreateAppContainerProfile: HRESULT {:#010x}", hr as u32))
 }
@@ -129,7 +133,24 @@ pub fn profile_sid() -> Result<OwnedSid, String> {
 /// Whether the AppContainer can be used on this computer: tried once per run of Shale (SEC-061).
 pub fn profile_status() -> Result<(), String> {
     static STATUS: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
-    STATUS.get_or_init(|| profile_sid().map(|_| ())).clone()
+    STATUS.get_or_init(|| profile_sid(appcontainer::PROFILE).map(|_| ())).clone()
+}
+
+/// Delete the AppContainer profile of the extension `id` when the extension is removed (EXT-078): its SID is gone, so the
+/// entries it had on files mean nothing (the installer removes the data folder). A profile that is not there is fine.
+/// Nothing calls it before the installer exists (EXT-026), so it is built for tests only, like `crate::extension`.
+#[cfg(test)]
+pub fn delete_addon_profile(id: &str) -> Result<(), String> {
+    /// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`
+    const NOT_FOUND: i32 = 0x8007_0490_u32 as i32;
+    let name = wide(OsStr::new(&appcontainer::addon_profile_name(id)?))?;
+    // SAFETY: `name` is NUL-terminated
+    let hr = unsafe { DeleteAppContainerProfile(name.as_ptr()) };
+    if hr >= 0 || hr == NOT_FOUND {
+        Ok(())
+    } else {
+        Err(format!("DeleteAppContainerProfile: HRESULT {:#010x}", hr as u32))
+    }
 }
 
 // ---------------------------------------------------------------- permissions
@@ -328,8 +349,9 @@ fn read_leases(dir: &Path) -> Vec<(PathBuf, Option<Lease>)> {
         .collect()
 }
 
-/// Take off the permissions of the runs that died (their lease names a process that is gone), with the lock held.
-fn sweep_locked(dir: &Path, sid: &OwnedSid) {
+/// Take off the permissions of the runs that died (their lease names a process that is gone), with the lock held. Each lease
+/// names the profile whose SID holds its permissions (EXT-078).
+fn sweep_locked(dir: &Path) {
     let all = read_leases(dir);
     let live: Vec<Lease> = all.iter().filter_map(|(_, l)| l.clone()).filter(alive).collect();
     for (file, lease) in &all {
@@ -341,7 +363,8 @@ fn sweep_locked(dir: &Path, sid: &OwnedSid) {
         if alive(lease) {
             continue;
         }
-        let failed = appcontainer::releasable(lease, &live).iter().filter_map(|p| revoke(sid, p).err()).inspect(|e| tracing::debug!(error = e, "a permission of a run that died could not be taken off")).count();
+        let Ok(sid) = derived_sid(&lease.profile) else { continue };
+        let failed = appcontainer::releasable(lease, &live).iter().filter_map(|p| revoke(&sid, p).err()).inspect(|e| tracing::debug!(error = e, "a permission of a run that died could not be taken off")).count();
         if failed == 0 {
             let _ = std::fs::remove_file(file);
         }
@@ -350,8 +373,8 @@ fn sweep_locked(dir: &Path, sid: &OwnedSid) {
 
 /// Clean up after runs that died (Shale calls it once when it starts; every run does it too).
 pub fn sweep_stale() {
-    let (Ok(dir), Ok(sid), Ok(_lock)) = (ledger_dir(), derived_sid(), Lock::take()) else { return };
-    sweep_locked(&dir, &sid);
+    let (Ok(dir), Ok(_lock)) = (ledger_dir(), Lock::take()) else { return };
+    sweep_locked(&dir);
 }
 
 /// The permissions that one run added, taken off again when it is dropped.
@@ -363,15 +386,16 @@ struct Held {
 }
 
 impl Held {
-    fn acquire(sid: OwnedSid, grants: &[Grant]) -> Result<Held, String> {
+    fn acquire(profile: &str, grants: &[Grant]) -> Result<Held, String> {
+        let sid = derived_sid(profile)?;
         let dir = ledger_dir()?;
         let _lock = Lock::take()?;
-        sweep_locked(&dir, &sid);
+        sweep_locked(&dir);
         // SAFETY: the pseudo handle of the process is always valid
         let me = started(unsafe { GetCurrentProcess() }).ok_or_else(|| last("GetProcessTimes"))?;
         let mut paths: Vec<PathBuf> = grants.iter().map(|g| g.path.clone()).collect();
         paths.dedup();
-        let lease = Lease { pid: std::process::id(), started: me, paths };
+        let lease = Lease { profile: profile.to_string(), pid: std::process::id(), started: me, paths };
         let file = dir.join(lease.file_name());
         // the claim first, the permissions after: a run that dies in between leaves a claim that the next one cleans up
         crate::fsutil::write_atomic_private(&file, lease.render().as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -422,7 +446,8 @@ fn contained(inv: &Invocation) -> Result<i32, String> {
     let profile = crate::userdirs::home_dir();
     appcontainer::check_grants(&spec.grants, profile.as_deref())?;
     appcontainer::check_kept(&spec.keep, crate::userdirs::data_dir().as_deref())?;
-    let sid = profile_sid()?;
+    let profile = appcontainer::check_profile(&spec.profile, &spec.keep)?;
+    let sid = profile_sid(&profile)?;
     let mut caps: Vec<OwnedSid> = vec![];
     if spec.network {
         caps.push(OwnedSid::of_text(Capability::InternetClient.sid())?);
@@ -431,7 +456,7 @@ fn contained(inv: &Invocation) -> Result<i32, String> {
         caps.push(OwnedSid::of_text(Capability::PrivateNetworkClientServer.sid())?);
     }
     let job = Job::new(spec, false)?;
-    let held = Held::acquire(derived_sid()?, &spec.grants)?;
+    let held = Held::acquire(&profile, &spec.grants)?;
     {
         // the kept folders keep their permission after the run, so they are no part of `held`; the lock keeps two starts of one extension from doing it at once
         let _lock = Lock::take()?;

@@ -9,10 +9,57 @@ use super::trampoline::{below_strictly, resolve};
 use super::{Policy, Support, Target};
 use std::path::{Component, Path, PathBuf};
 
-/// The name of the one AppContainer profile of Shale (per user, made once, reused): 64 characters at most, of
-/// letters, digits, `.`, `-` and `_`.
-#[cfg(windows)]
+/// The name of the AppContainer profile of every confined program but an extension helper (per user, made once,
+/// reused): 64 characters at most, of letters, digits, `.`, `-` and `_`.
 pub const PROFILE: &str = "Shale.Confined";
+
+/// The name of an extension helper's profile is this and its id (EXT-078).
+const ADDON_PROFILE_PREFIX: &str = "Shale.Addon.";
+
+/// The longest name `CreateAppContainerProfile` takes.
+const PROFILE_NAME_MAX: usize = 64;
+
+/// The profile name of the extension `id` (EXT-078): `Shale.Addon.<id>`. The id is a folder name of an extension (`a-z`,
+/// `0-9`, `-`, `_`), so the name has only characters a profile name may have; an id that makes the name longer than the
+/// system takes (64) is refused rather than shortened, since a shortened name could be the same for two extensions.
+pub fn addon_profile_name(id: &str) -> Result<String, String> {
+    if !plain_id(id) {
+        return Err(format!("the extension id {id:?} is no folder name of an extension, so it has no AppContainer profile"));
+    }
+    let name = format!("{ADDON_PROFILE_PREFIX}{id}");
+    if name.len() > PROFILE_NAME_MAX {
+        return Err(format!("the extension id {id} is too long for an AppContainer profile name ({} characters at most)", PROFILE_NAME_MAX - ADDON_PROFILE_PREFIX.len()));
+    }
+    Ok(name)
+}
+
+/// The profile for the kept folders `keep` (EXT-078): Shale's shared one when there is none, else the one of the extension
+/// whose data folder it is (`Shale.Addon.<id>`, the id being the folder's name). More than one kept folder has no single
+/// extension and is refused.
+fn profile_for(keep: &[PathBuf]) -> Result<String, String> {
+    match keep {
+        [] => Ok(PROFILE.to_string()),
+        [folder] => addon_profile_name(&folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+        _ => Err("it keeps the folders of more than one extension, so it has no AppContainer profile of its own".to_string()),
+    }
+}
+
+/// The AppContainer profile `policy` runs in (see [`profile_for`]).
+pub fn profile_of(policy: &Policy) -> Result<String, String> {
+    profile_for(&kept_of(policy))
+}
+
+/// The check the trampoline makes of the profile it runs in (`--profile`, EXT-078; an empty name is the shared one): exactly
+/// the profile of the one folder it keeps, so a start cannot be made to use the SID of an extension whose data folder it
+/// does not keep. Returns the name to use.
+pub fn check_profile(profile: &str, keep: &[PathBuf]) -> Result<String, String> {
+    let expected = profile_for(keep)?;
+    if (profile.is_empty() && expected == PROFILE) || profile == expected {
+        Ok(expected)
+    } else {
+        Err(format!("the profile {profile} is not the one of the folder it keeps ({expected})"))
+    }
+}
 
 /// A capability of the AppContainer's token. Only the network ones exist; there is no capability for files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,6 +350,9 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     if let Some(why) = kept.iter().find_map(|k| kept_refusal(k, f.data_root)) {
         return Mode::Unconfined { why };
     }
+    if let Err(why) = profile_of(policy) {
+        return Mode::Unconfined { why };
+    }
     let low = |why: &str| Mode::LowIntegrity { why: why.to_string() };
     if let Some(e) = f.unavailable {
         return Mode::LowIntegrity { why: format!("AppContainer is not available ({e})") };
@@ -479,17 +529,21 @@ pub fn append_arg(cmd: &mut Vec<u16>, arg: &[u16]) {
 /// folder at once), and a run that died leaves its claim behind for the next run to clean up.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lease {
+    /// the AppContainer profile whose SID holds the permissions (EXT-078): a permission of one profile never keeps one of another
+    pub profile: String,
     pub pid: u32,
     /// the creation time of the process (a `FILETIME`), so a process id used again by another process does not keep a claim alive
     pub started: u64,
     pub paths: Vec<PathBuf>,
 }
 
-const LEASE_HEADER: &str = "shale-lease 1";
+const LEASE_HEADER: &str = "shale-lease 2";
+/// Leases written before the profile per extension (EXT-078) had one profile, [`PROFILE`].
+const LEASE_HEADER_V1: &str = "shale-lease 1";
 
 impl Lease {
     pub fn render(&self) -> String {
-        let mut out = format!("{LEASE_HEADER}\npid {}\nstarted {}\n", self.pid, self.started);
+        let mut out = format!("{LEASE_HEADER}\nprofile {}\npid {}\nstarted {}\n", self.profile, self.pid, self.started);
         for p in &self.paths {
             out.push_str(&format!("path {}\n", p.display()));
         }
@@ -499,13 +553,15 @@ impl Lease {
     /// `None` for a text that is no lease.
     pub fn parse(text: &str) -> Option<Lease> {
         let mut lines = text.lines();
-        if lines.next()? != LEASE_HEADER {
-            return None;
-        }
+        let profile = match lines.next()? {
+            LEASE_HEADER_V1 => PROFILE.to_string(),
+            LEASE_HEADER => lines.next()?.strip_prefix("profile ").filter(|p| !p.is_empty())?.to_string(),
+            _ => return None,
+        };
         let pid = lines.next()?.strip_prefix("pid ")?.parse().ok()?;
         let started = lines.next()?.strip_prefix("started ")?.parse().ok()?;
         let paths = lines.map(|l| l.strip_prefix("path ").map(PathBuf::from)).collect::<Option<Vec<_>>>()?;
-        Some(Lease { pid, started, paths })
+        Some(Lease { profile, pid, started, paths })
     }
 
     /// The file name of the lease of the process.
@@ -519,9 +575,10 @@ fn key(p: &Path) -> String {
     p.to_string_lossy().to_lowercase().trim_end_matches(['\\', '/']).to_string()
 }
 
-/// The paths of `mine` that no lease of `live` holds: the permissions that may come off when `mine` ends.
+/// The paths of `mine` that no lease of `live` for the same profile holds: the permissions that may come off when `mine`
+/// ends (a lease of another profile holds a permission of another SID, EXT-078).
 pub fn releasable(mine: &Lease, live: &[Lease]) -> Vec<PathBuf> {
-    mine.paths.iter().filter(|p| !live.iter().any(|l| l.paths.iter().any(|q| key(q) == key(p)))).cloned().collect()
+    mine.paths.iter().filter(|p| !live.iter().any(|l| l.profile == mine.profile && l.paths.iter().any(|q| key(q) == key(p)))).cloned().collect()
 }
 
 #[cfg(test)]

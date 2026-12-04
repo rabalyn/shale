@@ -74,6 +74,12 @@ pub struct Policy {
     /// the data folder of an extension, `<data>/shale/addons/<id>`, exactly (`appcontainer::kept_refusal`). Only Windows
     /// reads it; Linux and macOS keep the folder through `write` like any other
     pub kept: Vec<PathBuf>,
+    /// the macOS profile is the narrow one of an extension helper (EXT-079): `mach-lookup` only for the services of
+    /// [`sbpl::HELPER_MACH_SERVICES`] (and, with the network, [`sbpl::HELPER_NETWORK_MACH_SERVICES`]), and the network
+    /// outbound only, never listening. Off for every other program, whose profile allows every Mach service as before.
+    /// Only the macOS profile reads it
+    #[cfg(any(target_os = "macos", test))]
+    pub macos_helper: bool,
 }
 
 /// What kind of address a connection of a policy with a network goes to (SEC-060, ADR-0055 "AppContainer (SEC-B14)").
@@ -531,6 +537,34 @@ pub mod sbpl {
     use super::Policy;
     use std::path::Path;
 
+    /// The Mach services an extension helper may look up (EXT-079), each with why. A helper is a Rust program that uses only
+    /// `std`, stdio pipes and files in its data folder, and so needs what the system library itself asks for when it starts and
+    /// logs; it uses no framework (no keychain, no preferences, no UI), so none of their services is here. This list is what
+    /// the profile allows and has to be checked on a Mac (the helper fails visibly when a service is missing).
+    pub const HELPER_MACH_SERVICES: &[(&str, &str)] = &[
+        ("com.apple.system.opendirectoryd.libinfo", "libinfo answers `getpwuid_r` and the like, which the system library calls (`std::env::home_dir` and the account lookups at start-up)"),
+        ("com.apple.system.notification_center", "libnotify, which the system library registers with at start-up and for its own cache invalidation"),
+        ("com.apple.logd", "the unified log: the system library logs a failed assertion and the like through it"),
+    ];
+
+    /// The Mach services a helper with the network capability may look up besides [`HELPER_MACH_SERVICES`] (EXT-079): what the
+    /// name resolution of `getaddrinfo` (`std::net`) asks for. The profile also lets it connect to the resolver's unix socket
+    /// ([`MDNS_SOCKET`]); a resolver-less helper has no use for any of it, so a helper without the network has none.
+    pub const HELPER_NETWORK_MACH_SERVICES: &[(&str, &str)] = &[
+        ("com.apple.SystemConfiguration.configd", "the system's network configuration (resolvers, proxies), which name resolution reads"),
+        ("com.apple.dnssd.service", "the DNS service that `getaddrinfo` asks for the addresses of a host"),
+    ];
+
+    /// The unix socket of the system resolver (mDNSResponder), which older name resolution talks to directly; a helper with
+    /// the network may connect to it (EXT-079) and to no other unix socket.
+    pub const MDNS_SOCKET: &str = "/private/var/run/mDNSResponder";
+
+    /// The `mach-lookup` rule for `services`.
+    fn mach_rule(services: &[&[(&str, &str)]]) -> String {
+        let names: String = services.iter().flat_map(|s| s.iter()).map(|(name, _)| format!(" (global-name \"{name}\")")).collect();
+        format!("(allow mach-lookup{names})\n")
+    }
+
     /// `path` as a string literal of the profile: in quotes, with `"` and `\` escaped. `None` for a path that cannot be
     /// written safely (a control character, a name that is not text).
     pub fn literal(path: &Path) -> Option<String> {
@@ -557,19 +591,34 @@ pub mod sbpl {
         let readable = subpaths(&mut policy.read.iter().chain(&policy.write).map(|p| p.as_path()))?;
         let writable = subpaths(&mut policy.write.iter().map(|p| p.as_path()))?;
         let mut text = String::from("(version 1)\n(deny default)\n");
-        text.push_str("(allow process-exec)\n(allow process-fork)\n(allow signal (target self))\n(allow sysctl-read)\n(allow mach-lookup)\n(allow file-read-metadata)\n");
+        text.push_str("(allow process-exec)\n(allow process-fork)\n(allow signal (target self))\n(allow sysctl-read)\n");
+        if policy.macos_helper {
+            text.push_str(&mach_rule(if policy.network { &[HELPER_MACH_SERVICES, HELPER_NETWORK_MACH_SERVICES] } else { &[HELPER_MACH_SERVICES] }));
+        } else {
+            text.push_str("(allow mach-lookup)\n");
+        }
+        text.push_str("(allow file-read-metadata)\n");
         text.push_str(&format!("(allow file-read*{readable})\n"));
         if !policy.write.is_empty() {
             text.push_str(&format!("(allow file-write*{writable})\n"));
         }
-        if policy.network && policy.ports.is_empty() {
+        if policy.macos_helper && policy.network {
+            // outbound only (EXT-079): a helper connects to a host, it never listens; no UDP, as the resolver is reached through its service
+            if policy.ports.is_empty() {
+                text.push_str("(allow network-outbound (remote tcp \"*:*\"))\n");
+            }
+            for port in &policy.ports {
+                text.push_str(&format!("(allow network-outbound (remote tcp \"*:{port}\"))\n"));
+            }
+            text.push_str(&format!("(allow network-outbound (literal {}))\n", literal(Path::new(MDNS_SOCKET))?));
+        } else if policy.network && policy.ports.is_empty() {
             text.push_str("(allow network*)\n");
         } else if policy.network {
             for port in &policy.ports {
                 text.push_str(&format!("(allow network-outbound (remote tcp \"*:{port}\"))\n"));
             }
         }
-        if policy.network && policy.ports.is_empty() {
+        if policy.network && policy.ports.is_empty() && !policy.macos_helper {
             // `network*` also covers a unix socket of any path (the desktop's bus, the agents): it is taken out, and the named ones put back below
             text.push_str("(deny network-outbound (remote unix-socket))\n");
         }

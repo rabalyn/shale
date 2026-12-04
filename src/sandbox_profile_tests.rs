@@ -134,13 +134,46 @@ fn ext_069_the_macos_profile_of_a_helper_reads_the_system_its_install_folder_and
 #[test]
 fn ext_069_the_macos_profile_of_a_helper_has_the_network_only_when_the_manifest_has_it_and_ports_when_it_names_them() {
     let any = sbpl::profile(&mac_extension_policy(true, &[])).unwrap();
-    assert!(any.contains("(allow network*)\n(deny network-outbound (remote unix-socket))\n"), "any port, and the unix sockets of the desktop taken out again: {any}");
+    assert!(any.contains("(allow network-outbound (remote tcp \"*:*\"))\n"), "any port, outbound: {any}");
+    assert!(!any.contains("network*") && !any.contains("network-bind") && !any.contains("network-inbound") && !any.contains("unix-socket"), "outbound only, never listening, no unix socket of the desktop: {any}");
     let named = sbpl::profile(&mac_extension_policy(true, &[443, 8443])).unwrap();
     assert!(named.contains("(allow network-outbound (remote tcp \"*:443\"))\n") && named.contains("(allow network-outbound (remote tcp \"*:8443\"))\n"), "{named}");
-    assert!(!named.contains("(allow network*)") && !named.contains("unix-socket"), "{named}");
+    assert!(!named.contains("network*") && !named.contains("(remote tcp \"*:*\")") && !named.contains("unix-socket"), "{named}");
     // ports without the network capability open nothing
     assert!(!sbpl::profile(&mac_extension_policy(false, &[443])).unwrap().contains("network"));
     // the other rules are the same with and without the network: the data folder is the only write folder
     let writes = |t: &str| t.lines().find(|l| l.starts_with("(allow file-write*")).map(str::to_string);
     assert_eq!(writes(&any), writes(&named));
+}
+
+// spec: EXT-079
+// reviewed by reading and tested as text here; `sandbox-exec` itself was never run on a Mac for this
+#[test]
+fn ext_079_the_macos_profile_of_a_helper_looks_up_only_the_listed_mach_services() {
+    use crate::sandbox::sbpl::{HELPER_MACH_SERVICES, HELPER_NETWORK_MACH_SERVICES, MDNS_SOCKET};
+    let rules = |t: &str| t.lines().filter(|l| l.contains("mach-lookup")).map(str::to_string).collect::<Vec<_>>();
+    let none = sbpl::profile(&mac_extension_policy(false, &[])).unwrap();
+    assert_eq!(rules(&none).len(), 1, "one rule: {none}");
+    assert!(!none.contains("(allow mach-lookup)"), "never every service: {none}");
+    for (name, why) in HELPER_MACH_SERVICES {
+        assert!(none.contains(&format!("(global-name \"{name}\")")) && !why.is_empty(), "{name} is looked up, and its reason is written down");
+    }
+    for (name, why) in HELPER_NETWORK_MACH_SERVICES {
+        assert!(!none.contains(name), "{name} is for a helper with the network only");
+        assert!(!why.is_empty());
+    }
+    assert!(!none.contains(MDNS_SOCKET), "the resolver's socket is for the network only");
+    let net = sbpl::profile(&mac_extension_policy(true, &[443])).unwrap();
+    assert_eq!(rules(&net).len(), 1, "{net}");
+    for (name, _) in HELPER_MACH_SERVICES.iter().chain(HELPER_NETWORK_MACH_SERVICES) {
+        assert!(net.contains(&format!("(global-name \"{name}\")")), "{name}");
+    }
+    assert!(net.contains(&format!("(allow network-outbound (literal \"{MDNS_SOCKET}\"))")), "{net}");
+    // the services of the framework side are not in it
+    for never in ["SecurityServer", "cfprefsd", "trustd", "windowserver", "pasteboard", "coreservices"] {
+        assert!(!net.to_lowercase().contains(&never.to_lowercase()), "{never}");
+    }
+    // every other program keeps the broad rules as before
+    let other = sbpl::profile(&Policy { network: true, ..Policy::default() }).unwrap();
+    assert!(other.contains("(allow mach-lookup)\n") && other.contains("(allow network*)"), "{other}");
 }
