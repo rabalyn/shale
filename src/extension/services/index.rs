@@ -37,7 +37,8 @@ struct Collection {
     items: HashMap<String, Item>,
     /// The order of a timeline (the ids the list edits put there); items not in it come after, newest first.
     order: Vec<String>,
-    token: Option<String>,
+    /// the sync token of the last batch (the extension's cursor, not a credential)
+    sync_token: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -108,13 +109,13 @@ impl Index {
             }
         }
         if let Some(t) = &c.new_token {
-            coll.token = Some(t.clone());
+            coll.sync_token = Some(t.clone());
         }
     }
 
     /// The token of the last batch of a collection, to send with the next `sync`; none means a first sync.
     pub fn token(&self, account: &str, collection: &str) -> Option<&str> {
-        self.collections.get(&(account.to_string(), collection.to_string()))?.token.as_deref()
+        self.collections.get(&(account.to_string(), collection.to_string()))?.sync_token.as_deref()
     }
 
     pub fn get(&self, account: &str, collection: &str, id: &str) -> Option<&Item> {
@@ -173,7 +174,7 @@ impl Index {
     /// Reads an index written by [`Index::save`]; no file is an empty index (a first start), a file that is not an
     /// index is an error (the caller starts empty and syncs again, which rebuilds it).
     pub fn load(path: &Path) -> io::Result<Index> {
-        let bytes = match std::fs::read(path) {
+        let bytes = match crate::fsutil::read(path) {
             Ok(b) => b,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Index::new()),
             Err(e) => return Err(e),

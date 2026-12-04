@@ -520,7 +520,9 @@ impl Client {
 /// A network error that another try may fix; a refusal of the address, a redirect to another server or a
 /// too big answer will not change.
 fn transient(e: &str) -> bool {
-    !(e.contains("bigger than") || e.contains("not allowed") || e.contains("does not send") || e.contains("refusing") || e.contains("certificate") || e.contains("bad request method"))
+    // a refusal of the grant or of a redirect (EXT-042, SEC-051) is the same on every try
+    let refused = e.contains("may not connect") || e.contains("not on its list of servers");
+    !(refused || e.contains("bigger than") || e.contains("not allowed") || e.contains("does not send") || e.contains("refusing") || e.contains("certificate") || e.contains("bad request method"))
 }
 
 /// Zammad's own words of an error answer (`error_human`, else `error`), short and without line breaks.

@@ -188,7 +188,8 @@ pub fn undo_token(result: &Value) -> Option<String> {
 struct UndoStep {
     account: String,
     label: String,
-    token: String,
+    /// the undo token the extension gave (opaque, not a credential)
+    undo_token: String,
 }
 
 /// The undo steps the host keeps, the newest last; the oldest go when there are more than [`MAX_UNDO`].
@@ -205,7 +206,7 @@ impl UndoLog {
     /// Keeps the token of `action`'s `result` when the action is undoable and gave one; returns whether it did.
     pub fn record(&mut self, account: &str, action: &Action, result: &Value) -> bool {
         let Some(token) = action.undoable.then(|| undo_token(result)).flatten() else { return false };
-        self.steps.push(UndoStep { account: account.to_string(), label: action.label.clone(), token });
+        self.steps.push(UndoStep { account: account.to_string(), label: action.label.clone(), undo_token: token });
         if self.steps.len() > MAX_UNDO {
             self.steps.remove(0);
         }
@@ -220,7 +221,7 @@ impl UndoLog {
     /// Takes the newest step as the `invoke` that undoes it.
     pub fn undo(&mut self) -> Option<InvokeParams> {
         let s = self.steps.pop()?;
-        Some(InvokeParams { account: s.account, action: UNDO_ACTION.into(), items: vec![], params: json!({"token": s.token}) })
+        Some(InvokeParams { account: s.account, action: UNDO_ACTION.into(), items: vec![], params: json!({"token": s.undo_token}) })
     }
 }
 

@@ -414,7 +414,7 @@ fn the_selection_and_scroll_of_notes_in_both_panes_and_the_reading_view_come_bac
     assert_eq!(again.pane_bar(1).tabs[0].editor.selection_chars(hl.ctx()).map(ordered), Some((40, 40)));
 }
 
-// spec: NAV-044, NAV-046, NAV-047, NAV-074
+// spec: NAV-044, NAV-046, NAV-047, NAV-074, EXT-065
 #[test]
 fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     use crate::calendar::ui::Mode;
