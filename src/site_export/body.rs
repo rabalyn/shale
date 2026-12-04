@@ -83,31 +83,47 @@ pub fn file_allowed(rel: &Path) -> bool {
     !hidden && !debris && !is_conflict_copy(rel)
 }
 
-/// Why a file of the vault is not copied to the site although a note links it (SITE-096): a web page or a picture
-/// that carries a script would run on the site's own address when it is opened there. A formula SVG that Shale
-/// itself drew is not looked at.
-pub fn active_content(abs: &Path, formula: bool) -> Option<&'static str> {
-    let ext = abs.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    match ext.as_str() {
-        "html" | "htm" | "xhtml" | "xht" | "shtml" => Some("a web page is not copied to the site"),
-        "svg" if !formula => {
-            let bytes = crate::fsutil::read(abs).ok()?;
-            let lower = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
-            let scripted = ["<script", "javascript:", "<foreignobject", "<iframe", "<embed", "<object", "<animate", "<set "].iter().any(|p| lower.contains(p)) || has_event_attribute(&lower);
-            scripted.then_some("the picture holds script or embedded pages")
-        }
-        _ => None,
-    }
+/// The extensions of the files that are copied to the site (SITE-096): pictures, sounds, videos, PDFs and plain
+/// documents. Anything else (a script, a web page, an XML or XSL file, a module, an applet) is not: a file of the
+/// site's own address can be loaded by the raw HTML of a note.
+const DOCUMENT_EXTS: [&str; 17] = ["txt", "md", "markdown", "csv", "tsv", "log", "json", "yaml", "yml", "toml", "rtf", "odt", "ods", "odp", "docx", "xlsx", "pptx"];
+
+/// The picture extensions beyond `media::IMAGE_EXTS` that the site shows; `svg` is copied only after its check.
+const SITE_IMAGE_EXTS: [&str; 3] = ["avif", "ico", "svg"];
+
+/// Why a file is not copied to the site, by its extension (SITE-096): `None` when the extension is on the list of
+/// pictures, sounds, videos, PDFs and plain documents. A name without an extension is not on it.
+fn extension_refusal(path: &Path) -> Option<&'static str> {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let known = crate::media::IMAGE_EXTS.contains(&ext.as_str())
+        || SITE_IMAGE_EXTS.contains(&ext.as_str())
+        || crate::media::AUDIO_EXTS.contains(&ext.as_str())
+        || crate::media::VIDEO_EXTS.contains(&ext.as_str())
+        || ext == "pdf"
+        || DOCUMENT_EXTS.contains(&ext.as_str());
+    (!known).then_some("only pictures, sounds, videos, PDFs and plain documents are copied to the site")
 }
 
-/// Whether a lower-cased markup has an attribute that starts with `on` (`onload=`, `onclick =`).
-fn has_event_attribute(lower: &str) -> bool {
-    let b = lower.as_bytes();
-    lower.match_indices("on").any(|(i, _)| {
-        let before = i > 0 && (b[i - 1].is_ascii_whitespace() || matches!(b[i - 1], b'"' | b'\''));
-        let name_end = lower[i..].find(|c: char| !c.is_ascii_alphabetic()).map_or(lower.len(), |n| i + n);
-        before && name_end > i + 2 && lower[name_end..].trim_start().starts_with('=')
-    })
+/// Why a file is not copied to the site (SITE-096): its extension is not on the list of copyable files, it is a web
+/// page, or it is an SVG picture that holds script or embedded pages. Used for vault files and for files from
+/// outside the vault alike.
+pub fn site_refusal(abs: &Path) -> Option<&'static str> {
+    extension_refusal(abs).or_else(|| active_content(abs))
+}
+
+/// Why a web page or a picture is not copied to the site or pushed to a wiki although a note links it (SITE-096,
+/// SEC-039): a web page or an SVG that carries script would run on the site's own address when it is opened there.
+/// Every SVG is checked, a formula SVG that Shale itself drew too (`svg_check::refusal`).
+pub fn active_content(abs: &Path) -> Option<&'static str> {
+    let ext = abs.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "html" | "htm" | "xhtml" | "xht" | "shtml" | "xml" | "xsl" | "xslt" | "svgz" | "js" | "mjs" | "cjs" | "wasm" | "swf" | "jar" => Some("a web page or a program is not copied to the site"),
+        "svg" => match crate::fsutil::read(abs) {
+            Ok(bytes) => super::svg_check::refusal(&bytes),
+            Err(_) => Some("the picture cannot be read to check it"),
+        },
+        _ => None,
+    }
 }
 
 /// A file named like a conflict copy (SYNC-008, NET-015), of any kind of file.
@@ -153,8 +169,9 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
                 let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 // a formula SVG is copied like any picture; the page sizes it from what it holds (SITE-084)
                 let formula = (l.embed && crate::math::svg::is_svg_target(&name)).then(|| crate::math::svg::cached(&env.vault.abs(&rel))).flatten();
-                // a page or a picture with script is not served from the site's address (SITE-096)
-                if let Some(why) = active_content(&env.vault.abs(&rel), formula.is_some()) {
+                // a file that is no picture, sound, video, PDF or plain document, a page, or a picture with script is not
+                // served from the site's address (SITE-096)
+                if let Some(why) = site_refusal(&env.vault.abs(&rel)) {
                     st.warnings.push(format!("{}: {} is not published: {why}", crate::vault::rel_to_string(from), l.target));
                     return Target::Plain;
                 }
@@ -176,6 +193,10 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
         // (a picture that the box "Include images from the web" downloaded into the cache is the setting's own, EDIT-186)
         Shown::Outside(Outside::Found { abs, .. }) if !env.outside_media && !crate::web_images::is_cache_file(&abs) => {
             st.warnings.push(format!("{}: {} is not published: files from outside the vault are only published when Settings → Publishing says so", crate::vault::rel_to_string(from), l.target));
+            Target::Missing { name: file_name_of(&l.target) }
+        }
+        Shown::Outside(Outside::Found { abs, .. }) if site_refusal(&abs).is_some() => {
+            st.warnings.push(format!("{}: {} is not published: {}", crate::vault::rel_to_string(from), l.target, site_refusal(&abs).unwrap_or_default()));
             Target::Missing { name: file_name_of(&l.target) }
         }
         Shown::Outside(Outside::Found { abs, kind }) => {

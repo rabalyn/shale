@@ -31,11 +31,11 @@ math[display="block"] { display: block; margin: 1em 0; overflow-x: auto; }
 .muted { color: var(--muted); }
 audio.player { display: block; width: 100%; max-width: 100%; margin: 8px 0; }
 video.player { display: block; max-width: 100%; height: auto; margin: 8px 0; }
-object.pdf { display: block; width: 100%; max-width: 100%; aspect-ratio: 3 / 4; margin: 8px 0; border: 1px solid var(--line); }
+a.pdf { display: inline-block; margin: 8px 0; }
 img.formula { max-width: none; width: auto; }
 img.formula.block { display: block; margin: 8px auto; max-width: 100%; }
 img.diagram { display: block; max-width: 100%; height: auto; margin: 8px 0; background: #fff; border-radius: 6px; }
-object.drawing { display: block; max-width: 100%; height: auto; margin: 8px 0; background: #fff; border-radius: 6px; }
+img.drawing { display: block; max-width: 100%; height: auto; margin: 8px 0; background: #fff; border-radius: 6px; }
 .graph { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .graph-svg { display: block; width: 100%; height: auto; max-height: 75vh; touch-action: none; cursor: grab; }
 .graph-link { stroke: var(--line); stroke-width: 1; }

@@ -24,8 +24,8 @@ fn site_035_the_pages_show_a_player_for_a_sound_a_video_and_a_pdf_with_a_link_in
     let page = html(&public, "sounds");
     assert!(page.contains("<audio class=\"player\" controls preload=\"none\" src=\"/media/files/song.mp3\"><a href=\"/media/files/song.mp3\">song.mp3</a></audio>"), "{page}");
     assert!(page.contains("<video class=\"player\" controls preload=\"metadata\" src=\"/media/files/clip.mp4\" width=\"480\"><a href=\"/media/files/clip.mp4\">The clip</a></video>"), "the width of SITE-034, the alias for the link: {page}");
-    assert!(page.contains("<object class=\"player pdf\" data=\"/media/files/doc.pdf\" type=\"application/pdf\" style=\"width: 300px\"><a href=\"/media/files/doc.pdf\" download>doc.pdf</a></object>"), "{page}");
-    assert_eq!(page.matches("<object class=\"player pdf\"").count(), 2);
+    assert!(page.contains("<a class=\"player pdf\" href=\"/media/files/doc.pdf\" download>doc.pdf</a>"), "{page}");
+    assert_eq!(page.matches("<a class=\"player pdf\"").count(), 2);
     assert!(page.contains("<img src=\"/media/files/pic.png\" alt=\"\" width=\"120\" loading=\"lazy\">"), "a picture stays a picture: {page}");
     assert!(page.contains("<a href=\"/media/files/song.mp3\">just a link</a>") && page.matches("<audio").count() == 1, "a link is a link: {page}");
     for n in ["song.mp3", "clip.mp4", "doc.pdf"] {
@@ -48,8 +48,8 @@ fn site_087_the_pages_show_the_height_of_an_embed_and_the_page_of_a_pdf() {
     let page = html(&public, "sized");
     assert!(page.contains("<img src=\"/media/files/pic.png\" alt=\"\" width=\"300\" height=\"200\" loading=\"lazy\">"), "{page}");
     assert!(page.contains("src=\"/media/files/clip.mp4\" width=\"320\" height=\"180\""), "{page}");
-    assert!(page.contains("<object class=\"player pdf\" data=\"/media/files/doc.pdf#page=3\" type=\"application/pdf\">"), "{page}");
-    assert!(page.contains("data=\"/media/files/doc.pdf#page=2\" type=\"application/pdf\" style=\"width: 500px; height: 400px; aspect-ratio: auto\""), "{page}");
+    assert!(page.contains("<a class=\"player pdf\" href=\"/media/files/doc.pdf#page=3\" download>"), "{page}");
+    assert!(page.contains("href=\"/media/files/doc.pdf#page=2\" download>"), "{page}");
 }
 
 // spec: SITE-037, SITE-007, SITE-006
@@ -75,9 +75,8 @@ fn site_037_a_drawing_is_a_picture_on_the_page_and_its_svg_is_in_the_site() {
     );
     let (public, _) = build(&f);
     let page = html(&public, "drawn");
-    assert!(page.contains("<object class=\"drawing\" data=\"/media/drawings/Map.excalidraw.svg\" type=\"image/svg+xml\" width=\""), "{page}");
-    assert!(page.contains("<img src=\"/media/drawings/Map.excalidraw.svg\" alt=\"Our map\" loading=\"lazy\"></object>"), "the picture itself when the browser has no object: {page}");
-    assert!(page.contains("<object class=\"drawing\" data=\"/media/drawings/Plugin.excalidraw.md.svg\" type=\"image/svg+xml\" width=\"260\" height=\""), "the width of SITE-034: {page}");
+    assert!(page.contains("<img class=\"drawing\" src=\"/media/drawings/Map.excalidraw.svg\" alt=\"Our map\" width=\""), "{page}");
+    assert!(page.contains("<img class=\"drawing\" src=\"/media/drawings/Plugin.excalidraw.md.svg\" alt=\"\" width=\"260\" height=\""), "the width of SITE-034: {page}");
     let svg = std::fs::read_to_string(public.join("media/drawings/Map.excalidraw.svg")).unwrap();
     assert!(svg.starts_with("<svg ") && svg.contains("<a href=\"../../public/\" target=\"_top\">") && svg.contains("A public note and a friend"), "{svg}");
     assert!(!svg.contains("idden") && !page.contains("idden"), "nothing of the note that is not published");

@@ -23,6 +23,7 @@ pub(crate) mod publish;
 pub(crate) mod rules;
 pub(crate) mod slug;
 pub(crate) mod svg;
+pub(crate) mod svg_check;
 pub(crate) mod theme;
 pub(crate) mod thesis;
 pub(crate) mod write;
@@ -43,6 +44,8 @@ mod hugo_phase2_tests;
 mod hugo_sitemap_tests;
 #[cfg(test)]
 mod hugo_tests;
+#[cfg(test)]
+mod svg_check_tests;
 #[cfg(test)]
 mod svg_tests;
 #[cfg(test)]

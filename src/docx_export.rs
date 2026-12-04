@@ -6,6 +6,7 @@
 //! run like the import runs it: an argument list, no shell, stdin closed, no console window, a time limit.
 //! Nothing is written before the file is finished.
 
+mod clean;
 mod diagram;
 pub mod dialog;
 mod finish;
@@ -15,6 +16,8 @@ mod reference;
 mod thesis;
 mod xml;
 
+#[cfg(test)]
+mod clean_tests;
 #[cfg(test)]
 mod export_tests;
 #[cfg(test)]
