@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 use shale_source_protocol::{AccountRecord, FieldKind, Manifest};
 use std::path::Path;
 
+// spec: EXT-103
 /// The opaque id of the vault at `root`, which names the add-on's own state of an account (EXT-103): the first ten hex digits of the
 /// SHA-256 of the path, as the state files of the Zammad sync have always been named (`state::vault_hash`).
 pub fn vault_id(root: &Path) -> String {

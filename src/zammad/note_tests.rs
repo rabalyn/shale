@@ -1,4 +1,4 @@
-//! The tests of the note writer (ZAM-037 to ZAM-039, ZAM-050 to ZAM-052, ZAM-055, ZAM-057, ZAM-087).
+//! The tests of the note writer (ZAM-037 to ZAM-039, ZAM-050 to ZAM-052, ZAM-055, ZAM-057, ZAM-087; the same cases run through the generic code of the host as the comparison of EXT-097).
 
 use super::*;
 use crate::property_test_support;

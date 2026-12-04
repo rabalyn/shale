@@ -83,6 +83,7 @@ pub const ALL: [&str; 26] = [
 mod tests {
     use super::*;
 
+    // spec: EXT-102
     #[test]
     fn ext_003_the_method_names_are_the_agreed_ones() {
         assert_eq!(ALL.len(), 26);

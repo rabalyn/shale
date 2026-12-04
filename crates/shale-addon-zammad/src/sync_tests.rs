@@ -465,7 +465,7 @@ fn zam_039_the_conflict_copies_and_the_left_out_logos_the_host_reports_are_count
     assert_eq!((r.conflicts, r.logos), (2, 4), "{r:?}");
 }
 
-// spec: ZAM-049
+// spec: ZAM-049, ZAM-048
 #[test]
 fn zam_049_a_ticket_older_than_the_horizon_or_retired_is_not_fetched_and_an_anonymized_note_is_left_alone() {
     let mut rig = Rig::new(5);

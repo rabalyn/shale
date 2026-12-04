@@ -64,7 +64,7 @@ fn ext_042_a_credential_header_of_the_caller_is_refused_in_any_case() {
     assert!(e.contains("line break"), "{e}");
 }
 
-// spec: EXT-042
+// spec: EXT-042, EXT-084
 #[test]
 fn ext_042_basic_credentials_are_added_by_the_host_and_never_come_back() {
     if !has_curl() {

@@ -1,4 +1,4 @@
-//! The registry of the settings (CFG-071): one table with a row for every setting the Settings
+//! The registry of the settings (CFG-071; the rows of the Add-ons tab are named in EXT-087): one table with a row for every setting the Settings
 //! dialog draws, `(id, tab, label, …)`. The dialog's search reads it (CFG-072), and the drawing
 //! code names a row with `anchor::anchor(ui, id, …)`, which is what lets a search result scroll to
 //! the setting and pulse a box around it (CFG-073). Three tests keep the table whole: every row

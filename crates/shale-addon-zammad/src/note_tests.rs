@@ -203,7 +203,7 @@ fn zam_055_zammad_tags_are_prefixed_link_safe_sorted_and_without_a_repeat_and_un
     assert_eq!(none.keys.iter().find(|k| k.key == "tags").unwrap().value, KeyValue::List(vec![]));
 }
 
-// spec: ZAM-057
+// spec: ZAM-057, EXT-096
 #[test]
 fn zam_057_custom_attributes_named_in_the_account_are_late_keys_and_others_are_not() {
     let t = ticket(1, "x");

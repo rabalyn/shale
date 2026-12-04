@@ -68,7 +68,7 @@ pub fn identity_text(value: &KeyValue) -> Option<String> {
 mod tests {
     use super::*;
 
-    // spec: EXT-096, ZAM-050
+    // spec: EXT-096, ZAM-050, EXT-095
     #[test]
     fn ext_096_values_are_plain_when_they_can_be_and_quoted_when_they_must_be() {
         assert_eq!(scalar("VPN bricht ab"), "VPN bricht ab");

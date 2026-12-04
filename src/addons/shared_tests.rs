@@ -224,7 +224,7 @@ fn addon_037_the_shared_folder_is_listed_as_shales_own_and_is_no_source_folder()
     assert!(folders.iter().any(|f| f.folder == rel_to_string(&addons().join("chats"))), "{folders:?}");
 }
 
-// spec: ADDON-034, ZAM-122
+// spec: ADDON-034, ZAM-122, ZAM-036
 #[test]
 fn addon_034_only_the_retention_calls_the_move_to_shared() {
     let mut stack = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];

@@ -154,7 +154,7 @@ fn ext_105_an_account_is_due_at_the_start_and_every_so_many_hours_in_each_vault(
     assert!(s.ask("x", "a1").is_none() && s.due("x", &a, vault, hour(100)), "forgotten: never run in this vault again");
 }
 
-// spec: ZAM-035, EXT-105
+// spec: ZAM-035, EXT-105, EXT-098
 #[test]
 fn zam_035_the_counts_of_a_run_are_the_line_of_the_account_that_the_sync_of_today_wrote() {
     let c = SyncCounts { new: 7, changed: 2, unchanged: 1, gone: 1, failed: 1, files: 3, too_big: 1, skipped: 4, conflicts: 1, lacked: vec!["users".into(), "tags".into()] };

@@ -858,7 +858,7 @@ mod tests {
         assert_eq!((n.load(Ordering::SeqCst), f.asked()), (2, 2));
     }
 
-    // spec: MAIL-222
+    // spec: MAIL-222, EXT-085
     #[test]
     fn the_production_connector_says_a_refused_connection_and_an_untrusted_certificate_as_they_are_and_does_not_retry() {
         let settings = |port: u16| ConnectSettings {

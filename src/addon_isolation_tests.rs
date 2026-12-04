@@ -177,7 +177,7 @@ fn ext_075_the_scanner_finds_a_use_of_another_add_on_in_every_form() {
     assert!(cross_uses("pdf/export.rs", "use crate::pdf::tex::blocks;\n").is_empty(), "the PDF export around the engines is core");
 }
 
-// spec: EXT-075
+// spec: EXT-075, EXT-070
 #[test]
 fn ext_075_the_map_names_modules_that_exist() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -189,7 +189,7 @@ fn ext_075_the_map_names_modules_that_exist() {
     }
 }
 
-// spec: EXT-075
+// spec: EXT-075, EXT-071, EXT-093
 #[test]
 fn ext_075_no_add_on_module_uses_another_add_on() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -222,7 +222,7 @@ fn core_git_uses(rel: &str, text: &str) -> Vec<String> {
     found
 }
 
-// spec: EXT-093
+// spec: EXT-093, EXT-071
 #[test]
 fn ext_093_the_scanner_finds_the_git_service_naming_an_add_on_and_site_publish_naming_git_sync() {
     let fixture = "use crate::chat::archive::notes::kind_of;\nuse crate::{zammad::account, history::Reason};\nlet p = crate::gitsync::wizard::CONNECT;\nuse crate::git::history;\nuse crate::registry;\n// crate::mail::x in a comment\n";
@@ -245,7 +245,7 @@ fn ext_093_the_scanner_finds_the_git_service_naming_an_add_on_and_site_publish_n
     assert_eq!(cross_uses("gitsync/wizard/ui.rs", "use crate::site_export::publish;\n").len(), 1);
 }
 
-// spec: EXT-093
+// spec: EXT-093, EXT-070
 #[test]
 fn ext_093_the_core_git_service_names_no_add_on() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
