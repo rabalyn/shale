@@ -81,4 +81,6 @@ have no Edit button.
 
 Events can also become notes: use **Import**, or drag one onto a folder, see [[Import]].
 
+**CalDAV server on your local network (macOS):** macOS 15 and newer ask once whether Shale may reach devices on your local network. Choose **Allow**. If you chose **Don't Allow**, a connection to a server at home or at work fails, and the error says the server may be off or that macOS has not allowed Shale; turn Shale on in System Settings → Privacy & Security → Local Network. The same applies to ticket and chat servers on your local network.
+
 #userguide #calendar
