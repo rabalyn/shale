@@ -77,7 +77,9 @@ pub fn register_live(desc: ActionDesc) -> Result<SourceAction, Error> {
     // the handle is the place the registry gives the key: its old one, else the next
     let handle = SourceAction(actions().place_for(&key) as u16);
     let entry = entry_of(&desc, handle);
-    actions().register(key, entry, |active| fits(active, &desc))?;
+    // (an action that comes back as it was is the entry it had: nothing leaks)
+    let same = |a: &ActionEntry, b: &ActionEntry| a.after == b.after && (a.def.id, a.def.label, a.def.scope, a.def.defaults) == (b.def.id, b.def.label, b.def.scope, b.def.defaults);
+    actions().register(key, entry, |active| fits(active, &desc), same)?;
     Ok(handle)
 }
 
@@ -173,15 +175,15 @@ pub fn builtin() -> Registry<ActionEntry> {
 /// The registered actions of sources: the built-in ones, then the ones of add-ons that are registered while the app runs
 /// (EXT-091).
 pub fn actions() -> &'static Live<ActionEntry> {
-    static ACTIONS: Live<ActionEntry> = Live::new(builtin);
-    &ACTIONS
+    crate::registry::live::live_static!(ActionEntry, builtin)
 }
 
 /// The rows of every action of the keymap in the order the list shows them: the core's rows, each source action after the core row it names.
 /// The order is made again when an action was registered or unregistered since (EXT-091).
 pub fn all_defs() -> impl Iterator<Item = &'static Def> {
-    static ORDER: Mutex<Option<(u64, Arc<Vec<&'static Def>>)>> = Mutex::new(None);
-    let generation = actions().generation();
+    // (made again when the registry changed; the registry itself is part of what the order was made from, for the tests' per-thread ones)
+    static ORDER: Mutex<Option<((usize, u64), Arc<Vec<&'static Def>>)>> = Mutex::new(None);
+    let generation = (std::ptr::from_ref(actions()) as usize, actions().generation());
     let order = {
         let mut cached = ORDER.lock().unwrap_or_else(|e| e.into_inner());
         match &*cached {

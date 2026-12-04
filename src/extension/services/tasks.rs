@@ -1,8 +1,8 @@
 //! The long tasks of an extension in the busy list (EXT-015, EXT-058, JOB-001): a `progress` notification (a key, a
 //! label, a step, whether it can be cancelled) is a busy task keyed by the extension and the task key, so every view,
 //! the corner indicator and its Cancel treat it like any other background job. It is listed while progress arrives and
-//! ends by [`Tasks::finish`], by [`Tasks::finish_all`] (the extension stopped or crashed) or after a silence
-//! ([`Tasks::expire`]), so a task the extension forgot to end does not stay in the list for good. Cancel on a
+//! ends by [`Tasks::finish_all`] (the extension stopped or crashed) or after a silence
+//! ([`Tasks::expire`]), the protocol has no marker that a task is done, so a finished task leaves the list after the silence. Cancel on a
 //! cancellable task becomes a `tasks/cancel` request ([`Tasks::cancel_requests`]), which the caller sends.
 
 use crate::busy::{Busy, Cancel, Key, Labeller, Task};

@@ -108,7 +108,9 @@ pub fn addon_cache(key: Key, name: &'static str, handle: &'static dyn AddonCache
 pub fn register_live(cache: CacheDesc) -> Result<CacheId, Error> {
     let key = cache.key.clone();
     let probe = cache.clone();
-    caches().register(key, cache, |active| fits(active, &probe)).map(|i| CacheId(i as u16))
+    // (a cache that comes back with the same name and handle is the entry it had: nothing leaks)
+    let same = |a: &CacheDesc, b: &CacheDesc| a.name == b.name && a.addon.is_some() && matches!((a.addon, b.addon), (Some(x), Some(y)) if std::ptr::addr_eq(x, y));
+    caches().register(key, cache, |active| fits(active, &probe), same).map(|i| CacheId(i as u16))
 }
 
 /// Take the cache of `key` out of the lists (its add-on was switched off or removed, EXT-091); `cache-cleanup.json` keeps what
@@ -349,8 +351,7 @@ pub fn builtin() -> Registry<CacheDesc> {
 /// The registered caches: the built-in ones first, in the order of the dialog, then the ones of add-ons that are registered
 /// while the app runs (EXT-091).
 pub fn caches() -> &'static Live<CacheDesc> {
-    static CACHES: Live<CacheDesc> = Live::new(builtin);
-    &CACHES
+    crate::registry::live::live_static!(CacheDesc, builtin)
 }
 
 /// A registered cache (USE-010…USE-017), in the order the dialog lists them.

@@ -51,7 +51,8 @@ pub fn register(reg: &mut Registry<NotifySource>, src: NotifySource) -> Result<(
 pub fn register_live(src: NotifySource) -> Result<Source, Error> {
     let key = src.key.clone();
     let probe = src.clone();
-    sources().register(key, src, |active| fits(active, &probe)).map(|i| Source(i as u16))
+    // (a source that comes back with the same labels is the entry it had: nothing leaks)
+    sources().register(key, src, |active| fits(active, &probe), |a, b| (a.label, a.plural) == (b.label, b.plural)).map(|i| Source(i as u16))
 }
 
 /// Take the source of `key` out of the list (its add-on was switched off or removed, EXT-091). Its policy in the settings
@@ -95,8 +96,7 @@ pub fn builtin() -> Registry<NotifySource> {
 /// The registered sources: the built-in ones first, in the order of the Settings tab, then the ones of add-ons that are
 /// registered while the app runs (EXT-091).
 pub fn sources() -> &'static Live<NotifySource> {
-    static SOURCES: Live<NotifySource> = Live::new(builtin);
-    &SOURCES
+    crate::registry::live::live_static!(NotifySource, builtin)
 }
 
 /// A registered source of notifications.

@@ -144,7 +144,17 @@ pub fn register_live(src: SearchSource) -> Result<Kind, Error> {
     let src = normalized(src)?;
     let key = src.key.clone();
     let probe = src.clone();
-    sources().register(key, src, |active| fits(active, &probe)).map(|i| Kind(i as u16))
+    // (a source that comes back with the same names, letter and index is the entry it had: nothing leaks)
+    sources().register(key, src, |active| fits(active, &probe), same_source).map(|i| Kind(i as u16))
+}
+
+fn same_source(a: &SearchSource, b: &SearchSource) -> bool {
+    let same_how = match (a.how, b.how) {
+        (Searches::Notes, Searches::Notes) => true,
+        (Searches::Addon(x), Searches::Addon(y)) => std::ptr::addr_eq(x, y),
+        _ => false,
+    };
+    same_how && (a.group, a.word, a.prefix, a.gate, a.prefix_setting.is_none()) == (b.group, b.word, b.prefix, b.gate, b.prefix_setting.is_none())
 }
 
 /// Take the source of `key` out of the lists (its add-on was switched off or removed, EXT-091). What was stored for it (the
@@ -196,8 +206,7 @@ pub fn builtin() -> Registry<SearchSource> {
 /// The registered sources: the built-in ones first, in the order they are listed and counted, then the ones of add-ons
 /// that are registered while the app runs (EXT-091).
 pub fn sources() -> &'static Live<SearchSource> {
-    static SOURCES: Live<SearchSource> = Live::new(builtin);
-    &SOURCES
+    crate::registry::live::live_static!(SearchSource, builtin)
 }
 
 /// A registered source of the search.
