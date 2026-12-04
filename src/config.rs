@@ -313,22 +313,50 @@ pub struct CacheRetention {
     pub debug_log_mb: Option<u32>,
     /// Undo histories: days since a step was made (EDIT-022).
     pub undo_days: Option<u32>,
-    /// Zammad tickets: months by the ticket's last update after which the retention deletes or anonymizes a note (ZAM-046);
-    /// `None` ("forever") is off, which is the default.
-    pub zammad_months: Option<u32>,
-    /// What the Zammad retention does with a ticket note older than `zammad_months` (ZAM-047, ZAM-048).
-    pub zammad_action: ZammadAction,
-    /// The person said yes to the Zammad retention (ZAM-046): without it `zammad_months` does nothing.
-    pub zammad_confirmed: bool,
-    /// Zammad tickets: the data-collection window, months by the ticket's last update; an older ticket is not fetched
-    /// (ZAM-049). `None` ("all tickets") is the default.
-    pub zammad_fetch_months: Option<u32>,
+    /// The retention of the caches that add-ons report (EXT-102, USE-029): one table for each cache under its key `<add-on id>/<cache id>`.
+    /// Only a cache that reports a retention has an entry; it is kept as it is while the add-on is not installed.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub addons: std::collections::BTreeMap<String, AddonRetention>,
+    // What the built-in Zammad kept here before it became the add-on (EXT-108): read only, to move into `addons`, then dropped.
+    #[serde(rename = "zammad_months", skip_serializing_if = "Option::is_none")]
+    pub legacy_zammad_months: Option<u32>,
+    #[serde(rename = "zammad_action", skip_serializing_if = "Option::is_none")]
+    pub legacy_zammad_action: Option<RetentionAction>,
+    #[serde(rename = "zammad_confirmed", skip_serializing_if = "Option::is_none")]
+    pub legacy_zammad_confirmed: Option<bool>,
+    #[serde(rename = "zammad_fetch_months", skip_serializing_if = "Option::is_none")]
+    pub legacy_zammad_fetch_months: Option<u32>,
 }
 
-/// What the Zammad retention does with a ticket that is older than its limit (ZAM-046).
+/// The retention of one cache of an add-on (EXT-102, USE-029): how old an item may be, what happens to an older one, whether the
+/// person said yes, and the data-collection window. A missing number is "forever" and "all": the default.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct AddonRetention {
+    /// Months by the item's last update after which the add-on's retention removes it; none: off (ZAM-046).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub months: Option<u32>,
+    /// What happens to an item older than `months` (ZAM-047, ZAM-048).
+    pub action: RetentionAction,
+    /// The person said yes to the retention: without it `months` does nothing (ZAM-046).
+    pub confirmed: bool,
+    /// The data-collection window, months by the item's last update; an older item is not fetched (ZAM-049); none: all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fetch_months: Option<u32>,
+}
+
+impl AddonRetention {
+    /// The age limit of the fetch that the add-on is told (ZAM-049): the narrower of the window and a confirmed retention.
+    pub fn horizon(&self) -> Option<u32> {
+        let kept = if self.confirmed { self.months } else { None };
+        [self.fetch_months, kept].into_iter().flatten().min()
+    }
+}
+
+/// What a retention does with an item that is older than its limit (ZAM-046).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum ZammadAction {
+pub enum RetentionAction {
     /// The note and its files go to the vault's trash (ZAM-047).
     #[default]
     Delete,
@@ -349,10 +377,11 @@ impl Default for CacheRetention {
             broken_days: None,
             debug_log_mb: Some(10),
             undo_days: Some(30),
-            zammad_months: None,
-            zammad_action: ZammadAction::Delete,
-            zammad_confirmed: false,
-            zammad_fetch_months: None,
+            addons: Default::default(),
+            legacy_zammad_months: None,
+            legacy_zammad_action: None,
+            legacy_zammad_confirmed: None,
+            legacy_zammad_fetch_months: None,
         }
     }
 }
@@ -514,8 +543,6 @@ pub struct Config {
     pub import_leave_out_quoted: bool,
     /// Mastodon and Bluesky accounts for the feed view (secrets are in the keyring).
     pub social_accounts: Vec<crate::social::SocialAccountEntry>,
-    /// Zammad accounts: the tickets that their queries find become notes (ZAM-001; their tokens are in the keyring).
-    pub zammad_accounts: Vec<crate::zammad::account::ZammadAccountEntry>,
     /// Matrix accounts for the chat view (the session is kept apart from this file).
     pub chat_accounts: Vec<crate::chat::ChatAccountEntry>,
     /// The folder of the vault that saved and archived chats go into, one folder per account and room below it (CHAT-412).
@@ -675,7 +702,6 @@ impl Default for Config {
             import_skip_signatures: true,
             import_leave_out_quoted: false,
             social_accounts: vec![],
-            zammad_accounts: vec![],
             chat_accounts: vec![],
             chat_archive_folder: "Chat".into(),
             chat_archive_attachments: true,
@@ -839,9 +865,6 @@ impl Config {
         crate::secrets::load_passwords(&mut self.calendars);
         for e in self.social_accounts.iter_mut() {
             crate::secrets::social_move_to_keyring(&e.account.server, &e.account.handle, &mut e.secret);
-        }
-        for e in self.zammad_accounts.iter_mut() {
-            crate::secrets::zammad_move_to_keyring(&e.account.base(), &e.account.name, &mut e.secret);
         }
     }
 

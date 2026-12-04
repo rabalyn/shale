@@ -110,20 +110,6 @@ impl std::fmt::Debug for ZammadAccountEntry {
     }
 }
 
-impl ZammadAccountEntry {
-    /// Keep the token of a new account in the keyring (blocking: the keyring may ask for its
-    /// password), or in the entry when there is no keyring.
-    pub fn new(account: ZammadAccount, token: &Secret) -> ZammadAccountEntry {
-        let secret = crate::secrets::zammad_store_or_keep(&account.base(), &account.name, token);
-        ZammadAccountEntry { account, secret }
-    }
-
-    /// The client of the account, with its token from the keyring or the entry (blocking, like `new`).
-    pub fn client(&self) -> Result<Client, Error> {
-        Client::for_account(&self.account.base(), &self.account.name, &self.secret)
-    }
-}
-
 /// What the check of an account found out (ZAM-002, ZAM-019).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checked {

@@ -998,6 +998,30 @@ impl ShaleApp {
                     keep = false;
                 }
             }
+            Modal::AddonConsent(ask) => {
+                let ask = ask.clone();
+                let resp = crate::dialog::Dialog::new("addon-consent", format!("Let {} write notes into this vault?", ask.name)).width(480.0).show(&ctx, |ui| {
+                    crate::theme::paragraph(ui, ask.text());
+                    crate::theme::hint(
+                        ui,
+                        "Only into those folders. The notes it makes are yours and stay when you take the permission back; you can do that in Settings → Add-ons. Until you allow it, what it brings in is held and nothing is written.",
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button(egui::RichText::new("Allow").strong()).clicked() {
+                            self.addons_allow(&ask.id);
+                            keep = false;
+                        }
+                        if ui.button("Not now").on_hover_text("Nothing is written; you are asked again the next time Shale starts").clicked() {
+                            self.addons_app.decline_consent(&ask.id);
+                            keep = false;
+                        }
+                    });
+                });
+                if resp.should_close() && keep {
+                    self.addons_app.decline_consent(&ask.id);
+                    keep = false;
+                }
+            }
             Modal::OutsideFiles { text } => {
                 // the keyboard belongs to the question, not to the note behind it
                 if let Some(id) = ctx.memory(|m| m.focused()) {

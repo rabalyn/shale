@@ -307,7 +307,7 @@ fn zam_089_a_throttled_run_goes_through_and_a_run_that_is_refused_for_good_recor
 #[test]
 #[ignore = "needs tests/zammad-env/zammad-env.sh up"]
 fn zam_047_the_retention_trashes_the_seeded_old_tickets_and_no_run_fetches_them_again_and_anonymize_keeps_the_ticket_without_its_people() {
-    use crate::config::{CacheRetention, ZammadAction};
+    use crate::config::{AddonRetention, RetentionAction};
     use crate::zammad::retention;
     let env = Env::start();
     let v = SyncVault::new(ALL);
@@ -324,7 +324,7 @@ fn zam_047_the_retention_trashes_the_seeded_old_tickets_and_no_run_fetches_them_
     let state_dir = v.dir.path().join("state");
     let state = crate::zammad::state::path_of(&state_dir, "Env", &v.root());
     // anonymize first: the customer's name leaves the note and the note stays
-    let anon = CacheRetention { zammad_months: Some(12), zammad_confirmed: true, zammad_action: ZammadAction::Anonymize, ..Default::default() };
+    let anon = AddonRetention { months: Some(12), confirmed: true, action: RetentionAction::Anonymize, ..Default::default() };
     let victim = before.iter().find(|n| due.contains(&n.id)).unwrap();
     let text_before = std::fs::read_to_string(&victim.path).unwrap();
     let customer = text_before.lines().find_map(|l| l.strip_prefix("customer: ")).map(|c| c.trim_matches('"').to_string());
@@ -339,7 +339,7 @@ fn zam_047_the_retention_trashes_the_seeded_old_tickets_and_no_run_fetches_them_
     let r = v.run(&env.agent());
     assert_eq!(std::fs::read_to_string(&victim.path).unwrap(), text, "{r:?}");
     // delete: the notes go to the trash, their ids are retired, a run with the horizon does not bring them back
-    let del = CacheRetention { zammad_action: ZammadAction::Delete, ..anon.clone() };
+    let del = AddonRetention { action: RetentionAction::Delete, ..anon.clone() };
     retention::run(&v.root(), std::slice::from_ref(&place), &state_dir, &del, at).unwrap();
     let after = retention::notes(&v.root(), &place);
     assert_eq!(after.len(), before.len() - due.len());

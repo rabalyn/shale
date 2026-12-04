@@ -48,7 +48,9 @@ impl Credentials {
         Credentials::Bearer(Arc::new(move || Ok(token.clone())))
     }
 
-    /// A `Token token=` token that does not change.
+    /// A `Token token=` token that does not change. Built for tests only: an add-on's account asks the keyring at each request
+    /// (`extension/accounts/credential.rs`), and the built-in Zammad that used this is gone (EXT-106).
+    #[cfg(test)]
     pub fn token(token: &str) -> Credentials {
         let token = Zeroizing::new(token.to_string());
         Credentials::Token(Arc::new(move || Ok(token.clone())))

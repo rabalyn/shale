@@ -29,7 +29,7 @@ fn ext_086_the_list_has_the_shipped_and_the_downloaded_add_ons_at_their_versions
     assert!(f.app.is_installed("paper") && f.app.is_installed("zammad") && !f.app.is_installed("ghost"));
     assert!(!f.app.is_installed("../zammad"), "an id is a plain name");
     assert!(f.app.capabilities("paper").unwrap().network, "the manifest of a downloaded add-on");
-    assert_eq!(f.app.capabilities("zammad"), None, "a shipped helper has no manifest yet");
+    assert_eq!(f.app.capabilities("zammad"), None, "a shipped helper whose manifest file is not beside it has none (EXT-106)");
     assert_eq!(f.app.kind(), Kind::InApp);
 }
 

@@ -6,7 +6,8 @@
 #   sh scripts/macos-app.sh --iconset <dir>
 #
 # Writes <out-dir>/Shale.app: Contents/MacOS/shale, Contents/Info.plist, Contents/Resources/ with
-# LICENSE, README.md, CHANGELOG.md and shale.icns. Without an icns file it is made from
+# LICENSE, README.md, CHANGELOG.md and shale.icns, and next to the program the add-on helpers `shale-source-<id>` with their
+# manifests `shale-source-<id>.toml` from the folder of <binary> (EXT-106). Without an icns file it is made from
 # assets/icon/shale-*.png with `iconutil` (macOS only); where there is no iconutil the icon is
 # left out with a warning, but on macOS (Darwin) a missing icon is an error. `--iconset <dir>` only
 # writes the ten pictures of the iconset into <dir> (what the test checks on Linux).
@@ -50,6 +51,14 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/shale"
 chmod 755 "$app/Contents/MacOS/shale"
+# the first-party add-on helpers and their manifests next to the program (EXT-106, EXT-083): `Contents/MacOS` is where the host looks.
+# A build without any (a test program) ships none, with a warning; the release job checks that the bundle has them.
+set -- "$(dirname "$binary")"/shale-source-*.toml
+if [ -f "$1" ]; then
+  sh "$here/scripts/ship-helpers.sh" "$(dirname "$binary")" "$app/Contents/MacOS" >/dev/null
+else
+  echo "macos-app.sh: warning: no add-on helpers (shale-source-*.toml) beside $binary, the app ships none" >&2
+fi
 for f in LICENSE README.md CHANGELOG.md; do
   cp "$here/$f" "$app/Contents/Resources/$f"
 done

@@ -772,6 +772,31 @@ fn ext_083_a_helper_next_to_the_executable_wins_over_a_download_and_is_not_insta
     assert_eq!(on_windows.installed().iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["paperless", "win", "zammad"], "on Windows only `.exe` helpers ship; the state's downloads stay listed");
 }
 
+// spec: EXT-106, EXT-086
+#[test]
+fn ext_106_the_manifest_next_to_a_shipped_helper_is_read_and_one_of_another_add_on_is_not() {
+    let env = Env::new("106-manifest");
+    let dir = env.dir.join("exe-dir-manifest");
+    std::fs::create_dir_all(&dir).unwrap();
+    for id in ["zammad", "other", "plain"] {
+        std::fs::write(dir.join(format!("shale-source-{id}")), b"x").unwrap();
+    }
+    std::fs::write(dir.join("shale-source-zammad.toml"), good_manifest("zammad", SHALE, "network = true")).unwrap();
+    // a manifest that says another id, and one that is not a manifest, are not the add-on's
+    std::fs::write(dir.join("shale-source-other.toml"), good_manifest("zammad", SHALE, "")).unwrap();
+    std::fs::write(dir.join("shale-source-plain.toml"), "this is = not a [manifest").unwrap();
+    for kind in [Kind::InApp, Kind::MacBundle, Kind::Flatpak] {
+        let inst = installer(kind, env.store(), linux(), SHALE, dir.clone());
+        let m = inst.manifest("zammad").expect("the shipped manifest is read");
+        assert!(m.capabilities.network && m.id == "zammad", "{kind:?}");
+        assert!(inst.manifest("other").is_none() && inst.manifest("plain").is_none() && inst.manifest("absent").is_none(), "{kind:?}");
+    }
+    assert_eq!(crate::extension::package::installer::shipped_manifest_name("zammad"), "shale-source-zammad.toml");
+    // a manifest without its helper is nobody's
+    std::fs::remove_file(dir.join("shale-source-zammad")).unwrap();
+    assert!(installer(Kind::InApp, env.store(), linux(), SHALE, dir).manifest("zammad").is_none());
+}
+
 #[test]
 fn ext_083_the_helper_path_for_the_launcher_comes_from_the_installer() {
     let env = Env::new("083-launch");

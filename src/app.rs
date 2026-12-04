@@ -279,9 +279,6 @@ mod vault_close_tests;
 pub mod vault_load;
 #[cfg(test)]
 mod vault_load_tests;
-mod zammad;
-#[cfg(test)]
-mod zammad_tests;
 
 /// A file "dropped" by a `--keys` script.
 #[derive(Debug)]
@@ -368,6 +365,8 @@ pub enum Modal {
         /// the text of the link in the note that the file replaces, when the download started from a link already there (DMS-058)
         link: Option<String>,
     },
+    /// an add-on proposed its first note into this vault: may it write there? Allow stores the grant of this vault, Not now holds the notes (EXT-020, EXT-033)
+    AddonConsent(crate::extension::app::consent::Ask),
     /// a file is to be sent to Paperless: may it leave the computer, which details, or what to do about a duplicate (DMS-049, DMS-050, DMS-054)
     PaperlessUpload(Box<crate::dms::upload_ui::Ask>),
     /// an Obsidian canvas is being opened: convert it or open it read-only?
@@ -671,8 +670,6 @@ pub struct ShaleApp {
     pub cal: crate::calendar::ui::CalendarUi,
     /// the feed view (Mastodon / Bluesky)
     pub social: crate::social::state::SocialState,
-    /// The Zammad accounts: syncs, checks and the form of the settings (ZAM-030).
-    pub zammad: crate::zammad::job::ZammadState,
     /// The add-ons: which are installed or ship, which are on, the hosts that were started (EXT-086).
     pub addons_app: crate::extension::app::AddonsApp,
     /// what is drawn for the add-ons: filters, the form of an action, the panels, the requests that wait (EXT-017, EXT-090)
@@ -935,7 +932,16 @@ impl ShaleApp {
             }
         }
         let config_kept = !persist && crate::script_live::keeps_config(opts.screenshot.is_some(), opts.keys.is_some());
-        let (mut cfg, cfg_problem) = if persist || config_kept { Config::load() } else { (Config::default(), None) };
+        let (mut cfg, mut cfg_problem) = if persist || config_kept { Config::load() } else { (Config::default(), None) };
+        // the install of the built-in Zammad moves to the add-on, once (EXT-108); a part that cannot move yet is told and tried again
+        let mut config_moved = false;
+        if persist {
+            let moved = crate::addons::migrate_zammad::run_config(&mut cfg, crate::userdirs::data_dir().as_deref());
+            config_moved = moved.changed;
+            if !moved.problems.is_empty() {
+                cfg_problem = Some([cfg_problem.take(), Some(moved.problems.join(" "))].into_iter().flatten().collect::<Vec<_>>().join(" "));
+            }
+        }
         let persist_config = persist;
         crate::data_usage::dialog::sanitize(&mut cfg.caches);
         // screenshots and scripted checks of vim-lite: SHALE_VIM=1 turns it on
@@ -999,9 +1005,7 @@ impl ShaleApp {
                 history: crate::git::history::default_root(),
                 cleanup_file: crate::data_usage::cleanup::default_path(),
                 typst_packages: crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("typst-packages"),
-                zammad_state: crate::zammad::state::dir(),
                 mermaid: crate::mermaid::fonts::cache_home(),
-                zammad: Default::default(),
                 vault: None,
                 addons: vec![],
                 linked: Default::default(),
@@ -1082,7 +1086,6 @@ impl ShaleApp {
                 }
                 s
             },
-            zammad: Default::default(),
             // (a window that keeps nothing starts no add-on, and the helpers it lists are those next to the program)
             addons_app: {
                 let addons = crate::extension::app::AddonsApp::real(if persist { crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir) } else { crate::userdirs::temp_dir().join("shale-addons-unsaved") });
@@ -1167,6 +1170,9 @@ impl ShaleApp {
         if let Some(p) = cfg_problem {
             app.toast(p);
         }
+        if config_moved {
+            app.save_config();
+        }
         if let Some(p) = focus_problem {
             app.toast(p);
         }
@@ -1245,7 +1251,7 @@ impl ShaleApp {
             }
             // Settings → Matrix with the made-up client: the accounts, a sign-in that waits for the browser
             Some("chat-settings") => self.show_chat_settings_demo(),
-            // Settings → Zammad with a made-up account, its last run and the form of the account
+            // Settings → Add-ons with the Zammad add-on switched on and a made-up account, as the page lists it (EXT-104)
             Some("zammad-settings") => self.show_zammad_demo(),
             // the focus timer: its widget with a timer that runs, the break overlay with a picture, and its page of the settings
             Some(v @ ("focus-timer" | "focus-break" | "focus-settings")) => self.show_focus_demo(v),
@@ -1259,20 +1265,12 @@ impl ShaleApp {
             Some("keybindings") => self.open_settings(SettingsTab::Keybindings),
             // Settings → Data: the tickets' retention switched on (months, what happens to older tickets, the yes it waits for) and a fetch window
             Some("settings-data") => {
-                self.cfg.caches.zammad_months = Some(18);
-                self.cfg.caches.zammad_fetch_months = Some(24);
+                self.cfg.caches.addons.insert(crate::addons::migrate_zammad::TICKETS_CACHE.to_string(), crate::config::AddonRetention { months: Some(18), fetch_months: Some(24), ..Default::default() });
                 self.open_settings(SettingsTab::Data);
             }
             // the Data usage dialog with made-up cache files in the temporary folders
             Some("data-usage") => {
-                // a made-up Zammad account with a few ticket notes in the vault, so its rows show numbers, and a retention that waits for its yes
-                self.cfg.zammad_accounts = vec![crate::zammad::account::ZammadAccountEntry {
-                    account: crate::zammad::account::ZammadAccount { name: "Support".into(), url: "https://helpdesk.example.com".into(), ..Default::default() },
-                    secret: crate::secret::Secret::new("demo"),
-                }];
-                self.cfg.caches.zammad_months = Some(12);
                 self.usage.places.vault = self.vault.as_ref().map(|v| v.root.clone());
-                self.usage.places.zammad.accounts = self.vault.as_ref().map(|v| crate::zammad::retention::places(&v.root, &self.vdata.settings, &self.cfg.zammad_accounts)).unwrap_or_default();
                 if let Err(e) = crate::data_usage::seed_demo(&self.usage.places) {
                     eprintln!("could not make the demo caches: {e}");
                 }
@@ -1412,6 +1410,11 @@ impl ShaleApp {
             self.cfg.restore_legacy(legacy);
         } else if !legacy.is_empty() {
             d.adopt_legacy(&legacy);
+        }
+        // what the built-in Zammad kept in this vault moves to the add-on's keys, and the add-on gets its write grant (EXT-108)
+        let moved = crate::addons::migrate_zammad::run_vault(root, &mut d);
+        for p in moved.problems {
+            self.toast(p);
         }
         self.vdata = d;
         self.addons_needs_notice();
@@ -4168,7 +4171,6 @@ impl ShaleApp {
         self.history_tick(&ctx);
         self.trash_tick(&ctx);
         self.mail_tick(&ctx);
-        self.zammad_tick(&ctx);
         self.addons_tick(&ctx);
         self.addon_ui_tick(&ctx);
         self.dms_tick(&ctx);

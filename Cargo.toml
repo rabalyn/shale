@@ -204,6 +204,12 @@ wayland-backend = { version = "0.3", features = ["client_system"] }
 # the freedesktop notification service (NOTIF-151): Notify and the ActionInvoked signal; the version the window toolkit's accessibility bridge already uses
 zbus = "5"
 
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+# the Zammad add-on, linked in and run in process on Windows and macOS until their sandboxes are verified (EXT-107, #1046);
+# Linux runs its helper `shale-source-zammad` out of process and does not link it. BUILD-056 allows this direction only
+# (the core depends on an add-on crate, the add-on never on the core).
+shale-addon-zammad = { path = "crates/shale-addon-zammad" }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # a fake compositor in the tests of the drop glue (DEV-022)
 wayland-server = "0.31"

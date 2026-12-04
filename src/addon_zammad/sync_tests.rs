@@ -1,8 +1,8 @@
 //! The sync of the Zammad add-on end to end (ZAM-013 to ZAM-053, EXT-094 to EXT-105): the add-on runs in process behind the real host,
-//! and its notes are compared with the ones today's sync writes for the same server data.
+//! and its notes are compared with the golden files of the notes that today's sync wrote for the same server data (`reference.rs`).
 
 use super::kit::{note_of, same_server, seed, touch, Rig, ACCOUNT};
-use super::old::Old;
+use super::reference::Reference;
 use crate::addons::layout_note::write::Change;
 use crate::extension::app::scheduler::Outcome as Ran;
 use crate::extension::app::testkit::{wait_for, waker};
@@ -27,7 +27,7 @@ fn attachments(articles: &mut HashMap<u64, Vec<Value>>, files: &mut HashMap<(u64
 #[test]
 fn zam_031_a_big_first_sync_asks_then_the_seed_writes_the_notes_of_today_byte_for_byte_and_the_account_shows_the_counts() {
     let Some(mut rig) = Rig::new("seed") else { return };
-    let old = Old::new("seed");
+    let mut old = Reference::new("seed");
     rig.server(|z| seed(z, 7));
     old.server(|s| seed(s, 7));
     rig.set_account(|a| {
@@ -60,7 +60,7 @@ fn zam_031_a_big_first_sync_asks_then_the_seed_writes_the_notes_of_today_byte_fo
 #[test]
 fn zam_037_a_changed_ticket_updates_its_note_and_the_persons_text_and_keys_stay_and_an_edit_of_an_owned_part_is_kept_as_a_copy() {
     let Some(mut rig) = Rig::new("update") else { return };
-    let old = Old::new("update");
+    let mut old = Reference::new("update");
     rig.server(|z| seed(z, 3));
     old.server(|s| seed(s, 3));
     assert_eq!(rig.sync().outcome, Ran::Done);
@@ -109,13 +109,13 @@ fn zam_037_a_changed_ticket_updates_its_note_and_the_persons_text_and_keys_stay_
 #[test]
 fn zam_053_the_host_fetches_the_files_of_a_new_section_only_stores_a_file_the_vault_has_once_and_links_a_big_one_back() {
     let Some(mut rig) = Rig::new("files") else { return };
-    let mut old = Old::new("files");
+    let mut old = Reference::new("files");
     rig.server(|z| seed(z, 2));
     old.server(|s| seed(s, 2));
     rig.set_account(|a| {
         a.values.insert("max_file_mb".into(), json!(1));
     });
-    old.account.max_file_mb = 1;
+    old.set_max_file_mb(1);
     rig.server(|z| attachments(&mut z.articles, &mut z.attachments));
     old.server(|s| attachments(&mut s.articles, &mut s.attachments));
     assert_eq!(rig.sync().outcome, Ran::Done);
@@ -169,6 +169,32 @@ fn zam_045_the_notes_of_an_account_go_below_its_own_folder_and_a_folder_that_lea
     rig.server(|z| touch(z, 1, 1, "closed"));
     rig.sync();
     assert!(crate::addon_zammad::kit::files_below(&rig.root, &rig.root.join("addons/Zammad")).iter().any(|f| f.contains("Ticket 1")), "the add-on's own folder");
+}
+
+// spec: EXT-020, EXT-033
+#[test]
+fn ext_033_the_first_proposal_without_a_grant_is_held_and_asked_about_and_allow_writes_what_was_held() {
+    use crate::extension::app::consent::allow;
+    let Some(mut rig) = Rig::new("consent") else { return };
+    rig.grants.clear();
+    rig.server(|z| seed(z, 2));
+    assert_eq!(rig.sync().outcome, Ran::Done);
+    // nothing is written, and the question names the add-on and the folder of the account below the addons folder
+    assert!(rig.files().is_empty() && rig.written.is_empty(), "held for want of a grant: {:?}", rig.written);
+    let asks = rig.app.consent_asks(&rig.grants, &rig.addons, "addons");
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!((asks[0].id.as_str(), asks[0].name.as_str(), asks[0].folders.as_slice()), ("zammad", "Zammad", ["addons/Zammad-Tickets".to_string()].as_slice()));
+    assert!(asks[0].text().contains("Zammad") && asks[0].text().contains("addons/Zammad-Tickets"), "{}", asks[0].text());
+    // Not now: it is not asked again in this run, and still nothing is written
+    rig.app.decline_consent("zammad");
+    assert!(rig.app.consent_asks(&rig.grants, &rig.addons, "addons").is_empty());
+    rig.written = rig.app.apply_proposals(&mut rig.vault, &rig.grants).into_iter().map(|(_, o)| o).collect();
+    assert!(rig.files().is_empty());
+    // Allow: the grant is stored for the vault and the notes that were held are written on the next frame
+    assert!(allow(&mut rig.grants, "zammad") && !allow(&mut rig.grants, "zammad"), "a grant that is there is not made again");
+    rig.written = rig.app.apply_proposals(&mut rig.vault, &rig.grants).into_iter().map(|(_, o)| o).collect();
+    assert_eq!(rig.files().len(), 2, "{:?}", rig.files());
+    assert!(rig.app.consent_asks(&rig.grants, &rig.addons, "addons").is_empty(), "a grant ends the question");
 }
 
 // spec: ZAM-010, EXT-104

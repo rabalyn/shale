@@ -321,12 +321,6 @@ impl Client {
         Ok(Client { base, token, pause: Arc::new(std::thread::sleep) })
     }
 
-    /// The client of a saved account: its token from the keyring, else the one kept for this run, else the settings file's (ZAM-003).
-    pub(crate) fn for_account(base: &str, account: &str, token_in_file: &Secret) -> Result<Client, Error> {
-        let base = clean_base(base)?;
-        Client::new(&base, crate::secrets::zammad_secret(&base, account, token_in_file))
-    }
-
     /// Tests: a client that records its waits instead of sleeping.
     #[cfg(test)]
     pub(crate) fn with_pause(mut self, pause: impl Fn(Duration) + Send + Sync + 'static) -> Client {

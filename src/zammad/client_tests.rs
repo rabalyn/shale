@@ -105,18 +105,13 @@ fn zam_005_an_answer_bigger_than_the_limit_is_an_error_and_not_tried_again() {
 
 // spec: ZAM-003
 #[test]
-fn zam_003_the_token_comes_from_the_keyring_and_is_never_shown() {
+fn zam_003_the_token_is_never_shown() {
     let fake = FakeZammad::start();
     let base = fake.address();
-    assert!(crate::secrets::zammad_store(&base, "work", TOKEN));
-    let client = Client::for_account(&base, "work", &Secret::default()).unwrap();
+    let client = Client::new(&base, Secret::new(TOKEN)).unwrap();
     assert_eq!(client.me().unwrap().login, "julia");
     let shown = format!("{client:?} {:?}", Client::new(&base, Secret::new("secret-token-text")).unwrap());
     assert!(!shown.contains(TOKEN) && !shown.contains("secret-token-text") && shown.contains("***"), "{shown}");
-    crate::secrets::zammad_clear(&base, "work");
-    assert!(matches!(Client::for_account(&base, "work", &Secret::default()), Err(Error::Setup(_))), "no token at all");
-    let from_file = Client::for_account(&base, "work", &Secret::new(TOKEN)).unwrap();
-    assert!(from_file.me().is_ok(), "the settings file's token when the keyring has none");
 }
 
 // spec: ZAM-086

@@ -246,7 +246,7 @@ pub(super) struct Wired {
     tasks: Tasks,
     caches: Caches,
     /// the caches that are registered, with the label each was registered with
-    cache_keys: BTreeMap<Key, String>,
+    cache_keys: BTreeMap<Key, (String, bool)>,
     usage: Option<Pending>,
     usage_asked: bool,
     refresh: Arc<AtomicBool>,
@@ -442,16 +442,16 @@ impl Wired {
         for c in self.caches.list() {
             let handle = cache_handle(&c.key);
             *lock(&handle.link) = Some(Link { requester: requester.clone(), bytes: c.bytes, refresh: Arc::clone(&self.refresh) });
-            if self.cache_keys.get(&c.key).is_some_and(|label| *label == c.label) {
+            if self.cache_keys.get(&c.key).is_some_and(|(label, retention)| *label == c.label && *retention == c.retention) {
                 continue;
             }
             if self.cache_keys.remove(&c.key).is_some() {
                 unregister_cache(&c.key);
             }
-            let desc = addon_cache(c.key.clone(), leak_str(&format!("{owner}: {}", c.label)), handle);
+            let desc = addon_cache(c.key.clone(), leak_str(&format!("{owner}: {}", c.label)), handle, c.retention);
             match register_cache(desc) {
                 Ok(_) => {
-                    self.cache_keys.insert(c.key.clone(), c.label.clone());
+                    self.cache_keys.insert(c.key.clone(), (c.label.clone(), c.retention));
                 }
                 Err(e) => tracing::warn!("a cache of an add-on is not listed: {e}"),
             }

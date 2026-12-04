@@ -16,7 +16,7 @@ use super::client::{iso_utc, parse_iso_utc};
 use super::note;
 use super::state;
 use super::sync::{notes_below, HEADER_BYTES, MY_EDIT};
-use crate::config::{CacheRetention, ZammadAction};
+use crate::config::{AddonRetention, RetentionAction};
 use crate::data_usage::Freed;
 use crate::source_folders::Source;
 use crate::time;
@@ -60,18 +60,6 @@ pub fn months_before(now: i64, months: u32) -> i64 {
     let (y, m) = time::add_months(y, m, -(months as i32));
     let last = time::days_from_civil(if m == 12 { y + 1 } else { y }, if m == 12 { 1 } else { m + 1 }, 1) - time::days_from_civil(y, m, 1);
     time::days_from_civil(y, m, d.min(last as u32)) * 86_400 + now.rem_euclid(86_400)
-}
-
-/// The age limit of the fetch (ZAM-049): the narrower of the fetch window and the retention that is on and confirmed
-/// (a ticket the retention would remove at once is not fetched to begin with); `None`: every ticket.
-pub fn horizon_months(r: &CacheRetention) -> Option<u32> {
-    let kept = if r.zammad_confirmed { r.zammad_months } else { None };
-    [r.zammad_fetch_months, kept].into_iter().flatten().min()
-}
-
-/// [`horizon_months`] as a time: tickets last updated before it are not fetched.
-pub fn horizon(r: &CacheRetention, now: i64) -> Option<i64> {
-    horizon_months(r).map(|m| months_before(now, m))
 }
 
 // ---------------------------------------------------------------- the retired ids
@@ -174,8 +162,8 @@ impl TicketNote {
     }
 
     /// Whether the retention touches the note: older than the limit, and not an anonymized note that it would only anonymize again.
-    fn due(&self, cutoff: i64, action: ZammadAction) -> bool {
-        self.updated.is_some_and(|u| u < cutoff) && !(self.anonymized && action == ZammadAction::Anonymize)
+    fn due(&self, cutoff: i64, action: RetentionAction) -> bool {
+        self.updated.is_some_and(|u| u < cutoff) && !(self.anonymized && action == RetentionAction::Anonymize)
     }
 }
 
@@ -190,7 +178,7 @@ pub struct Survey {
 }
 
 /// Count the ticket notes with their files; `limit` is the retention months and action (None: off, nothing is due).
-pub fn survey(root: &Path, places: &[Place], limit: Option<(u32, ZammadAction)>, now: i64) -> Survey {
+pub fn survey(root: &Path, places: &[Place], limit: Option<(u32, RetentionAction)>, now: i64) -> Survey {
     let mut s = Survey::default();
     for place in places {
         for n in notes(root, place) {
@@ -229,10 +217,10 @@ fn salt(root: &Path) -> Result<String, String> {
 /// Run the retention in the vault at `root`: every ticket note older than the limit is deleted (moved to the trash) or
 /// anonymized as the settings say. Does nothing while the retention is off or was not confirmed (ZAM-046). The
 /// first error is returned after every note was tried; what was done before it stays done.
-pub fn run(root: &Path, places: &[Place], state_dir: &Path, r: &CacheRetention, now: i64) -> Result<Freed, String> {
-    let (Some(months), true) = (r.zammad_months, r.zammad_confirmed) else { return Ok(Freed::default()) };
+pub fn run(root: &Path, places: &[Place], state_dir: &Path, r: &AddonRetention, now: i64) -> Result<Freed, String> {
+    let (Some(months), true) = (r.months, r.confirmed) else { return Ok(Freed::default()) };
     let cutoff = months_before(now, months);
-    let (action, date) = (r.zammad_action, iso_utc(now)[..10].to_string());
+    let (action, date) = (r.action, iso_utc(now)[..10].to_string());
     let mut freed = Freed::default();
     let mut first_error: Option<String> = None;
     let mut fail = |e: String| {
@@ -250,10 +238,10 @@ pub fn run(root: &Path, places: &[Place], state_dir: &Path, r: &CacheRetention, 
         for n in due {
             let size = n.bytes + n.file_dirs(root, place).iter().map(|d| crate::data_usage::files::tree_stats(d).bytes).sum::<u64>();
             let done = match action {
-                ZammadAction::Delete => delete(root, place, &n, &mut shared).map(|()| {
+                RetentionAction::Delete => delete(root, place, &n, &mut shared).map(|()| {
                     retired.ids.insert(n.id);
                 }),
-                ZammadAction::Anonymize => salt(root).and_then(|s| anonymize_note(root, place, &n, &s, &date, &mut shared)),
+                RetentionAction::Anonymize => salt(root).and_then(|s| anonymize_note(root, place, &n, &s, &date, &mut shared)),
             };
             shared.refresh();
             match done {

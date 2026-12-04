@@ -1,4 +1,4 @@
-//! Account secrets (CalDAV calendar passwords, mail, social, git, Zammad, XWiki and Matrix) in the system keyring instead of the settings file.
+//! Account secrets (CalDAV calendar passwords, mail, social, git, XWiki and Matrix) in the system keyring instead of the settings file.
 //!
 //! On Linux the Secret Service (GNOME Keyring, KWallet, KeePassXC …) is used through the
 //! `secret-tool` program; the password goes to it on standard input, never on the command line.
@@ -57,8 +57,6 @@ const MAIL: &str = "shale-mail";
 const SOCIAL: &str = "shale-social";
 /// Keyring application name of git tokens (the sync wizard, SYNC-053): their own entries too.
 const GIT: &str = "shale-git";
-/// Keyring application name of Zammad tokens (`zammad/`, ZAM-003): their own entries too.
-const ZAMMAD: &str = "shale-zammad";
 /// Keyring application name of XWiki passwords (`xwiki_export/`, XWIKI-011): their own entries too.
 const XWIKI: &str = "shale-xwiki";
 /// Keyring application name of the Paperless-ngx token (`dms/`, DMS-011): its own entries too.
@@ -201,11 +199,6 @@ static NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 per_run! {
     /// Secrets of social accounts the keyring refused: kept for this run only.
     SOCIAL_SESSION
-}
-
-per_run! {
-    /// Tokens of Zammad accounts the keyring refused: kept for this run only.
-    ZAMMAD_SESSION
 }
 
 per_run! {
@@ -384,52 +377,6 @@ pub fn xwiki_store(server: &str, user: &str, secret: &str) -> bool {
     backend::store(XWIKI, server, user, secret)
 }
 
-// ---------------------------------------------------------------- Zammad accounts (ZAM-003)
-
-/// The user token of a Zammad account, from the keyring. `server` is the instance address, `account` the account's name.
-pub fn zammad_lookup(server: &str, account: &str) -> Option<Secret> {
-    backend::lookup(ZAMMAD, server, account)
-}
-
-/// Put the token of a Zammad account into the keyring. False when no keyring works.
-pub fn zammad_store(server: &str, account: &str, secret: &str) -> bool {
-    backend::store(ZAMMAD, server, account, secret)
-}
-
-/// Remove the token of a Zammad account from the keyring (when the account is removed).
-pub fn zammad_clear(server: &str, account: &str) {
-    backend::clear(ZAMMAD, server, account)
-}
-
-/// What goes into the settings file for the token: empty when the keyring has it now; the token
-/// itself (the file is readable only by its owner) when there is no keyring at all; empty again
-/// when a keyring refused it: the token is then kept for this run only and the person is told
-/// once (SEC-011).
-pub fn zammad_store_or_keep(server: &str, account: &str, secret: &Secret) -> Secret {
-    if zammad_store(server, account, secret.expose()) {
-        return Secret::default();
-    }
-    if !backend::available() {
-        return secret.clone();
-    }
-    ZAMMAD_SESSION.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert((server.to_string(), account.to_string()), secret.clone());
-    notice(format!("The token of the Zammad account “{account}” could not be saved in the system keyring, so it was not saved at all. You will have to enter it again the next time Shale starts."));
-    Secret::default()
-}
-
-/// Move a token that is in the settings file to the keyring. It leaves the file only when the keyring
-/// has it (read back); otherwise it stays, as it is the only copy.
-pub fn zammad_move_to_keyring(server: &str, account: &str, in_file: &mut Secret) {
-    if !in_file.is_empty() && backend::available() && zammad_store(server, account, in_file.expose()) {
-        in_file.clear();
-    }
-}
-
-/// The token of a Zammad account: from the keyring, else the one kept for this run, else the one in the settings file.
-pub fn zammad_secret(server: &str, account: &str, from_file: &Secret) -> Secret {
-    zammad_lookup(server, account).or_else(|| ZAMMAD_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(server.to_string(), account.to_string())).cloned())).unwrap_or_else(|| from_file.clone())
-}
-
 // ---------------------------------------------------------------- Paperless-ngx (DMS-011)
 
 /// The API token of a Paperless server, from the keyring. `server` is the base address of the vault's server.
@@ -536,6 +483,33 @@ pub fn addon_secret(addon: &str, account: &str, field: &str) -> Option<Secret> {
 /// the unlock was refused, or a name that is not valid): the secret is then not kept anywhere, never in a file (EXT-104).
 pub fn set_addon_secret(addon: &str, account: &str, field: &str, secret: &str) -> bool {
     addon::Name::new(addon, account, field).is_ok_and(|name| addon::put(&name, None, secret))
+}
+
+/// Moves the secret an older Shale kept for an account of what is an add-on now (EXT-108): the entry `shale-addon/<addon>/<account>/<field>`
+/// if it is there already; else the old entry of the keyring (`legacy_app`, `legacy_server`, `legacy_user`), which the keyring layer writes
+/// under the new name, reads back and only then clears; else `in_file`, the secret the settings file held when there was no keyring, which
+/// goes into the new entry. Nothing to move (no old entry, an empty `in_file`) is no error. `Err` says why the old data stays for a later try.
+pub fn move_legacy_addon_secret(addon: &str, account: &str, field: &str, legacy_app: &str, legacy_server: &str, legacy_user: &str, in_file: &str) -> Result<(), String> {
+    let name = addon::Name::new(addon, account, field).map_err(|e| format!("the secret of the account \u{201c}{account}\u{201d} has no valid keyring name: {e}"))?;
+    let legacy = addon::Legacy { app: legacy_app, server: legacy_server, user: legacy_user };
+    if addon::get(&name, Some(legacy)).is_some() || in_file.is_empty() {
+        return Ok(());
+    }
+    if addon::put(&name, Some(legacy), in_file) {
+        return Ok(());
+    }
+    Err(format!("the secret of the account \u{201c}{account}\u{201d} could not be saved in the system keyring"))
+}
+
+/// Puts an entry under any name into the pretend keyring and reads one: how the tests set up and look at the entry an older Shale made.
+#[cfg(test)]
+pub fn raw_store_for_test(app: &str, server: &str, user: &str, secret: &str) -> bool {
+    backend::store(app, server, user, secret)
+}
+
+#[cfg(test)]
+pub fn raw_lookup_for_test(app: &str, server: &str, user: &str) -> Option<Secret> {
+    backend::lookup(app, server, user)
 }
 
 /// Remove the secret `field` of an add-on's account (the account was removed).
@@ -869,34 +843,13 @@ mod tests {
         assert_eq!(social_secret("https://social.test", "ada@social.test", &Secret::new("file")), "file");
     }
 
-    // spec: ZAM-003
-    #[test]
-    fn zam_003_zammad_tokens_have_their_own_keyring_entries_and_a_refused_one_is_kept_for_the_run_only() {
-        let _serial = serial();
-        assert!(zammad_store("https://z.test", "work", "tok-z"));
-        assert_eq!(zammad_lookup("https://z.test", "work").as_ref().map(|s| s.expose()), Some("tok-z"));
-        assert_eq!(backend::lookup(SOCIAL, "https://z.test", "work"), None, "not mixed up with social accounts");
-        assert_eq!(backend::lookup(GIT, "https://z.test", "work"), None, "not mixed up with git tokens");
-        assert_eq!(zammad_store_or_keep("https://z.test", "work", &Secret::new("tok-2")), "", "the keyring has it: nothing for the file");
-        assert_eq!(zammad_secret("https://z.test", "work", &Secret::new("file")), "tok-2");
-        zammad_clear("https://z.test", "work");
-        assert_eq!(zammad_secret("https://z.test", "work", &Secret::new("file")), "file");
-        pretend_no_keyring(true);
-        assert_eq!(zammad_store_or_keep("https://z.test", "nokr", &Secret::new("tok-3")), "tok-3", "no keyring at all: the owner-only file keeps it");
-        pretend_no_keyring(false);
-        let kept = zammad_store_or_keep("https://no-keyring.test", "refuse-zam", &Secret::new("tok-4"));
-        assert_eq!(kept, "", "a refusing keyring: not for the file");
-        assert_eq!(zammad_secret("https://no-keyring.test", "refuse-zam", &Secret::default()), "tok-4");
-        assert!(notices_now().iter().any(|t| t.contains("refuse-zam") && t.contains("enter it again")));
-    }
-
     // spec: DMS-011
     #[test]
     fn dms_011_the_paperless_token_has_its_own_keyring_entry_and_never_goes_to_a_file() {
         let _serial = serial();
         assert!(paperless_store("https://p.test", "tok-p"));
         assert_eq!(paperless_lookup("https://p.test").as_ref().map(|s| s.expose()), Some("tok-p"));
-        assert_eq!(backend::lookup(ZAMMAD, "https://p.test", "token"), None, "not mixed up with Zammad");
+        assert_eq!(backend::lookup(SOCIAL, "https://p.test", "token"), None, "not mixed up with social accounts");
         assert_eq!(backend::lookup(GIT, "https://p.test", "token"), None, "not mixed up with git tokens");
         assert!(paperless_save("https://p.test", &Secret::new("tok-2")), "the keyring has it");
         assert_eq!(paperless_secret("https://p.test").as_ref().map(|s| s.expose()), Some("tok-2"));
