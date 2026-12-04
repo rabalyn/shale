@@ -7,10 +7,10 @@
 //! (`tests` below).
 //!
 //! The actions of the Keybindings tab are not rows of the table: they are the rows of
-//! `keys::DEFS`, searched by their label and the keys they are bound to now.
+//! `keys::defs`, searched by their label and the keys they are bound to now.
 
 use super::SettingsTab::{self, *};
-use crate::keys::{Action, Def, Keymap, DEFS};
+use crate::keys::{defs, Action, Def, Keymap};
 use std::sync::OnceLock;
 
 /// One setting of the dialog.
@@ -377,7 +377,7 @@ pub fn search(query: &str, keymap: &Keymap) -> Vec<Hit> {
             Some(Hit { id: e.id.to_string(), tab: e.tab, label: e.label, keys: None, action: None, score })
         })
         .collect();
-    hits.extend(DEFS.iter().filter_map(|d| {
+    hits.extend(defs().filter_map(|d| {
         let score = action_score(d.label, &bound_keys(keymap, d.action), &terms)?;
         Some(Hit { id: action_anchor(d), tab: Keybindings, label: d.label, keys: Some(keymap.display(d.action)), action: Some(d.action), score })
     }));
@@ -518,10 +518,10 @@ mod tests {
     fn cfg_072_an_action_is_found_by_its_label_and_by_the_keys_it_is_bound_to_as_the_tab_shows_them() {
         let k = keymap();
         let by_keys = search("ctrl+h", &k);
-        let a = DEFS.iter().find(|d| k.display(d.action).to_lowercase().split(" / ").any(|b| b == "ctrl+h")).expect("an action is bound to Ctrl+H");
+        let a = defs().find(|d| k.display(d.action).to_lowercase().split(" / ").any(|b| b == "ctrl+h")).expect("an action is bound to Ctrl+H");
         let hit = by_keys.iter().find(|h| h.action == Some(a.action)).unwrap_or_else(|| panic!("{:?}", ids(&by_keys)));
         assert_eq!((hit.tab, hit.id.as_str(), hit.keys.as_deref()), (Keybindings, format!("key:{}", a.id).as_str(), Some(k.display(a.action).as_str())));
-        let f6 = DEFS.iter().find(|d| k.display(d.action) == "F6").expect("an action is bound to F6");
+        let f6 = defs().find(|d| k.display(d.action) == "F6").expect("an action is bound to F6");
         assert!(search("F6", &k).iter().any(|h| h.action == Some(f6.action)), "case ignored");
         assert!(search("f6", &k).iter().any(|h| h.action == Some(f6.action)));
         // by label, and the label of the settings does not hide it

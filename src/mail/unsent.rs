@@ -65,7 +65,7 @@ impl MailView {
         let strip = Rect::from_min_size(body.min, Vec2::new(body.width(), 30.0));
         let text = unsent_text(self.unsent.len());
         let mut open = false;
-        let show_tip = self.tip("Show these mails", KeyAction::MailUnsent);
+        let show_tip = self.tip("Show these mails", KeyAction::MAIL_UNSENT);
         ui.scope_builder(UiBuilder::new().max_rect(strip).layout(Layout::left_to_right(Align::Center)), |ui| {
             ui.set_clip_rect(strip.intersect(ui.clip_rect()));
             ui.add_space(10.0);
@@ -89,8 +89,8 @@ impl MailView {
         let list = self.unsent.clone();
         let (mut upload, mut dismiss): (Option<Vec<UnsentCopy>>, Option<Vec<UnsentCopy>>) = (None, None);
         let mut close = false;
-        let dismiss_tip = self.tip("Keep the mail in the local Sent folder and stop showing it here", KeyAction::MailDelete);
-        let close_tip = self.tip("Close this window", KeyAction::MailUnsent);
+        let dismiss_tip = self.tip("Keep the mail in the local Sent folder and stop showing it here", KeyAction::MAIL_DELETE);
+        let close_tip = self.tip("Close this window", KeyAction::MAIL_UNSENT);
         let resp = crate::dialog::Dialog::new("mail-unsent", "Sent mails only on this computer").width(620.0).non_modal().show(ui.ctx(), |ui| {
             crate::theme::prose(ui, muted("The server's Sent folder does not have these. “Upload again” sends a copy there; “Dismiss” keeps the mail in the local Sent folder and stops showing it here. Nothing is deleted.").size(12.5));
             egui::ScrollArea::vertical().max_height(300.0).id_salt("mail-unsent-list").show(ui, |ui| {

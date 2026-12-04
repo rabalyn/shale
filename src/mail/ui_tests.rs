@@ -3460,10 +3460,10 @@ fn a_rebound_mail_key_works_and_the_old_one_does_not() {
     let mut w = inbox_with_a_long_mail("rebind");
     // the keymap refuses what clashes: a Global key, another key of the same scope, a fixed key
     let b = |s: &str| Binding::parse(s).unwrap();
-    assert!(w.app.keymap.check(KeyAction::MailRead, &b("Ctrl+H")).unwrap_err().contains("already used"));
-    assert!(w.app.keymap.check(KeyAction::MailRead, &b("D")).unwrap_err().contains("already used"));
-    assert!(w.app.keymap.check(KeyAction::MailRead, &b("Enter")).unwrap_err().contains("fixed"));
-    w.app.keymap.set(KeyAction::MailRead, b("G")).unwrap();
+    assert!(w.app.keymap.check(KeyAction::MAIL_READ, &b("Ctrl+H")).unwrap_err().contains("already used"));
+    assert!(w.app.keymap.check(KeyAction::MAIL_READ, &b("D")).unwrap_err().contains("already used"));
+    assert!(w.app.keymap.check(KeyAction::MAIL_READ, &b("Enter")).unwrap_err().contains("fixed"));
+    w.app.keymap.set(KeyAction::MAIL_READ, b("G")).unwrap();
     w.press(Key::J, Modifiers::NONE);
     assert_eq!(w.app.mail.cursor, Some(0));
     // the old key does nothing now
@@ -3886,8 +3886,8 @@ fn key_hints_on_menu_entries_and_tooltips_follow_the_registry() {
     }
     w.press(Key::Escape, Modifiers::NONE);
     // a rebound key shows the new key, an unbound action none
-    w.app.keymap.set(KeyAction::MailRead, Binding::parse("G").unwrap()).unwrap();
-    w.app.keymap.clear(KeyAction::MailFlag);
+    w.app.keymap.set(KeyAction::MAIL_READ, Binding::parse("G").unwrap()).unwrap();
+    w.app.keymap.clear(KeyAction::MAIL_FLAG);
     w.press(Key::Menu, Modifiers::NONE);
     assert!(w.has("mail:ctx-flag"), "the entry stays");
     assert!(w.shows_exactly("g") && !w.shows_exactly("u"), "the rebound key replaces the old one");
@@ -3904,7 +3904,7 @@ fn key_hints_on_menu_entries_and_tooltips_follow_the_registry() {
     w.press(Key::Escape, Modifiers::NONE);
 
     // a button of the outbox shows its key in its tooltip
-    w.app.keymap.reset(KeyAction::MailFlag);
+    w.app.keymap.reset(KeyAction::MAIL_FLAG);
     w.put_in_outbox("Failed hint", 1);
     w.click(&format!("mail:outbox:{acct}"));
     w.frame(vec![]);
@@ -3918,13 +3918,13 @@ fn key_hints_on_menu_entries_and_tooltips_follow_the_registry() {
     w.hover("mail:outbox:edit");
     assert!(w.shows("(e)"), "Edit shows e");
     w.unhover();
-    w.app.keymap.set(KeyAction::MailRetry, Binding::parse("Y").unwrap()).unwrap();
+    w.app.keymap.set(KeyAction::MAIL_RETRY, Binding::parse("Y").unwrap()).unwrap();
     w.frame(vec![]);
     assert!(w.shows_exactly("y") && !w.shows_exactly("Shift+S"), "the rebound key is painted");
     w.hover("mail:outbox:retry");
     assert!(w.shows("Send the mail again (y)") && !w.shows("Shift+S"), "the rebound key");
     w.unhover();
-    w.app.keymap.clear(KeyAction::MailRetry);
+    w.app.keymap.clear(KeyAction::MAIL_RETRY);
     w.frame(vec![]);
     assert!(!w.shows_exactly("y") && !w.shows_exactly("Shift+S") && w.shows_exactly("Retry"), "unbound: no key on the button");
     w.hover("mail:outbox:retry");
@@ -4308,8 +4308,8 @@ fn holding_alt_underlines_the_letter_of_each_button_and_it_follows_a_rebound_key
         assert!(got.contains(x), "{x} is not underlined: {got:?}");
     }
     // a key whose letter is not in the label: no underline; a rebound key: its letter
-    w.app.keymap.set(KeyAction::MailBtnDelete, Binding::parse("Alt+Q").unwrap()).unwrap();
-    w.app.keymap.set(KeyAction::MailBtnMove, Binding::parse("Alt+O").unwrap()).unwrap();
+    w.app.keymap.set(KeyAction::MAIL_BTN_DELETE, Binding::parse("Alt+Q").unwrap()).unwrap();
+    w.app.keymap.set(KeyAction::MAIL_BTN_MOVE, Binding::parse("Alt+O").unwrap()).unwrap();
     w.frame_held(vec![], Modifiers::ALT);
     assert!(!w.underlined.iter().any(|u| u.starts_with("Delete=")), "{:?}", w.underlined);
     assert!(w.underlined.contains(&"Move…=o".to_string()), "{:?}", w.underlined);
@@ -4335,7 +4335,7 @@ fn on_macos_the_alt_keys_of_the_open_mail_do_nothing_and_underline_nothing_until
     alt(&mut w, Key::C, "c");
     assert!(w.app.mail.open.is_some(), "Option+C does not close the mail");
     // bound by hand, the key works and its letter is underlined
-    w.app.keymap.set(KeyAction::MailBtnDelete, Binding::parse("Alt+D").unwrap()).unwrap();
+    w.app.keymap.set(KeyAction::MAIL_BTN_DELETE, Binding::parse("Alt+D").unwrap()).unwrap();
     w.frame_held(vec![], Modifiers::ALT);
     assert!(w.underlined.contains(&"Delete=D".to_string()), "{:?}", w.underlined);
     alt(&mut w, Key::D, "d");

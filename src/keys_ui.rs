@@ -1,7 +1,7 @@
 //! The Keybindings tab of the Settings dialog (KEY-006): every definable action by scope with
 //! its binding(s), a way to record a new binding, add one, clear, reset one, reset all.
 
-use crate::keys::{Action, Binding, Chord, Keymap, Scope, DEFS};
+use crate::keys::{defs, Action, Binding, Chord, Keymap, Scope};
 use crate::settings::anchor;
 use crate::settings::registry::{action_anchor, action_matches, bound_keys, terms};
 use crate::theme;
@@ -277,7 +277,7 @@ pub fn show(ui: &mut Ui, d: &mut KeyDialog, keys: &mut Keymap) -> bool {
     // one grid for all groups, so that the columns line up from group to group
     // the actions that fit the filter, by scope; a group with none is not shown (KEY-006)
     let wanted = terms(&d.filter);
-    let shown: Vec<_> = DEFS.iter().filter(|def| action_matches(def.label, &bound_keys(keys, def.action), &wanted)).collect();
+    let shown: Vec<_> = defs().filter(|def| action_matches(def.label, &bound_keys(keys, def.action), &wanted)).collect();
     if shown.is_empty() {
         crate::theme::prose(ui, muted("No action matches"));
     }
@@ -982,7 +982,7 @@ mod tests {
         w.open_dialog();
         let x = |id: &str| w.dialog().rects.iter().find(|r| r.0 == id).unwrap().1.min.x;
         let first = x("key:global.save");
-        for d in DEFS {
+        for d in defs() {
             assert_eq!(x(&format!("key:{}", d.id)), first, "{}", d.id);
         }
     }
@@ -1146,7 +1146,7 @@ mod tests {
         // they are rebindable there, and a clash with a mail key is refused with its name
         w.app.keymap.set(Action::NormalSearchAll, Binding::parse("Space s").unwrap()).unwrap();
         assert_eq!(w.app.keymap.display(Action::NormalSearchAll), "Space s");
-        assert!(w.app.keymap.set(Action::MailMark, Binding::parse("Space s").unwrap()).unwrap_err().contains("already used by “Search notes, mail and posts”"));
+        assert!(w.app.keymap.set(Action::MAIL_MARK, Binding::parse("Space s").unwrap()).unwrap_err().contains("already used by “Search notes, mail and posts”"));
     }
 
     fn set_note(w: &mut W, text: &str) {
@@ -2339,7 +2339,7 @@ mod tests {
         w.size = Vec2::new(1000.0, 600.0);
         w.open_dialog();
         // the last row of the list is the last action of the last scope it shows
-        let last = DEFS.iter().rev().find(|d| Scope::ALL.last() == Some(&d.scope)).expect("actions").id;
+        let last = defs().filter(|d| Scope::ALL.last() == Some(&d.scope)).last().expect("actions").id;
         let key = format!("key:{last}");
         let shown = |w: &W| {
             let r = w.dialog().rects.iter().find(|r| r.0 == key).expect("control").1;

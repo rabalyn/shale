@@ -1450,7 +1450,7 @@ fn edit_130_the_thesis_bar_is_off_by_default_each_of_the_ways_shows_it_and_no_fo
 fn edit_130_the_thesis_actions_are_definable_and_have_no_default_key() {
     let linux = crate::keys::Keymap::for_os(false);
     for id in ["note.cite", "note.reference", "note.label", "note.thesis_insert", "note.thesis_part", "note.thesis_captions", "note.formula", "note.thesis_bar"] {
-        let def = crate::keys::DEFS.iter().find(|d| d.id == id).unwrap_or_else(|| panic!("{id} is a definable action"));
+        let def = crate::keys::defs().find(|d| d.id == id).unwrap_or_else(|| panic!("{id} is a definable action"));
         assert_eq!(def.scope, crate::keys::Scope::NoteView, "{id}");
         assert!(linux.bindings(def.action).is_empty(), "{id} has no default key");
         assert!(def.action.is_thesis_button());

@@ -217,7 +217,7 @@ fn notif_132_the_command_and_the_box_of_the_popup_switch_do_not_disturb() {
     let b = keys.bindings(K::NotifyDnd);
     assert_eq!(b, vec![Binding::parse("Ctrl+Shift+A").unwrap()]);
     assert_eq!(keys.clashes_of(K::NotifyDnd, &b[0]), Vec::<K>::new());
-    assert!(crate::keys::DEFS.iter().any(|d| d.action == K::NotifyDnd && d.id == "global.notify_dnd"));
+    assert!(crate::keys::defs().any(|d| d.action == K::NotifyDnd && d.id == "global.notify_dnd"));
     let (mut app, mut hl, _d, _) = window("dnd-key", &[]);
     assert!(!app.cfg.notifications.dnd.manual);
     app.notify_keys(Some(K::NotifyDnd));

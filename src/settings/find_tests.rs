@@ -459,7 +459,7 @@ fn cfg_071_every_anchor_a_page_draws_belongs_to_the_tab_of_its_row() {
         }
         total += seen.len();
         if tab == SettingsTab::Keybindings {
-            assert_eq!(seen.len(), crate::keys::DEFS.len(), "one anchor per action");
+            assert_eq!(seen.len(), crate::keys::defs().count(), "one anchor per action");
         } else {
             assert!(!seen.is_empty(), "{tab:?} draws no anchor");
         }

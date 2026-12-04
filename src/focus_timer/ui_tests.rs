@@ -376,7 +376,7 @@ fn focus_014_the_keys_start_pause_and_skip_and_are_global_and_definable_without_
     assert_eq!(text(Action::FocusToggle), ["Ctrl+Shift+P"]);
     assert_eq!(text(Action::FocusSkip), ["Ctrl+Shift+S"]);
     for (a, id) in [(Action::FocusToggle, "global.focus_toggle"), (Action::FocusSkip, "global.focus_skip")] {
-        let def = crate::keys::DEFS.iter().find(|d| d.action == a).unwrap();
+        let def = crate::keys::defs().find(|d| d.action == a).unwrap();
         assert_eq!((def.id, def.scope), (id, Scope::Global));
         assert!(def.defaults.iter().all(|d| !d.contains("Alt")), "no Alt key");
     }
