@@ -97,9 +97,39 @@ pub fn install_test_browser_for_local_server(port: u16, b: TestBrowser) -> Brows
     g
 }
 
-/// Open a file of the vault with its default program.
+/// Open a file of the vault with its default program, when its type is on the list of types that
+/// open without a question (SEC-090). Any other type is refused here: the caller asks first
+/// ([`vault_file_question`]) and opens it with [`open_vault_file_asked`] after a yes.
 pub fn open_vault_file(path: &Path, vault_root: &Path) -> Result<(), String> {
+    let real = check_vault_file(path, vault_root)?;
+    if vault_file_question(&real).is_some() {
+        return Err("Not opened: this type of file is opened only after you confirm".into());
+    }
+    launch(real.as_ref())
+}
+
+/// [`open_vault_file`] for a file the person confirmed: every type but programs.
+pub fn open_vault_file_asked(path: &Path, vault_root: &Path) -> Result<(), String> {
     launch(check_vault_file(path, vault_root)?.as_ref())
+}
+
+/// What to ask before a vault file opens (SEC-090): `Ok(None)` when its type is on the list that
+/// opens at once, `Ok(Some(question))` for any other type, whoever wrote the file, and the reason
+/// when the file may not be opened at all (outside the vault, a program).
+pub fn vault_file_question_for(path: &Path, vault_root: &Path) -> Result<Option<String>, String> {
+    Ok(vault_file_question(&check_vault_file(path, vault_root)?))
+}
+
+/// The question for a vault file whose type is not on the list that opens at once (`None` when it is).
+fn vault_file_question(real: &Path) -> Option<String> {
+    let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let clean = clean_name(&name);
+    let ext = extension(Path::new(&clean));
+    if ATTACHMENT_EXTENSIONS.contains(&ext.as_str()) {
+        return None;
+    }
+    let kind = if ext.is_empty() { "a file without a type".to_string() } else { format!("a “.{ext}” file") };
+    Some(format!("“{clean}” is {kind}. Shale opens only documents, pictures, sound and video without asking; another program would open this one."))
 }
 
 /// Open a media file outside the vault with its default program (MEDIA-017): a picture, PDF, sound
@@ -406,8 +436,9 @@ pub fn discard_temp_copy(path: &Path) {
 
 /// The address to open, or why it is refused. Control characters (which could smuggle in a
 /// second line or option), blanks inside the address, a user name or password in a web address
-/// (`https://shop.example@other.example/` reads like the first host and goes to the second), a
-/// `mailto:` that attaches a file and unknown schemes are refused (SEC-036).
+/// (`https://shop.example@other.example/` reads like the first host and goes to the second) and
+/// unknown schemes are refused (SEC-036). A `mailto:` keeps only its recipient and the keys `to`, `cc`,
+/// `bcc`, `subject` and `body` (SEC-092).
 pub fn check_url(url: &str) -> Result<String, String> {
     let url = url.trim();
     if url.is_empty() {
@@ -432,14 +463,33 @@ pub fn check_url(url: &str) -> Result<String, String> {
             }
             Ok(url)
         }
-        "mailto" => {
-            let query = lower.split_once('?').map(|(_, q)| q).unwrap_or("");
-            if query.split('&').any(|kv| kv.split('=').next().is_some_and(|k| k.starts_with("attach"))) {
-                return Err("Not opened: the mail address would attach a file".into());
-            }
-            Ok(url)
-        }
+        "mailto" => Ok(rebuild_mailto(&url)),
         _ => Err(format!("Not opened: only web and mail addresses are opened, not “{}”", url.chars().take(40).collect::<String>())),
+    }
+}
+
+/// A `mailto:` address rebuilt from its parts (SEC-092): the recipient part is kept, and of the
+/// query only the keys `to`, `cc`, `bcc`, `subject` and `body` (compared after percent-decoding and
+/// case folding, so `%61ttach` and `ATTACH` are no way round); every other key (`attach`,
+/// `attachment`, and whatever a mail program may learn to do with a key) is dropped.
+fn rebuild_mailto(url: &str) -> String {
+    let rest = &url["mailto:".len()..];
+    let (to, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let to = to.split('#').next().unwrap_or("");
+    let kept: Vec<&str> = query
+        .split('#')
+        .next()
+        .unwrap_or("")
+        .split('&')
+        .filter(|kv| {
+            let key = crate::media::percent_decode(kv.split('=').next().unwrap_or("")).to_ascii_lowercase();
+            matches!(key.as_str(), "to" | "cc" | "bcc" | "subject" | "body")
+        })
+        .collect();
+    if kept.is_empty() {
+        format!("mailto:{to}")
+    } else {
+        format!("mailto:{to}?{}", kept.join("&"))
     }
 }
 
@@ -569,6 +619,45 @@ const PROGRAM_EXTENSIONS: &[&str] = &[
     "diagcab",
     "slk",
     "xbap",
+    // more Windows types: Python archives, macro-enabled and add-in Office types, Access databases,
+    // OneNote, installers and shortcuts that run code. The legacy documents `.doc`, `.xls`, `.ppt` and
+    // their templates are common and are not here: they ask first (SEC-090)
+    "pyz",
+    "pyzw",
+    "ppsm",
+    "pps",
+    "ppa",
+    "xlsb",
+    "xla",
+    "xlm",
+    "xlw",
+    "mdb",
+    "accdb",
+    "accde",
+    "mde",
+    "adp",
+    "ade",
+    "one",
+    "onepkg",
+    "vsto",
+    "msu",
+    "website",
+    "ica",
+    "sct",
+    "psd1",
+    "vsdm",
+    "pub",
+    // macOS: disk images, shortcuts and flat installer packages
+    "sparseimage",
+    "cdr",
+    "afploc",
+    "shortcut",
+    "mpkg",
+    // Linux desktops: repositories, packages and plug-ins that install or run code
+    "flatpakrepo",
+    "ymp",
+    "plasmoid",
+    "kwinscript",
 ];
 
 /// Document types that are safe to open even if the file system marks them executable (where
@@ -583,12 +672,12 @@ fn extension(path: &Path) -> String {
     path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
 
-/// File types of a mail attachment that open without asking: documents, pictures, sound and video
-/// that cannot carry macros or scripts. Everything else asks first, with "No" as the default
-/// (SEC-034); a program never opens at all.
+/// File types that open without asking, a mail attachment and a file of the vault alike: documents,
+/// pictures, sound and video that cannot carry macros or scripts. Everything else asks first, with
+/// "No" as the default (SEC-034, SEC-090); a program never opens at all.
 const ATTACHMENT_EXTENSIONS: &[&str] = &[
     "pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt", "md", "csv", "docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "mp3", "mp4", "m4v", "m4a", "wav", "ogg", "oga", "opus", "flac", "mkv", "webm", "mov", "avi", "eml", "ics",
-    "vcf", "epub",
+    "vcf", "epub", "aac", "ogv", "tif", "tiff", "heic", "heif", "avif", "jfif", "ico", "aif", "aiff", "weba", "wmv", "mpg", "mpeg", "3gp",
 ];
 
 /// Plain text types: a first line like `#!` is only text there.
@@ -799,23 +888,53 @@ fn quarantine_value(now_secs: u64) -> String {
 }
 
 /// The text of the `Zone.Identifier` stream Windows keeps for a file from the internet
-/// (`ZoneId=3`): Explorer, Office and SmartScreen treat the file as downloaded.
+/// (`ZoneId=3`): Explorer, Office and SmartScreen treat the file as downloaded. With the address
+/// the file came from, the stream names it (`HostUrl`); an address with a control character is left out.
 #[cfg(any(windows, test))]
-const ZONE_IDENTIFIER: &str = "[ZoneTransfer]\r\nZoneId=3\r\n";
+fn zone_identifier(source: Option<&str>) -> String {
+    let mut text = "[ZoneTransfer]\r\nZoneId=3\r\n".to_string();
+    if let Some(url) = source.map(str::trim).filter(|u| !u.is_empty() && !u.chars().any(char::is_control)) {
+        text.push_str(&format!("HostUrl={url}\r\n"));
+    }
+    text
+}
+
+/// What is added to the name of a file from a server whose type is not on the list that opens at
+/// once (SEC-091): the system then finds no program or document type in the name.
+const DOWNLOAD_SUFFIX: &str = ".download";
+
+/// The name a file from a server (a chat, a ticket, a mail, a document store) is saved under
+/// (SEC-091): invisible characters and the dots and blanks Windows drops removed, and `.download`
+/// added when its type is not on the list that opens at once, so that `setup.pyz` is saved as
+/// `setup.pyz.download` and no system treats it as something to run. Documents, pictures, sound and
+/// video keep their names, and so do names that carry a harmless suffix already (`.bin` from the
+/// importer's rename of a disguised program, SEC-058, and `.download`).
+pub fn remote_file_name(name: &str) -> String {
+    let clean = clean_name(name);
+    let ext = extension(Path::new(&clean));
+    if ATTACHMENT_EXTENSIONS.contains(&ext.as_str()) || ext == "bin" || ext == "download" {
+        clean
+    } else {
+        format!("{clean}{DOWNLOAD_SUFFIX}")
+    }
+}
 
 /// Mark a file Shale saved from a mail or a server as coming from outside (Mark of the Web, SEC-035):
 /// Windows gets the `Zone.Identifier` stream, macOS the `com.apple.quarantine` attribute; Linux has
-/// no such mark. A file system without streams or attributes fails; callers go on without the mark.
-pub fn mark_downloaded(path: &Path) -> std::io::Result<()> {
+/// no such mark. `source` is the address the file came from, when there is one (Windows keeps it in the
+/// stream). A file system without streams or attributes fails; callers go on without the mark.
+pub fn mark_downloaded(path: &Path, source: Option<&str>) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         let mut stream = path.as_os_str().to_owned();
         stream.push(":Zone.Identifier");
-        std::fs::write(stream, ZONE_IDENTIFIER)
+        std::fs::write(stream, zone_identifier(source))
     }
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::ffi::OsStrExt;
+        // the quarantine attribute has no place for the address
+        let _ = source;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let value = quarantine_value(now);
         let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
@@ -829,7 +948,7 @@ pub fn mark_downloaded(path: &Path) -> std::io::Result<()> {
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let _ = path;
+        let _ = (path, source);
         Ok(())
     }
 }
@@ -845,7 +964,7 @@ pub fn save_temp_copy(name: &str, data: &[u8]) -> Result<PathBuf, String> {
     let path = dir.join(safe_name(name));
     crate::fsutil::create_new(&path, data).map_err(|e| format!("Could not save the file: {e}"))?;
     // a copy of what a mail brought is marked as from outside, so the system asks before it runs anything (SEC-035)
-    let _ = mark_downloaded(&path);
+    let _ = mark_downloaded(&path, None);
     Ok(path)
 }
 
@@ -1423,10 +1542,125 @@ mod tests {
         assert!(check_vault_file(&named, &root).is_err());
     }
 
+    // spec: SEC-090
+    #[test]
+    fn sec_090_a_vault_file_opens_at_once_only_when_its_type_is_on_the_list_a_program_never_and_any_other_type_asks() {
+        let root = tmp("sec090");
+        let judge = |name: &str| {
+            fs::write(root.join(name), b"x").unwrap();
+            vault_file_question_for(&root.join(name), &root)
+        };
+        // documents, pictures, sound and video: no question, in any case
+        for name in ["a.pdf", "A.PDF", "pic.png", "scan.tiff", "photo.heic", "song.mp3", "voice.aac", "clip.mp4", "clip.ogv", "clip.mkv", "doc.docx", "sheet.xlsx", "slides.pptx", "book.epub", "note.txt"] {
+            assert_eq!(judge(name), Ok(None), "{name}");
+        }
+        // every audio, video and picture type the media player knows is on the list
+        for ext in crate::media::media_extensions().chain(crate::media::IMAGE_EXTS.iter().copied()) {
+            assert!(ATTACHMENT_EXTENSIONS.contains(&ext), "{ext}");
+        }
+        // any other type asks, and the question names the file and its type: legacy Office files, pages, archives, no type at all
+        for (name, kind) in [
+            ("old.doc", "a “.doc” file"),
+            ("old.xls", "a “.xls” file"),
+            ("old.ppt", "a “.ppt” file"),
+            ("tmpl.dot", "a “.dot” file"),
+            ("page.html", "a “.html” file"),
+            ("x.svg", "a “.svg” file"),
+            ("data.zip", "a “.zip” file"),
+            ("odd.xyz", "a “.xyz” file"),
+            ("noext", "a file without a type"),
+        ] {
+            let q = judge(name).unwrap().unwrap_or_else(|| panic!("{name} must ask"));
+            assert!(q.contains(name) && q.contains(kind), "{q}");
+        }
+        // a program type is refused outright, with no question: the types added by this rule too
+        for name in [
+            "setup.pyz",
+            "x.pyzw",
+            "show.ppsm",
+            "show.pps",
+            "x.ppa",
+            "book.xlsb",
+            "x.xla",
+            "x.xlm",
+            "x.xlw",
+            "db.mdb",
+            "db.accdb",
+            "db.accde",
+            "db.mde",
+            "x.adp",
+            "x.ade",
+            "n.one",
+            "n.onepkg",
+            "x.vsto",
+            "x.msu",
+            "x.website",
+            "x.ica",
+            "x.sct",
+            "x.psd1",
+            "x.vsdm",
+            "x.pub",
+            "d.sparseimage",
+            "d.cdr",
+            "x.afploc",
+            "x.shortcut",
+            "x.mpkg",
+            "x.flatpakrepo",
+            "x.ymp",
+            "x.plasmoid",
+            "x.kwinscript",
+        ] {
+            assert!(judge(name).is_err(), "{name} must be refused");
+        }
+        // a name that hides its type does not get round the question
+        assert!(judge("report.pdf.html").unwrap().is_some());
+        // the plain open refuses what asks; after a yes it opens (programs stay refused)
+        assert!(open_vault_file(&root.join("odd.xyz"), &root).is_err());
+        let fake = FakeXdgOpen::install();
+        open_vault_file_asked(&root.join("odd.xyz"), &root).unwrap();
+        assert_eq!(fake.calls(1).len(), 1);
+        assert!(open_vault_file_asked(&root.join("setup.pyz"), &root).is_err(), "a program stays refused after a yes");
+        assert_eq!(fake.recorded().len(), 1, "{:?}", fake.recorded());
+    }
+
+    // spec: SEC-091
+    #[test]
+    fn sec_091_a_file_from_a_server_whose_type_is_not_on_the_list_is_saved_with_a_harmless_suffix() {
+        for (given, saved) in [
+            ("setup.pyz", "setup.pyz.download"),
+            ("run.EXE", "run.EXE.download"),
+            ("invoice.doc", "invoice.doc.download"),
+            ("noext", "noext.download"),
+            ("page.html", "page.html.download"),
+            ("setup.pyz.", "setup.pyz.download"),
+            ("set\u{200B}up.pyz ", "setup.pyz.download"),
+            ("report.pdf", "report.pdf"),
+            ("Photo.JPG", "Photo.JPG"),
+            ("clip.mp4", "clip.mp4"),
+            ("report.pdf.", "report.pdf"),
+            ("report.pdf.bin", "report.pdf.bin"),
+            ("setup.pyz.download", "setup.pyz.download"),
+        ] {
+            assert_eq!(remote_file_name(given), saved, "{given:?}");
+        }
+    }
+
+    // spec: SEC-091
+    #[test]
+    fn sec_091_the_download_mark_carries_the_address_and_never_a_line_break() {
+        assert_eq!(zone_identifier(None), "[ZoneTransfer]\r\nZoneId=3\r\n");
+        assert_eq!(zone_identifier(Some("https://a.example/f")), "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://a.example/f\r\n");
+        assert_eq!(zone_identifier(Some("https://a.example/\n[Other]")), zone_identifier(None));
+        assert_eq!(zone_identifier(Some("  ")), zone_identifier(None));
+    }
+
     // spec: SEC-035
     #[test]
     fn the_marks_for_a_file_from_outside_are_what_windows_and_macos_read() {
-        assert_eq!(ZONE_IDENTIFIER, "[ZoneTransfer]\r\nZoneId=3\r\n");
+        assert_eq!(zone_identifier(None), "[ZoneTransfer]\r\nZoneId=3\r\n");
+        // spec: SEC-091 (the address the file came from is named; one with a line break is left out)
+        assert_eq!(zone_identifier(Some("https://matrix.example/_matrix/media/x")), "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://matrix.example/_matrix/media/x\r\n");
+        assert_eq!(zone_identifier(Some("https://a.example/\r\n[Other]")), zone_identifier(None));
         let q = quarantine_value(0x6745_1234);
         let parts: Vec<&str> = q.split(';').collect();
         assert_eq!(parts.len(), 4, "{q}");
@@ -1435,33 +1669,43 @@ mod tests {
         let dir = tmp("motw");
         let f = dir.join("a.pdf");
         fs::write(&f, b"x").unwrap();
-        let marked = mark_downloaded(&f);
+        let marked = mark_downloaded(&f, Some("https://files.example/a.pdf"));
         #[cfg(windows)]
         {
             marked.unwrap();
             let mut stream = f.as_os_str().to_owned();
             stream.push(":Zone.Identifier");
-            assert_eq!(fs::read_to_string(stream).unwrap(), ZONE_IDENTIFIER);
+            assert_eq!(fs::read_to_string(stream).unwrap(), zone_identifier(Some("https://files.example/a.pdf")));
         }
         #[cfg(not(windows))]
         let _ = marked;
         assert_eq!(fs::read(&f).unwrap(), b"x", "the file itself is untouched");
     }
 
+    // spec: SEC-092
+    #[test]
+    fn sec_092_a_mail_address_keeps_only_the_recipient_and_the_keys_to_cc_bcc_subject_and_body() {
+        for (given, kept) in [
+            ("mailto:a@b.c?attach=/home/x/secret", "mailto:a@b.c"),
+            ("mailto:a@b.c?%61ttach=/home/x/secret", "mailto:a@b.c"),
+            ("mailto:a@b.c?%41TTACH=/home/x/secret", "mailto:a@b.c"),
+            ("MAILTO:a@b.c?subject=x&Attachment=/etc/hosts", "mailto:a@b.c?subject=x"),
+            ("mailto:a@b.c?ATTACH=/x&Subject=hi&attachment=/y&BODY=text&cc=d@e.f&bcc=g@h.i&x-other=1", "mailto:a@b.c?Subject=hi&BODY=text&cc=d@e.f&bcc=g@h.i"),
+            ("mailto:a@b.c?%73ubject=hi&at%74ach=/x", "mailto:a@b.c?%73ubject=hi"),
+            ("mailto:a@b.c?subject=hi&body=text", "mailto:a@b.c?subject=hi&body=text"),
+            ("mailto:a@b.c", "mailto:a@b.c"),
+            ("mailto:?to=a@b.c&attach=/x", "mailto:?to=a@b.c"),
+        ] {
+            assert_eq!(check_url(given).as_deref(), Ok(kept), "{given}");
+        }
+    }
+
     // spec: SEC-036
     #[test]
-    fn an_address_has_no_blanks_no_user_name_and_a_mail_address_attaches_nothing() {
-        for bad in [
-            "https://exa mple.com",
-            "https://example.com/a b",
-            "https://shop.example.com@evil.example/",
-            "http://user:pw@example.com/",
-            "www.a.com@evil.example",
-            "https://example.com\u{200B}.evil.example",
-            "https://example.com\u{202E}/x",
-            "mailto:a@b.c?attach=/home/x/secret",
-            "MAILTO:a@b.c?subject=x&Attachment=/etc/hosts",
-        ] {
+    fn an_address_has_no_blanks_and_no_user_name() {
+        for bad in
+            ["https://exa mple.com", "https://example.com/a b", "https://shop.example.com@evil.example/", "http://user:pw@example.com/", "www.a.com@evil.example", "https://example.com\u{200B}.evil.example", "https://example.com\u{202E}/x"]
+        {
             assert!(check_url(bad).is_err(), "{bad:?}");
         }
         for ok in ["https://example.com/a@b", "https://example.com/?u=a@b", "https://example.com#x@y", "mailto:a@b.c?subject=hi&body=text", "mailto:a@b.c"] {

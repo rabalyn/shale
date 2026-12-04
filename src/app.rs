@@ -254,6 +254,7 @@ mod chat_archive;
 mod chat_archive_tests;
 #[cfg(test)]
 mod chat_tests;
+mod open_program;
 mod outside_open;
 pub mod panes;
 mod pick;
@@ -270,6 +271,8 @@ mod thesis_bar;
 mod thread_ui;
 #[cfg(all(test, target_os = "linux"))]
 mod trash_ui_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod open_program_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod tree_ui_tests;
 mod usage;
@@ -318,6 +321,11 @@ pub enum Modal {
     },
     ConfirmTrash {
         rel: PathBuf,
+    },
+    /// a vault file whose type is not on the list that opens at once: open it with the system's program? The default is No (SEC-090).
+    OpenUnlisted {
+        path: PathBuf,
+        question: String,
     },
     Settings {
         vault_path: String,
@@ -1367,13 +1375,10 @@ impl ShaleApp {
         }
         // videos that cannot play here (no ffmpeg) go to the system's player (MEDIA-010)
         for abs in self.media.take_open_requests() {
-            match self.vault.as_ref().filter(|v| abs.starts_with(&v.root)) {
-                Some(v) => {
-                    if let Err(e) = crate::opener::open_vault_file(&abs, &v.root) {
-                        self.toast(e);
-                    }
-                }
-                None => self.open_outside_file(abs),
+            if self.vault.as_ref().is_some_and(|v| abs.starts_with(&v.root)) {
+                self.open_in_program(&abs);
+            } else {
+                self.open_outside_file(abs);
             }
         }
     }
@@ -1738,10 +1743,7 @@ impl ShaleApp {
             FileKind::Text if crate::text_view::file::is_text(&v.abs(rel)) => self.show_view(View::Text(rel.to_path_buf()), new_tab),
             FileKind::Text | FileKind::Other => {
                 let abs = v.abs(rel);
-                let opened = crate::opener::open_vault_file(&abs, &v.root);
-                if let Err(e) = opened {
-                    self.toast(e);
-                }
+                self.open_in_program(&abs);
             }
         }
         self.remember_open_files();
@@ -3514,10 +3516,8 @@ impl ShaleApp {
                 Action::ExportFolder(dir) => self.open_export_folder_dialog(&dir),
                 Action::RevealInFileBrowser(rel) => self.reveal_in_file_browser(&rel),
                 Action::OpenInProgram(rel) => {
-                    if let Some(v) = &self.vault {
-                        if let Err(e) = crate::opener::open_vault_file(&v.abs(&rel), &v.root) {
-                            self.toast(e);
-                        }
+                    if let Some(abs) = self.vault.as_ref().map(|v| v.abs(&rel)) {
+                        self.open_in_program(&abs);
                     }
                 }
                 Action::InsertLink(rel) => self.insert_link_from_list(&rel),

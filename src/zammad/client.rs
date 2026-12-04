@@ -311,6 +311,11 @@ impl std::fmt::Debug for Client {
 }
 
 impl Client {
+    /// The server's address (what a saved file's download mark names, SEC-091).
+    pub(crate) fn base(&self) -> &str {
+        &self.base
+    }
+
     /// A client for `base` (https, or http on this computer) with a user token.
     pub(crate) fn new(base: &str, token: Secret) -> Result<Client, Error> {
         let base = clean_base(base)?;
