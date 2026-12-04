@@ -3,11 +3,41 @@ local function raw(s) return pandoc.RawInline('gfm', s) end
 
 -- the vault-relative folder the pictures are extracted to (metadata `shale-media`, '/' separated)
 local media = ''
--- pictures become Shale embeds with their vault-relative path
+-- the width of the text of the Word page in inches (metadata `shale-text-width`): a picture's width is a share of it
+local text_width = 6.5
+-- the editor's text column, in points, that the width of an embed `![[pic|360]]` is a share of (PDF-005)
+local COLUMN = 720
+-- the units of the sizes pandoc writes for a picture, in inches
+local UNITS = {['in'] = 1, cm = 1 / 2.54, mm = 1 / 25.4, pt = 1 / 72, px = 1 / 96, pc = 1 / 6, emu = 1 / 914400}
+local function inches(size)
+  local n, unit = (size or ''):match('^%s*([%d.]+)%s*(%a*)%s*$')
+  n = tonumber(n)
+  if not n then return nil end
+  local k = UNITS[unit == '' and 'px' or unit]
+  return k and n * k or nil
+end
+-- pictures become Shale embeds with their vault-relative path, the picture's alternative text and its width as
+-- the share of the text that it has in Word (IMP-037): `![[path|alt|360]]`, where 720 is the whole text
 local function image(i)
   local src = i.src:gsub('^%./', '')
   if media ~= '' and not src:match('^%a+:') then src = media .. '/' .. src end
-  return raw('![[' .. src .. ']]')
+  local label = ''
+  local alt = pandoc.utils.stringify(i.caption):gsub('[%[%]|%c]', ' '):gsub('%s+', ' '):gsub('^ ', ''):gsub(' $', '')
+  -- words that are only digits would be read as a size
+  if alt ~= '' and not alt:match('^%d+$') and not alt:match('^%d+[xX]%d+$') then label = '|' .. alt end
+  local w = inches(i.attributes.width)
+  if w and w > 0 and text_width > 0 then
+    label = label .. '|' .. math.max(1, math.min(COLUMN, math.floor(w / text_width * COLUMN + 0.5)))
+  end
+  return raw('![[' .. src .. label .. ']]')
+end
+-- a list that Word numbers with letters or roman numerals keeps its numbering style in a comment line above it
+-- (IMP-077): Markdown numbers it 1. 2. 3. and the line says how Word writes it; the Word export reads the line
+local LIST_STYLES = {LowerAlpha = 'lower-alpha', UpperAlpha = 'upper-alpha', LowerRoman = 'lower-roman', UpperRoman = 'upper-roman'}
+local function orderedlist(l)
+  local style = LIST_STYLES[l.listAttributes.style]
+  if not style then return nil end
+  return {pandoc.RawBlock('html', '<!-- list: ' .. style .. ' -->'), l}
 end
 -- a picture with a caption: the picture, then the caption in italics
 local function figure(f)
@@ -147,9 +177,13 @@ local function title(doc)
   return doc
 end
 return {
-  {Meta = function(m) if m['shale-media'] then media = pandoc.utils.stringify(m['shale-media']) end end},
+  {Meta = function(m)
+    if m['shale-media'] then media = pandoc.utils.stringify(m['shale-media']) end
+    local w = m['shale-text-width'] and tonumber(pandoc.utils.stringify(m['shale-text-width']))
+    if w and w > 0 then text_width = w end
+  end},
   {Pandoc = toc},
   {Figure = figure, Table = tbl, DefinitionList = deflist},
-  {Image = image, Header = header, Span = span, SmallCaps = smallcaps, Div = div, Link = link, Math = math, LineBreak = linebreak},
+  {Image = image, OrderedList = orderedlist, Header = header, Span = span, SmallCaps = smallcaps, Div = div, Link = link, Math = math, LineBreak = linebreak},
   {Pandoc = title},
 }

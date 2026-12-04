@@ -15,6 +15,8 @@ const CALLS: &[&str] = &["fs::write(", "File::create(", "create_dir_all("];
 const ALLOWED_LINES: &[(&str, &str, &str)] = &[
     ("src/gitsync.rs", "let _ = std::fs::create_dir_all(&dir);", "the throw-away folder of the hooks blocker, in the temp folder"),
     ("src/gitsync.rs", "let _ = std::fs::write(&file, b\"core.hooksPath of every git call of Shale points below this file\\n\");", "the file in that temp folder"),
+    ("src/import/addon.rs", "std::fs::create_dir_all(&abs)?;", "the files folder of an imported item, whose path went through `vault::write_path` just before"),
+    ("src/media/in_folder.rs", "fs::create_dir_all(vault_root.join(dir))?;", "the files folder of a chat note, whose path went through `vault::write_path` just before; the file itself is made with `create_new_private`"),
     ("src/media/mod.rs", "fs::create_dir_all(p)?;", "the media folder, whose path went through `vault::write_path` just before"),
     (
         "src/calendar/store.rs",
@@ -40,7 +42,7 @@ const ALLOWED_FILES: &[(&str, &str)] = &[
     ("src/import/docx.rs", "`prepare` checks the month folder with `vault::write_path` before `create_dir_all`; the temp folder is below it"),
     ("src/import/docx_look.rs", "a private temp folder of the look conversion"),
     ("src/social/clips.rs", "Shale's own cache folder"),
-    ("src/social/images.rs", "Shale's own cache folder"),
+    ("src/image_cache.rs", "Shale's own cache folder"),
     ("src/social/demo.rs", "a demo folder in the temp folder"),
     ("src/social/post_index.rs", "Shale's own cache folder"),
     ("src/clip/import.rs", "writes through the vault's own checks (`abs_checked`)"),

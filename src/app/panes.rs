@@ -31,11 +31,25 @@ pub struct Panes {
     had_keyboard: bool,
     /// was the pointer pressed or held at the start of the last frame (NAV-037)
     pressed_last: bool,
+    /// the saved tabs that could not be brought back (EXT-046), saved again where they were
+    parked: Vec<Parked>,
+}
+
+/// The saved tab of the main view of a built-in source, stored by its registry key (EXT-046).
+fn source_tab(name: &str) -> SavedTab {
+    SavedTab::of_source(&crate::registry::Key::core(name).expect("a built-in key is valid"))
+}
+
+/// A saved tab that was not restored (its view is of a source that is not registered) and where it was.
+struct Parked {
+    pane: usize,
+    index: usize,
+    tab: SavedTab,
 }
 
 impl Panes {
     pub fn new() -> Self {
-        Panes { bars: vec![TabBar::new()], cur: 0, focused: 0, weights: vec![1.0], rects: vec![], borders: vec![], had_keyboard: false, pressed_last: false }
+        Panes { bars: vec![TabBar::new()], cur: 0, focused: 0, weights: vec![1.0], rects: vec![], borders: vec![], had_keyboard: false, pressed_last: false, parked: vec![] }
     }
 
     pub fn len(&self) -> usize {
@@ -45,6 +59,24 @@ impl Panes {
     /// The pane that is being drawn (the one whose tab bar is in `ShaleApp::tabbar`).
     pub(crate) fn drawn(&self) -> usize {
         self.cur
+    }
+
+    /// Keep a saved tab that was not restored: it is saved again at the place it had in its pane (EXT-046).
+    pub(crate) fn park(&mut self, pane: usize, index: usize, tab: SavedTab) {
+        self.parked.push(Parked { pane, index, tab });
+    }
+
+    /// Put the parked tabs of pane `pane` back into its saved `tabs`, where they were or at the end; a
+    /// tab of a pane that is gone goes to the last pane. `active` follows the tab it pointed at.
+    fn unpark(&self, pane: usize, tabs: &mut Vec<SavedTab>, active: &mut usize) {
+        let last = self.len().saturating_sub(1);
+        for p in self.parked.iter().filter(|p| p.pane.min(last) == pane) {
+            let at = p.index.min(tabs.len());
+            if at <= *active && !tabs.is_empty() {
+                *active += 1;
+            }
+            tabs.insert(at, p.tab.clone());
+        }
     }
 
     /// Back to one pane (the tab bar in `ShaleApp::tabbar` stays).
@@ -160,7 +192,7 @@ impl ShaleApp {
     /// Open `view` in a new tab of a new pane right of the focused one and focus it (NAV-033).
     pub fn open_in_split_right(&mut self, view: View) {
         self.in_split_right(|app| match view {
-            View::Note(rel) | View::Drawing(rel) | View::Base(rel) => app.open(&rel, true),
+            View::Note(rel) | View::Drawing(rel) | View::Base(rel) | View::Text(rel) => app.open(&rel, true),
             other => app.show_view(other, true),
         });
     }
@@ -280,10 +312,10 @@ impl ShaleApp {
                     let saved = match &t.view {
                         View::Chat(Some(c)) => SavedTab { chat: Some(c.clone()), pinned: t.pinned, ..Default::default() },
                         View::Social(Some(f)) if !f.feed.is_empty() => SavedTab { feed: Some(f.feed_only()), pinned: t.pinned, ..Default::default() },
-                        View::Mail => SavedTab { view: Some(SavedTab::MAIL.into()), mail: self.mail.saved_place(), pinned: t.pinned, ..Default::default() },
+                        View::Mail => SavedTab { mail: self.mail.saved_place(), pinned: t.pinned, ..source_tab(SavedTab::MAIL) },
                         View::Calendar => {
                             let c = &self.cal.main;
-                            SavedTab { view: Some(SavedTab::CALENDAR.into()), calendar: Some(SavedCalendar { mode: c.mode.name().into(), day: c.anchor, ..Default::default() }), pinned: t.pinned, ..Default::default() }
+                            SavedTab { calendar: Some(SavedCalendar { mode: c.mode.name().into(), day: c.anchor, ..Default::default() }), pinned: t.pinned, ..source_tab(SavedTab::CALENDAR) }
                         }
                         View::Tasks => {
                             let f = &self.tasks;
@@ -305,6 +337,7 @@ impl ShaleApp {
                             };
                             SavedTab { view: Some(SavedTab::UNLINKED.into()), unlinked: Some(saved).filter(|s| *s != SavedUnlinked::default()), pinned: t.pinned, ..Default::default() }
                         }
+                        View::Trash => SavedTab { view: Some(SavedTab::TRASH.into()), pinned: t.pinned, ..Default::default() },
                         View::Keymap => SavedTab { view: Some(SavedTab::KEYMAP.into()), pinned: t.pinned, ..Default::default() },
                         View::SettingsFile => SavedTab { view: Some(SavedTab::SETTINGS_FILE.into()), pinned: t.pinned, ..Default::default() },
                         v => match v.path() {
@@ -321,6 +354,7 @@ impl ShaleApp {
                     }
                     tabs.push(saved);
                 }
+                self.panes.unpark(i, &mut tabs, &mut active);
                 SavedPane { tabs, active, weight: self.panes.weights[i], ..Default::default() }
             })
             .collect()

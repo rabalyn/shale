@@ -61,7 +61,7 @@ pub fn items(account: &SocialAccountEntry, feed: &str, title: &str, waiting: &[P
         let title_text = if n == 1 { "1 new post".to_string() } else { format!("{n} new posts") };
         let target = Target::Feed { account: a.id.clone(), feed: feed.to_string() };
         let keys = fresh.iter().map(|p| key(&a.id, &post_key(p))).collect();
-        return vec![Incoming { source: Source::Feeds, place: Place { account: Some(a.handle.clone()), name: title.to_string() }, who: None, title: Some(title_text), count: n, target, keys }];
+        return vec![Incoming { source: Source::FEEDS, place: Place { account: Some(a.handle.clone()), name: title.to_string() }, who: None, title: Some(title_text), count: n, target, keys }];
     }
     fresh
         .into_iter()
@@ -73,7 +73,7 @@ pub fn items(account: &SocialAccountEntry, feed: &str, title: &str, waiting: &[P
             let verb = notice.kind.verb(a.network);
             let verb = if verb.starts_with('\'') { "a poll has ended" } else { verb };
             Some(Incoming {
-                source: Source::Feeds,
+                source: Source::FEEDS,
                 place: Place { account: Some(a.handle.clone()), name: "Notifications".into() },
                 who: Some(who).filter(|w| !w.is_empty()),
                 title: Some(verb.to_string()),
@@ -90,7 +90,7 @@ impl ShaleApp {
     /// background like a feed open in a tab (NOTIF-103); returns the feeds to check. With it off
     /// nothing is asked for.
     pub(crate) fn feeds_notify_refs(&mut self, ctx: &eframe::egui::Context) -> Vec<FeedRef> {
-        if !Source::Feeds.policy(&self.cfg.notifications).enabled {
+        if !Source::FEEDS.policy(&self.cfg.notifications).enabled {
             return Vec::new();
         }
         let mut refs = Vec::new();
@@ -107,7 +107,7 @@ impl ShaleApp {
     /// Once per frame: posts what the checks found in the Notifications feeds and in the feeds
     /// open in tabs (NOTIF-101, NOTIF-102).
     pub(crate) fn feeds_notify_tick(&mut self) {
-        if !Source::Feeds.policy(&self.notify.policy).enabled {
+        if !Source::FEEDS.policy(&self.notify.policy).enabled {
             // switched on again later: what is there then is the backlog
             self.notify.feeds_seen.known.clear();
             return;

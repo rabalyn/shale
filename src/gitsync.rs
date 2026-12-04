@@ -328,7 +328,7 @@ pub fn connect(git: &Git, vault: &Path, url: &str) -> Result<(), String> {
         git.ok(vault, args!["init", "--quiet"])?;
         // (`Git::run` trusts a repository it made, before anything else runs in it)
         // media files go to LFS from the first commit on (SYNC-017)
-        lfs::prepare_new(git, vault)?;
+        lfs::prepare_new(git, vault, lfs::Routes::Vault)?;
     } else if !known::is_trusted(vault) {
         return Err("This folder's own git repository is not trusted yet. Answer the question about it first (Settings → Sync).".into());
     }
@@ -349,7 +349,7 @@ pub fn connect_moving(git: &Git, vault: &Path, url: &str, history_root: &Path, t
     let moved = movein::move_in(git, vault, history_root, tree, moveout::TREE_WAIT)?.is_some();
     if moved {
         // like a new repository: media go to LFS from the next commit on (SYNC-017)
-        lfs::prepare_new(git, vault)?;
+        lfs::prepare_new(git, vault, lfs::Routes::Vault)?;
     }
     connect(git, vault, url)?;
     Ok(moved)
@@ -500,8 +500,8 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
     drop(inspect);
     let mut report = Report::default();
 
-    // 0. media in LFS: set up, or stop before a media file lands in the history (SYNC-019)
-    tracing::info_span!("flow.git_sync.lfs_guard", peer = "git").in_scope(|| lfs::guard(git, vault))?;
+    // 0. media in LFS: set up, or stop before a media file lands in the history (SYNC-019); a block of an older Shale gets the pictures and PDFs (SYNC-098)
+    tracing::info_span!("flow.git_sync.lfs_guard", peer = "git").in_scope(|| lfs::guard(git, vault).and_then(|()| if lfs::in_use(vault) { lfs::refresh_block(vault) } else { Ok(()) }))?;
 
     // 1. commit everything (SYNC-006)
     let commit_local = tracing::info_span!("flow.git_sync.commit_local", peer = "git").entered();
@@ -645,6 +645,52 @@ pub(crate) fn identity(git: &Git, vault: &Path) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// The one commit of the move of the source folders into the addons folder (ADDON-023): every path of `paths` (the old places and the new
+/// ones, vault-relative, data files included) that git tracks or may track is added and committed with the subject of the move, and nothing
+/// else (other staged changes stay as they are). What the ignore rules keep out of git (the addons folder is one rule, ZAM-011) is not in it. Returns
+/// the commit, None when the paths change nothing in git. The caller holds the tree lock; nothing is fetched or pushed.
+pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -> Result<Option<String>, String> {
+    if !is_repo(vault) || !known::is_trusted(vault) {
+        return Err("The vault is no trusted git repository".into());
+    }
+    ensure_idle(git, vault)?;
+    let ident = identity(git, vault)?;
+    let all_specs = |keep: &dyn Fn(&Path) -> bool| -> Vec<OsString> {
+        paths.iter().filter(|p| !p.as_os_str().is_empty() && !p.starts_with(".shale") && keep(p)).map(|p| OsString::from(format!(":(literal){}", crate::vault::rel_to_string(p)))).collect()
+    };
+    // a path that is gone and that git never knew would make `git add` fail as a whole: only what is there or tracked is named
+    let mut ls: Vec<OsString> = ["ls-files", "-z", "--"].iter().map(OsString::from).collect();
+    ls.extend(all_specs(&|_| true));
+    let ls: Vec<&OsStr> = ls.iter().map(OsString::as_os_str).collect();
+    let tracked: Vec<String> = if ls.len() > 3 { git.ok(vault, &ls)?.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect() } else { vec![] };
+    let specs = all_specs(&|p| vault.join(p).symlink_metadata().is_ok() || tracked.contains(&crate::vault::rel_to_string(p)));
+    if specs.is_empty() {
+        return Ok(None);
+    }
+    // an ignored path makes `git add` refuse that path; the others are added all the same
+    let mut add: Vec<OsString> = ["add", "-A", "--ignore-errors", "--"].iter().map(OsString::from).collect();
+    add.extend(specs.iter().cloned());
+    let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
+    git.run(vault, &add)?;
+    let mut diff: Vec<OsString> = ["diff", "--cached", "--name-only", "-z", "--no-renames", "--"].iter().map(OsString::from).collect();
+    diff.extend(specs.iter().cloned());
+    let diff: Vec<&OsStr> = diff.iter().map(OsString::as_os_str).collect();
+    let staged = git.ok(vault, &diff)?;
+    let names: Vec<OsString> = staged.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| OsString::from(format!(":(literal){}", String::from_utf8_lossy(s)))).collect();
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let msg = opts.message(crate::addons::migrate::COMMIT_SUBJECT, history::Reason::Move);
+    let mut args: Vec<OsString> = ident.iter().map(OsString::from).collect();
+    args.extend(["commit", "--quiet", "-m"].iter().map(OsString::from));
+    args.push(OsString::from(msg));
+    args.push(OsString::from("--"));
+    args.extend(names);
+    let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
+    git.ok(vault, &args)?;
+    rev(git, vault, "HEAD")
+}
+
 fn commit(git: &Git, vault: &Path, ident: &[String], args: &[&str]) -> Result<Out, String> {
     let all: Vec<&OsStr> = ident.iter().map(OsStr::new).chain(args.iter().map(OsStr::new)).collect();
     git.ok(vault, &all)
@@ -698,18 +744,18 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
         Some(l) => git.run(vault, args!["merge-base", "--is-ancestor", l, theirs])?.ok,
     };
     if fast {
-        git.ok(vault, args!["merge", "--ff-only", "--quiet", theirs])?;
+        tracing::info_span!("flow.git_sync.fast_forward", peer = "git").in_scope(|| git.ok(vault, args!["merge", "--ff-only", "--quiet", theirs]))?;
     } else {
         let msg = opts.message(&format!("Sync from {}: merge", opts.host), history::Reason::Merge);
         let all: Vec<&OsStr> = ident.iter().map(OsStr::new).chain(["merge", "--no-ff", "--no-edit", "--quiet", "--allow-unrelated-histories", "-m", msg.as_str(), theirs].into_iter().map(OsStr::new)).collect();
-        let m = git.run(vault, &all)?;
+        let m = tracing::info_span!("flow.git_sync.merge", peer = "git").in_scope(|| git.run(vault, &all))?;
         if !m.ok {
             let in_merge = vault.join(git.ok(vault, args!["rev-parse", "--git-path", "MERGE_HEAD"])?.text()).exists();
             if !in_merge {
                 // refused before touching anything (e.g. a changed file it would overwrite)
                 return Err(format!("git merge: {}", m.stderr));
             }
-            if let Err(e) = resolve(git, vault, opts, ident, report) {
+            if let Err(e) = tracing::info_span!("flow.git_sync.resolve", peer = "git").in_scope(|| resolve(git, vault, opts, ident, report)) {
                 let _ = git.run(vault, args!["merge", "--abort"]);
                 return Err(format!("{e} (the merge was undone; local changes are in the last commit)"));
             }
@@ -825,8 +871,8 @@ pub(crate) fn numbered_name(path: &Path, label: &str, taken: impl Fn(&Path) -> b
 
 /// "YYYY-MM-DD HHMM" in local time, for conflict copies.
 pub fn stamp_now() -> String {
-    let (days, sod) = crate::calendar::time::utc_to_local(crate::calendar::time::now());
-    let (y, m, d) = crate::calendar::time::civil_from_days(days);
+    let (days, sod) = crate::time::utc_to_local(crate::time::now());
+    let (y, m, d) = crate::time::civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02} {:02}{:02}", sod / 3600, sod % 3600 / 60)
 }
 

@@ -66,9 +66,11 @@ pub enum ReaderAction {
         to: crate::callout::Fold,
     },
     OpenFile(PathBuf),
+    /// the file in the system's program (the Open button of an embedded text file, EDIT-205)
+    OpenInProgram(PathBuf),
     /// A web link: open in the default browser.
     OpenUrl(String),
-    /// A date of a property card: show this day (a day number, `calendar::time`) in the calendar (EDIT-108).
+    /// A date of a property card: show this day (a day number, `time`) in the calendar (EDIT-108).
     OpenDay(i64),
     /// "Copy into the vault" on an outside embed: the link target whose file is to be copied (MEDIA-021)
     CopyOutside(String),
@@ -77,6 +79,7 @@ pub enum ReaderAction {
 mod details;
 #[cfg(test)]
 mod details_tests;
+mod text_embed;
 mod thesis;
 #[cfg(test)]
 mod thesis_tests;
@@ -891,10 +894,18 @@ fn follow_span(ui: &Ui, resp: &egui::Response, (byte, row): (usize, Rect), spans
         }
     } else if let Some((_, l, _)) = spans.iter().find(|(r, l, _)| r.contains(&byte) && crate::lists::is_web_url(&l.target)) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        // a link to the vault's Paperless server: a preview of the document and a menu (DMS-058, DMS-059)
+        let paperless = crate::dms::links::recognise_in(ui.ctx(), &l.target);
         resp.clone().on_hover_ui_at_pointer(|ui| {
+            if let Some(doc) = &paperless {
+                crate::dms::links::preview_ui(ui, &crate::dms::links::peek_in(ui.ctx(), doc), l.alias.as_deref().unwrap_or(&l.target));
+            }
             ui.label(egui::RichText::new(&l.target).color(theme::palette().link));
             ui.label(egui::RichText::new("Opens in your browser").small().color(theme::palette().muted));
         });
+        if let (true, true, Some(p)) = (paperless.is_some(), resp.secondary_clicked(), ui.input(|i| i.pointer.interact_pos())) {
+            crate::dms::links::open_menu(ui.ctx(), p, links.from, &l.target);
+        }
         if resp.clicked() || resp.middle_clicked() {
             *out = Some(ReaderAction::OpenUrl(l.target.clone()));
         }
@@ -1125,7 +1136,14 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
         shared
     });
     let wanted: Vec<usize> = target.into_iter().chain(extras.scroll_to).collect();
+    // the Mermaid blocks of the text (MERM-008): in the body, in list items and in quotes
+    let mermaid_blocks = crate::mermaid::blocks::find(text);
+    // the reasons that a block in a quote stays code, to be told under its last line: its end line and why
+    let mut quote_notes: Vec<(usize, String)> = Vec::new();
     while i < lines.len() {
+        while let Some(k) = quote_notes.iter().position(|(end, _)| *end == i) {
+            mermaid_not_drawn(ui, &quote_notes.remove(k).1, base);
+        }
         if let Some(h) = frame.as_ref().and_then(|f| f.view.hidden_at(i)) {
             // what a fold hides is not drawn (EDIT-095)
             i = h.end;
@@ -1171,7 +1189,12 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             if let Some(c) = carousels.iter().find(|c| c.lines.start == i) {
                 let id = ui.scope_id().with(("carousel", rel, i));
                 crate::carousel::show(ui, id, c, |ui, slide| {
-                    let drawn = block_embed(ui, (vault, rel), (&slide.target, crate::markdown::EmbedAsk { width: slide.width, ..Default::default() }), caches, (base, dark_canvas), &mut out, |_| {});
+                    // a text file and a note are drawn as they are on a line of their own (EDIT-208, EDIT-205, LINK-019)
+                    let look = (base, dark_canvas);
+                    if text_embed::show(ui, vault, rel, &slide.link, look, &mut out) || transclude::show(ui, vault, rel, &slide.link, caches, look, &mut out) {
+                        return;
+                    }
+                    let drawn = block_embed(ui, (vault, rel), (&slide.target, slide.ask), caches, (base, dark_canvas), &mut out, |_| {});
                     if matches!(drawn, Block::Nothing) {
                         // a file that is not there: its link in the colour of a missing link, as on a line of its own
                         ui.label(egui::RichText::new(format!("![[{}]]", slide.target)).color(theme::palette().link_missing));
@@ -1258,6 +1281,34 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     (l, *ok)
                 })
                 .collect();
+            // a Mermaid diagram in a quote (MERM-008): the lines carry the marks of the quote, so it is no fenced block of the
+            // body; it is drawn with the bars of its quote, and while it is pending, failed or opened as code its lines are quote text
+            if let Some(b) = mermaid_blocks.iter().find(|b| b.level > 0 && b.lines.start == i) {
+                if !frame.as_ref().is_some_and(|f| f.view.badges.binary_search_by_key(&i, |k| k.0).is_ok()) {
+                    let level = b.level.min(crate::quote_levels::MAX_DRAWN);
+                    let mut shown = None;
+                    let left = (4.0 + QUOTE_STEP * level as f32) as i8;
+                    egui::Frame::new().inner_margin(egui::Margin { left, right: 4, top: 2, bottom: 2 }).show(ui, |ui| {
+                        shown = Some(crate::mermaid::view::reader_block(ui, ui.scope_id().with(("mermaid", rel, i)), &b.code, base));
+                        if matches!(shown, Some(crate::mermaid::view::Shown::Diagram)) {
+                            let (r, p) = (ui.min_rect(), theme::palette());
+                            for k in 1..=level {
+                                let x = r.left() - 10.0 - QUOTE_STEP * (level - k) as f32;
+                                ui.painter().line_segment([Pos2::new(x, r.top()), Pos2::new(x, r.bottom())], Stroke::new(crate::quote_levels::bar_width(k), crate::quote_levels::bar_colour(&p, k)));
+                            }
+                        }
+                    });
+                    match shown {
+                        Some(crate::mermaid::view::Shown::Diagram) => {
+                            ui.add_space(6.0);
+                            i = b.lines.end;
+                            break 'line;
+                        }
+                        Some(crate::mermaid::view::Shown::Code(Some(note))) => quote_notes.push((b.lines.end, note)),
+                        _ => {}
+                    }
+                }
+            }
             // fenced code block
             if let Some(block) = glossary_blocks.iter().find(|b| b.lines.start == i) {
                 i = block.lines.end;
@@ -1275,6 +1326,19 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     i += 1;
                 }
                 i += 1;
+                // a Mermaid diagram instead of its block (MERM-007); while it is pending, when it failed and when the person
+                // opened its code, the block below is shown, with the reason under it
+                let mut mermaid_note = None;
+                let diagram = mermaid_blocks.iter().find(|b| b.level == 0 && b.lines.start == open);
+                if let Some(b) = diagram.filter(|_| !frame.as_ref().is_some_and(|f| f.view.badges.binary_search_by_key(&open, |b| b.0).is_ok())) {
+                    match crate::mermaid::view::reader_block(ui, ui.scope_id().with(("mermaid", rel, open)), &b.code, base) {
+                        crate::mermaid::view::Shown::Diagram => {
+                            ui.add_space(6.0);
+                            break 'line;
+                        }
+                        crate::mermaid::view::Shown::Code(note) => mermaid_note = note,
+                    }
+                }
                 // the box of EDIT-080: a border, and the language (or "code") in a badge at the top right
                 let folded = frame.as_ref().and_then(|f| f.view.badges.binary_search_by_key(&open, |b| b.0).ok().map(|k| (f.view.badges[k].1, f.mail)));
                 egui::Frame::new().fill(theme::palette().code_bg).stroke(egui::Stroke::new(1.0, theme::palette().border)).corner_radius(CornerRadius::same(6)).inner_margin(10).show(ui, |ui| {
@@ -1314,6 +1378,9 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                         }
                     }
                 });
+                if let Some(note) = mermaid_note {
+                    mermaid_not_drawn(ui, &note, base);
+                }
                 ui.add_space(6.0);
                 break 'line;
             }
@@ -1339,6 +1406,11 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             }
             if alone {
                 let (l, ok) = real[0];
+                // a text file embedded as code (EDIT-205)
+                if text_embed::show(ui, vault, rel, l, (base, dark_canvas), &mut out) {
+                    i += 1;
+                    break 'line;
+                }
                 // a note embedded as text: the note, its section or its block (LINK-017)
                 if transclude::show(ui, vault, rel, l, caches, (base, dark_canvas), &mut out) {
                     i += 1;
@@ -1476,11 +1548,19 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             h.lock().unwrap_or_else(|e| e.into_inner()).segs.insert(start, (i, ui.cursor().min.y - top));
         }
     }
+    for (_, note) in quote_notes {
+        mermaid_not_drawn(ui, &note, base);
+    }
     // the references of a note that stands alone come at its end, unless a marker put them elsewhere; a chapter of a book has them where the book says
     if let Some(t) = labelled.filter(|t| t.book.is_none() && !bibliography_drawn) {
         thesis::bibliography(ui, t, base);
     }
     out
+}
+
+/// The line under a Mermaid block that stays code, with the reason (MERM-003).
+fn mermaid_not_drawn(ui: &mut Ui, why: &str, base: f32) {
+    ui.label(egui::RichText::new(format!("Not drawn as a diagram: {why}.")).size((base * 0.8).max(9.0)).color(theme::palette().faint));
 }
 
 /// How far one level of a quote is from the next in the reading view.
@@ -1825,6 +1905,11 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
             }
             FileKind::Other if crate::pdf::view::is_pdf(target) => {
                 let w = ui.available_width();
+                // still a Git LFS pointer: "Not downloaded (12 MB) — Download" (SYNC-020, SYNC-096)
+                if crate::media::widget::show_not_downloaded(ui, caches.media, abs).is_some() {
+                    ui.add_space(6.0);
+                    return;
+                }
                 match crate::pdf::view::pdf_pages(ui.ctx(), abs, ask.page.unwrap_or(50)) {
                     crate::pdf::view::PdfState::Ready { pages, total } => {
                         // `#page=3` shows that page only (the last one when the file has fewer), `#height=400` at most that high (PDF-045)
@@ -1889,7 +1974,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                     }
                 }
             }
-            FileKind::Base | FileKind::Other => {
+            FileKind::Base | FileKind::Text | FileKind::Other => {
                 ui.label(egui::RichText::new("This kind of file can't be shown here yet.").color(theme::palette().muted));
             }
         }

@@ -31,6 +31,14 @@ regions, so there is no Regions row (`cargo llvm-cov report` prints them).
   (`calendar::env_tests`, `mail_env`) are not in them; they reach more of the network code (see "Biggest
   gaps"). `cargo llvm-cov --locked -- --ignored calendar::env_tests` with the stacks up measures them.
 
+## Diff coverage, a report (DEV-098)
+
+The ratchet looks at the total only, so a branch can land a few hundred untested lines unseen. `scripts/land.sh
+--coverage-report <branch>` (also with `--check-only`) therefore runs the tests once more instrumented
+(`cargo llvm-cov nextest --lcov`, its own target folder) and `scripts/diff-coverage.sh` lists, per file, the new or
+changed lines of `src/**/*.rs` that no test ran. By hand, with the `lcov.info` of the commands above: `bash scripts/diff-coverage.sh lcov.info origin/main HEAD`. It is a report: it never fails a landing, and it is skipped with a note when `cargo llvm-cov` is
+missing. It is opt-in because the instrumented run is an extra run of the tests (#882).
+
 ## The ratchet (DEV-010)
 
 `.forgejo/coverage-baseline` holds one number, the total line coverage in percent. The job fails

@@ -132,8 +132,8 @@ pub struct View<'a> {
 
 /// "2026-11-28 17:28" in this computer's time zone.
 pub fn when(secs: i64) -> String {
-    let (days, sod) = crate::calendar::time::utc_to_local(secs);
-    let (y, m, d) = crate::calendar::time::civil_from_days(days);
+    let (days, sod) = crate::time::utc_to_local(secs);
+    let (y, m, d) = crate::time::civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", sod / 3600, sod % 3600 / 60)
 }
 
@@ -220,7 +220,7 @@ fn account_row(ui: &mut Ui, e: &ZammadAccountEntry, view: &View, editing: bool, 
             ui,
             format!(
                 "{} · {} · {}",
-                crate::calendar::dav::host_of(&a.base()),
+                crate::http_curl::host_of(&a.base()),
                 match a.queries.len() {
                     0 => "no query".to_string(),
                     1 => "1 query".to_string(),
@@ -302,7 +302,8 @@ fn form_ui(ui: &mut Ui, f: &mut Form, actions: &mut Vec<Action>) {
         crate::secrets::password_edit(ui, &mut f.token, if f.editing.is_some() { "(unchanged)" } else { "Profile → Token Access, with ticket.agent" }, 320.0);
         ui.end_row();
         ui.label("Folder");
-        ui.add(egui::TextEdit::singleline(&mut f.account.folder).hint_text(super::account::DEFAULT_FOLDER).desired_width(220.0)).on_hover_text("The vault folder of the ticket notes");
+        ui.add(egui::TextEdit::singleline(&mut f.account.folder).hint_text(super::account::DEFAULT_FOLDER).desired_width(220.0))
+            .on_hover_text("The folder of the ticket notes, below the addons folder of the vault (addons/ unless the vault says another)");
         ui.end_row();
         ui.label("Sync");
         egui::ComboBox::from_id_salt("zammad-interval").selected_text(interval_label(&f.account)).show_ui(ui, |ui| {

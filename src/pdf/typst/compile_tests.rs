@@ -173,7 +173,7 @@ fn typ_006_callouts_of_every_kind_and_the_lists_of_terms_compile() {
 fn typ_011_a_template_of_the_catalogue_is_imported_from_the_store_and_without_it_the_package_is_not_found() {
     use super::packages::Store;
     use super::packages_tests::{fixture_archive, fixture_entry, Fake};
-    use crate::pdf::tex::archive::sha256_hex;
+    use crate::digest::sha256_hex;
     let dir = TestDir::new("typst-universe");
     let archive = fixture_archive();
     let entry = fixture_entry(&sha256_hex(&archive));
@@ -209,7 +209,7 @@ fn typ_011_a_template_of_the_catalogue_is_imported_from_the_store_and_without_it
 fn typ_010_an_archive_of_the_registry_with_dot_slash_names_installs_and_compiles() {
     use super::packages::Store;
     use super::packages_tests::{fixture_entry, Fake, LIB, MANIFEST};
-    use crate::pdf::tex::archive::sha256_hex;
+    use crate::digest::sha256_hex;
     use crate::pdf::tex::archive_tests::{tar_entry, tar_gz};
     let dir = TestDir::new("typst-dot-archive");
     // packages.typst.org packs the folder with `tar czf x.tar.gz .`: the first entry is "./", the others "./name"
@@ -221,4 +221,14 @@ fn typ_010_an_archive_of_the_registry_with_dot_slash_names_installs_and_compiles
     let note = "---\ntitle: Dots\nauthor: Ada Lovelace\nmatriculation: 1\n---\n# Dots\n\n## One\n\nText.\n";
     let done = export_with(note, entry.template(), None, dir.path(), &Selection::default(), Some(&store)).unwrap_or_else(|why| panic!("{why:?}"));
     assert!(done.pdf.starts_with(b"%PDF-"));
+}
+
+// spec: SYNC-099
+#[test]
+fn sync_099_a_picture_that_is_an_lfs_pointer_stops_the_typst_export_and_says_what_to_do() {
+    let dir = TestDir::new("typst-pointer");
+    std::fs::write(dir.path().join("plot.png"), crate::gitsync::lfs::test_pointer(3_000_000)).unwrap();
+    let errors = export("# T\n\n![[plot.png|The plot]]\n", &template::THESIS, None, dir.path()).err().expect("refused");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("“plot.png” is not downloaded (3 MB)") && errors[0].contains("download it in Shale"), "{errors:?}");
 }

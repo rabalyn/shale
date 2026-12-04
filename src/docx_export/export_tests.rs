@@ -78,7 +78,18 @@ fn try_round_trip(tag: &str, file: &Path) -> Option<Result<Trip, String>> {
     let dir = temp_dir(tag);
     let mut vault = Vault::open(&dir).unwrap();
     let item = docx::docx_item(file.to_path_buf(), Some(pandoc.clone()));
-    let options = Options { folder: PathBuf::from("In"), tags: vec![], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default() };
+    let options = Options {
+        folder: PathBuf::from("In"),
+        tags: vec![],
+        keep_original: false,
+        keep_docx: true,
+        people_dir: "Adressbuch".into(),
+        other_books: vec![],
+        header_list: false,
+        cut: Default::default(),
+        addons_folder: "addons".into(),
+        ..Default::default()
+    };
     let note = match docx::import_item(&mut vault, &item, &options) {
         Ok(note) => note,
         Err(e) => return Some(Err(format!("import: {e}"))),
@@ -423,6 +434,36 @@ fn the_template_is_a_copy_of_the_original_with_its_parts_and_the_merged_styles()
     assert!(e(&original, b"not a zip").contains("zip"));
 }
 
+// spec: DOCX-007
+#[test]
+fn a_strict_original_is_converted_to_transitional_so_its_styles_are_found_and_the_package_is_one_dialect() {
+    let strict_w = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+    let styles = |ns: &str| {
+        format!("<w:styles xmlns:w=\"{ns}\"><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"DefaultParagraphFont\"><w:name w:val=\"Default Paragraph Font\"/></w:style></w:styles>")
+    };
+    let rels = "<Relationships><Relationship Id=\"rId1\" Type=\"http://purl.oclc.org/ooxml/officeDocument/relationships/styles\" Target=\"styles.xml\"/></Relationships>";
+    let original = zip_of(&[
+        ("[Content_Types].xml", "<t/>"),
+        ("word/document.xml", &format!("<w:document xmlns:w=\"{strict_w}\" xmlns:a=\"http://purl.oclc.org/ooxml/drawingml/main\"><w:body/></w:document>")),
+        ("word/styles.xml", &styles(strict_w)),
+        ("word/_rels/document.xml.rels", rels),
+        ("word/media/logo.png", "http://purl.oclc.org/ooxml/wordprocessingml/main"),
+    ]);
+    let default = zip_of(&[("[Content_Types].xml", "<t/>"), ("word/styles.xml", &pandoc_styles())]);
+    let p = Package::read(&reference::from_original(&original, &default).unwrap()).unwrap();
+    for name in ["word/document.xml", "word/styles.xml", "word/_rels/document.xml.rels"] {
+        assert!(!p.text(name).unwrap().contains("purl.oclc.org"), "{name}: {}", p.text(name).unwrap());
+    }
+    assert!(p.text("word/document.xml").unwrap().contains("http://schemas.openxmlformats.org/drawingml/2006/main"));
+    assert!(p.text("word/_rels/document.xml.rels").unwrap().contains("http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"));
+    assert_eq!(p.text("word/media/logo.png").unwrap(), strict_w, "only XML parts change");
+    // the styles of the original are found: pandoc's Normal and Default Paragraph Font are not added again
+    let ids = style_ids(p.text("word/styles.xml").unwrap());
+    assert_eq!(ids.iter().filter(|i| *i == "Normal").count(), 1, "{ids:?}");
+    assert_eq!(ids.iter().filter(|i| *i == "DefaultParagraphFont").count(), 1, "{ids:?}");
+    assert!(ids.contains(&"Heading2".to_string()), "pandoc's other styles are merged");
+}
+
 // spec: DOCX-005
 #[test]
 fn the_text_width_is_that_of_the_notes_page_else_of_the_first_section_of_the_reference_else_words_default() {
@@ -602,8 +643,8 @@ fn a_bad_value_is_ignored_as_in_the_pdf_export_and_a_note_without_properties_get
 // spec: DOCX-008
 #[test]
 fn the_word_import_gives_the_properties_back() {
-    // the import reads the first level that starts a page: 1 comes back as 1 (2 would come back as 1, IMP-044)
-    let look = PrintLook::of(&note_with(&ALL_PROPS.replace("print-break-before: 2", "print-break-before: 1")));
+    // the import reads the deepest level of the run from 1 that starts a page: 2 comes back as 2 (IMP-044, #498)
+    let look = PrintLook::of(&note_with(ALL_PROPS));
     let default = zip_of(&[("[Content_Types].xml", "<t/>"), ("word/styles.xml", &pandoc_styles())]);
     let made = Package::read(&reference::from_props(&default, &look).unwrap()).unwrap();
     let document = format!("<w:document xmlns:w=\"{W}\"><w:body/></w:document>");
@@ -619,7 +660,7 @@ fn the_word_import_gives_the_properties_back() {
         ("print-heading-color", "#2F5496"),
         ("print-heading-weight", "bold"),
         ("print-heading-sizes", "20 16 14 12 12 12"),
-        ("print-break-before", "1"),
+        ("print-break-before", "2"),
     ]
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -975,9 +1016,71 @@ fn the_picture_comes_back_as_a_picture_with_its_caption_and_alternative_text_and
     let document = part(&trip.bytes, "word/document.xml");
     assert_eq!(document.matches("<w:drawing>").count(), 1, "{document}");
     assert!(document.contains("descr=\"A red square\""), "the caption is the alternative text too");
+    // the width the import wrote comes back as about the picture's own width (0.2222 in = 203 200 EMU), #506
+    let cx: f64 = document.split("<wp:extent cx=\"").nth(1).and_then(|r| r.split('"').next()).and_then(|v| v.parse().ok()).expect("an extent");
+    assert!((cx - 203_200.0).abs() < 30_000.0, "{cx}");
     assert!(document.contains("<w:pStyle w:val=\"ImageCaption\"") && document.contains("<w:pStyle w:val=\"CaptionedFigure\""), "a figure with its caption");
     let media: Vec<String> = names(&trip.bytes).into_iter().map(|(n, _)| n).filter(|n| n.starts_with("word/media/")).collect();
     assert_eq!(media.len(), 1, "the picture of the note, not the one of the template too: {media:?}");
+}
+
+// spec: DOCX-024
+#[test]
+fn the_comment_lines_of_lists_survive_the_removal_of_comments() {
+    let text =
+        "a\n\n<!-- list: lower-alpha -->\n\n1. x\n\n  <!-- list:upper-roman -->\n\n<!-- -->\n\n    <!-- list: lower-roman -->\n\n<!-- a note -->\ntext <!-- -->\n<!-- list: weird -->\n\n```\n<!-- -->\n<!-- list: lower-alpha -->\n```\n";
+    let kept = list_markers_kept(text);
+    assert_eq!(
+        kept,
+        "a\n\n<!-- shale-list lower-alpha -->\n\n1. x\n\n  <!-- shale-list upper-roman -->\n\n<!-- shale-list -->\n\n    <!-- shale-list lower-roman -->\n\n<!-- a note -->\ntext <!-- -->\n<!-- list: weird -->\n\n```\n<!-- -->\n<!-- list: lower-alpha -->\n```\n"
+    );
+    // after the comments are taken out, these stay: they are Shale's own
+    let stripped = crate::markdown::export_prep::prepare_for_export(&kept);
+    assert!(stripped.contains("<!-- shale-list lower-alpha -->") && stripped.contains("<!-- shale-list -->") && !stripped.contains("a note"), "{stripped}");
+    assert_eq!(list_markers_kept("no comments\n"), "no comments\n");
+}
+
+// spec: DOCX-024, IMP-077
+#[test]
+fn lettered_and_roman_lists_and_the_restarts_come_back_as_in_the_original() {
+    let Some((got, trip)) = fixture_trip("lists") else { return };
+    assert!(got >= 0.95, "{:.1} % of the words (the rule of the text fixture, DOCX-010)", got * 100.0);
+    // the number format of the first level of each list of the numbering part, and the starts
+    let numbering = part(&trip.bytes, "word/numbering.xml");
+    let doc = roxmltree::Document::parse(&numbering).unwrap();
+    fn w_val(n: roxmltree::Node) -> Option<String> {
+        n.attributes().find(|a| a.name() == "val").map(|a| a.value().to_string())
+    }
+    let w = |n: roxmltree::Node, name: &str| n.children().find(|c| c.tag_name().name() == name).and_then(|c| c.attributes().find(|a| a.name() == "val").map(|a| a.value().to_string()));
+    let mut formats: Vec<String> = doc
+        .descendants()
+        .filter(|n| n.tag_name().name() == "abstractNum")
+        .filter_map(|a| a.children().find(|l| l.tag_name().name() == "lvl" && l.attributes().any(|x| x.name() == "ilvl" && x.value() == "0")).and_then(|l| w(l, "numFmt")))
+        .collect();
+    formats.sort();
+    formats.dedup();
+    for want in ["decimal", "lowerLetter", "lowerRoman", "upperLetter"] {
+        assert!(formats.contains(&want.to_string()), "a list of the first level is {want}: {formats:?}");
+    }
+    // the start of the list a paragraph is in: the override of its `w:num`, else the start of its abstract list, at its level
+    let document = part(&trip.bytes, "word/document.xml");
+    let docx = roxmltree::Document::parse(&document).unwrap();
+    let started = |text: &str| -> Option<String> {
+        let p = docx.descendants().find(|p| p.tag_name().name() == "p" && p.descendants().filter(|t| t.tag_name().name() == "t").map(|t| t.text().unwrap_or("")).collect::<String>() == text)?;
+        let num_id = p.descendants().find(|n| n.tag_name().name() == "numId").and_then(|n| w_val(n))?;
+        let num = doc.descendants().find(|n| n.tag_name().name() == "num" && n.attributes().any(|a| a.name() == "numId" && a.value() == num_id))?;
+        let over = num
+            .descendants()
+            .find(|o| o.tag_name().name() == "lvlOverride" && o.attributes().any(|a| a.name() == "ilvl" && a.value() == "0"))
+            .and_then(|o| o.children().find(|c| c.tag_name().name() == "startOverride"))
+            .and_then(|c| w_val(c));
+        let abstract_id = num.children().find(|c| c.tag_name().name() == "abstractNumId").and_then(|c| w_val(c))?;
+        let abs = doc.descendants().find(|n| n.tag_name().name() == "abstractNum" && n.attributes().any(|a| a.name() == "abstractNumId" && a.value() == abstract_id))?;
+        let from_abstract = abs.children().find(|l| l.tag_name().name() == "lvl" && l.attributes().any(|x| x.name() == "ilvl" && x.value() == "0")).and_then(|l| l.children().find(|c| c.tag_name().name() == "start")).and_then(|c| w_val(c));
+        over.or(from_abstract)
+    };
+    assert_eq!(started("Starts at five").as_deref(), Some("5"), "the list that starts at five restarts there");
+    assert_eq!(started("Lettered first").as_deref(), Some("1"), "a list after another starts again at one");
 }
 
 // spec: DOCX-010
@@ -1064,7 +1167,20 @@ fn word(md: &str, toc: bool) -> Option<Made> {
     let dir = temp_dir("filter");
     put_picture(&dir, "a.png");
     put_picture(&dir, "B.PNG");
-    let job = Job { pandoc, root: dir.to_path_buf(), text: md.to_string(), look: PrintLook::default(), original: None, toc, timeout: TIMEOUT, thesis: None, warnings: vec![], web_images: false, web_warnings: Default::default() };
+    let job = Job {
+        pandoc,
+        root: dir.to_path_buf(),
+        text: md.to_string(),
+        look: PrintLook::default(),
+        original: None,
+        toc,
+        timeout: TIMEOUT,
+        thesis: None,
+        warnings: vec![],
+        web_images: false,
+        web_warnings: Default::default(),
+        note: String::new(),
+    };
     let bytes = export_valid(&job);
     Some(Made { document: part(&bytes, "word/document.xml"), styles: part(&bytes, "word/styles.xml"), numbering: part(&bytes, "word/numbering.xml") })
 }
@@ -1240,6 +1356,24 @@ fn the_note_and_the_dialog_say_whether_the_table_of_contents_is_followed_by_a_pa
     assert_eq!(job(true, true, "---\nprint-toc-page-break: false\n---\nx"), Some(true));
 }
 
+// spec: SYNC-099
+#[test]
+fn sync_099_a_picture_or_pdf_that_is_an_lfs_pointer_is_left_out_of_the_word_file_with_a_warning() {
+    let dir = temp_dir("pointer");
+    std::fs::write(dir.join("N.md"), "x").unwrap();
+    std::fs::write(dir.join("photo.png"), crate::gitsync::lfs::test_pointer(3_000_000)).unwrap();
+    std::fs::write(dir.join("plan.pdf"), crate::gitsync::lfs::test_pointer(1_000_000)).unwrap();
+    put_picture(&dir, "real.png");
+    let vault = Vault::open(&dir).unwrap();
+    let text = "Before\n\n![[photo.png]]\n\nin a line ![[plan.pdf|300]] and ![[real.png]]\n\n```\n![[photo.png]]\n```\n";
+    let job = Job::new(PathBuf::from("pandoc"), &vault, Path::new("N.md"), text, None, false, true);
+    assert!(job.text.contains("*“photo.png” is not downloaded (3 MB): download it in Shale first; it is left out*"), "{}", job.text);
+    assert!(job.text.contains("*“plan.pdf” is not downloaded (1 MB)") && job.text.contains("![[real.png]]"), "{}", job.text);
+    assert_eq!(job.text.matches("![[photo.png]]").count(), 1, "only the one in the code block stays: {}", job.text);
+    assert!(!job.text.contains("oid sha256"), "{}", job.text);
+    assert_eq!(job.warnings.len(), 2, "{:?}", job.warnings);
+}
+
 // spec: DOCX-013, DOCX-002
 #[test]
 fn pandocs_table_of_contents_is_followed_by_a_page_break_by_default_and_not_when_off() {
@@ -1248,7 +1382,20 @@ fn pandocs_table_of_contents_is_followed_by_a_page_break_by_default_and_not_when
     let run = |toc: bool, toc_break: bool| {
         let dir = temp_dir("tocbreak-run");
         let look = PrintLook { toc_page_break: Some(toc && toc_break), ..PrintLook::default() };
-        let job = Job { pandoc: pandoc.clone(), root: dir.to_path_buf(), text: md.to_string(), look, original: None, toc, timeout: TIMEOUT, thesis: None, warnings: vec![], web_images: false, web_warnings: Default::default() };
+        let job = Job {
+            pandoc: pandoc.clone(),
+            root: dir.to_path_buf(),
+            text: md.to_string(),
+            look,
+            original: None,
+            toc,
+            timeout: TIMEOUT,
+            thesis: None,
+            warnings: vec![],
+            web_images: false,
+            web_warnings: Default::default(),
+            note: String::new(),
+        };
         let bytes = export_valid(&job);
         part(&bytes, "word/document.xml")
     };
@@ -1263,18 +1410,23 @@ fn pandocs_table_of_contents_is_followed_by_a_page_break_by_default_and_not_when
 // spec: DOCX-005
 #[test]
 fn a_picture_is_as_wide_as_in_the_editor_and_other_embeds_are_their_names_in_italics() {
-    let Some(m) = word("![[a.png]]\n\n![[a.png|360]]\n\n![[a.png|1000]]\n\n![[a.png|A red square]]\n\n![[B.PNG|90x30]]\n\ntext\n\n![[Notes/Other note.md]] ![[Other.md#Part]] ![[doc.pdf]] ![[sound.mp3|3]]\n", false) else { return };
+    let Some(m) =
+        word("![[a.png]]\n\n![[a.png|360]]\n\n![[a.png|1000]]\n\n![[a.png|A red square]]\n\n![[B.PNG|90x30]]\n\n![[a.png|Sea view|360]]\n\ntext\n\n![[Notes/Other note.md]] ![[Other.md#Part]] ![[doc.pdf]] ![[sound.mp3|3]]\n", false)
+    else {
+        return;
+    };
     let doc = roxmltree::Document::parse(&m.document).unwrap();
     let extents: Vec<u64> = doc.descendants().filter(|n| n.tag_name().name() == "extent").map(|e| e.attribute("cx").unwrap().parse().unwrap()).collect();
     let column = 5_943_600u64; // 6.5 in
-    assert_eq!(extents.len(), 5, "five pictures: {extents:?}");
+    assert_eq!(extents.len(), 6, "six pictures: {extents:?}");
     assert_ne!(extents[0], column / 2, "without a width the picture keeps its own size");
     assert!(extents[0] < column / 2);
     assert_eq!(extents[1], column / 2, "360 of the 720 points of the editor's column is half of the text");
     assert!(extents[2] > extents[1] && extents[2] <= column, "wider, never wider than the text: {extents:?}");
     assert_eq!(extents[3], extents[0], "words are the alternative text, not a size");
     assert_eq!(extents[4], column / 8, "90 of 720: an eighth; the height of 90x30 is not asked");
-    assert!(m.document.contains("descr=\"A red square\""));
+    assert_eq!(extents[5], column / 2, "alt words and a width, as the Word import writes them (IMP-037): the width is the last part");
+    assert!(m.document.contains("descr=\"A red square\"") && m.document.contains("descr=\"Sea view\""));
     let t = text_of(&m.document);
     assert!(t.ends_with("text|Other note Other doc.pdf sound.mp3"), "{t}");
     let italics = doc.descendants().filter(|r| r.tag_name().name() == "r" && r.children().any(|p| p.tag_name().name() == "rPr" && p.children().any(|i| i.tag_name().name() == "i"))).count();
@@ -1393,7 +1545,7 @@ fn docx_023_only_pictures_of_the_vault_and_the_ones_shale_wrote_reach_the_word_f
         outside.display(),
         crate::media::testdata::file_address(&outside)
     );
-    let job = Job { pandoc, root: vault_dir.clone(), text, look: PrintLook::default(), original: None, toc: false, timeout: TIMEOUT, thesis: None, warnings: vec![], web_images: false, web_warnings: Default::default() };
+    let job = Job { pandoc, root: vault_dir.clone(), text, look: PrintLook::default(), original: None, toc: false, timeout: TIMEOUT, thesis: None, warnings: vec![], web_images: false, web_warnings: Default::default(), note: String::new() };
     let bytes = export_valid(&job);
     let media: Vec<String> = Package::read(&bytes).unwrap().names().filter(|n| n.starts_with("word/media/")).map(String::from).collect();
     assert_eq!(media.len(), 1, "only the picture of the vault: {media:?}");
@@ -1466,6 +1618,7 @@ fn job_with(pandoc: PathBuf, root: &Path, text: &str) -> Job {
         warnings: vec![],
         web_images: false,
         web_warnings: Default::default(),
+        note: String::new(),
     }
 }
 

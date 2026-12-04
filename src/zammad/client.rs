@@ -1,9 +1,9 @@
 //! The Zammad REST client (ADR-0054 §1): read requests only, over the same `curl` chokepoint as CalDAV
-//! and the social accounts (`calendar::dav::request_bytes`: https only, limited redirects, size limits,
+//! and the social accounts (`calendar::http_curl::request_bytes`: https only, limited redirects, size limits,
 //! a timeout; the token goes in `Authorization: Token token=…` on curl's standard input, never on the
 //! command line). The facts it relies on were measured on Zammad 7.2.2 (`docs/zammad-api-findings.md`).
 
-use crate::calendar::dav;
+use crate::http_curl;
 use crate::secret::Secret;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -73,7 +73,7 @@ impl std::fmt::Display for Error {
 /// The address Shale sends a token to: https, or http on this computer; no user name; no trailing slash.
 fn clean_base(url: &str) -> Result<String, Error> {
     let url = url.trim().trim_end_matches('/');
-    dav::check_url(url).map_err(Error::Setup)?;
+    http_curl::check_url(url).map_err(Error::Setup)?;
     if url.contains(['?', '#']) {
         return Err(Error::Setup("the address of the Zammad server must not hold a query or a fragment".into()));
     }
@@ -109,12 +109,12 @@ pub(crate) fn parse_http_date(s: &str) -> Option<i64> {
     if t.next().is_some() || !(1..=31).contains(&day) || !(0..24).contains(&h) || !(0..60).contains(&m) || !(0..61).contains(&sec) {
         return None;
     }
-    Some(crate::calendar::time::days_from_civil(year, month, day) * 86_400 + h * 3600 + m * 60 + sec)
+    Some(crate::time::days_from_civil(year, month, day) * 86_400 + h * 3600 + m * 60 + sec)
 }
 
 /// The seconds since 1970 as `2026-11-28T17:28:00Z`, the form the range query takes (findings §3).
 pub(crate) fn iso_utc(secs: i64) -> String {
-    let (y, m, d) = crate::calendar::time::civil_from_days(secs.div_euclid(86_400));
+    let (y, m, d) = crate::time::civil_from_days(secs.div_euclid(86_400));
     let rest = secs.rem_euclid(86_400);
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rest / 3600, rest % 3600 / 60, rest % 60)
 }
@@ -122,7 +122,7 @@ pub(crate) fn iso_utc(secs: i64) -> String {
 /// The seconds since 1970 of a timestamp as Zammad writes it (`2026-11-28T17:28:00.000Z`).
 pub(crate) fn parse_iso_utc(s: &str) -> Option<i64> {
     let (date, time) = s.trim().strip_suffix('Z')?.split_once('T')?;
-    let day = crate::calendar::time::parse_ymd(date)?;
+    let day = crate::time::parse_ymd(date)?;
     let mut t = time.split(':');
     let (h, m): (i64, i64) = (t.next()?.parse().ok()?, t.next()?.parse().ok()?);
     let sec: i64 = t.next()?.split('.').next()?.parse().ok()?;
@@ -306,7 +306,7 @@ pub(crate) struct Client {
 
 impl std::fmt::Debug for Client {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Client").field("base", &self.base).field("token", &dav::redacted(self.token.expose())).finish()
+        f.debug_struct("Client").field("base", &self.base).field("token", &http_curl::redacted(self.token.expose())).finish()
     }
 }
 
@@ -346,10 +346,10 @@ impl Client {
     fn get_with(&self, path: &str, retries: u32, max_bytes: u64) -> Result<Reply, Error> {
         let url = format!("{}{path}", self.base);
         let auth = Zeroizing::new(format!("Authorization: Token token={}", self.token.expose()));
-        let acct = dav::Account { url: self.base.clone(), username: String::new(), password: Secret::default() };
+        let acct = http_curl::Account { url: self.base.clone(), username: String::new(), password: Secret::default() };
         let mut attempt = 0;
         loop {
-            let answer = dav::request_bytes(Method::Get.as_str(), &url, &[auth.as_str(), "Accept: application/json", "User-Agent: Shale"], "", &acct, max_bytes);
+            let answer = http_curl::request_bytes(Method::Get.as_str(), &url, &[auth.as_str(), "Accept: application/json", "User-Agent: Shale"], "", &acct, max_bytes);
             let retry_after = match &answer {
                 Ok(r) if r.status == 429 || r.status >= 500 => Some(r.retry_after.clone()),
                 Err(e) if transient(e) => Some(None),

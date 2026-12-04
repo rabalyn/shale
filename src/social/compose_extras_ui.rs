@@ -144,7 +144,7 @@ pub(super) fn schedule_section(ui: &mut Ui, c: &mut Compose, monday_first: bool,
         }
         ui.label(muted("your local time, at least 5 minutes ahead"));
     });
-    let line = match s.parse(crate::calendar::time::now()) {
+    let line = match s.parse(crate::time::now()) {
         Ok(at) => muted(format!("Will be sent {}", when_text(at))),
         Err(e) => RichText::new(e).size(crate::fonts::px(12.0)).color(theme::palette().link_missing),
     };

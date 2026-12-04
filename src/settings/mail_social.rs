@@ -115,7 +115,7 @@ impl ShaleApp {
             let added = a == crate::chat::accounts_ui::Action::AddDemo;
             let did = crate::chat::accounts_ui::apply(&mut self.cfg.chat_accounts, &mut self.chat, a);
             // the first account brings the Chat icon to the ribbon (CHAT-109)
-            if added && did && self.side.layout.restore(crate::sidebar::Item::Chat) {
+            if added && did && self.side.layout.restore(crate::sidebar::Item::CHAT) {
                 self.side.layout.store(&mut self.cfg);
             }
             changed |= did;

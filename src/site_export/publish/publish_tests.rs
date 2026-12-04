@@ -162,7 +162,7 @@ fn site_068_a_publish_is_one_commit_with_no_parent_and_the_next_one_replaces_it_
     // the message names the vault, the device and the time (SITE-073, SITE-072)
     let meta = message::parse(&st.remote(&["log", "-1", "--format=%B", BRANCH]));
     assert_eq!((meta.device.as_deref(), meta.vault_id.as_deref(), meta.vault_name.as_deref()), (Some("laptop"), Some(st.id().as_str()), Some("vault")));
-    assert!(meta.time.is_some_and(|t| (crate::calendar::time::now() - t).abs() < 600));
+    assert!(meta.time.is_some_and(|t| (crate::time::now() - t).abs() < 600));
     // the repository is of its own below the data folder (SITE-063) and the vault has none
     assert!(st.base.join(st.id()).join("publish/.git").is_dir());
     assert!(!st.f.dir.join(".git").exists(), "the vault is no repository");

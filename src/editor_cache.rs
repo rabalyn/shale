@@ -5,9 +5,10 @@
 
 use crate::editor::{FormatCache, MathMark, NumberMark};
 use crate::fonts::EditorFonts;
+use crate::stitch::Stitcher;
 use crate::table::Block;
 use eframe::egui::Galley;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,7 +31,14 @@ pub struct Parse {
 impl Parse {
     fn of(&mut self, text: &str) -> &mut Parsed {
         if self.last.as_ref().is_none_or(|p| p.text != text) {
-            self.last = Some(Parsed { text: text.to_string(), defined: None, tables: None, web_links: None });
+            // a key typed into plain prose moves the web links after it and finds none again (EDIT-195)
+            let web_links = self.last.take().and_then(|p| {
+                let links = p.web_links?;
+                let span = crate::markdown::line_edit::Span::between(&p.text, text).filter(|s| s.plain_for_web(&p.text, text))?;
+                let moved = |r: &Range<usize>| span.shift_range(r).expect("a web link outside the changed lines");
+                Some(Arc::new(links.iter().map(|w| crate::lists::WebLink { range: moved(&w.range), label_range: moved(&w.label_range), ..w.clone() }).collect()))
+            });
+            self.last = Some(Parsed { text: text.to_string(), defined: None, tables: None, web_links });
         }
         self.last.as_mut().expect("just set")
     }
@@ -84,6 +92,74 @@ pub struct LayoutKey {
     pub palette_gen: u64,
 }
 
+/// A heading of the note as the editor numbers it (LINK-014): where its title starts and its line ends.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heading {
+    pub line: usize,
+    pub level: usize,
+    pub number: Option<String>,
+    /// the byte where the title starts (after the hashes and the space)
+    pub title_at: usize,
+    /// the byte where the heading's line ends (its newline)
+    pub line_end: usize,
+}
+
+/// How wide the number of a heading is in the fonts it was measured for (EDIT-195).
+#[derive(Default)]
+pub struct Widths {
+    map: HashMap<(String, usize, bool), (f32, eframe::egui::FontId)>,
+    look: Option<(EditorFonts, u64, u32)>,
+}
+
+impl Widths {
+    /// The width and font of `number` at a heading `level`, measured by `measure` once for the fonts, the pass that set
+    /// them (`font_set`) and the scale (`ppp`) it is asked for.
+    pub fn of(&mut self, look: (&EditorFonts, u64, u32), number: &str, level: usize, raw: bool, measure: impl FnOnce() -> (f32, eframe::egui::FontId)) -> (f32, eframe::egui::FontId) {
+        if self.look.as_ref().is_none_or(|(f, s, p)| (f, *s, *p) != look) {
+            self.map.clear();
+            self.look = Some((look.0.clone(), look.1, look.2));
+        }
+        self.map.entry((number.to_string(), level, raw)).or_insert_with(measure).clone()
+    }
+}
+
+/// The headings of the last text the editor numbered, and how wide their numbers are (EDIT-195). A key typed into
+/// plain prose (`Span::plain_for_headings`) moves the places of the headings after it and finds none again.
+#[derive(Default)]
+pub struct NumberMemo {
+    text: String,
+    headings: Vec<Heading>,
+    widths: Widths,
+}
+
+impl NumberMemo {
+    /// The headings of `text`, and the widths of their numbers.
+    pub fn of(&mut self, text: &str) -> (&[Heading], &mut Widths) {
+        if self.text != text {
+            let carried = crate::markdown::line_edit::Span::between(&self.text, text).filter(|s| s.plain_for_headings(&self.text, text));
+            match carried {
+                Some(span) => {
+                    let lines = span.lines_delta(&self.text, text);
+                    for h in self.headings.iter_mut().filter(|h| h.title_at >= span.old_end) {
+                        h.line = (h.line as isize + lines) as usize;
+                        h.title_at = span.shift(h.title_at).expect("a heading after the changed lines");
+                        h.line_end = span.shift(h.line_end).expect("a heading after the changed lines");
+                    }
+                }
+                None => self.headings = Self::find(text),
+            }
+            self.text.clear();
+            self.text.push_str(text);
+        }
+        (&self.headings, &mut self.widths)
+    }
+
+    fn find(text: &str) -> Vec<Heading> {
+        let offsets = crate::markdown::lines_with_offsets(text);
+        crate::markdown::heading_numbers(text).into_iter().map(|(line, level, _, number)| Heading { line, level, number, title_at: offsets[line].0 + level + 1, line_end: offsets.get(line + 1).map_or(text.len(), |(o, _)| o - 1) }).collect()
+    }
+}
+
 /// A laid-out note and what is painted over it.
 #[derive(Clone)]
 pub struct Laid {
@@ -98,6 +174,10 @@ pub struct LayoutCache {
     last: Option<(LayoutKey, Laid)>,
     /// the formatted blocks of the text (EDIT-109): a layout that is built again does not format all of the text again
     formats: FormatCache,
+    /// the galleys of the blocks, stitched to the note's galley (EDIT-193)
+    stitcher: Stitcher,
+    /// the headings of the text and the widths of their numbers (EDIT-195)
+    numbers: NumberMemo,
     /// how many times the job was built and laid out, for the tests
     #[cfg(test)]
     pub builds: u32,
@@ -106,7 +186,7 @@ pub struct LayoutCache {
 impl LayoutCache {
     /// The layout for `key`: the one kept, or the one `build` makes (and keeps). `keep` is false in
     /// the pass that sets the fonts of egui, when nothing laid out is to be kept.
-    pub fn get(&mut self, key: LayoutKey, keep: bool, build: impl FnOnce(&LayoutKey, &mut FormatCache) -> Laid) -> Laid {
+    pub fn get(&mut self, key: LayoutKey, keep: bool, build: impl FnOnce(&LayoutKey, &mut FormatCache, &mut Stitcher, &mut NumberMemo) -> Laid) -> Laid {
         if let Some((k, laid)) = &self.last {
             if keep && *k == key {
                 return laid.clone();
@@ -116,8 +196,11 @@ impl LayoutCache {
         {
             self.builds += 1;
         }
-        let laid = build(&key, &mut self.formats);
+        let laid = build(&key, &mut self.formats, &mut self.stitcher, &mut self.numbers);
         self.last = keep.then(|| (key, laid.clone()));
+        if !keep {
+            self.stitcher.forget();
+        }
         laid
     }
 }
@@ -170,6 +253,55 @@ mod tests {
         assert!(parse.web_links("no link").is_empty(), "a text without a link");
     }
 
+    // spec: EDIT-195
+    #[test]
+    fn edit_195_headings_and_web_links_after_a_plain_key_are_those_of_a_new_parse() {
+        use crate::markdown::line_edit_tests::{random_edit, random_text, Rng};
+        let mut rng = Rng(0x7f4a_7c15_9e37_79b9);
+        let (mut memo, mut parse) = (NumberMemo::default(), Parse::default());
+        let (mut moved_headings, mut moved_links) = (0, 0);
+        for _ in 0..3000 {
+            let pieces = 3 + rng.next(30);
+            let old = format!("{}# Head\n[w](https://a.org/x) https://b.org/y\n## Sub\n![i](https://c.org/p.png)\n", random_text(&mut rng, pieces));
+            let new = random_edit(&mut rng, &old);
+            memo.of(&old);
+            parse.web_links(&old);
+            let (kept, _) = memo.of(&new);
+            let kept = kept.to_vec();
+            let fresh = NumberMemo::default().of(&new).0.to_vec();
+            assert_eq!(kept, fresh, "{old:?} -> {new:?}");
+            let links = parse.web_links(&new);
+            assert_eq!(*links, crate::lists::find_web_links(&new), "{old:?} -> {new:?}");
+            if let Some(s) = crate::markdown::line_edit::Span::between(&old, &new) {
+                moved_headings += usize::from(s.plain_for_headings(&old, &new));
+                moved_links += usize::from(s.plain_for_web(&old, &new));
+            }
+        }
+        assert!(moved_headings > 100 && moved_links > 100, "the generator makes plain keys: {moved_headings}, {moved_links}");
+    }
+
+    // spec: EDIT-195
+    #[test]
+    fn edit_195_the_width_of_a_number_is_measured_once_for_the_fonts_and_again_for_other_fonts() {
+        let mut widths = Widths::default();
+        let fonts = EditorFonts::uniform(15.0);
+        let measured = std::cell::Cell::new(0);
+        let ask = |widths: &mut Widths, fonts: &EditorFonts, set: u64, number: &str| {
+            widths.of((fonts, set, 1), number, 1, false, || {
+                measured.set(measured.get() + 1);
+                (7.0, eframe::egui::FontId::monospace(12.0))
+            })
+        };
+        ask(&mut widths, &fonts, 0, "1.2");
+        ask(&mut widths, &fonts, 0, "1.2");
+        ask(&mut widths, &fonts, 0, "1.3");
+        assert_eq!(measured.get(), 2, "each number once");
+        ask(&mut widths, &fonts, 1, "1.2");
+        assert_eq!(measured.get(), 3, "the pass that set the fonts changed");
+        ask(&mut widths, &EditorFonts::uniform(18.0), 1, "1.2");
+        assert_eq!(measured.get(), 4, "other fonts");
+    }
+
     // spec: EDIT-105, EDIT-106
     #[test]
     fn edit_105_the_layout_is_built_again_only_for_another_key_and_not_at_all_when_it_is_not_to_be_kept() {
@@ -198,7 +330,7 @@ mod tests {
         done.textures_delta.clear();
         let laid = Laid { galley: galley.unwrap(), formulas: Arc::new(vec![]), numbers: Arc::new(vec![]) };
         let mut cache = LayoutCache::default();
-        let make = |_: &LayoutKey, _: &mut FormatCache| laid.clone();
+        let make = |_: &LayoutKey, _: &mut FormatCache, _: &mut Stitcher, _: &mut NumberMemo| laid.clone();
         cache.get(key("a"), true, make);
         cache.get(key("a"), true, make);
         assert_eq!(cache.builds, 1, "the same key is kept");

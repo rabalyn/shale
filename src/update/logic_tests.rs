@@ -222,8 +222,8 @@ fn upd_006_the_checksum_file_is_read_in_the_formats_of_sha256sum_and_shasum() {
 // spec: UPD-006
 #[test]
 fn upd_006_a_download_that_does_not_match_says_so_and_a_bad_checksum_file_is_an_error() {
-    let sum = format!("{}  shale.zip\n", crate::pdf::tex::archive::sha256_hex(b"the program"));
-    assert_eq!(verify_bytes(b"the program", &sum, "shale.zip").unwrap(), crate::pdf::tex::archive::sha256_hex(b"the program"));
+    let sum = format!("{}  shale.zip\n", crate::digest::sha256_hex(b"the program"));
+    assert_eq!(verify_bytes(b"the program", &sum, "shale.zip").unwrap(), crate::digest::sha256_hex(b"the program"));
     let e = verify_bytes(b"the program, damaged", &sum, "shale.zip").unwrap_err();
     assert!(e.contains("shale.zip is damaged") && e.contains("nothing was installed"), "{e}");
     // an unreadable checksum and a checksum of another file are errors too
@@ -798,7 +798,7 @@ fn upd_003_a_failed_request_is_an_error_in_words() {
     assert!(((backend.check)(&AtomicBool::new(false))).unwrap_err().contains("not a release"));
     // a server that is not there
     // (a port held closed for the whole request: a released port could be handed to a parallel test's server, #659)
-    let gone = crate::calendar::dav::tests::closed_port();
+    let gone = crate::http_curl::tests::closed_port();
     let stage = temp("stage-gone");
     let backend = Backend::real_for(Source::pretend(&format!("http://127.0.0.1:{}", gone.port)), stage.to_path_buf(), "linux", "x86_64");
     assert!((backend.check)(&AtomicBool::new(false)).is_err());
@@ -837,7 +837,7 @@ fn upd_017_a_windows_zip_replaces_the_program_keeps_shale_exe_old_and_replaces_t
 /// A [`Staged`] whose archive `bytes` are written to `archive` and whose digest is right.
 fn staged_for(stage: &Path, archive: &Path, bytes: &[u8]) -> Staged {
     std::fs::write(archive, bytes).unwrap();
-    Staged { version: "9.9.9".into(), dir: stage.to_path_buf(), archive: archive.to_path_buf(), sha256: crate::pdf::tex::archive::sha256_hex(bytes) }
+    Staged { version: "9.9.9".into(), dir: stage.to_path_buf(), archive: archive.to_path_buf(), sha256: crate::digest::sha256_hex(bytes) }
 }
 
 // spec: UPD-028
@@ -1563,9 +1563,17 @@ fn dev_032_dataflow_of_a_download_with_its_checksum() {
     github.publish("9.9.9", &[("shale-9.9.9-linux-x86_64.tar.gz", tarball(NEW_PROGRAM))], false);
     let _stage = temp("flow-download");
     let (backend, release) = get_latest(&github, &_stage);
+    // a download that is already there and passes is not fetched again, and one whose checksum does not match is refused and removed
+    let bad_github = FakeGithub::start();
+    bad_github.publish("9.9.10", &[("shale-9.9.10-linux-x86_64.tar.gz", tarball(b"#!/bin/sh\necho evil\n"))], true);
+    let bad_stage = temp("flow-download-bad");
+    let (bad_backend, bad_release) = get_latest(&bad_github, &bad_stage);
     let flow = crate::dataflow::record(|| {
         (backend.fetch)(&release, &AtomicBool::new(false)).unwrap();
+        (backend.fetch)(&release, &AtomicBool::new(false)).unwrap();
+        assert!((bad_backend.fetch)(&bad_release, &AtomicBool::new(false)).unwrap_err().contains("is damaged"));
     });
+    assert!(!bad_stage.join("9.9.10").exists(), "the damaged download is removed");
     crate::dataflow::verify_flow(&flow, "update_download", &update_doc());
 }
 
@@ -1695,7 +1703,7 @@ fn upd_022_a_kept_download_is_checked_against_the_signature_again_and_a_swapped_
     // the account is taken over: another file, with a checksum that fits, and the old signature
     let evil = tarball(b"#!/bin/sh\necho evil\n");
     github.serve(&format!("/dl/{SIGNED_FILE}"), evil.clone());
-    github.serve(&format!("/dl/{SIGNED_FILE}.sha256"), format!("{}  {SIGNED_FILE}\n", crate::pdf::tex::archive::sha256_hex(&evil)));
+    github.serve(&format!("/dl/{SIGNED_FILE}.sha256"), format!("{}  {SIGNED_FILE}\n", crate::digest::sha256_hex(&evil)));
     std::fs::write(&staged.archive, &evil).unwrap();
     let e = (backend.fetch)(&release, &cancel).unwrap_err();
     assert!(e.contains("does not match the file"), "{e}");

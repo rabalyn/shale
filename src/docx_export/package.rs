@@ -37,6 +37,18 @@ impl Package {
         }
     }
 
+    /// Change every XML part (`.xml`, `.rels`) that is UTF-8 text with `f`.
+    pub fn map_xml(&mut self, f: impl Fn(&str) -> String) {
+        for (name, bytes) in &mut self.files {
+            if !(name.ends_with(".xml") || name.ends_with(".rels")) {
+                continue;
+            }
+            if let Ok(text) = std::str::from_utf8(bytes) {
+                *bytes = f(text).into_bytes();
+            }
+        }
+    }
+
     /// Leave the parts out that `keep` says no to.
     pub fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
         self.files.retain(|(n, _)| keep(n));

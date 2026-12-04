@@ -78,6 +78,6 @@ fn zam_002_a_refused_token_an_address_that_is_not_zammad_and_one_that_is_not_rea
     assert!(failure_text(&Error::Network("connection refused".into())).starts_with("Zammad cannot be reached at this address"));
     assert!(failure_text(&Error::Parse("not JSON".into())).contains("not like a Zammad server"));
     assert!(failure_text(&Error::Setup("only https".into())).contains("only https"));
-    let gone = Client::new(&format!("http://127.0.0.1:{}", crate::calendar::dav::tests::closed_port().port), Secret::new(TOKEN)).unwrap().with_pause(|_| {});
+    let gone = Client::new(&format!("http://127.0.0.1:{}", crate::http_curl::tests::closed_port().port), Secret::new(TOKEN)).unwrap().with_pause(|_| {});
     assert!(matches!(check(&gone), Err(Error::Network(_))), "nobody listens there");
 }

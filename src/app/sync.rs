@@ -1,6 +1,7 @@
 //! Git sync in the app: when it runs, what happens to open buffers, and its settings
 //! (ADR-0008, ADR-0015; SYNC-002, SYNC-013…SYNC-017).
 
+use super::lfs_convert::LFS_CONVERT;
 use super::{muted, ShaleApp};
 use crate::busy::{self, Key};
 use crate::drawing::DrawingDoc;
@@ -20,7 +21,7 @@ use std::time::{Duration, Instant};
 /// commit and its merge or push would leave the repository half way (JOB-011).
 pub(crate) const GIT_SYNC: Key = Key::new("git-sync");
 
-/// "Store media with Git LFS" as a task; like the sync, it is not stopped half way.
+/// "Store pictures, PDFs and media with Git LFS" as a task; like the sync, it is not stopped half way.
 pub(crate) const LFS_SETUP: Key = Key::new("git-lfs-setup");
 
 /// The LFS download queue as a task (JOB-026): one download runs at a time, the others wait in
@@ -54,7 +55,7 @@ pub struct SyncState {
     pub last: Option<(String, Result<String, String>)>,
     /// Is git-lfs installed, does this vault store media with it (SYNC-016).
     pub lfs: lfs::Status,
-    /// A running "Store media with Git LFS": its vault and where its result arrives (SYNC-017).
+    /// A running "Store pictures, PDFs and media with Git LFS": its vault and where its result arrives (SYNC-017).
     lfs_job: Option<(PathBuf, busy::Job<Result<usize, String>>)>,
     /// The running LFS download (SYNC-020); one at a time, the others wait in `pulls`.
     pull: Option<PullJob>,
@@ -81,6 +82,8 @@ pub struct SyncState {
     pub(crate) repo_ask: Option<super::git_ask::RepoAsk>,
     /// The purge of deleted chat messages from the history (CHAT-446…CHAT-449).
     pub(crate) purge: super::purge::PurgeState,
+    /// "Move pictures and PDFs to Git LFS": the count, the question and the commit (SYNC-100).
+    pub(crate) convert: super::lfs_convert::ConvertState,
     /// The editor of `.gitignore` and the push check (SYNC-088…SYNC-096).
     pub(crate) ignore: super::ignore_ui::IgnoreState,
     /// Where the settings controls were drawn (for UI tests).
@@ -97,9 +100,9 @@ impl SyncState {
         self.job.is_some()
     }
 
-    /// A Git LFS setup job is running.
+    /// A Git LFS setup job, or the count or the move of the pictures and PDFs, is running.
     pub fn lfs_job_running(&self) -> bool {
-        self.lfs_job.is_some()
+        self.lfs_job.is_some() || self.convert.running()
     }
 
     /// Everything of the vault being left (VAULT-037): its jobs, the last result, the remote and
@@ -121,6 +124,7 @@ impl SyncState {
         self.outside_media = None;
         self.repo_ask = None;
         self.purge = Default::default();
+        self.convert = Default::default();
         self.ignore.forget();
         self.tree_told = false;
     }
@@ -154,11 +158,11 @@ impl ShaleApp {
     pub(crate) fn sync_options(&self) -> gitsync::Options {
         let s = &self.vdata.settings.sync;
         // the young chat notes wait before they are committed (CHAT-443); a folder that is no folder of the vault holds nothing
-        let holding = gitsync::holding::Holding::of_config(&self.cfg);
+        let holding = gitsync::holding::Holding::of_config(&self.vdata, &self.cfg);
         gitsync::Options { commit_prefix: s.commit_prefix.clone(), commit_suffix: s.commit_suffix.clone(), host: gitsync::host_name(), stamp: gitsync::stamp_now(), holding, private_folders: self.ignore_sources().folders() }
     }
 
-    /// "Store media with Git LFS": set the repository up in the background, then sync (SYNC-017).
+    /// "Store pictures, PDFs and media with Git LFS": set the repository up in the background, then sync (SYNC-017).
     pub(crate) fn start_lfs_setup(&mut self) {
         if self.sync.running() || self.sync.lfs_job.is_some() || self.history.busy() {
             return;
@@ -312,7 +316,7 @@ impl ShaleApp {
         self.purge_tick(ctx);
         self.ignore_tick(ctx);
         self.lfs_pull_tick(ctx);
-        if self.lfs_job_done(ctx) {
+        if self.lfs_job_done(ctx) || self.lfs_convert_tick(ctx) {
             return;
         }
         if let Some((root, rx)) = &self.sync.job {
@@ -361,6 +365,10 @@ impl ShaleApp {
     /// Like [`start_sync`](Self::start_sync) with this git (the wizard's test sync trusts a new SSH
     /// host once, SYNC-058). False: nothing started (another job runs, or there is no vault).
     pub(crate) fn start_sync_with(&mut self, git: Git) -> bool {
+        // the syncs of a vault wait for the move of its source folders, an interrupted one included (ADDON-023)
+        if self.addons_move.running() || self.vault.as_ref().is_some_and(|v| crate::addons::migrate::journal::interrupted(&v.root)) {
+            return false;
+        }
         // a snapshot and the sync never run on the repository at once (SYNC-035)
         if self.sync.running() || self.sync.lfs_job.is_some() || self.history.busy() || self.sync.repo_ask.is_some() || self.sync.purge.running() {
             return false;
@@ -419,8 +427,8 @@ impl ShaleApp {
     /// Bring buffers in line with what the sync changed (SYNC-013) and tell the user (SYNC-014).
     pub(crate) fn after_sync(&mut self, root: &Path, r: Result<Report, String>) {
         let when = {
-            let (_, sod) = crate::calendar::time::utc_to_local(crate::calendar::time::now());
-            crate::calendar::time::hhmm(sod)
+            let (_, sod) = crate::time::utc_to_local(crate::time::now());
+            crate::time::hhmm(sod)
         };
         let report = match r {
             Ok(rep) => rep,
@@ -667,7 +675,7 @@ impl ShaleApp {
             if lfs_installed {
                 // SYNC-020: `sync.lfs_download`
                 let mut always = s.lfs_download == LfsDownload::Always;
-                let r = crate::clickable::pointer(ui.checkbox(&mut always, "Download media files after every sync (otherwise when you play or open them)"));
+                let r = crate::clickable::pointer(ui.checkbox(&mut always, "Download Git LFS files after every sync (otherwise when you play or open them)"));
                 if r.changed() {
                     s.lfs_download = if always { LfsDownload::Always } else { LfsDownload::OnDemand };
                     changed = true;
@@ -679,7 +687,7 @@ impl ShaleApp {
         });
         self.sync.rects.extend(rects.inner);
         let now = ui.horizontal(|ui| {
-            let b = busy::ui::button(ui, &self.busy, &[&GIT_SYNC, &LFS_SETUP], egui::Button::new("Sync now"));
+            let b = busy::ui::button(ui, &self.busy, &[&GIT_SYNC, &LFS_SETUP, &LFS_CONVERT], egui::Button::new("Sync now"));
             self.sync.rects.push(("sync-now", b.rect));
             if b.clicked() {
                 if self.remote_changes_vault() {
@@ -717,21 +725,31 @@ impl ShaleApp {
     fn lfs_settings_ui(&mut self, ui: &mut Ui) {
         busy::ui::status(ui, &self.busy, &LFS_DOWNLOAD);
         let Some(version) = self.sync.lfs.version.clone() else {
-            crate::theme::hint(ui, format!("Git LFS is not installed, so media files (audio, video) are stored like any other file. {}", lfs::INSTALL_HINT));
+            crate::theme::hint(ui, format!("Git LFS is not installed, so pictures, PDFs, sounds and videos are stored like any other file. {}", lfs::INSTALL_HINT));
             return;
         };
         if self.sync.lfs.stores_media {
-            crate::theme::hint(ui, format!("Media files (audio, video) of this repository are stored with Git LFS ({version})."));
+            crate::theme::hint(ui, format!("Pictures, PDFs, sounds and videos of this repository are stored with Git LFS ({version})."));
+            ui.horizontal(|ui| {
+                let b = busy::ui::button(ui, &self.busy, &[&GIT_SYNC, &LFS_SETUP, &LFS_CONVERT], egui::Button::new("Move existing pictures and PDFs to Git LFS…"));
+                self.sync.rects.push(("lfs-convert", b.rect));
+                if b.clicked() {
+                    self.start_lfs_convert_count();
+                }
+                if !busy::ui::status(ui, &self.busy, &LFS_CONVERT) {
+                    crate::theme::hint(ui, "Those committed before as plain files, in one commit; the history is not rewritten.");
+                }
+            });
             return;
         }
         ui.horizontal(|ui| {
-            let b = busy::ui::button(ui, &self.busy, &[&GIT_SYNC, &LFS_SETUP], egui::Button::new("Store media with Git LFS"));
+            let b = busy::ui::button(ui, &self.busy, &[&GIT_SYNC, &LFS_SETUP, &LFS_CONVERT], egui::Button::new("Store pictures, PDFs and media with Git LFS"));
             self.sync.rects.push(("lfs-setup", b.rect));
             if b.clicked() {
                 self.start_lfs_setup();
             }
             if !busy::ui::status(ui, &self.busy, &LFS_SETUP) {
-                crate::theme::hint(ui, format!("Audio and video go to the LFS store of the remote instead of the history ({version})."));
+                crate::theme::hint(ui, format!("Pictures, PDFs, sounds and videos go to the LFS store of the remote instead of the history ({version})."));
             }
         });
     }
@@ -776,7 +794,7 @@ mod tests {
     fn wait(app: &mut ShaleApp) {
         let ctx = egui::Context::default();
         let t = Instant::now();
-        while app.sync.running() || app.sync.lfs_job.is_some() {
+        while app.sync.running() || app.sync.lfs_job_running() {
             assert!(t.elapsed() < Duration::from_secs(30), "sync did not finish");
             std::thread::sleep(Duration::from_millis(10));
             app.sync_tick(&ctx);
@@ -1301,6 +1319,66 @@ mod tests {
         let o = std::process::Command::new("git").arg("-C").arg(&remote).args(["show", "main:Song.mp3"]).envs(git.env.iter().cloned()).output().unwrap();
         assert!(String::from_utf8_lossy(&o.stdout).starts_with("version https://git-lfs"), "the remote holds a pointer");
         assert_eq!(std::fs::read(v.join("Song.mp3")).unwrap(), vec![200u8; 50]);
+    }
+
+    // spec: SYNC-100
+    #[test]
+    fn sync_100_the_convert_button_counts_asks_and_moves_the_plain_pictures_and_pdfs_in_a_task() {
+        let Some(git) = hermetic_lfs() else { return };
+        let root = test_dir::TestDir::new("app-lfs-convert");
+        let remote = root.join("remote.git");
+        std::fs::create_dir_all(&remote).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
+        let v = root.join("vault");
+        std::fs::create_dir_all(&v).unwrap();
+        assert!(std::process::Command::new("git").arg("-C").arg(&v).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
+        gitsync::known::trust(&v).unwrap();
+        crate::fsutil::write_atomic(&v.join("Photo.png"), &[201u8; 50]).unwrap();
+        crate::fsutil::write_atomic(&v.join("Plan.pdf"), &[202u8; 70]).unwrap();
+        // old files, as in a vault that has been used for a while (git re-reads a file whose time is not older than its index, and the filter would store it)
+        for old in ["Photo.png", "Plan.pdf"] {
+            std::fs::File::options().write(true).open(v.join(old)).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000)).unwrap();
+        }
+        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        let mut app = app_on(&v);
+        app.sync.git = git.clone();
+        app.start_sync();
+        wait(&mut app);
+        app.refresh_lfs();
+        let mut h = H { ctx: egui::Context::default(), t: 0.0 };
+        h.settle(&mut app);
+        h.click(&mut app, "lfs-setup");
+        wait(&mut app);
+        assert!(app.sync.lfs.stores_media, "{:?}", app.toasts);
+        h.frame(&mut app, vec![]);
+        assert!(app.sync.rects.iter().any(|r| r.0 == "lfs-convert"), "the convert button takes the place of the setup button");
+        // the button counts in a task, then asks with the count and the size
+        h.click(&mut app, "lfs-convert");
+        assert!(app.busy.is_running(&LFS_CONVERT), "a task of the registry");
+        assert!(app.sync.lfs_job_running(), "no sync starts meanwhile");
+        // collected without the dialog of the question (a frame of the whole window draws that)
+        let ctx = egui::Context::default();
+        let t = Instant::now();
+        while app.sync.convert.running() {
+            assert!(t.elapsed() < Duration::from_secs(30), "the count did not finish");
+            std::thread::sleep(Duration::from_millis(10));
+            app.lfs_convert_collect(&ctx);
+        }
+        let ask = app.sync.convert.ask.clone().unwrap_or_else(|| panic!("the question; toasts: {:?}", app.toasts));
+        assert_eq!((ask.files.len(), ask.bytes), (2, 120));
+        // yes (the dialog clears the question first): one commit in a task, then the sync uploads the files
+        app.sync.convert.ask = None;
+        app.start_lfs_convert();
+        assert!(app.busy.is_running(&LFS_CONVERT));
+        wait(&mut app);
+        assert!(app.toasts.iter().any(|(t, _)| t.contains("2 picture(s) and PDF(s) are stored with Git LFS now")), "{:?}", app.toasts);
+        let shown = |what: &str| String::from_utf8_lossy(&std::process::Command::new("git").arg("-C").arg(&remote).args(["show", what]).envs(git.env.iter().cloned()).output().unwrap().stdout).into_owned();
+        assert!(shown("main:Photo.png").starts_with("version https://git-lfs") && shown("main:Plan.pdf").starts_with("version https://git-lfs"), "the remote holds pointers");
+        assert_eq!(std::fs::read(v.join("Photo.png")).unwrap(), vec![201u8; 50]);
+        // nothing left: the count says so and asks nothing
+        app.start_lfs_convert_count();
+        wait(&mut app);
+        assert!(app.sync.convert.ask.is_none() && app.toasts.iter().any(|(t, _)| t.contains("nothing to move")), "{:?}", app.toasts);
     }
 
     /// Frames until no download runs and none waits.

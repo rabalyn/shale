@@ -1287,7 +1287,7 @@ impl DrawingDoc {
             }
             if self.selection.len() == 1 && ui.input(|i| i.key_pressed(Key::Enter)) {
                 let id = self.selection[0].clone();
-                if self.scene.live().any(|e| e.id == id && is_shape(e)) {
+                if self.scene.live().any(|e| e.id == id && is_labelable(e)) {
                     self.edit_label(&id);
                 }
             }
@@ -1863,8 +1863,10 @@ impl DrawingDoc {
         match self.tool {
             Tool::Text => self.start_text(wp, hit_text),
             Tool::Select if double => {
-                let free_text = hit_text.filter(|id| self.scene.live().any(|e| e.id == *id && container_of(e).is_none()));
-                let shape = self.topmost_hit(wp, tol).filter(|id| self.scene.live().any(|e| e.id == *id && is_shape(e)));
+                let free_text = hit_text.clone().filter(|id| self.scene.live().any(|e| e.id == *id && container_of(e).is_none()));
+                // a label (inside a shape or beside an arrow's line) edits the label of its container
+                let labelled = hit_text.and_then(|id| self.scene.live().find(|e| e.id == id).and_then(container_of)).filter(|c| self.scene.live().any(|e| e.id == *c && is_labelable(e)));
+                let shape = labelled.or_else(|| self.topmost_hit(wp, tol).filter(|id| self.scene.live().any(|e| e.id == *id && is_labelable(e))));
                 match (free_text, shape) {
                     (Some(t), _) => self.start_text(wp, Some(t)),
                     (None, Some(sid)) => self.edit_label(&sid),

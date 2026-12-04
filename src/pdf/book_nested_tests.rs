@@ -213,3 +213,27 @@ fn book_026_a_label_and_a_citation_key_that_two_books_have_link_inside_their_own
         assert!(to.contains(&page), "no link goes to {want} (page {page}); the links go to {to:?}, text on pages {pages:?}");
     }
 }
+
+// spec: BOOK-029, BOOK-026
+#[test]
+fn book_029_the_folder_export_of_the_command_line_reads_print_include_books_of_the_folder_note() {
+    let (v, d) = guide("cli-include", THESIS);
+    drop(v);
+    let index = d.join("Guide/index.md");
+    let plain = std::fs::read_to_string(&index).unwrap();
+    let printed = |name: &str| {
+        let file = d.join("out").join(name);
+        crate::pdf::book_export::export_folder(d.path(), Path::new("Guide"), &file, false, None).unwrap();
+        crate::pdf::thesis_tests::drawn(&std::fs::read(&file).unwrap())
+    };
+    // without the property the book of its own is left out
+    assert!(!printed("off.pdf").contains("Nested abstract text."));
+    // with it the book is a part, as the dialog's box prints it; `false` leaves it out again
+    std::fs::write(&index, plain.replace("bibliography: outer.bib\n", "bibliography: outer.bib\nprint-include-books: true\n")).unwrap();
+    assert!(printed("on.pdf").contains("Nested abstract text."));
+    std::fs::write(&index, plain.replace("bibliography: outer.bib\n", "bibliography: outer.bib\nprint-include-books: false\n")).unwrap();
+    assert!(!printed("false.pdf").contains("Nested abstract text."));
+    // the text of the top folder note is what the property is read from; a folder that is no book has none
+    assert!(crate::pdf::book_export::top_note_text(&Vault::open(d.path()).unwrap(), Path::new("Guide")).contains("print-include-books: false"));
+    assert_eq!(crate::pdf::book_export::top_note_text(&Vault::open(d.path()).unwrap(), Path::new("Nowhere")), "");
+}

@@ -628,7 +628,7 @@ fn sync_fills_the_folders_the_list_and_the_reading_pane_and_attachments_are_save
 
 /// A mail with one attachment of `data` called `name`, written with the content type `mime`.
 fn with_sound(subject: &str, name: &str, mime: &str, data: &[u8]) -> Vec<u8> {
-    let b64 = crate::mail::imap_client::base64_encode(data);
+    let b64 = crate::encoding::base64_encode(data);
     format!("From: Carol <carol@x.de>\r\nTo: ada@example.com\r\nSubject: {subject}\r\nDate: 12 Nov 2026 09:00:00 +0100\r\nMessage-ID: <{}@fake>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b1\"\r\n\r\n--b1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nListen to this.\r\n--b1\r\nContent-Type: {mime}; name=\"{name}\"\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{b64}\r\n--b1--\r\n", subject.replace(' ', "-")).into_bytes()
 }
 
@@ -1168,6 +1168,21 @@ fn a_sync_always_ends_with_a_report_even_after_an_error_and_can_be_cancelled() {
     w.until("the run ends", move |a| a.mail.syncs.get(&id).is_some_and(|r| r.finished.is_some()));
     assert!(w.app.mail.syncs[&w.account.id].finished.as_ref().unwrap().cancelled);
     assert!(w.server.state().max_open_connections <= 4);
+}
+
+// spec: MAIL-058
+#[test]
+fn the_sync_problem_line_is_drawn_whole_at_the_default_width_with_the_right_sidebar_open() {
+    let mut w = W::new("badpw-wide", true);
+    secrets::set_mail_secret(&w.account.id, MailSecret::Password, "not the password");
+    w.sync_and_wait();
+    w.size = Vec2::new(1360.0, 800.0);
+    assert!(w.app.cfg.show_right, "the default layout has the right sidebar open");
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let (_, r) = w.text_rects.iter().find(|(t, _)| t.starts_with("Sync problem")).unwrap_or_else(|| panic!("the line is drawn: {:?}", w.texts));
+    assert!(r.width() > 100.0 && r.max.x <= w.size.x, "the line fits the window: {r:?}");
+    assert!(r.min.x >= 0.0 && r.height() > 5.0, "{r:?}");
 }
 
 // spec: MAIL-058
@@ -3516,7 +3531,7 @@ impl W {
     /// The same with the text of the mail and the words of the server (or of the connection) given.
     fn put_in_outbox_with(&mut self, subject: &str, kind: u8, body: &str, error: &str) {
         let ob = Outbox::new(&self.app.mail.root);
-        let real = crate::calendar::time::now();
+        let real = crate::time::now();
         let d = crate::mail::outbox::tests::draft(&self.account.id, subject, body);
         let b = crate::mail::compose::build(&d, &crate::mail::compose::BuildOptions { now: real, ..Default::default() }).unwrap();
         ob.queue(&d, &b, real, real + 3600, "2026-11-14").unwrap();

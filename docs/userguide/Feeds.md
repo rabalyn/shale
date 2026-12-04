@@ -168,13 +168,13 @@ shows how many posts are indexed, **Rebuild**s or **Clear…**s it.
 # Save to vault
 
 **Save to vault** copies the post, and the whole thread when it is by one author, into the
-Import dialog ([[Import]]): choose the folder (default `Social`), tags and which pictures to
-bring along.
+Import dialog ([[Import]]): choose the subfolder of `addons/Social` (optional), tags and which pictures to
+bring along. The note is made below it in the folders of the post's year and month.
 
 ![[social-import.png]]
 
 "Include replies from others" adds a Replies section (off by default). The note has the author,
-the date and the link back to the post as properties, then the text and the pictures saved in `z_media/`.
+the date and the link back to the post as properties, then the text and the pictures saved in the `data/` folder of `addons/Social` (not in `z_media/`).
 Tick **Header list in the note body** in the Import dialog to also get them as a list (Author, Posted,
 Source, …) below the title; see [[Import]].
 

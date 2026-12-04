@@ -193,7 +193,7 @@ pub mod testing {
     }
 
     fn armor(blob: &[u8]) -> String {
-        let text = crate::mail::imap_client::base64_encode(blob);
+        let text = crate::encoding::base64_encode(blob);
         let lines: Vec<&str> = text.as_bytes().chunks(70).map(|c| std::str::from_utf8(c).unwrap()).collect();
         format!("{ARMOR_BEGIN}\n{}\n{ARMOR_END}\n", lines.join("\n"))
     }

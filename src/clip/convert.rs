@@ -3,7 +3,7 @@
 //! script-like elements, whose content goes too), every attribute but `href`, `src`, `alt` and `title` is
 //! dropped, and what is written cannot add Markdown or wiki-link syntax of its own. Nothing is fetched.
 
-use crate::social::markup::{decode_entities, md_url, read_tag};
+use crate::html_markdown::{decode_entities, md_url, read_tag};
 
 /// Elements nested deeper than this are not kept as a tree (a flat document is not a bomb).
 const MAX_DEPTH: usize = 64;

@@ -31,7 +31,7 @@ fn tex_051_the_thesis_set_is_imported_from_the_assets_without_a_download() {
     assert!(!dir.join("logo").exists(), "the set needs no logo");
     assert_eq!(set.meta.source, Source::Builtin);
     assert_eq!((set.meta.name.as_str(), set.meta.version.as_deref(), set.meta.logo_file.as_deref()), ("Thesis (KOMA-Script)", Some("1.0"), None));
-    assert_eq!(set.meta.imported_at, crate::mail::store::today_string());
+    assert_eq!(set.meta.imported_at, crate::today::today_string());
     assert_eq!(set.logo, LogoStatus::NotNeeded);
     assert!(set.problems.is_empty(), "{:?}", set.problems);
     assert_eq!(set.kinds.iter().map(|(id, k)| (id.as_str(), k.class.as_str(), k.mapping)).collect::<Vec<_>>(), [("thesis-book", "scrbook", Mapping::Book), ("thesis-report", "scrreprt", Mapping::Book)]);

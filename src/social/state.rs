@@ -5,7 +5,6 @@
 
 use super::actions::{ActionError, Draft, InstanceInfo, Reacted, Reaction, Sent, Writes};
 use super::compose::Compose;
-use super::images::ImageCache;
 use super::note::SavedPost;
 use super::poll::Poll;
 use super::post_index::PostIndex;
@@ -13,6 +12,7 @@ use super::schedule::{Scheduled, ScheduledState};
 use super::thread::{ThreadStatus, Threads};
 use super::{Client, Feed, FeedRef, Fresh, Network, Page, Post, Since, SocialAccountEntry, ThreadView};
 use crate::busy::{Busy, Cancel, Key, Task, LISTED_AFTER};
+use crate::image_cache::ImageCache;
 use eframe::egui::{Context, Rect};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;

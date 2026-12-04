@@ -20,7 +20,8 @@
 //! OAuth2: `OAUTHBEARER` or `XOAUTH2`).
 
 use crate::config::MailSecurity;
-use crate::mail::imap_client::{base64_encode, platform_tls_config, tcp_connect, tls_stream, Authenticator, ConnectSettings, ImapError, Io, Wire};
+use crate::encoding::base64_encode;
+use crate::mail::imap_client::{platform_tls_config, tcp_connect, tls_stream, Authenticator, ConnectSettings, ImapError, Io, Wire};
 use rustls::ClientConfig;
 use std::collections::HashSet;
 use std::fmt;
@@ -144,6 +145,9 @@ impl Smtp {
             MailSecurity::ImplicitTls => Smtp::new(tls_stream(tls.clone(), &settings.host, tcp).map_err(from_imap)?, true, settings),
             MailSecurity::StartTls => Smtp::new(Io::Plain(tcp), false, settings),
         };
+        if !s.secure {
+            s.wire.find_tls_at_once(settings.limits.io_timeout).map_err(from_imap)?;
+        }
         s.greeting()?;
         s.ehlo()?;
         if !s.secure {
@@ -268,7 +272,7 @@ impl Smtp {
             match r.code {
                 235 => return Ok(()),
                 334 => {
-                    let challenge = crate::mail::base64_decode(r.lines.first().map(|l| l.trim()).unwrap_or("").as_bytes());
+                    let challenge = crate::encoding::base64_decode(r.lines.first().map(|l| l.trim()).unwrap_or("").as_bytes());
                     if !challenge.is_empty() {
                         reason = Some(String::from_utf8_lossy(&challenge).chars().filter(|c| !c.is_control()).take(300).collect());
                     }

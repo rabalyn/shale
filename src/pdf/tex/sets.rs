@@ -136,6 +136,10 @@ pub enum Language {
     #[default]
     En,
     De,
+    Fr,
+    Es,
+    It,
+    Nl,
 }
 
 impl Language {
@@ -144,6 +148,10 @@ impl Language {
         match self {
             Language::En => "en",
             Language::De => "de",
+            Language::Fr => "fr",
+            Language::Es => "es",
+            Language::It => "it",
+            Language::Nl => "nl",
         }
     }
 
@@ -152,8 +160,27 @@ impl Language {
         match self {
             Language::En => "english",
             Language::De => "ngerman",
+            Language::Fr => "french",
+            Language::Es => "spanish",
+            Language::It => "italian",
+            Language::Nl => "dutch",
         }
     }
+
+    /// The name the setup shows: `German (de)`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Language::En => "English (en)",
+            Language::De => "German (de)",
+            Language::Fr => "French (fr)",
+            Language::Es => "Spanish (es)",
+            Language::It => "Italian (it)",
+            Language::Nl => "Dutch (nl)",
+        }
+    }
+
+    /// Every language a set can have.
+    pub const ALL: [Language; 6] = [Language::De, Language::En, Language::Fr, Language::Es, Language::It, Language::Nl];
 }
 
 /// `settings.toml`: the person's choices for a set. A re-import keeps this file.
@@ -175,6 +202,10 @@ pub struct SetSettings {
     /// The name that fills a kind's `author` field when the note and the dialog give none (the
     /// guided setup asks for it, TEX-017).
     pub author: String,
+    /// The text that fills a kind's `date` field when the note and the dialog give none (`\date`:
+    /// `2026-12-01`, `Winter 2026`). Empty: the class puts in today's.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub date: String,
     /// The set's own fonts (TEX-059): `font` is the text, `font_sans` the template's sans and
     /// `font_mono` the code, each a family name or a path to a font file of the vault (PDF-034).
     /// Used when neither the note nor a book's top folder note names one, before the vault's
@@ -246,7 +277,7 @@ pub fn load_settings(set_dir: &Path) -> Result<SetSettings, String> {
 /// Write `settings.toml` (atomically).
 pub fn save_settings(set_dir: &Path, s: &SetSettings) -> Result<(), String> {
     let text = toml::to_string_pretty(s).map_err(|e| e.to_string())?;
-    let text = format!("# The choices for this template set. Shale keeps this file when the set is updated.\n# accent: the accent colour of the templates (tuda-ci: 0a to 9d); language: en or de;\n# department and author: used when a note does not name one; logo and department_logo: set by\n# \"Choose logo…\" and \"Choose department logo…\"; font, font_sans and font_mono: the fonts of this\n# set (a family name or a path to a font file of the vault), used when a note names none.\n{text}");
+    let text = format!("# The choices for this template set. Shale keeps this file when the set is updated.\n# accent: the accent colour of the templates (tuda-ci: 0a to 9d); language: en, de, fr, es, it or nl; date: the text of a kind's date field when a note gives none;\n# department and author: used when a note does not name one; logo and department_logo: set by\n# \"Choose logo…\" and \"Choose department logo…\"; font, font_sans and font_mono: the fonts of this\n# set (a family name or a path to a font file of the vault), used when a note names none.\n{text}");
     crate::fsutil::write_atomic(&set_dir.join("settings.toml"), text.as_bytes()).map_err(|e| format!("settings.toml could not be written ({e})"))
 }
 
@@ -803,7 +834,7 @@ pub fn compile_with_set(engine: &Engine, set: &SetInfo, main_tex: &str, source: 
 }
 
 /// The kind the test page compiles: `pub`, else the first article-like one, else the first book
-/// (the thesis set has no article, TEX-051).
+/// (the thesis set has no article, TEX-051), else the first kind of any sort (#704).
 pub fn test_kind(set: &SetInfo) -> Option<&(String, KindManifest)> {
-    set.kinds.iter().find(|(id, _)| id == "pub").or_else(|| set.kinds.iter().find(|(_, k)| k.mapping == Mapping::Article)).or_else(|| set.kinds.iter().find(|(_, k)| k.mapping == Mapping::Book))
+    set.kinds.iter().find(|(id, _)| id == "pub").or_else(|| set.kinds.iter().find(|(_, k)| k.mapping == Mapping::Article)).or_else(|| set.kinds.iter().find(|(_, k)| k.mapping == Mapping::Book)).or_else(|| set.kinds.first())
 }

@@ -32,6 +32,7 @@ impl ShaleApp {
     /// its index, the files are looked up by the job (USE-005, USE-026).
     fn usage_count(&mut self) {
         self.usage.places.vault = self.vault.as_ref().map(|v| v.root.clone());
+        self.usage.places.addons = crate::source_folders::source_folders(&self.vdata, &self.cfg).into_iter().map(|f| f.folder).collect();
         self.usage_zammad();
         self.usage.places.linked = self.vault.as_ref().map(|v| v.outside_links()).unwrap_or_default();
         let wake = self.usage_wake();
@@ -41,7 +42,11 @@ impl ShaleApp {
     /// The Zammad accounts and the retention numbers that the count of the tickets needs (USE-029).
     fn usage_zammad(&mut self) {
         let r = &self.cfg.caches;
-        self.usage.places.zammad = crate::data_usage::ZammadPlaces { accounts: crate::zammad::retention::places(&self.cfg.zammad_accounts), months: r.zammad_months, action: r.zammad_action };
+        self.usage.places.zammad = crate::data_usage::ZammadPlaces {
+            accounts: self.vault.as_ref().map(|v| crate::zammad::retention::places(&v.root, &self.vdata.settings, &self.cfg.zammad_accounts)).unwrap_or_default(),
+            months: r.zammad_months,
+            action: r.zammad_action,
+        };
     }
 
     /// What a button of the dialog asked for; true when the dialog closes.
@@ -97,16 +102,16 @@ impl ShaleApp {
             return;
         }
         // the retention rewrites notes: not while a sync writes them (ZAM-049); the next cleanup tries again
-        if id == CacheId::ZammadTickets && self.zammad.any_running() {
+        if id == CacheId::ZAMMAD_TICKETS && self.zammad.any_running() {
             let f = Finished { id, kind, result: Err("not now: a Zammad sync is running".to_string()) };
             if kind == Kind::Clear {
-                self.usage.record.note(&f, crate::calendar::time::now());
+                self.usage.record.note(&f, crate::time::now());
                 self.toast(finished_text(&f));
             }
             return;
         }
         self.usage_zammad();
-        let mail = if id == CacheId::MailIndex && kind == Kind::Clear {
+        let mail = if id == CacheId::MAIL_INDEX && kind == Kind::Clear {
             // a task of the registry that Cancel can stop (JOB-016); it ends with the job
             let Some(mut task) = self.busy.begin(MAIL_REBUILD, "Rebuilding the mail index…") else { return };
             let cancel = task.cancellable();
@@ -114,7 +119,7 @@ impl ShaleApp {
                 Ok(store) => Some(Rebuild { store, cancel, task }),
                 Err(why) => {
                     let f = Finished { id, kind, result: Err(format!("not now: {why}")) };
-                    self.usage.record.note(&f, crate::calendar::time::now());
+                    self.usage.record.note(&f, crate::time::now());
                     self.toast(finished_text(&f));
                     return;
                 }
@@ -122,7 +127,7 @@ impl ShaleApp {
         } else {
             None
         };
-        if id == CacheId::UndoHistories {
+        if id == CacheId::UNDO_HISTORIES {
             // the histories in memory lose their steps first; the job runs behind the gate of
             // the undo files, and `usage_finished` writes again what it may have deleted
             match kind {
@@ -166,7 +171,7 @@ impl ShaleApp {
         if let Some(p) = self.usage.problem.take() {
             self.toast(p);
         }
-        for id in self.usage.due(Instant::now(), crate::calendar::time::now()) {
+        for id in self.usage.due(Instant::now(), crate::time::now()) {
             self.usage_start(id, Kind::Prune);
         }
         if self.usage.any_running() {
@@ -180,7 +185,7 @@ impl ShaleApp {
     /// for a clear and a failure, for a prune only when it removed something.
     fn usage_finished(&mut self, f: Finished) {
         match (f.id, f.kind) {
-            (CacheId::SocialPictures, _) => {
+            (CacheId::SOCIAL_PICTURES, _) => {
                 if let Some(i) = &self.social.images {
                     i.forget_all();
                 }
@@ -188,19 +193,19 @@ impl ShaleApp {
                     c.forget_all();
                 }
             }
-            (CacheId::WebPictures, _) => {
+            (CacheId::WEB_PICTURES, _) => {
                 if let Some(c) = &self.ctx {
                     crate::web_images::forget(c);
                 }
             }
-            (CacheId::TagWords, Kind::Clear) => {
+            (CacheId::TAG_WORDS, Kind::Clear) => {
                 // learn again at once (USE-015)
                 self.tag_learner.forget();
             }
-            (CacheId::UndoHistories, _) => self.undo.rewrite_loaded(),
+            (CacheId::UNDO_HISTORIES, _) => self.undo.rewrite_loaded(),
             // notes were trashed or rewritten by the retention: the window looks at the vault again
-            (CacheId::ZammadTickets, _) if f.result.as_ref().is_ok_and(|r| r.entries > 0) => self.rescan(),
-            (CacheId::MailIndex, Kind::Clear) => {
+            (CacheId::ZAMMAD_TICKETS, _) if f.result.as_ref().is_ok_and(|r| r.entries > 0) => self.rescan(),
+            (CacheId::MAIL_INDEX, Kind::Clear) => {
                 let cfg = self.cfg.clone();
                 self.mail.end_rebuild(&cfg);
             }

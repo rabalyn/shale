@@ -24,10 +24,12 @@ Writing and finding:
 - [[Writing a thesis]]: chapters as notes, citations from a `.bib` file, numbered figures and tables, a sample thesis to read and copy, and how to export it.
 - [[Reading view]]: the note without the markup.
 - [[Callouts]]: highlighted boxes (note, tip, warning, …) that can fold.
+- [[Diagrams]]: Mermaid diagrams (flowchart, state, pie, sequence, class, ER) drawn from a fenced block, and what stays code.
 - [[Search and pickers]]: find notes, text, mail and posts.
 - [[Search syntax]]: what you can type in a search, for notes, mail and posts.
 - [[Query blocks]]: a list or table of the notes a query finds, inside a note, that follows the vault.
 - [[Bases]]: Obsidian's `.base` files, read-only: a table of notes in a tab and inside a note.
+- [[Text and code files]]: plain text and source code, read-only in a tab with line numbers and colours, `![[tool.rs#L10-L40]]` in a note.
 - [[Tabs]]: reorder, pin, come back later.
 - [[Tags and people]]: tags, tag suggestions and contact notes.
 - [[Sounds and videos]]: players for audio and video in your notes.
@@ -51,6 +53,7 @@ Your other data:
 - [[Mail]]: IMAP, writing, signing and encrypting.
 - [[Feeds]]: Mastodon and Bluesky.
 - [[Zammad]]: the tickets of your helpdesk as notes: queries, an incremental sync, attachments, tags.
+- [[Paperless]]: the Paperless-ngx server of a vault: its address and token, the `[[d` prefix, links or downloads.
 - [[Chat]]: Matrix rooms, read-only. [[Matrix at TU Darmstadt]]: signing in, verifying the device and archiving a room, step by step.
 - [[Import]]: mails, events and files become notes, and notes become Word files.
 - [[Web clipper]]: save the web page or the selection you are reading in a browser as a note.

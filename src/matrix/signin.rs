@@ -2,7 +2,7 @@
 //!
 //! Two ways, the same shape: the browser opens the server's page, the person signs in there (Shale never sees a
 //! password), and the browser ends at an address on this computer (`http://127.0.0.1:<port>/`, the only `http` that
-//! is used, and only for that answer) where [`mail::oauth::Loopback`](crate::mail::oauth::Loopback) waits for it.
+//! is used, and only for that answer) where [`oauth_loopback::Loopback`](crate::oauth_loopback::Loopback) waits for it.
 //!
 //! - **OAuth 2.0** through the account service of the server (Matrix Authentication Service) when the server
 //!   has one: the SDK finds it, Shale registers itself there once (the client ID is kept per account service),
@@ -19,7 +19,7 @@ use super::accounts::{self, Method, Record};
 use super::hub::{build_client, words, Hub, Source};
 use super::target::{self, Target};
 use super::{AccountInfo, Event, SignInStep};
-use crate::mail::oauth::{self, Callback, Loopback};
+use crate::oauth_loopback::{self, Callback, Loopback};
 use matrix_sdk::authentication::oauth::registration::{ApplicationType, ClientMetadata, Localized, OAuthGrantType};
 use matrix_sdk::authentication::oauth::ClientId;
 use matrix_sdk::reqwest::Url;
@@ -196,18 +196,18 @@ fn open_browser(url: &str, allow_local_http: bool) -> Result<(), String> {
 /// the `state` that was sent, and either the key `wanted` (`code`, `loginToken`) or the server's `error`. The query
 /// as sent goes to the SDK.
 fn judge(head: &str, port: u16, state: &str, wanted: &str) -> Callback {
-    let (query, params) = match oauth::parse_request(head, port) {
+    let (query, params) = match oauth_loopback::parse_request(head, port) {
         Ok(request) => request,
         Err(rejected) => return rejected,
     };
     let get = |k: &str| params.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-    if !get("state").is_some_and(|s| oauth::same_bytes(s, state)) {
+    if !get("state").is_some_and(|s| oauth_loopback::same_bytes(s, state)) {
         return Callback::Reject(400, "the state does not match");
     }
     if let Some(error) = get("error") {
         return Callback::Denied(match error {
             "access_denied" => "The sign-in was cancelled in the browser.".to_string(),
-            other => format!("The server refused the sign-in: {}{}", oauth::clean(other), get("error_description").map(|d| format!(" ({})", oauth::clean(d))).unwrap_or_default()),
+            other => format!("The server refused the sign-in: {}{}", oauth_loopback::clean(other), get("error_description").map(|d| format!(" ({})", oauth_loopback::clean(d))).unwrap_or_default()),
         });
     }
     if get(wanted).is_some_and(|v| !v.is_empty()) {

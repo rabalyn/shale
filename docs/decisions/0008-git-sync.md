@@ -1,6 +1,6 @@
 # ADR-0008: Integrated git sync
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01, owner decision on #923)
 - **Date**: 2026-11-14
 - **Specs**: SYNC-001…SYNC-015, CFG-005…CFG-008, VAULT-004
 - **Builds on**: [ADR-0003](0003-data-safety.md) (never lose data),

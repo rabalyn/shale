@@ -1,14 +1,14 @@
 //! The focus timer in the whole window (`ShaleApp::run_frame`, headless): the widget, the status
 //! bar, the sound at a phase end, the break overlay, the keys and Settings → Focus timer, driven
-//! with real pointer and key events. The clock is pinned (`calendar::time::pin_now`), so the
+//! with real pointer and key events. The clock is pinned (`time::pin_now`), so the
 //! tests move time without sleeping, and the sound goes to a recorder, not to a sound card.
 
 use super::config::{FocusTimerConfig, Kind, Phase, Preset, SoundChoice};
 use crate::app::{Options, RightPanel, ShaleApp, View};
-use crate::calendar::time::{pin_now, PinGuard};
 use crate::keys::{Action, Keymap, Scope};
 use crate::media::chime::Tone;
 use crate::settings::SettingsTab;
+use crate::time::{pin_now, PinGuard};
 use crate::ui_test_support::Headless;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use std::cell::RefCell;
@@ -117,7 +117,7 @@ fn focus_007_the_focus_timer_is_a_panel_of_the_right_sidebar_that_old_layouts_ge
     use crate::config::{Config, RightViewCfg, SidebarCfg};
     use crate::sidebar::{Item, Layout};
     let panel = Item::Panel(RightPanel::FocusTimer);
-    assert!(Item::ALL.contains(&panel) && panel.is_panel() && panel.fits_right());
+    assert!(Item::all().contains(&panel) && panel.is_panel() && panel.fits_right());
     assert_eq!((panel.id(), Item::from_id("panel:focus-timer")), ("panel:focus-timer", Some(panel)));
     assert_eq!(panel.name(), "Focus timer panel");
     assert!(Layout::default().views[0].icons.contains(&panel), "a new layout has it");
@@ -462,7 +462,7 @@ fn focus_013_the_sound_file_and_the_picture_are_picked_with_the_one_file_picker_
 }
 
 fn timer_entries(w: &W) -> Vec<(String, Option<String>, crate::notify::Target)> {
-    w.app.notify.entries().filter(|n| n.source == crate::notify::Source::Timer).map(|n| (n.place.name.clone(), n.title.clone(), n.target.clone())).collect()
+    w.app.notify.entries().filter(|n| n.source == crate::notify::Source::TIMER).map(|n| (n.place.name.clone(), n.title.clone(), n.target.clone())).collect()
 }
 
 // spec: FOCUS-016, NOTIF-111
@@ -523,7 +523,7 @@ fn focus_016_every_phase_end_has_its_own_key_and_the_key_holds_no_text_but_the_p
     let c = super::ui::notification_of(&m.tick(T0 + 50).unwrap());
     assert!(a.keys != b.keys && b.keys != c.keys && a.keys != c.keys, "{:?} {:?} {:?}", a.keys, b.keys, c.keys);
     assert_eq!(a.keys, [format!("timer:Study:0:0:{}", T0 + 10)]);
-    assert_eq!((a.source, a.count, a.who.clone()), (crate::notify::Source::Timer, 1, None));
+    assert_eq!((a.source, a.count, a.who.clone()), (crate::notify::Source::TIMER, 1, None));
 }
 
 // spec: FOCUS-016, NOTIF-111
@@ -534,7 +534,7 @@ fn focus_016_a_click_on_the_notification_shows_the_widget() {
     w.app.focus.start(&w.app.cfg.focus_timer, T0);
     w.at(T0 + 10);
     w.frames(4);
-    let id = w.app.notify.entries().find(|n| n.source == crate::notify::Source::Timer).expect("posted").id;
+    let id = w.app.notify.entries().find(|n| n.source == crate::notify::Source::TIMER).expect("posted").id;
     assert_ne!(w.app.side.layout.views[0].active, crate::sidebar::Item::Panel(RightPanel::FocusTimer));
     w.app.notify_open(id);
     w.frames(3);

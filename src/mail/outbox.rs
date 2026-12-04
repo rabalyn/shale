@@ -227,7 +227,7 @@ impl Outbox {
     /// the caller removes the record after the new file is written.
     fn put_away_att(&self, kind: &str, account: &str, id: &str, file: &str, name: &str) -> Result<()> {
         let src = self.path(kind, account, id, ".att")?.join(file);
-        let rel_dir = Path::new(".trash").join(crate::mail::store::today_string()).join(kind).join(account).join(format!("{id}.att"));
+        let rel_dir = Path::new(".trash").join(crate::today::today_string()).join(kind).join(account).join(format!("{id}.att"));
         fsutil::ensure_private_dir(&self.root.join(&rel_dir)).map_err(err)?;
         let mut rel = rel_dir.join(file);
         for n in 2..1000 {

@@ -102,6 +102,7 @@ pub fn settings_default(s: &SetSettings, key: &str) -> Option<String> {
     let v = match key {
         "author" => &s.author,
         "department" => &s.department,
+        "date" => &s.date,
         _ => return None,
     };
     (!v.trim().is_empty()).then(|| v.trim().to_string())

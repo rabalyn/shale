@@ -142,7 +142,7 @@ fn the_settings_have_defaults_are_checked_and_survive_a_save() {
         ("logo = \"../x.pdf\"\n", "plain file name"),
         ("logo = \".hidden\"\n", "plain file name"),
         ("department_logo = \"../x.png\"\n", "plain file name"),
-        ("language = \"fr\"\n", "settings.toml"),
+        ("language = \"xx\"\n", "settings.toml"),
         ("not toml [", "settings.toml"),
     ] {
         std::fs::write(d.join("settings.toml"), bad).unwrap();
@@ -240,16 +240,18 @@ fn a_sample_document_of_every_mapping_has_its_class_options_fields_and_body() {
     assert!(no_options.starts_with("\\documentclass{c}\n"), "{no_options}");
 }
 
-// spec: TEX-026
+// spec: TEX-026, TEX-111
 #[test]
 fn the_test_page_uses_the_pub_kind_else_the_first_article_like_one() {
     let v = vault("testkind");
     make_set(&v, "a", META, &[("zzz", "name=\"Z\"\nmapping=\"beamer\"\nclass=\"my\"\n"), ("aaa", MINIMAL_KIND), ("pub", MINIMAL_KIND)]);
     make_set(&v, "b", META, &[("aaa", MINIMAL_KIND)]);
     make_set(&v, "c", META, &[("slides", "name=\"Z\"\nmapping=\"beamer\"\nclass=\"my\"\n")]);
+    make_set(&v, "d", META, &[]);
     let found = scan(&v);
     let kind_of = |i: usize| test_kind(found[i].info.as_ref().unwrap()).map(|(id, _)| id.clone());
-    assert_eq!((kind_of(0), kind_of(1), kind_of(2)), (Some("pub".into()), Some("aaa".into()), None));
+    // TEX-111: a set with only a slides kind still gets a test page, one without any kind has none
+    assert_eq!((kind_of(0), kind_of(1), kind_of(2), kind_of(3)), (Some("pub".into()), Some("aaa".into()), Some("slides".into()), None));
 }
 
 // spec: TEX-007
@@ -533,4 +535,21 @@ fn tex_059_the_font_keys_are_read_left_out_while_empty_and_kept_by_the_details_o
     let with = SetSettings { accent: "9c".into(), font: "A".into(), font_sans: "B".into(), font_mono: "C".into(), ..SetSettings::default() };
     save_settings(&d, &with).unwrap();
     assert_eq!(load_settings(&d).unwrap(), with);
+}
+
+// spec: TEX-109
+#[test]
+fn tex_109_every_language_has_its_babel_name_code_and_label_and_a_set_can_say_it_and_its_date() {
+    let rows = [(Language::En, "english", "en"), (Language::De, "ngerman", "de"), (Language::Fr, "french", "fr"), (Language::Es, "spanish", "es"), (Language::It, "italian", "it"), (Language::Nl, "dutch", "nl")];
+    assert_eq!(Language::ALL.len(), rows.len());
+    let d = TestDir::new("tex109-lang");
+    for (l, babel, code) in rows {
+        assert_eq!((l.babel(), l.code()), (babel, code));
+        assert!(l.label().ends_with(&format!("({code})")), "{}", l.label());
+        std::fs::write(d.join("settings.toml"), format!("language = \"{code}\"\ndate = \"Winter 2026\"\n")).unwrap();
+        let s = load_settings(&d).unwrap();
+        assert_eq!((s.language, s.date.as_str()), (l, "Winter 2026"));
+        save_settings(&d, &s).unwrap();
+        assert_eq!(load_settings(&d).unwrap(), s);
+    }
 }

@@ -27,7 +27,7 @@ ENGINE=${SHALE_EXT_ENV_ENGINE:-podman}
 BROWSERS=${SHALE_EXT_BROWSERS:-chromium,firefox}
 # the image, pinned by the digest of its manifest list (both architectures), and the version of playwright-core that
 # belongs to it (package.json and package-lock.json): the browsers of the image are the ones that version drives
-IMAGE=mcr.microsoft.com/playwright@sha256:766137e2d9caad4744187e53cdc89320ba6f2eb57cff097374020944b44dd0a9
+IMAGE=mcr.microsoft.com/playwright@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
 # the tag the digest was taken from, for people (the digest decides)
 IMAGE_TAG=v1.65.1-noble
 

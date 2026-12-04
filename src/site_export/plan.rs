@@ -73,12 +73,12 @@ pub const HELLO_GUIDE: &str = "https://github.com/rabalyn/shale/blob/main/docs/u
 
 fn hello_page(exported: i64) -> String {
     let (days, sod) = (exported.div_euclid(86_400), exported.rem_euclid(86_400));
-    let (y, m, d) = crate::calendar::time::civil_from_days(days);
+    let (y, m, d) = crate::time::civil_from_days(days);
     let page = Page { title: HELLO_TITLE, tags: &[], lastmod: None };
     format!(
         "{}This page was published with Shale. It shows that publishing and the build of the site work.\n\nNo notes are chosen for publishing yet.\n\nTo publish notes, open Settings → Publishing in Shale for your vault, turn publishing on, choose notes (all notes, folders or tags, or `publish: true` in a note) and publish again. [How publishing works]({HELLO_GUIDE})\n\nExported at {y:04}-{m:02}-{d:02} {} UTC.\n",
         front::front_matter(&page, "", &|v| v.to_string()),
-        crate::calendar::time::hhmm(sod)
+        crate::time::hhmm(sod)
     )
 }
 
@@ -90,7 +90,7 @@ fn empty_site(why: String, address: Option<&str>) -> Export {
         let text = if name == "graph" { "{\"nodes\": [], \"links\": []}\n" } else { "{}\n" };
         files.push(OutFile { path: format!("data/{name}.json"), content: Content::Text(text.into()) });
     }
-    files.push(OutFile { path: "content/_index.md".into(), content: Content::Text(hello_page(crate::calendar::time::now())) });
+    files.push(OutFile { path: "content/_index.md".into(), content: Content::Text(hello_page(crate::time::now())) });
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Export { files, notes: vec![], media: vec![], links: 0, plain: 0, warnings: vec![], empty_because: Some(why) }
 }
@@ -107,7 +107,11 @@ pub struct Choice {
 
 /// The notes of `vault` the publishing rules choose and those they hold back (SITE-002, SITE-056).
 pub fn choice(vault: &Vault, settings: &crate::vault_state::VaultSettings) -> Choice {
-    let publish = &settings.publish;
+    choice_by(vault, settings, &settings.publish, "publish")
+}
+
+/// [`choice`] with other rules and the note property `key` that wins over them (the XWiki export, XWIKI-001).
+pub fn choice_by(vault: &Vault, settings: &crate::vault_state::VaultSettings, publish: &crate::vault_state::PublishSettings, key: &str) -> Choice {
     let mut notes: Vec<&PathBuf> = vault.notes.keys().collect();
     notes.sort_by_cached_key(|p| sort_key(p));
     let mut out = Choice::default();
@@ -120,9 +124,9 @@ pub fn choice(vault: &Vault, settings: &crate::vault_state::VaultSettings) -> Ch
         // a board's tags are those of its page, not those of its lanes' queries (SITE-045)
         let tags = if boards::is_board(&n.text) { boards::tags(&n.text, &boards::intro(&n.text)) } else { n.tags.clone() };
         let c = Candidate { rel, text: &n.text, tags: &tags };
-        if rules::chosen(publish, &settings.book_folders(), &c) {
+        if rules::chosen_by(publish, settings, &c, key) {
             out.chosen.push(rel.clone());
-        } else if rules::held_back(publish, &settings.book_folders(), &c) {
+        } else if rules::held_back(publish, settings, &c) {
             out.held_back.push(rel.clone());
         }
     }
@@ -224,8 +228,10 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     for rel in &st.vault_media {
         let path = format!("static/{}", body::vault_media_path(rel));
         let abs = vault.abs(rel);
-        if is_lfs_pointer(&abs) {
-            st.warnings.push(format!("{} is a Git LFS pointer that is not downloaded: it is written as it is", rel_to_string(rel)));
+        // a pointer file is no picture: it is not written to the site, with a warning (SYNC-099)
+        if let Some(words) = crate::gitsync::lfs::not_downloaded_words(&abs) {
+            st.warnings.push(format!("{}: {words}; it is left out of the site", rel_to_string(rel)));
+            continue;
         }
         files.push(OutFile { path: path.clone(), content: Content::Copy(abs) });
         media.push(path);
@@ -233,6 +239,12 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     // the pictures of the drawings that pages embed (SITE-037)
     for (rel, (svg, _)) in &st.drawings {
         let path = format!("static/{}", body::drawing_path(rel));
+        files.push(OutFile { path: path.clone(), content: Content::Text(svg.clone()) });
+        media.push(path);
+    }
+    // the pictures of the diagrams that pages hold (MERM-014)
+    for (name, (svg, _)) in &st.diagrams {
+        let path = format!("static/{}", body::diagram_path(name));
         files.push(OutFile { path: path.clone(), content: Content::Text(svg.clone()) });
         media.push(path);
     }
@@ -244,13 +256,6 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     files.extend(theme::files(&name, address.as_deref()).into_iter().map(|(path, text)| OutFile { path, content: Content::Text(text) }));
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(Export { files, notes, media, links: st.links, plain: st.plain, warnings: st.warnings, empty_because: None })
-}
-
-fn is_lfs_pointer(abs: &Path) -> bool {
-    use std::io::Read;
-    let mut head = [0u8; 40];
-    let n = crate::fsutil::open_read(abs).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
-    head[..n].starts_with(b"version https://git-lfs")
 }
 
 /// `data/backlinks.json` and `data/graph.json` (SITE-039, SITE-040): the published notes only.

@@ -143,18 +143,15 @@ fn iso_seconds(s: &str) -> String {
 /// The time in this computer's zone for the heading of an article.
 fn local_time(s: &str) -> String {
     let Some(secs) = parse_iso_utc(s) else { return s.trim().to_string() };
-    let (days, sod) = crate::calendar::time::utc_to_local(secs);
-    let (y, m, d) = crate::calendar::time::civil_from_days(days);
+    let (days, sod) = crate::time::utc_to_local(secs);
+    let (y, m, d) = crate::time::civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", sod / 3600, sod % 3600 / 60)
 }
 
-/// The month of a ticket's creation in this computer's zone as `2026/11`, the folders of its note and
-/// its files (ZAM-050, ZAM-053); empty when the ticket has no creation time. Never the time of the sync.
-pub(crate) fn month_dir(created_at: &str) -> String {
-    let Some(secs) = parse_iso_utc(created_at) else { return String::new() };
-    let (days, _) = crate::calendar::time::utc_to_local(secs);
-    let (y, m, _) = crate::calendar::time::civil_from_days(days);
-    format!("{y:04}/{m:02}")
+/// The month of a ticket's creation in this computer's zone (ZAM-050, ADDON-010): the date levels of its note
+/// and of its files folder. `None` when the ticket has no readable creation time. Never the time of the sync.
+pub(crate) fn month_of_created(created_at: &str) -> Option<crate::addons::layout::Month> {
+    parse_iso_utc(created_at).map(crate::addons::layout::month_of)
 }
 
 /// The name of an address header: `Max <max@x.de>` gives `Max`, a bare address stays.
@@ -494,7 +491,7 @@ fn without_inline_files(text: &str) -> String {
 }
 
 fn fingerprint(owned: &str) -> String {
-    let h = crate::pdf::tex::archive::sha256_hex(owned.as_bytes());
+    let h = crate::digest::sha256_hex(owned.as_bytes());
     h[..32].to_string()
 }
 

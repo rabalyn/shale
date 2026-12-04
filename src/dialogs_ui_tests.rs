@@ -367,8 +367,8 @@ fn dialogs_event_the_end_follows_a_typed_start_date_and_time_and_is_saved_so() {
     until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
     let evs = stored(&src);
     assert_eq!(evs.len(), 1);
-    let day = |y, m, d| crate::calendar::time::days_from_civil(y, m, d);
-    assert_eq!((evs[0].start, evs[0].end), (crate::calendar::time::local_to_utc(day(2030, 6, 1), 36_000), crate::calendar::time::local_to_utc(day(2030, 6, 2), 39_600)));
+    let day = |y, m, d| crate::time::days_from_civil(y, m, d);
+    assert_eq!((evs[0].start, evs[0].end), (crate::time::local_to_utc(day(2030, 6, 1), 36_000), crate::time::local_to_utc(day(2030, 6, 2), 39_600)));
 }
 
 // spec: CAL-031
@@ -386,7 +386,7 @@ fn dialogs_event_an_all_day_event_keeps_its_days_when_the_start_moves() {
     until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
     let evs = stored(&src);
     assert_eq!(evs.len(), 1);
-    let day = crate::calendar::time::days_from_civil(2030, 5, 20);
+    let day = crate::time::days_from_civil(2030, 5, 20);
     assert!(evs[0].all_day);
     assert_eq!((evs[0].start, evs[0].end), (day * 86_400, (day + 3) * 86_400));
 }
@@ -563,7 +563,7 @@ fn dialogs_import_makes_the_notes_and_stays_open_on_a_wrong_folder() {
     assert_eq!(copies.len(), 1);
     assert_eq!(std::fs::read_to_string(&copies[0]).unwrap(), "# Meeting\n\nText from outside\n");
     assert!(p.app.toasts.iter().any(|(t, _)| t.contains("Imported 2 notes into “Imported/Inbox”")), "{:?}", p.app.toasts);
-    assert_eq!(p.app.vdata.state.last_import_folder, "Imported/Inbox");
+    assert_eq!(p.app.vdata.state.last_own_folder, "Imported/Inbox");
     assert_eq!(p.app.vdata.state.recent_tags.first().map(String::as_str), Some("from-outside"));
     assert!(p.app.tree.expanded.contains(Path::new("Imported/Inbox")) && p.app.tree.expanded.contains(Path::new("Imported")));
     let acts = p.actions();
@@ -741,10 +741,10 @@ fn nav_028_import_keeps_import_and_cancel_in_view_in_a_short_window() {
 fn nav_028_data_usage_keeps_refresh_and_the_clear_question_in_view_in_a_short_window() {
     let mut p = P::new("footer-usage", &[]);
     p.app.open_data_usage();
-    let id = crate::data_usage::CacheId::MailIndex;
+    let id = crate::data_usage::CacheId::MAIL_INDEX;
     p.app.usage.confirm = Some(id);
     let yes = format!("Yes, {}", id.clear_label().to_lowercase());
-    let last = crate::data_usage::CacheId::ALL.last().expect("caches").name();
+    let last = crate::data_usage::CacheId::all().last().expect("caches").name();
     footer_in_a_short_window(&mut p, 420.0, "data-usage", last, &["Refresh", &yes, "Cancel"]);
     // the answer works from the footer: Cancel drops the question, the dialog stays
     p.click(Show::Modals, "Cancel");
@@ -794,9 +794,9 @@ fn nav_028_event_dialog_saves_with_ctrl_enter_and_a_date_picker_in_a_short_windo
     let evs = stored(&src);
     assert_eq!(evs.len(), 1);
     assert_eq!(evs[0].summary, "Moves");
-    let day = crate::calendar::time::days_from_civil(month[..4].parse().unwrap(), month[5..].parse().unwrap(), 20);
+    let day = crate::time::days_from_civil(month[..4].parse().unwrap(), month[5..].parse().unwrap(), 20);
     let (hh, mm): (i64, i64) = (start_time[..2].parse().unwrap(), start_time[3..].parse().unwrap());
-    assert_eq!(evs[0].start, crate::calendar::time::local_to_utc(day, hh * 3600 + mm * 60), "saved on the day that was picked");
+    assert_eq!(evs[0].start, crate::time::local_to_utc(day, hh * 3600 + mm * 60), "saved on the day that was picked");
 }
 
 // spec: NAV-028
@@ -1253,12 +1253,12 @@ fn made_in(p: &P, folder: &str, part: &str) -> Vec<String> {
 #[test]
 fn imp_068_a_reply_shows_continues_with_a_tick_box_and_the_folder_follows_unless_a_path_is_typed() {
     use crate::thread_tests::{eml, D17};
-    let mut p = P::with_files("continues", &[("Mail/2026-11-16 Plan.md", &thread_note("a", "2026-11-16 12:00", "a")), ("Other/Else.md", "# Else\n")]);
+    let mut p = P::with_files("continues", &[("addons/Mail/Project/2026/11/2026-11-16 Plan.md", &thread_note("a", "2026-11-16 12:00", "a")), ("Other/Else.md", "# Else\n")]);
     p.app.open_import(mail_items(eml("b@h", D17, "Re: Plan", Some("a@h"), &["a@h"])), vec![], None);
     p.look(Show::Modals);
     assert!(p.shows(Show::Modals, "Continues") && p.shows(Show::Modals, "[[2026-11-16 Plan]]"));
     let Some(Modal::Import(d)) = &p.app.modal else { panic!("no dialog") };
-    assert_eq!(d.folder, "Mail", "the folder of the matched note (IMP-069)");
+    assert_eq!(d.folder, "Project", "the folder of the matched note below the mail folder, without its year and month (IMP-069, IMP-006)");
     assert!(d.items[0].continues.as_ref().is_some_and(|c| c.on), "ticked");
     // a path typed by hand wins, also when the tick box is clicked afterwards
     fill(&mut p, "folder", "Other");
@@ -1270,19 +1270,19 @@ fn imp_068_a_reply_shows_continues_with_a_tick_box_and_the_folder_follows_unless
     click_control(&mut p, "continues:0");
     p.click(Show::Modals, "Import 1 item");
     assert!(p.app.modal.is_none());
-    let made = made_in(&p, "Other", "Re");
+    let made = made_in(&p, "addons/Mail/Other/2026/11", "Re");
     assert_eq!(made.len(), 1, "{made:?}");
-    let text = std::fs::read_to_string(p.dir.join("Other").join(&made[0])).unwrap();
+    let text = std::fs::read_to_string(p.dir.join("addons/Mail/Other/2026/11").join(&made[0])).unwrap();
     assert!(text.contains("thread-id: \"<a@h>\"") && !text.contains("previous:"), "{text}");
-    assert!(!std::fs::read_to_string(p.dir.join("Mail/2026-11-16 Plan.md")).unwrap().contains("next:"));
+    assert!(!std::fs::read_to_string(p.dir.join("addons/Mail/Project/2026/11/2026-11-16 Plan.md")).unwrap().contains("next:"));
 }
 
 // spec: IMP-069
 #[test]
 fn imp_069_a_folder_that_was_dropped_on_wins_over_the_matched_folder() {
     use crate::thread_tests::{eml, D17};
-    let mut p = P::with_files("continues-zone", &[("Mail/2026-11-16 Plan.md", &thread_note("a", "2026-11-16 12:00", "a")), ("Other/Else.md", "# Else\n")]);
-    p.app.open_import(mail_items(eml("b@h", D17, "Re: Plan", Some("a@h"), &["a@h"])), vec![], Some((PathBuf::from("Other"), None)));
+    let mut p = P::with_files("continues-zone", &[("addons/Mail/Project/2026/11/2026-11-16 Plan.md", &thread_note("a", "2026-11-16 12:00", "a")), ("Other/Else.md", "# Else\n")]);
+    p.app.open_import(mail_items(eml("b@h", D17, "Re: Plan", Some("a@h"), &["a@h"])), vec![], Some((PathBuf::from("addons/Mail/Other"), None)));
     let Some(Modal::Import(d)) = &p.app.modal else { panic!("no dialog") };
     assert_eq!(d.folder, "Other");
     assert!(d.items[0].continues.is_some(), "it still offers the continuation");
@@ -1292,7 +1292,7 @@ fn imp_069_a_folder_that_was_dropped_on_wins_over_the_matched_folder() {
 #[test]
 fn imp_071_an_older_mail_asks_to_keep_the_thread_in_date_order_and_leave_the_chain_changes_nothing() {
     use crate::thread_tests::{eml, D17};
-    let files = [("Mail/2026-11-16 A.md", thread_note("a", "2026-11-16 12:00", "a")), ("Mail/2026-11-18 C.md", thread_note("c", "2026-11-18 12:00", "a"))];
+    let files = [("addons/Mail/2026/11/2026-11-16 A.md", thread_note("a", "2026-11-16 12:00", "a")), ("addons/Mail/2026/11/2026-11-18 C.md", thread_note("c", "2026-11-18 12:00", "a"))];
     let mut p = P::with_files("older", &[(files[0].0, &files[0].1), (files[1].0, &files[1].1)]);
     p.app.open_import(mail_items(eml("b@h", D17, "Middle", Some("a@h"), &["a@h"])), vec![], None);
     p.look(Show::Modals);
@@ -1301,9 +1301,9 @@ fn imp_071_an_older_mail_asks_to_keep_the_thread_in_date_order_and_leave_the_cha
     click_control(&mut p, "continues-leave:0");
     p.click(Show::Modals, "Import 1 item");
     assert!(p.app.modal.is_none());
-    let made = made_in(&p, "Mail", "Middle");
+    let made = made_in(&p, "addons/Mail/2026/11", "Middle");
     assert_eq!(made.len(), 1, "{made:?}");
-    let t = std::fs::read_to_string(p.dir.join("Mail").join(&made[0])).unwrap();
+    let t = std::fs::read_to_string(p.dir.join("addons/Mail/2026/11").join(&made[0])).unwrap();
     assert!(!t.contains("previous:") && !t.contains("next:"), "{t}");
     for (f, text) in &files {
         assert_eq!(&std::fs::read_to_string(p.dir.join(f)).unwrap(), text, "{f} is untouched");
@@ -1314,11 +1314,11 @@ fn imp_071_an_older_mail_asks_to_keep_the_thread_in_date_order_and_leave_the_cha
 #[test]
 fn imp_071_update_puts_the_older_mail_in_its_place_and_saves_open_notes_first() {
     use crate::thread_tests::{eml, D17};
-    let files = [("Mail/2026-11-16 A.md", thread_note("a", "2026-11-16 12:00", "a")), ("Mail/2026-11-18 C.md", thread_note("c", "2026-11-18 12:00", "a"))];
+    let files = [("addons/Mail/2026/11/2026-11-16 A.md", thread_note("a", "2026-11-16 12:00", "a")), ("addons/Mail/2026/11/2026-11-18 C.md", thread_note("c", "2026-11-18 12:00", "a"))];
     let mut p = P::with_files("update", &[(files[0].0, &files[0].1), (files[1].0, &files[1].1)]);
     // the note after it is open with an edit that is not saved
-    p.app.open(Path::new("Mail/2026-11-18 C.md"), false);
-    let doc = p.app.notes.get_mut(Path::new("Mail/2026-11-18 C.md")).unwrap();
+    p.app.open(Path::new("addons/Mail/2026/11/2026-11-18 C.md"), false);
+    let doc = p.app.notes.get_mut(Path::new("addons/Mail/2026/11/2026-11-18 C.md")).unwrap();
     doc.text.push_str("\nMy own words.\n");
     doc.dirty = true;
     p.app.open_import(mail_items(eml("b@h", D17, "Middle", Some("a@h"), &["a@h"])), vec![], None);
@@ -1326,14 +1326,14 @@ fn imp_071_update_puts_the_older_mail_in_its_place_and_saves_open_notes_first() 
     assert!(p.shows(Show::Modals, "Update"));
     p.click(Show::Modals, "Import 1 item");
     assert!(p.app.modal.is_none());
-    let b = made_in(&p, "Mail", "Middle")[0].trim_end_matches(".md").to_string();
+    let b = made_in(&p, "addons/Mail/2026/11", "Middle")[0].trim_end_matches(".md").to_string();
     let a = std::fs::read_to_string(p.dir.join(files[0].0)).unwrap();
     let c = std::fs::read_to_string(p.dir.join(files[1].0)).unwrap();
     assert!(a.contains(&format!("next: \"[[{b}]]\"")), "{a}");
     assert!(c.contains(&format!("previous: \"[[{b}]]\"")) && c.contains("My own words."), "the edit was saved first and kept: {c}");
     // the open buffer shows what is on disk now
-    assert_eq!(p.app.notes[Path::new("Mail/2026-11-18 C.md")].text, c);
-    assert!(!p.app.notes[Path::new("Mail/2026-11-18 C.md")].dirty);
+    assert_eq!(p.app.notes[Path::new("addons/Mail/2026/11/2026-11-18 C.md")].text, c);
+    assert!(!p.app.notes[Path::new("addons/Mail/2026/11/2026-11-18 C.md")].dirty);
 }
 
 // spec: IMP-074

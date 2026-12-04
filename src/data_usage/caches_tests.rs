@@ -1,0 +1,113 @@
+//! The registry of caches (EXT-045): the built-in caches under `shale/` keys in the order of the
+//! dialog, the refusals of a registration, and the stored forms that must keep loading.
+
+use super::caches::{builtin, register, CacheDesc};
+use super::{CacheId, Freed};
+use crate::registry::{Error, Key};
+
+fn extra(addon: &str, name: &str, label: &'static str) -> CacheDesc {
+    CacheDesc {
+        key: Key::new(addon, name).unwrap(),
+        name: label,
+        clear_label: "Clear",
+        confirm_text: None,
+        kept_current: true,
+        clear_is_prune: false,
+        task: None,
+        location: |_| std::path::PathBuf::from("(held by the extension)"),
+        stats: |_| Ok(super::CacheStats { bytes: 1_234, entries: 2, oldest: None, due: 0 }),
+        clear: |_, _| Ok(Freed { bytes: 1_234, entries: 2 }),
+        prune: |_, _, _| Ok(Freed::default()),
+    }
+}
+
+// spec: EXT-045
+#[test]
+fn ext_045_the_caches_are_registered_from_inside_the_binary_under_core_keys_in_the_order_of_the_dialog() {
+    let keys: Vec<String> = CacheId::all().iter().map(|c| c.registry_key().to_string()).collect();
+    assert_eq!(
+        keys,
+        [
+            "shale/social_pictures",
+            "shale/web_pictures",
+            "shale/post_index",
+            "shale/mail_index",
+            "shale/mail_backups",
+            "shale/mail_broken",
+            "shale/tag_words",
+            "shale/undo_histories",
+            "shale/debug_log",
+            "shale/typst_packages",
+            "shale/zammad_tickets",
+            "shale/zammad_state",
+            "shale/mermaid_fonts",
+        ]
+    );
+    let consts = [
+        CacheId::SOCIAL_PICTURES,
+        CacheId::WEB_PICTURES,
+        CacheId::POST_INDEX,
+        CacheId::MAIL_INDEX,
+        CacheId::MAIL_BACKUPS,
+        CacheId::MAIL_BROKEN,
+        CacheId::TAG_WORDS,
+        CacheId::UNDO_HISTORIES,
+        CacheId::DEBUG_LOG,
+        CacheId::TYPST_PACKAGES,
+        CacheId::ZAMMAD_TICKETS,
+        CacheId::ZAMMAD_STATE,
+        CacheId::MERMAID_FONTS,
+    ];
+    assert_eq!(CacheId::all(), consts);
+    assert_eq!(CacheId::of_key(&Key::core("mail_index").unwrap()), Some(CacheId::MAIL_INDEX));
+    assert_eq!(CacheId::of_key(&Key::new("other", "mail_index").unwrap()), None);
+    assert_eq!(format!("{:?}", CacheId::DEBUG_LOG), "CacheId(shale/debug_log)");
+    // what the dialog shows of a cache is its entry
+    assert_eq!((CacheId::MAIL_INDEX.name(), CacheId::MAIL_INDEX.clear_label()), ("Mail index", "Rebuild"));
+    assert_eq!((CacheId::ZAMMAD_TICKETS.clear_label(), CacheId::ZAMMAD_TICKETS.clear_is_prune()), ("Clean up now", true));
+    assert!(CacheId::MAIL_BROKEN.confirm_text().is_some() && CacheId::SOCIAL_PICTURES.confirm_text().is_none());
+    assert!(CacheId::TAG_WORDS.kept_current() && !CacheId::DEBUG_LOG.kept_current());
+    let places = super::Places::in_folder(std::path::Path::new("somewhere"));
+    assert_eq!(places.location(CacheId::DEBUG_LOG), places.debug_log.display().to_string());
+    assert_eq!(CacheId::MAIL_INDEX.key(), crate::mail::ui::MAIL_REBUILD);
+    assert_ne!(CacheId::SOCIAL_PICTURES.key(), CacheId::WEB_PICTURES.key());
+}
+
+// spec: EXT-045, EXT-016
+#[test]
+fn ext_045_the_cache_of_an_extension_registers_without_a_core_enum_and_a_taken_key_or_name_is_refused() {
+    let mut reg = builtin();
+    let n = reg.len();
+    assert_eq!(register(&mut reg, extra("photo-sync", "thumbs", "Photo thumbnails")), Ok(()));
+    assert_eq!(reg.len(), n + 1);
+    let (key, desc) = reg.iter().last().unwrap();
+    assert_eq!(key.to_string(), "photo-sync/thumbs");
+    // it is measured and cleared through its entry, like a built-in one
+    let places = super::Places::in_folder(std::path::Path::new("somewhere"));
+    assert_eq!((desc.stats)(&places).unwrap().bytes, 1_234);
+    assert_eq!((desc.clear)(&places, None).unwrap(), Freed { bytes: 1_234, entries: 2 });
+    assert_eq!(register(&mut reg, extra("photo-sync", "thumbs", "Other")), Err(Error::Duplicate(Key::new("photo-sync", "thumbs").unwrap())));
+    let name = register(&mut reg, extra("photo-sync", "more", "Photo thumbnails")).unwrap_err().to_string();
+    assert!(name.contains("photo-sync/more") && name.contains("photo-sync/thumbs"), "{name}");
+    assert!(register(&mut reg, extra("photo-sync", "empty", "")).is_err());
+    assert_eq!(reg.len(), n + 1, "nothing refused was added");
+}
+
+// spec: EXT-045, USE-024
+#[test]
+fn ext_045_a_cache_is_stored_as_its_bare_name_and_both_forms_are_read() {
+    assert_eq!(serde_json::to_string(&CacheId::MAIL_INDEX).unwrap(), "\"mail_index\"", "the form of the cleanup record before the registry");
+    for (text, id) in [("\"social_pictures\"", CacheId::SOCIAL_PICTURES), ("\"mermaid_fonts\"", CacheId::MERMAID_FONTS), ("\"shale/zammad_state\"", CacheId::ZAMMAD_STATE)] {
+        assert_eq!(serde_json::from_str::<CacheId>(text).unwrap(), id, "{text}");
+    }
+    for bad in ["\"nope\"", "\"other/mail_index\"", "\"MailIndex\"", "\"shale/\"", "3"] {
+        assert!(serde_json::from_str::<CacheId>(bad).is_err(), "{bad}");
+    }
+    // a record written before the registry loads with its caches
+    let old = r#"{"version": 1, "last_run": 5, "caches": {"mail_backups": {"kind": "prune", "at": 9}, "undo_histories": {"kind": "clear", "at": 7}}}"#;
+    let record: super::cleanup::Record = serde_json::from_str(old).unwrap();
+    assert_eq!(record.caches.keys().copied().collect::<Vec<_>>(), vec![CacheId::MAIL_BACKUPS, CacheId::UNDO_HISTORIES]);
+    assert_eq!(record.caches[&CacheId::MAIL_BACKUPS].at, 9);
+    let back = serde_json::to_value(&record).unwrap();
+    assert_eq!(back["caches"]["undo_histories"]["kind"], "clear");
+}

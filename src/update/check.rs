@@ -5,8 +5,8 @@
 //! Everything that touches the network goes through [`crate::download`] (`curl`).
 
 use super::sshsig;
+use crate::digest::sha256_hex;
 use crate::download::{self, Request};
-use crate::pdf::tex::archive::sha256_hex;
 use serde::Deserialize;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};

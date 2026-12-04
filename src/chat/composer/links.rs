@@ -52,7 +52,7 @@ impl Source for Names<'_> {
     fn rank(&self, query: &str, _all: &[Candidate]) -> Vec<Candidate> {
         let Some(vault) = self.vault else { return vec![] };
         let detail = if self.offer == Offer::Notes { PLAIN } else { "" };
-        note_items(vault, query, &|link| attach::offered(vault, link, self.offer)).into_iter().map(|(label, link)| Candidate { insert: format!("{link}]]"), label, detail: detail.to_string(), back: 0 }).collect()
+        note_items(vault, query, false, &|link| attach::offered(vault, link, self.offer)).into_iter().map(|(label, link)| Candidate { insert: format!("{link}]]"), label, detail: detail.to_string(), back: 0 }).collect()
     }
 
     fn colour(&self) -> egui::Color32 {

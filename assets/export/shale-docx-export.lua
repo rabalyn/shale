@@ -29,7 +29,10 @@ local function embed(link)
     return pandoc.Emph({pandoc.Str(name:gsub('%.md$', ''))})
   end
   local attr = pandoc.Attr()
-  local width = label:match('^(%d+)$') or label:match('^(%d+)x%d+$')
+  -- `alt|360`: the words, then the size (what the Word import writes, IMP-037)
+  local words, size = label:match('^(.*)|(%d+)$')
+  if not words then words, size = label:match('^(.*)|(%d+)x%d+$') end
+  local width = size or label:match('^(%d+)$') or label:match('^(%d+)x%d+$')
   local alt = {}
   if width then
     local share = math.min(1, tonumber(width) / COLUMN)
@@ -38,7 +41,10 @@ local function embed(link)
     else
       attr.attributes.width = string.format('%d%%', math.floor(share * 100 + 0.5))
     end
-  elseif label ~= target then
+  end
+  if size and words ~= '' then
+    alt = {pandoc.Str(words)}
+  elseif not width and label ~= target then
     alt = {pandoc.Str(label)}
   end
   return pandoc.Image(alt, path, '', attr)
@@ -238,6 +244,14 @@ local function caption(b)
   return c
 end
 
+-- the comment line the Word import writes above a list that Word numbers with letters or roman numerals
+-- (IMP-077, DOCX-024): `<!-- shale-list lower-alpha -->`, then the ordered list, whose style it is
+local LIST_STYLES = {['lower-alpha'] = 'LowerAlpha', ['upper-alpha'] = 'UpperAlpha', ['lower-roman'] = 'LowerRoman', ['upper-roman'] = 'UpperRoman'}
+local function list_style(b)
+  if b.t ~= 'RawBlock' or b.format ~= 'html' then return nil end
+  return LIST_STYLES[b.text:match('^<!%-%-%s*shale%-list%s+([%a%-]+)%s*%-%->%s*$') or '']
+end
+
 local function blocks(list)
   local out = pandoc.Blocks({})
   local align
@@ -256,6 +270,10 @@ local function blocks(list)
       i = i + 1
     elseif align and align_close(b) then
       align = nil; i = i + 1
+    elseif list_style(b) and list[i + 1] and list[i + 1].t == 'OrderedList' then
+      local l = list[i + 1]
+      l.listAttributes = pandoc.ListAttributes(l.listAttributes.start, list_style(b), l.listAttributes.delimiter)
+      out:insert(l); i = i + 2
     elseif page_break(b) then
       out:insert(pandoc.RawBlock('openxml', BREAK)); i = i + 1
     elseif lone_image(b) and caption(list[i + 1]) then
@@ -350,7 +368,17 @@ local function inside_vault(src)
 end
 
 local function vet_image(img)
-  if allowed[img.src] or inside_vault(img.src) then return nil end
+  if allowed[img.src] then
+    -- a diagram's picture (MERM-013): Shale wrote its width, in inches, as the title of the image
+    local w = img.title:match('^shale%-width=([%d.]+in)$')
+    if w then
+      img.attributes.width = w
+      img.title = ''
+      return img
+    end
+    return nil
+  end
+  if inside_vault(img.src) then return nil end
   local words = pandoc.utils.stringify(img.caption)
   if words == '' then words = img.src:match('([^/\\]+)$') or '' end
   return pandoc.Str(words)

@@ -144,9 +144,9 @@ fn save_as<T: Serialize>(path: &Path, value: &T, writable: bool, private: bool) 
 
 /// `name.broken-YYYY-MM-DD-HHMMSS` next to the file (a number is added if that is taken).
 pub fn broken_name(path: &Path) -> PathBuf {
-    let secs = crate::calendar::time::now();
-    let (days, sod) = crate::calendar::time::utc_to_local(secs);
-    let (y, m, d) = crate::calendar::time::civil_from_days(days);
+    let secs = crate::time::now();
+    let (days, sod) = crate::time::utc_to_local(secs);
+    let (y, m, d) = crate::time::civil_from_days(days);
     let stamp = format!("{y:04}-{m:02}-{d:02}-{:02}{:02}{:02}", sod / 3600, sod % 3600 / 60, sod % 60);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut out = path.with_file_name(format!("{name}.broken-{stamp}"));
@@ -263,7 +263,7 @@ pub struct PublishSettings {
 }
 
 impl PublishSettings {
-    fn is_default(&self) -> bool {
+    pub fn is_default(&self) -> bool {
         *self == PublishSettings::default()
     }
 }
@@ -304,6 +304,10 @@ fn is_zero(n: &i64) -> bool {
     *n == 0
 }
 
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
+}
+
 impl ZammadVault {
     pub fn is_default(&self) -> bool {
         *self == ZammadVault::default()
@@ -339,6 +343,20 @@ pub struct VaultSettings {
     pub print_font_sans: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub print_font_mono: String,
+    /// The days the trash of the vault keeps a date folder before Shale empties it (VAULT-058, CFG-092); 0 turns it
+    /// off. Left out of the file while it is the default, 30.
+    #[serde(skip_serializing_if = "is_default_trash_days")]
+    pub trash_empty_days: u32,
+    /// The addons folder (ADDON-001, ADR-0058 §1): the folder below the vault root that holds
+    /// everything a source syncs, imports or caches into the vault; `addons` by default. Left out
+    /// of the file while it is the default.
+    #[serde(skip_serializing_if = "crate::addons::is_default_folder")]
+    pub addons_folder: String,
+    /// The version of the one-time move of the source folders into the addons folder that ran in this vault (ADDON-027,
+    /// ADR-0058 §5.6); 0: it has not. It travels with the vault, so a second device finds the files moved. Left out of
+    /// the file while 0.
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub addons_moved: u32,
     pub sync: SyncSettings,
     /// The vault's own callout types (EDIT-162): a name, a colour, an icon and aliases each; left
     /// out of the file while the list is empty.
@@ -359,8 +377,44 @@ pub struct VaultSettings {
     /// out of the file while unset.
     #[serde(skip_serializing_if = "ZammadVault::is_default")]
     pub zammad: ZammadVault,
+    /// The vault's one Paperless-ngx server, its aliases, the completion prefix and what a pick does (DMS-003, DMS-025); never the
+    /// token (a keyring secret of the computer, DMS-011). Left out of the file while unset.
+    #[serde(skip_serializing_if = "crate::dms::settings::PaperlessVault::is_default")]
+    pub paperless: crate::dms::settings::PaperlessVault,
+    /// Where Shale saves the files it makes for a note and whether that folder has year and month folders
+    /// (VAULT-053, CFG-091); left out of the file while it is the default, `z_media`, dated.
+    #[serde(skip_serializing_if = "crate::media::MediaFolder::is_default")]
+    pub media: crate::media::MediaFolder,
+    /// What is pushed to an XWiki (XWIKI-040, ADR-0062); left out of the file while it is all default. The password is
+    /// never here: it is in the keyring (XWIKI-011).
+    #[serde(skip_serializing_if = "XwikiSettings::is_default")]
+    pub xwiki: XwikiSettings,
     #[serde(flatten)]
     pub other: Map<String, Value>,
+}
+
+/// The XWiki export of a vault (XWIKI-002, XWIKI-040): where it goes and which notes go.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct XwikiSettings {
+    /// The switch of the vault: off, nothing is pushed.
+    pub enabled: bool,
+    /// The address of the XWiki (`https://wiki.example.org`), without the `/rest` part.
+    pub url: String,
+    /// The wiki of the XWiki (empty: `xwiki`, the main wiki).
+    pub wiki: String,
+    /// The one space of this vault (empty: the vault's name).
+    pub space: String,
+    /// The user name of the login (the password is in the keyring).
+    pub user: String,
+    /// Which notes go: the rules of the Hugo site (SITE-053 to SITE-057), the `xwiki:` property of a note wins.
+    pub rules: PublishSettings,
+}
+
+impl XwikiSettings {
+    pub fn is_default(&self) -> bool {
+        *self == XwikiSettings::default()
+    }
 }
 
 impl VaultSettings {
@@ -404,6 +458,10 @@ impl VaultSettings {
     }
 }
 
+fn is_default_trash_days(d: &u32) -> bool {
+    *d == crate::trash::DEFAULT_KEEP_DAYS
+}
+
 impl Default for VaultSettings {
     fn default() -> Self {
         VaultSettings {
@@ -414,12 +472,18 @@ impl Default for VaultSettings {
             print_font: String::new(),
             print_font_sans: String::new(),
             print_font_mono: String::new(),
+            trash_empty_days: crate::trash::DEFAULT_KEEP_DAYS,
+            addons_folder: crate::addons::DEFAULT_FOLDER.into(),
+            addons_moved: 0,
             sync: SyncSettings::default(),
             callout_types: Vec::new(),
             property_types: Default::default(),
             publish: PublishSettings::default(),
             clipper: Default::default(),
             zammad: ZammadVault::default(),
+            paperless: Default::default(),
+            media: crate::media::MediaFolder::default(),
+            xwiki: XwikiSettings::default(),
             other: Map::new(),
         }
     }
@@ -450,10 +514,14 @@ pub struct VaultState {
     pub panes: Vec<SavedPane>,
     /// The index of the pane that had the focus.
     pub focused_pane: usize,
-    /// The folder used for the last import (vault-relative).
+    /// The free subfolder used for the last import of mails and events, **relative to the mail source
+    /// folder** (`addons/Mail`, IMP-006, ADDON-013); empty: none. An older Shale kept a vault folder here.
     pub last_import_folder: String,
-    /// The folder used for the last saved post (vault-relative); empty: "Social".
+    /// The free subfolder used for the last saved post, relative to the social source folder
+    /// (`addons/Social`, SOC-012); empty: none.
     pub last_social_folder: String,
+    /// The folder used for the last import of the person's own files and notes (vault-relative).
+    pub last_own_folder: String,
     /// Tags used for imports, most recent first.
     pub recent_tags: Vec<String>,
     /// What the note export dialog had last: the engine and the LaTeX set and kind (TEX-016).
@@ -539,6 +607,7 @@ impl Default for VaultState {
             focused_pane: 0,
             last_import_folder: String::new(),
             last_social_folder: String::new(),
+            last_own_folder: String::new(),
             recent_tags: vec![],
             latex_export: LatexExport::default(),
             folds: BTreeMap::new(),
@@ -594,7 +663,8 @@ pub struct SavedTab {
     pub reading: bool,
     /// The kind of a tab that is neither a note, a drawing nor a Feeds tab (NAV-044): one of
     /// [`SavedTab::MAIL`], [`SavedTab::CALENDAR`], [`SavedTab::TASKS`], [`SavedTab::GRAPH`], [`SavedTab::BOARDS`],
-    /// [`SavedTab::SETTINGS_FILE`]. A value this version does not know is skipped on restore.
+    /// [`SavedTab::SETTINGS_FILE`], or the key of a source's view (EXT-046). A value this version does not know
+    /// is not brought back, and it is kept as it is and saved again (the source may be an extension that is not installed).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<String>,
     /// Where the mail view was left (NAV-045), on a `mail` tab.
@@ -627,7 +697,25 @@ impl SavedTab {
     pub const BOARDS: &'static str = "boards";
     pub const KEYMAP: &'static str = "keymap";
     pub const UNLINKED: &'static str = "unlinked";
+    pub const TRASH: &'static str = "trash";
     pub const SETTINGS_FILE: &'static str = "settings_file";
+
+    /// A tab of the main view of a source, stored by the registry key of the source (EXT-046): the
+    /// bare name for a built-in source (`"mail"`, as before the registry), the whole key for another.
+    pub fn of_source(key: &crate::registry::Key) -> SavedTab {
+        SavedTab { view: Some(crate::sidebar_sources::stored_id(key).into()), ..SavedTab::default() }
+    }
+
+    /// The registry key of the view of this tab (a bare name is a built-in one), or None for a tab
+    /// that is a note or a Feeds or Chat tab, or whose `view` is no key at all.
+    pub fn view_key(&self) -> Option<crate::registry::Key> {
+        let view = self.view.as_deref()?;
+        if view.contains('/') {
+            crate::registry::Key::parse(view).ok()
+        } else {
+            crate::registry::Key::core(view).ok()
+        }
+    }
 }
 
 /// The place of the mail view: the folder of an account and the open message (NAV-045).
@@ -1119,6 +1207,46 @@ mod tests {
         assert_eq!(odd.tabs[0].view.as_deref(), Some("kanban"));
         let again = String::from_utf8(to_bytes(&odd)).unwrap();
         assert!(again.contains("\"zoom\"") && again.contains("\"star\""), "{again}");
+    }
+
+    // spec: EXT-046
+    #[test]
+    fn ext_046_a_saved_tab_of_a_source_view_is_stored_by_its_key_and_the_old_strings_still_load() {
+        use crate::registry::Key;
+        let key = |t: &str| Key::parse(t).unwrap();
+        // a built-in source is stored by its bare name, as before the registry; any other by its whole key
+        assert_eq!(SavedTab::of_source(&key("shale/mail")).view.as_deref(), Some(SavedTab::MAIL));
+        assert_eq!(SavedTab::of_source(&key("shale/calendar")).view.as_deref(), Some(SavedTab::CALENDAR));
+        assert_eq!(SavedTab::of_source(&key("mail-extra/inbox")).view.as_deref(), Some("mail-extra/inbox"));
+        // the strings of before the registry read as the keys of the built-in views
+        let (old, _) = parse::<VaultState>(br#"{"version": 2, "tabs": [{"view": "mail"}, {"view": "settings_file"}, {"view": "mail-extra/inbox"}, {"file": "a.md"}, {"view": "Not A Key"}]}"#).unwrap();
+        let keys: Vec<Option<String>> = old.tabs.iter().map(|t| t.view_key().map(|k| k.to_string())).collect();
+        assert_eq!(keys, vec![Some("shale/mail".into()), Some("shale/settings_file".into()), Some("mail-extra/inbox".into()), None, None]);
+        // what is written is what an older Shale reads
+        let text = String::from_utf8(to_bytes(&VaultState { tabs: vec![SavedTab::of_source(&key("shale/mail"))], ..VaultState::default() })).unwrap();
+        assert!(text.contains("\"view\": \"mail\""), "{text}");
+    }
+
+    // spec: EXT-046
+    #[test]
+    fn ext_046_a_saved_tab_of_a_source_that_is_not_registered_survives_load_and_save_unchanged() {
+        let json = br#"{"version": 2, "tabs": [
+            {"file": "a.md"},
+            {"view": "mail-extra/inbox", "pinned": true, "mail-extra": {"folder": "INBOX", "uid": 7}, "zoom": 2},
+            {"view": "kanban"}
+        ], "panes": [{"tabs": [{"view": "mail-extra/inbox", "mail-extra": {"folder": "INBOX"}}], "active": 0, "weight": 1.0}]}"#;
+        let (s, newer) = parse::<VaultState>(json).unwrap();
+        assert!(!newer);
+        assert!(!crate::sidebar_sources::sources().contains(&s.tabs[1].view_key().unwrap()), "the source is not registered");
+        assert_eq!(s.tabs.len(), 3, "no tab is dropped and the file does not fail");
+        let written: Value = serde_json::from_slice(&to_bytes(&s)).unwrap();
+        let before: Value = serde_json::from_slice(json).unwrap();
+        for (path, ix) in [("tabs", 1), ("tabs", 2)] {
+            assert_eq!(written[path][ix], before[path][ix]);
+        }
+        assert_eq!(written["panes"][0]["tabs"][0], before["panes"][0]["tabs"][0]);
+        let (again, _) = parse::<VaultState>(&to_bytes(&s)).unwrap();
+        assert_eq!(again, s);
     }
 
     // spec: NAV-040

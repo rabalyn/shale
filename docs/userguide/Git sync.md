@@ -92,8 +92,11 @@ reads which files it leaves alone.
 
 - **Shale's rules for personal data are on from the start.** When you turn sync on, Shale adds a block to the
   `.gitignore` (between `# shale-ignore-begin` and `# shale-ignore-end`) for the folders that hold other people's data:
-  your address books (every folder in Settings → Vault → Address books, [[Tags and people]]), `Zammad-Kontakte/`, `Zammad-Tickets/` and the folder of
-  your saved chats ([[Chat]]), with the attachments below them. Those notes stay on this computer. Untick a rule to
+  your address books (every folder in Settings → Vault → Address books, [[Tags and people]]) and **one rule for the addons folder**
+  (`/addons/` by default, Settings → Vault → Addons folder), which holds everything the sources write: Zammad tickets and
+  contacts, saved chats ([[Chat]]), mail, posts and clips, with their files. A vault that has not been moved into the addons
+  folder yet also gets a rule for each old source folder that still exists. A note you drag out of the addons folder stays
+  held back before a push if its type is private (mail, event, post, person, Zammad ticket), and Shale tells you when you do it. Those notes stay on this computer. Untick a rule to
   sync that folder after all; a rule you turned off stays in the block as `# off: …`, so Shale does not turn it on again.
   Shale never changes a line of the file that is not its own, and a vault that syncs already is not changed by itself:
   the settings list the rules that are missing and offer **Add Shale's rules to .gitignore**.
@@ -140,25 +143,45 @@ On Windows git is not confined yet.
 
 # Media with Git LFS
 
-Sounds and videos are big and do not merge, so Shale can keep them in Git LFS: the history holds
-a small pointer and the file itself lives in the remote's LFS store. See [[Sounds and videos]].
+Sounds, videos, PDFs and pictures are big and do not merge, so Shale can keep them in Git LFS: the
+history holds a small pointer and the file itself lives in the remote's LFS store. See
+[[Sounds and videos]].
 
 - **git-lfs on every computer.** It must be installed on each computer that commits media. The
   settings show whether it is. Without it the sync commits nothing, says why and where to get it
   (https://git-lfs.com; the package is called `git-lfs`), so that no media file lands in the
   history as a plain file.
-- **Store media with Git LFS.** The button in Settings → Sync switches it on for
+- **Store pictures, PDFs and media with Git LFS.** The button in Settings → Sync switches it on for
   this repository: audio and video files (mp3, ogg, oga, opus, flac, m4a, aac, wav, mp4, m4v, mov,
-  webm, mkv, avi, ogv) are sent to LFS, and media already tracked are converted in one commit. Repositories
+  webm, mkv, avi, ogv), PDFs (pdf) and pictures (png, jpg, jpeg, webp, gif, bmp) are sent to LFS, any
+  case, small screenshots too (a `.gitattributes` rule cannot look at the size). SVG stays plain git: it is
+  text, so formula drawings stay readable and mergeable. Sounds and videos already tracked are converted in
+  one commit. Repositories
   Shale creates itself are set up this way from the start. Shale only changes this repository,
   never your global git configuration, and keeps your own lines in `.gitattributes`.
-- **Old versions stay.** Files committed before that stay in the history as they were; Shale
-  never rewrites history. To remove them, run `git lfs migrate import --include="*.mp3,*.mp4"`
+- **Vaults set up before pictures and PDFs were included** get the new lines with their next sync
+  (only Shale's own block in `.gitattributes` changes, and the sync commits it).
+- **Pictures and PDFs that are already in the history stay plain files** until they change; then the
+  new version is stored in LFS. When you want the old ones in LFS too, press **Move existing pictures
+  and PDFs to Git LFS…** in Settings → Sync (it appears once the vault stores files with LFS). Shale
+  counts them first and asks with the number and the size ("Move 124 pictures and PDFs (312 MB) to
+  Git LFS?"); on yes one commit stores them in LFS and the next sync uploads them. It runs in the
+  background, rewrites no history and does nothing when everything is in LFS already. Every other
+  computer then gets pointers and downloads the files when it opens them.
+- **Old versions stay.** Files committed before that, also the ones the button moved, stay in the history
+  as plain files, so the repository does not get smaller; Shale never rewrites history. To remove them, run `git lfs migrate import --include="*.mp3,*.mp4,*.png,*.jpg,*.pdf"`
   (list all the extensions you use) in the vault, then force-push. Shale never does either.
 - **Uploading.** A sync runs `git lfs push` before `git push`, so the files reach the server.
-- **Downloading.** Media from other computers arrive as pointers and are downloaded when you play
-  or open them, or after every sync if you tick "Download media files after every sync"
+- **Downloading.** Media, PDFs and pictures from other computers arrive as pointers and are
+  downloaded when you play or open them ("Not downloaded (12 MB) — Download" stands in place of a
+  picture or PDF until then), or after every sync if you tick "Download Git LFS files after every sync"
   (`sync.lfs_download`, see [[Settings reference]]).
+- **A file that is not downloaded is never used as if it were the picture.** The editor, the reading
+  view and the preview say "Not downloaded" with a **Download** link, also for a PDF. The PDF,
+  LaTeX, Word and site exports leave such a picture or PDF out and name it in their warnings (the
+  Typst export stops and says which file to download first), and attaching it to a mail, sending
+  it in a chat or copying it in with Import is refused with the same words. Download it, then do
+  it again.
 - **Conflicts.** The conflict copy of a file stored in LFS is stored in LFS too.
 - **SSH and HTTPS** remotes both work with your normal git credentials.
 

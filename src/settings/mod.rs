@@ -19,13 +19,17 @@ mod help;
 pub(crate) mod import;
 mod latex;
 mod mail_social;
+#[cfg(test)]
+mod media_folder_ui_tests;
 mod notifications;
+mod paperless;
 mod publishing;
 pub(crate) mod registry;
 mod search;
 mod sync_calendar;
 mod vault;
 mod vim;
+mod xwiki;
 mod zammad;
 
 #[cfg(test)]
@@ -57,6 +61,8 @@ pub enum SettingsTab {
     Chat,
     /// The Zammad accounts: tickets as notes (ZAM-012).
     Zammad,
+    /// The vault's Paperless-ngx server: documents to link, download and upload (DMS-025).
+    Paperless,
     /// What tells you something happened: per source on/off and how often (NOTIF-061).
     Notifications,
     Search,
@@ -80,7 +86,7 @@ impl SettingsTab {
     }
 
     /// All tabs in the order of the list.
-    pub const ALL: [SettingsTab; 21] = [
+    pub const ALL: [SettingsTab; 22] = [
         SettingsTab::Vault,
         SettingsTab::Editor,
         SettingsTab::Vim,
@@ -93,6 +99,7 @@ impl SettingsTab {
         SettingsTab::Social,
         SettingsTab::Chat,
         SettingsTab::Zammad,
+        SettingsTab::Paperless,
         SettingsTab::Notifications,
         SettingsTab::Search,
         SettingsTab::FocusTimer,
@@ -118,6 +125,7 @@ impl SettingsTab {
             SettingsTab::Social => "Feeds",
             SettingsTab::Chat => "Matrix",
             SettingsTab::Zammad => "Zammad",
+            SettingsTab::Paperless => "Paperless",
             SettingsTab::Notifications => "Notifications",
             SettingsTab::Search => "Search",
             SettingsTab::FocusTimer => "Focus timer",
@@ -147,6 +155,7 @@ impl SettingsTab {
             SettingsTab::Social => "Feeds, new posts and the post search",
             SettingsTab::Chat => "Matrix accounts of the chat view",
             SettingsTab::Zammad => "Zammad accounts: tickets of your helpdesk as notes of this vault",
+            SettingsTab::Paperless => "The Paperless-ngx server of this vault: find its documents while you type, link them, download them",
             SettingsTab::Notifications => "Which sources tell you what happened, and how often",
             SettingsTab::Search => "Which sources the search looks in, and the letters that choose one in a query",
             SettingsTab::FocusTimer => "The timer for work and breaks: its sound, and the presets with their phases, overlay and pictures",
@@ -282,6 +291,7 @@ impl ShaleApp {
                     SettingsTab::Social => self.social_tab(ui, asks),
                     SettingsTab::Chat => self.chat_tab(ui),
                     SettingsTab::Zammad => self.zammad_tab(ui),
+                    SettingsTab::Paperless => self.paperless_tab(ui),
                     SettingsTab::Notifications => self.notifications_tab(ui),
                     SettingsTab::Search => self.search_tab(ui),
                     SettingsTab::FocusTimer => self.focus_timer_tab(ui),

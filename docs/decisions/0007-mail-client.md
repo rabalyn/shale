@@ -1,6 +1,6 @@
 # ADR-0007: A built-in mail view (IMAP), and later sending and signing
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01, owner decision on #923)
 - **Date**: 2026-11-14
 - **Specs**: MAIL-001… (to be written before the code, ADR-0001), SEC-006, JOB-002, DATA-004
 

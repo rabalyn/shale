@@ -12,7 +12,9 @@ Back to [[Start here]].
 
 - `[[Note]]` is **blue** when the note exists and **red** when it does not. Click a blue link to
   open the note; click a red one to create it (next to the current note if you set
-  "Create notes from red links next to the current note").
+  "Create notes from red links next to the current note"). While you type `[[`, the last entry of the
+  list, "+ Create “name”", makes the note at once (named the same way) and the link points at it; the
+  note is not opened, so you go on typing.
 - `[[Note|shown text]]` shows another text, `[[Note#Heading]]` goes to a heading: the note opens with
   that heading at the top of the view, in the mode the tab is in (the cursor on the heading in the
   editor, the reading view scrolled to it in the reading view). `[[#Heading]]` is a heading of this
@@ -46,11 +48,13 @@ Back to [[Start here]].
 
 ![[link-completion.webm]]
 
-- Type `[[` to get matching notes; the last entry creates a new note. Esc closes the list. With
+- Type `[[` to get matching notes (notes first, then every other file of the vault: pictures, PDFs, videos, audio, drawings and
+  the rest, each with its kind, and its folder when two listed files share a name); after `![[` the list offers every file a preview
+  exists for, best match first. Typing `post`, `Post` or `pqr` finds `261202_Post-quantum readiness - status report.pdf`. The last entry creates a new note. Esc closes the list. With
   "Date prefix for new notes" on, the new note is named `YYMMDD_<name>` and the link you followed is
   rewritten to `[[261117_Plan|Plan]]` so it still reaches the note.
 - Type `[!` to pick a file (at the start of a quote it lists the callout types instead, see [[Editor]]): `/` starts at the vault, `~/` at your home folder, and Tab
-  completes like a shell. A file from outside the vault is copied to `z_media/<year>/<month>/` or, for a
+  completes like a shell. A file from outside the vault is copied to the media folder (`z_media/<year>/<month>/`, see [[Notes and links#The media folder]]) or, for a
   picture, PDF, sound or video, linked where it is, as **Settings → Import → Files from outside the
   vault** says; with **Ask** (the start value) the picker asks "Copy into the vault" (C or Enter) or
   "Link where it is" (L) after you pick, and Esc goes back to the list. The last line of the picker says what a
@@ -81,6 +85,8 @@ this guide are embedded exactly like this. Switch it off in Settings → Appeara
 
 **Notes.** `![[Note]]` on a line of its own shows the other note in the reading view, framed, with its name above it as a link to the source. `![[Note#Heading]]` shows that heading's section and `![[Note#^id]]` one block (see Block links above). A note that embeds itself, or embeds notes more than three levels deep, shows a short message instead, as does a note, heading or block that is not there. The PDF (also of a book), Word, LaTeX and site exports write the embedded text out where the line stands, with the same rules and a line in italics for what is not there; the figures, tables and equations in it are numbered with the note that embeds it.
 
+**Text and code files.** `![[tool.rs]]` on a line of its own shows the file as a code block with line numbers, `![[tool.rs#L10-L40]]` lines 10 to 40 (`#L10` one line); the name above it opens the file in a tab ([[Text and code files]]). The PDF, Word and site exports draw it as a code block of its language.
+
 **Captions.** Every embed that is shown has its link as a small caption below it: the file's
 link (`z_media/photo.png`), or the words you give it after a `|`: `![[photo.png|Sea at dusk]]`
 (and `![[photo.png|Sea at dusk|300]]` with a width). Click the caption to open the file. A file outside the vault has **Copy into the vault** at the
@@ -92,6 +98,30 @@ right end of its caption ([[Sounds and videos]]). The
 **Outside the vault.** A picture, PDF, sound or video may stay where it is and be linked with a
 library link `![[@Pictures/a.png]]` or a file link; see [[Sounds and videos]].
 
+# The media folder
+
+Everything Shale saves for a note goes to one folder of the vault, the **media folder**: a picture you paste, a file
+you pick with `[!`, drop or import, the attachments of a mail, the picture of a formula, the files of a saved chat and
+the pictures of a web clip. It starts as `z_media/<year>/<month>/`, the month of the file, with the date in front of the
+file name (`261125_photo.png`).
+
+**Settings → Vault → Media folder** changes it:
+
+- **Folder**: any folder of the vault, for example `Attachments` or `assets/img`. It must be a path inside the vault:
+  no `..`, nothing hidden (a name that starts with a dot, such as `.shale`) and no name that Windows forbids; the page
+  says what is wrong and keeps the folder in use.
+- **Year and month folders**: on, the files go to `Attachments/2026/11/`; off, into `Attachments/` itself.
+
+A change **moves nothing**: the files that are in the old folder stay there, and every link to them keeps working. Only
+the files you save from then on go to the new place. The old folder still counts as media for Data usage, the
+list of folders in the Import dialog and the deletion of chat messages.
+
+If you open a vault from Obsidian as it is, and Obsidian keeps its attachments in a folder (its setting "Default
+location for new attachments", stored in `.obsidian/app.json`), the page offers that folder with **Use this folder**
+(without year and month folders, as Obsidian has none). Obsidian's other choices, "vault folder" and "same folder as
+current file" or a subfolder of it, have no counterpart in Shale, which has one media folder for the vault, and are not
+offered.
+
 # Moving and renaming
 
 ![[tree-drag.png]]
@@ -100,6 +130,15 @@ Right-click an item in the file list (or the empty space below it, for the vault
 **Open in file browser** to see it in your computer's file manager: a folder is opened, and for a note,
 drawing or other file the folder that holds it is opened with the file selected (on Linux when your
 file manager supports it, otherwise the folder alone). If it cannot be shown, a message says why.
+
+**Linking a file by dragging it.** Drag a note, drawing, picture, PDF or other file from the file list onto the text of a
+note you are editing: its link is put in where you let go, in the form the `[[` completion writes (`[[Note]]`; a picture,
+drawing, PDF, sound or video as an embed `![[pic.png]]`; another file as `[[data.csv]]`), and nothing is copied or moved.
+While you drag, the text is outlined and a small label says what the drop does ("Insert link", "Insert embed"); **Esc**
+cancels. One Ctrl+Z takes the link out again. A folder cannot be linked: dropping it inserts nothing and a message says so.
+Without the mouse, right-click the file and choose **Insert link into the open note** (it is there while a note is open in
+the editor), or select it with Ctrl+Shift+B and press **L** (a definable key, Keyboard shortcuts): the link goes in at the
+cursor.
 
 Drag notes, drawings, files and folders in the file list into another folder. Rename a note from
 its menu, or by typing a new name in its title line. In every case links in other notes (and in
@@ -121,9 +160,27 @@ Export to PDF ([[PDF]]), export to Word ([[Import#Export to Word]]), insert a ne
 the original folder (`.trash/<date>/<path>`), and "Restore last deleted" in the file list's
 context menu brings the last item back.
 
+# The trash
+
+The **Trash** tab shows what is in the trash of the vault. Open it with the Trash icon of the sidebar, or right-click the empty space of the file list and choose **Trash…**. It lists the items newest first, each
+with its original path, its size, how long ago it was moved and when it is emptied, and a **Restore** button.
+
+![[trash-view.png]]
+
+**Restore** puts the item back where it was, makes the folders it was in again and never replaces a file that is
+there now: then the item stays in the trash and the window says why. The links of other notes that named it find it again, because
+nothing was rewritten while it was in the trash. A folder you trash is kept whole: it is one row (with how many items it holds and their size) and **Restore folder** puts all of it back; the triangle in front of it opens the row to show its files, each with its own **Restore**. (Folders you trashed with an older Shale are listed by their files; each file goes back to its own place.)
+
+**Empty trash now…** removes everything in the trash for good, at once. Shale first counts what is in it and asks: "Remove 12 items (3.4 MB) from the trash for good? This cannot be undone." **Delete forever** does it, **Cancel** leaves everything as it is.
+
+Shale empties the trash by itself: a day of it (`.trash/<date>/`) that is 30 days old or older is removed for good, once a day while
+Shale runs and when the vault opens, and a message says which days. Settings → Vault → **Trash** changes the number of days or
+turns the emptying off (**Empty the trash after**, [[Settings reference]]). The text of a deleted note stays in the file history for
+longer ([[File history]]).
+
 # Go back and forward
 
-Mouse side buttons or Alt+← / Alt+→ (macOS: Cmd+[ / Cmd+]). Sort the file list by name, date modified or date
+Mouse side buttons, the Back and Forward buttons in the header or Alt+← / Alt+→ (macOS: Cmd+[ / Cmd+]). They walk through notes and drawings alike: a drawing opened from a note is a step, and Back returns to the note. A link that switches to a tab where the target is already open, or that a pinned tab sends to a new tab, is a step too: Back there returns to the tab you came from, and Forward goes there again (clicking a tab yourself is not a step). Sort the file list by name, date modified or date
 created (the sort icon above the list).
 
 Next: [[Editor]], [[Tabs]], [[Search and pickers]].

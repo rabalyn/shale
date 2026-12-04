@@ -245,10 +245,11 @@ pub fn apply(io: &mut dyn NoteIo, entry: &ChatAccountEntry, events: &[EventItem]
 /// messages that could not be read (CHAT-439). True when the note changed.
 fn rewrite_block(io: &mut dyn NoteIo, rel: &Path, e: &EventItem) -> io::Result<bool> {
     let id = anchor(&e.event_id);
+    let media = crate::media::MediaFolder::load(&io.vault().root);
     io.edit(rel, &|text| {
         let doc = transcript::parse(text);
         let old = doc.msgs.iter().find(|m| m.anchor == id)?;
-        let new = Msg { body: render::refreshed(&old.body, e)?, ..old.clone() };
+        let new = Msg { body: render::refreshed(&old.body, e, &media)?, ..old.clone() };
         let changed = notes::replace_message(text, &new);
         let done = notes::track_undecrypted(changed.as_deref().unwrap_or(text), &[(e.event_id.as_str(), false)]);
         (done != text).then_some(done)
@@ -526,9 +527,11 @@ mod tests {
         let all = crate::chat::fake::FakeData::demo(super::super::render::tests::BASE).events[DEV].clone();
         let (mut v, d, entry, _) = archived(tag, &all);
         let pic = all.iter().find(|e| matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.name == "build-graph.png"))).unwrap().clone();
-        let file = crate::media::save_bytes(&v.root.clone(), "build-graph.png", b"a picture of a password", (2026, 11, 20)).unwrap();
-        assert!(super::super::files::link(&mut v, &entry, &pic, &file).unwrap());
+        // the file is where the archive puts it: the files folder of its note, below the chat folder (ADDON-014)
         let note = Index::read(&v).find(&entry.user_id, &pic.event_id).unwrap().0.clone();
+        let dir = super::super::save::files_dir(Path::new("addons/Chat"), &note, &pic);
+        let file = crate::media::in_folder::save_private(&v.root.clone(), &dir, "build-graph.png", b"a picture of a password", false).unwrap().0;
+        assert!(super::super::files::link(&mut v, &entry, &pic, &file).unwrap());
         assert!(text(&v, &note).contains(&crate::media::link_for(&file)));
         (v, d, entry, note, pic, file)
     }

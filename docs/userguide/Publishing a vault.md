@@ -38,7 +38,7 @@ also edit by hand:
 | `include_tags` | the notes with one of these tags, in the text or in the properties; `a` also takes `a/b` |
 | `exclude_folders`, `exclude_tags` | notes that are never published; they win over every include rule |
 | `exclude_notes` | single notes (their path in the vault) that are never published, not even with `publish: true`; the check for personal data adds them when you choose **Exclude this note** |
-| `private_types` | private kinds the rules may choose; without them mail (`email`), `event`, `post`, chat, `person` and `zammad-ticket` notes, and every note in the people folder and in `Zammad-Tickets`, stay out, whatever the rules say |
+| `private_types` | private kinds the rules may choose; without them mail (`email`), `event`, `post`, chat, `person` and `zammad-ticket` notes, and every note in the people folder and below the addons folder (Settings → Vault → Addons folder; a note you move out of it stays out by its type), stay out, whatever the rules say |
 | `url`, `branch` | the repository the site is pushed to and its branch (`main` when empty) |
 
 The rules combine: a note is published when any include rule matches and no exclude rule does. A note can also
@@ -209,3 +209,56 @@ version menu in the top bar: build it with the Hugo parameters `versionindex` (t
 and one folder per version, e.g. `HUGO_PARAMS_VERSIONINDEX=/guide/`) and `version` (`HUGO_PARAMS_VERSION=1.2.0`). The
 menu reads `versions.json` when a page is viewed and leads to the same note in another version, or to its start page;
 without a script it is a short list of links. A site built without those parameters has no menu.
+
+# Publishing to an XWiki
+
+The same notes can also be **pushed to an XWiki**, for example the one your office uses: the notes stay in your vault, one
+place to write, and a command updates the wiki. It needs nothing installed on the XWiki server: Shale writes **XWiki 2.1
+syntax** (a plain XWiki does not read Markdown) and uses the REST API that every XWiki has. The login is **HTTP Basic over
+HTTPS**: a user name and a password of a local XWiki account that may edit the space. (If your XWiki signs in by SSO or
+LDAP only and has no such password, this login does not work there yet.)
+
+Open **Settings → Publishing**, under the heading **Push to an XWiki**, and tick **Push notes of this vault to an XWiki**.
+With the switch off the page shows only the switch. With it on:
+
+![[settings-xwiki.png]]
+
+- **Address of the XWiki**: `https://…` without `/rest` (`http://` only for a server on this computer). An address with a user
+  name or password in it is refused and not kept.
+- **Wiki** (empty: the main wiki, `xwiki`), **Space** (empty: the vault's name; a name XWiki cannot take, with a dot, colon,
+  slash and the like, is said at once) and **User name**.
+- **Password**: type it and choose **Save the password**; it goes into the system's keyring and the field is emptied. The
+  page says whether the keyring holds one for this server and user. It is never written to a file of the vault.
+- **Notes to push**: the rules as for the website (all notes, the private kinds you tick, folders and tags to push and never
+  to push), the count of the chosen notes, the notes held back and **List the XWiki notes**.
+- **Check the connection** asks the server for its version with the stored login and says it, or what is wrong. It does not
+  prove the password: a wrong one is only a visitor to the XWiki, which may read, so the first write of a push says no.
+- **Push to the XWiki** pushes in the background with **Cancel**; the page then lists what was made, changed and left alone,
+  every page that was refused and why, and the pages that stay because their note is gone.
+
+The same settings can be written in `<vault>/.shale/settings.json`:
+
+```json
+{ "xwiki": { "enabled": true, "url": "https://wiki.example.org", "user": "ada", "space": "Docs",
+             "rules": { "include_folders": ["Docs"], "exclude_tags": ["draft"] } } }
+```
+
+- **One space per vault**: `space` is the one space the pages go to (default: the vault's name). The vault's folders become
+  nested pages below it, a note named like its folder (or `index`) is the page of the folder. Shale writes nowhere else.
+- **Which notes go**: the rules are those of the website ([[#Nothing is published unless you say so]]): all notes, folders,
+  tags, exclusions that win, the private kinds only when ticked, nothing of a note that is not chosen. A note's own property
+  `xwiki: true` or `xwiki: false` wins over the rules (`publish:` is the website's). A link to a note that is not pushed is only its text.
+- **The password** is in the keyring, never in a file: the page puts it there, or on the command line
+  `echo "the password" | shale publish xwiki --password-stdin`. Without a keyring, `SHALE_XWIKI_PASSWORD` is read for the run.
+- **Look first**: `shale export xwiki <folder>` writes the pages as files (`--dry-run` only lists them); `shale publish xwiki --dry-run`
+  asks the server and says what would be made, changed, left alone and refused, and changes nothing.
+- **A push never overwrites what somebody changed in the XWiki.** For each page Shale keeps the version the server
+  gave it (in `.shale/xwiki-state.json`). A page that has another version now (a colleague edited it), that was deleted there, or
+  that exists and was not made by Shale is **refused and listed** with who changed it and when; the other pages go on, and the
+  command ends with exit code 3. To take Shale's version, delete that page in the XWiki. Nothing is read back from the XWiki into a note.
+- **Deleted notes** leave their pages where they are; the command lists them ("stays in the XWiki"), it never deletes.
+- **Unchanged pages are not sent again**, so the history of a page only grows when something changed. Pictures and files that
+  the notes show are attached to the page; code, callouts (`info`, `success`, `warning`, `error` boxes), tables, lists,
+  footnotes and links become what XWiki 2.1 has. What has none (a formula, a table's alignment) is written as plainly as it goes and
+  listed with the command's warnings.
+

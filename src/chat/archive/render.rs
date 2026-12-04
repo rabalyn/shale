@@ -5,11 +5,12 @@
 
 use super::super::*;
 use crate::import::local_stamp;
+use crate::media::MediaFolder;
 
 /// The block id of an event, as written at the end of the message (`m-` and 16 hex digits). Not the event
 /// id itself: that holds characters that no block id may (`$`, `:`, `!`).
 pub fn anchor(event_id: &str) -> String {
-    format!("m-{:016x}", crate::social::images::fnv(event_id))
+    format!("m-{:016x}", crate::digest::fnv(event_id))
 }
 
 /// The block id a line ends with, or is (the line starts at the left edge and is no quote). The id is
@@ -49,17 +50,36 @@ pub fn missing_attachment(a: &Attachment) -> String {
     format!("_Attachment not saved: {} ({})_", inline(&a.name), crate::media::download::size_text(a.size))
 }
 
+/// The file a line links when the line is only one link or embed (`[[…]]`, `![[…]]`) of a file the archive
+/// saves: in the media folder of the vault or its old default (what an older archive wrote, VAULT-053), or in the files folder of a note of a chat folder,
+/// `<chat folder>/data/<YYYY>/<MM>/<note> files/<file>` (ADDON-014). The target is a vault path without `..`.
+pub fn saved_link(line: &str, media: &MediaFolder) -> Option<std::path::PathBuf> {
+    let inner = line.trim().strip_prefix('!').unwrap_or(line.trim()).strip_prefix("[[")?.strip_suffix("]]")?;
+    if inner.contains("[[") || inner.contains("]]") {
+        return None;
+    }
+    let target = inner.split(['|', '#']).next().unwrap_or("").trim();
+    let parts: Vec<&str> = target.split('/').collect();
+    if target.contains(['\\', '\0']) || parts.iter().any(|p| p.is_empty() || *p == ".." || *p == ".") {
+        return None;
+    }
+    let in_media = media.holds_link(target);
+    let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+    // …/data/<YYYY>/<MM>/<note> files/<file>
+    let in_data = parts.windows(5).any(|w| w[0] == crate::addons::layout::DATA_DIR && digits(w[1], 4) && digits(w[2], 2) && w[3].ends_with(" files"));
+    (in_media || in_data).then(|| std::path::PathBuf::from(target))
+}
+
 /// The line of a block that links the saved file of its attachment, if it has one: a line that is
-/// only a link or an embed of a file in the media folder (the last one: the archive writes it after the text).
-pub fn saved_attachment_line(block: &str) -> Option<String> {
-    let dir = format!("[[{}/", crate::media::MEDIA_DIR);
-    block.lines().map(str::trim).rev().find(|l| (l.starts_with(&dir) || l.starts_with(&format!("!{dir}"))) && l.ends_with("]]")).map(String::from)
+/// only a link or an embed of a file the archive saves ([`saved_link`]; the last one: the archive writes it after the text).
+pub fn saved_attachment_line(block: &str, media: &MediaFolder) -> Option<String> {
+    block.lines().map(str::trim).rev().find(|l| saved_link(l, media).is_some()).map(String::from)
 }
 
 /// The text of a message as Markdown: the formatted body as for a post, else the plain text.
 fn text_of(m: &Message) -> String {
     let md = match &m.formatted {
-        Some(html) => crate::social::markup::html_to_markdown(html),
+        Some(html) => crate::html_markdown::html_to_markdown(html),
         None => m.body.clone(),
     };
     md.lines().map(|l| crate::remote_text::neutralise(&super::transcript::defang(l))).collect::<Vec<_>>().join("\n").trim().to_string()
@@ -146,12 +166,12 @@ pub const DELETED: &str = "*Message deleted*";
 /// attachment are made new (a saved file stays linked); what the source of this change does not know stays as it is:
 /// the quote of a reply, the mark of a thread, the count of its replies and the reactions. A deleted message is the
 /// plain block of a deleted message, as the timeline writes it. None for an event that is no message.
-pub fn refreshed(old: &str, e: &EventItem) -> Option<String> {
+pub fn refreshed(old: &str, e: &EventItem, media: &MediaFolder) -> Option<String> {
     if matches!(e.content, Content::Redacted) {
         return Some(DELETED.into());
     }
     let (lead, core, trail) = split_extras(old);
-    let kept = saved_attachment_line(&core);
+    let kept = saved_attachment_line(&core, media);
     let parts = content_parts(e, kept.as_deref())?;
     let trail = trail.into_iter().filter(|p| !p.starts_with(SHIELD)).chain(shield_line(e));
     Some(lead.into_iter().chain(parts).chain(trail).collect::<Vec<_>>().join("\n\n"))
@@ -327,12 +347,25 @@ pub(crate) mod tests {
         // read again, now sent in the clear: the one marker is the new one, the reactions stay
         let mut now = e.clone();
         now.shield = Shield::InTheClear;
-        let again = refreshed(&marked, &now).unwrap();
+        let again = refreshed(&marked, &now, &MediaFolder::default()).unwrap();
         assert_eq!(again.matches("[!caution]").count(), 1, "{again}");
         assert!(again.contains("Not encrypted") && again.contains("Reactions: 👍 1"), "{again}");
         // and a sound one loses it
         now.shield = Shield::Sound;
-        assert!(!refreshed(&marked, &now).unwrap().contains("[!caution]"));
+        assert!(!refreshed(&marked, &now, &MediaFolder::default()).unwrap().contains("[!caution]"));
+    }
+
+    // spec: VAULT-053, CHAT-407
+    #[test]
+    fn vault_053_the_saved_file_line_is_a_link_into_the_chosen_media_folder_or_the_old_default_and_nothing_else() {
+        let media = MediaFolder { dir: "Pics/chat".into(), dated: false };
+        for yes in ["![[Pics/chat/a.png]]", "[[Pics/chat/261120_a.pdf|name]]", "![[z_media/2026/11/a.png]]"] {
+            assert_eq!(saved_attachment_line(&format!("text\n\n{yes}"), &media).as_deref(), Some(yes), "{yes}");
+        }
+        for no in ["![[Pics/a.png]]", "[[Pics/chat]]", "[[Other/z_media/a.png]]", "[[Pics/chat/a.png]] and [[Other]]", "![[Pics/chat/../../x.png]]", "see [[Pics/chat/a.png]]"] {
+            assert_eq!(saved_attachment_line(&format!("text\n\n{no}"), &media), None, "{no}");
+        }
+        assert_eq!(saved_attachment_line("[[Pics/chat/a.png]]", &MediaFolder::default()), None, "the default folder does not hold it");
     }
 
     // spec: CHAT-438, CHAT-440
@@ -349,23 +382,23 @@ pub(crate) mod tests {
         // what the source knows of an edit: the content, none of the rest
         let mut edited = demo_event("Back from lunch");
         edited.content = Content::Message(Message { kind: MsgKind::Text, body: "Back from lunch, late.\n\nSecond paragraph.".into(), formatted: None, edited: true, attachment: None });
-        let now = refreshed(&old, &edited).unwrap();
+        let now = refreshed(&old, &edited, &MediaFolder::default()).unwrap();
         // the same as the message written again with everything the timeline knows
         let whole = EventItem { content: edited.content.clone(), ..e.clone() };
         assert_eq!(now, body(&whole));
         assert!(now.contains("Back from lunch, late.\n\nSecond paragraph.\n\n*(edited)*\n\nThread: 3 replies"), "{now}");
         // read again: nothing changes
-        assert_eq!(refreshed(&now, &edited).as_deref(), Some(now.as_str()));
+        assert_eq!(refreshed(&now, &edited, &MediaFolder::default()).as_deref(), Some(now.as_str()));
         // a deleted message keeps nothing of the text, the quote or the reactions
         let mut gone = edited.clone();
         gone.content = Content::Redacted;
-        assert_eq!(refreshed(&now, &gone).as_deref(), Some("*Message deleted*"));
+        assert_eq!(refreshed(&now, &gone, &MediaFolder::default()).as_deref(), Some("*Message deleted*"));
         // a message that was not readable is read at last
-        assert!(refreshed("> [!warning] Unable to decrypt: x", &edited).unwrap().starts_with("Back from lunch, late."));
+        assert!(refreshed("> [!warning] Unable to decrypt: x", &edited, &MediaFolder::default()).unwrap().starts_with("Back from lunch, late."));
         // a state line is no message
         let mut state = edited.clone();
         state.content = Content::State("Ben joined".into());
-        assert_eq!(refreshed(&now, &state), None);
+        assert_eq!(refreshed(&now, &state, &MediaFolder::default()), None);
     }
 
     // spec: CHAT-438
@@ -378,7 +411,7 @@ pub(crate) mod tests {
         if let Content::Message(m) = &mut caption.content {
             m.body = "A new caption".into();
         }
-        let now = refreshed(&linked, &caption).unwrap();
+        let now = refreshed(&linked, &caption, &MediaFolder::default()).unwrap();
         assert!(now.contains("A new caption") && now.contains("![[z_media/2026/11/build-graph.png]]") && !now.contains("not saved"), "{now}");
         // a paragraph of the text that only looks like a mark of the archive is text: counts are "Thread: N reply|replies" at the end
         let (lead, core, trail) = split_extras("Hello\n\nReactions: none\n\nThread: lots\n\nThread: 1 reply");
@@ -413,6 +446,27 @@ pub(crate) mod tests {
         assert!(!body(root).contains("in thread"), "the root is not in a thread of its own");
     }
 
+    // spec: ADDON-014
+    #[test]
+    fn addon_014_a_file_in_the_files_folder_of_a_note_of_the_chat_folder_is_a_saved_file_and_nothing_else_is() {
+        let ok = "![[addons/Chat/data/2026/11/Dev 2026-11-27 files/a b.png]]";
+        assert_eq!(saved_link(ok, &MediaFolder::default()), Some(std::path::PathBuf::from("addons/Chat/data/2026/11/Dev 2026-11-27 files/a b.png")));
+        assert_eq!(saved_attachment_line(&format!("text\n\n{ok}"), &MediaFolder::default()).as_deref(), Some(ok));
+        assert!(saved_link("[[z_media/2026/11/a.pdf|a]]", &MediaFolder::default()).is_some(), "an older archive's file is one too");
+        for no in [
+            "[[Notes/Dev.md]]",
+            "[[addons/Chat/data/2026/11/Dev/a.png]]",
+            "[[addons/Chat/data/26/11/Dev files/a.png]]",
+            "[[addons/Chat/data/2026/11/Dev files/../../../../x.png]]",
+            "[[a/data/2026/11/x files/a]] and [[b]]",
+            "[[z_media]]",
+            "see [[z_media/a.png]]",
+            "[[addons/Chat/data/2026/11/x files/a\\b.png]]",
+        ] {
+            assert_eq!(saved_link(no, &MediaFolder::default()), None, "{no}");
+        }
+    }
+
     // spec: CHAT-405
     #[test]
     fn reactions_and_a_thread_are_summarized() {
@@ -430,11 +484,11 @@ pub(crate) mod tests {
         assert_eq!(not, "_Attachment not saved: report.pdf (2 MB)_");
         let saved = message(&e, Some("[[z_media/2026/11/261120_report.pdf]]"), &no_links()).unwrap().body;
         assert_eq!(saved, "[[z_media/2026/11/261120_report.pdf]]");
-        assert_eq!(saved_attachment_line(&saved).as_deref(), Some("[[z_media/2026/11/261120_report.pdf]]"));
-        assert_eq!(saved_attachment_line(&not), None);
+        assert_eq!(saved_attachment_line(&saved, &MediaFolder::default()).as_deref(), Some("[[z_media/2026/11/261120_report.pdf]]"));
+        assert_eq!(saved_attachment_line(&not, &MediaFolder::default()), None);
         let pic = message(&demo_event("build-graph"), Some("![[z_media/2026/11/261120_build-graph.png]]"), &no_links()).unwrap().body;
         assert_eq!(pic, "![[z_media/2026/11/261120_build-graph.png]]", "a picture is embedded, the file's name is no caption");
-        assert_eq!(saved_attachment_line(&pic).as_deref(), Some("![[z_media/2026/11/261120_build-graph.png]]"));
+        assert_eq!(saved_attachment_line(&pic, &MediaFolder::default()).as_deref(), Some("![[z_media/2026/11/261120_build-graph.png]]"));
         // a caption is kept
         let mut cap = demo_event("build-graph");
         if let Content::Message(m) = &mut cap.content {

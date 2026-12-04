@@ -8,7 +8,7 @@
 use super::{Incoming, Place, Source, Target};
 use crate::app::ShaleApp;
 use crate::calendar::store::{CalendarStore, Occ};
-use crate::calendar::time;
+use crate::time;
 use std::time::Duration;
 
 /// A reminder that is due less than this long ago still posts (NOTIF-082).
@@ -72,7 +72,7 @@ pub fn reminders(store: &CalendarStore, now: i64, is_new: impl Fn(&str) -> bool)
             }
             let title = (!event.summary.trim().is_empty()).then(|| event.summary.clone());
             let target = Target::CalendarEvent { source: source.id.clone(), uid: event.uid.clone(), start: occ.start };
-            due.push((at, Incoming { source: Source::Calendar, place: Place { account: None, name: source.name.clone() }, who: None, title, count: 1, target, keys: vec![k] }));
+            due.push((at, Incoming { source: Source::CALENDAR, place: Place { account: None, name: source.name.clone() }, who: None, title, count: 1, target, keys: vec![k] }));
         }
     }
     due.sort_by_key(|(at, _)| *at);
@@ -83,7 +83,7 @@ impl ShaleApp {
     /// Looks for reminders at `now` when the events, the minute or the next due time say so, and
     /// posts them. Returns how long the caller may sleep before looking again.
     pub(crate) fn calendar_notify_check(&mut self, now: i64) -> Option<Duration> {
-        if !Source::Calendar.policy(&self.notify.policy).enabled {
+        if !Source::CALENDAR.policy(&self.notify.policy).enabled {
             // switched on again later: look again at once
             self.notify.calendar_seen = CalendarSeen::default();
             return None;

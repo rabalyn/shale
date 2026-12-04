@@ -16,8 +16,8 @@
 //! stays a text search; a word that is a field, a `-x` or an operator ends the run. A quoted word
 //! (`"AND"`, `"a (b)"`) is text whatever is inside it.
 
-use crate::calendar::time::parse_ymd;
 use crate::search_sources::{Prefixes, Selection};
+use crate::time::parse_ymd;
 use std::ops::Range;
 
 /// A regular expression has at most this many characters (QUERY-042, QUERY-009).
@@ -1239,7 +1239,7 @@ mod tests {
         assert_eq!(cache.parses, 1, "the same text, the same result");
         assert!(cache.get("#a OR (b", p).error().is_some());
         assert_eq!(cache.parses, 2, "a new text is parsed");
-        cache.get("#a OR (b", Prefixes { notes: 'n', ..p });
+        cache.get("#a OR (b", p.with_letter(crate::search_sources::Kind::NOTES, 'n'));
         assert_eq!(cache.parses, 3, "other letters of the prefixes make another reading");
     }
 

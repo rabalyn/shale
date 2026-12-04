@@ -194,7 +194,7 @@ impl Fetch for Http {
             return Err(format!("{url} is not an address of {REGISTRY}"));
         }
         let dir = crate::fsutil::private_temp_root("shale-typst-package").map_err(|e| format!("no temporary folder ({e})"))?;
-        let file = dir.join(format!("{}.tar.gz", &crate::pdf::tex::archive::sha256_hex(url.as_bytes())[..16]));
+        let file = dir.join(format!("{}.tar.gz", &crate::digest::sha256_hex(url.as_bytes())[..16]));
         let done = crate::download::to_file(cancel, &crate::download::Request { url, max_bytes: MAX_ARCHIVE, timeout: std::time::Duration::from_secs(120), allow_http: false, headers: &[] }, &file)
             .and_then(|()| crate::fsutil::read(&file).map_err(|e| e.to_string()));
         let _ = std::fs::remove_file(&file);
@@ -212,7 +212,13 @@ pub fn default_store() -> Store {
 
 /// What the export says of a template whose packages are not installed (TYP-011): where the button is.
 pub fn not_installed(e: &Entry) -> String {
-    format!("The Typst template “{}” is not installed: choose it in the Typst template list of the PDF dialog and press Install (it downloads {} package(s) from packages.typst.org, {}).", e.title, e.packages().count(), e.licence)
+    format!(
+        "The Typst template “{}” is not installed: choose it in the Typst template list of the PDF dialog and press Install, or run `shale typst-template install {}` (it downloads {} package(s) from packages.typst.org, {}).",
+        e.title,
+        e.id,
+        e.packages().count(),
+        e.licence
+    )
 }
 
 /// The folder the installed packages are unpacked into, laid out as the Typst command line does: `preview/<name>/<version>/`.
@@ -266,7 +272,7 @@ impl Store {
     }
 
     fn unpack(&self, p: &PackageRef, bytes: &[u8]) -> Result<(), String> {
-        let sum = crate::pdf::tex::archive::sha256_hex(bytes);
+        let sum = crate::digest::sha256_hex(bytes);
         if sum != p.sha256 {
             return Err(format!("the file has the checksum {sum}, not the pinned {}: nothing was unpacked", p.sha256));
         }
@@ -274,7 +280,7 @@ impl Store {
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).map_err(|e| format!("{} could not be made ({e})", tmp.display()))?;
         let result = (|| {
-            crate::pdf::tex::archive::extract_with(bytes, &tmp, crate::pdf::tex::archive::Limits { total: MAX_ARCHIVE, file: MAX_ARCHIVE })?;
+            crate::pdf::tex::archive::extract_with(bytes, &tmp, crate::pdf::tex::archive::Limits { total: MAX_ARCHIVE, file: MAX_ARCHIVE, entries: crate::pdf::tex::archive::MAX_ENTRIES })?;
             if let Some(plugin) = find_plugin(&tmp) {
                 return Err(format!("it holds the WebAssembly plugin {plugin}, which would run code in Shale: refused"));
             }

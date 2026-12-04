@@ -72,6 +72,14 @@ impl MailView {
             self.top_bar(ui, cfg, &mut actions, &mut rects);
         });
         let mut body = Rect::from_min_max(Pos2::new(full.min.x, bar.max.y), full.max);
+        if self.has_sync_line(cfg) {
+            let strip = Rect::from_min_size(body.min, Vec2::new(body.width(), 24.0));
+            ui.scope_builder(UiBuilder::new().max_rect(strip).layout(Layout::left_to_right(Align::Center)), |ui| {
+                ui.set_clip_rect(strip.intersect(ui.clip_rect()));
+                self.sync_line(ui, cfg);
+            });
+            body.min.y = strip.max.y;
+        }
         if self.prompt.is_some() {
             let strip = Rect::from_min_size(body.min, Vec2::new(body.width(), 34.0));
             ui.scope_builder(UiBuilder::new().max_rect(strip).layout(Layout::left_to_right(Align::Center)), |ui| self.password_strip(ui, cfg, &mut rects));
@@ -92,7 +100,7 @@ impl MailView {
             body.min.y = strip.max.y;
         }
         // a mail that waits in the outbox can still be taken back (MAIL-134)
-        if let Some((_, _, text)) = crate::mail::compose_ui::queued_text(&self.local_items, crate::calendar::time::now()) {
+        if let Some((_, _, text)) = crate::mail::compose_ui::queued_text(&self.local_items, crate::time::now()) {
             let strip = Rect::from_min_size(body.min, Vec2::new(body.width(), 30.0));
             let mut undo = false;
             let undo_tip = self.tip("Take the mail back into the editor", KeyAction::MailUndoSend);
@@ -415,7 +423,17 @@ impl MailView {
         } else if let Some(e) = &self.search_error {
             ui.label(RichText::new(format!("Search failed: {e}")).size(crate::fonts::px(12.0)).color(theme::palette().link_missing));
         }
-        // the state of the syncs
+    }
+
+    /// Whether the line of the sync state has something to say (MAIL-058).
+    fn has_sync_line(&self, cfg: &Config) -> bool {
+        self.orphaned_text(cfg).is_some() || self.pending_text(cfg).is_some() || self.status(cfg).is_some() || self.syncs.values().any(|r| !r.running() && (r.finished.is_some() || !r.errors.is_empty()))
+    }
+
+    /// The state of the syncs: a line of its own under the toolbar, so that it is not pushed out
+    /// of the bar by the search field at the default width with the right sidebar open (#957).
+    fn sync_line(&mut self, ui: &mut Ui, cfg: &Config) {
+        ui.add_space(10.0);
         let mut errs: Vec<String> = vec![];
         let mut added = 0;
         for r in self.syncs.values().filter(|r| !r.running()) {
@@ -631,7 +649,7 @@ impl MailView {
     fn list_pane(&mut self, ui: &mut Ui, cfg: &Config, actions: &mut Vec<MailAction>, rects: &mut Vec<(String, Rect)>) {
         if self.local_view.is_some() {
             let mut out = LocalOut::default();
-            self.local_list(ui, crate::calendar::time::now(), rects, &mut out);
+            self.local_list(ui, crate::time::now(), rects, &mut out);
             self.apply_local_out(out);
             return;
         }
@@ -760,7 +778,7 @@ impl MailView {
         }
         let mut clicked: Option<(usize, bool)> = None;
         let mut menu_at: Option<(usize, Pos2)> = None;
-        let now = crate::calendar::time::now();
+        let now = crate::time::now();
         ui.spacing_mut().item_spacing.y = 0.0;
         let out = area.show_rows(ui, ROW_H, n, |ui, range| {
             self.ensure_rows(range.clone());
@@ -821,7 +839,7 @@ impl MailView {
         match &self.local_view {
             Some(LocalView::Outbox(_)) => {
                 let mut out = LocalOut::default();
-                self.outbox_detail(ui, crate::calendar::time::now(), rects, &mut out);
+                self.outbox_detail(ui, crate::time::now(), rects, &mut out);
                 self.apply_local_out(out);
                 return;
             }

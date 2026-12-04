@@ -94,7 +94,7 @@ impl ShaleApp {
         }
         if changed {
             // the first account brings the Chat icon to the ribbon (CHAT-109)
-            if !self.cfg.chat_accounts.is_empty() && self.side.layout.restore(crate::sidebar::Item::Chat) {
+            if !self.cfg.chat_accounts.is_empty() && self.side.layout.restore(crate::sidebar::Item::CHAT) {
                 self.side.layout.store(&mut self.cfg);
             }
             self.save_config();
@@ -165,8 +165,17 @@ impl ShaleApp {
     /// file only when exactly one file of the vault has that name; with no vault open, none does).
     fn chat_files_env(&mut self) {
         use crate::chat::composer::attach;
-        let private_folders: Vec<String> = crate::site_export::rules::private_folders(&self.vdata.settings.book_folders()).into_iter().map(|(dir, _)| dir).collect();
-        self.chat.files.env = crate::chat::state::files::Env { busy: self.busy.clone(), root: self.vault.as_ref().map(|v| v.root.clone()), check: attach::CheckEnv { private_folders, archive_folder: self.cfg.chat_archive_folder.clone() } };
+        let mut private_folders: Vec<String> = crate::site_export::rules::private_folders(&self.vdata.settings).into_iter().map(|(dir, _)| dir).collect();
+        // the chat folder is below the addons folder (ADDON-002); a vault not moved yet may hold its notes in the folder the setting names as before
+        let old = crate::import::clean_folder(&self.cfg.chat_archive_folder).ok().map(|p| crate::vault::rel_to_string(&p));
+        let archive_folder = match self.vault.as_ref().map(|v| crate::addons::source_path(&v.root, &self.vdata.settings, crate::source_folders::Source::Chat, &self.cfg.chat_archive_folder)) {
+            Some(Ok(p)) => {
+                private_folders.extend(old.filter(|o| !o.is_empty() && *o != crate::vault::rel_to_string(p.as_path())));
+                crate::vault::rel_to_string(p.as_path())
+            }
+            _ => old.unwrap_or_default(),
+        };
+        self.chat.files.env = crate::chat::state::files::Env { busy: self.busy.clone(), root: self.vault.as_ref().map(|v| v.root.clone()), check: attach::CheckEnv { private_folders, archive_folder } };
         let vault = self.vault.as_ref();
         self.chat.composer.refresh_links(&|text| match vault {
             Some(v) => attach::resolve(v, text),
@@ -190,7 +199,7 @@ impl ShaleApp {
         self.chat.demo_incoming = view == "chat-incoming";
         self.cfg.chat_accounts = vec![fake::entry()];
         self.chat.sync_accounts(&self.cfg.chat_accounts);
-        self.side.layout.restore(crate::sidebar::Item::Chat);
+        self.side.layout.restore(crate::sidebar::Item::CHAT);
         let id = fake::entry().id;
         if view == "chat-verify" || view == "chat-recovery" {
             self.chat.open_room(&id, "!design:demo.test");
@@ -208,7 +217,7 @@ impl ShaleApp {
         if view == "chat-edit" || view == "chat-delete" {
             // an own message of the room, edited in the box (CHAT-533) or asked to be deleted (CHAT-534)
             let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
-            let data = fake::FakeData::demo(crate::calendar::time::now());
+            let data = fake::FakeData::demo(crate::time::now());
             let mine = data.events[fake::DEV].iter().find(|e| e.own && matches!(&e.content, crate::chat::Content::Message(m) if m.body == "Back from lunch.")).expect("an own message in the demo room");
             if view == "chat-edit" {
                 self.chat.composer.begin_edit(&chat, crate::chat::composer::edit::EditOf { event: mine.event_id.clone(), original: "Back from lunch.".into() });
@@ -222,7 +231,7 @@ impl ShaleApp {
             // a reply being written to a message of Ben's, under the room's timeline (CHAT-535), or the box of a thread's panel with a
             // reply to the thread's first answer (CHAT-536)
             let chat = ChatRef { account: id.clone(), room: fake::DEV.into() };
-            let data = fake::FakeData::demo(crate::calendar::time::now());
+            let data = fake::FakeData::demo(crate::time::now());
             let said = |e: &&crate::chat::EventItem, start: &str| matches!(&e.content, crate::chat::Content::Message(m) if m.body.starts_with(start));
             let reply_of = |e: &crate::chat::EventItem| match &e.content {
                 crate::chat::Content::Message(m) => crate::chat::composer::reply::ReplyOf { event: e.event_id.clone(), sender: e.sender.name.clone(), preview: crate::chat::composer::reply::first_line(&m.body) },
