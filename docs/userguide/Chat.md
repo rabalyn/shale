@@ -84,7 +84,7 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
   it counts only the messages that name you; a **muted** room has no count at all and shows a crossed-out
   speaker instead. A message that names you has its own look: `@1` in bold and in the warning colour (`4 @1`:
   four unread, one of them names you). The headings of the spaces, of the direct messages and of the other rooms,
-  and the line under the room list ("Ada · Up to date · 7 @2 unread"), add up the rooms by the same rules: a
+  and the line under the room list ("Ada · Up to date · 6 @2 unread"), add up the rooms by the same rules: a
   muted room adds nothing to its space. A new message in a room you have open in a tab is announced by the notification
   center (see [[Notifications]]): the banner, the bell and, when you chose them, a sound and your system's
   notification. It says the room and who wrote, never what they wrote, and a click opens the room scrolled to
