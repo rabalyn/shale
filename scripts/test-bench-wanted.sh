@@ -32,18 +32,35 @@ case_() {
   if [ "$got" = "$want" ]; then echo "ok $N - $want: $*"; else echo "not ok $N - $want expected, got '$got': $*"; FAILED=1; fi
 }
 
+# line_case <wanted> <file> <line>: one commit that appends the line to the file, and the answer for it
+line_case() {
+  local want=$1 f=$2 got
+  mkdir -p "$(dirname "$f")"
+  printf '%s\n' "$3" >> "$f"
+  git add -A && git commit -q -m change
+  got=$(sh scripts/bench-tests-wanted.sh HEAD~1 HEAD)
+  N=$((N + 1))
+  if [ "$got" = "$want" ]; then echo "ok $N - $want: $f gets '$3'"; else echo "not ok $N - $want expected, got '$got': $f gets '$3'"; FAILED=1; fi
+}
+
 case_ yes src/bench/runner.rs
 case_ yes src/bench/sub/deep.rs
-case_ yes src/main.rs
 case_ yes benches/x.rs
 case_ yes scripts/bench.sh
 case_ yes scripts/bench-compare.sh
 case_ yes scripts/bench-tests-wanted.sh
-case_ yes Cargo.toml
-case_ yes Cargo.lock
 case_ yes rust-toolchain.toml
-case_ yes scripts/land.sh
 case_ yes docs/a.md src/bench/mod.rs
+# the files that define the build count only when a changed line names the harness (#1047)
+case_ no Cargo.lock
+line_case no Cargo.toml 'serde = "1"'
+line_case yes Cargo.toml 'bench = []'
+line_case yes Cargo.toml 'Bench-harness = "1"'
+line_case no src/main.rs 'fn other() {}'
+line_case yes src/main.rs 'mod bench;'
+line_case no scripts/land.sh 'echo other'
+line_case yes scripts/land.sh 's "cargo clippy --features bench" true'
+case_ no Cargo.lock docs/a.md
 case_ no src/editor/mod.rs
 case_ no src/mainly.rs
 case_ no src/benchmark_notes.rs

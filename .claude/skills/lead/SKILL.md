@@ -137,7 +137,8 @@ scripts/land.sh dev/<name>
 
 Only one landing at a time, across all sessions (another may be landing: wait for it). A conflict
 means `origin/main` moved: merge it into `dev/<name>` (step 4), check the result and land again. A
-red `main` is fixed first.
+red `main` is fixed first. A landing of the very tree a `--check-only` passed within 12 hours skips the checks (FORGE-034;
+`--recheck` runs them anyway); if `origin/main` moved, the tree differs and everything runs again.
 
 **Several orchestrators.** Each has its own batch and its own `dev/<name>`; nobody lands per part.
 When the owner names one of them the **main orchestrator**, the others do not land: each finishes
