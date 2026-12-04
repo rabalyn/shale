@@ -599,27 +599,29 @@ mod tests {
 
     // spec: DRAW-021, DRAW-008
     #[test]
-    fn an_arrow_label_survives_saving_a_plugin_file() {
-        let mut s = read(PLUGIN_FILE).unwrap();
-        let mut label = s.elements.iter().find(|e| e.text.as_deref() == Some("circle")).unwrap().clone();
-        label.id = "ARRLABL1".into();
-        set_text(&mut label, "flows");
-        label.extra.insert("containerId".into(), serde_json::json!("ARROW001"));
-        let mut arrow = s.elements.iter().find(|e| e.kind == "rectangle").unwrap().clone();
-        arrow.id = "ARROW001".into();
-        arrow.kind = "arrow".into();
-        arrow.points = vec![[0.0, 0.0], [100.0, 0.0]];
-        arrow.extra.insert("boundElements".into(), serde_json::json!([{"id": "ARRLABL1", "type": "text"}]));
-        s.elements.push(arrow);
-        s.elements.push(label);
-        let out = write(PLUGIN_FILE, &s).unwrap();
-        assert!(out.contains("flows ^ARRLABL1\n"));
-        let again = read(&out).unwrap();
-        let t = again.elements.iter().find(|e| e.id == "ARRLABL1").unwrap();
-        assert_eq!(t.text.as_deref(), Some("flows"));
-        assert_eq!(t.extra["containerId"], serde_json::json!("ARROW001"));
-        let a = again.elements.iter().find(|e| e.id == "ARROW001").unwrap();
-        assert!(a.extra["boundElements"].as_array().unwrap().iter().any(|b| b["id"] == "ARRLABL1" && b["type"] == "text"));
+    fn a_line_or_arrow_label_survives_saving_a_plugin_file() {
+        for kind in ["arrow", "line"] {
+            let mut s = read(PLUGIN_FILE).unwrap();
+            let mut label = s.elements.iter().find(|e| e.text.as_deref() == Some("circle")).unwrap().clone();
+            label.id = "ARRLABL1".into();
+            set_text(&mut label, "flows");
+            label.extra.insert("containerId".into(), serde_json::json!("ARROW001"));
+            let mut arrow = s.elements.iter().find(|e| e.kind == "rectangle").unwrap().clone();
+            arrow.id = "ARROW001".into();
+            arrow.kind = kind.into();
+            arrow.points = vec![[0.0, 0.0], [100.0, 0.0]];
+            arrow.extra.insert("boundElements".into(), serde_json::json!([{"id": "ARRLABL1", "type": "text"}]));
+            s.elements.push(arrow);
+            s.elements.push(label);
+            let out = write(PLUGIN_FILE, &s).unwrap();
+            assert!(out.contains("flows ^ARRLABL1\n"), "{kind}");
+            let again = read(&out).unwrap();
+            let t = again.elements.iter().find(|e| e.id == "ARRLABL1").unwrap();
+            assert_eq!(t.text.as_deref(), Some("flows"));
+            assert_eq!(t.extra["containerId"], serde_json::json!("ARROW001"));
+            let a = again.elements.iter().find(|e| e.id == "ARROW001").unwrap();
+            assert!(a.extra["boundElements"].as_array().unwrap().iter().any(|b| b["id"] == "ARRLABL1" && b["type"] == "text"));
+        }
     }
 
     // spec: DRAW-008, DATA-007

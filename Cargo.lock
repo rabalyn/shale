@@ -7241,6 +7241,7 @@ dependencies = [
  "futures-util",
  "hayagriva",
  "hayro 0.9.0",
+ "idna",
  "image",
  "jiff-tzdb",
  "lettre",
