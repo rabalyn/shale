@@ -87,7 +87,7 @@ fn text_of(m: &Message) -> String {
 
 /// "👍 2 (Ada, Ben) · 🎉 1 (Carla)".
 fn reactions_line(e: &EventItem) -> String {
-    let parts: Vec<String> = e.reactions.iter().map(|r| format!("{} {} ({})", r.key, r.senders.len(), inline(&r.senders.join(", ")))).collect();
+    let parts: Vec<String> = e.reactions.iter().map(|r| format!("{} {} ({})", inline(&r.key), r.senders.len(), inline(&r.senders.join(", ")))).collect();
     format!("Reactions: {}", parts.join(" · "))
 }
 
@@ -507,5 +507,25 @@ pub(crate) mod tests {
         let mut e = demo_event("Back from lunch");
         e.sender.name = "Ada *the* [Great]".into();
         assert_eq!(msg(&e).name, "Ada \\*the\\* \\[Great\\]");
+    }
+
+    // spec: SEC-041
+    #[test]
+    fn sec_041_a_message_never_writes_raw_html_a_live_link_or_a_file_address_and_a_less_than_sign_stays() {
+        let evil = "<meta http-equiv=refresh content=0> <script src=/a.js></script> ![[Private/plan]] file:///etc/passwd <!-- c -->";
+        let escaped = evil.replace('<', "&lt;").replace('>', "&gt;");
+        for (plain, formatted) in [(evil.to_string(), None), (String::new(), Some(format!("<p>{escaped} a &lt; b</p>")))] {
+            let mut e = demo_event("Back from lunch");
+            if let Content::Message(m) = &mut e.content {
+                m.body = if plain.is_empty() { "x".into() } else { format!("{plain} a < b") };
+                m.formatted = formatted;
+            }
+            let b = body(&e);
+            for (i, _) in b.match_indices('<') {
+                let tag = b[i + 1..].chars().next().is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'));
+                assert!(!tag || b[..i].ends_with('\\'), "raw HTML in {b}");
+            }
+            assert!(!b.contains("![[") && !b.to_ascii_lowercase().contains("file:/") && b.contains("a < b"), "{b}");
+        }
     }
 }

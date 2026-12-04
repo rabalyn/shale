@@ -196,4 +196,38 @@ proptest! {
             prop_assert!(out.lines().any(|o| o == line.trim_end()), "{line:?} lost in {out:?}");
         }
     }
+
+    // spec: SEC-041
+    #[test]
+    fn sec_041_any_plain_text_gives_inert_markdown_that_converts_to_itself(text in "[ a-z<>/!?\\[\\]:\r\n-]{0,80}") {
+        let out = text_to_markdown(&text);
+        assert_inert(&out, true);
+        prop_assert_eq!(text_to_markdown(&out), out.clone());
+    }
+}
+
+/// What no Markdown reader may turn into a link, an embed or raw HTML (`files`: also no `file:` text).
+fn assert_inert(out: &str, files: bool) {
+    let lower = out.to_ascii_lowercase();
+    assert!(!files || !(lower.contains("file:/") || lower.contains("file:\\")), "a live file address in {out:?}");
+    for (i, _) in out.match_indices("[[") {
+        assert!(out[..i].ends_with('\\'), "a live `[[` in {out:?}");
+    }
+    for (i, _) in out.match_indices('<') {
+        let next = out[i + 1..].chars().next();
+        let tag = next.is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'));
+        assert!(!tag || out[..i].ends_with('\\'), "a raw HTML tag in {out:?}");
+    }
+}
+
+// spec: SEC-041
+#[test]
+fn sec_041_plain_text_and_html_bodies_both_give_inert_markdown_and_normal_text_stays() {
+    let evil = "![[Private/plan]] [[Other]] [x](file:///etc/passwd) <meta http-equiv=refresh content=0> <script src=/a.js></script> &lt;b&gt; <!-- c -->";
+    assert_inert(&body_to_markdown(evil, "text/plain", &[]).text, true);
+    let escaped = evil.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    assert_inert(&body_to_markdown(&escaped, "text/html", &[]).text, false);
+    assert_inert(&body_to_markdown(&format!("<p>{}</p>", evil.replace('<', "&lt;")), "text/html", &[]).text, false);
+    let text = "a < b and 3 > 2, mail Max <max@kunde.de> or see <https://x.example>";
+    assert_eq!(text_to_markdown(text), text);
 }
