@@ -12,7 +12,9 @@
 use crate::extension::accounts::Account;
 use crate::extension::host::Requester;
 use serde_json::to_value;
-use shale_source_protocol::{methods, NeedsConfirm, SyncParams, SyncResult, TaskCancel};
+use shale_source_protocol::{methods, AccountRecord, NeedsConfirm, SyncCounts, SyncParams, SyncResult, TaskCancel};
+#[cfg(test)]
+use shale_source_protocol::{UsagePrune, UsagePruned};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -59,37 +61,82 @@ impl Outcome {
     }
 }
 
-/// What the run says about the vault it is for, when the add-on negotiated what carries it (the step that serves `vault-state`
-/// and `vault-layout` fills these: an opaque vault id, never a path, EXT-103, and the time zone as a POSIX TZ rule, EXT-099).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// What the run says about the vault and the account it is for (EXT-099, EXT-103, EXT-104): an opaque vault id, never a path, and the
+/// computer's time zone as a POSIX TZ rule (`app/target.rs` makes both), the account's record (the host's fields and the schema's
+/// values, never a secret) and the horizon of the fetch in months (ZAM-049).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Target {
     pub vault: Option<String>,
     pub time_zone: Option<String>,
+    pub record: Option<AccountRecord>,
+    pub horizon_months: Option<u32>,
 }
 
 /// A run that ended, as the window takes it in.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct Done {
     pub addon: String,
     pub account: String,
     pub outcome: Outcome,
+    /// What the run did, when the add-on said (ZAM-035).
+    pub counts: Option<SyncCounts>,
 }
+
+/// How a run ended and what it counted.
+type Finished = (Outcome, Option<SyncCounts>);
 
 struct Run {
     cancel: Arc<AtomicBool>,
-    rx: Receiver<Outcome>,
+    rx: Receiver<Finished>,
+}
+
+/// The counts of a run in one line for the account's row, as the line of ZAM-035 has always been (`7 new, 0 changed, ...`).
+/// `conflicts` and `logos` are what the host counted when it wrote the notes (EXT-098, EXT-101) and are added to the add-on's.
+pub fn counts_line(c: &SyncCounts, conflicts: u32, logos: u32) -> String {
+    let mut parts = vec![format!("{} new", c.new), format!("{} changed", c.changed), format!("{} unchanged", c.unchanged)];
+    let mut more = |n: u32, what: &str| {
+        if n > 0 {
+            parts.push(format!("{n} {what}"));
+        }
+    };
+    more(c.files, "files");
+    more(c.too_big, "files too big");
+    more(logos, "repeated logos left out");
+    more(c.gone, "gone");
+    more(c.skipped, "skipped (older than the limit, or removed by the retention)");
+    more(c.conflicts + conflicts, "conflict copies");
+    more(c.failed, "failed");
+    let mut line = parts.join(", ");
+    if !c.lacked.is_empty() {
+        line.push_str(&format!(". The token could not read: {}", c.lacked.join(", ")));
+    }
+    line
 }
 
 /// The runs of the accounts of every add-on and what they found.
 #[derive(Default)]
 pub struct Scheduler {
     runs: HashMap<Key, Run>,
-    /// the result of the last run of each account in this session
-    last: HashMap<Key, Outcome>,
+    /// the result of the last run of each account in this session, and what it counted
+    last: HashMap<Key, Finished>,
+    /// what the host counted while it wrote the notes of the account's last run: conflict copies and repeated logos left out
+    written: HashMap<Key, (u32, u32)>,
     /// the runs that wait for a yes
     pub(super) asks: BTreeMap<Key, NeedsConfirm>,
     /// when each account started in each vault, for the interval
     started: HashMap<(PathBuf, Key), Instant>,
+    /// the retentions that run (`usage/prune`, EXT-102): one per account, never together with a sync of it (ZAM-049)
+    prunes: HashMap<Key, Receiver<Result<u64, String>>>,
+}
+
+/// A retention run that ended.
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct PruneDone {
+    pub addon: String,
+    pub account: String,
+    /// How many notes the add-on retired, or why it stopped.
+    pub result: Result<u64, String>,
 }
 
 fn key(addon: &str, account: &str) -> Key {
@@ -97,10 +144,11 @@ fn key(addon: &str, account: &str) -> Key {
 }
 
 /// One run: `sync` until the add-on has no more (`more`), asking `tasks/cancel` once when Cancel was pressed.
-fn work(requester: &Requester, mut params: SyncParams, cancel: &AtomicBool) -> Outcome {
+fn work(requester: &Requester, mut params: SyncParams, cancel: &AtomicBool) -> Finished {
     let mut cancel_sent = false;
+    let mut counts: Option<SyncCounts> = None;
     for _ in 0..MAX_ROUNDS {
-        let Ok(value) = to_value(&params) else { return Outcome::Failed("the sync request could not be made".into()) };
+        let Ok(value) = to_value(&params) else { return (Outcome::Failed("the sync request could not be made".into()), None) };
         let pending = requester.request(methods::SYNC, value);
         let answer = loop {
             if cancel.load(Ordering::SeqCst) && !cancel_sent {
@@ -116,22 +164,27 @@ fn work(requester: &Requester, mut params: SyncParams, cancel: &AtomicBool) -> O
         let result: SyncResult = match answer {
             Ok(v) => match serde_json::from_value(v) {
                 Ok(r) => r,
-                Err(e) => return Outcome::Failed(format!("the add-on's answer to the sync is not a result: {e}")),
+                Err(e) => return (Outcome::Failed(format!("the add-on's answer to the sync is not a result: {e}")), None),
             },
-            Err(e) => return if cancel.load(Ordering::SeqCst) { Outcome::Cancelled } else { Outcome::Failed(e.message) },
+            // (a run that failed says what it did in the error's data, ZAM-035)
+            Err(e) => {
+                let failed_counts = e.data.and_then(|d| serde_json::from_value::<SyncCounts>(d).ok());
+                return (if cancel.load(Ordering::SeqCst) { Outcome::Cancelled } else { Outcome::Failed(e.message) }, failed_counts.or(counts));
+            }
         };
         if let Some(n) = result.needs_confirm.filter(|_| !params.confirmed) {
-            return Outcome::NeedsConfirm(n);
+            return (Outcome::NeedsConfirm(n), None);
         }
+        counts = result.counts.or(counts);
         if cancel.load(Ordering::SeqCst) {
-            return Outcome::Cancelled;
+            return (Outcome::Cancelled, counts);
         }
         if !result.more {
-            return Outcome::Done;
+            return (Outcome::Done, counts);
         }
         params.token = None;
     }
-    Outcome::Failed("the add-on kept asking for more".into())
+    (Outcome::Failed("the add-on kept asking for more".into()), counts)
 }
 
 impl Scheduler {
@@ -147,7 +200,25 @@ impl Scheduler {
 
     /// The result of the last run of the account in this session, if there was one.
     pub fn last(&self, addon: &str, account: &str) -> Option<&Outcome> {
-        self.last.get(&key(addon, account))
+        self.last.get(&key(addon, account)).map(|(o, _)| o)
+    }
+
+    /// The last result of the account in words, with what the run counted (ZAM-035): `The last sync finished: 7 new, ...`.
+    pub fn last_text(&self, addon: &str, account: &str) -> Option<String> {
+        let (outcome, counts) = self.last.get(&key(addon, account))?;
+        let (conflicts, logos) = self.written.get(&key(addon, account)).copied().unwrap_or_default();
+        Some(match counts {
+            Some(c) => format!("{}. {}", outcome.text().trim_end_matches('.'), counts_line(c, conflicts, logos)),
+            None => outcome.text(),
+        })
+    }
+
+    /// The host wrote notes of the account's run: `conflicts` copies of notes the person had edited and `logos` repeated files left
+    /// out (EXT-098, EXT-101) are added to what the run counted.
+    pub fn wrote(&mut self, addon: &str, account: &str, conflicts: u32, logos: u32) {
+        let w = self.written.entry(key(addon, account)).or_default();
+        w.0 += conflicts;
+        w.1 += logos;
     }
 
     /// The question of a run that waits for the person's yes (EXT-105).
@@ -181,21 +252,83 @@ impl Scheduler {
         if self.runs.contains_key(&k) {
             return Err("a sync of this account is running already".to_string());
         }
+        if self.prunes.contains_key(&k) {
+            return Err("the retention of this account's notes is running: a sync waits for it (ZAM-049)".to_string());
+        }
         self.asks.remove(&k);
+        self.written.remove(&k);
         self.started.insert((vault.to_path_buf(), k.clone()), Instant::now());
-        let params = SyncParams { account: account.to_string(), collection: COLLECTION.to_string(), token: None, vault: target.vault.clone(), time_zone: target.time_zone.clone(), confirmed };
+        let params = SyncParams {
+            account: account.to_string(),
+            collection: COLLECTION.to_string(),
+            token: None,
+            vault: target.vault.clone(),
+            time_zone: target.time_zone.clone(),
+            confirmed,
+            record: target.record.clone(),
+            horizon_months: target.horizon_months,
+        };
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
         let (tx, rx) = std::sync::mpsc::channel();
         crate::jobs::run(
             move || work(&requester, params, &flag),
             move |r| {
-                let _ = tx.send(r.unwrap_or_else(Outcome::Failed));
+                let _ = tx.send(r.unwrap_or_else(|why| (Outcome::Failed(why), None)));
                 notify();
             },
         );
         self.runs.insert(k, Run { cancel, rx });
         Ok(())
+    }
+
+    /// Starts the retention of an account: one `usage/prune` that the add-on answers when it has retired what is old (EXT-102). It never
+    /// runs together with a sync of the account (EXT-105, ZAM-049): an error says why not. The sync waits for it in the same way.
+    /// Built for tests only until the data usage's prune of an add-on cache calls it (the app switch, USE-029).
+    #[cfg(test)]
+    pub fn prune(&mut self, requester: Requester, addon: &str, params: UsagePrune, notify: impl FnOnce() + Send + 'static) -> Result<(), String> {
+        let account = params.account.clone().ok_or("the retention names no account")?;
+        let k = key(addon, &account);
+        if self.runs.contains_key(&k) || self.asks.contains_key(&k) {
+            return Err("a sync of this account is running: the retention waits for it (ZAM-049)".to_string());
+        }
+        if self.prunes.contains_key(&k) {
+            return Err("the retention of this account is running already".to_string());
+        }
+        let value = to_value(&params).map_err(|e| e.to_string())?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::jobs::run(
+            move || {
+                let pending = requester.request(methods::USAGE_PRUNE, value);
+                loop {
+                    if let Some(answer) = pending.wait(SLICE) {
+                        break answer.map_err(|e| e.message).and_then(|v| serde_json::from_value::<UsagePruned>(v).map(|p| p.retired).map_err(|e| e.to_string()));
+                    }
+                }
+            },
+            move |r| {
+                let _ = tx.send(r.and_then(|r| r));
+                notify();
+            },
+        );
+        self.prunes.insert(k, rx);
+        Ok(())
+    }
+
+    /// The retentions that ended.
+    #[cfg(test)]
+    pub fn poll_prunes(&mut self) -> Vec<PruneDone> {
+        let mut done = Vec::new();
+        for k in self.prunes.keys().cloned().collect::<Vec<_>>() {
+            let result = match self.prunes.get(&k).map(|r| r.try_recv()) {
+                Some(Err(TryRecvError::Empty)) | None => continue,
+                Some(Ok(r)) => r,
+                Some(Err(TryRecvError::Disconnected)) => Err("the retention stopped without a result".to_string()),
+            };
+            self.prunes.remove(&k);
+            done.push(PruneDone { addon: k.0, account: k.1, result });
+        }
+        done
     }
 
     /// Asks the run of the account to stop (Cancel on the account; the busy list's Cancel reaches the add-on the same way).
@@ -216,10 +349,10 @@ impl Scheduler {
         let mut done = Vec::new();
         let keys: Vec<Key> = self.runs.keys().cloned().collect();
         for k in keys {
-            let got = match self.runs.get(&k).map(|r| r.rx.try_recv()) {
+            let (got, counts) = match self.runs.get(&k).map(|r| r.rx.try_recv()) {
                 Some(Err(TryRecvError::Empty)) | None => continue,
-                Some(Ok(outcome)) => outcome,
-                Some(Err(TryRecvError::Disconnected)) => Outcome::Failed("the sync stopped without a result".to_string()),
+                Some(Ok(finished)) => finished,
+                Some(Err(TryRecvError::Disconnected)) => (Outcome::Failed("the sync stopped without a result".to_string()), None),
             };
             self.runs.remove(&k);
             match &got {
@@ -230,8 +363,8 @@ impl Scheduler {
                     self.asks.remove(&k);
                 }
             }
-            self.last.insert(k.clone(), got.clone());
-            done.push(Done { addon: k.0, account: k.1, outcome: got });
+            self.last.insert(k.clone(), (got.clone(), counts.clone()));
+            done.push(Done { addon: k.0, account: k.1, outcome: got, counts });
         }
         done
     }
@@ -241,6 +374,7 @@ impl Scheduler {
         let k = key(addon, account);
         self.cancel(addon, account);
         self.last.remove(&k);
+        self.written.remove(&k);
         self.asks.remove(&k);
         self.started.retain(|(_, a), _| *a != k);
     }

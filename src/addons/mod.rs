@@ -15,14 +15,10 @@
 //! The list of the source folders of a vault (ADDON-019) is [`crate::source_folders`].
 
 pub mod layout;
-// the generic services for an add-on's layout notes and the one removal path of an add-on's notes (EXT-095 to EXT-103) are live
-// with the first add-on that writes notes (#1020), so they are built for the tests until then
-#[cfg(test)]
 pub mod layout_note;
 pub mod migrate;
 pub mod moved_out;
 pub mod path;
-#[cfg(test)]
 pub mod retire;
 pub mod setting;
 pub mod shared;

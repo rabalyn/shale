@@ -9,6 +9,7 @@ use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{VaultState, VaultStateValue};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The per-vault state of one add-on.
@@ -17,6 +18,9 @@ pub struct StateService {
     id: String,
     /// One read-change-write at a time: two requests of the add-on never lose each other's value.
     gate: Mutex<()>,
+    /// Set when a value was written, so the window reads the vault's settings again (it holds a copy that would otherwise write the
+    /// old values back with its own next change).
+    changed: Option<Arc<AtomicBool>>,
 }
 
 /// The settings key that holds the add-ons' values.
@@ -24,7 +28,12 @@ const KEY: &str = "addons";
 
 impl StateService {
     pub fn new(root: &std::path::Path, id: &str) -> Arc<StateService> {
-        Arc::new(StateService { root: root.to_path_buf(), id: id.to_string(), gate: Mutex::new(()) })
+        Arc::new(StateService { root: root.to_path_buf(), id: id.to_string(), gate: Mutex::new(()), changed: None })
+    }
+
+    /// [`StateService::new`] that sets `changed` whenever it wrote a value.
+    pub fn with_flag(root: &std::path::Path, id: &str, changed: Arc<AtomicBool>) -> Arc<StateService> {
+        Arc::new(StateService { root: root.to_path_buf(), id: id.to_string(), gate: Mutex::new(()), changed: Some(changed) })
     }
 
     /// The function a [`Dispatch`](super::Dispatch) routes `vault/state` to.
@@ -51,6 +60,9 @@ impl StateService {
                 let mine = all.as_object_mut().ok_or_else(|| RpcError::new(INTERNAL_ERROR, "addons in the vault's settings is not a table"))?.entry(self.id.clone()).or_insert_with(|| Value::Object(Map::new()));
                 mine.as_object_mut().ok_or_else(|| RpcError::new(INTERNAL_ERROR, "the settings of this add-on are not a table"))?.insert(key, value);
                 data.save().map_err(|e| RpcError::new(INTERNAL_ERROR, e))?;
+                if let Some(flag) = &self.changed {
+                    flag.store(true, Ordering::SeqCst);
+                }
                 Ok(VaultStateValue::default())
             }
             VaultState::Unknown => Err(RpcError::new(INVALID_PARAMS, "not an operation of this protocol version")),
@@ -127,6 +139,18 @@ mod tests {
 
     fn service_value(d: &test_dir::TestDir) -> Option<Value> {
         StateService::new(d, "zammad").handle(&json!({"op": "get", "key": "k"})).unwrap().value
+    }
+
+    // spec: EXT-103
+    #[test]
+    fn ext_103_a_value_that_was_written_sets_the_flag_the_window_reads_the_settings_again_by() {
+        let d = test_dir::TestDir::new("ext-state-flag");
+        let flag = Arc::new(AtomicBool::new(false));
+        let s = StateService::with_flag(&d, "zammad", Arc::clone(&flag));
+        s.handle(&json!({"op": "get", "key": "k"})).unwrap();
+        assert!(!flag.load(Ordering::SeqCst), "a read changes nothing");
+        s.handle(&json!({"op": "set", "key": "k", "value": 1})).unwrap();
+        assert!(flag.load(Ordering::SeqCst));
     }
 
     // spec: EXT-103

@@ -72,6 +72,17 @@ pub fn identity_of_proposal(layout: &NoteLayout, proposal: &LayoutProposal) -> O
     layout.identity_keys.iter().map(|k| proposal.keys.iter().find(|x| &x.key == k).and_then(|x| super::scalar::identity_text(&x.value))).collect()
 }
 
+/// The identity of an item that is named by its account and id only, as a part after the first of a note names it (EXT-096): the
+/// account and the id in the order of the layout's identity keys (the first names the account, the last the item; with one key
+/// only the item). `None` for a layout with more keys, which cannot be asked for by account and id.
+pub fn identity_of_ids(layout: &NoteLayout, account: &str, id: &str) -> Option<Vec<String>> {
+    match layout.identity_keys.len() {
+        1 => Some(vec![id.to_string()]),
+        2 => Some(vec![account.to_string(), id.to_string()]),
+        _ => None,
+    }
+}
+
 /// The notes of an account by their identity.
 #[derive(Debug, Default)]
 pub struct Index {

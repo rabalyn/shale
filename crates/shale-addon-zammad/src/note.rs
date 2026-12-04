@@ -312,6 +312,9 @@ fn keys(t: &TicketIn, authors: Option<&[String]>) -> Vec<LayoutKey> {
     out.push(text("created", &time("created_at")));
     out.push(text("updated", &time("updated_at")));
     out.push(text("closed", &time("close_at")));
+    // the count of the sections is the host's (EXT-097 d): the key only says where it stands, as it always stood, between the
+    // dates and the queries; the number here is replaced by the host's count of the owned sections
+    out.push(key("articles", KeyValue::Number(0.into())));
     out.push(key("zammad-queries", KeyValue::List(t.queries.to_vec())));
     out.push(text("zammad-updated-at", &tk.updated_at));
     out

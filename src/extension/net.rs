@@ -93,8 +93,6 @@ impl NetService {
         NetService::default()
     }
 
-    /// Built for tests only until the host serves `to_blob` in the app.
-    #[cfg(test)]
     /// The spool that the body of a request with `to_blob` goes into, and the cap of such a body (EXT-101); without it a
     /// request with `to_blob` is refused.
     pub fn set_spool(&self, spool: Arc<Spool>, max_bytes: u64) {

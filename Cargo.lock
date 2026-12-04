@@ -7271,6 +7271,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "shale-addon-zammad",
  "shale-source-protocol",
  "skrifa 0.49.0",
  "symphonia",

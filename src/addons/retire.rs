@@ -192,7 +192,7 @@ impl Retirer {
                 let mut existing = Existing::parse(&self.layout, &text).ok_or_else(|| format!("{} has no front matter", note.display()))?;
                 anonymize(&self.layout, &mut existing, &r.replace_pairs);
                 let parts = LayoutProposal { files: vec![], too_big: vec![], ..parts.clone() };
-                let merged = merge(&self.layout, &parts, Some(&existing), &Resolved::default(), &Options { replace: Some(crate::today::today_string()) });
+                let merged = merge(&self.layout, &parts, Some(&existing), &Resolved::default(), &Options { replace: Some(crate::today::today_string()), ..Options::default() });
                 let rel = note.strip_prefix(&self.root).map_err(|_| format!("{} is not in the vault", note.display()))?.to_path_buf();
                 self.vault()?.edit_note(&rel, |_| Some(merged.text.clone())).map_err(|e| format!("could not write {}: {e}", rel.display()))?;
                 for d in &dirs {
@@ -340,7 +340,7 @@ mod tests {
         let note = "---\ntype: zammad-ticket\nzammad-id: 1\ncustomer: Max Mustermann\nrating: Max Mustermann liked it\nzammad-hash: abc\n---\n\n# Max Mustermann has a problem\n\n## 1. Max Mustermann, 2026-10-14 08:00, mail\n\n```zammad-article\nid: 11\nfrom: Max Mustermann <max@kunde.de>\nattachments: [plan.pdf, \"b c.png\"]\n```\n\nHello from max@kunde.de\n\n- [[addons/Zammad/data/2026/10/2026 files/11-plan.pdf]]\n- ![[addons/shared/data/2026/12/abc.png]]\n- [[z_media/2026/10/other.pdf|plan.pdf]]\n- [[Notes/keep.md]]\n\n## My notes\nMax Mustermann called; see [[Max Mustermann]] and ![[addons/Zammad/data/2026/10/2026 files/x.png]]\n";
         let mut e = Existing::parse(&layout, note).unwrap();
         anonymize(&layout, &mut e, &[pair("Max Mustermann", "Person-1a2b3c"), pair("max@kunde.de", "Person-9f9f9f"), pair("Max", "Person-aaaaaa")]);
-        let merged = merge(&layout, &LayoutProposal::default(), Some(&e), &Resolved::default(), &Options { replace: Some("2026-12-04".into()) }).text;
+        let merged = merge(&layout, &LayoutProposal::default(), Some(&e), &Resolved::default(), &Options { replace: Some("2026-12-04".into()), ..Options::default() }).text;
         assert!(merged.contains("customer: Person-1a2b3c\n") && merged.contains("rating: Person-1a2b3c liked it\n"), "{merged}");
         assert!(merged.contains("from: Person-1a2b3c <Person-9f9f9f>\n") && !merged.contains("attachments:"), "{merged}");
         assert!(merged.contains("Hello from Person-9f9f9f\n\n- (file removed)\n- (file removed)\n- (file removed)\n- [[Notes/keep.md]]\n"), "{merged}");

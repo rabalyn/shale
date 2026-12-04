@@ -5,18 +5,26 @@
 //! `route_feature`. The service reads and moves files on the thread of the host's handler and answers when it is done, so
 //! the add-on knows whether the note was found; the add-on's retention runs on its own thread.
 
+use super::folders::AccountFolders;
 use crate::addons::retire::Retirer;
 use serde_json::Value;
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{NoteLayout, VaultList, VaultListed, VaultRetire, VaultRetired};
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// The notes of one add-on in one vault.
+/// The notes of one add-on in one vault: each account's notes are below that account's own folder (ZAM-045, EXT-099), so the
+/// list and the retirement of an account look there and nowhere else.
 pub struct VaultService {
-    /// One retirement at a time: the link index of the vault it keeps is not shared.
-    retirer: Mutex<Retirer>,
+    root: PathBuf,
+    /// The vault's addons folder setting; the folder of an account is checked against it each time (ADDON-006).
+    addons_folder: String,
+    folders: Arc<AccountFolders>,
+    layout: NoteLayout,
+    /// One retirer per folder, one retirement at a time: the link index of the vault it keeps is not shared.
+    retirers: Mutex<HashMap<String, Retirer>>,
 }
 
 fn invalid(why: impl Into<String>) -> RpcError {
@@ -28,9 +36,17 @@ fn failed(why: impl Into<String>) -> RpcError {
 }
 
 impl VaultService {
-    /// `addons_folder` is the vault's addons folder setting and `folder` the add-on's folder below it (EXT-038).
-    pub fn new(root: &Path, addons_folder: &str, folder: &str, layout: NoteLayout) -> Arc<VaultService> {
-        Arc::new(VaultService { retirer: Mutex::new(Retirer::new(root, addons_folder, folder, layout)) })
+    /// `addons_folder` is the vault's addons folder setting and `folders` the folders of the accounts below it (EXT-038).
+    pub fn new(root: &Path, addons_folder: &str, folders: Arc<AccountFolders>, layout: NoteLayout) -> Arc<VaultService> {
+        Arc::new(VaultService { root: root.to_path_buf(), addons_folder: addons_folder.to_string(), folders, layout, retirers: Mutex::new(HashMap::new()) })
+    }
+
+    /// Runs `f` with the retirer of the folder of `account`'s notes.
+    fn with_retirer<T>(&self, account: &str, f: impl FnOnce(&mut Retirer) -> T) -> T {
+        let folder = self.folders.of(account);
+        let mut retirers = self.retirers.lock().unwrap_or_else(|e| e.into_inner());
+        let retirer = retirers.entry(folder.clone()).or_insert_with(|| Retirer::new(&self.root, &self.addons_folder, &folder, self.layout.clone()));
+        f(retirer)
     }
 
     /// The function a [`Dispatch`](super::Dispatch) routes `vault/list` to.
@@ -48,15 +64,13 @@ impl VaultService {
     pub fn list(&self, params: &Value) -> Result<VaultListed, RpcError> {
         let l: VaultList = serde_json::from_value(params.clone()).map_err(|e| invalid(e.to_string()))?;
         l.validate().map_err(|e| invalid(e.to_string()))?;
-        let retirer = self.retirer.lock().unwrap_or_else(|e| e.into_inner());
-        retirer.list(&l).map_err(failed)
+        self.with_retirer(&l.account, |r| r.list(&l)).map_err(failed)
     }
 
     pub fn retire(&self, params: &Value) -> Result<VaultRetired, RpcError> {
         let r: VaultRetire = serde_json::from_value(params.clone()).map_err(|e| invalid(e.to_string()))?;
         r.validate().map_err(|e| invalid(e.to_string()))?;
-        let mut retirer = self.retirer.lock().unwrap_or_else(|e| e.into_inner());
-        retirer.retire(&r).map_err(failed)
+        self.with_retirer(&r.account, |ret| ret.retire(&r)).map_err(failed)
     }
 }
 
@@ -71,7 +85,7 @@ mod tests {
 
     fn service(tag: &str) -> (Arc<VaultService>, test_dir::TestDir) {
         let d = test_dir::TestDir::new(&format!("ext-vault-service-{tag}"));
-        (VaultService::new(&d, "addons", "Zammad", zammad_layout()), d)
+        (VaultService::new(&d, "addons", AccountFolders::new("Zammad"), zammad_layout()), d)
     }
 
     // spec: EXT-102

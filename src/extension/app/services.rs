@@ -1,0 +1,231 @@
+//! The services a started add-on is served (EXT-055, EXT-057, EXT-101 to EXT-103, #1020): one [`Services`] per started add-on, the
+//! [`ServiceHandler`] of its host. It routes `vault/propose` (the proposals wait for the UI thread that owns the vault, which
+//! writes them with [`Services::apply`]), `vault/list` and `vault/retire` (the add-on's own notes, below each account's own folder)
+//! and `vault/state` (small per-vault values), each only to an add-on that negotiated the feature of the method (EXT-094). The
+//! files of a proposal come through the add-on's own connection into the host's spool (`http/request` with `to_blob`).
+//!
+//! What the services need of the open vault (its folder, the addons folder setting) is bound when a vault is open
+//! ([`Services::bind`], every frame, changing nothing while the vault stays) and dropped when none is: an add-on asks for a service
+//! with no vault open gets an error, and a proposal that waited for a vault that is closed now is dropped with it.
+
+use super::page::name_of;
+use crate::addons::layout_note::files::Fetch;
+use crate::extension::net::NetService;
+use crate::extension::services::folders::AccountFolders;
+use crate::extension::services::net::NetFetch;
+use crate::extension::services::propose::{Grant, Outcome, Propose};
+use crate::extension::services::spool::Spool;
+use crate::extension::services::state::StateService;
+use crate::extension::services::vault::VaultService;
+use crate::extension::services::{Dispatch, ServiceHandler};
+use crate::vault::Vault;
+use serde_json::Value;
+use shale_source_protocol::framing::{Request, RpcError, INTERNAL_ERROR};
+use shale_source_protocol::{feature, methods, Manifest, NoteLayout};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// The most bytes of one file of a proposal (EXT-101): a file over it is refused, whatever the account's own cap says (the add-on
+/// sends a file over the account's cap as a `too_big` entry with no request).
+pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What is bound while a vault is open.
+struct Bound {
+    root: PathBuf,
+    addons_folder: String,
+    dispatch: Arc<Dispatch>,
+    propose: Option<Arc<Propose>>,
+}
+
+/// The services of one started add-on.
+pub struct Services {
+    id: String,
+    /// The manifest's `note_layout`: an add-on that declares one proposes layout notes and lists and retires them (EXT-095, EXT-102).
+    layout: Option<NoteLayout>,
+    folders: Arc<AccountFolders>,
+    net: Arc<NetService>,
+    spool: Arc<Spool>,
+    /// Set when the add-on wrote a value of `vault/state`: the window reads the vault's settings again.
+    changed: Arc<AtomicBool>,
+    bound: Mutex<Option<Bound>>,
+}
+
+impl Services {
+    /// The services of add-on `id`. `net` is its connection service, whose `to_blob` answers go into `spool` (EXT-101).
+    pub fn new(id: &str, manifest: Option<&Manifest>, net: Arc<NetService>, spool: Arc<Spool>) -> Arc<Services> {
+        net.set_spool(Arc::clone(&spool), MAX_FILE_BYTES);
+        Arc::new(Services { id: id.to_string(), layout: manifest.and_then(|m| m.note_layout.clone()), folders: AccountFolders::new(&name_of(id)), net, spool, changed: Arc::new(AtomicBool::new(false)), bound: Mutex::new(None) })
+    }
+
+    /// The features of protocol 1.1 the host serves this add-on beyond the accounts' (EXT-094, EXT-101 to EXT-103): the add-on's `hello`
+    /// lists them too to use them.
+    pub fn features(&self) -> Vec<&'static str> {
+        let mut features = vec![feature::VAULT_STATE, feature::HTTP_BLOB];
+        if self.layout.is_some() {
+            features.extend([feature::VAULT_LAYOUT, feature::VAULT_RETIRE]);
+        }
+        features
+    }
+
+    /// The folders of the accounts' notes, by account id, as their records name them (an empty one: the add-on's own, EXT-038).
+    pub fn set_account_folders(&self, folders: HashMap<String, String>) {
+        self.folders.set(folders);
+    }
+
+    /// Binds the services to the open vault at `root` with its addons folder setting, or to none. Nothing changes while the vault and
+    /// the setting stay the same.
+    pub fn bind(&self, root: Option<&Path>, addons_folder: &str) {
+        let mut bound = lock(&self.bound);
+        let Some(root) = root else {
+            *bound = None;
+            return;
+        };
+        if bound.as_ref().is_some_and(|b| b.root == root && b.addons_folder == addons_folder) {
+            return;
+        }
+        *bound = Some(self.make(root, addons_folder));
+    }
+
+    fn make(&self, root: &Path, addons_folder: &str) -> Bound {
+        let fetch: Arc<dyn Fetch> = Arc::new(NetFetch { net: Arc::clone(&self.net), spool: Arc::clone(&self.spool) });
+        let propose = match Propose::build(&self.id, Arc::clone(&self.folders), self.layout.clone().map(|l| (l, Some(fetch), MAX_FILE_BYTES))) {
+            Ok(p) => Some(p),
+            Err(why) => {
+                tracing::warn!("the add-on {} cannot propose notes: {why}", self.id);
+                None
+            }
+        };
+        let mut dispatch = Dispatch::new().route_feature(methods::VAULT_STATE, feature::VAULT_STATE, StateService::with_flag(root, &self.id, Arc::clone(&self.changed)).route());
+        if let Some(p) = &propose {
+            dispatch = dispatch.route(methods::VAULT_PROPOSE, p.route()).gate_param(methods::VAULT_PROPOSE, "layout", feature::VAULT_LAYOUT);
+        }
+        if let Some(layout) = &self.layout {
+            let vault = VaultService::new(root, addons_folder, Arc::clone(&self.folders), layout.clone());
+            dispatch = dispatch.route_feature(methods::VAULT_LIST, feature::VAULT_RETIRE, vault.route_list()).route_feature(methods::VAULT_RETIRE, feature::VAULT_RETIRE, vault.route_retire());
+        }
+        Bound { root: root.to_path_buf(), addons_folder: addons_folder.to_string(), dispatch: Arc::new(dispatch), propose }
+    }
+
+    /// Writes the proposals that wait, on the thread that owns `vault` (EXT-057): what `grant` allows. Nothing is written while the
+    /// services are not bound to this vault. The outcomes say what became of each (EXT-098, EXT-101).
+    pub fn apply(&self, vault: &mut Vault, grant: Grant) -> Vec<Outcome> {
+        let (propose, addons_folder) = match lock(&self.bound).as_ref().filter(|b| b.root == vault.root) {
+            Some(b) => (b.propose.clone(), b.addons_folder.clone()),
+            None => return Vec::new(),
+        };
+        let Some(propose) = propose else { return Vec::new() };
+        propose.set_grant(grant);
+        propose.apply(vault, &addons_folder)
+    }
+
+    /// Whether the add-on wrote a value of `vault/state` since the last call.
+    pub fn take_changed(&self) -> bool {
+        self.changed.swap(false, Ordering::SeqCst)
+    }
+}
+
+impl ServiceHandler for Services {
+    fn handle(&self, request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<Value, RpcError> {
+        let dispatch = lock(&self.bound).as_ref().map(|b| Arc::clone(&b.dispatch));
+        match dispatch {
+            Some(d) => d.handle(request, accounts, features),
+            None => Err(RpcError::new(INTERNAL_ERROR, "no vault is open: the notes of an add-on have nowhere to go")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::addons::layout_note::zammad_fixture::item;
+    use serde_json::json;
+    use shale_source_protocol::framing::{Id, METHOD_NOT_FOUND};
+    use shale_source_protocol::VaultPropose;
+    use test_dir::TestDir;
+
+    fn manifest() -> Manifest {
+        toml::from_str(shale_addon_zammad::MANIFEST).expect("the manifest of the Zammad add-on reads")
+    }
+
+    fn services(dir: &TestDir, with_layout: bool) -> Arc<Services> {
+        let spool = Arc::new(Spool::new(&dir.join("spool")).unwrap());
+        let manifest = manifest();
+        Services::new("zammad", with_layout.then_some(&manifest), Arc::new(NetService::new()), spool)
+    }
+
+    fn request(method: &str, params: Value) -> Request {
+        Request { id: Id::Number(1), method: method.to_string(), params }
+    }
+
+    fn features(all: &[&str]) -> Vec<String> {
+        all.iter().map(|f| (*f).to_string()).collect()
+    }
+
+    fn work() -> HashSet<String> {
+        HashSet::from(["Work".to_string()])
+    }
+
+    // spec: EXT-094, EXT-101, EXT-102, EXT-103
+    #[test]
+    fn ext_103_the_host_announces_the_services_it_serves_by_the_manifest_of_the_add_on() {
+        let d = TestDir::new("services-features");
+        assert_eq!(services(&d, false).features(), [feature::VAULT_STATE, feature::HTTP_BLOB], "state and blobs need no layout");
+        assert_eq!(services(&d, true).features(), [feature::VAULT_STATE, feature::HTTP_BLOB, feature::VAULT_LAYOUT, feature::VAULT_RETIRE], "a layout adds the notes and their retirement");
+    }
+
+    // spec: EXT-055, EXT-103, EXT-094
+    #[test]
+    fn ext_055_a_request_gets_an_answer_only_with_a_vault_open_and_only_for_a_feature_the_add_on_negotiated() {
+        let d = TestDir::new("services-bind");
+        let s = services(&d, true);
+        let get = request(methods::VAULT_STATE, json!({"op": "get", "key": "k"}));
+        assert_eq!(s.handle(&get, &work(), &features(&[feature::VAULT_STATE])).unwrap_err().code, INTERNAL_ERROR, "no vault is open");
+        s.bind(Some(&d), "addons");
+        let set = request(methods::VAULT_STATE, json!({"op": "set", "key": "k", "value": 3}));
+        s.handle(&set, &work(), &features(&[feature::VAULT_STATE])).unwrap();
+        assert!(s.take_changed() && !s.take_changed(), "the window is told once that the vault's settings changed");
+        assert_eq!(s.handle(&get, &work(), &features(&[feature::VAULT_STATE])).unwrap(), json!({"value": 3}));
+        assert_eq!(s.handle(&get, &work(), &features(&[])).unwrap_err().code, METHOD_NOT_FOUND, "an add-on that did not negotiate vault-state gets none");
+        let list = request(methods::VAULT_LIST, json!({"account": "Work"}));
+        assert_eq!(s.handle(&list, &work(), &features(&[feature::VAULT_RETIRE])).unwrap()["notes"], json!([]));
+        assert_eq!(s.handle(&list, &work(), &features(&[])).unwrap_err().code, METHOD_NOT_FOUND);
+        // a vault that closes takes the services with it
+        s.bind(None, "addons");
+        assert_eq!(s.handle(&get, &work(), &features(&[feature::VAULT_STATE])).unwrap_err().code, INTERNAL_ERROR);
+    }
+
+    // spec: EXT-057, EXT-096, ZAM-045, EXT-033
+    #[test]
+    fn ext_057_the_proposals_of_an_account_are_written_below_its_own_folder_within_what_the_person_granted() {
+        let d = TestDir::new("services-apply");
+        let s = services(&d, true);
+        s.bind(Some(&d), "addons");
+        s.set_account_folders(HashMap::from([("Work".to_string(), "Zammad-Tickets".to_string())]));
+        let propose = |id: u64| {
+            let p = VaultPropose { account: "Work".into(), id: id.to_string(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(item(id, "Printer")) };
+            s.handle(&request(methods::VAULT_PROPOSE, serde_json::to_value(p).unwrap()), &work(), &features(&[feature::VAULT_LAYOUT])).unwrap()
+        };
+        assert_eq!(propose(7)["status"], json!("waiting"), "no grant yet: the proposal is held");
+        let mut v = Vault::open(&d).unwrap();
+        assert!(s.apply(&mut v, Grant::default()).is_empty(), "nothing is written without a grant");
+        let out = s.apply(&mut v, Grant { allowed: true, folders: vec![] });
+        let [Outcome::Layout { account, path, .. }] = &out[..] else { panic!("one note: {out:?}") };
+        assert_eq!(account, "Work");
+        assert!(crate::vault::rel_to_string(path).starts_with("addons/Zammad-Tickets/2026/10/"), "{path:?}");
+        // a vault other than the bound one is never written
+        let other = TestDir::new("services-apply-other");
+        let mut o = Vault::open(&other).unwrap();
+        propose(8);
+        assert!(s.apply(&mut o, Grant { allowed: true, folders: vec![] }).is_empty());
+        // the gate on `layout`: an add-on that did not negotiate the feature is refused
+        let p = VaultPropose { account: "Work".into(), id: "9".into(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(item(9, "Scanner")) };
+        let refused = s.handle(&request(methods::VAULT_PROPOSE, serde_json::to_value(p).unwrap()), &work(), &features(&[]));
+        assert_eq!(refused.unwrap_err().code, METHOD_NOT_FOUND);
+    }
+}

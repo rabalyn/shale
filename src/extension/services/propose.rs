@@ -15,6 +15,7 @@
 //! [`crate::addons::layout_note`]: found by its identity keys, merged into the person's note, its changed sections' files
 //! fetched and written with the media dedup (EXT-097 to EXT-101).
 
+use super::folders::AccountFolders;
 use crate::addons::layout;
 use crate::addons::layout_note::files::Fetch;
 use crate::addons::layout_note::find::Index;
@@ -61,8 +62,9 @@ impl Grant {
 pub enum Outcome {
     /// Written to `path` (vault-relative); `replaced`: it replaced the note the same id made before.
     Written { id: String, path: PathBuf, replaced: bool },
-    /// A layout note (EXT-096): written, kept as it is, or left alone; with what the write counted (EXT-098, EXT-101).
-    Layout { id: String, path: PathBuf, change: Change, conflicts: u32, files_skipped: u32 },
+    /// A layout note (EXT-096): written, kept as it is, or left alone; with what the write counted (EXT-098, EXT-101). `account` is
+    /// the account the note is of, so the window adds what was counted to the account's last result (ZAM-035).
+    Layout { account: String, id: String, path: PathBuf, change: Change, conflicts: u32, files_skipped: u32 },
     /// Not written, with the reason in words.
     Refused { id: String, why: String },
 }
@@ -85,8 +87,9 @@ struct LayoutSupport {
 /// The proposals of one extension.
 pub struct Propose {
     extension: String,
-    /// The extension's folder below the addons folder (the manifest's default, or the person's rename, EXT-038).
-    folder: String,
+    /// The folder of each account's notes below the addons folder: the account's own, else the extension's (the manifest's
+    /// default, or the person's rename, EXT-038, ZAM-045).
+    folders: Arc<AccountFolders>,
     /// The manifest's `note_layout` and what the files of a proposal need; none: the add-on writes whole notes only.
     layout: Option<LayoutSupport>,
     state: Mutex<State>,
@@ -114,18 +117,28 @@ fn day_text(utc: i64) -> String {
 
 impl Propose {
     /// `folder` is the extension's folder below the addons folder; a folder that is not a plain relative one is refused.
+    /// Built for tests only: the app builds its proposals with [`Propose::build`], with the folders it shares with the retirement.
+    #[cfg(test)]
     pub fn new(extension: &str, folder: &str) -> Result<Arc<Propose>, String> {
-        check_relative(folder).map_err(|r| format!("the folder of {extension}: {r}"))?;
-        Ok(Arc::new(Propose { extension: extension.to_string(), folder: folder.to_string(), layout: None, state: Mutex::new(State::default()) }))
+        Propose::build(extension, AccountFolders::new(folder), None)
+    }
+
+    /// The proposals of an extension whose accounts' folders are `folders` (the add-on's own folder is checked now, each account's
+    /// each time it is used, ADDON-006) and, for an add-on whose manifest declares a `note_layout`, the layout, the way to run the
+    /// file requests and the cap per file. The app builds it with the folders it shares with the retirement (EXT-102).
+    pub fn build(extension: &str, folders: Arc<AccountFolders>, layout: Option<(NoteLayout, Option<Arc<dyn Fetch>>, u64)>) -> Result<Arc<Propose>, String> {
+        check_relative(folders.own()).map_err(|r| format!("the folder of {extension}: {r}"))?;
+        let layout = layout.map(|(layout, fetch, max_file_bytes)| LayoutSupport { layout, fetch, max_file_bytes });
+        Ok(Arc::new(Propose { extension: extension.to_string(), folders, layout, state: Mutex::new(State::default()) }))
     }
 
     /// [`Propose::new`] for an add-on whose manifest declares a `note_layout` (EXT-095): it may propose layout notes.
     /// `fetch` runs the file requests of a proposal (through the account's `http/request`, into the host's spool, EXT-101)
     /// and `max_file_bytes` is the account's cap per file.
+    /// Built for tests only, like [`Propose::new`].
+    #[cfg(test)]
     pub fn with_layout(extension: &str, folder: &str, layout: NoteLayout, fetch: Option<Arc<dyn Fetch>>, max_file_bytes: u64) -> Result<Arc<Propose>, String> {
-        check_relative(folder).map_err(|r| format!("the folder of {extension}: {r}"))?;
-        let layout = Some(LayoutSupport { layout, fetch, max_file_bytes });
-        Ok(Arc::new(Propose { extension: extension.to_string(), folder: folder.to_string(), layout, state: Mutex::new(State::default()) }))
+        Propose::build(extension, AccountFolders::new(folder), Some((layout, fetch, max_file_bytes)))
     }
 
     /// The function a [`Dispatch`](super::Dispatch) routes `vault/propose` to.
@@ -157,6 +170,10 @@ impl Propose {
     /// account and the item among the identity keys (the first and the last), they must be the ones of the proposal.
     fn check_layout(&self, p: &VaultPropose, l: &LayoutProposal) -> Result<(), RpcError> {
         let Some(support) = &self.layout else { return Err(invalid("vault.layout: the manifest of this add-on has no note_layout")) };
+        // a part after the first names no identity key: the note is the one of the proposal's account and id (EXT-096)
+        if layout_check::is_part(&support.layout, l) {
+            return layout_check::check_part(&support.layout, l).map_err(invalid);
+        }
         layout_check::check(&support.layout, l).map_err(invalid)?;
         let Some(identity) = find::identity_of_proposal(&support.layout, l) else { return Err(invalid("vault.layout: no identity")) };
         if identity.len() >= 2 && identity.first().map(String::as_str) != Some(p.account.as_str()) {
@@ -169,11 +186,15 @@ impl Propose {
     }
 
     /// How many proposals wait.
+    /// Built for tests only until the window asks the person for the grant (EXT-033).
+    #[cfg(test)]
     pub fn waiting(&self) -> usize {
         lock(&self.state).queue.len()
     }
 
     /// Proposals are held and the person has not allowed this extension to write: the UI asks (EXT-033).
+    /// Built for tests only until the window asks the person for the grant (EXT-033).
+    #[cfg(test)]
     pub fn needs_consent(&self) -> bool {
         let s = lock(&self.state);
         !s.grant.allowed && !s.queue.is_empty()
@@ -218,26 +239,27 @@ impl Propose {
         out
     }
 
-    /// The folder of the account's notes (vault-relative): the extension's folder (a layout proposal names no free subfolder),
-    /// checked against the grant and on the resolved path (ADDON-006).
-    fn account_folder(&self, vault: &Vault, addons_folder: &str, grant: &Grant) -> Result<PathBuf, String> {
+    /// The folder of the account's notes (vault-relative): below the account's own folder (a layout proposal names no free
+    /// subfolder, ZAM-045), checked against the grant and on the resolved path (ADDON-006).
+    fn account_folder(&self, vault: &Vault, addons_folder: &str, grant: &Grant, account: &str) -> Result<PathBuf, String> {
         if !grant.covers(None) {
             return Err("the person has not allowed this add-on to write there".into());
         }
-        addon_path(&vault.root, addons_folder, "Add-on folder", &self.folder).map(|p| p.into_path_buf()).map_err(|e| e.to_string())
+        addon_path(&vault.root, addons_folder, "Account folder", &self.folders.of(account)).map(|p| p.into_path_buf()).map_err(|e| e.to_string())
     }
 
     fn write_layout(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, parts: &LayoutProposal, indexes: &mut HashMap<PathBuf, Index>) -> Outcome {
         let refused = |why: String| Outcome::Refused { id: p.id.clone(), why };
         let Some(support) = &self.layout else { return refused("the manifest of this add-on has no note_layout".into()) };
-        let account = match self.account_folder(vault, addons_folder, grant) {
+        let account = match self.account_folder(vault, addons_folder, grant, &p.account) {
             Ok(a) => a,
             Err(why) => return refused(why),
         };
         let index = indexes.entry(account.clone()).or_insert_with(|| Index::scan(&vault.root.join(&account), &support.layout));
-        let ctx = layout_write::Ctx { layout: &support.layout, account: &account, fetch: support.fetch.as_deref(), max_file_bytes: support.max_file_bytes };
+        let item = layout_check::is_part(&support.layout, parts).then_some((p.account.as_str(), p.id.as_str()));
+        let ctx = layout_write::Ctx { layout: &support.layout, account: &account, fetch: support.fetch.as_deref(), max_file_bytes: support.max_file_bytes, item };
         match layout_write::write(vault, &ctx, index, parts) {
-            Ok(w) => Outcome::Layout { id: p.id.clone(), path: w.path, change: w.change, conflicts: w.conflicts, files_skipped: w.files_skipped },
+            Ok(w) => Outcome::Layout { account: p.account.clone(), id: p.id.clone(), path: w.path, change: w.change, conflicts: w.conflicts, files_skipped: w.files_skipped },
             Err(why) => refused(why),
         }
     }
@@ -249,10 +271,11 @@ impl Propose {
         }
         let setting = "Add-on folder";
         let root = vault.root.clone();
-        let source = addon_path(&root, addons_folder, setting, &self.folder).map_err(|e| e.to_string())?.into_path_buf();
+        let folder = self.folders.of(&p.account);
+        let source = addon_path(&root, addons_folder, setting, &folder).map_err(|e| e.to_string())?.into_path_buf();
         if let Some(free) = free {
-            // the free subfolder is checked on the resolved path together with the extension's folder (ADDON-006)
-            addon_path(&root, addons_folder, setting, &format!("{}/{free}", self.folder)).map_err(|e| e.to_string())?;
+            // the free subfolder is checked on the resolved path together with the account's folder (ADDON-006)
+            addon_path(&root, addons_folder, setting, &format!("{folder}/{free}")).map_err(|e| e.to_string())?;
         }
         let utc = p.time.map(|ms| ms.div_euclid(1000)).unwrap_or_else(crate::time::now);
         let notes = layout::notes_dir(&source, free, layout::month_of(utc)).map_err(|r| format!("{setting}: {r}"))?;

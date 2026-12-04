@@ -5,9 +5,26 @@
 use super::LayoutExt;
 use shale_source_protocol::{KeyValue, LayoutProposal, NoteLayout};
 
+/// Whether a proposal is a **part after the first** of a note too big for one message (EXT-096): it names no identity key and no
+/// title, only additional sections (and perhaps the sync stamp), so the host finds the note by the account and the id of the
+/// `vault/propose` that carries it and appends the sections to what the first part wrote (EXT-097).
+pub fn is_part(layout: &NoteLayout, p: &LayoutProposal) -> bool {
+    !p.sections.is_empty() && p.title.trim().is_empty() && layout.identity_keys.iter().all(|k| !p.keys.iter().chain(&p.late_keys).any(|x| &x.key == k))
+}
+
+/// [`check`] for a part after the first: the same rules for keys and sections, and no identity to find (the note is the one of the
+/// account and the id of the request).
+pub fn check_part(layout: &NoteLayout, p: &LayoutProposal) -> Result<(), String> {
+    check_with(layout, p, false)
+}
+
 /// Refuses a proposal that writes a key the layout does not give the add-on, or one the host keeps for itself (the hash),
 /// that lacks an identity key, that gives a list key a value that is no list, or whose blocks would break the note.
 pub fn check(layout: &NoteLayout, p: &LayoutProposal) -> Result<(), String> {
+    check_with(layout, p, true)
+}
+
+fn check_with(layout: &NoteLayout, p: &LayoutProposal, identity: bool) -> Result<(), String> {
     for k in p.keys.iter().chain(&p.late_keys) {
         if k.key == layout.hash_key {
             return Err(format!("layout: the key {:?} is the host's fingerprint, an add-on never writes it", k.key));
@@ -19,7 +36,7 @@ pub fn check(layout: &NoteLayout, p: &LayoutProposal) -> Result<(), String> {
             return Err(format!("layout: the key {:?} is a list and needs a list value", k.key));
         }
     }
-    if super::find::identity_of_proposal(layout, p).is_none() {
+    if identity && super::find::identity_of_proposal(layout, p).is_none() {
         return Err(format!("layout: the proposal names no value for one of the identity keys {:?}", layout.identity_keys));
     }
     for s in &p.sections {
