@@ -131,7 +131,7 @@ fn in_any_folder(path: &str, folders: &[String]) -> bool {
 
 /// Why `path` looks like personal data, or None. **The one place of the personal-data check:** the folders, the note types of
 /// SITE-056 and the check of #835 (what the text of a note says, `personal_data::scan_files`, SYNC-092).
-fn classify(git: &Git, vault: &Path, folders: &[String], path: &str, blob: &str, committed: bool) -> Option<Why> {
+fn classify(git: &Git, vault: &Path, folders: &[String], addons: &str, path: &str, blob: &str, committed: bool) -> Option<Why> {
     if let Some(f) = folders.iter().find(|f| in_folder(path, f)) {
         return Some(Why::Folder(f.clone()));
     }
@@ -146,8 +146,9 @@ fn classify(git: &Git, vault: &Path, folders: &[String], path: &str, blob: &str,
         std::io::Read::read_to_end(&mut std::io::Read::take(crate::fsutil::open_read(vault.join(path)).ok()?, MAX_SCAN), &mut buf).ok()?;
         buf
     };
-    // (the folders were looked at first: a chat note that gets here lies outside them, in a vault not moved yet, ADDON-039)
-    if let Some(t) = private_type(&bytes).or_else(|| chat_type(&bytes)) {
+    // (the folders were looked at first: a chat note that gets here lies outside them, in a vault not moved yet, ADDON-039; one below
+    // the addons folder whose rule the person turned off is synced on purpose, CHAT-443, CHAT-448, so only the private types hold it there)
+    if let Some(t) = private_type(&bytes).or_else(|| chat_type(&bytes).filter(|_| !in_folder(path, addons))) {
         return Some(Why::Kind(t));
     }
     // the check of #835 (SITE-090, ZAM-082): what the text says, locally; the first finding is named by kind and line
@@ -195,11 +196,15 @@ pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[(String, S
     let checked = Checked::load(vault);
     // the link index is read once, and only when a file that is no note is in the push (a media file a private note links, ADDON-036)
     let links = std::cell::OnceCell::new();
+    // the vault's addons folder, read once and only when a note is looked at (ADDON-039)
+    let addons = std::cell::OnceCell::new();
+    let addons_folder =
+        || -> String { addons.get_or_init(|| crate::addons::path::check_addons_name(&crate::vault_state::VaultData::load(vault).0.settings.addons_folder).map(|p| crate::vault::rel_to_string(p.as_path())).unwrap_or_default()).clone() };
     let linked = |p: &str| !p.to_ascii_lowercase().ends_with(".md") && links.get_or_init(|| private_links(vault, folders)).contains(Path::new(p));
     files
         .iter()
         .filter(|(p, b)| !checked.has(p, b))
-        .filter_map(|(p, b)| classify(git, vault, folders, p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).map(|why| Finding { path: p.clone(), blob: b.clone(), why, committed }))
+        .filter_map(|(p, b)| classify(git, vault, folders, &addons_folder(), p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).map(|why| Finding { path: p.clone(), blob: b.clone(), why, committed }))
         .collect()
 }
 

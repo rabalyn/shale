@@ -154,15 +154,15 @@ impl ServerCalls {
             return Err(format!("a script may make {MAX_SERVER_CALLS} server requests, this is one more"));
         }
         self.made += 1;
-        let (tmp, req) = (dir.join(format!("{}.tmp", self.made)), dir.join(format!("{}.req", self.made)));
-        std::fs::write(&tmp, format!("{name}\n")).and_then(|()| std::fs::rename(&tmp, &req)).map_err(|e| format!("could not ask the runner for {name}: {e}"))?;
+        let req = dir.join(format!("{}.req", self.made));
+        crate::fsutil::write_atomic(&req, format!("{name}\n").as_bytes()).map_err(|e| format!("could not ask the runner for {name}: {e}"))?;
         Ok(dir.join(format!("{}.done", self.made)))
     }
 }
 
 /// What the runner answered in `done`: none yet, `Ok` when its first line is `ok`, else its text as the error.
 pub fn server_answer(done: &Path) -> Option<Result<(), String>> {
-    let text = std::fs::read_to_string(done).ok()?;
+    let text = crate::fsutil::read_to_string(done).ok()?;
     let first = text.lines().next().unwrap_or_default().trim();
     Some(if first == "ok" { Ok(()) } else { Err(text.trim().chars().take(300).collect()) })
 }

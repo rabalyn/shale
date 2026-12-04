@@ -43,13 +43,14 @@ fn addon_019_one_rule_names_the_addons_folder_and_the_old_folders_count_only_whi
     let fresh = ignore::Sources::of(&data(settings.clone()), &config);
     assert_eq!(patterns(&fresh), vec!["/addons/", "/Adressbuch/", "/.shale/paperless.json"]);
     assert_eq!(fresh.folders(), vec![".shale/paperless.json", "Adressbuch", "addons"]);
-    // a vault not moved yet: the old folders that are there are read as before
+    // a vault not moved yet: the old folders that are there are read as before, except the chat folder, which the global setting
+    // no longer names as a vault folder (ADDON-039): a `Chat/` of the person's own notes gets no rule
     for f in ["Zammad-Tickets", "Chat"] {
         std::fs::create_dir_all(dir.join(f)).unwrap();
     }
     let old = ignore::Sources::of(&data(settings.clone()), &config);
-    assert_eq!(patterns(&old), vec!["/addons/", "/Adressbuch/", "/Chat/", "/Zammad-Tickets/", "/.shale/paperless.json"]);
-    assert_eq!(old.folders(), vec![".shale/paperless.json", "Adressbuch", "Chat", "Zammad-Tickets", "addons"]);
+    assert_eq!(patterns(&old), vec!["/addons/", "/Adressbuch/", "/Zammad-Tickets/", "/.shale/paperless.json"]);
+    assert_eq!(old.folders(), vec![".shale/paperless.json", "Adressbuch", "Zammad-Tickets", "addons"]);
     // the setting names the folder; one that is no folder name makes no rule
     let named = ignore::Sources::of(&data(VaultSettings { addons_folder: "Quellen/Import".into(), ..settings.clone() }), &config);
     assert_eq!(named.rules()[0].pattern, "/Quellen/Import/");

@@ -1908,7 +1908,7 @@ impl Vault {
             fsutil::rename_noreplace(&self.abs(from), &self.abs(to))?;
         }
         self.rescan();
-        Ok(self.rewrite_planned(plan))
+        Ok(self.rewrite_planned(plan, copied.then_some((from, to))))
     }
 
     /// For every note and drawing: its path after the change, its text, and each link that resolves with the file it
@@ -1964,7 +1964,7 @@ impl Vault {
                     }
                 }
             }
-            self.rewrite_planned(snapshot.0)
+            self.rewrite_planned(snapshot.0, None)
         } else {
             LinkUpdate::default()
         };
@@ -2022,7 +2022,7 @@ impl Vault {
 
     /// Steps 1 to 3 of the rewrite of VAULT-016, after the files moved and the index was scanned: `plan` says what every
     /// link must point to now.
-    fn rewrite_planned(&mut self, plan: Vec<RewritePlan>) -> LinkUpdate {
+    fn rewrite_planned(&mut self, plan: Vec<RewritePlan>, copied: Option<(&Path, &Path)>) -> LinkUpdate {
         // 1. work out every new text (nothing is written yet)
         enum Prepared {
             Note(PathBuf, String, String),
@@ -2044,9 +2044,9 @@ impl Vault {
                 .filter(|(l, want)| self.resolve(&l.target, Some(&src)).as_deref() != Some(want.as_path()))
                 .map(|(l, want)| {
                     let written = self.link_text_for(&markdown::written_target(&text, l), want, &src);
-                    let (range, new) = match from.file_name() {
-                        Some(name) if copied && want == to => markdown::replace_target_showing(&text, l, &written, &name.to_string_lossy()),
-                        _ => (l.target_range.clone(), markdown::replace_target(&text, l, &written)),
+                    let (range, new) = match copied.and_then(|(from, to)| from.file_name().filter(|_| want == to)) {
+                        Some(name) => markdown::replace_target_showing(&text, l, &written, &name.to_string_lossy()),
+                        None => (l.target_range.clone(), markdown::replace_target(&text, l, &written)),
                     };
                     (range, new, want.clone())
                 })

@@ -125,7 +125,7 @@ fn zam_061_a_note_is_in_the_month_of_the_users_creation_and_one_that_the_person_
     assert!(!Book::open(&root, BOOK, "Other").any());
 }
 
-// spec: ZAM-061, ADDON-010, ADDON-013
+// spec: ZAM-061, ZAM-056, ADDON-010, ADDON-013
 #[test]
 fn zam_061_a_user_without_a_creation_time_goes_to_the_month_it_is_first_written_in_and_a_taken_name_gets_a_number() {
     let dir = test_dir::TestDir::new("zammad-people");
@@ -182,7 +182,7 @@ fn zam_063_the_user_id_attribute_of_the_account_is_read_from_the_user_record_int
     assert!(std::fs::read_to_string(&path).unwrap().contains("organization: Kunde GmbH\norg-user-id: P-4711\nzammad-role: customer\n"));
     v["employee_id"] = json!(4712);
     book.write(&v, "Max Mustermann", &mut n).unwrap();
-    assert!(std::fs::read_to_string(&path).unwrap().contains("\norg-user-id: 4712\n"));
+    assert!(std::fs::read_to_string(&path).unwrap().contains("\norg-user-id: \"4712\"\n"));
     // the user has none any more (null): the key leaves the note, the person's own keys stay
     v["employee_id"] = Value::Null;
     book.write(&v, "Max Mustermann", &mut n).unwrap();

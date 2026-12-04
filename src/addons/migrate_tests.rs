@@ -62,7 +62,7 @@ fn addon_021_each_released_source_in_its_old_layout_goes_to_its_dated_folder_and
     let r = go(&d, &inputs());
     assert_eq!((r.notes, r.unmoved.len(), r.cancelled, r.complete), (4, 0, false, true), "{r:?}");
     // the notes, by their own month; the chat keeps account and room
-    assert_eq!(read(&d, "addons/Chat/ada.test/Dev/2026/11/Dev 2026-11-27.md"), CHAT.replace("z_media/2026/11/chat.png", "addons/Chat/data/2026/11/Dev 2026-11-27 files/chat.png"));
+    assert_eq!(read(&d, "addons/Chat/ada-test/Dev/2026/11/Dev 2026-11-27.md"), CHAT.replace("z_media/2026/11/chat.png", "addons/Chat/data/2026/11/Dev 2026-11-27 files/chat.png"));
     assert!(there(&d, "addons/Mail/2026/11/2026-12-01 Hello.md") && there(&d, "addons/Social/2026/10/2026-10-05 A post.md") && there(&d, "addons/webclipper/2026/09/2026-09-01 Page.md"));
     // the files: a file only its note embeds is moved, to the data folder of the source
     assert_eq!(read(&d, "addons/Chat/data/2026/11/Dev 2026-11-27 files/chat.png"), "chat");
@@ -84,7 +84,7 @@ fn addon_021_every_link_to_a_moved_note_or_file_is_rewritten_and_a_file_another_
     // the note that links to the chat note: a link by name stays a name, a path and a Markdown link follow
     let home = read(&d, "Home.md");
     assert!(home.contains("[[Dev 2026-11-27]]"), "{home}");
-    assert!(home.contains("[[addons/Chat/ada.test/Dev/2026/11/Dev 2026-11-27]]"), "{home}");
+    assert!(home.contains("[[addons/Chat/ada-test/Dev/2026/11/Dev 2026-11-27]]"), "{home}");
     assert!(home.contains("(addons/Mail/2026/11/2026-12-01%20Hello.md)"), "{home}");
     // h2.png is embedded by the person's own note too: copied for the clip, the original stays and Home keeps its embed
     assert_eq!(read(&d, "z_media/2026/09/h2.png"), "h2");
@@ -139,7 +139,7 @@ fn addon_023_an_interrupted_run_is_found_its_partial_copy_removed_and_the_move_g
     assert!(r.resumed && r.complete, "{r:?}");
     assert!(!there(&d, partial), "the partial copy is removed");
     assert!(!journal::interrupted(&d), "a run that ended leaves no journal");
-    assert!(there(&d, "addons/Chat/ada.test/Dev/2026/11/Dev 2026-11-27.md") && there(&d, "addons/Social/2026/10/2026-10-05 A post.md"));
+    assert!(there(&d, "addons/Chat/ada-test/Dev/2026/11/Dev 2026-11-27.md") && there(&d, "addons/Social/2026/10/2026-10-05 A post.md"));
     assert_eq!(read(&d, "addons/webclipper/data/2026/09/2026-09-01 Page files/h2.png"), "h2", "the copy is made whole");
 }
 
@@ -158,7 +158,7 @@ fn addon_029_a_second_run_finds_everything_moved_and_picks_up_what_an_older_devi
     put(&d, "Mail/2026-12-02 Late.md", &MAIL.replace("2026-11-30 10:00", "2026-12-02 09:00").replace("![[z_media/2026/11/att.pdf]]", ""));
     let third = go(&d, &Inputs { chat: "Chat".into(), clips: Some("webclipper".into()), ..inputs() });
     assert_eq!(third.notes, 2, "{third:?}");
-    assert!(there(&d, "addons/Chat/ada.test/Dev/2026/12/Dev 2026-12-01.md") && there(&d, "addons/Mail/2026/12/2026-12-02 Late.md"));
+    assert!(there(&d, "addons/Chat/ada-test/Dev/2026/12/Dev 2026-12-01.md") && there(&d, "addons/Mail/2026/12/2026-12-02 Late.md"));
 }
 
 // spec: ADDON-022
@@ -382,7 +382,7 @@ fn addon_038_a_crash_between_the_moves_and_the_link_pass_loses_nothing_and_the_n
     let v = Vault::open(&d).unwrap();
     assert!(v.notes.values().all(|n| n.resolved.iter().all(Option::is_some)), "a link was left red");
     assert!(!read(&d, "Home.md").contains("(Mail/2026-12-01 Hello.md)"));
-    assert!(read(&d, "addons/Chat/ada.test/Dev/2026/11/Dev 2026-11-27.md").contains("![[addons/Chat/data/2026/11/Dev 2026-11-27 files/chat.png]]"));
+    assert!(read(&d, "addons/Chat/ada-test/Dev/2026/11/Dev 2026-11-27.md").contains("![[addons/Chat/data/2026/11/Dev 2026-11-27 files/chat.png]]"));
 }
 
 // spec: ADDON-038, ADDON-023
@@ -410,7 +410,8 @@ fn addon_038_after_a_crash_two_attachments_of_one_name_are_told_apart_by_the_jou
     // each link points at the picture of its own note, not at the other one of the same name
     let (a, b) = (target("addons/Mail/2026/12/2026-12-01 A.md", 0), target("addons/Mail/2026/12/2026-12-02 B.md", 0));
     assert_eq!((read(&d, &crate::vault::rel_to_string(&a)), read(&d, &crate::vault::rel_to_string(&b))), ("picture of A".to_string(), "picture of B".to_string()));
-    assert_eq!((target("Linker.md", 0), target("Linker.md", 1)), (a, b));
+    // the person's own note embeds both: the files are copied for the notes and the originals stay where Linker finds them (ADDON-021)
+    assert_eq!((target("Linker.md", 0), target("Linker.md", 1)), (PathBuf::from("z_media/A/image.png"), PathBuf::from("z_media/B/image.png")));
 }
 
 // spec: ADDON-038, ADDON-022
@@ -452,7 +453,7 @@ fn vault_053_the_old_attachments_of_a_source_are_found_in_the_chosen_media_folde
     let settings = VaultSettings { media: crate::media::MediaFolder { dir: "Pics".into(), dated: false }, ..VaultSettings::default() };
     let r = go(&d, &Inputs { settings, clips: None, ..inputs() });
     assert_eq!((r.notes, r.unmoved.len(), r.complete), (1, 0, true), "{r:?}");
-    assert_eq!(read(&d, "addons/Chat/ada.test/Dev/2026/11/Dev 2026-11-27.md"), CHAT.replace("z_media/2026/11/chat.png", "addons/Chat/data/2026/11/Dev 2026-11-27 files/chat.png"));
+    assert_eq!(read(&d, "addons/Chat/ada-test/Dev/2026/11/Dev 2026-11-27.md"), CHAT.replace("z_media/2026/11/chat.png", "addons/Chat/data/2026/11/Dev 2026-11-27 files/chat.png"));
     assert!(!there(&d, "Pics/chat.png"), "the source's attachment left the media folder");
     assert_eq!(read(&d, "addons/Chat/data/2026/11/Dev 2026-11-27 files/chat.png"), "chat");
     assert!(there(&d, "Pics/own.png") && there(&d, "Pics/stray.md") && read(&d, "Own.md").contains("![[Pics/own.png]]"), "a note's own media is never moved");
