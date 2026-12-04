@@ -714,8 +714,9 @@ fn a_repository_in_a_parent_folder_is_not_used() {
 #[test]
 fn git_runs_without_a_shell_prompts_or_inherited_repository_variables() {
     let c = Git::default().command(Path::new("/v"), args!["status"]);
-    assert_eq!(c.get_program(), "git");
-    let args = c.get_args().collect::<Vec<_>>();
+    let (program, args) = crate::program::real_program_and_args(&c);
+    // a wrapped start names the program as a path (`resolve`), a plain one by its name
+    assert_eq!(Path::new(&program).file_stem(), Some(OsStr::new("git")), "{program:?}");
     assert_eq!(args[args.len() - 3..], ["-C", "/v", "status"]);
     let envs: Vec<_> = c.get_envs().collect();
     for v in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {

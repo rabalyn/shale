@@ -139,6 +139,29 @@ pub fn locate_chosen(chosen: &str, name: &str, dirs: &[PathBuf]) -> Option<PathB
     p.is_file().then(|| p.to_path_buf())
 }
 
+/// What a test sees of a start made by [`confined`]: the program that runs and its arguments, whether or not the system
+/// wrapped it. Linux and Windows start Shale itself (`--confine-exec [options] -- <program> <arguments…>`), macOS starts
+/// `sandbox-exec -p <profile> <program> <arguments…>`, and a system without a sandbox (or a start that is unconfined)
+/// runs the program as it is.
+#[cfg(test)]
+pub fn real_program_and_args(cmd: &Command) -> (std::ffi::OsString, Vec<std::ffi::OsString>) {
+    use std::ffi::OsString;
+    let args: Vec<OsString> = cmd.get_args().map(OsString::from).collect();
+    let program = cmd.get_program().to_os_string();
+    if args.first().map(OsString::as_os_str) == Some(OsStr::new("--confine-exec")) {
+        if let Some(dashes) = args.iter().position(|a| a == "--") {
+            if let Some(real) = args.get(dashes + 1) {
+                return (real.clone(), args[dashes + 2..].to_vec());
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if args.first().map(OsString::as_os_str) == Some(OsStr::new("-p")) && program.to_str().is_some_and(|p| p.ends_with("sandbox-exec")) && args.len() >= 3 {
+        return (args[2].clone(), args[3..].to_vec());
+    }
+    (program, args)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
