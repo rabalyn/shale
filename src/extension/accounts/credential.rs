@@ -1,0 +1,78 @@
+//! The credentials of an add-on's accounts are the host's (EXT-094, EXT-018): the secret is in the keyring under
+//! `shale-addon/<id>/<account>/<field>` (`secrets/addon.rs`), and the add-on gets only `{"stored": true}` for it. From the
+//! manifest's `credential` the host makes the account's [`Grant`] (its own server, from the account's address, and the hosts
+//! of the manifest) and its [`Credentials`] (`Token token=`, `Bearer` or `Basic`, asked for at each request, so a secret that
+//! the person typed again is used at once) and hands them to the connection service of that add-on (EXT-062).
+
+use super::model::Account;
+use crate::connect::{ConnectAccount, Credentials, Grant};
+use crate::extension::net::{Builder, NetAccount};
+use shale_source_protocol::{CredentialDecl, CredentialScheme};
+use std::sync::Arc;
+use zeroize::Zeroizing;
+
+/// What a request says when the keyring has no secret for the account.
+const NOT_STORED: &str = "no credential is stored for this account: type it again in Settings → Add-ons";
+
+/// Keeps `value` as the secret `field` of account `account` of add-on `addon`, or says why not: a keyring that is not there or
+/// refuses it is told, and the value is then kept nowhere (never in a file, EXT-104). Blocking: a keyring may ask for a
+/// password.
+pub fn store(addon: &str, account: &str, field: &str, value: &str) -> Result<(), String> {
+    if crate::secrets::set_addon_secret(addon, account, field, value) {
+        return Ok(());
+    }
+    Err(if crate::secrets::keyring_available() {
+        "The system keyring did not take the secret (was the unlock refused?), so it was not saved.".to_string()
+    } else {
+        "There is no system keyring on this computer, so the secret was not saved: add-on secrets are never written to a file.".to_string()
+    })
+}
+
+/// Removes every secret of account `account` (it was removed): the keyring entries of `fields`.
+pub fn clear(addon: &str, account: &str, fields: &[String]) {
+    for f in fields {
+        crate::secrets::clear_addon_secret(addon, account, f);
+    }
+}
+
+type TokenSource = Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>;
+
+fn token_source(addon: &str, account: &str, field: &str) -> TokenSource {
+    let (addon, account, field) = (addon.to_string(), account.to_string(), field.to_string());
+    Arc::new(move || crate::secrets::addon_secret(&addon, &account, &field).map(|s| Zeroizing::new(s.expose().to_string())).ok_or_else(|| NOT_STORED.to_string()))
+}
+
+/// The grant of an account: its own server (the host and port of its address) and the hosts of the manifest's credential,
+/// which get no login (EXT-042).
+pub fn grant(decl: &CredentialDecl, account: &Account) -> Result<Grant, String> {
+    let name = if account.name.trim().is_empty() { account.id.as_str() } else { account.name.trim() };
+    let mut grant = Grant::new().named(name).own_url(&account.base()).map_err(|e| format!("the address of the account: {e}"))?;
+    for host in &decl.hosts {
+        grant = grant.extra(host, &[443]);
+    }
+    Ok(grant)
+}
+
+/// What the connection service needs for `account` of add-on `addon` (EXT-062): the grant and the credentials the manifest
+/// declares. `Basic` reads its password from the keyring now, so this runs on the thread that answers a request, not the UI's.
+pub fn net_account(addon: &str, decl: &CredentialDecl, account: &Account) -> Result<NetAccount, String> {
+    let grant = grant(decl, account)?;
+    let credentials = match &decl.scheme {
+        CredentialScheme::Token => Credentials::Token(token_source(addon, &account.id, &decl.field)),
+        CredentialScheme::Bearer => Credentials::Bearer(token_source(addon, &account.id, &decl.field)),
+        CredentialScheme::Basic => {
+            let user_field = decl.user_field.as_deref().ok_or("the manifest's basic credential names no user field")?;
+            let user = account.values.get(user_field).and_then(|v| v.as_str()).map(str::trim).filter(|u| !u.is_empty()).ok_or_else(|| format!("the account has no {user_field}"))?;
+            let password = crate::secrets::addon_secret(addon, &account.id, &decl.field).ok_or(NOT_STORED)?;
+            Credentials::Basic { user: user.to_string(), password }
+        }
+        CredentialScheme::Other(s) => return Err(format!("the credential scheme {s:?} is not one this Shale knows")),
+    };
+    Ok(NetAccount { connect: ConnectAccount { grant, credentials }, streams: None })
+}
+
+/// The service's maker of the account's connection: `net_account` when a request names it.
+pub fn builder(addon: &str, decl: &CredentialDecl, account: &Account) -> Builder {
+    let (addon, decl, account) = (addon.to_string(), decl.clone(), account.clone());
+    Arc::new(move || net_account(&addon, &decl, &account))
+}

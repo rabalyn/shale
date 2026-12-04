@@ -56,6 +56,30 @@ in a range, a text or a choice, each with a line that says what it does. A chang
 `[addons.<id>]`, and the settings search finds a field by its name or by the line under it. If an add-on's list of settings is one Shale
 cannot show, the page says why and leaves what is written for it in the file as it is; nothing is lost.
 
+# Accounts and syncing
+
+An add-on that works with a server (a helpdesk, for instance) has **accounts**. Below the settings, under **Accounts of** and its name,
+Settings → Add-ons lists them, and **Add account** opens the form. The form is the same for every add-on: **Name**, **Address** of
+the server, **Folder** below the vault's addons folder (empty: the add-on's own folder), **Sync when Shale starts** and **Sync every**
+a number of hours (0: not regularly), then the fields the add-on asks for. A field may be a text, a number, a box, a **secret**, or a
+**list of entries** drawn as a small table with **Add entry** and **Remove entry** (the search queries of a helpdesk, for example).
+
+- **The token or password** is typed into a field that hides it. Shale keeps it in the system keyring (the add-on never sees it: Shale adds it
+  to the add-on's requests to your server itself) and never writes it into the settings file. Without a system keyring Shale says so and
+  keeps nothing. When you edit an account, leave the field empty to keep the stored one; if you change the address you type it again,
+  because a secret belongs to one server.
+- **Sync now** on an account runs a sync at once; **Cancel sync** stops it (its progress and Cancel are also in the list of running tasks, see
+  [[Background work]]). A result is told on the account ("The last sync finished", or why it failed). A first sync that would fetch a lot
+  asks "Go on?" and fetches only after your yes.
+- **Which computer syncs**: an add-on syncs in a vault only on one computer, so two computers do not write the same notes. The first account
+  you add makes this computer the one (the name is kept in `.shale/addon-sync.json` in the vault, which travels with it); on another
+  computer the line under the accounts says so and **Sync on this computer** takes over. On that computer an account syncs when Shale
+  starts and every so many hours, as you set.
+- **Remove** takes the account out, clears its secrets from the keyring and tells the add-on to forget what it kept for it. The notes it wrote
+  stay in your vault.
+
+The accounts are in the settings file as `[[addons.<id>.accounts]]`, which Shale keeps as it is for an add-on that is not installed.
+
 # When an add-on keeps stopping
 
 Shale starts an add-on again by itself, waiting a little longer each time. When it has stopped too often in a short time, Shale stops

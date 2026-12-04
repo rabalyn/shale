@@ -45,7 +45,6 @@ impl Grant {
     }
 
     /// Name the connector or account (a display name for messages: "Zammad of the office").
-    #[cfg(test)]
     pub fn named(mut self, name: &str) -> Grant {
         self.name = Some(name.to_string());
         self
@@ -59,13 +58,11 @@ impl Grant {
 
     /// A host the manifest names, or the person approved for redirects, at these ports: no login is added for it. A
     /// `*.example.org` pattern allows names below it at port 443 only (the ports given are ignored for it).
-    #[cfg(test)]
     pub fn extra(mut self, host: &str, ports: &[u16]) -> Grant {
         self.push_extra(host, ports);
         self
     }
 
-    #[cfg(test)]
     fn push_extra(&mut self, host: &str, ports: &[u16]) {
         match host.trim().strip_prefix("*.") {
             Some(suffix) => {

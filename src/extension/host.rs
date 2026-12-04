@@ -6,7 +6,6 @@
 
 use super::check::{admit_features, check, check_hello, Checked, Incoming};
 use super::launch::{Launcher, Link};
-#[cfg(test)]
 use super::net::NetService;
 use super::services::ServiceHandler;
 use super::supervise::{idle_expired, Next, Restarts, Timing};
@@ -41,23 +40,12 @@ pub struct Config {
     /// Answers the extension's requests for the host's services (EXT-055); none: every one is refused.
     pub services: Option<Arc<dyn ServiceHandler>>,
     /// The connection service that answers `net/connect` and `http/request` (EXT-062); without it they get an error value.
-    /// Built for tests only until the first add-on that opens a connection (`extension/mod.rs`).
-    #[cfg(test)]
     pub net: Option<Arc<NetService>>,
 }
 
 impl Config {
     pub fn new(id: &str, waker: Waker) -> Config {
-        Config {
-            id: id.to_string(),
-            features: Vec::new(),
-            allow_experimental: false,
-            timing: Timing::default(),
-            waker,
-            services: None,
-            #[cfg(test)]
-            net: None,
-        }
+        Config { id: id.to_string(), features: Vec::new(), allow_experimental: false, timing: Timing::default(), waker, services: None, net: None }
     }
 }
 
@@ -219,10 +207,16 @@ impl Host {
 
     /// An account the extension owns, as the host knows it (it listed it, or the person added it): messages that
     /// name another account are dropped (EXT-005).
-    /// Built for tests only until a feature of the app needs it (EXT-001).
+    /// Built for tests only: the app makes the whole set with [`Host::set_accounts`].
     #[cfg(test)]
     pub fn allow_account(&self, id: &str) {
         lock(&self.shared.accounts).insert(id.to_string());
+    }
+
+    /// The accounts the extension has now, exactly these (EXT-104): the ones the person made in Settings → Add-ons. A
+    /// message that names another account is dropped (EXT-005), so an account that was removed is no longer one.
+    pub fn set_accounts(&self, ids: HashSet<String>) {
+        *lock(&self.shared.accounts) = ids;
     }
 
     /// The notifications that passed the checks since the last call, in order.
@@ -637,19 +631,12 @@ impl Supervisor {
             // EXT-061: the bytes of a stream the host opened for the extension, queued for the stream's own thread
             Ok(Checked::Stream(event)) => {
                 self.last_activity = now;
-                #[cfg(test)]
                 match &self.cfg.net {
                     Some(net) => net.on_event(event),
                     None => self.drop_message("a stream message and no streams"),
                 }
-                #[cfg(not(test))]
-                {
-                    let _ = event;
-                    self.drop_message("a stream message and no streams");
-                }
             }
             // EXT-062: `net/connect` and `http/request` wait for the server, so a thread of their own sends the answer
-            #[cfg(test)]
             Ok(Checked::ServiceRequest(r)) if NetService::handles(&r.method) => match (&self.cfg.net, &self.link) {
                 (Some(net), Some(live)) => net.spawn_answer(r, live.out.clone()),
                 _ => {

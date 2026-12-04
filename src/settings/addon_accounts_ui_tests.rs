@@ -1,0 +1,118 @@
+//! The accounts of an add-on on Settings → Add-ons (EXT-104, EXT-094), driven through the whole window: the form drawn from the
+//! manifest's schema with a list of records as a table, a form that is refused with the reason, an account that is saved
+//! (its secret in the keyring and not in the settings file), edited and removed. The add-ons are the fixture of
+//! `extension::app::testkit`; `paper` has the manifest with a credential and an account schema.
+
+use crate::app::{Options, SettingsTab, ShaleApp};
+use crate::config::text::to_toml_with;
+use crate::extension::accounts::model;
+use crate::extension::app::testkit::{with_settings, Fixture, PAPER_ACCOUNTS};
+use crate::secret::Secret;
+use crate::ui_test_support::Headless;
+use eframe::egui::PointerButton;
+use serde_json::json;
+
+struct W {
+    app: ShaleApp,
+    hl: Headless,
+    dir: test_dir::TestDir,
+    _fixture_dir: test_dir::TestDir,
+}
+
+impl W {
+    fn new(tag: &str, f: Fixture) -> W {
+        let dir = test_dir::TestDir::new(&format!("addon-accounts-{tag}"));
+        std::fs::write(dir.join("A.md"), "# A\n").unwrap();
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+        let Fixture { app: addons, dir: fixture_dir, .. } = f;
+        app.addons_app = addons;
+        let mut hl = Headless::new();
+        hl.set_size(eframe::egui::Vec2::new(1500.0, 2400.0));
+        hl.frames(&mut app, 4);
+        app.open_settings(SettingsTab::Addons);
+        hl.frames(&mut app, 4);
+        W { app, hl, dir, _fixture_dir: fixture_dir }
+    }
+
+    fn shows(&mut self, text: &str) -> bool {
+        self.hl.frames(&mut self.app, 3);
+        self.hl.text.iter().any(|(t, _)| t.contains(text))
+    }
+
+    fn click(&mut self, label: &str) {
+        let r = self.hl.find_label(&mut self.app, label);
+        self.hl.click(&mut self.app, r.left_center() + eframe::egui::vec2(8.0, 0.0), PointerButton::Primary);
+        self.hl.frames(&mut self.app, 3);
+    }
+
+    fn rows_of_queries(&self) -> usize {
+        self.app.addons_app.form().and_then(|f| f.account.values.get("queries")).and_then(|q| q.as_array()).map_or(0, Vec::len)
+    }
+}
+
+// spec: EXT-104, EXT-094
+#[test]
+fn ext_104_the_account_form_is_drawn_from_the_schema_and_adds_edits_and_removes_an_account() {
+    let mut w = W::new("form", with_settings("acct-form", PAPER_ACCOUNTS));
+    assert!(w.shows("Accounts of Paper") && w.shows("No Paper account yet."), "{:?}", w.hl.text);
+    assert!(!w.shows("Accounts of Zammad"), "a shipped helper has no manifest, so no account form");
+    w.click("Add account");
+    for text in ["New account", "Name", "Address", "Folder", "Sync when Shale starts", "Sync every", "Token or password", "Queries", "Add entry", "Note"] {
+        assert!(w.shows(text), "{text:?} is on the page: {:?}", w.hl.text);
+    }
+    // nothing typed: refused in words, nothing saved
+    w.click("Save");
+    assert!(w.shows("The account needs a name."), "{:?}", w.hl.text);
+    assert!(model::read(&w.app.cfg.addons, "paper").is_empty() && w.app.addons_app.form().is_some());
+    // a list of records is a table with add and remove
+    assert_eq!(w.rows_of_queries(), 0);
+    w.click("Add entry");
+    assert_eq!(w.rows_of_queries(), 1);
+    assert!(w.shows("Query name") && w.shows("Remove entry"), "{:?}", w.hl.text);
+    w.click("Remove entry");
+    assert_eq!(w.rows_of_queries(), 0);
+    for _ in 0..5 {
+        w.click("Add entry");
+    }
+    assert_eq!(w.rows_of_queries(), 5, "five entries is the most this list holds");
+    w.click("Add entry");
+    assert_eq!(w.rows_of_queries(), 5, "the button is disabled at the limit");
+    // what the person typed
+    {
+        let f = w.app.addons_app.form_mut().unwrap();
+        f.account.name = "Support".into();
+        f.account.url = "https://helpdesk.example.com".into();
+        f.account.values.insert("queries".into(), json!([{"name": "VPN", "paused": false}, {"name": "Open", "paused": true}]));
+        f.account.values.insert("note".into(), json!("hello"));
+        f.secrets.insert("token".into(), Secret::new("tok-ui-104"));
+    }
+    assert!(w.shows("Support"));
+    w.click("Save");
+    w.hl.settle(&mut w.app);
+    w.hl.frames(&mut w.app, 3);
+    let saved = model::read(&w.app.cfg.addons, "paper");
+    assert_eq!(saved.len(), 1, "{:?}", w.hl.text);
+    assert!(w.app.addons_app.form().is_none());
+    let account = &saved[0];
+    assert_eq!((account.name.as_str(), account.url.as_str()), ("Support", "https://helpdesk.example.com"));
+    assert_eq!(account.values["queries"], json!([{"name": "VPN", "paused": false}, {"name": "Open", "paused": true}]));
+    assert_eq!(account.values["note"], json!("hello"));
+    // the secret is in the keyring and never in the settings file
+    assert_eq!(crate::secrets::addon_secret("paper", &account.id, "token").unwrap().expose(), "tok-ui-104");
+    let text = to_toml_with(&w.app.cfg, &w.app.addons_app.settings.registry());
+    assert!(text.contains("[[addons.paper.accounts]]") && text.contains("[[addons.paper.accounts.queries]]") && !text.contains("tok-ui-104"), "{text}");
+    // the first account makes this computer the one that syncs the vault
+    assert!(w.dir.join(".shale").join("addon-sync.json").is_file());
+    assert!(w.shows("Support") && w.shows("This computer syncs Paper in this vault."), "{:?}", w.hl.text);
+    // edit, then leave the form
+    w.click("Edit");
+    assert!(w.app.addons_app.form().is_some_and(|f| f.editing) && w.shows("Edit the account") && w.shows("empty: keep the stored one"));
+    w.click("Cancel");
+    assert!(w.app.addons_app.form().is_none());
+    // remove: the account and its secret go, nothing else
+    let id = account.id.clone();
+    w.click("Remove");
+    assert!(model::read(&w.app.cfg.addons, "paper").is_empty());
+    assert!(w.shows("No Paper account yet."));
+    crate::extension::app::testkit::wait_for("the keyring entry to go", || crate::secrets::addon_secret("paper", &id, "token").is_none());
+}

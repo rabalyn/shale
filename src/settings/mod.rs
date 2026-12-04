@@ -3,6 +3,9 @@
 //! Every page is a function of `ShaleApp` in its own file; this file holds the frame, the tab
 //! list and what a page can ask the dialog to do.
 
+pub(crate) mod addon_accounts;
+#[cfg(test)]
+mod addon_accounts_ui_tests;
 mod addon_fields;
 #[cfg(test)]
 mod addon_fields_ui_tests;

@@ -102,6 +102,11 @@ impl ShaleApp {
         for a in actions {
             changed |= self.addons_apply(&ctx, a);
         }
+        let (root, me) = (self.vault.as_ref().map(|v| v.root.clone()), crate::git::host_name());
+        let views = self.addons_app.accounts_view(&self.cfg.addons, root.as_deref(), &me);
+        for a in super::addon_accounts::show(ui, &views, self.addons_app.form_mut()) {
+            changed |= self.addon_accounts_apply(&ctx, a);
+        }
         changed |= super::addon_fields::page(ui, &self.addons_app, &mut self.cfg.addons);
         changed
     }

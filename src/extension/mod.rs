@@ -8,7 +8,8 @@
 //! * [`supervise`]: the pure timing rules of EXT-002 (backoff, crash loop, idle).
 //! * [`host`]: the [`Host`](host::Host), a handle for the UI thread over one supervisor thread; nothing in it blocks
 //!   the caller, and it calls a waker when there is something to read.
-//! * [`net`]: the host's answer to `net/connect` and `http/request` (EXT-062).
+//! * [`net`]: the host's answer to `net/connect` and `http/request` (EXT-062), for the accounts of [`accounts`].
+//! * [`accounts`]: the accounts an add-on has (EXT-104), their credentials kept by the host (EXT-094) and their form.
 //! * [`package`]: packages and installing: the signed package and index, the program folders, the installer (EXT-026 to EXT-030, EXT-036, EXT-037, EXT-081 to EXT-083).
 //! * [`sandbox`]: the helper runs confined (EXT-031) or not at all.
 //! * [`services`]: what the host does for an extension beyond running it (ADR-0056 step 3b, #1027): the index, the
@@ -17,16 +18,14 @@
 //!   it started, the model of Settings → Add-ons and the vault's `requires` list.
 //!
 //! The app runs the host. What it does not use yet stays built for tests only, per submodule, until the step that
-//! makes it live (EXT-001): [`net`] (the first add-on that opens a connection, #1020), and in [`services`] every module
+//! makes it live (EXT-001): in [`services`] every module
 //! but the banner, the index, notifications, tasks and usage, which [`app`] wires to the registries (EXT-091).
 
+pub mod accounts;
 pub mod app;
 pub mod check;
 pub mod host;
 pub mod launch;
-// the connection service answers `net/connect` and `http/request` for an account the host registered; the first add-on that
-// opens a connection (Zammad through `http/request`, step 4 of #1020) makes it, and `connect/relay`, live
-#[cfg(test)]
 pub mod net;
 pub mod package;
 pub mod sandbox;

@@ -142,11 +142,24 @@ pub fn publish(reg: Registry<Section>) {
     }
 }
 
+/// The fields every account of an extension has (EXT-104) and what the settings file says of each.
+const ACCOUNT_FIELDS: [(&str, &str); 6] = [
+    ("id", "What names the account to the extension and in the keyring; made by Shale, never changed."),
+    ("name", "The name of the account, as Settings > Add-ons shows it."),
+    ("url", "The address of the account's own server; the credential is sent only there."),
+    ("folder", "The folder of the extension's notes below the addons folder; empty: the extension's own."),
+    ("sync_on_start", "Sync this account when Shale starts (true) or not (false)."),
+    ("sync_hours", "Hours between two syncs of this account; 0: no regular sync."),
+];
+
 /// What the settings file says about the setting at `path` (`addons`, `addons.<id>` or
 /// `addons.<id>.<field>`); none for a section or field that is not registered.
 pub fn describe<'a>(reg: &'a Registry<Section>, path: &[String]) -> Option<&'a str> {
     match path {
         [a] if a == "addons" => Some("The settings of extensions, one table [addons.<id>] for each extension. The table of an extension that is not installed is kept as it is."),
+        [a, _, acc] if a == "addons" && acc == "accounts" => Some("The accounts of the extension, one [[addons.<id>.accounts]] table each: the host's fields and the fields the extension's manifest asks for. Settings > Add-ons has the form. A secret is never written here, the keyring holds it."),
+        [a, _, acc, field] if a == "addons" && acc == "accounts" && ACCOUNT_FIELDS.iter().any(|(f, _)| *f == field.as_str()) => ACCOUNT_FIELDS.iter().find(|(f, _)| *f == field.as_str()).map(|(_, d)| *d),
+        [a, _, acc, ..] if a == "addons" && acc == "accounts" => Some("A field of the account that the extension's manifest declares, or a list of its records; Settings > Add-ons draws it."),
         [a, id] if a == "addons" => section_of(reg, id).map(|s| s.description.as_str()),
         [a, id, field] if a == "addons" => section_of(reg, id)?.fields.iter().find(|f| f.name == *field).map(|f| f.description.as_str()),
         _ => None,

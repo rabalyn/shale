@@ -20,8 +20,7 @@ pub enum Kind {
     /// extension says `EHLO` again if it wants the server's capabilities.
     Smtp,
     /// TLS from the first byte and no sign-in: a server that is not the account's own can be reached this way (a
-    /// host of the manifest). Built for tests until the first extension runs.
-    #[cfg(test)]
+    /// host of the manifest).
     Tls,
 }
 
@@ -30,7 +29,6 @@ impl Kind {
     pub fn signs_in(self) -> bool {
         match self {
             Kind::Imap | Kind::Smtp => true,
-            #[cfg(test)]
             Kind::Tls => false,
         }
     }
@@ -39,7 +37,6 @@ impl Kind {
         match self {
             Kind::Imap => "imap",
             Kind::Smtp => "smtp",
-            #[cfg(test)]
             Kind::Tls => "tls",
         }
     }
