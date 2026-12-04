@@ -119,7 +119,7 @@ fn the_bundled_data_is_slim_and_the_footer_rule_covers_the_years_after_its_last_
     assert!(berlin.footer.is_some());
     let july = days_from_civil(2030, 7, 15) * 86_400 + 43_200;
     assert_eq!(berlin.offset(july), 7200);
-    let table_only = Zone { transitions: berlin.transitions.clone(), initial: berlin.initial, footer: None };
+    let table_only = Zone { transitions: berlin.transitions.clone(), initial: berlin.initial, footer: None, footer_text: None };
     let january = days_from_civil(2030, 1, 15) * 86_400 + 43_200;
     assert_eq!((berlin.offset(january), table_only.offset(january)), (3600, 7200), "the table alone ends in the summer of 1996 and keeps that offset for ever");
     assert!(table_only.changes(year(2030).0, year(2030).1).is_empty());
@@ -255,4 +255,24 @@ fn the_local_offset_is_a_real_zone_offset_and_local_time_round_trips() {
     assert!((utc_to_local(utc).0 - utc.div_euclid(86_400)).abs() <= 1);
     // the range the Windows call cannot take falls back to no offset instead of failing
     assert!(local_offset(-20_000_000_000).abs() <= 14 * 3600);
+}
+
+// spec: EXT-099
+#[test]
+fn ext_099_the_zone_of_this_computer_is_handed_on_as_a_posix_rule_that_gives_the_same_offsets_as_the_computer() {
+    // a fixed offset is a complete rule of its own, for either side of UTC
+    for (east, text) in [(3600, "<+0100>-1"), (-18_000, "<-0500>5"), (0, "<+0000>0"), (19_800, "<+0530>-5:30"), (-12_600, "<-0330>3:30")] {
+        assert_eq!(fixed_rule(east), text);
+        assert_eq!(Rule::parse(text).map(|r| r.offset(1_000_000_000)), Some(east), "{text}");
+    }
+    // the rule of the computer is a rule, and at the moments below it names the offset the computer has (a computer whose zone has
+    // no zone file has only the offset of now, so only now is compared there)
+    let rule = Rule::parse(&local_tz_rule()).expect("the rule of the computer is a POSIX TZ rule");
+    let now = now();
+    assert_eq!(rule.offset(now), local_offset(now));
+    if local_zone_name().is_some() {
+        for utc in [days_from_civil(2026, 1, 15) * 86_400, days_from_civil(2026, 7, 15) * 86_400, days_from_civil(2026, 10, 25) * 86_400 + 2 * 3600] {
+            assert_eq!(rule.offset(utc), local_offset(utc), "{utc}");
+        }
+    }
 }

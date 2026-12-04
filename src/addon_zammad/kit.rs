@@ -1,0 +1,334 @@
+//! What the end-to-end tests of the Zammad add-on share (EXT-109): the add-on of the `shale-addon-zammad` crate runs **in process**
+//! over the in-process transport (EXT-008) behind a real [`AddonsApp`], with the account in the host's settings, its token in the
+//! keyring, a temporary vault and the pretend Zammad of the crate answering on a socket of this computer. The host's own
+//! `http/request` (the real connection service of EXT-062, with the credentials it adds) is what reaches that socket, so the
+//! whole way is the one of the app: scheduler, `sync` request, the add-on's requests, `vault/propose`, the host's merge and write.
+
+use crate::extension::accounts::{model, Account};
+use crate::extension::app::grant::WriteGrant;
+use crate::extension::app::scheduler::Done;
+use crate::extension::app::testkit::{linux, quick, wait_for, waker, VERSION};
+use crate::extension::app::{AddonsApp, Env, Launchers};
+use crate::extension::launch::{work_dir, InProcessLauncher, Launcher};
+use crate::extension::package::installer::{installer, Kind};
+use crate::extension::package::store::Store;
+use crate::extension::services::propose::Outcome;
+use crate::extension::supervise::Timing;
+use crate::http_curl::tests::{has_curl, mock_http_with};
+use crate::vault::Vault;
+use serde_json::{json, Map, Value};
+use shale_addon_zammad::fake_server::FakeZammad;
+use shale_source_protocol::{Capabilities, Header, HttpRequest};
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use test_dir::TestDir;
+
+/// The token the pretend Zammad accepts.
+pub(crate) use shale_addon_zammad::fake_server::TOKEN;
+
+/// The id and name of the account of the tests: the `zammad-account` of its notes, as the accounts of today are named.
+pub(crate) const ACCOUNT: &str = "Work";
+
+/// The folder of the account's notes below the addons folder, as today's accounts have it (ZAM-045).
+pub(crate) const FOLDER: &str = "Zammad-Tickets";
+
+/// The timing of the tests of the units, with a heartbeat that a run behind a real connection cannot trip.
+fn patient() -> Timing {
+    Timing { heartbeat: Duration::from_secs(1), heartbeat_timeout: Duration::from_secs(60), ..quick() }
+}
+
+/// The part of the name of a conflict copy (EXT-098): it is never the note of a ticket.
+const MY_EDIT: &str = " (my edit ";
+
+/// Launches the add-on of the crate inside this process.
+struct InProcess {
+    data_root: PathBuf,
+}
+
+impl Launchers for InProcess {
+    fn launcher(&self, id: &str, _helper: PathBuf, _caps: Capabilities) -> io::Result<Box<dyn Launcher>> {
+        let dir = work_dir(&self.data_root, id);
+        Ok(Box::new(InProcessLauncher::new(move |mut end| {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = shale_addon_zammad::server::serve(&mut end, &dir);
+        })))
+    }
+}
+
+fn unbase64(text: &str) -> Vec<u8> {
+    let value = |c: u8| match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    };
+    let (mut out, mut acc, mut bits) = (Vec::new(), 0u32, 0u32);
+    for v in text.bytes().filter_map(value) {
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    out
+}
+
+/// One request that reached the socket, answered by the pretend Zammad as the real server would: the status, the extra header lines
+/// and the body (as text: the files of the tests are plain text).
+fn answer(zammad: &Mutex<FakeZammad>, method: &str, path: &str, headers: &str) -> (u16, String, String) {
+    let headers: Vec<Header> = headers.lines().filter_map(|l| l.split_once(':')).map(|(n, v)| Header { name: n.trim().to_string(), value: v.trim().to_string() }).collect();
+    let request = HttpRequest { account: ACCOUNT.into(), method: method.into(), url: format!("http://zammad.test{path}"), headers, body: None, follow: true, to_blob: false };
+    let reply = zammad.lock().unwrap_or_else(|e| e.into_inner()).handle(&request);
+    match reply {
+        Ok(r) => {
+            let extra: String = r.headers.iter().filter(|h| !h.name.eq_ignore_ascii_case("content-type")).map(|h| format!("{}: {}\r\n", h.name, h.value)).collect();
+            (r.status, extra, String::from_utf8_lossy(&unbase64(&r.body_base64)).into_owned())
+        }
+        Err(e) => (502, String::new(), e),
+    }
+}
+
+/// The add-on, its host and its vault.
+pub(crate) struct Rig {
+    pub(crate) app: AddonsApp,
+    pub(crate) vault: Vault,
+    pub(crate) root: PathBuf,
+    pub(crate) data: PathBuf,
+    pub(crate) zammad: Arc<Mutex<FakeZammad>>,
+    pub(crate) base: String,
+    /// `[addons]` of the settings: the account lives here
+    pub(crate) addons: Map<String, Value>,
+    pub(crate) grants: BTreeMap<String, WriteGrant>,
+    pub(crate) enabled: Vec<String>,
+    /// what the host wrote at the last `sync`
+    pub(crate) written: Vec<Outcome>,
+    _dir: TestDir,
+}
+
+impl Rig {
+    /// The add-on installed from the manifest of the crate, started, with the account `Work` (one query for everything, folder
+    /// `Zammad-Tickets`) and a grant to write; `None` when this computer has no `curl`, which the host's connection service needs.
+    pub(crate) fn new(tag: &str) -> Option<Rig> {
+        if !has_curl() {
+            return None;
+        }
+        let dir = TestDir::new(&format!("addon-zammad-{tag}"));
+        let (data, shipped, root) = (dir.join("data"), dir.join("shipped"), dir.join("vault"));
+        for d in [&shipped, &root] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let program = data.join("shale").join("addon-programs").join("zammad").join(shale_addon_zammad_version());
+        std::fs::create_dir_all(&program).unwrap();
+        std::fs::write(program.join(linux().helper_name("zammad")), b"#!/bin/sh\n").unwrap();
+        std::fs::write(program.join("manifest.toml"), shale_addon_zammad::MANIFEST).unwrap();
+        std::fs::write(data.join("shale").join("addons-state.json"), format!("{{\"index_version\": 3, \"installed\": {{\"zammad\": \"{}\"}}}}", shale_addon_zammad_version())).unwrap();
+        let installer = installer(Kind::InApp, Store::new(data.clone()), linux(), VERSION, shipped);
+        let app = AddonsApp::new(Env { installer, launchers: Box::new(InProcess { data_root: data.clone() }), allow_experimental: true, timing: patient(), data_root: data.clone(), index_save_every: Duration::ZERO });
+
+        let zammad = Arc::new(Mutex::new(FakeZammad::new()));
+        let served = Arc::clone(&zammad);
+        let (base, _server) = mock_http_with(usize::MAX, move |method, path, headers, _body| answer(&served, method, path, headers));
+
+        let mut addons = Map::new();
+        let schema = app.manifest("zammad").and_then(|m| m.account_schema).expect("the manifest of the add-on has an account schema");
+        let mut account = Account::new(&schema);
+        account.id = ACCOUNT.to_string();
+        account.name = ACCOUNT.to_string();
+        account.url = base.clone();
+        account.folder = FOLDER.to_string();
+        account.values.insert("queries".into(), json!([{"name": "all", "text": "*", "paused": false}]));
+        model::upsert(&mut addons, "zammad", account);
+        assert!(crate::secrets::set_addon_secret("zammad", ACCOUNT, "token", TOKEN), "the token goes into the keyring of the tests");
+
+        let mut rig =
+            Rig { app, vault: Vault::open(&root).unwrap(), root, data, zammad, base, addons, grants: BTreeMap::from([("zammad".to_string(), WriteGrant::default())]), enabled: vec!["zammad".to_string()], written: Vec::new(), _dir: dir };
+        rig.app.bind_vault(Some(&rig.root), "addons");
+        rig.app.start("zammad", &rig.enabled, &waker()).unwrap();
+        rig.app.sync_accounts(&rig.addons);
+        Some(rig)
+    }
+
+    /// Changes the account's values (the queries, the cap of a file, the threshold of the question) and tells the add-on.
+    pub(crate) fn set_account(&mut self, f: impl FnOnce(&mut Account)) {
+        let mut account = model::read(&self.addons, "zammad").remove(0);
+        f(&mut account);
+        model::upsert(&mut self.addons, "zammad", account);
+        self.app.sync_accounts(&self.addons);
+    }
+
+    /// Runs `f` on the pretend server.
+    pub(crate) fn server<T>(&self, f: impl FnOnce(&mut FakeZammad) -> T) -> T {
+        f(&mut self.zammad.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// One sync of the account by hand: the scheduler asks, the add-on runs, and the host writes the notes that were proposed.
+    pub(crate) fn run(&mut self, confirmed: bool) -> Done {
+        self.app.sync_now(&self.addons, "zammad", ACCOUNT, &self.root, confirmed, &self.enabled, &waker()).unwrap();
+        self.finish()
+    }
+
+    /// Waits for the run that is going to end and writes the notes it proposed (on this thread, which owns the vault, EXT-057).
+    pub(crate) fn finish(&mut self) -> Done {
+        let mut done = None;
+        wait_for("the sync to end", || {
+            done = self.app.poll_syncs().pop();
+            done.is_some()
+        });
+        self.written = self.app.apply_proposals(&mut self.vault, &self.grants).into_iter().map(|(_, o)| o).collect();
+        done.unwrap()
+    }
+
+    /// The person's answer to the question of a big first sync.
+    pub(crate) fn answer(&mut self, yes: bool) {
+        self.app.answer_sync(&self.addons, "zammad", ACCOUNT, yes, Some(&self.root), &self.enabled, &waker()).unwrap();
+    }
+
+    /// The last result of the account as its row in Settings → Add-ons shows it (ZAM-035).
+    pub(crate) fn result_line(&mut self) -> Option<String> {
+        let view = self.app.accounts_view(&self.addons, Some(&self.root), "test-computer");
+        view.into_iter().find(|a| a.id == "zammad").and_then(|a| a.rows.into_iter().next()).and_then(|r| r.result)
+    }
+
+    /// Starts a sync and says why it did not start (the folder of the account is checked first, ZAM-045).
+    pub(crate) fn try_start(&mut self) -> Result<(), String> {
+        self.app.sync_now(&self.addons, "zammad", ACCOUNT, &self.root, true, &self.enabled, &waker())
+    }
+
+    /// The notes of the account with their text, by vault path.
+    pub(crate) fn all_notes(&self) -> BTreeMap<String, String> {
+        notes(&self.root, &self.folder())
+    }
+
+    /// Replaces the note at vault path `rel` by `text`, as the person does in an editor.
+    pub(crate) fn write(&self, rel: &str, text: &str) {
+        std::fs::write(self.root.join(rel), text).unwrap();
+    }
+
+    /// A sync the person has said yes to.
+    pub(crate) fn sync(&mut self) -> Done {
+        self.run(true)
+    }
+
+    /// The folder of the account's notes.
+    pub(crate) fn folder(&self) -> PathBuf {
+        self.root.join("addons").join(FOLDER)
+    }
+
+    /// Every file below the folder of the notes, vault-relative with `/`, in order (the notes in their month folders and the files of
+    /// the tickets in `data/`).
+    pub(crate) fn files(&self) -> Vec<String> {
+        files_below(&self.root, &self.folder())
+    }
+
+    /// The text of the note of ticket `id`.
+    pub(crate) fn note(&self, id: u64) -> String {
+        notes(&self.root, &self.folder()).into_iter().find(|(p, t)| !p.contains(MY_EDIT) && has_id(t, id)).unwrap_or_else(|| panic!("no note for ticket {id}")).1
+    }
+}
+
+/// The version the manifest of the crate declares.
+fn shale_addon_zammad_version() -> String {
+    toml::from_str::<shale_source_protocol::Manifest>(shale_addon_zammad::MANIFEST).expect("the manifest of the add-on reads").version
+}
+
+fn has_id(text: &str, id: u64) -> bool {
+    text.lines().take(40).any(|l| l == format!("zammad-id: {id}"))
+}
+
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.path().is_dir() {
+            walk(&e.path(), out);
+        } else {
+            out.push(e.path());
+        }
+    }
+}
+
+/// Every file below `dir`, as a vault path (`/` on every system, DEV-049), in name order.
+pub(crate) fn files_below(root: &Path, dir: &Path) -> Vec<String> {
+    let mut all = Vec::new();
+    walk(dir, &mut all);
+    let mut names: Vec<String> = all.iter().map(|p| crate::vault::rel_to_string(p.strip_prefix(root).unwrap())).collect();
+    names.sort();
+    names
+}
+
+/// The notes below `dir` (the `data/` folder of the files left out) with their text, by vault path.
+pub(crate) fn notes(root: &Path, dir: &Path) -> BTreeMap<String, String> {
+    let mut all = Vec::new();
+    walk(dir, &mut all);
+    all.into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "md") && !p.strip_prefix(dir).unwrap().starts_with(crate::addons::layout::DATA_DIR))
+        .map(|p| (crate::vault::rel_to_string(p.strip_prefix(root).unwrap()), std::fs::read_to_string(&p).unwrap()))
+        .collect()
+}
+
+/// The tickets of the tests: `n` tickets with one customer article each, every third tagged `vpn`, as the tests of today's sync have
+/// them. `seed` fills the pretend server of the crate and of today's `src/zammad/` alike.
+pub(crate) trait Seed {
+    fn ticket(&mut self, id: u64, title: &str, state: &str, updated_at: &str, tags: &[&str]);
+    fn article(&mut self, ticket: u64, article: Value);
+    fn user(&mut self, id: u64, user: Value);
+    fn patch(&mut self, id: u64, f: &mut dyn FnMut(&mut Value));
+}
+
+impl Seed for FakeZammad {
+    fn ticket(&mut self, id: u64, title: &str, state: &str, updated_at: &str, tags: &[&str]) {
+        self.add_ticket(id, title, state, updated_at, tags);
+    }
+    fn article(&mut self, ticket: u64, article: Value) {
+        self.add_article(ticket, article);
+    }
+    fn user(&mut self, id: u64, user: Value) {
+        self.users.insert(id, user);
+    }
+    fn patch(&mut self, id: u64, f: &mut dyn FnMut(&mut Value)) {
+        f(self.tickets.iter_mut().find(|t| t["id"] == id).expect("a ticket of that id"));
+    }
+}
+
+/// Tickets `1..=n`, each with one article of a customer, owner 7 (Julia Agent) and customer 5 (Max Mustermann).
+pub(crate) fn seed(s: &mut dyn Seed, n: u64) {
+    for id in 1..=n {
+        s.ticket(id, &format!("Ticket {id} about printers"), if id % 2 == 0 { "closed" } else { "open" }, "2026-11-28T08:00:00.000Z", if id % 3 == 0 { &["vpn"] } else { &[] });
+        s.patch(id, &mut |t| {
+            t["owner_id"] = json!(7);
+            t["customer_id"] = json!(5);
+            t["created_at"] = json!("2026-11-01T10:00:00.000Z");
+        });
+        s.article(
+            id,
+            json!({"id": id * 100, "ticket_id": id, "type": "email", "sender": "Customer", "internal": false, "from": "Max Mustermann <max@kunde.example>", "to": "support@example.com",
+            "subject": format!("Ticket {id}"), "content_type": "text/plain", "body": format!("Hello from ticket {id}"), "created_at": "2026-11-01T10:00:00.000Z", "created_by": "max", "attachments": []}),
+        );
+    }
+    s.user(7, json!({"id": 7, "firstname": "Julia", "lastname": "Agent", "login": "julia"}));
+    s.user(5, json!({"id": 5, "firstname": "Max", "lastname": "Mustermann", "login": "max@kunde.example"}));
+}
+
+/// Gives ticket `id` a new state and a time of its own (`tick` makes each change later than the one before).
+pub(crate) fn touch(s: &mut dyn Seed, id: u64, tick: u32, state: &str) {
+    s.patch(id, &mut |t| {
+        t["state"] = json!(state);
+        t["updated_at"] = json!(format!("2026-11-28T09:{tick:02}:00.000Z"));
+    });
+}
+
+/// The notes with the address of the server that made them replaced, so that notes of two servers can be compared (`zammad-url` is
+/// the only place the address is written to).
+pub(crate) fn same_server(notes: BTreeMap<String, String>, base: &str) -> BTreeMap<String, String> {
+    notes.into_iter().map(|(path, text)| (path, text.replace(base, "http://zammad.test"))).collect()
+}
+
+/// The vault path and the text of the note of ticket `id` among `notes`.
+pub(crate) fn note_of(notes: &BTreeMap<String, String>, id: u64) -> (String, String) {
+    notes.iter().find(|(p, t)| !p.contains(MY_EDIT) && has_id(t, id)).map(|(p, t)| (p.clone(), t.clone())).unwrap_or_else(|| panic!("no note for ticket {id}"))
+}

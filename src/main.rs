@@ -23,6 +23,9 @@
 mod actions;
 #[cfg(test)]
 mod addon_isolation_tests;
+// the Zammad add-on run end to end in process (EXT-109): the name is the prefix `.forgejo/scripts/addon-envs.map` selects
+#[cfg(test)]
+mod addon_zammad;
 // the typed settings of extensions (EXT-048), registered from the manifests of the installed add-ons
 mod addon_settings;
 mod addons;

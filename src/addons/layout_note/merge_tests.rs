@@ -53,6 +53,41 @@ fn ext_097_a_union_list_keeps_the_notes_entries_first_and_a_person_that_the_sour
     assert!(second.contains("people: [Max, Julia]\n"), "the difference from today's renderer, which rebuilt the list: {second}");
 }
 
+// spec: EXT-096, EXT-097, ZAM-050
+#[test]
+fn ext_096_an_empty_union_list_is_written_as_an_empty_list_and_a_boolean_is_written_bare() {
+    let mut p = with(vec![list("zammad-queries", &[])]);
+    p.late_keys.push(key("zammad-flag", KeyValue::Bool(true)));
+    p.late_keys.push(key("zammad-off", KeyValue::Bool(false)));
+    let first = go(&p, None);
+    assert!(first.contains("zammad-queries: []\n"), "the note of today holds `zammad-queries: []` when no query names the ticket: {first}");
+    assert!(first.contains("zammad-flag: true\nzammad-off: false\n"), "a boolean attribute is the bare word, never quoted and never left out (ZAM-057): {first}");
+    // the next run that names a query adds it to the empty list, and the list is not written twice
+    let second = go(&with(vec![list("zammad-queries", &["a"])]), Some(&first));
+    assert!(second.contains("zammad-queries: [a]\n") && second.matches("zammad-queries:").count() == 1, "{second}");
+}
+
+// spec: EXT-096, EXT-097
+#[test]
+fn ext_096_a_part_after_the_first_appends_its_sections_and_keeps_the_front_matter_where_it_is() {
+    let layout = zammad_layout();
+    let mut first = with(vec![list("zammad-queries", &["a"]), text("zammad-updated-at", "2026-10-20T09:30:00.000Z")]);
+    first.sections = vec![section("1", "eins"), section("2", "zwei")];
+    let before = go(&first, None);
+    // the part carries sections only
+    let part = LayoutProposal { keys: vec![], late_keys: vec![], title: String::new(), sections: vec![section("3", "drei")], ..first.clone() };
+    let e = Existing::parse(&layout, &before).unwrap();
+    let after = merge(&layout, &part, Some(&e), &Resolved::default(), &Options { append: true, ..Options::default() }).text;
+    let front = |t: &str| t.split("\n---\n").next().unwrap().lines().filter(|l| !l.starts_with("zammad-hash:")).collect::<Vec<_>>().join("\n");
+    assert_eq!(front(&after), front(&before).replace("articles: 2", "articles: 3"), "only the count and the fingerprint change");
+    assert!(after.contains("## 3. ") && after.contains("drei\n\n## My notes"), "{after}");
+    assert!(after.find("## 2.").unwrap() < after.find("## 3.").unwrap(), "the new section is appended with the next number");
+    // a part that names a key sets it where the note has it, or after the owned keys when it has not
+    let stamp = LayoutProposal { keys: vec![text("zammad-extra", "x")], ..part.clone() };
+    let with_stamp = merge(&layout, &stamp, Some(&e), &Resolved::default(), &Options { append: true, ..Options::default() }).text;
+    assert!(with_stamp.contains("zammad-queries: [a]\nzammad-updated-at: 2026-10-20T09:30:00.000Z\nzammad-extra: x\nzammad-hash: "), "{with_stamp}");
+}
+
 // spec: EXT-097
 #[test]
 fn ext_097_a_prefix_list_keeps_the_persons_entries_and_follows_the_source_for_its_own() {
@@ -158,7 +193,7 @@ fn ext_097_a_note_with_the_frozen_key_is_planned_as_frozen_and_a_replace_ignores
     let frozen = first.replacen("zammad-hash", "zammad-anonymized: 2026-12-01\nzammad-hash", 1);
     let e = Existing::parse(&layout, &frozen);
     assert!(plan(&layout, &sample(), e.as_ref(), &Options::default()).frozen);
-    assert!(!plan(&layout, &sample(), e.as_ref(), &Options { replace: Some("2026-12-04".into()) }).frozen);
+    assert!(!plan(&layout, &sample(), e.as_ref(), &Options { replace: Some("2026-12-04".into()), ..Options::default() }).frozen);
     assert!(!plan(&layout, &sample(), Existing::parse(&layout, &first).as_ref(), &Options::default()).frozen);
 }
 

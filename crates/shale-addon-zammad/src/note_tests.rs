@@ -82,8 +82,29 @@ fn zam_050_the_keys_are_in_the_order_of_the_adr_with_the_values_the_front_matter
     let p = proposal(&input(&t, Some(&a), Some(&names(&["vpn", "Zertifikat Fehler"])), &names(&["vpn"])));
     assert_eq!(
         key_names(&p.keys),
-        ["type", "zammad-account", "zammad-id", "zammad-url", "number", "title", "state", "priority", "group", "owner", "customer", "people", "organization", "tags", "created", "updated", "closed", "zammad-queries", "zammad-updated-at"],
-        "the order of ADR-0054 §4.2; the count `articles` and the hash are the host's"
+        [
+            "type",
+            "zammad-account",
+            "zammad-id",
+            "zammad-url",
+            "number",
+            "title",
+            "state",
+            "priority",
+            "group",
+            "owner",
+            "customer",
+            "people",
+            "organization",
+            "tags",
+            "created",
+            "updated",
+            "closed",
+            "articles",
+            "zammad-queries",
+            "zammad-updated-at"
+        ],
+        "the order of ADR-0054 §4.2; the number of `articles` and the hash are the host's"
     );
     let lines = front(&p.keys);
     assert_eq!(
@@ -95,6 +116,7 @@ fn zam_050_the_keys_are_in_the_order_of_the_adr_with_the_values_the_front_matter
     assert!(lines.contains(&"people: [Max Mustermann, Julia Agent]".to_string()) && lines.contains(&"owner: Julia Agent".to_string()) && lines.contains(&"created: 2026-10-14T08:00:00Z".to_string()), "{lines:?}");
     assert!(lines.contains(&"zammad-updated-at: 2026-10-20T09:30:00.000Z".to_string()) && lines.contains(&"zammad-queries: [vpn]".to_string()), "{lines:?}");
     assert!(!lines.iter().any(|l| l.starts_with("closed:")), "`closed` is null in Zammad, so the key is empty and the host leaves it out");
+    assert_eq!(p.keys.iter().find(|k| k.key == "articles").unwrap().value, KeyValue::Number(0.into()), "only the place of the count: the host writes the number");
     assert_eq!(p.keys.iter().find(|k| k.key == "closed").unwrap().value, KeyValue::Text(String::new()));
     assert_eq!(p.title, "VPN bricht ab");
     p.validate().unwrap();

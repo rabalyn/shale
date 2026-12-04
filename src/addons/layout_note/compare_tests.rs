@@ -297,3 +297,16 @@ proptest! {
         prop_assert!(again.ends_with("\n## My notes\n"));
     }
 }
+
+// spec: EXT-097, ZAM-050
+#[test]
+fn ext_097_a_ticket_that_no_query_names_has_the_empty_list_of_queries_that_today_writes() {
+    let layout = zammad_layout();
+    let t = ticket(4711, "VPN bricht ab");
+    let a = arts(&[(11, "Hallo")]);
+    let i = input(&t, Some(&a), None, &[]);
+    let today = note::render(&i, None);
+    assert!(today.contains("zammad-queries: []\n"), "{today}");
+    let got = merge(&layout, &proposal(&i), None, &Resolved::default(), &Options::default()).text;
+    assert_eq!(got, today, "an empty list of a union key is written, not left out: the same bytes as today's renderer");
+}

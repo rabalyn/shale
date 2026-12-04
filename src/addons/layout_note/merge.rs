@@ -29,6 +29,9 @@ pub struct Options {
     /// `vault/retire` in replace mode (EXT-102): the frozen key is set (with this date when the parts do not carry it),
     /// the hash is dropped, and the frozen check is not made.
     pub replace: Option<String>,
+    /// A part after the first of a note (EXT-096): the note's front matter stays where it is, the keys of the part are set in place
+    /// or added after the owned keys, the count is written in place, and only the sections of the part are appended or replaced.
+    pub append: bool,
 }
 
 /// A finished note.
@@ -67,7 +70,9 @@ fn value_text(layout: &NoteLayout, k: &LayoutKey, existing: Option<&Existing>) -
                     all.push(n.clone());
                 }
             }
-            (!all.is_empty()).then(|| flow_list(&all))
+            // (a note of today holds `zammad-queries: []` when no query names it: an empty union list is written, not left out, unlike
+            // an empty list of any other key, ZAM-050)
+            Some(flow_list(&all))
         }
         KeyValue::List(new) if layout.prefix_of(&k.key).is_some() => {
             let prefix = layout.prefix_of(&k.key).unwrap_or("");
@@ -87,8 +92,49 @@ fn is_late(layout: &NoteLayout, proposal: &LayoutProposal, key: &str) -> bool {
     layout.late_keys.iter().any(|k| k == key) || proposal.late_keys.iter().any(|k| k.key == key)
 }
 
+/// The front matter of a part after the first (EXT-096): the note's owned entries stay in their order, the keys the part names are set
+/// in place or, when the note lacks them, added after the owned entries, and the count key is written in place from the sections.
+fn front_appended(layout: &NoteLayout, proposal: &LayoutProposal, existing: &Existing, count: usize) -> String {
+    let named: Vec<&LayoutKey> = proposal.keys.iter().chain(&proposal.late_keys).collect();
+    let mut out = String::new();
+    let mut done: Vec<&str> = Vec::new();
+    let mut counted = false;
+    for en in &existing.front {
+        if en.key == layout.hash_key || !layout.owns(&en.key) {
+            continue;
+        }
+        if layout.count_key.as_deref() == Some(en.key.as_str()) {
+            out.push_str(&format!("{}: {count}\n", en.key));
+            counted = true;
+        } else if let Some(k) = named.iter().find(|k| k.key == en.key) {
+            done.push(&k.key);
+            match value_text(layout, k, Some(existing)) {
+                Some(v) => out.push_str(&format!("{}: {v}\n", k.key)),
+                None => en.lines.iter().for_each(|l| out.push_str(&format!("{l}\n"))),
+            }
+        } else {
+            en.lines.iter().for_each(|l| out.push_str(&format!("{l}\n")));
+        }
+    }
+    for k in named.iter().filter(|k| !done.contains(&k.key.as_str())) {
+        if layout.count_key.as_deref() == Some(k.key.as_str()) {
+            continue;
+        }
+        if let Some(v) = value_text(layout, k, Some(existing)) {
+            out.push_str(&format!("{}: {v}\n", k.key));
+        }
+    }
+    if let (Some(count_key), false) = (&layout.count_key, counted) {
+        out.push_str(&format!("{count_key}: {count}\n"));
+    }
+    out
+}
+
 /// The front matter (without the hash and the person's keys) in the order of EXT-097 (a).
 fn front(layout: &NoteLayout, proposal: &LayoutProposal, existing: Option<&Existing>, count: usize, opts: &Options) -> String {
+    if let (true, Some(e)) = (opts.append, existing) {
+        return front_appended(layout, proposal, e, count);
+    }
     let named = |key: &str| proposal.keys.iter().chain(&proposal.late_keys).any(|k| k.key == key);
     let late = |key: &str| is_late(layout, proposal, key);
     let counted = |k: &LayoutKey| if layout.count_key.as_deref() == Some(k.key.as_str()) { LayoutKey { key: k.key.clone(), value: KeyValue::Number(count.into()) } } else { k.clone() };

@@ -21,6 +21,9 @@ pub struct Ctx<'a> {
     pub fetch: Option<&'a dyn Fetch>,
     /// The account's cap per file, in bytes.
     pub max_file_bytes: u64,
+    /// The account and the id of the item when the proposal is a part after the first (EXT-096): it names no identity, and the
+    /// note it appends to must be there already.
+    pub item: Option<(&'a str, &'a str)>,
 }
 
 /// What became of the note.
@@ -51,7 +54,10 @@ pub struct Written {
 pub fn write(vault: &mut Vault, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposal) -> Result<Written, String> {
     let layout = ctx.layout;
     let root = vault.root.clone();
-    let identity = find::identity_of_proposal(layout, proposal).ok_or("layout: the proposal names no identity")?;
+    let identity = match ctx.item {
+        Some((account, id)) => find::identity_of_ids(layout, account, id).ok_or("layout: the identity cannot be told from the account and the id")?,
+        None => find::identity_of_proposal(layout, proposal).ok_or("layout: the proposal names no identity")?,
+    };
     let month = find::parse_month(&proposal.month).ok_or("layout: the month is not YYYY-MM")?;
     let folder_value = layout.files_folder_key.as_deref().and_then(|k| proposal.keys.iter().find(|x| x.key == k)).and_then(|k| identity_text(&k.value));
     let existing_path = index.get(&identity).cloned();
@@ -60,7 +66,11 @@ pub fn write(vault: &mut Vault, ctx: &Ctx, index: &mut Index, proposal: &LayoutP
         None => None,
     };
     let existing = old_text.as_deref().and_then(|t| Existing::parse(layout, t));
-    let opts = Options::default();
+    // (a part after the first only appends its sections to the note the first part wrote: the note must be there)
+    if ctx.item.is_some() && existing_path.is_none() {
+        return Err("a part after the first of a note needs the note its first part wrote (EXT-096)".into());
+    }
+    let opts = Options { append: ctx.item.is_some(), ..Options::default() };
     let plan = plan(layout, proposal, existing.as_ref(), &opts);
     let rel_of = |abs: &Path| abs.strip_prefix(&root).map(Path::to_path_buf).map_err(|_| format!("{} is not in the vault", abs.display()));
     if plan.frozen {

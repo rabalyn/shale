@@ -38,18 +38,24 @@ impl ShaleApp {
             ctx.request_repaint_after(Duration::from_millis(150));
         }
         if self.addons_app.poll_form(&mut self.cfg.addons, root.as_deref(), &me) {
+            // (the first account of an add-on names this computer in the vault's settings, which the window holds a copy of: read it
+            // again before the config is saved, so the copy does not write the old settings back, EXT-103)
+            self.vault_settings_reloaded();
             self.save_config();
             self.toast("Saved the account".to_string());
         }
         self.addons_app.sync_accounts(&self.cfg.addons);
+        self.addons_serve(root.as_deref());
         let started = self.addons_app.schedule(&self.cfg.addons, &self.cfg.enabled_addons, root.as_deref(), &me, &waker, Instant::now());
         if started.into_iter().fold(false, |any, id| requires::record(&mut self.vdata.settings, &id) | any) {
             self.save_config();
         }
         for done in self.addons_app.poll_syncs() {
             let name = crate::extension::app::page::name_of(&done.addon);
+            // (a run that failed still says what it did, ZAM-035)
+            let counted = done.counts.as_ref().map(|c| format!(" ({})", crate::extension::app::scheduler::counts_line(c, 0, 0))).unwrap_or_default();
             match done.outcome {
-                Outcome::Failed(why) => self.toast(format!("The {name} sync stopped: {why}")),
+                Outcome::Failed(why) => self.toast(format!("The {name} sync stopped: {why}{counted}")),
                 Outcome::NeedsConfirm(_) => self.toast(format!("{name}: the first sync is big and waits for your yes in Settings → Add-ons")),
                 Outcome::Done | Outcome::Cancelled => {}
             }
@@ -58,6 +64,40 @@ impl ShaleApp {
         // what the running add-ons reported goes to the search, the busy list, the notification bus and the data usage (EXT-091)
         for post in self.addons_app.pump(&self.cfg.enabled_addons) {
             self.notify_post_extension(post.incoming, post.immediate);
+        }
+    }
+
+    /// What the started add-ons are served every frame (EXT-057, EXT-102, EXT-103): their services are bound to the open vault, the notes
+    /// they proposed are written on this thread, which owns the vault, and the settings of the vault are read again when an add-on kept
+    /// a value of its own in them.
+    fn addons_serve(&mut self, root: Option<&std::path::Path>) {
+        self.addons_app.bind_vault(root, &self.vdata.settings.addons_folder);
+        if let Some(vault) = self.vault.as_mut() {
+            let outcomes = self.addons_app.apply_proposals(vault, &self.vdata.settings.addon_grants);
+            let mut wrote = false;
+            for (addon, outcome) in outcomes {
+                match outcome {
+                    crate::extension::services::propose::Outcome::Refused { why, .. } => {
+                        let name = crate::extension::app::page::name_of(&addon);
+                        self.toast(format!("A note of {name} was not written: {why}"));
+                    }
+                    _ => wrote = true,
+                }
+            }
+            if wrote {
+                self.rescan();
+            }
+        }
+        if self.addons_app.take_state_changed() {
+            self.vault_settings_reloaded();
+        }
+    }
+
+    /// Reads the settings of the vault again, for a value an add-on or the host's own store put into them (EXT-103); a problem with the
+    /// file is told like any other.
+    fn vault_settings_reloaded(&mut self) {
+        if let Some(problem) = self.vdata.reload_settings() {
+            self.toast(problem);
         }
     }
 
@@ -171,6 +211,7 @@ impl ShaleApp {
                     if let Err(e) = self.addons_app.claim(&root, &id, &me) {
                         self.toast(format!("This computer could not be made the one that syncs: {e}"));
                     }
+                    self.vault_settings_reloaded();
                 }
                 false
             }
