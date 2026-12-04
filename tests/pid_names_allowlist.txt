@@ -14,7 +14,7 @@ src/mail/env_tests.rs | format!("pgp{}", std::process::id()) | test data: a mark
 src/mail/env_tests.rs | format!("smime{}", std::process::id()) | test data: a marker in a mail on the real server, not a path
 src/mail/env_tests.rs | Shale job031 test | test data: a subject on the real server, not a path
 src/mail/gpg.rs | let path = root.join(format!("{}-{n}-{nanos}", std::process::id())) | production: the private folder of one gpg call
-src/pdf/tex/compile.rs | let dir = root.join(format!("{}-{}-{nanos}", std::process::id() | production: the build folder of one compile
+src/work_dir.rs | let dir = root.join(format!("{}-{}-{nanos}", std::process::id() | production: the build folder of one compile
 src/pdf/tex/compile.rs | let to = folder.join(format!("{}-{}-{stem}.log", std::process::id() | production: the kept log of a failed compile
 src/pdf/tex/compile_tests.rs | n.starts_with(&format!("{}-", std::process::id())) | test of the production log name above, not a test folder
 src/secrets/keychain.rs | format!("shale-test-{tag}-{}", std::process::id()) | test data: the name of an entry in the real keychain, not a path
@@ -42,6 +42,6 @@ src/dms/transfer.rs | format!("{kind}-{}-{}.{ext}", std::process::id() | product
 src/fsutil.rs | starts_with(&format!("shale-s{}-", std::process::id()) | test of the link name above, not a test folder
 tests/test_dir_sweep.rs | let me = std::process::id(); | test data: the pid in the name of a folder of this very process, which the sweep must keep (the folder is made by `aged` below a TestDir)
 src/sandbox_tests.rs | format!("/proc/{}/root{}", std::process::id() | test data: the /proc path of this process, a way round the hidden roots that must be refused, not a folder name
-src/sandbox/container.rs | let lease = Lease { pid: std::process::id() | production: the process the lease file of a confined run names, so a later run can tell a dead run's leftover permissions (SEC-B14), not a path
+src/sandbox/container.rs | pid: std::process::id(), started: me | production: the process the lease file of a confined run names, so a later run can tell a dead run's leftover permissions (SEC-B14), not a path
 src/sandbox/windows.rs | let unique = format!("shale-test-{}", std::process::id()) | test data: a folder name below the real profile's AppData\Local (`Installed::new`), where a TestDir cannot be placed; one test uses it and removes it on drop
 src/fuzz_tests.rs | shale-fuzz-{name}-{}-{} | test data: a failing input kept in a file of the temporary folder after the run (so it cannot be a TestDir, which is removed on drop), unique by process ID and a counter
