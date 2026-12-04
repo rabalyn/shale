@@ -49,13 +49,14 @@ impl ShaleApp {
                 }]
             }
             // the view of the source's sidebar entry (EXT-047); a source that is not installed opens nothing (EXT-029 says why)
-            Target::Extension { source, .. } => match crate::sidebar_sources::SidebarSource::of_key(source) {
+            Target::Extension { source, data } => match crate::sidebar_sources::SidebarSource::of_key(source) {
                 Some(entry) => {
                     let view = entry.view();
                     let shown = self.tabbar.tabs.iter().any(|t| t.view == view);
                     vec![if shown { Action::ShowView(view) } else { Action::ShowViewInNewTab(view) }]
                 }
-                None => Vec::new(),
+                // an add-on that draws its items opens the one the notification names in the view of its family (EXT-090)
+                None => crate::addon_ui::view::open_action(source.addon(), data).into_iter().collect(),
             },
             Target::MailFolder { account, folder } => self.in_mail_tab(Action::open_mail_folder(account.clone(), folder.clone())),
             Target::NoteLine { rel, line } => {

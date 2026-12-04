@@ -105,6 +105,23 @@ impl ShaleApp {
                 false
             }
             Action::Revoke(id) => grant::revoke(&mut self.vdata.settings.addon_grants, &id),
+            // the view of an add-on opens in a tab behind the dialog (EXT-090)
+            Action::OpenView(key) => {
+                match crate::registry::Key::parse(&key).ok().and_then(|k| crate::view_sources::ViewSource::of_key(&k)) {
+                    Some(source) => self.actions.push(crate::app::Action::ShowViewInNewTab(crate::app::View::source(source, crate::registry::Payload::new(crate::addon_ui::view::ViewRef::default())))),
+                    None => self.toast("That view is not there: switch the add-on on first."),
+                }
+                false
+            }
+            Action::ShowPanel(key) => {
+                let source = crate::registry::Key::parse(&key).ok().and_then(|k| crate::panel_sources::PanelSource::of_key(&k));
+                if source.is_some_and(|p| self.side.layout.show_panel(crate::app::RightPanel::Source(p))) {
+                    self.cfg.show_right = true;
+                    return true;
+                }
+                self.toast("That panel is not in the right sidebar.");
+                false
+            }
         }
     }
 
@@ -164,6 +181,10 @@ impl ShaleApp {
                 if let Err(why) = self.addons_app.answer_sync(&self.cfg.addons, &id, &account, yes, root.as_deref(), &self.cfg.enabled_addons, &waker) {
                     self.toast(why);
                 }
+                false
+            }
+            AccountAction::SignIn(id, account) => {
+                self.addon_sign_in(ctx, &id, &account);
                 false
             }
             AccountAction::SyncHere(id) => {

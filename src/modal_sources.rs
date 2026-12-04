@@ -11,10 +11,9 @@
 //! The built-in entries and the typed constructors and accessors of their state are in [`builtin`].
 
 use crate::app::{Modal, ShaleApp};
-use crate::registry::{Error, Key, Registry};
+use crate::registry::{live::Live, Error, Key, Registry};
 use eframe::egui::Context;
 use std::any::Any;
-use std::sync::OnceLock;
 
 pub mod builtin;
 
@@ -32,18 +31,29 @@ pub struct ModalDesc {
 /// Add a dialog to a registry; a key that is there already is refused.
 pub fn register(reg: &mut Registry<ModalDesc>, desc: ModalDesc) -> Result<ModalSource, Error> {
     let key = desc.key.clone();
-    reg.register(key, desc).map(|i| ModalSource(i as u8))
+    reg.register(key, desc).map(|i| ModalSource(i as u16))
 }
 
-/// The registered dialogs: the built-in ones.
-pub fn sources() -> &'static Registry<ModalDesc> {
-    static SOURCES: OnceLock<Registry<ModalDesc>> = OnceLock::new();
-    SOURCES.get_or_init(builtin::registry)
+/// Register the dialog of an add-on while the app runs (EXT-090, EXT-091). The [`ModalSource`] it returns is the place the dialog has
+/// for good, even after [`unregister_live`].
+pub fn register_live(desc: ModalDesc, same: impl FnOnce(&ModalDesc, &ModalDesc) -> bool) -> Result<ModalSource, Error> {
+    let key = desc.key.clone();
+    sources().register(key, desc, |_| Ok(()), same).map(|i| ModalSource(i as u16))
+}
+
+/// Take the dialog of `key` out of the lists (its add-on was switched off, EXT-090); a dialog that is open stays open.
+pub fn unregister_live(key: &Key) -> bool {
+    sources().unregister(key)
+}
+
+/// The registered dialogs: the built-in ones first, then the ones of add-ons that are registered while the app runs (EXT-090).
+pub fn sources() -> &'static Live<ModalDesc> {
+    crate::registry::live::live_static!(ModalDesc, builtin::registry)
 }
 
 /// A registered dialog of a source.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ModalSource(u8);
+pub struct ModalSource(u16);
 
 impl std::fmt::Debug for ModalSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -59,9 +69,8 @@ impl ModalSource {
     pub const SOCIAL: ModalSource = ModalSource(3);
 
     /// The dialog of a key.
-    #[cfg(test)]
     pub fn of_key(key: &Key) -> Option<ModalSource> {
-        sources().position(key).map(|i| ModalSource(i as u8))
+        sources().position(key).map(|i| ModalSource(i as u16))
     }
 
     pub fn descriptor(self) -> &'static ModalDesc {

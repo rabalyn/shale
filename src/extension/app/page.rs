@@ -21,6 +21,7 @@ pub const STOP: &str = "Stop";
 pub const REVOKE: &str = "Revoke";
 pub const ENABLE: &str = "Enable";
 pub const RETRY: &str = "Retry";
+pub const SHOW_PANEL: &str = "Show panel";
 
 pub use crate::addon_settings::name_of;
 
@@ -90,6 +91,10 @@ pub struct Row {
     pub can_start: bool,
     /// The Stop button is offered: it was started.
     pub can_stop: bool,
+    /// The main views the add-on draws, as (registry key, title): a button opens each (EXT-090).
+    pub views: Vec<(String, String)>,
+    /// The registry key of the add-on's panel, when it has one (EXT-090).
+    pub panel: Option<String>,
 }
 
 /// What the page lists.
@@ -130,6 +135,7 @@ impl Page {
                 let name = name_of(&s.id);
                 let on = enabled.iter().any(|e| e == &s.id);
                 let status = app.status(&s.id);
+                let (view_keys, panel) = app.drawn(&s.id);
                 let (state, shown) = match (&status, on) {
                     (_, false) => (State::Off, None),
                     (None, true) | (Some(Status::Stopped), true) => (State::Ready, None),
@@ -151,6 +157,8 @@ impl Page {
                     enabled: on,
                     can_start: on && matches!(status, None | Some(Status::Stopped)),
                     can_stop: status.is_some(),
+                    views: view_keys.iter().map(|k| (k.to_string(), format!("{} {}", name_of(&s.id), crate::extension::services::panels::kind_named(k.name()).title()))).collect(),
+                    panel: panel.map(|k| k.to_string()),
                     state,
                 }
             })

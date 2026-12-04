@@ -470,7 +470,7 @@ impl ShaleApp {
     pub fn right_panel_body(&mut self, ui: &mut Ui, panel: RightPanel) {
         // the panel of a source is drawn by its registry entry (EXT-047)
         if let RightPanel::Source(source) = panel {
-            (source.descriptor().body)(self, ui);
+            (source.descriptor().body)(self, ui, source.key());
             return;
         }
         if panel == RightPanel::History {

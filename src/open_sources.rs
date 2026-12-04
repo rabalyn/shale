@@ -8,8 +8,7 @@
 //! The built-in entries and the typed constructors and accessors of their payloads are in [`builtin`].
 
 use crate::app::{Action, ShaleApp};
-use crate::registry::{Error, Key, Payload, Registry};
-use std::sync::OnceLock;
+use crate::registry::{live::Live, Error, Key, Payload, Registry};
 
 pub mod builtin;
 
@@ -25,18 +24,29 @@ pub struct OpenDesc {
 /// Add an open action to a registry; a key that is there already is refused.
 pub fn register(reg: &mut Registry<OpenDesc>, desc: OpenDesc) -> Result<OpenOp, Error> {
     let key = desc.key.clone();
-    reg.register(key, desc).map(|i| OpenOp(i as u8))
+    reg.register(key, desc).map(|i| OpenOp(i as u16))
 }
 
-/// The registered open actions: the built-in ones.
-pub fn sources() -> &'static Registry<OpenDesc> {
-    static SOURCES: OnceLock<Registry<OpenDesc>> = OnceLock::new();
-    SOURCES.get_or_init(builtin::registry)
+/// Register the open action of an add-on while the app runs (EXT-090, EXT-091). The [`OpenOp`] it returns is the place the action has
+/// for good, even after [`unregister_live`].
+pub fn register_live(desc: OpenDesc, same: impl FnOnce(&OpenDesc, &OpenDesc) -> bool) -> Result<OpenOp, Error> {
+    let key = desc.key.clone();
+    sources().register(key, desc, |_| Ok(()), same).map(|i| OpenOp(i as u16))
+}
+
+/// Take the open action of `key` out of the lists (its add-on was switched off, EXT-090).
+pub fn unregister_live(key: &Key) -> bool {
+    sources().unregister(key)
+}
+
+/// The registered open actions: the built-in ones first, then the ones of add-ons that are registered while the app runs (EXT-090).
+pub fn sources() -> &'static Live<OpenDesc> {
+    crate::registry::live::live_static!(OpenDesc, builtin::registry)
 }
 
 /// A registered open action.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct OpenOp(u8);
+pub struct OpenOp(u16);
 
 impl std::fmt::Debug for OpenOp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -57,9 +67,8 @@ impl OpenOp {
     pub const MAIL_FOLDER: OpenOp = OpenOp(8);
 
     /// The open action of a key.
-    #[cfg(test)]
     pub fn of_key(key: &Key) -> Option<OpenOp> {
-        sources().position(key).map(|i| OpenOp(i as u8))
+        sources().position(key).map(|i| OpenOp(i as u16))
     }
 
     pub fn descriptor(self) -> &'static OpenDesc {

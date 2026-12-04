@@ -25,6 +25,8 @@ mod actions;
 mod addon_isolation_tests;
 // the typed settings of extensions (EXT-048), registered from the manifests of the installed add-ons
 mod addon_settings;
+// what Shale draws for an add-on: its views, panel, forms and sign-in steps (EXT-017, EXT-090)
+mod addon_ui;
 mod addons;
 #[cfg(test)]
 mod align_ui_tests;

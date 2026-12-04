@@ -502,6 +502,36 @@ impl Layout {
         true
     }
 
+    /// The panels of add-ons, which come and go while the app runs (EXT-090): a panel in `live` that is in no menubar and is not
+    /// hidden joins the last view; a panel that is not registered any more leaves the views (a hidden icon stays hidden, so it is
+    /// there again when the add-on is). Whether the layout changed.
+    pub fn sync_live_panels(&mut self, live: &[RightPanel]) -> bool {
+        let mut changed = false;
+        for v in &mut self.views {
+            let before = v.icons.len();
+            v.icons.retain(|i| !matches!(i, Item::Panel(RightPanel::Source(p)) if !p.is_registered()));
+            changed |= v.icons.len() != before;
+            if !v.icons.contains(&v.active) {
+                if let Some(first) = v.icons.first() {
+                    v.active = *first;
+                }
+            }
+        }
+        self.views.retain(|v| !v.icons.is_empty());
+        for panel in live {
+            let item = Item::Panel(*panel);
+            if self.on_right(item) || self.hidden.contains(&item) {
+                continue;
+            }
+            match self.views.last_mut() {
+                Some(v) => v.icons.push(item),
+                None => self.views.push(View::new(vec![item], item)),
+            }
+            changed = true;
+        }
+        changed
+    }
+
     /// Show a panel in the view that has it (LAY-003). False: no view has it.
     pub fn show_panel(&mut self, panel: RightPanel) -> bool {
         let item = Item::Panel(panel);

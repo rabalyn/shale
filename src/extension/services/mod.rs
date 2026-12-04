@@ -15,9 +15,9 @@ use shale_source_protocol::framing::{Request, RpcError};
 use std::collections::HashSet;
 
 // Built for tests only, per module, until the step that makes it live (EXT-001): the banner is drawn by the app (EXT-002); the
-// index, notifications, tasks and usage are wired to the app's registries by `app::wired` (EXT-091); each of the others when the
+// index, notifications, tasks and usage are wired to the app's registries by `app::wired` (EXT-091); the panels, the actions
+// and the sign-in steps are drawn by `addon_ui` (EXT-012, EXT-013, EXT-017, EXT-059, EXT-090); each of the others when the
 // first add-on needs that service (#1020 and the steps after it).
-#[cfg(test)]
 pub mod actions;
 #[cfg(test)]
 pub mod adapter;
@@ -26,11 +26,9 @@ pub mod index;
 #[cfg(test)]
 pub mod net;
 pub mod notify;
-#[cfg(test)]
 pub mod panels;
 #[cfg(test)]
 pub mod propose;
-#[cfg(test)]
 pub mod sign_in;
 pub mod spool;
 #[cfg(test)]

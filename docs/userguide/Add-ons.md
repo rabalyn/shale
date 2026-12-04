@@ -49,6 +49,26 @@ While an add-on is on, what it brings in shows up in the rest of Shale, whether 
 Switching an add-on off takes all of this out of the lists at once; your settings for it, its notifications in the list of recent ones
 and the record of its caches are kept and are there again when you switch it back on.
 
+# What Shale draws for an add-on
+
+An add-on never draws anything itself: it describes what it has, and Shale draws that with its own buttons, keys and colours. For an add-on that
+is on, its entry in Settings → Add-ons has:
+
+- **Open …** buttons, one for each kind of thing it has (*Open Zammad Tickets*, *Open Zammad Messages*, …): a list of those things next to the
+  one you opened. Type in **Filter** to narrow the list. A click on a thing in the list shows it in the same tab (**Back** returns to the list). A
+  kind that Shale does not know is shown as a plain list of items. Clicking a search result or a notification of the add-on opens the thing there. The
+  tab is saved with the others; while the add-on is off it says so, and it is there again when you switch the add-on on.
+- **Show panel**, when the add-on has a panel: text, lists, buttons and boxes in the right sidebar, with its own icon. A button sends its action to the
+  add-on, together with what you typed into the boxes; a click on a list entry tells the add-on which one you chose.
+- **Actions** on an opened thing: the buttons under its details. An action that asks for something opens a form under the details; it says what is
+  missing or wrong and sends nothing until it is right. An action that deletes asks "… 1 item? You can undo this." (or "This cannot be undone.")
+  and does nothing before you say **Yes**. After an action that can be undone, **Undo …** appears above the list. An add-on that can write new
+  things has a **New** button.
+- **Sign in** next to an account, for an add-on that signs in through your browser. A dialog walks through the steps the add-on names: a form (the
+  password is hidden, goes into the system keyring and is never shown to the add-on), "Continue in your browser" (Shale opened the page and waits for the
+  answer on this computer only), a code to type somewhere else, a QR code (Shale cannot draw it yet and shows what it holds), or emoji to compare with another
+  device (**They match** or **They differ**). **Cancel** stops it at any step.
+
 # The settings of an add-on
 
 An add-on that has settings of its own shows them below the list, under **Settings of** and its name: a box for a yes or no, a number

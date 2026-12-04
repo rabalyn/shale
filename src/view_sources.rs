@@ -13,11 +13,9 @@
 //! The built-in entries and the typed accessors of their state are in [`builtin`].
 
 use crate::app::{ShaleApp, View};
-use crate::registry::{Error, Key, Payload, Registry};
+use crate::registry::{live::Live, Error, Key, Payload, Registry};
 use crate::vault_state::SavedTab;
 use eframe::egui::{Context, Rect, Ui};
-use std::sync::OnceLock;
-
 pub mod builtin;
 
 /// What the window knows about the view of a source.
@@ -44,18 +42,29 @@ pub struct ViewSourceDesc {
 /// Add a view to a registry; a key that is there already is refused.
 pub fn register(reg: &mut Registry<ViewSourceDesc>, desc: ViewSourceDesc) -> Result<ViewSource, Error> {
     let key = desc.key.clone();
-    reg.register(key, desc).map(|i| ViewSource(i as u8))
+    reg.register(key, desc).map(|i| ViewSource(i as u16))
 }
 
-/// The registered views: the built-in ones.
-pub fn sources() -> &'static Registry<ViewSourceDesc> {
-    static SOURCES: OnceLock<Registry<ViewSourceDesc>> = OnceLock::new();
-    SOURCES.get_or_init(builtin::registry)
+/// Register the view of an add-on while the app runs (EXT-090, EXT-091). The [`ViewSource`] it returns is the place the
+/// view has for good, even after [`unregister_live`]; a view that comes back as the same entry leaks nothing.
+pub fn register_live(desc: ViewSourceDesc, same: impl FnOnce(&ViewSourceDesc, &ViewSourceDesc) -> bool) -> Result<ViewSource, Error> {
+    let key = desc.key.clone();
+    sources().register(key, desc, |_| Ok(()), same).map(|i| ViewSource(i as u16))
+}
+
+/// Take the view of `key` out of the lists (its add-on was switched off, EXT-090); a saved tab of it stays as it was (EXT-046).
+pub fn unregister_live(key: &Key) -> bool {
+    sources().unregister(key)
+}
+
+/// The registered views: the built-in ones first, then the ones of add-ons that are registered while the app runs (EXT-090).
+pub fn sources() -> &'static Live<ViewSourceDesc> {
+    crate::registry::live::live_static!(ViewSourceDesc, builtin::registry)
 }
 
 /// A registered view of a source.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ViewSource(u8);
+pub struct ViewSource(u16);
 
 impl std::fmt::Debug for ViewSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -71,9 +80,8 @@ impl ViewSource {
     pub const CHAT: ViewSource = ViewSource(3);
 
     /// The view of a key.
-    #[cfg(test)]
     pub fn of_key(key: &Key) -> Option<ViewSource> {
-        sources().position(key).map(|i| ViewSource(i as u8))
+        sources().position(key).map(|i| ViewSource(i as u16))
     }
 
     pub fn descriptor(self) -> &'static ViewSourceDesc {

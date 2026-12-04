@@ -11,11 +11,17 @@
 //! * **Long tasks** (EXT-015): `progress` is a busy task; Cancel sends `tasks/cancel`.
 //! * **Caches** (EXT-016): the caches the add-on reports with `usage` are registered in the data usage under
 //!   `<id>/<cache id>` while the add-on is wired; Clear asks the add-on.
+//! * **Views, panel, open action and sign-in dialog** (EXT-090, EXT-017): a main view for each family of the add-on (its manifest's
+//!   and the families of the items of its index), its panel when the manifest declares the action `panel`, the open action that a
+//!   search hit or a notification runs, and the sign-in dialog when its manifest has a sign-in flow; `addon_ui::register` registers
+//!   them, `addon_ui` draws them.
 //!
 //! Every registration is taken back when the add-on is switched off or removed, and nothing a registry stored for it is
 //! touched (EXT-050).
 
 use super::page::name_of;
+use crate::addon_ui::register::{Facets, Registered};
+use crate::addon_ui::view::OpenItem;
 use crate::app::Action;
 use crate::busy::Busy;
 use crate::data_usage::caches::{addon_cache, register_live as register_cache, unregister_live as unregister_cache, AddonCache};
@@ -27,11 +33,12 @@ use crate::extension::services::tasks::Tasks;
 use crate::extension::services::usage::Caches;
 use crate::notify::sources::{register_live as register_source, unregister_live as unregister_source, NotifySource, Source};
 use crate::notify::{Incoming as BusItem, SourcePolicy, Target};
+use crate::open_sources::OpenOp;
 use crate::picker::Hit;
-use crate::registry::{leak_str, Key};
+use crate::registry::{leak_str, Key, Payload};
 use crate::search_sources::{register_live as register_search, unregister_live as unregister_search, AddonSearch, Gate, SearchSource, Searches, NO_PREFIX};
 use serde_json::json;
-use shale_source_protocol::{methods, UsageClear};
+use shale_source_protocol::{methods, Manifest, UsageClear};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,9 +69,20 @@ pub struct Post {
 /// The index of one add-on, shared with the worker of the search (EXT-021). One per add-on id for the whole run: a source
 /// that is registered again finds the same one.
 pub struct IndexHandle {
+    addon: String,
     name: String,
     group: &'static str,
     index: Mutex<Index>,
+    /// The open action of the add-on while it is registered: a hit that is picked opens its item in the view of its family
+    /// (the registry that has it is the UI thread's, so the handle is kept here for the search worker, EXT-090).
+    open: Mutex<Option<OpenOp>>,
+}
+
+impl IndexHandle {
+    /// Reads the index (the views draw from it, EXT-017).
+    pub fn with<R>(&self, f: impl FnOnce(&Index) -> R) -> R {
+        f(&lock(&self.index))
+    }
 }
 
 impl AddonSearch for IndexHandle {
@@ -81,8 +99,13 @@ impl AddonSearch for IndexHandle {
                     Some(who) => format!("{} · {who}", h.item.collection),
                     None => h.item.collection.clone(),
                 };
-                // (the view of an add-on's items is drawn by a later step; a pick says what was found)
-                Some(Hit::new(self.group, title.clone(), detail, Action::Toast(format!("{title} ({})", self.name))))
+                // a pick opens the item in the view of its family; an add-on that has no view (it is not wired) says what was found
+                let open = *lock(&self.open);
+                let action = match open {
+                    Some(op) => Action::open_source(op, Payload::opaque(OpenItem { addon: self.addon.clone(), item: h.item.clone() })),
+                    None => Action::Toast(format!("{title} ({})", self.name)),
+                };
+                Some(Hit::new(self.group, title, detail, action))
             })
             .collect()
     }
@@ -93,7 +116,7 @@ fn handle_for(addon: &str) -> &'static IndexHandle {
     let mut handles = lock(HANDLES.get_or_init(Default::default));
     handles.entry(addon.to_string()).or_insert_with(|| {
         let name = name_of(addon);
-        Box::leak(Box::new(IndexHandle { group: leak_str(&name), name, index: Mutex::new(Index::new()) }))
+        Box::leak(Box::new(IndexHandle { addon: addon.to_string(), group: leak_str(&name), name, index: Mutex::new(Index::new()), open: Mutex::new(None) }))
     })
 }
 
@@ -213,6 +236,11 @@ fn load_index(path: &std::path::Path) -> Index {
 pub(super) struct Wired {
     id: String,
     handle: &'static IndexHandle,
+    /// What the manifest says it draws, and the actions it declares (EXT-013, EXT-059).
+    facets: Facets,
+    actions: Vec<shale_source_protocol::Action>,
+    composes: bool,
+    registered: Registered,
     search_key: Option<Key>,
     notify_keys: Vec<Key>,
     tasks: Tasks,
@@ -229,8 +257,8 @@ pub(super) struct Wired {
 
 impl Wired {
     /// Wires add-on `id`: its index is loaded from `index_path` (unless this run holds it already) and it becomes a source of
-    /// the search; `prefix` is the letter its manifest names.
-    pub(super) fn attach(id: &str, index_path: PathBuf, prefix: Option<char>, busy: Busy) -> Wired {
+    /// the search; `prefix` is the letter its manifest names; its views, panel, open action and dialog are registered (EXT-090).
+    pub(super) fn attach(id: &str, index_path: PathBuf, prefix: Option<char>, busy: Busy, manifest: Option<&Manifest>) -> Wired {
         let handle = handle_for(id);
         {
             let mut index = lock(&handle.index);
@@ -248,9 +276,18 @@ impl Wired {
                 }
             }
         });
-        Wired {
+        let facets = Facets {
+            families: manifest.into_iter().flat_map(|m| m.families.iter().map(|f| f.as_str().to_string())).collect(),
+            panel: manifest.is_some_and(|m| m.actions.iter().any(|a| a.id == crate::extension::services::panels::PANEL_ACTION)),
+            sign_in: manifest.is_some_and(|m| m.capabilities.oauth),
+        };
+        let mut wired = Wired {
             id: id.to_string(),
             handle,
+            actions: manifest.map(|m| m.actions.clone()).unwrap_or_default(),
+            composes: manifest.is_some_and(|m| m.capabilities.compose),
+            facets,
+            registered: Registered::default(),
             search_key,
             notify_keys: Vec::new(),
             tasks: Tasks::new(id, busy),
@@ -262,12 +299,42 @@ impl Wired {
             writer: Writer { path: index_path, state: Arc::default() },
             dirty: false,
             last_save: None,
-        }
+        };
+        wired.sync_views();
+        wired
+    }
+
+    /// Registers the views of the families of the manifest and of the index, the panel, the open action and the dialog that are not
+    /// registered yet (EXT-090); the open action is told to the search's handle.
+    fn sync_views(&mut self) {
+        let mut facets = self.facets.clone();
+        facets.families.extend(lock(&self.handle.index).families());
+        self.registered.sync(&self.id, &facets);
+        *lock(&self.handle.open) = self.registered.open_op();
+    }
+
+    pub(super) fn index(&self) -> &'static IndexHandle {
+        self.handle
+    }
+
+    pub(super) fn actions(&self) -> &[shale_source_protocol::Action] {
+        &self.actions
+    }
+
+    pub(super) fn composes(&self) -> bool {
+        self.composes && self.actions.iter().any(|a| a.id == crate::extension::services::panels::COMPOSE_ACTION)
+    }
+
+    /// The keys of the views and of the panel that are registered for this add-on.
+    pub(super) fn registered(&self) -> &Registered {
+        &self.registered
     }
 
     /// Takes back what [`Wired::attach`] and the add-on's reports registered, and saves the index.
     pub(super) fn detach(mut self) {
         self.save_now();
+        self.registered.detach();
+        *lock(&self.handle.open) = None;
         if let Some(key) = &self.search_key {
             unregister_search(key);
         }
@@ -309,10 +376,15 @@ impl Wired {
                 let incoming = host.drain();
                 if !incoming.is_empty() {
                     self.tasks.absorb(&incoming, now);
-                    self.dirty |= incoming.iter().any(|i| matches!(i, crate::extension::check::Incoming::Changes(_)));
+                    let changed = incoming.iter().any(|i| matches!(i, crate::extension::check::Incoming::Changes(_)));
+                    self.dirty |= changed;
                     // the index takes each batch in the order it came, so a notification finds the item of the batch before it
                     let found = notifications(&self.id, &incoming, &mut lock(&self.handle.index));
                     posts.extend(found.into_iter().filter_map(|n| self.post_of(n)));
+                    // a family the index has now gets its view (EXT-090)
+                    if changed {
+                        self.sync_views();
+                    }
                 }
                 for cancel in self.tasks.cancel_requests() {
                     if let Ok(params) = serde_json::to_value(&cancel) {

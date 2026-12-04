@@ -23,6 +23,11 @@ pub const ACTION: &str = "sign_in";
 /// Why a secret is not taken from an add-on that did not negotiate `credential-stored` (EXT-094).
 const NOT_STORED: &str = "this add-on cannot have its secrets kept by Shale (it does not offer credential-stored), and Shale never hands a password or a code to an add-on";
 
+/// The `invoke` that asks the add-on for the first step of the sign-in of `account` (an answer with nothing in it).
+pub fn start_request(account: &str) -> InvokeParams {
+    InvokeParams { account: account.to_string(), action: ACTION.into(), items: vec![], params: serde_json::to_value(FlowAnswer::default()).unwrap_or(Value::Null) }
+}
+
 /// What the UI draws for a step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum View {
@@ -104,6 +109,7 @@ impl SignIn {
         Ok(SignIn { addon: addon.to_string(), stored, account: account.to_string(), step: first, listener })
     }
 
+    #[cfg(test)]
     pub fn step(&self) -> &FlowStep {
         &self.step
     }
