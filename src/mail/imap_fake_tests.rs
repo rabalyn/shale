@@ -950,7 +950,7 @@ mod tests {
     }
 
     /// Runs a TLS handshake between two in-memory ends; returns the groups the client and the server negotiated.
-    fn handshake(client_cfg: Arc<rustls::ClientConfig>, server_cfg: Arc<ServerConfig>) -> (rustls::NamedGroup, rustls::NamedGroup) {
+    fn handshake(client_cfg: Arc<rustls::ClientConfig>, server_cfg: Arc<ServerConfig>) -> (rustls::NamedGroup, rustls::NamedGroup, Option<rustls::HandshakeKind>) {
         let c = rustls::ClientConnection::new(client_cfg, "localhost".try_into().unwrap()).unwrap();
         let s = ServerConnection::new(server_cfg).unwrap();
         fn pump(from_conn: &mut rustls::Connection, to_conn: &mut rustls::Connection) {
@@ -973,13 +973,15 @@ mod tests {
             }
         }
         assert!(!cc.is_handshaking() && !sc.is_handshaking(), "handshake did not finish");
-        (cc.negotiated_key_exchange_group().unwrap().name(), sc.negotiated_key_exchange_group().unwrap().name())
+        (cc.negotiated_key_exchange_group().unwrap().name(), sc.negotiated_key_exchange_group().unwrap().name(), cc.handshake_kind())
     }
 
     // spec: MAIL-026
     #[test]
     fn tls_prefers_the_hybrid_post_quantum_key_exchange() {
-        let (c, s) = handshake(test_tls_config(server_cert()), server_config());
+        let (c, s, kind) = handshake(test_tls_config(server_cert()), server_config());
+        // The hybrid key share is sent first, so the server needs no HelloRetryRequest.
+        assert_eq!(kind, Some(rustls::HandshakeKind::Full));
         assert_eq!(c, rustls::NamedGroup::X25519MLKEM768);
         assert_eq!(s, rustls::NamedGroup::X25519MLKEM768);
     }
@@ -996,7 +998,7 @@ mod tests {
             .with_no_client_auth()
             .with_single_cert(vec![cert.clone()], PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.clone())))
             .unwrap();
-        let (c, s) = handshake(test_tls_config(server_cert()), Arc::new(cfg));
+        let (c, s, _) = handshake(test_tls_config(server_cert()), Arc::new(cfg));
         assert_eq!(c, rustls::NamedGroup::X25519);
         assert_eq!(s, rustls::NamedGroup::X25519);
     }
