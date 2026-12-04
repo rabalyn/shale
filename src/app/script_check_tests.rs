@@ -180,8 +180,8 @@ fn dev_105_a_server_step_asks_the_runner_and_holds_the_script_until_it_answers()
     let mut w = W::new("server-answered");
     let dir = w.base.join("server");
     std::fs::create_dir_all(&dir).unwrap();
-    w.app.script.server.dir = Some(dir.clone());
     w.load("timeout:30|server:go|text:after");
+    w.app.script.server.dir = Some(dir.clone());
     let mut frames = 30;
     for _ in 0..4 {
         w.step(frames);
@@ -201,8 +201,14 @@ fn dev_105_a_server_step_asks_the_runner_and_holds_the_script_until_it_answers()
     let dir = w.base.join("server");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("1.done"), "failed (exit 1)\nno event titled x\n").unwrap();
+    w.load("timeout:30|server:go|text:never");
     w.app.script.server.dir = Some(dir);
-    w.run("timeout:30|server:go|text:never");
+    let mut frames = 30;
+    while !w.app.script.steps.is_empty() {
+        assert!(frames < 400, "the script did not end: {:?}", w.app.script.steps);
+        w.step(frames);
+        frames += 6;
+    }
     assert!(w.app.script.report.failure().is_some_and(|m| m.contains("server command go failed") && m.contains("no event titled x")), "{:?}", w.app.script.report.failure());
     assert_eq!(w.app.script.report.failed_step().map(|s| s.index), Some(2));
 }

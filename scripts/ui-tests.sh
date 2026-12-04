@@ -443,6 +443,7 @@ serve_requests() {
     local -a words
     shopt -s nullglob
     tmp="$work/answer-$stem"
+    : >>"$out/$stem.server.log"
     while :; do
         for req in "$dir"/*.req; do
             [ -f "$req" ] && [ ! -L "$req" ] || continue
