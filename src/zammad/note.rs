@@ -182,7 +182,7 @@ fn kind_word(a: &Article) -> String {
 /// A heading of one article: `## 1. Max Mustermann, 2026-10-14 08:00, mail` (ZAM-051).
 fn heading(n: usize, a: &Article) -> String {
     let who = [name_of(&a.from), a.created_by.trim().to_string(), a.sender.trim().to_string()].into_iter().find(|w| !w.is_empty()).unwrap_or_default();
-    format!("## {n}. {who}, {}, {}", local_time(&a.created_at), kind_word(a))
+    format!("## {n}. {}, {}, {}", crate::remote_text::neutralise(&crate::remote_text::plain_name(&who)), local_time(&a.created_at), kind_word(a))
 }
 
 /// The metadata block of an article (ZAM-051).
@@ -648,7 +648,7 @@ pub(crate) fn render(t: &TicketIn, existing: Option<&Existing>) -> String {
         Some(e) if !e.head.is_empty() => body.extend(e.head.iter().map(|l| format!("{l}\n"))),
         _ => body.push('\n'),
     }
-    body.push_str(&format!("# {}\n", tk.title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim()));
+    body.push_str(&format!("# {}\n", crate::remote_text::neutralise(tk.title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim())));
     match existing.map(|e| e.intro.join("\n")).filter(|i| !i.trim().is_empty()) {
         Some(i) => body.push_str(&format!("{}\n\n", i.trim_end())),
         None => body.push('\n'),

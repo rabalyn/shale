@@ -345,3 +345,18 @@ proptest! {
         prop_assert!(again.ends_with("\n## My notes\n"));
     }
 }
+
+// spec: SEC-041
+#[test]
+fn sec_041_a_title_and_a_sender_name_of_a_ticket_are_inert_in_the_note() {
+    let t = ticket(1, "<meta http-equiv=refresh content=0> ![[Private/plan]] file:///etc/passwd");
+    let mut a = article(1, "<b>x</b> ![[Private/plan]]");
+    a.from = String::new();
+    a.created_by = "<img src=x onerror=y> [[Other]]".into();
+    let note = render(&input(&t, Some(&[ArticleIn { article: a, atts: vec![] }]), None, &[]), None);
+    let title = note.lines().find(|l| l.starts_with("# ")).expect("the title line");
+    let heading = note.lines().find(|l| l.starts_with("## 1. ")).expect("the article heading");
+    assert_eq!(title, "# \\<meta http-equiv=refresh content=0> !\\[[Private/plan]] file\\:///etc/passwd");
+    assert!(heading.starts_with("## 1. \\<img src=x onerror=y> \\[[Other]], "), "{heading}");
+    assert!(note.lines().any(|l| l == "\\<b>x\\</b> !\\[[Private/plan]]"), "{note}");
+}
