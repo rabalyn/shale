@@ -7,11 +7,11 @@ use super::tests::{read, write, Env};
 use super::*;
 use std::time::{Duration, SystemTime};
 
-const NOTE: &str = "Chat/ada-x/Dev/2026-11/Dev 2026-11-27.md";
+const NOTE: &str = "addons/Chat/ada-x/Dev/2026/11/Dev 2026-11-27.md";
 const ARCHIVE: &str = "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:x\"\n---\n\n# Dev\n\n![[z_media/2026/11/a.png]] ^m-1\n";
 
 fn opts_held(env: &Env, hours: u32, later: Duration) -> Options {
-    Options { holding: Some(Holding { folders: vec!["Chat".into()], addons: "addons".into(), window: Duration::from_secs(u64::from(hours) * 3600), now: SystemTime::now() + later }), ..env.opts("laptop") }
+    Options { holding: Some(Holding { folders: vec!["addons/Chat".into()], addons: "addons".into(), window: Duration::from_secs(u64::from(hours) * 3600), now: SystemTime::now() + later }), ..env.opts("laptop") }
 }
 
 fn vault_with_chat(vault: &Path) {
@@ -37,7 +37,7 @@ fn a_sync_leaves_the_young_chat_note_and_its_file_out_and_takes_them_after_the_w
     assert!(r.pushed);
     let files = tracked(&env, &v);
     assert!(files.contains(&"Notes/Plain.md".to_string()) && files.contains(&"z_media/2026/11/other.png".to_string()), "{files:?}");
-    assert!(!files.iter().any(|f| f.starts_with("Chat/") || f == "z_media/2026/11/a.png"), "held: {files:?}");
+    assert!(!files.iter().any(|f| f.starts_with("addons/Chat/") || f == "z_media/2026/11/a.png"), "held: {files:?}");
     assert_eq!(read(&v, NOTE), ARCHIVE, "the file stays where it is, untouched");
     // a second sync inside the window changes nothing, and does not lose the file
     assert_eq!(sync(&env.git, &v, &opts_held(&env, 24, Duration::from_secs(3600)), &tree).unwrap().committed, 0);
@@ -63,7 +63,7 @@ fn a_held_file_the_remote_changed_too_is_committed_before_the_merge_and_nothing_
     write(&a, NOTE, &ARCHIVE.replace("# Dev", "# Dev from a"));
     let r = sync(&env.git, &a, &opts_held(&env, 24, Duration::ZERO), &TreeLock::default()).unwrap();
     assert!(r.pushed, "{r:?}");
-    let all: String = tracked(&env, &a).iter().filter(|f| f.starts_with("Chat/")).map(|f| read(&a, f)).collect();
+    let all: String = tracked(&env, &a).iter().filter(|f| f.starts_with("addons/Chat/")).map(|f| read(&a, f)).collect();
     assert!(all.contains("from a") && all.contains("from b"), "both sides survive (as a conflict copy): {all}");
 }
 
@@ -85,11 +85,11 @@ fn a_snapshot_of_the_file_history_leaves_the_young_chat_note_out_and_takes_it_la
     let young = opts_held(&env, 24, Duration::ZERO);
     assert!(matches!(snap(&young, Request::new(Reason::Save, paths.clone())), history::Outcome::Committed(_)));
     assert_eq!(repo_files(&repo), vec!["Notes/Plain.md"]);
-    assert_eq!(snap(&young, Request::new(Reason::Save, vec![PathBuf::from("Chat")])), history::Outcome::Unchanged, "a folder as well");
+    assert_eq!(snap(&young, Request::new(Reason::Save, vec![PathBuf::from("addons/Chat")])), history::Outcome::Unchanged, "a folder as well");
     // after the window
     let old = opts_held(&env, 24, Duration::from_secs(25 * 3600));
     assert!(matches!(snap(&old, Request::new(Reason::Save, paths)), history::Outcome::Committed(_)));
-    assert_eq!(repo_files(&repo), vec![NOTE, "Notes/Plain.md"]);
+    assert_eq!(repo_files(&repo), vec!["Notes/Plain.md", NOTE]);
 }
 
 // spec: CHAT-443

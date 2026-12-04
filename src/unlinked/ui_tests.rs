@@ -261,7 +261,7 @@ fn sourced_vault(tag: &str) -> W {
             ("Mail/2026-11-01 Invoice.md", "---\ntype: email\nimported: 2026-11-01\n---\nmail\n", Some("2026-11-01T00:00:00")),
             ("Zammad-Tickets/Ticket 7.md", "ticket\n", Some("2026-11-02T00:00:00")),
             ("Zammad-Kontakte/Grace.md", "contact\n", Some("2026-11-02T00:00:00")),
-            ("Chat/acct/room/2026-11-03.md", "chat\n", Some("2026-11-03T00:00:00")),
+            ("addons/Chat/acct/room/2026-11-03.md", "chat\n", Some("2026-11-03T00:00:00")),
             ("Social/Post.md", "post\n", Some("2026-11-04T00:00:00")),
         ],
     );

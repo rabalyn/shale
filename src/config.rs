@@ -1452,7 +1452,7 @@ mod tests {
         for k in ["people_dir", "open_files", "recent_tags", "last_import_folder"] {
             assert!(!out.contains(k), "{k} still in {out}");
         }
-        assert!(out.contains("\"version\":3"));
+        assert!(out.contains("\"version\":4"));
         assert!(c.take_legacy().is_empty());
         c.restore_legacy(legacy.clone());
         assert_eq!(c.take_legacy(), legacy);
@@ -1591,7 +1591,7 @@ mod tests {
         std::fs::write(t.file(), old).unwrap();
         let (c, problem) = Config::load();
         assert!(problem.is_none(), "{problem:?}");
-        assert_eq!((c.version, c.toolbar_size, c.vault.clone()), (3, 19, Some(a.clone())));
+        assert_eq!((c.version, c.toolbar_size, c.vault.clone()), (4, 19, Some(a.clone())));
         let listed: Vec<_> = c.vaults.entries().iter().map(|e| (e.name.clone(), e.path.clone())).collect();
         assert_eq!(listed, [("alpha".to_string(), crate::known_vaults::canonical(&a)), ("beta".to_string(), crate::known_vaults::canonical(&b))]);
         c.save().unwrap();
