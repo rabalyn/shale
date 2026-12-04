@@ -99,7 +99,7 @@ pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, m
             _ => continue,
         };
         let reply = match r.method.as_str() {
-            methods::HELLO => Message::ok(r.id, &hello_with(&id, &script.features.lock().unwrap())),
+            methods::HELLO => Message::ok(r.id, hello_with(&id, &script.features.lock().unwrap())),
             methods::PING => Message::ok(r.id, json!({})),
             methods::INVOKE => {
                 script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));

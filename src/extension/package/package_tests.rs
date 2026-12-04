@@ -472,7 +472,7 @@ fn ext_028_an_update_that_widens_the_capabilities_asks_again_and_installs_nothin
     assert_eq!(installed_version(&env, "zammad").as_deref(), Some(SHALE), "the old version is still the one in use");
     assert!(env.store().helper("zammad", linux()).unwrap().starts_with(env.store().program_dir("zammad", SHALE)));
     assert!(staged.dir.is_dir(), "the unpacked package waits, so the person's yes needs no second download");
-    let done = installer(Kind::InApp, env.store(), linux(), NEXT, PathBuf::new()).confirm(staged).unwrap();
+    let done = installer(Kind::InApp, env.store(), linux(), NEXT, PathBuf::new()).confirm(*staged).unwrap();
     assert_eq!((done.id.as_str(), done.version.as_str()), ("zammad", NEXT));
     assert_eq!(installed_version(&env, "zammad").as_deref(), Some(NEXT));
     assert_eq!(env.store().helper("zammad", linux()), Some(done.helper));
@@ -484,7 +484,7 @@ fn ext_028_a_no_deletes_the_waiting_package_and_keeps_the_old_version() {
     install(&env, "v1", "zammad", SHALE, "", false).unwrap();
     let Outcome::AsksAgain(staged) = install(&env, "v2", "zammad", NEXT, "network = true", false).unwrap() else { panic!("it should ask again") };
     let dir = staged.dir.clone();
-    installer(Kind::InApp, env.store(), linux(), NEXT, PathBuf::new()).cancel(staged);
+    installer(Kind::InApp, env.store(), linux(), NEXT, PathBuf::new()).cancel(*staged);
     assert!(!dir.exists());
     assert_eq!(installed_version(&env, "zammad").as_deref(), Some(SHALE));
     assert!(env.store().helper("zammad", linux()).is_some());
@@ -716,10 +716,10 @@ fn ext_037_a_waiting_package_cannot_be_confirmed_by_an_installer_that_installs_n
     let Outcome::AsksAgain(staged) = install(&env, "v2", "zammad", NEXT, "network = true", false).unwrap() else { panic!("it should ask again") };
     let flatpak = installer(Kind::Flatpak, env.store(), linux(), SHALE, env.dir.join("none"));
     let dir = staged.dir.clone();
-    assert!(flatpak.confirm(staged).unwrap_err().contains("Flatpak"));
+    assert!(flatpak.confirm(*staged).unwrap_err().contains("Flatpak"));
     assert!(dir.is_dir(), "a refusal does not touch the waiting package");
     let Outcome::AsksAgain(staged) = install(&env, "v3", "zammad", NEXT, "network = true", false).unwrap() else { panic!("it should ask again") };
-    flatpak.cancel(staged);
+    flatpak.cancel(*staged);
 }
 
 #[test]
@@ -765,7 +765,7 @@ fn ext_083_a_helper_next_to_the_executable_wins_over_a_download_and_is_not_insta
     let req = Request { expected: exp("calendar", SHALE), files: files.downloaded(), context: env.ctx(SHALE), consent: false };
     assert!(inst.install(&req).unwrap_err().contains("ships with the app"));
     assert!(files.package.exists(), "a refused install does not delete the download");
-    assert!(env.store().helper("calendar", linux()).is_none() && env.store().state().unwrap().installed.get("calendar").is_none());
+    assert!(env.store().helper("calendar", linux()).is_none() && !env.store().state().unwrap().installed.contains_key("calendar"));
     let windows = Target { os: Os::Windows, arch: Arch::X86_64 };
     std::fs::write(dir.join("shale-source-win.exe"), b"x").unwrap();
     let on_windows = installer(Kind::InApp, env.store(), windows, SHALE, dir.clone());

@@ -316,7 +316,7 @@ impl EnvRig {
 
     /// One sync the person has said yes to: the scheduler asks, the add-on runs, and the host writes the notes that were proposed.
     fn sync(&mut self) -> Done {
-        self.app.sync_now(&self.addons, shale_addon_zammad::ID, ACCOUNT, &self.root, true, &self.enabled, &waker()).unwrap();
+        self.app.sync_now(&self.addons, shale_addon_zammad::ID, ACCOUNT, &self.root, true, &crate::extension::app::RunEnv { enabled: &self.enabled, waker: &waker() }).unwrap();
         let mut done = None;
         wait_for("the sync to end", || {
             done = self.app.poll_syncs().pop();

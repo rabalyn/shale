@@ -183,8 +183,7 @@ pub fn core(layout: &NoteLayout, section_text: &str) -> String {
 pub fn without_inline_files(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
-    loop {
-        let Some((at, len)) = next_file(rest) else { break };
+    while let Some((at, len)) = next_file(rest) {
         out.push_str(&rest[..at]);
         rest = &rest[at + len..];
         // (the converter puts a space before a picture that follows text, and none at the start of a line)

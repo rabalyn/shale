@@ -77,6 +77,9 @@ struct State {
     written: HashMap<String, PathBuf>,
 }
 
+/// The parts of [`LayoutSupport`] as the app hands them to [`Propose::build`]: the layout, the way to run the file requests, the cap per file.
+pub type LayoutParts = (NoteLayout, Option<Arc<dyn Fetch>>, u64);
+
 /// What a layout proposal needs: the manifest's layout, and the way to run the file requests of a proposal.
 struct LayoutSupport {
     layout: NoteLayout,
@@ -126,7 +129,7 @@ impl Propose {
     /// The proposals of an extension whose accounts' folders are `folders` (the add-on's own folder is checked now, each account's
     /// each time it is used, ADDON-006) and, for an add-on whose manifest declares a `note_layout`, the layout, the way to run the
     /// file requests and the cap per file. The app builds it with the folders it shares with the retirement (EXT-102).
-    pub fn build(extension: &str, folders: Arc<AccountFolders>, layout: Option<(NoteLayout, Option<Arc<dyn Fetch>>, u64)>) -> Result<Arc<Propose>, String> {
+    pub fn build(extension: &str, folders: Arc<AccountFolders>, layout: Option<LayoutParts>) -> Result<Arc<Propose>, String> {
         check_relative(folders.own()).map_err(|r| format!("the folder of {extension}: {r}"))?;
         let layout = layout.map(|(layout, fetch, max_file_bytes)| LayoutSupport { layout, fetch, max_file_bytes });
         Ok(Arc::new(Propose { extension: extension.to_string(), folders, layout, state: Mutex::new(State::default()) }))

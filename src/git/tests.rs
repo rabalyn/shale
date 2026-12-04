@@ -70,6 +70,7 @@ impl Env {
     }
 
     /// A new repository (trusted: Shale made it) whose `origin` is `remote`, for the tests that need a remote and no sync.
+    #[cfg(target_os = "linux")]
     pub(crate) fn repo_with_origin(&self, name: &str, remote: &Path) -> PathBuf {
         let p = self.folder(name);
         self.git.ok(&p, &[OsStr::new("init"), OsStr::new("--quiet")]).unwrap();

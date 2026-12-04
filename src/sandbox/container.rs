@@ -28,7 +28,6 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertStringSidToSidW, GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW, EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
 };
 #[cfg(test)]
-use windows_sys::Win32::Security::Isolation::DeleteAppContainerProfile;
 use windows_sys::Win32::Security::Isolation::{CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName};
 use windows_sys::Win32::Security::{
     AclSizeInformation, EqualSid, FreeSid, GetAce, GetAclInformation, GetLengthSid, ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES,
@@ -134,23 +133,6 @@ pub fn profile_sid(profile: &str) -> Result<OwnedSid, String> {
 pub fn profile_status() -> Result<(), String> {
     static STATUS: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
     STATUS.get_or_init(|| profile_sid(appcontainer::PROFILE).map(|_| ())).clone()
-}
-
-/// Delete the AppContainer profile of the extension `id` when the extension is removed (EXT-078): its SID is gone, so the
-/// entries it had on files mean nothing (the installer removes the data folder). A profile that is not there is fine.
-/// Nothing calls it before the installer exists (EXT-026), so it is built for tests only, like `crate::extension`.
-#[cfg(test)]
-pub fn delete_addon_profile(id: &str) -> Result<(), String> {
-    /// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`
-    const NOT_FOUND: i32 = 0x8007_0490_u32 as i32;
-    let name = wide(OsStr::new(&appcontainer::addon_profile_name(id)?))?;
-    // SAFETY: `name` is NUL-terminated
-    let hr = unsafe { DeleteAppContainerProfile(name.as_ptr()) };
-    if hr >= 0 || hr == NOT_FOUND {
-        Ok(())
-    } else {
-        Err(format!("DeleteAppContainerProfile: HRESULT {:#010x}", hr as u32))
-    }
 }
 
 // ---------------------------------------------------------------- permissions

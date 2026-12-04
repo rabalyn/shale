@@ -38,7 +38,7 @@ pub struct Installed {
 pub enum Outcome {
     Installed(Installed),
     /// The update widens the capabilities: nothing is installed until the person agrees (`confirm`) or not (`cancel`).
-    AsksAgain(Staged),
+    AsksAgain(Box<Staged>),
 }
 
 impl Store {
@@ -120,7 +120,7 @@ impl Store {
     pub fn install(&self, exp: &Expected, files: &Downloaded, ctx: &Context, consent: bool) -> Result<Outcome, String> {
         let staged = self.stage(exp, files, ctx)?;
         if !staged.added.is_empty() && !consent {
-            return Ok(Outcome::AsksAgain(staged));
+            return Ok(Outcome::AsksAgain(Box::new(staged)));
         }
         self.commit(staged).map(Outcome::Installed)
     }

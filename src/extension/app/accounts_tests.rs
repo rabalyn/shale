@@ -5,6 +5,7 @@
 
 use super::scheduler::Outcome;
 use super::testkit::{plain, wait_for, waker, with_settings, PAPER_ACCOUNTS};
+use super::RunEnv;
 use crate::extension::accounts::{model, Account};
 use serde_json::{json, Map, Value};
 use shale_source_protocol::methods::{self, ACCOUNT_REMOVED};
@@ -67,7 +68,7 @@ fn ext_105_only_the_computer_that_syncs_the_vault_starts_the_due_syncs_and_one_a
     assert!(f.app.schedule(&addons, &enabled, Some(&root), "laptop", &w, Instant::now() + Duration::from_secs(3601)).contains(&"zammad".to_string()), "an hour later it is due again");
     // an add-on that is switched off, or an account that is not there, is never synced
     assert!(f.app.schedule(&addons, &[], Some(&root), "laptop", &w, Instant::now() + Duration::from_secs(9000)).is_empty());
-    assert!(f.app.sync_now(&addons, "zammad", "ghost", &root, false, &enabled, &w).unwrap_err().contains("no such account"));
+    assert!(f.app.sync_now(&addons, "zammad", "ghost", &root, false, &RunEnv { enabled: &enabled, waker: &w }).unwrap_err().contains("no such account"));
 }
 
 // spec: EXT-105
@@ -79,15 +80,15 @@ fn ext_105_a_question_of_a_big_first_sync_is_answered_through_the_state() {
     let w = waker();
     f.app.scheduler.asks.insert(("zammad".into(), "a1".into()), shale_source_protocol::NeedsConfirm { count: 3, what: Some("tickets".into()) });
     // a no: the question is gone and nothing is asked of the add-on
-    f.app.answer_sync(&addons, "zammad", "a1", false, Some(&root), &enabled, &w).unwrap();
+    f.app.answer_sync(&addons, "zammad", "a1", false, Some(&root), &RunEnv { enabled: &enabled, waker: &w }).unwrap();
     assert!(f.app.scheduler.ask("zammad", "a1").is_none() && f.script.seen(methods::SYNC).is_empty());
     // a yes: the sync runs again, with `confirmed`
     f.app.scheduler.asks.insert(("zammad".into(), "a1".into()), shale_source_protocol::NeedsConfirm { count: 3, what: None });
-    f.app.answer_sync(&addons, "zammad", "a1", true, Some(&root), &enabled, &w).unwrap();
+    f.app.answer_sync(&addons, "zammad", "a1", true, Some(&root), &RunEnv { enabled: &enabled, waker: &w }).unwrap();
     wait_for("the confirmed sync", || !f.script.seen(methods::SYNC).is_empty());
     assert_eq!(f.script.seen(methods::SYNC)[0]["confirmed"], json!(true));
     // an answer to no question does nothing
-    assert!(f.app.answer_sync(&addons, "zammad", "a1", true, Some(&root), &enabled, &w).is_ok());
+    assert!(f.app.answer_sync(&addons, "zammad", "a1", true, Some(&root), &RunEnv { enabled: &enabled, waker: &w }).is_ok());
     assert_eq!(f.script.seen(methods::SYNC).len(), 1);
 }
 
@@ -173,7 +174,7 @@ fn zam_049_the_horizon_of_the_fetch_travels_with_the_run_and_the_record_never_ho
     a.values.insert("note".into(), json!("hello"));
     model::upsert(&mut addons, "paper", a);
     f.app.set_horizon("paper", Some(6));
-    f.app.sync_now(&addons, "paper", "h1", &root, true, &enabled, &waker()).unwrap();
+    f.app.sync_now(&addons, "paper", "h1", &root, true, &RunEnv { enabled: &enabled, waker: &waker() }).unwrap();
     wait_for("the sync request", || !f.script.seen(methods::SYNC).is_empty());
     let sent = f.script.seen(methods::SYNC)[0].clone();
     assert_eq!(sent["horizon_months"], json!(6));
@@ -182,7 +183,7 @@ fn zam_049_the_horizon_of_the_fetch_travels_with_the_run_and_the_record_never_ho
     wait_for("the run to end", || !f.app.poll_syncs().is_empty());
     // no limit: the field is left out
     f.app.set_horizon("paper", None);
-    f.app.sync_now(&addons, "paper", "h1", &root, true, &enabled, &waker()).unwrap();
+    f.app.sync_now(&addons, "paper", "h1", &root, true, &RunEnv { enabled: &enabled, waker: &waker() }).unwrap();
     wait_for("the second sync request", || f.script.seen(methods::SYNC).len() == 2);
     assert!(f.script.seen(methods::SYNC)[1].get("horizon_months").is_none());
 }

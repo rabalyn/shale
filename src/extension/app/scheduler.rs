@@ -68,6 +68,8 @@ pub struct Target {
     pub time_zone: Option<String>,
     pub record: Option<AccountRecord>,
     pub horizon_months: Option<u32>,
+    /// the person said yes to the question of a big first sync (EXT-105)
+    pub confirmed: bool,
 }
 
 /// A run that ended, as the window takes it in.
@@ -247,7 +249,7 @@ impl Scheduler {
 
     /// Starts a run of `account`; `vault` is the folder it is for (the interval counts from now). `notify` is called when it
     /// ends. An error says why not: one runs already.
-    pub fn start(&mut self, requester: Requester, addon: &str, account: &str, vault: &Path, target: &Target, confirmed: bool, notify: impl FnOnce() + Send + 'static) -> Result<(), String> {
+    pub fn start(&mut self, requester: Requester, addon: &str, account: &str, vault: &Path, target: &Target, notify: impl FnOnce() + Send + 'static) -> Result<(), String> {
         let k = key(addon, account);
         if self.runs.contains_key(&k) {
             return Err("a sync of this account is running already".to_string());
@@ -264,7 +266,7 @@ impl Scheduler {
             token: None,
             vault: target.vault.clone(),
             time_zone: target.time_zone.clone(),
-            confirmed,
+            confirmed: target.confirmed,
             record: target.record.clone(),
             horizon_months: target.horizon_months,
         };
