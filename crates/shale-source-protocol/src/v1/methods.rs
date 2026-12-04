@@ -32,6 +32,8 @@ pub const VAULT_PROPOSE: &str = "vault/propose";
 pub const BLOB_PUT: &str = "blob/put";
 pub const NET_CONNECT: &str = "net/connect";
 pub const HTTP_REQUEST: &str = "http/request";
+/// Feature `http-read` (EXT-110): a chunk of the add-on's own big `http/request` answer, kept in the host's spool.
+pub const HTTP_READ: &str = "http/read";
 /// Feature `vault-retire` (EXT-102): the notes of an account, as identity keys, list keys and dates.
 pub const VAULT_LIST: &str = "vault/list";
 /// Feature `vault-retire` (EXT-102): trash a note or replace its owned parts and anonymize the rest.
@@ -48,7 +50,7 @@ pub const NET_ACK: &str = "net/ack";
 pub const NET_CLOSE: &str = "net/close";
 
 /// Every method of the protocol, for the host's check of what an extension sends.
-pub const ALL: [&str; 25] = [
+pub const ALL: [&str; 26] = [
     HELLO,
     PING,
     SYNC,
@@ -68,6 +70,7 @@ pub const ALL: [&str; 25] = [
     BLOB_PUT,
     NET_CONNECT,
     HTTP_REQUEST,
+    HTTP_READ,
     VAULT_LIST,
     VAULT_RETIRE,
     VAULT_STATE,
@@ -82,7 +85,7 @@ mod tests {
 
     #[test]
     fn ext_003_the_method_names_are_the_agreed_ones() {
-        assert_eq!(ALL.len(), 25);
+        assert_eq!(ALL.len(), 26);
         for (m, name) in ALL.iter().zip([
             "ssp/hello",
             "ssp/ping",
@@ -103,6 +106,7 @@ mod tests {
             "blob/put",
             "net/connect",
             "http/request",
+            "http/read",
             "vault/list",
             "vault/retire",
             "vault/state",

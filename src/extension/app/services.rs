@@ -66,7 +66,7 @@ impl Services {
     /// The features of protocol 1.1 the host serves this add-on beyond the accounts' (EXT-094, EXT-101 to EXT-103): the add-on's `hello`
     /// lists them too to use them.
     pub fn features(&self) -> Vec<&'static str> {
-        let mut features = vec![feature::VAULT_STATE, feature::HTTP_BLOB];
+        let mut features = vec![feature::VAULT_STATE, feature::HTTP_BLOB, feature::HTTP_READ];
         if self.layout.is_some() {
             features.extend([feature::VAULT_LAYOUT, feature::VAULT_RETIRE]);
         }
@@ -175,8 +175,8 @@ mod tests {
     #[test]
     fn ext_103_the_host_announces_the_services_it_serves_by_the_manifest_of_the_add_on() {
         let d = TestDir::new("services-features");
-        assert_eq!(services(&d, false).features(), [feature::VAULT_STATE, feature::HTTP_BLOB], "state and blobs need no layout");
-        assert_eq!(services(&d, true).features(), [feature::VAULT_STATE, feature::HTTP_BLOB, feature::VAULT_LAYOUT, feature::VAULT_RETIRE], "a layout adds the notes and their retirement");
+        assert_eq!(services(&d, false).features(), [feature::VAULT_STATE, feature::HTTP_BLOB, feature::HTTP_READ], "state, blobs and big answers need no layout");
+        assert_eq!(services(&d, true).features(), [feature::VAULT_STATE, feature::HTTP_BLOB, feature::HTTP_READ, feature::VAULT_LAYOUT, feature::VAULT_RETIRE], "a layout adds the notes and their retirement");
     }
 
     // spec: EXT-055, EXT-103, EXT-094

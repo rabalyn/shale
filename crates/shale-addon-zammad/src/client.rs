@@ -7,7 +7,8 @@ use crate::clock::parse_http_date;
 use crate::host::Host;
 use base64::Engine as _;
 use serde_json::Value;
-use shale_source_protocol::{methods, Header, HttpRequest, HttpResponse};
+use sha2::{Digest, Sha256};
+use shale_source_protocol::{methods, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -328,7 +329,10 @@ impl Client {
                 continue;
             }
             let r = answer.map_err(Error::Network)?;
-            let body = base64::engine::general_purpose::STANDARD.decode(r.body_base64.as_bytes()).map_err(|_| Error::Parse("the body is not base64".into()))?;
+            let body = match &r.large {
+                Some(large) => read_large(host, large)?,
+                None => base64::engine::general_purpose::STANDARD.decode(r.body_base64.as_bytes()).map_err(|_| Error::Parse("the body is not base64".into()))?,
+            };
             if body.len() > MAX_JSON_BYTES {
                 return Err(Error::Network("the answer is bigger than the limit".into()));
             }
@@ -446,6 +450,36 @@ impl Client {
     pub fn user(&self, host: &mut dyn Host, id: u64) -> Result<Value, Error> {
         Ok(self.get_json(host, &format!("/api/v1/users/{id}"))?.0)
     }
+}
+
+/// A big answer the host kept (EXT-110): read from the start in the host's chunks until `eof`, then the size and the SHA-256 the host
+/// announced are checked, so a body that is cut or changed on the way is an error and never half a list.
+fn read_large(host: &mut dyn Host, large: &LargeBody) -> Result<Vec<u8>, Error> {
+    if large.size > MAX_JSON_BYTES as u64 {
+        return Err(Error::Network("the answer is bigger than the limit".into()));
+    }
+    let mut body: Vec<u8> = Vec::with_capacity(large.size as usize);
+    loop {
+        let params = serde_json::to_value(HttpRead { handle: large.handle, offset: body.len() as u64 }).map_err(|e| Error::Setup(e.to_string()))?;
+        let value = host.call(methods::HTTP_READ, params).map_err(|e| Error::Network(e.message))?;
+        let chunk: HttpChunk = serde_json::from_value(value).map_err(|e| Error::Network(format!("the host's answer is not a chunk ({e})")))?;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(chunk.data_base64.as_bytes()).map_err(|_| Error::Parse("a chunk is not base64".into()))?;
+        if bytes.is_empty() && !chunk.eof {
+            return Err(Error::Network("the host sent an empty chunk before the end of the answer".into()));
+        }
+        body.extend_from_slice(&bytes);
+        if body.len() as u64 > large.size {
+            return Err(Error::Network("the answer is longer than the host said".into()));
+        }
+        if chunk.eof {
+            break;
+        }
+    }
+    let hash: String = Sha256::digest(&body).iter().map(|b| format!("{b:02x}")).collect();
+    if body.len() as u64 != large.size || hash != large.sha256 {
+        return Err(Error::Network("the answer is not what the host announced (size or hash)".into()));
+    }
+    Ok(body)
 }
 
 /// The path of the download of an attachment.

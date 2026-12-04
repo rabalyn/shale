@@ -79,6 +79,28 @@ impl Spool {
         result
     }
 
+    /// Up to `max` bytes of a blob from `offset` on, for `http/read` (EXT-110); the blob stays. Fails when the file is not what its
+    /// handle says (its size) or `offset` is past the end.
+    pub fn read_range(&self, handle: &BlobHandle, offset: u64, max: usize) -> io::Result<Vec<u8>> {
+        use std::io::{Read, Seek, SeekFrom};
+        let abs = self.abs(handle)?;
+        let mut file = std::fs::File::open(abs)?;
+        if file.metadata()?.len() != handle.size || offset > handle.size {
+            return Err(io_err("the blob is not what its handle says"));
+        }
+        file.seek(SeekFrom::Start(offset))?;
+        let mut bytes = Vec::new();
+        file.take(max as u64).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// Drops a blob without reading it (a finished, expired or abandoned answer of `http/read`).
+    pub fn remove(&self, handle: &BlobHandle) {
+        if let Ok(abs) = self.abs(handle) {
+            let _ = std::fs::remove_file(abs);
+        }
+    }
+
     /// Remove every file of the spool older than `age`; returns how many.
     pub fn clean(&self, age: Duration) -> usize {
         let now = SystemTime::now();
@@ -142,6 +164,24 @@ mod tests {
             assert!(s.take(&BlobHandle { path: path.into(), ..h.clone() }, 100).is_err(), "{path}");
         }
         assert_eq!(s.take(&h, 100).unwrap(), b"abc", "the blob itself is still there after the refused handles");
+    }
+
+    // spec: EXT-110
+    #[test]
+    fn ext_110_a_range_of_a_blob_is_read_and_the_blob_stays_until_it_is_removed() {
+        let (s, _d) = spool("range", 1 << 20);
+        let h = s.put(b"0123456789").unwrap();
+        assert_eq!(s.read_range(&h, 0, 4).unwrap(), b"0123");
+        assert_eq!(s.read_range(&h, 8, 4).unwrap(), b"89", "the rest, shorter than the chunk");
+        assert_eq!(s.read_range(&h, 10, 4).unwrap(), b"", "at the end nothing is left");
+        assert!(s.read_range(&h, 11, 4).is_err(), "past the end");
+        assert!(s.read_range(&BlobHandle { path: "../x".into(), ..h.clone() }, 0, 4).is_err(), "a path out of the spool");
+        assert!(s.read_range(&BlobHandle { size: 9, ..h.clone() }, 0, 4).is_err(), "a size that is not the file's");
+        assert_eq!(s.size(), 10);
+        s.remove(&h);
+        assert_eq!(s.size(), 0);
+        assert!(s.read_range(&h, 0, 4).is_err(), "removed");
+        s.remove(&h);
     }
 
     // spec: EXT-101, EXT-017

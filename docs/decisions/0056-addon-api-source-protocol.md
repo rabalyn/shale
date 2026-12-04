@@ -68,7 +68,9 @@ name (ADR-0058).
    password.** The host opens the connections (TLS, IMAP, HTTP, ...) and hands the extension an open
    stream or does the authentication itself, and this is built **before the first extension ships**
    (it is migration step 1). (Its transport is ADR-0065's protocol channel, accepted 2026-12-04, #1030.) Blobs never travel in messages; they pass as handles to files in a host
-   spool.
+   spool. An `http/request` answer too big for one line (over 512 KiB) is kept in that spool too
+   (feature `http-read`, EXT-110, owner decision 2026-12-04, #1020): the add-on reads only its own answer in chunks of at most
+   512 KiB with `http/read {handle, offset}`, never a vault file.
 4. **Vault access goes only through the core.** An extension never opens vault files itself. Where it
    must link to or attach notes (mail, Matrix), it asks the core the usual way (search, the link picker,
    "attach a note") and the core hands over the note or file the person chose. The person grants this

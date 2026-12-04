@@ -64,7 +64,9 @@ no socket rights at all**. Two things reach the network for it, both made by the
   chunk), `net/ack {stream, bytes}` for flow control with a 256 KiB window, `net/close {stream}` (`shale-source-protocol`
   `v1/net.rs`, not yet in `dev/integration`; it arrives with `dev/addon-api-810b`). TLS and logins stay in the host.
 - **An HTTP request: `http/request`** (EXT-042). It is not a stream: the host makes the request itself
-  (`connect::http::request`) and returns the reply (body capped at 512 KiB, URL at 8 KiB).
+  (`connect::http::request`) and returns the reply (body capped at 512 KiB, URL at 8 KiB). A bigger answer
+  is kept in the add-on's spool when both sides list the feature `http-read` (EXT-110, 64 MiB at most) and the add-on reads only
+  its own answer with `http/read {handle, offset}` in chunks of at most 512 KiB; without the feature it is an error.
 
 `src/connect/relay.rs` of #1030 is a copy loop over a `Duplex` stream (`connect::stream::Stream` wraps the `Duplex`
 trait: `Read + Write + Send + set_read_timeout`, implemented for `TcpStream` and the TLS stream). One thread serves both

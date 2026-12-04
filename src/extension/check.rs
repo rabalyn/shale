@@ -37,7 +37,7 @@ pub enum Checked {
 }
 
 /// The requests of the host's services an extension may send (EXT-018, EXT-019, EXT-020).
-const SERVICES: [&str; 5] = [methods::OAUTH_START, methods::VAULT_PROPOSE, methods::BLOB_PUT, methods::NET_CONNECT, methods::HTTP_REQUEST];
+const SERVICES: [&str; 6] = [methods::OAUTH_START, methods::VAULT_PROPOSE, methods::BLOB_PUT, methods::NET_CONNECT, methods::HTTP_REQUEST, methods::HTTP_READ];
 
 fn refuse(field: &str, reason: impl Into<String>) -> ValidationError {
     ValidationError { field: field.to_string(), reason: reason.into() }

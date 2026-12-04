@@ -323,3 +323,57 @@ fn ext_101_the_request_of_a_file_asks_for_a_blob_without_credentials_and_answers
     assert_eq!(answer.status, 200);
     assert_eq!(base64::engine::general_purpose::STANDARD.decode(answer.body_base64).unwrap(), b"file bytes");
 }
+
+/// A ticket with `n` articles of about 2 KB of text each, so the list of articles is over one protocol line.
+fn big_articles(n: u64) -> FakeHost {
+    let mut host = setup(1);
+    for id in 1..=n {
+        let body: String = (0..2000).map(|i| (b'a' + ((i as u64 * 7 + id) % 26) as u8) as char).collect();
+        host.zammad.add_article(1, json!({"id": id, "ticket_id": 1, "sender": "Customer", "internal": false, "content_type": "text/plain", "created_at": "2026-11-01T10:00:00.000Z", "body": body, "attachments": []}));
+    }
+    host
+}
+
+// spec: EXT-110
+#[test]
+fn ext_110_a_list_of_articles_over_512_kib_is_read_in_chunks_until_eof_and_is_the_same_as_a_small_one() {
+    let mut host = big_articles(600);
+    let list = serde_json::to_vec(&host.zammad.articles[&1]).unwrap();
+    assert!(list.len() > 2 * 512 * 1024 && list.len() < 3 * 512 * 1024, "{}", list.len());
+    let articles = client().articles(&mut host, 1).unwrap();
+    assert_eq!(articles.len(), 600);
+    assert_eq!(articles[599].id, 600);
+    assert_eq!(articles[0].body.len(), 2000);
+    // three reads, each starting where the last ended
+    assert_eq!(host.reads.iter().map(|r| r.1).collect::<Vec<_>>(), [0, 512 * 1024, 1024 * 1024]);
+    assert!(host.reads.iter().all(|r| r.0 == host.reads[0].0), "one handle");
+    assert!(host.large.is_empty(), "the host drops the answer when it was read to the end");
+    // the same articles as the host that sends the list whole (before the feature)
+    let mut whole = big_articles(600);
+    whole.large_answers = false;
+    let same = client().articles(&mut whole, 1).unwrap();
+    assert!(whole.reads.is_empty());
+    assert_eq!(articles.iter().map(|a| (a.id, a.body.clone())).collect::<Vec<_>>(), same.iter().map(|a| (a.id, a.body.clone())).collect::<Vec<_>>());
+}
+
+// spec: EXT-110
+#[test]
+fn ext_110_a_big_answer_that_is_cut_changed_or_refused_on_the_way_is_an_error_and_never_half_a_list() {
+    use crate::fake_host::Damage;
+    for damage in [Damage::Flip, Damage::Cut] {
+        let mut host = big_articles(600);
+        host.damage = damage;
+        let err = client().articles(&mut host, 1).unwrap_err();
+        assert!(matches!(&err, Error::Network(m) if m.contains("not what the host announced")), "{damage:?}: {err:?}");
+    }
+    // the host refuses a read (the handle is gone): the words of the host
+    let mut host = big_articles(600);
+    host.refuse.insert(methods::HTTP_READ.into(), RpcError::new(shale_source_protocol::framing::INVALID_PARAMS, "handle is not an answer that is still kept"));
+    let err = client().articles(&mut host, 1).unwrap_err();
+    assert!(matches!(&err, Error::Network(m) if m.contains("still kept")), "{err:?}");
+    // an answer the host announces as bigger than the client reads is not read at all
+    let mut host = FakeHost::new();
+    let large = LargeBody { handle: 1, size: MAX_JSON_BYTES as u64 + 1, sha256: "0".repeat(64) };
+    assert!(matches!(read_large(&mut host, &large), Err(Error::Network(m)) if m.contains("bigger than")));
+    assert!(host.reads.is_empty());
+}
