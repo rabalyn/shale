@@ -63,6 +63,20 @@ fn addon_039_a_chat_note_outside_the_addons_folder_is_held_from_the_push_until_i
     assert_eq!(r.blocked.iter().map(|f| f.why.clone()).collect::<Vec<_>>(), vec![guard::Why::Folder("addons".into())]);
 }
 
+// spec: ADDON-039, CHAT-443, CHAT-448
+#[test]
+fn addon_039_a_chat_note_below_the_addons_folder_whose_rule_is_off_is_pushed_as_before() {
+    let env = Env::new("guard-chat-rule-off");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write(&v, "Note.md", "a note\n");
+    // the person turned the folder rule off to sync chats on purpose: the addons folder is no private folder
+    write(&v, "addons/Chat/ada.test/Dev/2026/11/Dev 2026-11-27.md", "---\ntype: chat-archive\n---\nsynced on purpose\n");
+    let r = sync_with(&env, &v, &env.opts("test"));
+    assert!(r.blocked.is_empty(), "{:?}", r.blocked);
+    assert!(remote_files(&env, &remote).contains(&"addons/Chat/ada.test/Dev/2026/11/Dev 2026-11-27.md".to_string()));
+}
+
 // spec: SYNC-092, ZAM-082
 #[test]
 fn a_file_in_a_personal_folder_is_held_back_and_the_push_does_not_happen() {
