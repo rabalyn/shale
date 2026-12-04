@@ -268,6 +268,26 @@ pub fn builtin() -> Registry<CacheDesc> {
             clear: |p, _| files::tree_clear(&crate::mermaid::fonts::font_cache(&p.mermaid)),
             ..base("mermaid_fonts")
         },
+        // the hashes of the vault's media files, which an import checks before it writes a file (IMP-099, ADR-0063 §2)
+        CacheDesc {
+            name: "Media index",
+            kept_current: true,
+            location: |p| p.vault.as_ref().map(|v| crate::media::dedup::file_in(v)).unwrap_or_else(|| PathBuf::from("(no vault open)")),
+            stats: |p| {
+                Ok(match &p.vault {
+                    Some(v) => files::stats(&file_entry(&crate::media::dedup::file_in(v))),
+                    None => Default::default(),
+                })
+            },
+            clear: |p, _| {
+                in_vault(p, |v| {
+                    let freed = files::remove(&file_entry(&crate::media::dedup::file_in(v)));
+                    crate::media::dedup::reset(v);
+                    freed
+                })
+            },
+            ..base("media_hashes")
+        },
     ];
     let mut reg = Registry::new();
     for cache in all {
@@ -307,6 +327,7 @@ impl CacheId {
     pub const ZAMMAD_TICKETS: CacheId = CacheId(10);
     pub const ZAMMAD_STATE: CacheId = CacheId(11);
     pub const MERMAID_FONTS: CacheId = CacheId(12);
+    pub const MEDIA_HASHES: CacheId = CacheId(13);
 
     /// Every cache, in the order of the dialog.
     pub fn all() -> Vec<CacheId> {
@@ -371,7 +392,7 @@ impl CacheId {
     }
 
     /// The text that is stored: the name of a built-in cache, the key of another.
-    fn stored(self) -> &'static str {
+    pub(super) fn stored(self) -> &'static str {
         let key = self.registry_key();
         if key.is_core() {
             key.name()
@@ -381,7 +402,7 @@ impl CacheId {
     }
 
     /// The cache a stored text names (a bare name is a built-in one).
-    fn from_stored(text: &str) -> Option<CacheId> {
+    pub(super) fn from_stored(text: &str) -> Option<CacheId> {
         let key = if text.contains('/') { Key::parse(text).ok()? } else { Key::core(text).ok()? };
         CacheId::of_key(&key)
     }

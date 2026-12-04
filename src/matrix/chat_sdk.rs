@@ -416,6 +416,7 @@ pub async fn room(room: &Room, settings: &NotificationSettings) -> RawRoom {
         unread: room.num_unread_messages(),
         mentions: room.num_unread_mentions(),
         notify: room_mode(room, settings).await,
+        favourite: room.is_favourite(),
         encrypted: encryption_of(room.encryption_state()),
         members: room.joined_members_count(),
         last_ms: room.latest_event_timestamp().map(millis),

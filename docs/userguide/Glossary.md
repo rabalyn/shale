@@ -89,6 +89,7 @@ the settings themselves in [[Settings reference]].
 | Help | Open this user guide as a vault ([[Start here]]) | `F1` | Everywhere |
 | Horizontal rule and page break | Buttons of the toolbar ([[Editor]], [[PDF]]) | `Alt+R` `Alt+J` | Note view |
 | Hugo | Your notes as a website ([[Publishing a vault]], [[Publishing to a server]]) | none | none |
+| Hybrid key exchange | A classical and a post-quantum key exchange used together (X25519MLKEM768 for mail and Matrix connections); see [[Connection security and keys]] | none | none |
 
 # I
 
@@ -147,6 +148,7 @@ the settings themselves in [[Settings reference]].
 | Paste as Markdown | Paste the web page on the clipboard as Markdown at the cursor ([[Web clipper]]) | none (bind one in Settings → Keybindings) | Format |
 | PDF | Export notes, read PDFs ([[PDF]]) | none | none |
 | People | Contact notes ([[Tags and people]]) | none | none |
+| Post-quantum | Keys and connections that a future quantum computer cannot read from recorded traffic; which ones Shale uses and what to choose ([[Connection security and keys]]) | none | none |
 
 # Q
 

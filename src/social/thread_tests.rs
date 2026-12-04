@@ -39,7 +39,7 @@ fn window(tag: &str) -> W {
 }
 
 fn thread_ref(id: &str) -> View {
-    View::Social(Some(super::FeedRef { thread: Some(id.into()), ..home() }))
+    View::social(Some(super::FeedRef { thread: Some(id.into()), ..home() }))
 }
 
 fn ready(w: &W) -> bool {
@@ -122,11 +122,11 @@ fn soc_045_the_show_thread_button_opens_it_too_and_shift_or_middle_click_open_it
     assert_eq!((w.app.tabbar.tabs.len(), w.view(0)), (1, thread_ref("h0")));
     w.app.go_back();
     w.frames(3);
-    assert_eq!(w.view(0), View::Social(Some(home())));
+    assert_eq!(w.view(0), View::social(Some(home())));
     // Shift+click on the count: a new tab, the first one stays on the feed
     with_shift(&mut w, |w| w.click("replies:0"));
     assert_eq!((w.app.tabbar.tabs.len(), w.app.tabbar.active), (2, 1));
-    assert_eq!((w.view(0), w.view(1)), (View::Social(Some(home())), thread_ref("h0")));
+    assert_eq!((w.view(0), w.view(1)), (View::social(Some(home())), thread_ref("h0")));
     wait_for(&mut w, ready);
     assert!(shown(&w).contains(&"c0".to_string()));
     // a middle click on the button
@@ -194,7 +194,7 @@ fn soc_048_back_returns_to_the_feed_at_the_same_scroll_position_and_forward_to_t
     // the button in the view goes back one step
     w.click("thread-back");
     w.frames(4);
-    assert_eq!(w.view(0), View::Social(Some(home())));
+    assert_eq!(w.view(0), View::social(Some(home())));
     assert!((w.y(idx) - before).abs() < 1.0, "the feed is where it was: {} vs {before}", w.y(idx));
     w.app.go_forward();
     w.frames(3);
@@ -226,7 +226,7 @@ fn soc_048_a_click_on_another_post_of_the_conversation_opens_that_one_as_another
     assert_eq!(w.view(0), thread_ref("h0"));
     assert_eq!(shown(&w).len(), 12, "the first conversation is as it was");
     w.app.go_back();
-    assert_eq!(w.view(0), View::Social(Some(home())));
+    assert_eq!(w.view(0), View::social(Some(home())));
 }
 
 // spec: SOC-049
@@ -353,7 +353,7 @@ fn soc_045_nav_062_a_pinned_feeds_tab_opens_a_conversation_in_a_new_tab_and_back
     // the count of replies: the conversation opens in a new tab, the pinned tab stays on its feed
     w.click("replies:0");
     assert_eq!((w.app.tabbar.tabs.len(), w.app.tabbar.active), (2, 1), "a new tab holds the conversation");
-    assert_eq!((w.view(0), w.view(1)), (View::Social(Some(home())), thread_ref("h0")));
+    assert_eq!((w.view(0), w.view(1)), (View::social(Some(home())), thread_ref("h0")));
     assert!(w.app.tabbar.tabs[0].pinned && w.app.tabbar.tabs[0].back.is_empty(), "the pinned tab has no new step");
     wait_for(&mut w, ready);
     assert!(shown(&w).contains(&"c0".to_string()));
@@ -361,18 +361,18 @@ fn soc_045_nav_062_a_pinned_feeds_tab_opens_a_conversation_in_a_new_tab_and_back
     w.click_tab(0);
     w.frames(3);
     w.click("thread:0");
-    assert_eq!((w.app.tabbar.tabs.len(), w.view(0)), (3, View::Social(Some(home()))));
+    assert_eq!((w.app.tabbar.tabs.len(), w.view(0)), (3, View::social(Some(home()))));
     assert_eq!(w.view(2), thread_ref("h0"));
     // Back and Forward of the pinned tab open the other view beside it and leave the tab as it is
-    w.app.tabbar.tabs[0].back.push(View::Calendar);
+    w.app.tabbar.tabs[0].back.push(View::calendar());
     w.app.tabbar.tabs[0].fwd.push(thread_ref("h0"));
     w.app.tabbar.active = 0;
     w.app.go_back();
-    assert_eq!((w.app.tabbar.tabs.len(), w.view(0), w.view(3)), (4, View::Social(Some(home())), View::Calendar));
+    assert_eq!((w.app.tabbar.tabs.len(), w.view(0), w.view(3)), (4, View::social(Some(home())), View::calendar()));
     assert_eq!(w.app.tabbar.tabs[0].back.len(), 1, "the history of the pinned tab is kept");
     w.app.tabbar.active = 0;
     w.app.go_forward();
-    assert_eq!((w.app.tabbar.tabs.len(), w.view(0), w.view(4)), (5, View::Social(Some(home())), thread_ref("h0")));
+    assert_eq!((w.app.tabbar.tabs.len(), w.view(0), w.view(4)), (5, View::social(Some(home())), thread_ref("h0")));
     assert_eq!(w.app.tabbar.tabs[0].fwd.len(), 1);
 }
 
@@ -389,13 +389,13 @@ fn soc_068_nav_062_the_new_feeds_and_a_search_hit_open_beside_a_pinned_feeds_tab
         w.click("feed-combo");
         w.click(&format!("feed:{feed}"));
         assert_eq!((w.app.tabbar.tabs.len(), w.app.tabbar.active), (i + 2, i + 1), "{feed} opens in a new tab");
-        assert_eq!(w.view(i + 1), View::Social(Some(super::FeedRef::new(home().account, feed.to_string()))));
-        assert_eq!(w.view(0), View::Social(Some(home())), "the pinned tab keeps its feed");
+        assert_eq!(w.view(i + 1), View::social(Some(super::FeedRef::new(home().account, feed.to_string()))));
+        assert_eq!(w.view(0), View::social(Some(home())), "the pinned tab keeps its feed");
     }
     // a hit of the search: always a new tab
     w.app.tabbar.active = 0;
     let first = w.app.social.timelines[&(home().account, "home".to_string())].posts[0].clone();
     w.app.open_post_hit(&super::ui_tests::hit_of(&home().account, "home", first));
     assert_eq!((w.app.tabbar.tabs.len(), w.app.tabbar.active), (4, 3));
-    assert_eq!(w.view(0), View::Social(Some(home())));
+    assert_eq!(w.view(0), View::social(Some(home())));
 }

@@ -254,3 +254,54 @@ fn a_note_outside_every_private_folder_with_an_iban_is_held_push_anyway_lets_it_
     assert_eq!(r.blocked.len(), 1, "a changed note is asked about again");
     assert!(!r.pushed);
 }
+
+// spec: ADDON-036, SYNC-092, ZAM-082
+#[test]
+fn addon_036_a_media_file_that_any_private_note_links_is_held_wherever_it_lies() {
+    let env = Env::new("guard-linked-media");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    // a public note and a private ticket share one PDF in z_media/; a mail outside the addons folder links another one
+    write(&v, "Note.md", "see ![[z_media/spec.pdf]] and ![[z_media/public.pdf]] and [[addons/shared/a.pdf]]\n");
+    write(&v, "addons/Zammad/Ticket 1.md", "---\ntype: zammad-ticket\n---\n![[z_media/spec.pdf]]\n");
+    write(&v, "Mail.md", "---\ntype: email\n---\n[[z_media/mail.pdf]]\n");
+    for f in ["z_media/spec.pdf", "z_media/public.pdf", "z_media/mail.pdf", "z_media/unlinked.pdf", "addons/shared/a.pdf"] {
+        write(&v, f, &format!("pdf {f}"));
+    }
+    let o = Options { private_folders: vec!["addons".into()], ..env.opts("test") };
+    let r = sync_with(&env, &v, &o);
+    assert!(!r.pushed, "nothing is pushed while a file waits for the check");
+    let mut why: Vec<(String, guard::Why)> = r.blocked.iter().map(|f| (f.path.clone(), f.why.clone())).collect();
+    why.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        why,
+        vec![
+            ("Mail.md".to_string(), guard::Why::Kind("email".into())),
+            ("addons/Zammad/Ticket 1.md".to_string(), guard::Why::Folder("addons".into())),
+            ("addons/shared/a.pdf".to_string(), guard::Why::Folder("addons".into())),
+            ("z_media/mail.pdf".to_string(), guard::Why::Linked),
+            ("z_media/spec.pdf".to_string(), guard::Why::Linked),
+        ]
+    );
+    // the files no private note links are committed like any other
+    assert_eq!(env.git(&v, &["ls-files"]).lines().collect::<Vec<_>>(), vec!["Note.md", "z_media/public.pdf", "z_media/unlinked.pdf"]);
+}
+
+// spec: ADDON-036, SYNC-095
+#[test]
+fn addon_036_a_checked_linked_file_is_pushed_with_the_next_sync() {
+    let env = Env::new("guard-linked-media-approved");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write(&v, "Note.md", "![[z_media/spec.pdf]]\n");
+    write(&v, "addons/Zammad/Ticket 1.md", "ticket ![[z_media/spec.pdf]]\n");
+    write(&v, "z_media/spec.pdf", "pdf");
+    let o = Options { private_folders: vec!["addons".into()], ..env.opts("test") };
+    let r = sync_with(&env, &v, &o);
+    assert_eq!(r.blocked.iter().filter(|f| f.why == guard::Why::Linked).count(), 1);
+    // "push anyway (I checked)" the PDF and the ticket: the next sync pushes
+    guard::approve(&v, &r.blocked).unwrap();
+    let r = sync_with(&env, &v, &o);
+    assert!(r.blocked.is_empty() && r.pushed, "{:?}", r.blocked);
+    assert!(remote_files(&env, &remote).contains(&"z_media/spec.pdf".to_string()));
+}

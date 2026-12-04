@@ -53,7 +53,7 @@ impl W {
         w.app.cfg.mail_sync_minutes = 0;
         w.app.mail.factory = std::sync::Arc::new(|_, _| Err("no mail server in this test".to_string()));
         w.app.mail.smtp_factory = std::sync::Arc::new(|_, _| Err("no mail server in this test".to_string()));
-        w.app.show_view(View::Mail, false);
+        w.app.show_view(View::mail(), false);
         crate::ui_test_support::poll_until("the mail store opens", || {
             w.hl.frame(&mut w.app, vec![]);
             w.app.mail.ready_store().is_some()

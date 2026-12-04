@@ -139,17 +139,30 @@ impl Files<'_> {
                 out.logos += 1;
                 continue;
             }
-            let (path, file) = free_path(&dir, &file, bytes.len() as u64);
-            if !path.exists() {
-                std::fs::create_dir_all(&dir).map_err(|e| Error::Setup(format!("could not make {}: {e}", dir.display())))?;
-                match crate::fsutil::create_new(&path, &bytes) {
-                    Ok(()) => out.files += 1,
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                    Err(e) => return Err(Error::Setup(format!("could not write {}: {e}", path.display()))),
+            // the same bytes anywhere in the vault are linked, not saved again (ZAM-121, IMP-102)
+            let stored = crate::media::dedup::store(self.root, &bytes, || {
+                let (path, file) = free_path(&dir, &file, bytes.len() as u64);
+                if !path.exists() {
+                    std::fs::create_dir_all(&dir)?;
+                    match crate::fsutil::create_new(&path, &bytes) {
+                        Ok(()) => out.files += 1,
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                Ok(PathBuf::from(format!("{rel_dir}/{file}")))
+            })
+            .map_err(|e| Error::Setup(format!("could not write a file in {}: {e}", dir.display())))?;
+            match stored {
+                crate::media::dedup::Stored::New(rel) => out.atts.push(Att::Saved { id: a.id, rel: crate::vault::rel_to_string(&rel), name, image: is_image(a) }),
+                crate::media::dedup::Stored::Reused(rel) => {
+                    let link = crate::media::dedup::LinkStyle::of(self.root).link(&rel, &name, is_image(a) || crate::media::is_media(&rel), None);
+                    out.atts.push(Att::Shared { id: a.id, name, link });
                 }
             }
-            out.atts.push(Att::Saved { id: a.id, rel: format!("{rel_dir}/{file}"), name, image: is_image(a) });
         }
+        // the index is written once the files are (IMP-100)
+        let _ = crate::media::dedup::flush(self.root);
         Ok(out)
     }
 }

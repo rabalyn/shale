@@ -179,7 +179,7 @@ pub fn curl_with(f: &Fetch, env: &dyn Fn(&str) -> Option<String>) -> Policy {
     }
     let budget = Budget { cpu_secs: Some(f.timeout.as_secs() + 15), file_size: f.max_bytes.filter(|_| f.output_dir.is_some()).map(|b| b + (1 << 20)), address_space: None };
     // names may be resolved over a unix socket (nss-resolve, nscd; SEC-060): curl falls back to UDP only where it can read the resolver's files
-    Policy { read, write, network: true, ports, unix_sockets: resolver_sockets(), budget, env: curl_env(), desktop: false, target: Target::Public }
+    Policy { read, write, network: true, ports, unix_sockets: resolver_sockets(), budget, env: curl_env(), desktop: false, target: Target::Public, kept: Vec::new() }
 }
 
 /// [`curl_with`] for the environment of this run of Shale.
@@ -209,6 +209,7 @@ pub fn tar(archive: &Path, into: &Path, timeout: Duration) -> Policy {
         env: tar_env(),
         desktop: false,
         target: Target::Public,
+        kept: Vec::new(),
     }
 }
 

@@ -423,6 +423,7 @@ mod tests {
                     | ChatCommand::MarkRead { .. }
                     | ChatCommand::ResolveIdentity { .. }
                     | ChatCommand::SetNotifyMode { .. }
+                    | ChatCommand::SetFavourite { .. }
             )
         });
         assert_eq!(writes.count(), 0, "archiving, saving and following only read: {:?}", s.commands());

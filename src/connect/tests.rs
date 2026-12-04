@@ -147,19 +147,26 @@ fn ext_042_a_redirect_is_followed_on_the_same_server_and_refused_off_the_grant()
     let off = format!("http://127.0.0.1:{}/steal", closed.port);
     let (base, h) = mock_http_with(1, move |_, _, _, _| (302, format!("Location: {off}\r\n"), String::new()));
     let e = request(&account(&base, Credentials::bearer("tok")), &HttpRequest::new("GET", &format!("{base}/a"))).unwrap_err();
-    assert!(e.contains("may not connect") && e.contains("not granted"), "{e}");
+    assert!(e.contains("approve") && e.contains(&format!("127.0.0.1:{}", closed.port)), "{e}");
+    assert!(!e.contains("tok"), "{e}");
     h.join().unwrap();
-    // inside the grant but another server of the account: the login is not sent along
-    let closed = closed_port();
-    let second = format!("http://127.0.0.1:{}", closed.port);
+    // inside the grant but another server of the account: followed, the login is not sent along (SEC-066)
+    let seen = Arc::new(std::sync::Mutex::new(String::new()));
+    let log = seen.clone();
+    let (second, h2) = mock_http_with(1, move |_, _, headers, _| {
+        *log.lock().unwrap() = headers.to_ascii_lowercase();
+        (200, String::new(), "there".into())
+    });
     let (base, h) = mock_http_with(1, {
         let second = second.clone();
         move |_, _, _, _| (302, format!("Location: {second}/next\r\n"), String::new())
     });
     let acct = ConnectAccount { grant: Grant::new().own_url(&base).unwrap().own_url(&second).unwrap(), credentials: Credentials::bearer("tok") };
-    let e = request(&acct, &HttpRequest::new("GET", &format!("{base}/a"))).unwrap_err();
-    assert!(e.contains("does not send your login to another server"), "{e}");
+    let r = request(&acct, &HttpRequest::new("GET", &format!("{base}/a"))).unwrap();
+    assert_eq!((r.status, r.body.as_slice()), (200, b"there".as_slice()));
+    assert!(!seen.lock().unwrap().contains("authorization"), "{}", seen.lock().unwrap());
     h.join().unwrap();
+    h2.join().unwrap();
     // not following: the redirect comes back as it is, with its address
     let (base, h) = mock_http_with(1, |_, _, _, _| (302, "Location: /b\r\n".into(), String::new()));
     let mut req = HttpRequest::new("GET", &format!("{base}/a"));
@@ -231,4 +238,41 @@ fn ext_018_an_imap_stream_comes_back_logged_in_and_the_extension_can_select() {
     // a wrong password is an error in words that does not repeat it
     let e = stream::open(&acct("WRONG-MARKER"), Kind::Imap, "localhost", port).err().unwrap();
     assert!(e.contains("sign-in failed") && !e.contains("WRONG-MARKER") && !e.contains(MARKER), "{e}");
+}
+
+// spec: SEC-065
+#[test]
+fn sec_065_a_grant_matches_the_normalised_host_exactly() {
+    let g = Grant::new().named("Office wiki").own("Bücher.Example.", &[443]);
+    assert!(g.check("xn--bcher-kva.example", 443).is_ok() && g.check("BÜCHER.example", 443).is_ok(), "IDNA, case and trailing dot");
+    let e = g.check("evil.example", 443).unwrap_err();
+    assert!(e.contains("Office wiki") && e.contains("evil.example"), "{e}");
+    assert!(g.check("www.xn--bcher-kva.example", 443).is_err(), "an unlisted subdomain is refused");
+    assert_eq!(Grant::new().own("[0:0:0:0:0:0:0:1]", &[80]), Grant::new().own("::1", &[80]), "IPv6 in one form");
+    assert!(Grant::new().own("::1", &[80]).check("[::1]", 80).is_ok());
+    assert!(Grant::new().own("127.0.0.1", &[80]).check("127.0.0.1.", 80).is_ok());
+    assert_eq!(g.connector(), "Office wiki");
+    assert_eq!(Grant::new().own("dav.example.com", &[443]).connector(), "dav.example.com");
+}
+
+// spec: SEC-065
+#[test]
+fn sec_065_a_wildcard_allows_the_names_below_it_on_port_443_and_never_the_suffix() {
+    let g = Grant::new().own("dav.example.com", &[443]).extra("*.CDN.example.org", &[8443, 443]);
+    for ok in ["a.cdn.example.org", "A.B.cdn.example.org", "a.cdn.example.org."] {
+        assert!(g.check(ok, 443).is_ok(), "{ok}");
+        assert!(!g.is_own(ok, 443), "a pattern is never the own server: {ok}");
+    }
+    for no in ["cdn.example.org", "xcdn.example.org", "cdn.example.org.evil.com", "a.example.org", ".cdn.example.org"] {
+        assert!(g.check(no, 443).is_err(), "{no}");
+    }
+    assert!(g.check("a.cdn.example.org", 8443).is_err() && g.check("a.cdn.example.org", 80).is_err(), "port 443 only");
+    // an address is never a pattern's suffix
+    assert!(Grant::new().extra("*.10.0.0.1", &[443]).check("a.10.0.0.1", 443).is_err());
+    // approved redirect hosts: not the account's own server
+    let g = Grant::new().own("dav.example.com", &[443]).approved(&["cdn.example.net".into(), "files.example.net:8443".into(), "*.static.example.net".into(), "".into(), "*.example.net:8443".into()]);
+    assert!(g.check("cdn.example.net", 443).is_ok() && g.check("files.example.net", 8443).is_ok() && g.check("x.static.example.net", 443).is_ok());
+    assert!(g.check("files.example.net", 443).is_err() && g.check("example.net", 443).is_err() && g.check("x.example.net", 443).is_err());
+    assert!(!g.is_own("cdn.example.net", 443) && g.is_own("dav.example.com", 443));
+    assert!(Grant::any().check("anything.example", 1).is_ok() && !Grant::any().is_own("anything.example", 443));
 }

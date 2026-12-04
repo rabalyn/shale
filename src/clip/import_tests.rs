@@ -544,3 +544,36 @@ fn clip_039_the_importer_has_no_network_use() {
         }
     }
 }
+
+/// A picture whose PNG is above the 4 KiB limit of the index (IMP-106): noise, so it does not compress.
+fn noisy_png(seed: u32) -> String {
+    let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
+    let mut img = image::RgbImage::new(64, 64);
+    for p in img.pixels_mut() {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        *p = image::Rgb([(state >> 8) as u8, (state >> 16) as u8, (state >> 24) as u8]);
+    }
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+    crate::encoding::base64_encode(&out)
+}
+
+// spec: CLIP-090, CLIP-091, CLIP-092, ADDON-035, IMP-102
+#[test]
+fn clip_090_a_picture_whose_bytes_are_anywhere_in_the_vault_is_linked_and_a_new_one_goes_to_the_clips_own_folder() {
+    let vault = TestDir::new("clip-dedup");
+    let image = |alt: &str| format!("<p><img src=\"https://e.org/1.png\" alt=\"{alt}\"></p>");
+    let extra = json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": noisy_png(1)}]});
+    let first = write_clip(vault.path(), ADDONS, "Clips", &clip("One", &image("Logo"), extra.clone()), NOW).unwrap();
+    assert_eq!(first.images.len(), 1, "a new picture is written into the clip's own folder (CLIP-091)");
+    // another clip folder: the same bytes are linked, not written again (vault-wide, not per clip folder)
+    let second = write_clip(vault.path(), ADDONS, "Other", &clip("Two", &image("Same logo"), extra), NOW).unwrap();
+    assert!(second.images.is_empty(), "nothing was written: {:?}", second.images);
+    let path = first.images[0].to_string_lossy().replace('\\', "/");
+    let note = read(vault.path(), &second.note);
+    assert!(note.contains(&format!("![[{path}|Same logo]]")), "the alt text is the text of the link to the existing file (CLIP-092): {note}");
+    assert!(!vault.path().join(ADDONS).join("Other").join("data").exists(), "no files folder was made");
+    // another picture is new again
+    let third = write_clip(vault.path(), ADDONS, "Other", &clip("Three", &image("Other"), json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": noisy_png(2)}]})), NOW).unwrap();
+    assert_eq!(third.images.len(), 1);
+}

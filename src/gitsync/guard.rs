@@ -3,7 +3,8 @@
 //! What counts as personal data: the files in the folders of Shale's default ignore rules (everything below the addons
 //! folder, the address books, and the old source folders of a vault not moved yet, ADDON-019) and the notes of a type that
 //! SITE-056 calls private (`email`, `person`, `post`, `zammad-ticket`, …; not the chats, which the addons folder covers).
-//! A note dragged out of the addons folder is held by its type (ADDON-025). A file the person turned the rule off for, or that was committed before the rule, would reach
+//! A note dragged out of the addons folder is held by its type (ADDON-025). A media file that any such private note links is held too,
+//! wherever it lies (ADDON-036; the link index decides, not the folder). A file the person turned the rule off for, or that was committed before the rule, would reach
 //! the remote with the next push; the sync holds it back (it does not commit it) or, when it is committed already,
 //! does not push, and lists it. The person chooses **exclude** (an ignore rule, SYNC-088) or **push anyway (I
 //! checked)**; the second is remembered for this version of the file (its git blob id) in `.shale/push-checked.json`,
@@ -24,6 +25,8 @@ pub enum Why {
     Kind(String),
     /// The text of the note has this kind of personal data on this line (the check of #835, never the value).
     Found(crate::personal_data::Kind, usize),
+    /// A private note links this file (ADDON-036); the file lies outside the private folders (`z_media/`, a shared file).
+    Linked,
 }
 
 impl Why {
@@ -32,6 +35,7 @@ impl Why {
             Why::Folder(f) => format!("in the folder {f}, which holds personal data"),
             Why::Kind(t) => format!("a note of the type {t}, which holds personal data"),
             Why::Found(k, line) => format!("a {} on line {line}", k.label()),
+            Why::Linked => "linked by a private note, so it counts as private".to_string(),
         }
     }
 }
@@ -100,6 +104,24 @@ const HEAD: usize = 4096;
 /// How much of a note the text check reads.
 const MAX_SCAN: u64 = 4 * 1024 * 1024;
 
+/// The private type of a note (one of [`KINDS`]) that its first bytes name.
+fn private_type(bytes: &[u8]) -> Option<String> {
+    // a cut in the middle of a character is harmless: only the front matter is read for the type
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]);
+    crate::site_export::rules::note_type(&head).filter(|t| KINDS.contains(&t.as_str()))
+}
+
+/// The files that a private note of the vault links (ADDON-036): a note in one of the private `folders`, or of a private
+/// type. The link index (`Vault::linked_by`) decides, so the file may lie anywhere (`z_media/`, `addons/shared/`).
+fn private_links(vault: &Path, folders: &[String]) -> std::collections::BTreeSet<PathBuf> {
+    let Ok(index) = crate::vault::Vault::open(vault) else { return Default::default() };
+    index.linked_by(&|rel, text| in_any_folder(&crate::vault::rel_to_string(rel), folders) || private_type(text.as_bytes()).is_some())
+}
+
+fn in_any_folder(path: &str, folders: &[String]) -> bool {
+    folders.iter().any(|f| in_folder(path, f))
+}
+
 /// Why `path` looks like personal data, or None. **The one place of the personal-data check:** the folders, the note types of
 /// SITE-056 and the check of #835 (what the text of a note says, `personal_data::scan_files`, SYNC-092).
 fn classify(git: &Git, vault: &Path, folders: &[String], path: &str, blob: &str, committed: bool) -> Option<Why> {
@@ -117,9 +139,7 @@ fn classify(git: &Git, vault: &Path, folders: &[String], path: &str, blob: &str,
         std::io::Read::read_to_end(&mut std::io::Read::take(crate::fsutil::open_read(vault.join(path)).ok()?, MAX_SCAN), &mut buf).ok()?;
         buf
     };
-    // a cut in the middle of a character is harmless: only the front matter is read for the type
-    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]);
-    if let Some(t) = crate::site_export::rules::note_type(&head).filter(|t| KINDS.contains(&t.as_str())) {
+    if let Some(t) = private_type(&bytes) {
         return Some(Why::Kind(t));
     }
     // the check of #835 (SITE-090, ZAM-082): what the text says, locally; the first finding is named by kind and line
@@ -165,7 +185,14 @@ pub fn unpushed(git: &Git, vault: &Path, base: Option<&str>) -> Result<Vec<(Stri
 /// Of these files, those that look like personal data and that the person has not checked at this version.
 pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[(String, String)], committed: bool) -> Vec<Finding> {
     let checked = Checked::load(vault);
-    files.iter().filter(|(p, b)| !checked.has(p, b)).filter_map(|(p, b)| classify(git, vault, folders, p, b, committed).map(|why| Finding { path: p.clone(), blob: b.clone(), why, committed })).collect()
+    // the link index is read once, and only when a file that is no note is in the push (a media file a private note links, ADDON-036)
+    let links = std::cell::OnceCell::new();
+    let linked = |p: &str| !p.to_ascii_lowercase().ends_with(".md") && links.get_or_init(|| private_links(vault, folders)).contains(Path::new(p));
+    files
+        .iter()
+        .filter(|(p, b)| !checked.has(p, b))
+        .filter_map(|(p, b)| classify(git, vault, folders, p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).map(|why| Finding { path: p.clone(), blob: b.clone(), why, committed }))
+        .collect()
 }
 
 /// Take staged files out of the next commit again (they stay in the working tree).

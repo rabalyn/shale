@@ -10,7 +10,8 @@
 #       --vault DIR              mount DIR read-write at /vault
 #       --out DIR                mount DIR read-write at /out
 #       --mount SRC:DST[:ro]     one more mount (never the home folder, a dot folder of it, or a system folder)
-#       --env NAME=VALUE         one more environment variable
+#       --env NAME=VALUE         one more environment variable; `SHALE_UI_NO_GIT=1` is no variable: it runs on a computer without git
+#                                (an empty file that cannot be run is mounted over /usr/bin/git and /usr/bin/git-lfs, DEV-108)
 #       --config FILE            put FILE as the settings file (config.toml) of the fresh profile, and tell the run to keep it (DEV-101)
 #       --shale FILE             the binary (default: $SHALE, else target/release/shale, else target/debug/shale)
 #       --no-display             run the command as it is, without the virtual X display (the self-check uses it)
@@ -30,7 +31,7 @@ PROBE_IMAGE=docker.io/library/alpine:3.24.2
 dry=${SHALE_UI_ENV_DRY_RUN:-}
 
 die() { echo "ui-env: $*" >&2; exit 1; }
-usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # the base image for the CPU of the host: the Containerfile pins one per CPU by digest
 base_arg() {
@@ -40,10 +41,10 @@ base_arg() {
     esac
 }
 
-# the image's tag is made from the Containerfile and the base, so a change of either builds a new image
+# the image's tag is made from the Containerfile, the files it copies and the base, so a change of either builds a new image
 image_tag() {
     local sum
-    sum=$( (cat "$here/Containerfile"; base_arg) | sha256sum | cut -c1-12)
+    sum=$( (cat "$here/Containerfile" "$here/secret-tool"; base_arg) | sha256sum | cut -c1-12)
     echo "localhost/shale-ui-env:$sum"
 }
 
@@ -54,6 +55,17 @@ stack_info() {
         caldav) echo "shale-caldav-env radicale radicale tests/caldav-env/certs/ca.crt" ;;
         forgejo) echo "shale-forgejo-env forgejo forgejo -" ;;
         *) return 1 ;;
+    esac
+}
+
+# stack name -> the ports of the container's own `localhost` that are forwarded to a host name of the stack, "<port>=<host>:<port>"
+# words (DEV-114). The mail stack's OAuth2 provider writes the address it is asked at into its tokens as the issuer and Dovecot asks it
+# at http://localhost:18080, and Shale takes plain http:// for `localhost` only: so the program in the fence reaches the provider as
+# `localhost:18080` too, through a forwarder inside the container that carries only that port to `oauth:18080`.
+stack_forward() {
+    case $1 in
+        mail) echo "18080=oauth:18080" ;;
+        *) echo "" ;;
     esac
 }
 
@@ -180,8 +192,9 @@ run_container() {
         --name "shale-ui-run-$$"
         --network "$NET" --http-proxy=false
         --read-only --cap-drop=all --security-opt no-new-privileges --security-opt label=disable --pids-limit 1024
+        --userns=keep-id
         --tmpfs /tmp:rw,mode=1777,size=512m
-        --tmpfs /profile:rw,mode=0700,size=1g,nosuid,nodev
+        --tmpfs /profile:rw,mode=0700,size=1g,nosuid,nodev,U
         --hostname shale-ui
         -v "$shale:/usr/local/bin/shale:ro"
         -e HOME=/profile/home -e XDG_CONFIG_HOME=/profile/config -e XDG_DATA_HOME=/profile/data
@@ -189,7 +202,7 @@ run_container() {
         -e TMPDIR=/profile/tmp -e TZ=UTC -e USER=shale -e LOGNAME=shale
         "${mounts[@]}" "${envs[@]}")
     # shellcheck disable=SC2016 # expanded by the shell inside the container
-    local setup='mkdir -p -m 0700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"; if [ -f /seed/config.toml ]; then mkdir -p -m 0700 "$XDG_CONFIG_HOME/shale" && cp /seed/config.toml "$XDG_CONFIG_HOME/shale/config.toml" && chmod 0600 "$XDG_CONFIG_HOME/shale/config.toml" || exit 125; fi; exec "$@"'
+    local setup='mkdir -p -m 0700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"; if [ -f /seed/config.toml ]; then mkdir -p -m 0700 "$XDG_CONFIG_HOME/shale" && cp /seed/config.toml "$XDG_CONFIG_HOME/shale/config.toml" && chmod 0600 "$XDG_CONFIG_HOME/shale/config.toml" || exit 125; fi; for f in $UI_ENV_FORWARD; do command -v socat >/dev/null 2>&1 || exit 125; socat "TCP-LISTEN:${f%%=*},bind=127.0.0.1,fork,reuseaddr" "TCP:${f#*=}" & done; exec "$@"'
     local inner=("${cmd[@]}")
     if [ "$display" = yes ]; then
         inner=(xvfb-run -a -s "-screen 0 1920x1200x24" "${cmd[@]}")
@@ -205,14 +218,20 @@ run_container() {
 
 # ---- run -------------------------------------------------------------------------------------------------------------------
 do_run() {
-    local stacks="" vault="" out="" shale="" config="" display=yes mounts=() envs=() s
+    local stacks="" vault="" out="" shale="" config="" display=yes no_git=no mounts=() envs=() s
     while [ $# -gt 0 ]; do
         case $1 in
             --stacks) stacks=${2:?--stacks needs a value}; shift 2 ;;
             --vault) vault=${2:?--vault needs a folder}; shift 2 ;;
             --out) out=${2:?--out needs a folder}; shift 2 ;;
             --mount) mounts+=(-v "${2:?--mount needs SRC:DST}"); shift 2 ;;
-            --env) envs+=(-e "${2:?--env needs NAME=VALUE}"); shift 2 ;;
+            --env)
+                case ${2:?--env needs NAME=VALUE} in
+                    SHALE_UI_NO_GIT=1) no_git=yes ;;
+                    *) envs+=(-e "$2") ;;
+                esac
+                shift 2
+                ;;
             --config) config=${2:?--config needs a file}; shift 2 ;;
             --shale) shale=${2:?--shale needs a file}; shift 2 ;;
             --no-display) display=no; shift ;;
@@ -237,8 +256,14 @@ do_run() {
         mounts+=(-v "$(realpath -- "$config"):/seed/config.toml:ro")
         envs+=(-e SHALE_KEEP_CONFIG=1)
     fi
+    local forward=""
+    if [ "$no_git" = yes ]; then
+        # the file is there, so the program finds a `git` on PATH, and it cannot be run: "git: not found" (the image has git since #962)
+        mounts+=(-v "$here/no-exec:/usr/bin/git:ro" -v "$here/no-exec:/usr/bin/git-lfs:ro")
+    fi
     for s in $stacks; do
         stack_info "$s" >/dev/null || die "unknown stack '$s' (known: mail caldav forgejo)"
+        forward="$forward $(stack_forward "$s")"
         local ca
         ca=$(stack_info "$s" | awk '{print $NF}')
         if [ "$ca" != - ]; then
@@ -246,6 +271,9 @@ do_run() {
             mounts+=(-v "$root/$ca:/certs/$s/ca.crt:ro")
         fi
     done
+    # shellcheck disable=SC2086 # the words, one space between them
+    forward=$(echo $forward)
+    [ -z "$forward" ] || envs+=(-e "UI_ENV_FORWARD=$forward")
     if [ "$display" = no ] && [ -z "$shale" ] && [ -z "${SHALE:-}" ]; then
         shale="$here/ui-env.sh" # a command that is not the program: nothing to find
     fi

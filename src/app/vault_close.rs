@@ -104,6 +104,7 @@ impl ShaleApp {
         self.state_tick = (std::time::Instant::now(), None);
         self.trashed.clear();
         self.outside_copy = None;
+        self.media_index.stop();
         self.outside_opens.clear();
         self.link_preview.open = None;
         self.mail.restore = None;

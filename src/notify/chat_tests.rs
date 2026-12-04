@@ -54,7 +54,7 @@ fn chat_176_a_new_message_posts_room_and_sender_once_never_its_text_and_a_click_
     // a click opens the room scrolled to the message (CHAT-419)
     app.notify_open(n.id);
     let chat = ChatRef { account: id, room: ROOM.into() };
-    assert!(app.actions.iter().any(|a| matches!(a, crate::app::Action::OpenChatMessage { chat: c, event, thread: None } if *c == chat && event == "$n")));
+    assert!(app.actions.iter().any(|a| a.as_open_chat_message().is_some_and(|m| m.chat == chat && m.event == "$n" && m.thread.is_none())));
 }
 
 // spec: CHAT-172, CHAT-176
@@ -74,7 +74,7 @@ fn chat_177_a_muted_room_posts_nothing_and_a_mentions_only_room_only_a_mention()
 #[test]
 fn chat_177_the_room_in_the_focused_chat_tab_is_not_announced_and_the_source_can_be_switched_off() {
     let (mut app, _hl, script, id, _d, _c) = chatting("chat-showing", NotifyMode::All);
-    app.show_view(crate::app::View::Chat(Some(ChatRef { account: id, room: ROOM.into() })), true);
+    app.show_view(crate::app::View::chat(Some(ChatRef { account: id, room: ROOM.into() })), true);
     app.notify.window_focused = true;
     arrives(&mut app, &script, "$s", "seen already");
     assert_eq!(app.notify.entries().count(), 0, "NOTIF-008: the room is showing");
@@ -100,5 +100,5 @@ fn chat_178_messages_in_the_quiet_time_become_one_bundle_of_the_room_that_opens_
     assert_eq!(newest.title.as_deref(), Some("2 new messages in R (ADA)"));
     assert_eq!(newest.target, Target::Chat { account: id.clone(), room: ROOM.into(), event: None, thread: None });
     app.notify_open(newest.id);
-    assert!(app.actions.iter().any(|a| matches!(a, crate::app::Action::OpenChat { chat, .. } if chat.room == ROOM)));
+    assert!(app.actions.iter().any(|a| a.as_open_chat().is_some_and(|o| o.chat.room == ROOM)));
 }

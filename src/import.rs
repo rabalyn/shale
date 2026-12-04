@@ -779,8 +779,22 @@ fn link_line(rel: &Path) -> String {
     format!("- {}", media::link_for(rel))
 }
 
-/// One attachment line: a picture is embedded small (IMP-054), anything else is a link.
-fn attachment_line(rel: &Path) -> String {
+/// The line for a file that was stored (IMP-102): a new file is linked by its path, an existing one with the
+/// source's own name `name` as the text of the link (IMP-103).
+fn stored_line(root: &Path, stored: &media::dedup::Stored, name: &str) -> String {
+    match stored {
+        media::dedup::Stored::New(rel) => link_line(rel),
+        media::dedup::Stored::Reused(rel) => format!("- {}", media::dedup::LinkStyle::of(root).link(rel, name, media::is_image(rel) || media::is_media(rel), None)),
+    }
+}
+
+/// One attachment line: a picture is embedded small (IMP-054), anything else is a link. A file the vault held
+/// already (`alias`: the attachment's own name) is linked with that name as the text (IMP-103).
+fn attachment_line(rel: &Path, alias: Option<&str>, style: media::dedup::LinkStyle) -> String {
+    if let Some(name) = alias {
+        let picture = media::is_image(rel);
+        return format!("- {}", style.link(rel, name, picture || media::is_media(rel), picture.then_some(PICTURE_WIDTH)));
+    }
     if media::is_image(rel) {
         format!("- ![[{}|{PICTURE_WIDTH}]]", rel_to_string(rel))
     } else {
@@ -796,6 +810,9 @@ pub const PICTURE_WIDTH: u32 = 200;
 /// (IMP-065, IMP-066) and the links of its thread (IMP-070).
 #[derive(Clone, Debug, Default)]
 pub struct EmailExtras {
+    /// attachments the vault held already, linked from where they are: the file and the attachment's own name (IMP-103)
+    pub aliases: Vec<(PathBuf, String)>,
+    pub style: media::dedup::LinkStyle,
     pub header_list: bool,
     pub cut: mail_segments::TextCut,
     pub chain: Chain,
@@ -818,7 +835,7 @@ fn mail_thread_id(mail: &Mail) -> Option<String> {
 /// the header (IMP-050, IMP-051); `header_list` also writes them as a list below the title (IMP-052);
 /// `cut` takes signatures and quoted mails out of the text (IMP-065, IMP-066).
 pub fn email_note(mail: &Mail, tags: &[String], attachments: &[PathBuf], original: Option<&Path>, people: &[String], extra: &EmailExtras) -> String {
-    let EmailExtras { header_list, cut, chain } = extra;
+    let EmailExtras { aliases, style, header_list, cut, chain } = extra;
     let (header_list, cut) = (*header_list, *cut);
     // text of a stranger: link and embed syntax and `file:` addresses are made inert (SEC-041)
     use crate::remote_text::{neutralise, plain_name};
@@ -867,7 +884,8 @@ pub fn email_note(mail: &Mail, tags: &[String], attachments: &[PathBuf], origina
         }
         s.push_str("## Attachments\n\n");
         for a in attachments {
-            s.push_str(&attachment_line(a));
+            let alias = aliases.iter().find(|(p, _)| p == a).map(|(_, n)| n.as_str());
+            s.push_str(&attachment_line(a, alias, *style));
             s.push('\n');
         }
         if let Some(o) = original_line {
@@ -996,6 +1014,13 @@ fn disguised(name: &str, head: &[u8]) -> Option<(String, String)> {
     Some((format!("{name}.bin"), format!("“{shown}” is {what}, whatever its name says: it was saved as “{shown}.bin”")))
 }
 
+/// A file the vault held already (IMP-102): nothing was written, `link` links the existing file `path` with the
+/// source's own file name as its text (IMP-103).
+#[derive(Debug)]
+pub struct Reused {
+    pub link: String,
+}
+
 /// What an import made.
 #[derive(Debug, Default)]
 pub struct Imported {
@@ -1005,6 +1030,8 @@ pub struct Imported {
     pub files: Vec<PathBuf>,
     /// the media files that stay where they are, linked (MEDIA-019)
     pub linked: Vec<Linked>,
+    /// the files that the vault held already, linked instead of saved again (IMP-102, IMP-104)
+    pub reused: Vec<Reused>,
     /// messages about anything that failed, or that was saved under another name than the file's
     /// (a program called like a document, SEC-058)
     pub errors: Vec<String>,
@@ -1038,15 +1065,15 @@ fn files_note(root: &Path, paths: &[PathBuf], title: &str, tags: &[String], noti
         if let Some(words) = crate::gitsync::lfs::not_downloaded_words(p) {
             return Err(format!("could not copy “{}”: {words}", p.display()));
         }
-        let rel = match disguised(&name, &file_head(p)) {
+        let stored = match disguised(&name, &file_head(p)) {
             Some((safe, message)) => {
                 notices.push(message);
-                crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes(root, &safe, &b, date))
+                crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes_deduped(root, &safe, &b, date))
             }
-            None => media::import_file(root, p, date),
+            None => media::import_file_deduped(root, p, date),
         }
         .map_err(|e| format!("could not copy “{}”: {e}", p.display()))?;
-        s.push_str(&link_line(&rel));
+        s.push_str(&stored_line(root, &stored, &name));
         s.push('\n');
     }
     Ok(s)
@@ -1058,6 +1085,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
     let mut made = Vec::new();
     let mut files = Vec::new();
     let mut linked = Vec::new();
+    let mut reused = Vec::new();
     let mut errors = Vec::new();
     let mut touched = Vec::new();
     let root = vault.root.clone();
@@ -1086,15 +1114,23 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                     continue;
                 }
             }
-            let copied = |rel| Ok(media::intake::Taken::Copied(rel));
+            // bytes the vault holds already are linked, not saved again (IMP-104)
+            let taken = |stored: media::dedup::Stored| match stored {
+                media::dedup::Stored::New(rel) => media::intake::Taken::Copied(rel),
+                media::dedup::Stored::Reused(rel) => media::intake::Taken::Reused { rel, name: file.clone() },
+            };
             // a linked file keeps its name: the title does not rename it
             let saved = match data {
-                MediaData::Path(p) if file == *name || *how == media::intake::Choice::Link => media::intake::bring(&root, vault.libraries(), p, *how, date),
-                MediaData::Path(p) => crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes(&root, &file, &b, date)).and_then(copied),
+                MediaData::Path(p) if file == *name || *how == media::intake::Choice::Link => media::intake::bring_deduped(&root, vault.libraries(), p, *how, date),
+                MediaData::Path(p) => crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes_deduped(&root, &file, &b, date)).map(taken),
                 #[cfg(any(target_os = "linux", test))]
-                MediaData::Bytes(b) => media::save_bytes(&root, &file, b, date).and_then(copied),
+                MediaData::Bytes(b) => media::save_bytes_deduped(&root, &file, b, date).map(taken),
             };
             match saved {
+                Ok(media::intake::Taken::Reused { rel, name }) => {
+                    let link = media::dedup::LinkStyle::of(&root).link(&rel, &name, media::is_image(&rel) || media::is_media(&rel), None);
+                    reused.push(Reused { link });
+                }
                 Ok(media::intake::Taken::Linked { link, path }) => linked.push(Linked { link, path }),
                 Ok(media::intake::Taken::InVault(rel) | media::intake::Taken::Copied(rel)) => files.push(rel),
                 Err(e) => errors.push(format!("could not save “{file}”: {e}")),
@@ -1159,6 +1195,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
             Ok(match &it.source {
                 Source::Email { mail, original } => {
                     let mut atts = Vec::new();
+                    let mut aliases: Vec<(PathBuf, String)> = Vec::new();
                     for (a, on) in mail.attachments.iter().zip(&it.att_on) {
                         if *on {
                             // typed by its bytes, not by the name the sender gave it (SEC-058)
@@ -1169,7 +1206,14 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                                 }
                                 None => a.name.clone(),
                             };
-                            atts.push(tracing::info_span!("flow.import_mail_text.save_attachment", peer = "vault").in_scope(|| put(&name, &a.data)).map_err(|e| format!("could not save “{}”: {e}", a.name))?);
+                            // the same bytes anywhere in the vault are linked, not saved again (IMP-102, ADDON-031)
+                            let stored = tracing::info_span!("flow.import_mail_text.save_attachment", peer = "vault")
+                                .in_scope(|| media::dedup::store(&root, &a.data, || put(&name, &a.data)))
+                                .map_err(|e| format!("could not save “{}”: {e}", a.name))?;
+                            if let media::dedup::Stored::Reused(rel) = &stored {
+                                aliases.push((rel.clone(), a.name.clone()));
+                            }
+                            atts.push(stored.rel().to_path_buf());
                         }
                     }
                     let orig = if o.keep_original {
@@ -1180,7 +1224,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                     // the chain of the thread (IMP-070, IMP-071): a continued mail names its neighbours
                     let chain;
                     (chain, neighbours) = batch.of(vault, item_no);
-                    email_note(mail, &o.tags, &atts, orig.as_deref(), &people, &EmailExtras { header_list: o.header_list, cut: o.cut, chain })
+                    email_note(mail, &o.tags, &atts, orig.as_deref(), &people, &EmailExtras { aliases, style: media::dedup::LinkStyle::of(&root), header_list: o.header_list, cut: o.cut, chain })
                 }
                 Source::Event { event, calendar, original } => {
                     let orig = match (o.keep_original, original) {
@@ -1270,7 +1314,9 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
             }
         }
     }
-    Imported { notes: made, files, linked, errors, touched }
+    // the index is written once the import is done (IMP-100)
+    let _ = media::dedup::flush(&root);
+    Imported { notes: made, files, linked, reused, errors, touched }
 }
 
 #[cfg(test)]

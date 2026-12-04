@@ -33,7 +33,7 @@ pub enum Refusal {
         part: String,
         problems: Vec<String>,
     },
-    /// A name that is Shale's or git's own (`.shale`, `.git`), or that the layout needs (`data`).
+    /// A name that is Shale's or git's own (`.shale`, `.git`), or that the layout needs (`data`, `shared`).
     Reserved(&'static str),
     /// A symbolic link or junction at this part leads out, or leads nowhere.
     Link(String),
@@ -200,12 +200,20 @@ pub fn addon_path(root: &Path, addons_typed: &str, setting: &str, value: &str) -
     let addons = addons_dir(root, addons_typed)?;
     let this = named(setting);
     let sub = check_relative(value).map_err(&this)?;
+    // `<addons>/shared/` is Shale's own, where a cleanup keeps a file that notes still link to (ADDON-037)
+    if sub.as_path().components().next().is_some_and(|c| c.as_os_str().eq_ignore_ascii_case(super::shared::SHARED_DIR)) {
+        return Err(this(Refusal::Reserved(super::shared::SHARED_DIR)));
+    }
     let full = VaultPath::new(&addons.as_path().join(sub.as_path())).map_err(|_| this(Refusal::Absolute))?;
     let rc = root.canonicalize().map_err(|_| this(Refusal::NoVault))?;
     let base = resolved_addons_dir(root, &addons).map_err(named(ADDONS_FOLDER_NAME))?;
     let (res, link) = resolve(&rc, full.as_path()).map_err(&this)?;
     if !res.starts_with(&base) || res == base {
         return Err(this(left_the_folder(link)));
+    }
+    // a link below the addons folder that leads into `shared/` is no way round the reserved name
+    if res.starts_with(base.join(super::shared::SHARED_DIR)) {
+        return Err(this(Refusal::Reserved(super::shared::SHARED_DIR)));
     }
     Ok(full)
 }

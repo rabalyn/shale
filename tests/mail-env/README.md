@@ -100,6 +100,12 @@ Plain `http://` addresses are accepted for the Custom provider on this computer 
 
 Try "revoked": `mail-env.sh revoke`, then sync. The sign-in is refused and Shale says to sign in again.
 
+**A token without a browser (#956, DEV-115):** `mail-env.sh oauth-token oauth@shale.test` posts the login form with `curl`
+(at `localhost:18080`, so the issuer is the one Dovecot knows) and prints the provider's answer, a JSON object with a refresh
+token and an access token. They are only good on this stack and die with `revoke`. The UI test runner (`scripts/ui-tests.sh`,
+scenario key `mail-oauth`, `tests/ui/README.md`) uses it to seed a refresh token into a **debug** build of Shale in the fence, where
+no browser exists; a release binary never accepts a seeded token (DEV-112).
+
 ## The automated test
 
 ```sh

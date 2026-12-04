@@ -180,6 +180,7 @@ fn skipped_names_and_untracked_kinds_are_never_snapshotted() {
         "sub/Thumbs.db",
         ".shale/undo/ab.json",
         ".shale/state.json",
+        ".shale/media-hashes.json",
     ] {
         assert!(skipped(Path::new(name)), "{name} is skipped");
         assert!(!tracked(Path::new(name)), "{name} is not tracked");
