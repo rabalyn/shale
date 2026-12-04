@@ -1862,7 +1862,8 @@ impl Vault {
     /// Point every link to the file `from` at `to`, a copy of it that is in the vault already (ADDON-033): the links
     /// are rewritten with the routine of VAULT-016 exactly as a rename of `from` to `to` would, but no file moves, so
     /// the caller can check the copy first and remove `from` last. Both files must exist; a note that could not be
-    /// rewritten is in [`Vault::failed_rewrites`].
+    /// rewritten is in [`Vault::failed_rewrites`]. `to` has a name of no meaning (a hash), so a link without display
+    /// text gets the name of `from` as its text (ADDON-033, [`markdown::replace_target_showing`]); a rename does not.
     pub fn redirect_links(&mut self, from: &Path, to: &Path) -> io::Result<LinkUpdate> {
         self.relocate_files_as(from, to, true, true)
     }
@@ -1925,7 +1926,11 @@ impl Vault {
                 .filter(|(l, want)| self.resolve(&l.target, Some(&src)).as_deref() != Some(want.as_path()))
                 .map(|(l, want)| {
                     let written = self.link_text_for(&markdown::written_target(&text, l), want, &src);
-                    (l.target_range.clone(), markdown::replace_target(&text, l, &written), want.clone())
+                    let (range, new) = match from.file_name() {
+                        Some(name) if copied && want == to => markdown::replace_target_showing(&text, l, &written, &name.to_string_lossy()),
+                        _ => (l.target_range.clone(), markdown::replace_target(&text, l, &written)),
+                    };
+                    (range, new, want.clone())
                 })
                 .collect();
             if edits.is_empty() {

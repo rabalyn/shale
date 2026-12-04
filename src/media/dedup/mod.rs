@@ -21,6 +21,7 @@ mod index;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use eligible::display_text;
 pub use eligible::LinkStyle;
 pub(crate) use index::{build, file_in, flush, is_complete, observe, record, reset, wants_build, Built};
 

@@ -140,8 +140,9 @@ impl ShaleApp {
     /// Write the copy of the drawing `file` for `note` as a new file (never over one) and index it.
     fn write_copy(&mut self, text: &str, note: &Path, file: &Path) -> Result<PathBuf, String> {
         let _tree = self.hold_sync_tree().ok_or("the sync is still changing files")?;
+        let sources: Vec<PathBuf> = crate::source_folders::source_folders(&self.vdata, &self.cfg).into_iter().map(|f| f.folder.split('/').collect()).collect();
         let v = self.vault.as_mut().ok_or("no vault is open")?;
-        let dest = shared_edit::copy_path(&v.root, note, file);
+        let dest = shared_edit::copy_path(&v.root, note, file, &sources);
         let abs = v.abs_checked(&dest).map_err(|e| e.to_string())?;
         if let Some(dir) = abs.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;

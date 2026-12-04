@@ -167,6 +167,8 @@ fn commits_everything_with_prefix_and_suffix_but_not_temp_files() {
     write(&v, ".shale-tmp-4-5-6", "half written");
     // the undo histories stay on the device (EDIT-022)
     write(&v, ".shale/undo/0123456789abcdef.json", "{}\n");
+    // so does the cache of the media hashes (IMP-099, #999)
+    write(&v, ".shale/media-hashes.json", "{}\n");
     let opts = Options { commit_prefix: "[notes] ".into(), commit_suffix: " #auto".into(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
     let r = sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
     assert_eq!(r.committed, 2);

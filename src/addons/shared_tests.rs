@@ -78,6 +78,44 @@ fn addon_032_a_linked_file_moves_to_shared_by_its_hash_and_every_link_in_every_f
     assert!(read(&d, PERSON).contains("|Bericht Q4.pdf]]"));
     assert!(read(&d, MAIL).contains("[Bericht Q4.pdf]("));
     assert!(read(&d, TICKET).contains("![["));
+    // a link without display text shows the old file name, not the hash (ADDON-033)
+    let name = "plan.pdf";
+    assert!(read(&d, TICKET).contains(&format!("![[{}|{name}]]", rel_to_string(&to))), "{}", read(&d, TICKET));
+    assert!(read(&d, PERSON).contains(&format!("\"[[{}|{name}]]\"", rel_to_string(&to))), "{}", read(&d, PERSON));
+}
+
+// spec: ADDON-032, IMP-100
+#[test]
+fn imp_100_the_file_moved_to_shared_is_in_the_hash_index_at_once() {
+    let d = test_dir::TestDir::new("addons-shared-index");
+    let big: Vec<u8> = b"%PDF-1.4 ".iter().copied().cycle().take(6000).collect();
+    put(&d, FILE, &big);
+    put(&d, PERSON, format!("[[{FILE}]]\n").as_bytes());
+    let to = move_it(&d).unwrap();
+    // an import of the same bytes finds the file in the shared folder and writes nothing
+    let stored = crate::media::dedup::store(&d, &big, || panic!("the vault holds these bytes already")).unwrap();
+    assert_eq!(stored, crate::media::dedup::Stored::Reused(to));
+    assert!(crate::media::dedup::file_in(&d).is_file(), "the index was flushed");
+}
+
+// spec: ADDON-033
+#[test]
+fn addon_033_a_plain_link_gets_the_old_file_name_as_its_text_and_an_embed_keeps_its_size_last() {
+    let d = test_dir::TestDir::new("addons-shared-names");
+    put(&d, FILE, PDF);
+    let text = format!("[[{FILE}]]\n![[{FILE}|300]]\n[]({FILE})\n![]({FILE})\n![|300]({FILE})\n[[{FILE}#page=2]]\n[[{FILE}|Mine]]\n[Mine]({FILE})\n");
+    put(&d, PERSON, text.as_bytes());
+    let to = move_it(&d).unwrap();
+    let new = rel_to_string(&to);
+    let want = format!("[[{new}|plan.pdf]]\n![[{new}|plan.pdf|300]]\n[plan.pdf]({new})\n![plan.pdf]({new})\n![plan.pdf|300]({new})\n[[{new}#page=2|plan.pdf]]\n[[{new}|Mine]]\n[Mine]({new})\n");
+    assert_eq!(read(&d, PERSON), want);
+    // a plain rename keeps the links as they are written: no text is added
+    let r = test_dir::TestDir::new("addons-shared-rename");
+    put(&r, "a/plan.pdf", PDF);
+    put(&r, PERSON, b"[[a/plan.pdf]]\n");
+    let mut v = Vault::open(&r).unwrap();
+    v.rename(Path::new("a/plan.pdf"), Path::new("b/other.pdf"), true).unwrap();
+    assert_eq!(read(&r, PERSON), "[[b/other.pdf]]\n");
 }
 
 // spec: ADDON-032
@@ -173,9 +211,17 @@ fn addon_037_the_shared_folder_is_listed_as_shales_own_and_is_no_source_folder()
     let vdata = crate::vault_state::VaultData::default();
     let shared_folder = rel_to_string(&addons().join(SHARED_DIR));
     assert_eq!(crate::source_folders::shared_folder(&vdata), Some(shared_folder.clone()));
-    let config = crate::config::Config { chat_archive_folder: SHARED_DIR.into(), ..Default::default() };
+    let below = |folders: &[crate::source_folders::SourceFolder]| folders.iter().any(|f| f.folder == shared_folder || f.folder.starts_with(&format!("{shared_folder}/")));
+    // the setting of a source says `shared` (in any letter case, with a subfolder too): `<addons>/shared` is not made its folder
+    for value in [SHARED_DIR, "Shared", "shared/tickets"] {
+        let config = crate::config::Config { chat_archive_folder: value.into(), ..Default::default() };
+        let folders = crate::source_folders::source_folders(&vdata, &config);
+        assert!(!below(&folders), "a source named {value} is left out: {folders:?}");
+    }
+    // the control: any other name is the source's folder below the addons folder, so only the reserved name keeps `shared` out
+    let config = crate::config::Config { chat_archive_folder: "chats".into(), ..Default::default() };
     let folders = crate::source_folders::source_folders(&vdata, &config);
-    assert!(folders.iter().all(|f| f.folder != shared_folder && !f.folder.starts_with(&format!("{shared_folder}/"))), "a source named shared is left out: {folders:?}");
+    assert!(folders.iter().any(|f| f.folder == rel_to_string(&addons().join("chats"))), "{folders:?}");
 }
 
 // spec: ADDON-034, ZAM-122

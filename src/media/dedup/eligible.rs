@@ -83,7 +83,7 @@ impl LinkStyle {
 
 /// A file name as the text of a link: no brackets, bars, `#` or `^` (they end or split a link), no control
 /// character, one space between words.
-fn display_text(name: &str) -> String {
+pub(crate) fn display_text(name: &str) -> String {
     let words: String = name.chars().map(|c| if matches!(c, '[' | ']' | '|' | '#' | '^' | '\\') || c.is_control() { ' ' } else { c }).collect();
     words.split_whitespace().collect::<Vec<_>>().join(" ")
 }

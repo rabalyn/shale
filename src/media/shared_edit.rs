@@ -122,36 +122,32 @@ fn today() -> (i32, u32, u32) {
     crate::time::civil_from_days(days)
 }
 
-/// The files folder of a note of a source (ADR-0058 layout, `<source>/data/<YYYY>/<MM>/<note> files`),
-/// or None for a note that is not in one: its `<YYYY>/<MM>` folders are above it and a `data` folder
-/// of its source is next to them.
-fn own_files_dir(root: &Path, note: &Path) -> Option<PathBuf> {
+/// The files folder of a note of a source (ADR-0058 layout, `<source>/data/<YYYY>/<MM>/<note> files`), or None for
+/// a note that is not in one of the `sources` (the source folders of the vault's settings,
+/// [`crate::source_folders::source_folders`]): its `<YYYY>/<MM>` folders lie below a source folder.
+fn own_files_dir(note: &Path, sources: &[PathBuf]) -> Option<PathBuf> {
     let name = note.file_name()?.to_str()?;
     let month_dir = note.parent()?;
     let month: u32 = month_dir.file_name()?.to_str()?.parse().ok().filter(|m| (1..=12).contains(m))?;
     let year_dir = month_dir.parent()?;
     let year_text = year_dir.file_name()?.to_str()?;
     let year: i32 = year_text.parse().ok().filter(|_| year_text.len() == 4)?;
-    let mut above = year_dir.parent();
-    while let Some(source) = above.filter(|s| !s.as_os_str().is_empty()) {
-        if root.join(source).join(layout::DATA_DIR).is_dir() {
-            return Some(layout::item_files_dir(source, (year, month), name));
-        }
-        above = source.parent();
-    }
-    None
+    // the source whose folder the date folders lie below (the Import dialog's free subfolders sit between)
+    let source = sources.iter().filter(|s| !s.as_os_str().is_empty() && year_dir.starts_with(s) && year_dir != s.as_path()).max_by_key(|s| s.components().count())?;
+    Some(layout::item_files_dir(source, (year, month), name))
 }
 
 /// The vault path of the copy that "Make a copy for this note" makes of `file` (VAULT-064): in the
-/// files folder of `note` by its source's layout, else in the media folder of the vault (`z_media/…`,
-/// the person's own note); the file's own name, numbered when taken (DATA-013), never an existing file.
-pub fn copy_path(root: &Path, note: &Path, file: &Path) -> PathBuf {
-    copy_path_on(root, note, file, &MediaFolder::load(root), today())
+/// files folder of `note` by its source's layout (`sources` are the vault's source folders), else in the media folder
+/// of the vault (`z_media/…`, the person's own note); the file's own name, numbered when taken (DATA-013), never an
+/// existing file.
+pub fn copy_path(root: &Path, note: &Path, file: &Path, sources: &[PathBuf]) -> PathBuf {
+    copy_path_on(root, note, file, sources, &MediaFolder::load(root), today())
 }
 
 /// [`copy_path`] for a media folder setting and a day.
-fn copy_path_on(root: &Path, note: &Path, file: &Path, media: &MediaFolder, date: (i32, u32, u32)) -> PathBuf {
-    let dir = own_files_dir(root, note).unwrap_or_else(|| media.rel_dir(date));
+fn copy_path_on(root: &Path, note: &Path, file: &Path, sources: &[PathBuf], media: &MediaFolder, date: (i32, u32, u32)) -> PathBuf {
+    let dir = own_files_dir(note, sources).unwrap_or_else(|| media.rel_dir(date));
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let free = layout::free_name(&root.join(&dir), &name, false);
     dir.join(free)
@@ -247,7 +243,7 @@ mod tests {
     #[test]
     fn vault_064_the_copy_of_a_note_of_a_source_goes_to_its_files_folder_a_taken_name_gets_a_number() {
         let (_v, dir) = files("src", &[("addons/Mail/2026/12/Hello.md", "x"), ("addons/Mail/data/2026/12/Hello files/pic.png", "old"), ("addons/Mail/data/2026/12/Hello files/pic 2.png", "old"), ("z_media/2026/12/pic.png", "own")]);
-        let at = copy_path_on(&dir, Path::new("addons/Mail/2026/12/Hello.md"), Path::new("z_media/2026/12/pic.png"), &MediaFolder::default(), (2026, 12, 3));
+        let at = copy_path_on(&dir, Path::new("addons/Mail/2026/12/Hello.md"), Path::new("z_media/2026/12/pic.png"), &[PathBuf::from("addons").join("Mail")], &MediaFolder::default(), (2026, 12, 3));
         assert_eq!(at, Path::new("addons/Mail/data/2026/12").join("Hello files").join("pic 3.png"));
         assert!(!dir.join(&at).exists());
     }
@@ -256,14 +252,14 @@ mod tests {
     #[test]
     fn vault_064_the_copy_for_the_persons_own_note_goes_to_the_media_folder_and_a_drawing_keeps_its_ending() {
         let (_v, dir) = files("own", &[("Notes/My note.md", "x"), ("z_media/2026/12/Plan.excalidraw.md", "d")]);
-        let at = copy_path_on(&dir, Path::new("Notes/My note.md"), Path::new("z_media/2026/12/Plan.excalidraw.md"), &MediaFolder::default(), (2026, 12, 3));
+        let at = copy_path_on(&dir, Path::new("Notes/My note.md"), Path::new("z_media/2026/12/Plan.excalidraw.md"), &[], &MediaFolder::default(), (2026, 12, 3));
         assert_eq!(at, Path::new("z_media/2026/12").join("Plan 2.excalidraw.md"));
         let undated = MediaFolder { dir: "z_media".into(), dated: false };
-        let at = copy_path_on(&dir, Path::new("Notes/My note.md"), Path::new("z_media/2026/12/Plan.excalidraw.md"), &undated, (2026, 12, 3));
+        let at = copy_path_on(&dir, Path::new("Notes/My note.md"), Path::new("z_media/2026/12/Plan.excalidraw.md"), &[], &undated, (2026, 12, 3));
         assert_eq!(at, Path::new("z_media").join("Plan.excalidraw.md"), "the folder of the setting, free there");
-        // a dated-looking folder with no data folder of a source above it is no source
-        let (_v, dir) = files("nosrc", &[("Journal/2026/12/Day.md", "x"), ("pic.png", "p")]);
-        let at = copy_path_on(&dir, Path::new("Journal/2026/12/Day.md"), Path::new("pic.png"), &MediaFolder::default(), (2026, 12, 3));
+        // a dated-looking folder that is no source folder of the settings is no source, even with a `data` folder beside it
+        let (_v, dir) = files("nosrc", &[("Journal/2026/12/Day.md", "x"), ("Journal/data/2026/12/x.txt", "d"), ("pic.png", "p")]);
+        let at = copy_path_on(&dir, Path::new("Journal/2026/12/Day.md"), Path::new("pic.png"), &[], &MediaFolder::default(), (2026, 12, 3));
         assert_eq!(at, Path::new("z_media/2026/12").join("pic.png"));
     }
 

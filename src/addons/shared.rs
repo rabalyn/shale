@@ -117,5 +117,9 @@ pub fn move_to_shared(vault: &mut Vault, rel: &Path, addons: &Path, month: Month
     }
     fs::remove_file(&abs).map_err(|e| format!("could not remove {name} after the copy: {e}"))?;
     vault.rescan();
+    // the file Shale wrote is in the hash index at once (IMP-100); the entry of the removed original is dropped by the
+    // next scan's `observe`, and until then `lookup` finds the file gone and drops it too (IMP-101)
+    crate::media::dedup::record(&root, &target);
+    let _ = crate::media::dedup::flush(&root);
     Ok(target)
 }
