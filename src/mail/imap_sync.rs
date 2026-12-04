@@ -138,7 +138,7 @@ pub struct ImapConnector {
 
 impl Connector for ImapConnector {
     fn connect(&self) -> Result<Client, ImapError> {
-        connect_with_retry(self.auth.as_ref(), |a| Client::connect(&self.settings, a))
+        crate::mail::host_connect::open_imap(&self.settings, self.auth.clone())
     }
 }
 

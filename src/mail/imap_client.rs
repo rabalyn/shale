@@ -478,16 +478,20 @@ struct RawResponse {
 pub(crate) enum Io {
     Plain(TcpStream),
     Tls(Box<StreamOwned<ClientConnection, TcpStream>>),
+    /// A connection the host opened and signed in (`connect::stream`, EXT-084): the mail sync reads and writes on it
+    /// like an extension does.
+    Boxed(crate::connect::stream::Stream),
     /// While the connection is being upgraded.
     Gone,
 }
 
 impl Io {
     /// How long a read waits for data (None: for ever). The connection stays good after a read that timed out.
-    pub(crate) fn set_read_timeout(&self, t: Option<Duration>) -> Result<()> {
+    pub(crate) fn set_read_timeout(&mut self, t: Option<Duration>) -> Result<()> {
         match self {
             Io::Plain(s) => s.set_read_timeout(t),
             Io::Tls(s) => s.sock.set_read_timeout(t),
+            Io::Boxed(s) => s.set_read_timeout(t),
             Io::Gone => Ok(()),
         }
         .map_err(io_error)
@@ -499,6 +503,7 @@ impl Read for Io {
         match self {
             Io::Plain(s) => s.read(buf),
             Io::Tls(s) => s.read(buf),
+            Io::Boxed(s) => s.read(buf),
             Io::Gone => Err(io::Error::other("no connection")),
         }
     }
@@ -509,6 +514,7 @@ impl Write for Io {
         match self {
             Io::Plain(s) => s.write(buf),
             Io::Tls(s) => s.write(buf),
+            Io::Boxed(s) => s.write(buf),
             Io::Gone => Err(io::Error::other("no connection")),
         }
     }
@@ -516,6 +522,7 @@ impl Write for Io {
         match self {
             Io::Plain(s) => s.flush(),
             Io::Tls(s) => s.flush(),
+            Io::Boxed(s) => s.flush(),
             Io::Gone => Ok(()),
         }
     }
@@ -1274,6 +1281,14 @@ impl Client {
         Ok(c)
     }
 
+    /// A client on a stream that the host opened and signed in (`connect::stream`, EXT-084): the connection is secure,
+    /// the server's capabilities are asked for again (they changed with the sign-in and did not travel with the stream).
+    pub(crate) fn from_signed_in(stream: crate::connect::stream::Stream, limits: &Limits) -> Result<Client> {
+        let mut c = Client::new(Io::Boxed(stream), true, limits);
+        c.refresh_capabilities()?;
+        Ok(c)
+    }
+
     fn new(io: Io, secure: bool, limits: &Limits) -> Client {
         Client { wire: Wire::new(io, limits.max_line), caps: HashSet::new(), secure, tag: 0, limits: limits.clone(), writable: None }
     }
@@ -1308,7 +1323,6 @@ impl Client {
 
     /// The connection as it is after sign-in, to hand to a caller that speaks IMAP itself (an extension: it gets the
     /// stream and never the password, EXT-042). Refused when answers are still waiting in the buffer.
-    #[cfg(test)]
     pub(crate) fn into_stream(self) -> Result<Io> {
         if self.wire.has_buffered() {
             return Err(ImapError::Protocol("the server sent data after the sign-in that nobody read".into()));

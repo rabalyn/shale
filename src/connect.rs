@@ -9,15 +9,16 @@
 //!   request so that an OAuth token is renewed). The host makes them from the keyring; they are never given to the
 //!   caller of [`http::request`], and never in what it gets back or in an error.
 //!
-//! The built-in sources use this too (the social accounts' API requests, `social::api_with`), so it is code that runs,
-//! not an API for tests. The stream half is built for tests only until the extension host answers `net/connect` (the
-//! extension host is `#[cfg(test)]` too, #992). A stream goes to another process as `net/data` messages of the protocol, copied by [`relay`] (EXT-061).
+//! The built-in sources use this too (the social accounts' API requests, `social::api_with`, the Zammad client, the
+//! CalDAV client, EXT-084), and so does the mail code for its own connections (the sync and the sender, EXT-085), so it
+//! is code that runs, not an API for tests. A stream goes to another process as `net/data` messages of the protocol,
+//! copied by [`relay`] (EXT-061); that half is built for tests only until the extension host answers `net/connect` (the
+//! extension host is `#[cfg(test)]` too, #992).
 
 mod grant;
 pub mod http;
 #[cfg(test)]
 pub(crate) mod relay;
-#[cfg(test)]
 pub(crate) mod stream;
 #[cfg(test)]
 pub(crate) mod stream_tests;
@@ -34,9 +35,7 @@ pub use grant::Grant;
 pub enum Credentials {
     /// None: a server that needs no login.
     None,
-    /// `Authorization: Basic` from a user name and a password (CalDAV and the like); no built-in source sends through
-    /// here with it yet, so only the tests build it.
-    #[cfg(test)]
+    /// `Authorization: Basic` from a user name and a password (the CalDAV client sends through here with it, EXT-084).
     Basic { user: String, password: crate::secret::Secret },
     /// `Authorization: Bearer <token>`; the token is asked for at each request (an OAuth token that ran out is renewed).
     Bearer(Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>),
@@ -62,7 +61,6 @@ impl std::fmt::Debug for Credentials {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Credentials::None => "Credentials::None",
-            #[cfg(test)]
             Credentials::Basic { .. } => "Credentials::Basic(..)",
             Credentials::Bearer(_) => "Credentials::Bearer(..)",
             Credentials::Token(_) => "Credentials::Token(..)",

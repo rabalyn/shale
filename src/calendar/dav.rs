@@ -1,6 +1,7 @@
-//! A small CalDAV client. HTTP(S) goes through [`crate::http_curl`] (curl, with the security rules
-//! listed there: https only, no password on a command line, no password along a redirect to
-//! another server, no header injection).
+//! A small CalDAV client. HTTP(S) goes through the host's connection service (`connect::http`, EXT-084, with `Basic`
+//! credentials: the password reaches curl only there, and only for the account's own server) and so through
+//! [`crate::http_curl`] (curl, with the security rules listed there: https only, no password on a command line, no
+//! password along a redirect to another server, no header injection).
 //!
 //! - `discover`: from a server/account address to the list of calendars
 //!   (current-user-principal → calendar-home-set → calendar collections).
@@ -14,7 +15,9 @@
 
 use crate::busy::Cancel;
 use crate::calendar::ics::{self, Event};
-use crate::http_curl::{check_url, clean_etag, host_of, request_with, resolve, same_server, Account, Response};
+use crate::connect::http::{self as connect_http, HttpRequest};
+use crate::connect::{ConnectAccount, Credentials, Grant};
+use crate::http_curl::{check_url, clean_etag, host_of, resolve, same_server, Account, Response};
 use roxmltree::{Document, Node};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +30,25 @@ pub struct FoundCalendar {
 }
 
 const OTHER_SERVER: &str = "the event's address on the server points to a different server; Shale does not send your password there";
+
+/// The biggest answer of a server (the HTTP client's limit).
+const MAX_ANSWER: u64 = 52_428_800;
+
+/// Send one HTTP request through the connection service (EXT-084): the account's own server is `url`'s, the user name and
+/// password are added there as `Basic` and go only to it, a redirect to another server goes on without them (SEC-066).
+/// `headers` are `Name: value` lines.
+fn request_with(method: &str, url: &str, headers: &[&str], body: &str, acct: &Account) -> Result<Response, String> {
+    let account = ConnectAccount { grant: Grant::new().own_url(url)?, credentials: Credentials::Basic { user: acct.username.clone(), password: acct.password.clone() } };
+    let mut req = HttpRequest::new(method, url).body(body).max_bytes(MAX_ANSWER);
+    for line in headers {
+        let (name, value) = line.split_once(':').ok_or_else(|| format!("{line:?} is not a header line"))?;
+        req = req.header(name, value.trim());
+    }
+    let mut r = connect_http::request(&account, &req)?;
+    let text = String::from_utf8_lossy(&r.body).into_owned();
+    zeroize::Zeroize::zeroize(&mut r.body);
+    Ok(Response { status: r.status, body: text, url: r.url.clone(), etag: r.header("ETag").map(str::to_string) })
+}
 
 /// Run one HTTP request with curl.
 pub fn request(method: &str, url: &str, depth: &str, body: &str, acct: &Account) -> Result<Response, String> {

@@ -404,3 +404,74 @@ fn sec_060_a_confined_curl_reaches_a_public_host_by_its_name() {
     let got = http_curl::request_bytes("GET", "https://api.github.com/", &["Accept: application/json"], "", &none, 1 << 20);
     assert!(got.is_ok(), "a confined curl reaches the host by its name: {:?}", got.err());
 }
+
+/// What the server saw of the login of each request: whether it had the Basic header of `ada:pw`.
+type Logins = std::sync::Arc<std::sync::Mutex<Vec<bool>>>;
+
+fn has_login(headers: &str) -> bool {
+    // `YWRhOnB3` is base64 of `ada:pw`
+    headers.to_ascii_lowercase().contains("authorization: basic ywrhonb3")
+}
+
+// spec: EXT-084, EXT-042, SEC-070
+#[test]
+fn ext_084_caldav_sends_through_the_connection_service_with_the_login_added_there_for_its_own_server() {
+    if !has_curl() {
+        return;
+    }
+    let seen: Logins = Default::default();
+    let log = seen.clone();
+    let (base, h) = mock_http_with(1, move |_, _, headers, body| {
+        log.lock().unwrap().push(has_login(headers) && headers.contains("Depth: 0") && headers.to_ascii_lowercase().contains("content-type: application/xml") && body == "<x/>");
+        (207, String::new(), calendar_answer())
+    });
+    let r = dav::request("PROPFIND", &format!("{base}/dav/"), "0", "<x/>", &acct(&base)).unwrap();
+    assert_eq!((r.status, r.url.as_str()), (207, format!("{base}/dav/").as_str()));
+    h.join().unwrap();
+    assert_eq!(*seen.lock().unwrap(), vec![true], "the host added the login, and the caller's headers and body went along");
+    // an account without a user name sends no login (a server that needs none)
+    let seen: Logins = Default::default();
+    let log = seen.clone();
+    let (base, h) = mock_http_with(1, move |_, _, headers, _| {
+        log.lock().unwrap().push(headers.to_ascii_lowercase().contains("authorization"));
+        (207, String::new(), EMPTY.into())
+    });
+    let none = Account { url: base.clone(), username: String::new(), password: Default::default() };
+    assert_eq!(dav::request("PROPFIND", &format!("{base}/"), "0", "<x/>", &none).unwrap().status, 207);
+    h.join().unwrap();
+    assert_eq!(*seen.lock().unwrap(), vec![false]);
+}
+
+// spec: EXT-084, SEC-066
+#[test]
+fn ext_084_discovery_keeps_the_login_on_the_same_server_and_never_takes_it_to_another() {
+    if !has_curl() {
+        return;
+    }
+    // .well-known redirects on the same server: the login goes along, and the calendars are found
+    let seen: Logins = Default::default();
+    let log = seen.clone();
+    let (base, h) = mock_http_with(3, move |_, path, headers, _| {
+        log.lock().unwrap().push(has_login(headers));
+        match path {
+            "/.well-known/caldav" => (301, "Location: /dav/\r\n".into(), String::new()),
+            "/dav/" => (207, String::new(), calendar_answer()),
+            _ => (404, String::new(), String::new()),
+        }
+    });
+    let found = dav::discover(&acct(&base)).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].url, format!("{base}/dav/work/"));
+    h.join().unwrap();
+    assert_eq!(*seen.lock().unwrap(), vec![true, true, true], "every request of the discovery carried the login");
+    // a redirect to another server is a question, not a request: nothing goes there and there is no login in the words
+    let closed = closed_port();
+    let other = format!("http://127.0.0.1:{}/x", closed.port);
+    let (base, h) = mock_http_with(2, move |_, path, _, _| match path {
+        "/.well-known/caldav" => (301, format!("Location: {other}\r\n"), String::new()),
+        _ => (404, String::new(), String::new()),
+    });
+    let err = dav::discover(&acct(&base)).unwrap_err();
+    assert!(err.contains("approve") && !err.contains("pw") && !err.contains("ada:"), "{err}");
+    h.join().unwrap();
+}
