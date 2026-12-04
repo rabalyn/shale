@@ -99,6 +99,11 @@ pub fn unique(offered: &[String]) -> Vec<String> {
     out
 }
 
+/// The most kinds that are read for one drop (SEC-059): a program that offers more has the rest ignored.
+const MAX_KINDS: usize = 16;
+/// The most bytes read for one drop, over all its kinds together (SEC-059).
+const MAX_DROP_BYTES: usize = 64 << 20;
+
 /// What came for one kind.
 #[derive(Debug, Clone, Default)]
 pub struct Got {
@@ -120,6 +125,7 @@ fn early(kind: &str) -> bool {
 
 /// Ask for several kinds at once and read them all (up to `timeout`).
 fn read_kinds(offer: &wl_data_offer::WlDataOffer, conn: &Connection, kinds: &[String], timeout: Duration) -> Vec<(String, Got)> {
+    let kinds = &kinds[..kinds.len().min(MAX_KINDS)];
     let mut out: Vec<(String, Got)> = kinds.iter().map(|k| (k.clone(), Got::default())).collect();
     let mut open: Vec<(usize, std::fs::File, i32)> = Vec::new();
     for (i, k) in kinds.iter().enumerate() {
@@ -132,18 +138,19 @@ fn read_kinds(offer: &wl_data_offer::WlDataOffer, conn: &Connection, kinds: &[St
         unsafe { libc::close(fds[1]) };
         open.push((i, unsafe { std::fs::File::from_raw_fd(fds[0]) }, fds[0]));
     }
-    for (i, g) in drain(open, kinds.len(), timeout).into_iter().enumerate() {
+    for (i, g) in drain(open, kinds.len(), timeout, MAX_DROP_BYTES).into_iter().enumerate() {
         out[i].1 = g;
     }
     out
 }
 
-/// Read from several pipes at once until each is closed or the time is up.
-fn drain(mut open: Vec<(usize, std::fs::File, i32)>, n: usize, timeout: Duration) -> Vec<Got> {
+/// Read from several pipes at once until each is closed, the time is up or `cap` bytes have come in all together.
+fn drain(mut open: Vec<(usize, std::fs::File, i32)>, n: usize, timeout: Duration, cap: usize) -> Vec<Got> {
     let mut out: Vec<((), Got)> = (0..n).map(|_| ((), Got::default())).collect();
     let started = Instant::now();
     let mut buf = vec![0u8; 64 * 1024];
-    while !open.is_empty() {
+    let mut total = 0usize;
+    while !open.is_empty() && total < cap {
         let left = timeout.as_millis() as i64 - started.elapsed().as_millis() as i64;
         if left <= 0 {
             break;
@@ -166,8 +173,10 @@ fn drain(mut open: Vec<(usize, std::fs::File, i32)>, n: usize, timeout: Duration
                         break;
                     }
                     Ok(n) => {
-                        out[*i].1.data.extend_from_slice(&buf[..n]);
-                        if out[*i].1.data.len() > 512 << 20 {
+                        let take = n.min(cap - total);
+                        out[*i].1.data.extend_from_slice(&buf[..take]);
+                        total += take;
+                        if total >= cap {
                             done.push(j);
                             break;
                         }
@@ -586,13 +595,33 @@ mod tests {
             drop(w1);
         });
         let started = Instant::now();
-        let got = drain(vec![(0, r0, f0), (1, r1, f1), (2, r2, f2)], 3, Duration::from_millis(400));
+        let got = drain(vec![(0, r0, f0), (1, r1, f1), (2, r2, f2)], 3, Duration::from_millis(400), MAX_DROP_BYTES);
         t.join().unwrap();
         assert!(started.elapsed() < Duration::from_millis(1500), "gives up on the silent one");
         assert_eq!((got[0].data.as_slice(), got[0].closed), (&b"file:///tmp/a.eml\r\n"[..], true));
         assert_eq!((got[1].data.len(), got[1].closed), (0, true));
         assert_eq!((got[2].data.len(), got[2].closed), (0, false));
         assert!(report_line("text/plain", Some(&got[2]), Some(&got[1])).contains("while dragging no answer, after the drop empty"));
+    }
+
+    // spec: SEC-059
+    #[test]
+    fn sec_059_a_drop_is_read_up_to_the_total_cap_over_all_its_kinds() {
+        let pipe = || {
+            let mut fds = [0i32; 2];
+            assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) }, 0);
+            (unsafe { std::fs::File::from_raw_fd(fds[0]) }, fds[0], unsafe { std::fs::File::from_raw_fd(fds[1]) })
+        };
+        let (r0, f0, mut w0) = pipe();
+        let (r1, f1, mut w1) = pipe();
+        {
+            use std::io::Write;
+            // both stay open and each has more than the cap
+            w0.write_all(&[b'a'; 3000]).unwrap();
+            w1.write_all(&[b'b'; 3000]).unwrap();
+        }
+        let got = drain(vec![(0, r0, f0), (1, r1, f1)], 2, Duration::from_secs(5), 4000);
+        assert_eq!(got.iter().map(|g| g.data.len()).sum::<usize>(), 4000, "the cap is for all the kinds together");
     }
 
     fn o(v: &[&str]) -> Vec<String> {
