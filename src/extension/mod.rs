@@ -9,6 +9,7 @@
 //! * [`host`]: the [`Host`](host::Host), a handle for the UI thread over one supervisor thread; nothing in it blocks
 //!   the caller, and it calls a waker when there is something to read.
 //! * [`net`]: the host's answer to `net/connect` and `http/request` (EXT-062).
+//! * [`package`]: packages and installing: the signed package and index, the program folders, the installer (EXT-026 to EXT-030, EXT-036, EXT-037, EXT-081 to EXT-083).
 //! * [`sandbox`]: the helper runs confined (EXT-031) or not at all.
 //! * [`services`]: what the host does for an extension beyond running it (ADR-0056 step 3b, #1027): the index, the
 //!   proposals, the sign-in steps, notifications, tasks, usage, panels and actions, the crash-loop banner.
@@ -20,6 +21,7 @@ pub mod check;
 pub mod host;
 pub mod launch;
 pub mod net;
+pub mod package;
 pub mod sandbox;
 pub mod services;
 pub mod supervise;
