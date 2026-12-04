@@ -115,7 +115,7 @@ of changed scripts), through the build-slot wrapper (`~/.cache/build-slot/build-
 slots for all sessions, so waiting is normal). Fix every failure together: send each to the lane that
 owns the code (or fix a small one yourself), merge the fixes into `dev/<name>`, and merge `origin/main`
 again if it moved. Never run two checks of your own at once. The full suite, the podman stacks and
-the cross-checks run once, on `dev/integration`, by the main orchestrator.
+the cross-checks run once, on `dev/integration`, by the main orchestrator (a landing of the very tree a `--check-only` passed within 12 hours skips the checks, FORGE-034; `--recheck` runs them anyway; if `origin/main` moved, the tree differs and everything runs again).
 
 ## 6. Report ready, then idle
 
