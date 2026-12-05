@@ -1204,35 +1204,56 @@ fn matrix_env_trust_a_new_device_cannot_read_the_history_until_the_recovery_key_
 
 /// A program of the seeding tool that runs in the background and prints lines.
 struct Helper {
-    child: std::process::Child,
+    child: std::sync::Mutex<std::process::Child>,
     lines: std::sync::mpsc::Receiver<String>,
+    /// What the program printed on stdout so far, and what it said on stderr (for the panic when it ends early).
+    seen: std::sync::Arc<std::sync::Mutex<(Vec<String>, Vec<String>)>>,
 }
 
 impl Helper {
     fn spawn(bin: &std::path::Path, args: &[&str]) -> Helper {
-        let mut child = std::process::Command::new(bin).args(args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::inherit()).spawn().unwrap_or_else(|e| panic!("{} cannot start: {e}", bin.display()));
-        let out = child.stdout.take().unwrap();
+        let mut child = std::process::Command::new(bin).args(args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap_or_else(|e| panic!("{} cannot start: {e}", bin.display()));
+        let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
         let (tx, lines) = std::sync::mpsc::channel();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new((Vec::new(), Vec::new())));
+        let log = seen.clone();
         std::thread::spawn(move || {
             use std::io::BufRead;
             for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
                 eprintln!("helper: {line}");
+                log.lock().unwrap().0.push(line.clone());
                 if tx.send(line).is_err() {
                     break;
                 }
             }
         });
-        Helper { child, lines }
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
+                eprintln!("helper stderr: {line}");
+                log.lock().unwrap().1.push(line);
+            }
+        });
+        Helper { child: std::sync::Mutex::new(child), lines, seen }
     }
 
-    /// The first line that has this text in it (what came before is dropped).
+    /// The first line that has this text in it (what came before is dropped). A program that ends before it says so is
+    /// reported with its exit status and what it printed, a real timeout with the time.
     fn wait_for(&self, part: &str, within: Duration) -> String {
         let end = Instant::now() + within;
         while let Some(left) = end.checked_duration_since(Instant::now()) {
             match self.lines.recv_timeout(left) {
                 Ok(line) if line.contains(part) => return line,
                 Ok(_) => {}
-                Err(_) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    let status = self.child.lock().unwrap().wait().map(|s| s.to_string()).unwrap_or_else(|e| format!("unknown ({e})"));
+                    // the stderr reader may still be draining the pipe
+                    std::thread::sleep(Duration::from_millis(200));
+                    let (stdout, stderr) = self.seen.lock().unwrap().clone();
+                    panic!("the helper ended ({status}) before it said {part:?}; stdout: {stdout:?}; stderr: {stderr:?}");
+                }
             }
         }
         panic!("the helper did not say {part:?} within {within:?}");
@@ -1241,9 +1262,33 @@ impl Helper {
 
 impl Drop for Helper {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let child = self.child.get_mut().unwrap_or_else(|e| e.into_inner());
+        let _ = child.kill();
+        let _ = child.wait();
     }
+}
+
+// A program that ends before it says what the test waits for is reported with its exit status and what it printed, not as a
+// timeout of 420 seconds (#1044). `sh` is the stand-in, so this runs on Unix only: Windows has no `sh` to count on.
+#[cfg(unix)]
+#[test]
+fn helper_that_ends_early_is_reported_with_its_status_and_output() {
+    let helper = Helper::spawn(std::path::Path::new("sh"), &["-c", "echo said-this; echo complained >&2; exit 3"]);
+    let message = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| helper.wait_for("room: ", Duration::from_secs(30)))).expect_err("the helper never says it");
+    let message = message.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(message.contains("ended") && message.contains("exit status: 3"), "{message}");
+    assert!(message.contains("said-this") && message.contains("complained"), "{message}");
+    assert!(!message.contains("within"), "{message}");
+}
+
+// A program that stays silent is a timeout, with the time in the message.
+#[cfg(unix)]
+#[test]
+fn helper_that_stays_silent_times_out() {
+    let helper = Helper::spawn(std::path::Path::new("sh"), &["-c", "sleep 30"]);
+    let message = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| helper.wait_for("room: ", Duration::from_millis(300)))).expect_err("the helper never says it");
+    let message = message.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(message.contains("did not say") && message.contains("within"), "{message}");
 }
 
 /// The seeding tool of `tools/matrix-seed`, built by the playbook (`SHALE_MATRIX_TEST_SEED_BIN` names another).
