@@ -550,4 +550,11 @@ fn imp_100_the_first_read_of_the_media_is_listed_only_when_it_takes_two_seconds(
         assert_eq!(media(app.busy.list_at(info.started + Duration::from_millis(1999))), 0);
         assert_eq!(media(app.busy.list_at(info.started + Duration::from_secs(2))), 1, "listed once it takes two seconds");
     }
+    // the read writes its index in the vault: wait for it, or it makes the folder again after the test removed it (DEV-052)
+    let start = std::time::Instant::now();
+    while app.busy.info(&MEDIA_HASH_INDEX).is_some() {
+        assert!(start.elapsed() < Duration::from_secs(60), "the read of the media did not end");
+        app.media_index_tick(&egui::Context::default());
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }

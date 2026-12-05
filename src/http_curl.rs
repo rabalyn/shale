@@ -491,8 +491,16 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
         // its reset came while curl was reading) is the refusal: the status says all, the unread body does not matter
         Some(code) if refusal_cut_short(code, &out.stdout) => {}
         Some(code) => {
+            // a server that refuses the login and closes before it read the body can reset the connection before curl has the
+            // answer (the kernel drops what it had received): ask once more without a body, which it has nothing to leave unread
+            // of, so the refusal is told as a refusal and not as a broken connection (EXT-084)
+            if matches!(code, 18 | 55 | 56) && !acct.username.is_empty() && (!body.is_empty() || upload.is_some()) {
+                if let Some(refusal) = refusal_probe(hop, acct) {
+                    return Ok(refusal);
+                }
+            }
             return Err(local_network_hint(code, hint_target(&origin, pin.target, crate::sandbox::curl::proxy_for(&|n| std::env::var(n).ok(), origin.scheme == "https", &origin.host)), cfg!(target_os = "macos"))
-                .unwrap_or_else(|| curl_failure(code, max_bytes)))
+                .unwrap_or_else(|| curl_failure(code, max_bytes)));
         }
         None => return Err("curl was stopped before it got an answer".into()),
     }
@@ -536,6 +544,15 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
         },
         location,
     ))
+}
+
+/// The answer of a `GET` without a body to the address of `hop` with the same login, when it is a `401` or `403`: the
+/// refusal that a reset connection hid from the request itself. Nothing else is returned (not an answer that is a success, whose
+/// body would be a different one than the request's).
+fn refusal_probe(hop: &http_redirect::Hop, acct: &Account) -> Option<(BytesResponse, Option<String>)> {
+    let probe = http_redirect::Hop { method: "GET", body: "", upload: None, ..*hop };
+    let answer = request_hop(&probe, &[], acct, 64 << 10).ok()?;
+    matches!(answer.0.status, 401 | 403).then_some(answer)
 }
 
 /// Whether curl failed only after it had read a `401` or `403` status line: exit 18 (partial file), 55 (send failure) or
