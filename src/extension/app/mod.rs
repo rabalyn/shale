@@ -21,6 +21,7 @@
 
 mod accounts;
 pub mod consent;
+pub(crate) mod demo;
 mod device;
 pub mod grant;
 mod launchers;

@@ -94,6 +94,7 @@ fn list(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value) -> bool {
     }
     let Value::Array(rows) = value else { return false };
     ui.label(&f.label);
+    let width = text_cell_width(ui.available_width(), &f.fields);
     let mut remove = None;
     egui::Grid::new((salt, &f.id, "list")).num_columns(f.fields.len() + 1).striped(true).show(ui, |ui| {
         for c in &f.fields {
@@ -109,7 +110,7 @@ fn list(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value) -> bool {
             for c in &f.fields {
                 let cell = record.entry(c.id.clone()).or_insert_with(|| default_of(c));
                 let salt = format!("{salt}.{}.{i}", f.id);
-                changed |= cell_widget(ui, &salt, c, cell);
+                changed |= cell_widget(ui, &salt, c, cell, width);
             }
             if crate::clickable::pointer(ui.small_button("Remove entry")).clicked() {
                 remove = Some(i);
@@ -130,13 +131,29 @@ fn list(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value) -> bool {
     changed
 }
 
-/// A cell of a record: the widget alone, its label is the column's heading.
-fn cell_widget(ui: &mut Ui, salt: &str, c: &SchemaField, value: &mut Value) -> bool {
+/// The narrowest a text box of a table is drawn, so that what is typed in it stays readable (EXT-104).
+pub(super) const MIN_CELL_WIDTH: f32 = 100.0;
+/// The widest a text box of a table is drawn, however wide the window.
+const MAX_CELL_WIDTH: f32 = 420.0;
+
+/// The width of each text box of a table with these `columns` in a space of `available` points: what the other columns
+/// and the remove button leave, shared by the text columns, between `MIN_CELL_WIDTH` and `MAX_CELL_WIDTH`.
+fn text_cell_width(available: f32, columns: &[SchemaField]) -> f32 {
+    let texts = columns.iter().filter(|c| matches!(c.kind, FieldKind::Text)).count();
+    let others = (columns.len() - texts) as f32;
+    let left = available - 120.0 - 60.0 * others - 12.0 * columns.len() as f32;
+    (left / texts.max(1) as f32).clamp(MIN_CELL_WIDTH, MAX_CELL_WIDTH)
+}
+
+/// A cell of a record: the widget alone, its label is the column's heading; a text box is `width` points wide.
+fn cell_widget(ui: &mut Ui, salt: &str, c: &SchemaField, value: &mut Value, width: f32) -> bool {
     let mut changed = false;
     match &c.kind {
         FieldKind::Text => {
             let mut text = value.as_str().unwrap_or_default().to_string();
-            if ui.add(egui::TextEdit::singleline(&mut text).id_salt((salt, &c.id))).changed() {
+            // (sized, not just `desired_width`: in a grid a box is as wide as its column was, which the heading made a few letters wide)
+            let height = ui.spacing().interact_size.y;
+            if ui.add_sized([width, height], egui::TextEdit::singleline(&mut text).id_salt((salt, &c.id))).changed() {
                 *value = Value::String(text);
                 changed = true;
             }

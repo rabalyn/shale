@@ -1986,9 +1986,9 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 
 ![The Data usage dialog](userguide/z_media/screenshots/data-usage.png)
 
-![The Data usage dialog scrolled to the cache rows (the Zammad add-on adds its own row, with its retention, while it runs)](userguide/z_media/screenshots/data-usage-caches.png)
+![The Data usage dialog scrolled to the cache rows: the row of the Zammad add-on with its retention, as it is listed while the add-on runs, and the sync state](userguide/z_media/screenshots/data-usage-caches.png)
 
-![Settings, Data: how long caches are kept, with the limits of the caches and the fixed windows of mail and CalDAV (the Zammad add-on adds its retention and fetch window while it runs)](userguide/z_media/screenshots/settings-data.png)
+![Settings, Data: how long caches are kept, with the retention and the fetch window of the Zammad tickets (listed while the add-on runs) and the fixed windows of mail and CalDAV](userguide/z_media/screenshots/settings-data.png)
 
 - Settings → Data and caches → **Data usage…** (or Ctrl+Shift+D) shows what Shale keeps on disk.
   **Saved**: the vault by kind (notes, drawings, pictures, PDFs, other attachments, `.shale/`,
