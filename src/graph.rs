@@ -32,6 +32,8 @@ pub struct GraphView {
     pub depth: usize,
     energy: f32,
     focus_key: Option<PathBuf>,
+    /// the depth the local graph was built with: a change of depth is a rebuild of its own (LINK-017)
+    depth_key: usize,
     /// Zoom to fit until the person pans or zooms themselves.
     auto_fit: bool,
 }
@@ -68,6 +70,7 @@ impl GraphView {
             depth: 1,
             energy: 1.0,
             focus_key: None,
+            depth_key: 1,
             auto_fit: true,
         }
     }
@@ -187,6 +190,11 @@ impl GraphView {
             self.generation = u64::MAX;
             self.nodes.clear();
             self.pos.clear();
+        }
+        if self.depth_key != self.depth {
+            // the nodes that stay keep their places in `rebuild`
+            self.depth_key = self.depth;
+            self.generation = u64::MAX;
         }
         if self.generation != vault.generation {
             self.generation = vault.generation;
@@ -677,5 +685,25 @@ mod tests {
         let mut f = Frames::new("not-empty", LINKED);
         f.frame(vec![]);
         assert!(!f.text.iter().any(|t| t == "No linked notes yet"));
+    }
+
+    // spec: LINK-017
+    #[test]
+    fn graph_a_change_of_depth_redraws_the_local_graph_at_once_and_keeps_the_places_of_the_nodes_that_stay() {
+        let mut f = Frames::new("depth", &[("A.md", "[[B]]"), ("B.md", "[[C]]"), ("C.md", "[[D]]"), ("D.md", "x")]);
+        f.g.focus = Some(PathBuf::from("A.md"));
+        f.g.depth = 1;
+        f.frame(vec![]);
+        assert_eq!(f.g.nodes.len(), 2, "depth 1: A and B");
+        let a = f.index("A");
+        f.g.pos[a] = Vec2::new(-33.0, 17.0);
+        f.g.energy = 0.0;
+        for (depth, count) in [(2, 3), (3, 4), (1, 2)] {
+            f.g.depth = depth;
+            f.frame(vec![]);
+            assert_eq!(f.g.nodes.len(), count, "depth {depth}");
+            let a = f.index("A");
+            assert!(f.g.pos[a].x < 0.0, "A keeps its place on the left at depth {depth}: {:?}", f.g.pos[a]);
+        }
     }
 }
