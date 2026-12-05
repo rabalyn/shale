@@ -3219,7 +3219,12 @@ impl NoteEditor {
         let cite_marks_now = cite_marks.borrow().clone();
         if let Some(hp) = hover.filter(|p| resp.rect.contains(*p)) {
             // a painted task box (EDIT-016): a click ticks the task
-            let box_ticked = crate::task_box::check_under(&task_boxes, hp).filter(|_| resp.clicked()).is_some_and(|check| markdown::toggle_task_at(text, check));
+            let box_hit = crate::task_box::check_under(&task_boxes, hp);
+            if box_hit.is_some() {
+                // it senses a click like a link does (LAY-038)
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let box_ticked = box_hit.filter(|_| resp.clicked()).is_some_and(|check| markdown::toggle_task_at(text, check));
             changed |= box_ticked;
             if let Some((under, byte)) = char_under(&output.galley, output.galley_pos, hp).map(|c| (c, markdown::char_to_byte(text, c))) {
                 let (link, web) = self.link_at(text, byte, &|r| images.iter().any(|(i, ..)| i == r));
@@ -3933,6 +3938,38 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, click_events(p, true));
         h.frame(&mut ed, &mut text, &v, rel, click_events(p, false));
         assert_eq!(text, "- [x] buy milk");
+    }
+
+    /// The cursor icon of a frame in which the pointer is at `p`.
+    fn cursor_icon_at(h: &mut Harness, ed: &mut NoteEditor, text: &mut String, v: &Vault, rel: &Path, p: Pos2) -> egui::CursorIcon {
+        h.time += 0.05;
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(h.time), events: vec![Event::PointerMoved(p)], ..Default::default() };
+        let out = h.ctx.run_ui(raw, |ui| {
+            crate::overlay::begin_frame(ui.ctx());
+            egui::CentralPanel::default().show(ui, |ui| {
+                // the same layout as `Harness::frame`, so that the boxes are where they were
+                let mut other = String::from("title");
+                ui.add(egui::TextEdit::singleline(&mut other).id(egui::Id::unique("other-widget")));
+                ed.show(ui, text, v, Note { rel, undo: &mut crate::undo::Histories::default() }, &EditorFonts::uniform(15.0), false);
+            });
+        });
+        out.platform_output.cursor_icon
+    }
+
+    // spec: EDIT-007, LAY-038
+    #[test]
+    fn the_pointer_over_a_painted_box_is_a_hand_and_over_the_text_beside_it_a_text_cursor() {
+        let (v, _d) = vault_for_tests("task-box-cursor");
+        let rel = Path::new("Start here.md");
+        let mut text = String::from("first\n- [ ] buy milk");
+        let mut ed = NoteEditor::new(egui::Id::unique("task-box-cursor"));
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        let boxes = preview_boxes(&mut ed, &mut h, &mut text, &v, 0);
+        assert_eq!(boxes.len(), 1);
+        let on_box = boxes[0].0.center();
+        let beside = Pos2::new(boxes[0].0.max.x + 40.0, on_box.y);
+        assert_eq!(cursor_icon_at(&mut h, &mut ed, &mut text, &v, rel, on_box), egui::CursorIcon::PointingHand);
+        assert_eq!(cursor_icon_at(&mut h, &mut ed, &mut text, &v, rel, beside), egui::CursorIcon::Text, "the text next to the box keeps the I-beam");
     }
 
     /// The editor in the preview with the cursor at char `cursor`, drawn for a few frames; the boxes and dots of the last one.
