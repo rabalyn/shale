@@ -79,6 +79,10 @@ impl AddonsApp {
         if let Some(why) = own.iter().find_map(|l| check::check_declaration(l).err()).or_else(|| collide::within_all(&own)) {
             return Some(format!("its note layouts cannot be used: {why}"));
         }
+        // a family folder inside or holding the folder of another add-on or of a core source (EXT-120)
+        if let Some(why) = self.claims.family_overlap(id) {
+            return Some(format!("its note layouts cannot be used: {why}"));
+        }
         self.installed().into_iter().filter(|s| s.id != id).find_map(|s| {
             let other = self.env.installer.manifest(&s.id)?;
             collide::between(&own, other.layouts()).map(|why| format!("its note layout collides with the one of {}: {why}", name_of(&s.id)))
@@ -117,13 +121,13 @@ impl AddonsApp {
     }
 
     /// Every frame, on the UI thread that owns `vault`: writes the notes the started add-ons proposed, each add-on within what the
-    /// person granted it (`grants` is the vault's `addon_grants`, EXT-033; an add-on with no entry may write nothing and its
-    /// proposals are held). What the writes counted (conflict copies, repeated files left out) is added to the account's last result
+    /// person granted it (`grants` is the vault's `addon_grants`, EXT-033; an add-on writes only into the folders its entry names, EXT-120, and a
+    /// proposal into any other folder is held). What the writes counted (conflict copies, repeated files left out) is added to the account's last result
     /// (ZAM-035); every outcome is returned, so the window can say why a note was refused.
     pub fn apply_proposals(&mut self, vault: &mut Vault, grants: &BTreeMap<String, WriteGrant>) -> Vec<(String, Written)> {
         let mut out = Vec::new();
         for (id, running) in &self.hosts {
-            let grant = grants.get(id).map(|g| Grant { allowed: true, folders: g.folders.clone() }).unwrap_or_default();
+            let grant = grants.get(id).map(|g| Grant { folders: g.folders.clone() }).unwrap_or_default();
             for outcome in running.services.apply(vault, grant) {
                 if let Written::Layout { account, conflicts, files_skipped, .. } = &outcome {
                     self.scheduler.wrote(id, account, *conflicts, *files_skipped);

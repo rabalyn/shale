@@ -31,7 +31,7 @@ keyring (never to a file: without a keyring Shale tells you so and does not save
 4. **Check the account.** It says who the token belongs to, whether it may read tickets and whether
    the search has the index the queries need. A refused token, an address that is not reachable or is no
    Zammad, and a certificate that is not trusted each have their own message.
-5. **Save.** The computer you saved on becomes the one that syncs this vault (below). The first time the add-on has a note to write into a vault, Shale **asks you once** ("Let Zammad write notes into this vault?", with the folders it would write to): **Allow** lets it write there, **Not now** holds the notes back until the next start. You can take the permission back later in Settings → Add-ons.
+5. **Save.** The computer you saved on becomes the one that syncs this vault (below). The first time the add-on has a note to write into a vault, Shale **asks you** ("Let Zammad write notes into this vault?", naming every folder it would write to, the tickets' folder and the contacts' folder): **Allow** lets it write into exactly those folders, **Not now** holds the notes back until the next start. If you later rename a folder or an update adds a kind of note, Shale asks again for the new folder only. You can take the permission back in Settings → Add-ons.
 
 # What the sync does
 

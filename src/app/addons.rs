@@ -83,6 +83,7 @@ impl ShaleApp {
     /// a value of its own in them.
     fn addons_serve(&mut self, root: Option<&std::path::Path>) {
         self.addons_app.bind_vault(root, &self.vdata.settings.addons_folder);
+        self.addons_claims(false);
         if let Some(vault) = self.vault.as_mut() {
             let outcomes = self.addons_app.apply_proposals(vault, &self.vdata.settings.addon_grants);
             let mut wrote = false;
@@ -101,7 +102,7 @@ impl ShaleApp {
             }
             // an add-on whose notes are held for want of a grant in this vault: the first write asks (EXT-020, EXT-033)
             if self.modal.is_none() {
-                let asks = self.addons_app.consent_asks(&self.vdata.settings.addon_grants, &self.cfg.addons, &self.vdata.settings.addons_folder);
+                let asks = self.addons_app.consent_asks(&self.vdata.settings.addon_grants, &self.cfg.addons);
                 if let Some(ask) = asks.into_iter().next() {
                     self.modal = Some(crate::app::Modal::AddonConsent(ask));
                 }
@@ -155,10 +156,17 @@ impl ShaleApp {
         }
     }
 
-    /// The person said Allow to the first-write question of add-on `id`: its grant is stored in this vault's settings, and the notes that
-    /// were held are written on the next frame (EXT-020, EXT-033).
-    pub(crate) fn addons_allow(&mut self, id: &str) {
-        if crate::extension::app::consent::allow(&mut self.vdata.settings.addon_grants, id) {
+    /// The folders the installed add-ons and the core sources write into, as the settings name them now (EXT-120): the family folders of an add-on
+    /// are checked against them; made again when a setting changed, or `force`d (before an add-on starts).
+    pub(crate) fn addons_claims(&mut self, force: bool) {
+        let core = crate::source_folders::source_folders(&self.vdata, &self.cfg);
+        self.addons_app.refresh_claims(&self.cfg.addons, &self.vdata.settings, core, force);
+    }
+
+    /// The person said Allow to the question of add-on `id` about `folders` (EXT-120): they are added to its grant in this vault's settings, and
+    /// the notes that were held are written on the next frame (EXT-020, EXT-033).
+    pub(crate) fn addons_allow(&mut self, id: &str, folders: &[String]) {
+        if crate::extension::app::consent::allow(&mut self.vdata.settings.addon_grants, id, folders) {
             self.save_config();
         }
     }
@@ -174,6 +182,7 @@ impl ShaleApp {
     /// Starts add-on `id` for the open vault: the add-on state checks that it is installed and switched on, and the vault
     /// records that it uses it (EXT-088). A start that is refused says why and records nothing.
     pub(crate) fn addon_start(&mut self, ctx: &Context, id: &str) -> Result<(), String> {
+        self.addons_claims(true);
         self.addons_app.start(id, &self.cfg.enabled_addons, &waker_of(ctx))?;
         if self.vault.is_some() && requires::record(&mut self.vdata.settings, id) {
             self.save_config();

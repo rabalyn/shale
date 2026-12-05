@@ -241,6 +241,45 @@ fn ext_111_an_add_on_whose_second_family_collides_with_another_add_ons_is_not_st
     assert!(i.app.layout_collision("paper").unwrap().contains("same identity keys"));
 }
 
+// spec: EXT-120, EXT-111
+#[test]
+fn ext_120_a_family_folder_inside_or_holding_another_add_ons_or_a_core_sources_folder_is_not_started_by_the_configured_values() {
+    use super::testkit::{strings, with_manifest};
+    use crate::source_folders::{Source, SourceFolder};
+    const LAYOUTS: &str = "\n[note_layout]\nowned_prefixes = [\"paper-\"]\nidentity_keys = [\"paper-id\"]\nhash_key = \"paper-hash\"\nblock_info = \"paper-block\"\n\n[[note_layouts]]\nfamily = \"people\"\nfolder = \"FOLDER\"\nowned_prefixes = [\"paper-p-\"]\nidentity_keys = [\"paper-p-id\"]\n";
+    let core = vec![
+        SourceFolder { folder: "addons/Chat/Rooms".into(), source: Source::Chat },
+        SourceFolder { folder: "addons/Zammad-Kontakte".into(), source: Source::ZammadContacts },
+        SourceFolder { folder: "Social".into(), source: Source::SocialImport },
+    ];
+    let settings = crate::vault_state::VaultSettings::default();
+    let none = Map::new();
+    let try_folder = |tag: &str, folder: &str, addons: &Map<String, Value>| {
+        let f = with_manifest(tag, "paper", "", &LAYOUTS.replace("FOLDER", folder));
+        let mut app = f.app;
+        std::fs::write(f.dir.join("shipped").join("shale-source-zammad.toml"), shale_addon_zammad::MANIFEST).unwrap();
+        app.refresh_claims(addons, &settings, core.clone(), false);
+        (app.layout_collision("paper"), app.layout_collision("zammad"), app.start("paper", &strings(&["paper"]), &waker()))
+    };
+    // a folder of its own: free, and the Zammad add-on is no collision with the core's Zammad folders (they are its own)
+    let (paper, zammad, started) = try_folder("claims-free", "Paper-People", &none);
+    assert_eq!((paper, zammad), (None, None));
+    assert!(started.is_ok());
+    // inside a core source's folder, holding one, and the folder of the Zammad add-on's contacts
+    for (tag, folder, owner) in [("claims-inside", "Chat/Rooms/People", "Shale's chat archive"), ("claims-holds", "Chat", "Shale's chat archive"), ("claims-addon", "zammad-kontakte", "the add-on Zammad")] {
+        let (paper, _, started) = try_folder(tag, folder, &none);
+        let why = paper.unwrap_or_else(|| panic!("{folder} collides"));
+        assert!(why.contains("Folder of the people notes") && why.contains(owner), "{why}");
+        assert!(started.unwrap_err().contains("is not started"), "{tag}");
+    }
+    // the configured values decide, not fixed names: the person renamed the contacts' folder of Zammad away and Paper may have the old name
+    let renamed: Map<String, Value> = serde_json::from_value(json!({"zammad": {"folders": {"contact": "Kontakte-neu"}}})).unwrap();
+    let (paper, _, _) = try_folder("claims-renamed", "Zammad-Kontakte", &renamed);
+    assert_eq!(paper, None);
+    let (paper, _, _) = try_folder("claims-renamed-to", "Kontakte-neu", &renamed);
+    assert!(paper.unwrap().contains("the add-on Zammad"));
+}
+
 // spec: EXT-114
 #[test]
 fn ext_114_an_address_book_family_that_owns_a_key_of_the_matching_is_not_started() {

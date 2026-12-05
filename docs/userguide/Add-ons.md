@@ -27,10 +27,14 @@ Each add-on has one entry:
   notify you. An add-on that comes with Shale has a small file beside its program that says so, and the page reads it before the
   add-on runs (Zammad needs no network of its own: it reaches your Zammad only through Shale); an add-on without that file shows "not
   known until it runs" and runs with the narrowest sandbox.
-- **In this vault**: whether the add-on may write notes into the open vault, and where. It says "not asked yet" until an add-on that
-  writes notes asks you: when it has its first note for the vault, a window names the add-on and the folders it would write into, with **Allow**
-  and **Not now** (Not now holds the notes back and asks again at the next start). Your answer is kept with the vault, and **Revoke** takes
-  the permission back.
+- **In this vault**: whether the add-on may write notes into the open vault, and into which folders. It says "not asked yet" until an add-on
+  that writes notes asks you: when it has its first note for the vault, a window names the add-on and **every folder it will write into**
+  (the folder of each account and of each kind of note, such as `addons/Zammad-Tickets` and `addons/Zammad-Kontakte`, with your renames),
+  with **Allow** and **Not now** (Not now holds the notes back and asks again at the next start). Allow stores exactly those folders, and the
+  page lists them. A note for a folder that is not on the list (a kind of note that an update adds, a folder you renamed, an account with a
+  folder of its own) is **held** and the window asks again, naming only the new folders; the notes for the folders you allowed are written
+  meanwhile. Your answer is kept with the vault, and **Revoke** takes the permission back. A permission with no folder lets it write nothing.
+  Shale also refuses a folder of one add-on that lies inside, or holds, a folder that another add-on or a part of Shale writes into.
 - **Folders of …**: an add-on that writes more than one kind of note (Zammad: tickets and, with the next version, contacts) may keep a kind in
   a folder of its own below the addons folder. The page shows a name for each such kind that you can change; a name that is not a plain
   folder below the addons folder, or that another kind of the add-on already uses, is refused and the old name stays. A note that points to

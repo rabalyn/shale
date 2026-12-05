@@ -9,6 +9,7 @@
 //! with no vault open gets an error, and a proposal that waited for a vault that is closed now is dropped with it.
 
 use super::page::name_of;
+use crate::addons::layout_note::collide::Claim;
 use crate::addons::layout_note::files::Fetch;
 use crate::addons::layout_note::Families;
 use crate::extension::net::NetService;
@@ -85,6 +86,11 @@ impl Services {
         self.folders.set_families(folders);
     }
 
+    /// The folders that other add-ons and the core sources write into: a family folder of this add-on may not lie inside or hold one (EXT-120).
+    pub fn set_other_folders(&self, claims: Vec<Claim>) {
+        self.folders.set_others(claims);
+    }
+
     /// Binds the services to the open vault at `root` with its addons folder setting, or to none. Nothing changes while the vault and
     /// the setting stay the same.
     pub fn bind(&self, root: Option<&Path>, addons_folder: &str) {
@@ -140,9 +146,18 @@ impl Services {
         propose.apply(vault, &addons_folder)
     }
 
-    /// Whether proposals wait for the person's first yes (EXT-020, EXT-033): the add-on proposed notes and has no grant in this vault.
-    pub fn needs_consent(&self) -> bool {
-        lock(&self.bound).as_ref().and_then(|b| b.propose.as_ref()).is_some_and(|p| p.needs_consent())
+    /// The folders (vault-relative, resolved) that held proposals want to write into and `grant` does not cover: the person is asked about
+    /// them (EXT-020, EXT-033, EXT-120).
+    pub fn held_folders(&self, grant: &Grant) -> Vec<String> {
+        let bound = lock(&self.bound);
+        bound.as_ref().and_then(|b| b.propose.as_ref().map(|p| p.held_folders(&b.addons_folder, grant))).unwrap_or_default()
+    }
+
+    /// Every folder the add-on writes into for `accounts`, accounts and families, vault-relative and resolved (EXT-120); none while no vault
+    /// is open.
+    pub fn write_folders(&self, accounts: &[String]) -> Vec<String> {
+        let bound = lock(&self.bound);
+        bound.as_ref().and_then(|b| b.propose.as_ref().map(|p| p.write_folders(&b.addons_folder, accounts))).unwrap_or_default()
     }
 
     /// The families of the add-on that are address books (EXT-114): the matching of their contacts is the host's (EXT-115).
@@ -246,7 +261,7 @@ mod tests {
         assert_eq!(propose(7)["status"], json!("waiting"), "no grant yet: the proposal is held");
         let mut v = Vault::open(&d).unwrap();
         assert!(s.apply(&mut v, Grant::default()).is_empty(), "nothing is written without a grant");
-        let out = s.apply(&mut v, Grant { allowed: true, folders: vec![] });
+        let out = s.apply(&mut v, Grant { folders: vec!["addons".into()] });
         let [Outcome::Layout { account, path, .. }] = &out[..] else { panic!("one note: {out:?}") };
         assert_eq!(account, "Work");
         assert!(crate::vault::rel_to_string(path).starts_with("addons/Zammad-Tickets/2026/10/"), "{path:?}");
@@ -254,7 +269,7 @@ mod tests {
         let other = TestDir::new("services-apply-other");
         let mut o = Vault::open(&other).unwrap();
         propose(8);
-        assert!(s.apply(&mut o, Grant { allowed: true, folders: vec![] }).is_empty());
+        assert!(s.apply(&mut o, Grant { folders: vec!["addons".into()] }).is_empty());
         // the gate on `layout`: an add-on that did not negotiate the feature is refused
         let p = VaultPropose { account: "Work".into(), id: "9".into(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(item(9, "Scanner")), family: None };
         let refused = s.handle(&request(methods::VAULT_PROPOSE, serde_json::to_value(p).unwrap()), &work(), &features(&[]));
@@ -300,14 +315,14 @@ mod tests {
         assert!(s.handle(&request(methods::VAULT_LIST, json!({"account": "Work"})), &work(), &layout_only).is_ok());
         // the three held proposals are written in the order they came, each by its family
         let mut v = Vault::open(&d).unwrap();
-        let out = s.apply(&mut v, Grant { allowed: true, folders: vec![] });
+        let out = s.apply(&mut v, Grant { folders: vec!["addons".into()] });
         let families: Vec<&str> = out.iter().map(|o| if let Outcome::Layout { family, .. } = o { family.as_str() } else { "refused" }).collect();
         assert_eq!(families, ["contact", "default", "default"], "{out:?}");
         // the person's choice of the folder of a family reaches the services
         s.set_family_folders(HashMap::from([("contact".to_string(), "Kontakte".to_string())]));
         let again = request(methods::VAULT_PROPOSE, json!({"account": "Work", "id": "10", "family": "contact", "layout": contact_item(10, "Max", &[])}));
         s.handle(&again, &work(), &both).unwrap();
-        let out = s.apply(&mut v, Grant { allowed: true, folders: vec![] });
+        let out = s.apply(&mut v, Grant { folders: vec!["addons".into()] });
         assert!(matches!(&out[..], [Outcome::Layout { path, .. }] if crate::vault::rel_to_string(path).starts_with("addons/Kontakte/")), "{out:?}");
     }
 }

@@ -186,22 +186,24 @@ fn ext_033_the_first_proposal_without_a_grant_is_held_and_asked_about_and_allow_
     rig.grants.clear();
     rig.server(|z| seed(z, 2));
     assert_eq!(rig.sync().outcome, Ran::Done);
-    // nothing is written, and the question names the add-on and the folder of the account below the addons folder
+    // nothing is written, and the question names the add-on and every folder it will write, below the addons folder: the account's and the
+    // contacts' family folder (EXT-120)
     assert!(rig.files().is_empty() && rig.written.is_empty(), "held for want of a grant: {:?}", rig.written);
-    let asks = rig.app.consent_asks(&rig.grants, &rig.addons, "addons");
+    let asks = rig.app.consent_asks(&rig.grants, &rig.addons);
     assert_eq!(asks.len(), 1, "{asks:?}");
-    assert_eq!((asks[0].id.as_str(), asks[0].name.as_str(), asks[0].folders.as_slice()), ("zammad", "Zammad", ["addons/Zammad-Tickets".to_string()].as_slice()));
-    assert!(asks[0].text().contains("Zammad") && asks[0].text().contains("addons/Zammad-Tickets"), "{}", asks[0].text());
+    let folders = ["addons/Zammad-Kontakte".to_string(), "addons/Zammad-Tickets".to_string()];
+    assert_eq!((asks[0].id.as_str(), asks[0].name.as_str(), asks[0].folders.as_slice()), ("zammad", "Zammad", folders.as_slice()));
+    assert!(asks[0].text().contains("Zammad") && asks[0].text().contains("addons/Zammad-Tickets") && asks[0].text().contains("addons/Zammad-Kontakte"), "{}", asks[0].text());
     // Not now: it is not asked again in this run, and still nothing is written
     rig.app.decline_consent("zammad");
-    assert!(rig.app.consent_asks(&rig.grants, &rig.addons, "addons").is_empty());
+    assert!(rig.app.consent_asks(&rig.grants, &rig.addons).is_empty());
     rig.written = rig.app.apply_proposals(&mut rig.vault, &rig.grants).into_iter().map(|(_, o)| o).collect();
     assert!(rig.files().is_empty());
     // Allow: the grant is stored for the vault and the notes that were held are written on the next frame
-    assert!(allow(&mut rig.grants, "zammad") && !allow(&mut rig.grants, "zammad"), "a grant that is there is not made again");
+    assert!(allow(&mut rig.grants, "zammad", &asks[0].folders) && !allow(&mut rig.grants, "zammad", &asks[0].folders), "a grant that is there is not made again");
     rig.written = rig.app.apply_proposals(&mut rig.vault, &rig.grants).into_iter().map(|(_, o)| o).collect();
     assert_eq!(rig.files().len(), 2, "{:?}", rig.files());
-    assert!(rig.app.consent_asks(&rig.grants, &rig.addons, "addons").is_empty(), "a grant ends the question");
+    assert!(rig.app.consent_asks(&rig.grants, &rig.addons).is_empty(), "a grant ends the question");
 }
 
 // spec: ZAM-010, EXT-104

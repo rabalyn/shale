@@ -34,7 +34,7 @@ fn ext_096_the_parts_of_a_big_note_written_one_after_the_other_are_the_note_writ
     let (a, b) = (TestDir::new("addon-zammad-split-a"), TestDir::new("addon-zammad-split-b"));
     let mut va = Vault::open(&a).unwrap();
     let propose = Propose::with_layout("zammad", "Zammad", zammad_layout(), None, 1000).unwrap();
-    propose.set_grant(Grant { allowed: true, folders: vec![] });
+    propose.set_grant(Grant { folders: vec!["addons".into()] });
     for part in &sent {
         propose.propose(&request(part)).unwrap_or_else(|e| panic!("a part is taken: {}", e.message));
     }
@@ -59,7 +59,7 @@ fn ext_096_a_part_after_the_first_for_a_note_that_does_not_exist_is_refused() {
     let d = TestDir::new("addon-zammad-split-orphan");
     let mut v = Vault::open(&d).unwrap();
     let propose = Propose::with_layout("zammad", "Zammad", zammad_layout(), None, 1000).unwrap();
-    propose.set_grant(Grant { allowed: true, folders: vec![] });
+    propose.set_grant(Grant { folders: vec!["addons".into()] });
     let later = LayoutProposal { keys: vec![], late_keys: vec![], title: String::new(), sections: vec![section("2", "zwei")], name: "x".into(), month: "2026-10".into(), ..Default::default() };
     propose.propose(&request(&later)).unwrap();
     let out = propose.apply(&mut v, "addons");

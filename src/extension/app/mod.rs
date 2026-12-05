@@ -20,6 +20,7 @@
 //! calls the waker when its status changes.
 
 mod accounts;
+mod claims;
 pub mod consent;
 pub(crate) mod demo;
 mod device;
@@ -194,6 +195,8 @@ pub struct AddonsApp {
     horizons: BTreeMap<String, u32>,
     /// The add-ons whose first-write question the person answered with Not now: not asked again in this run (EXT-020).
     consent_declined: BTreeSet<String>,
+    /// The folders the installed add-ons and the core sources write into, as the settings name them now (EXT-120).
+    claims: claims::Claims,
 }
 
 impl AddonsApp {
@@ -213,6 +216,7 @@ impl AddonsApp {
             vault: None,
             horizons: BTreeMap::new(),
             consent_declined: BTreeSet::new(),
+            claims: claims::Claims::default(),
         }
     }
 

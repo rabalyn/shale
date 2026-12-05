@@ -118,7 +118,7 @@ mod tests {
         let (s, d) = service("routes");
         let mut v = Vault::open(&d).unwrap();
         let propose = Propose::with_layout("zammad", "Zammad", zammad_layout(), None, 1000).unwrap();
-        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        propose.set_grant(Grant { folders: vec!["addons".into()] });
         propose.propose(&json!({"account": "Work", "id": "7", "layout": item(7, "Printer")})).unwrap();
         propose.apply(&mut v, "addons");
         let (list, retire) = (s.route_list(), s.route_retire());
@@ -143,7 +143,7 @@ mod tests {
         let layouts = vec![zammad_layout(), contact_layout()];
         let s = VaultService::new(&d, "addons", Arc::clone(&folders), Families::new(layouts.clone()).unwrap());
         let propose = Propose::with_families("zammad", folders, layouts, None, 1000).unwrap();
-        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        propose.set_grant(Grant { folders: vec!["addons".into()] });
         // the user 7 and the ticket 7 have the same id: only the family tells them apart
         propose.propose(&json!({"account": "Work", "id": "7", "family": "contact", "layout": contact_item(7, "Julia Agent", &[])})).unwrap();
         propose.propose(&json!({"account": "Work", "id": "7", "layout": item(7, "Printer")})).unwrap();

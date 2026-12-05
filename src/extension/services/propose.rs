@@ -3,9 +3,10 @@
 //! pipeline into the extension's folder below the addons folder, in the dated layout of ADR-0058, with the path
 //! checks of ADDON-006 applied by the host and not trusted to the extension.
 //!
-//! The first write per extension asks: until the person has granted it, proposals are held (the answer says
-//! `waiting`), [`Propose::needs_consent`] tells the UI to ask, and a [`Grant`] lets the held ones through. A grant may
-//! be limited to folders. Where a grant is stored (the settings, #990) and the dialog that asks are not here.
+//! The first write per extension asks, and so does a write into a folder the person has not allowed (EXT-120): a [`Grant`] names
+//! vault-relative folders, a proposal whose resolved folder the grant does not cover is held (the answer says `waiting`),
+//! [`Propose::held_folders`] tells the UI which folders to ask about, and the proposals into covered folders are written meanwhile.
+//! Where a grant is stored (the settings, #990) and the dialog that asks are not here.
 //!
 //! The personal-data rules of the vault (publishing, the push check) need nothing here: they treat everything below
 //! the addons folder as source data without per-extension code (ADR-0058).
@@ -24,7 +25,7 @@ use crate::addons::layout;
 use crate::addons::layout_note::files::Fetch;
 use crate::addons::layout_note::find::Index;
 use crate::addons::layout_note::write::{self as layout_write, Change};
-use crate::addons::layout_note::{check as layout_check, find, link, Families};
+use crate::addons::layout_note::{check as layout_check, collide, find, link, Families};
 use crate::addons::path::{addon_path, check_relative};
 use crate::import::{self, Item, Options, Source};
 use crate::vault::Vault;
@@ -39,26 +40,32 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// The most proposals that wait; more are refused (a flood is not trusted).
 pub const MAX_QUEUE: usize = 1000;
 
-/// What the person allowed an extension to write (EXT-033).
+/// What the person allowed an extension to write (EXT-033, EXT-120): the vault folders, as the question named them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Grant {
-    /// The person said yes; the first write asks.
-    pub allowed: bool,
-    /// Limits the free subfolders (below the extension's own folder) a proposal may name; empty: no limit.
+    /// The vault-relative folders the extension may write into (and below them); none: it may write nothing.
     pub folders: Vec<String>,
 }
 
+/// A vault-relative folder in one form: `/` between the parts, no `.` or empty part, no slash at the ends; none when a part is `..` or nothing is
+/// left.
+pub fn normalized(folder: &str) -> Option<String> {
+    let parts: Vec<&str> = folder.split(['/', '\\']).map(str::trim).filter(|p| !p.is_empty() && *p != ".").collect();
+    (!parts.is_empty() && !parts.contains(&"..")).then(|| parts.join("/"))
+}
+
 impl Grant {
-    fn covers(&self, free: Option<&str>) -> bool {
-        if !self.allowed {
-            return false;
-        }
-        if self.folders.is_empty() {
-            return true;
-        }
-        let free = free.map(|f| f.trim().trim_matches('/')).unwrap_or("");
-        self.folders.iter().map(|f| f.trim().trim_matches('/')).any(|f| !f.is_empty() && (free == f || free.strip_prefix(f).is_some_and(|rest| rest.starts_with('/'))))
+    /// Whether the vault-relative, resolved `folder` is one the grant names or lies below one (EXT-120): the dated folders and the files folder of
+    /// a family lie below its folder. A grant that names nothing covers nothing.
+    pub fn covers(&self, folder: &str) -> bool {
+        let Some(folder) = normalized(folder) else { return false };
+        self.folders.iter().filter_map(|f| normalized(f)).any(|f| folder == f || folder.strip_prefix(f.as_str()).is_some_and(|rest| rest.starts_with('/')))
     }
+}
+
+/// The vault-relative folder of `typed`, a folder below the addons folder as the settings name it.
+fn vault_folder(addons_folder: &str, typed: &str) -> String {
+    format!("{}/{}", addons_folder.trim().trim_matches('/'), typed.trim().trim_matches('/'))
 }
 
 /// What became of one proposal.
@@ -77,6 +84,7 @@ pub enum Outcome {
 
 #[derive(Default)]
 struct State {
+    /// What the person allowed, set by the window before every [`Propose::apply`].
     grant: Grant,
     queue: VecDeque<VaultPropose>,
     /// The note each proposed id made, so the same id again replaces it.
@@ -171,7 +179,8 @@ impl Propose {
         move |params| me.propose(params).and_then(|r| serde_json::to_value(r).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string())))
     }
 
-    /// Checks and queues one proposal. The answer is `queued`, or `waiting` while there is no grant.
+    /// Checks and queues one proposal. The answer is `queued`, or `waiting` while the person has granted no folder (a proposal into a folder the grant does not
+    /// cover is held later, at the write, EXT-120).
     pub fn propose(&self, params: &Value) -> Result<VaultProposed, RpcError> {
         let p: VaultPropose = serde_json::from_value(params.clone()).map_err(|e| invalid(e.to_string()))?;
         p.validate().map_err(|e| invalid(e.to_string()))?;
@@ -185,7 +194,7 @@ impl Propose {
         if state.queue.len() >= MAX_QUEUE {
             return Err(RpcError::new(INTERNAL_ERROR, "too many proposals wait to be written"));
         }
-        let status = if state.grant.allowed { ProposeStatus::Queued } else { ProposeStatus::Waiting };
+        let status = if !state.grant.folders.is_empty() { ProposeStatus::Queued } else { ProposeStatus::Waiting };
         state.queue.push_back(p);
         Ok(VaultProposed { status, conflicts: 0, files_skipped: 0 })
     }
@@ -224,33 +233,74 @@ impl Propose {
         lock(&self.state).queue.len()
     }
 
-    /// Proposals are held and the person has not allowed this extension to write: the UI asks (EXT-020, EXT-033).
-    pub fn needs_consent(&self) -> bool {
-        let s = lock(&self.state);
-        !s.grant.allowed && !s.queue.is_empty()
+    /// The folders (vault-relative, resolved, once each) that held proposals want to write into and `grant` does not cover: the UI asks about
+    /// them (EXT-020, EXT-033, EXT-120).
+    pub fn held_folders(&self, addons_folder: &str, grant: &Grant) -> Vec<String> {
+        let queue: Vec<VaultPropose> = lock(&self.state).queue.iter().cloned().collect();
+        let mut out: Vec<String> = queue.iter().filter_map(|p| self.target(addons_folder, p)).filter(|f| !grant.covers(f)).collect();
+        out.sort();
+        out.dedup();
+        out
     }
 
-    /// The person's answer; a revoke is a grant with `allowed: false`. What waits is written on the next [`Propose::apply`].
+    /// Every folder the extension writes into for `accounts` (none: the extension's own folder): the folder of each account and the folder of
+    /// each family for each account, vault-relative and resolved as the writes resolve them, once each (EXT-120).
+    pub fn write_folders(&self, addons_folder: &str, accounts: &[String]) -> Vec<String> {
+        let none = [String::new()];
+        let accounts = if accounts.is_empty() { &none[..] } else { accounts };
+        let mut out = Vec::new();
+        for account in accounts {
+            out.push(self.folders.of(account));
+            if let Some(support) = &self.layout {
+                out.extend(support.families.names().into_iter().filter_map(|n| support.families.get(Some(n)).ok()).map(|l| self.folders.family(l, account)));
+            }
+        }
+        let mut out: Vec<String> = out.iter().filter_map(|f| normalized(&vault_folder(addons_folder, f))).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The person's answer: the folders the extension may write into. What waits and is covered is written on the next [`Propose::apply`].
     pub fn set_grant(&self, grant: Grant) {
         lock(&self.state).grant = grant;
     }
 
-    /// Writes what waits, on the thread that owns `vault` (the import pipeline, EXT-020): each proposal into
+    /// The vault-relative folder `p` is written into, as the settings resolve it now (EXT-120): an account's folder with the free subfolder of a
+    /// whole note, or the folder of a family for the account. None when the proposal names a family the add-on does not declare, or a layout it
+    /// has none of (the write refuses it).
+    fn target(&self, addons_folder: &str, p: &VaultPropose) -> Option<String> {
+        let typed = match &p.layout {
+            Some(_) => {
+                let layout = self.layout.as_ref()?.families.get(p.family.as_deref()).ok()?;
+                self.folders.family(layout, &p.account)
+            }
+            None => match p.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+                Some(free) => format!("{}/{free}", self.folders.of(&p.account)),
+                None => self.folders.of(&p.account),
+            },
+        };
+        normalized(&vault_folder(addons_folder, &typed))
+    }
+
+    /// Writes what waits and the grant covers, on the thread that owns `vault` (the import pipeline, EXT-020): each proposal into
     /// `<addons folder>/<extension folder>[/<free>]/<YYYY>/<MM>/<YYYY-MM-DD Title>.md`, with `imported`, `source` and
-    /// `source_id` in its front matter. Nothing is written without a grant that covers the proposal; a proposal the
-    /// grant does not cover is refused (it is not held for a later grant, the extension proposes again).
+    /// `source_id` in its front matter. A proposal whose folder the grant does not cover is **held**, not refused (EXT-120): it waits in the queue,
+    /// in its order, for an answer to the question [`Propose::held_folders`] names, while the covered ones go on.
     pub fn apply(&self, vault: &mut Vault, addons_folder: &str) -> Vec<Outcome> {
         let (grant, queue) = {
             let mut s = lock(&self.state);
-            if !s.grant.allowed {
-                return Vec::new();
-            }
             (s.grant.clone(), std::mem::take(&mut s.queue))
         };
         let mut out = Vec::new();
+        let mut held = VecDeque::new();
         // the notes of a family's folder by identity, scanned once per batch and learning the notes the batch writes (EXT-099, EXT-113)
         let mut indexes: HashMap<(PathBuf, String), Index> = HashMap::new();
         for p in queue {
+            if self.target(addons_folder, &p).is_some_and(|f| !grant.covers(&f)) {
+                held.push_back(p);
+                continue;
+            }
             if let Some(parts) = &p.layout {
                 out.push(self.write_layout(vault, addons_folder, &grant, &p, parts, &mut indexes));
                 continue;
@@ -266,6 +316,11 @@ impl Propose {
             };
             out.push(outcome);
         }
+        if !held.is_empty() {
+            let mut s = lock(&self.state);
+            held.append(&mut s.queue);
+            s.queue = held;
+        }
         out
     }
 
@@ -273,15 +328,18 @@ impl Propose {
     /// the account's folder (EXT-111), checked against the grant (a layout proposal names no free subfolder, ZAM-045) and on the resolved path
     /// (ADDON-006); a folder that fails refuses the writes of that family and names the setting.
     fn family_folder(&self, vault: &Vault, addons_folder: &str, grant: &Grant, layout: &NoteLayout, account: &str) -> Result<PathBuf, String> {
-        if !grant.covers(None) {
+        let typed = self.folders.family(layout, account);
+        // a folder that lies inside or holds the folder of another add-on or a core source is refused at every use (EXT-120)
+        if let Some(why) = self.folders.overlap(layout, account) {
+            return Err(why);
+        }
+        let setting = collide::setting_of(layout);
+        let folder = addon_path(&vault.root, addons_folder, &setting, &typed).map(|p| p.into_path_buf()).map_err(|e| e.to_string())?;
+        // the grant is checked against the resolved folder (EXT-120)
+        if !grant.covers(&crate::vault::rel_to_string(&folder)) {
             return Err("the person has not allowed this add-on to write there".into());
         }
-        let setting = match (&layout.address_book, &layout.folder) {
-            (Some(_), _) => "Address book folder".to_string(),
-            (None, Some(_)) => format!("Folder of the {} notes", layout.family_name()),
-            (None, None) => "Account folder".to_string(),
-        };
-        addon_path(&vault.root, addons_folder, &setting, &self.folders.family(layout, account)).map(|p| p.into_path_buf()).map_err(|e| e.to_string())
+        Ok(folder)
     }
 
     /// The folders (absolute) of the other families that lie below `layout`'s: the scan of this family leaves them out (EXT-111).
@@ -337,16 +395,18 @@ impl Propose {
 
     fn write(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, known: Option<PathBuf>) -> Result<(PathBuf, bool), String> {
         let free = p.folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
-        if !grant.covers(free) {
-            return Err("the person has not allowed this add-on to write there".into());
-        }
         let setting = "Add-on folder";
         let root = vault.root.clone();
         let folder = self.folders.of(&p.account);
         let source = addon_path(&root, addons_folder, setting, &folder).map_err(|e| e.to_string())?.into_path_buf();
-        if let Some(free) = free {
+        let target = match free {
             // the free subfolder is checked on the resolved path together with the account's folder (ADDON-006)
-            addon_path(&root, addons_folder, setting, &format!("{folder}/{free}")).map_err(|e| e.to_string())?;
+            Some(free) => addon_path(&root, addons_folder, setting, &format!("{folder}/{free}")).map_err(|e| e.to_string())?.into_path_buf(),
+            None => source.clone(),
+        };
+        // the grant is checked against the resolved folder (EXT-120)
+        if !grant.covers(&crate::vault::rel_to_string(&target)) {
+            return Err("the person has not allowed this add-on to write there".into());
         }
         let utc = p.time.map(|ms| ms.div_euclid(1000)).unwrap_or_else(crate::time::now);
         let notes = layout::notes_dir(&source, free, layout::month_of(utc)).map_err(|r| format!("{setting}: {r}"))?;
@@ -401,11 +461,11 @@ mod tests {
         h.allow_account("a");
         invoke(&h);
         assert_eq!(answer(&rx).unwrap(), json!({"status": "waiting"}));
-        assert!(propose.needs_consent() && propose.waiting() == 1);
+        assert!(!propose.held_folders("addons", &Grant::default()).is_empty() && propose.waiting() == 1);
         assert!(propose.apply(&mut v, "addons").is_empty(), "nothing is written without a grant");
         assert_eq!(propose.waiting(), 1, "and it is still held");
-        propose.set_grant(Grant { allowed: true, folders: vec![] });
-        assert!(!propose.needs_consent());
+        propose.set_grant(Grant { folders: vec!["addons".into()] });
+        assert!(propose.held_folders("addons", &Grant { folders: vec!["addons".into()] }).is_empty());
         let out = propose.apply(&mut v, "addons");
         let [Outcome::Written { id, path, replaced: false }] = &out[..] else { panic!("one written note: {out:?}") };
         assert_eq!(id, "t1");
@@ -424,7 +484,7 @@ mod tests {
     fn ext_005_a_proposal_for_a_foreign_account_is_refused_and_nothing_is_queued_or_written() {
         let (mut v, _dir) = vault("foreign");
         let propose = Propose::new("zammad", "Zammad").unwrap();
-        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        propose.set_grant(Grant { folders: vec!["addons".into()] });
         let handler = Arc::new(Dispatch::new().route(methods::VAULT_PROPOSE, propose.route()));
         let sent = vec![Message::request(7, methods::VAULT_PROPOSE, proposal("t1", "Mine", "x")), Message::request(8, methods::VAULT_PROPOSE, json!({"account": "other", "id": "t2", "title": "Theirs", "text": "x"}))];
         let (h, rx) = host("zammad", Some(handler), sent);
@@ -442,7 +502,7 @@ mod tests {
     fn ext_057_the_same_id_again_replaces_its_note_and_a_deleted_note_is_written_new() {
         let (mut v, dir) = vault("replace");
         let propose = Propose::new("zammad", "Zammad").unwrap();
-        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        propose.set_grant(Grant { folders: vec!["addons".into()] });
         assert_eq!(propose.propose(&proposal("t1", "One", "first")).unwrap().status, ProposeStatus::Queued);
         let Outcome::Written { path: first, .. } = propose.apply(&mut v, "addons").remove(0) else { panic!("written") };
         propose.propose(&proposal("t1", "One", "second")).unwrap();
@@ -471,19 +531,19 @@ mod tests {
         assert_eq!(propose.waiting(), 0);
         assert!(Propose::new("x", "../out").is_err() && Propose::new("x", "").is_err());
         let (mut v, dir) = vault("path");
-        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        propose.set_grant(Grant { folders: vec!["addons".into()] });
         propose.propose(&json!({"account": "a", "id": "i", "title": "t", "text": "x", "path": "../../outside.md"})).unwrap();
         let out = propose.apply(&mut v, "addons");
         assert!(matches!(&out[..], [Outcome::Written { .. }]));
         assert!(!dir.join("..").join("..").join("outside.md").exists());
     }
 
-    // spec: EXT-033, EXT-057
+    // spec: EXT-033, EXT-057, EXT-120
     #[test]
-    fn ext_033_a_grant_limited_to_folders_refuses_a_proposal_outside_them_and_a_revoked_one_writes_nothing() {
+    fn ext_120_covers_checks_the_resolved_folder_of_every_write_family_folders_included() {
         let (mut v, _dir) = vault("limit");
         let propose = Propose::new("zammad", "Zammad").unwrap();
-        propose.set_grant(Grant { allowed: true, folders: vec!["Open/".into()] });
+        propose.set_grant(Grant { folders: vec!["addons/Zammad/Open/".into()] });
         let with = |id: &str, folder: Option<&str>| {
             let mut p = proposal(id, "T", "x");
             if let Some(f) = folder {
@@ -496,14 +556,20 @@ mod tests {
         }
         let out = propose.apply(&mut v, "addons");
         let written: Vec<&str> = out.iter().filter_map(|o| if let Outcome::Written { id, .. } = o { Some(id.as_str()) } else { None }).collect();
-        assert_eq!(written, ["c", "d"], "{out:?}");
-        assert!(out.iter().any(|o| matches!(o, Outcome::Refused { id, why } if id == "a" && why.contains("not allowed"))));
-        let Outcome::Written { path, .. } = &out[3] else { panic!("d is written: {out:?}") };
+        assert_eq!(written, ["c", "d"], "what the grant covers is written meanwhile: {out:?}");
+        assert!(out.iter().all(|o| matches!(o, Outcome::Written { .. })), "a write outside is held, not refused: {out:?}");
+        let Outcome::Written { path, .. } = &out[1] else { panic!("d is written: {out:?}") };
         assert!(rel(path).starts_with("addons/Zammad/Open/Sub/2001/09/"), "{}", rel(path));
+        assert_eq!(propose.waiting(), 3, "a, b and e wait");
+        let grant = Grant { folders: vec!["addons/Zammad/Open/".into()] };
+        assert_eq!(propose.held_folders("addons", &grant), ["addons/Zammad", "addons/Zammad/Closed", "addons/Zammad/Opened"]);
+        // a grant with no folders covers nothing, and a folder with a `..` is never covered
         propose.set_grant(Grant::default());
-        propose.propose(&with("f", None)).unwrap();
+        propose.propose(&with("f", Some("Open"))).unwrap();
         assert!(propose.apply(&mut v, "addons").is_empty());
-        assert!(propose.needs_consent());
+        assert_eq!(propose.waiting(), 4);
+        assert!(!Grant::default().covers("addons/Zammad") && !grant.covers("addons/Zammad/Open/../Closed") && !grant.covers(""));
+        assert!(grant.covers("addons/Zammad/Open") && grant.covers("addons//Zammad/./Open/2001/09") && !grant.covers("addons/Zammad/Opened"));
     }
 
     // spec: EXT-057
@@ -515,7 +581,7 @@ mod tests {
         }
         assert_eq!(propose.propose(&proposal("over", "T", "x")).unwrap_err().code, INTERNAL_ERROR);
         let (mut v, _dir) = vault("setting");
-        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        propose.set_grant(Grant { folders: vec!["addons".into()] });
         // an addons folder setting that is not usable refuses every proposal and writes nothing
         let out = propose.apply(&mut v, "../outside");
         assert_eq!(out.len(), MAX_QUEUE);
@@ -576,7 +642,7 @@ mod tests {
 
     fn layout_propose(fetch: Option<Arc<FakeFetch>>) -> Arc<Propose> {
         let propose = Propose::with_layout("zammad", "Zammad", zammad_layout(), fetch.map(|f| f as Arc<dyn Fetch>), 1_000_000).unwrap();
-        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        propose.set_grant(Grant { folders: vec!["addons".into()] });
         propose
     }
 
@@ -599,7 +665,7 @@ mod tests {
         invoke(&h);
         assert_eq!(answer(&rx).unwrap(), json!({"status": "waiting"}));
         assert!(propose.apply(&mut v, "addons").is_empty(), "nothing is written without a grant");
-        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        propose.set_grant(Grant { folders: vec!["addons".into()] });
         let out = propose.apply(&mut v, "addons");
         let (path, change, conflicts, skipped) = written(&out);
         assert_eq!((change, conflicts, skipped), (Change::New, 0, 0));
@@ -854,14 +920,14 @@ mod tests {
     fn ext_033_a_layout_proposal_outside_the_granted_folders_is_refused() {
         let (mut v, _dir) = vault("layout-grant");
         let propose = layout_propose(None);
-        propose.set_grant(Grant { allowed: true, folders: vec!["Open".into()] });
+        propose.set_grant(Grant { folders: vec!["addons/Open".into()] });
         propose.propose(&layout_params(&sample())).unwrap();
-        let out = propose.apply(&mut v, "addons");
-        assert!(matches!(&out[..], [Outcome::Refused { why, .. }] if why.contains("not allowed")), "{out:?}");
-        // (a layout proposal names no free subfolder, so only a grant without folder limits covers it)
-        propose.set_grant(Grant { allowed: true, folders: vec![] });
-        propose.propose(&layout_params(&sample())).unwrap();
+        assert!(propose.apply(&mut v, "addons").is_empty(), "held, not refused");
+        assert_eq!((propose.waiting(), propose.held_folders("addons", &Grant { folders: vec!["addons/Open".into()] })), (1, vec!["addons/Zammad".to_string()]));
+        // the folder of the family, resolved, is what the grant must name
+        propose.set_grant(Grant { folders: vec!["addons/Zammad".into()] });
         assert_eq!(rel(written(&propose.apply(&mut v, "addons")).0), "addons/Zammad/2026/10/20264711 Printer.md");
+        assert_eq!(propose.waiting(), 0);
     }
 
     // ---------------------------------------------------------------- families (EXT-111 to EXT-114)
@@ -871,7 +937,7 @@ mod tests {
 
     fn families_propose(folders: Arc<AccountFolders>) -> Arc<Propose> {
         let propose = Propose::with_families("zammad", folders, vec![zammad_layout(), contact_layout()], None, 1_000_000).unwrap();
-        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        propose.set_grant(Grant { folders: vec!["addons".into()] });
         propose
     }
 
@@ -1025,7 +1091,7 @@ mod tests {
         sub.subfolder = Some("People".into());
         sub.address_book = None;
         let propose = Propose::with_families("zammad", AccountFolders::new("Zammad"), vec![zammad_layout(), sub], None, 1000).unwrap();
-        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        propose.set_grant(Grant { folders: vec!["addons".into()] });
         propose.propose(&contact_params(5, "Sub Person", &[])).unwrap();
         let out = propose.apply(&mut v, "addons");
         assert_eq!(rel(&laid(&out)[0].2), "addons/Zammad/People/2026/12/Sub Person.md", "below the account's folder");
@@ -1034,6 +1100,34 @@ mod tests {
         propose.propose(&json!({"account": "Work", "id": "5", "layout": odd})).unwrap();
         let out = propose.apply(&mut v, "addons");
         assert!(matches!(&out[..], [Outcome::Layout { change: Change::New, .. }]), "the contact note of the subfolder is not read as the ticket 5: {out:?}");
+    }
+
+    // spec: EXT-120, EXT-111
+    #[test]
+    fn ext_120_a_family_folder_inside_or_holding_the_folder_of_another_add_on_or_a_core_source_writes_nothing_for_that_family() {
+        let (mut v, dir) = vault("family-claims");
+        let folders = AccountFolders::new("Zammad");
+        folders.set_others(vec![collide::Claim { owner: "the add-on Paper".into(), folder: "Kontakte/Paper".into() }, collide::Claim { owner: "Shale's chat archive".into(), folder: "Zammad-Work/Chat".into() }]);
+        let propose = families_propose(Arc::clone(&folders));
+        // the contacts of the manifest's folder are free, so the contact and the ticket are written
+        propose.propose(&contact_params(1, "Julia", &[])).unwrap();
+        propose.propose(&layout_params(&sample())).unwrap();
+        assert!(propose.apply(&mut v, "addons").iter().all(|o| matches!(o, Outcome::Layout { .. })));
+        // the person's folder lies inside another add-on's, and the ticket's account folder holds a core source's: each refused, naming its setting
+        folders.set_families(HashMap::from([("contact".to_string(), "Kontakte/Paper/Zammad".to_string())]));
+        propose.propose(&contact_params(2, "Max", &[])).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        assert!(matches!(&out[..], [Outcome::Refused { why, .. }] if why.starts_with("Address book folder") && why.contains("lies inside") && why.contains("the add-on Paper")), "{out:?}");
+        assert!(!dir.join("addons/Kontakte/Paper/Zammad").exists(), "nothing is written there");
+        folders.set_families(HashMap::new());
+        folders.set(HashMap::from([("Work".to_string(), "Zammad-Work".to_string())]));
+        propose.propose(&layout_params(&sample())).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        assert!(matches!(&out[..], [Outcome::Refused { why, .. }] if why.starts_with("Account folder") && why.contains("holds") && why.contains("Shale's chat archive")), "{out:?}");
+        // another folder frees it again
+        folders.set(HashMap::from([("Work".to_string(), "Zammad-Free".to_string())]));
+        propose.propose(&layout_params(&sample())).unwrap();
+        assert!(matches!(&propose.apply(&mut v, "addons")[..], [Outcome::Layout { .. }]));
     }
 
     // spec: EXT-114
