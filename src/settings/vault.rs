@@ -189,7 +189,7 @@ impl ShaleApp {
         let (mut changed, mut remove) = (false, None);
         let many = books.len() > 1;
         for (i, b) in books.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 changed |= ui.add(egui::TextEdit::singleline(&mut b.name).hint_text("Name").desired_width(100.0)).on_hover_text("The name of the address book").changed();
                 changed |= ui
                     .add(egui::TextEdit::singleline(&mut b.folder).hint_text(crate::import::people::DEFAULT_DIR).desired_width(140.0))
