@@ -80,10 +80,12 @@ fn read_mail_oauth_seed(debug: bool, screenshot: bool, keys: bool, value: Option
 /// Read the OAuth2 token seed of this run (DEV-112), once, at the start. In a release build this does nothing, not even read
 /// the variable: the seed is a test hook of debug builds, and a release binary never accepts a seeded token.
 pub fn load_mail_oauth_seed(screenshot: bool, keys: bool) {
+    // pattern-ok: the owner's rule (#956): the token seed is a test hook of debug builds only, so a release build returns here
     if !cfg!(debug_assertions) {
         return;
     }
     let value = std::env::var(SEED_MAIL_OAUTH).ok();
+    // pattern-ok: the build kind is passed in so the tests can check both answers of read_mail_oauth_seed (DEV-112)
     if let Some(seed) = read_mail_oauth_seed(cfg!(debug_assertions), screenshot, keys, value.as_deref()) {
         *MAIL_OAUTH_SEED.lock().unwrap_or_else(|e| e.into_inner()) = Some(seed);
     }
@@ -92,6 +94,7 @@ pub fn load_mail_oauth_seed(screenshot: bool, keys: bool) {
 /// The refresh token the seed gives the mail account `account_id`, if it names that account (DEV-112, DEV-113). Always `None`
 /// in a release build.
 pub fn mail_oauth_seed(account_id: &str) -> Option<Secret> {
+    // pattern-ok: a release build never hands out a seeded token (#956, DEV-112)
     if !cfg!(debug_assertions) {
         return None;
     }
