@@ -98,7 +98,12 @@ fn dev_034_every_ignored_env_test_takes_the_lock_in_its_first_lines() {
             l.trim_start().starts_with("#[ignore") && ["mail-env.sh", "caldav-env.sh", "tex-env.sh", "smb-env.sh", "nfs-env.sh", "syncthing-env.sh", "zammad-env.sh", "xwiki-env.sh", "paperless-env.sh"].iter().any(|h| l.contains(h))
         }) {
             let body: Vec<&str> = lines[i + 1..].iter().skip_while(|l| !l.contains("fn ")).skip(1).take(3).copied().collect();
-            assert!(body.iter().any(|l| l.contains("env_lock::hold()") || l.contains("= turn()") || l.contains("Env::start()") || l.contains("Zammad::start()")), "{}:{}: an ignored env test takes the lock in its first lines, not {body:?}", file.display(), i + 1);
+            assert!(
+                body.iter().any(|l| l.contains("env_lock::hold()") || l.contains("= turn()") || l.contains("Env::start()") || l.contains("Zammad::start()")),
+                "{}:{}: an ignored env test takes the lock in its first lines, not {body:?}",
+                file.display(),
+                i + 1
+            );
             checked += 1;
         }
     }
