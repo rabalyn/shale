@@ -287,6 +287,8 @@ fn without_volumes(read: Vec<PathBuf>) -> Vec<PathBuf> {
 /// `network` allows it, `ports` narrows it to those TCP ports where the system can name ports (none: any port).
 pub fn extension_helper(exe: &Path, data: &Path, network: bool, ports: &[u16]) -> Policy {
     let mut p = base(exe);
+    // a helper writes its own folder and `/dev/null` only: not a folder that a test's stand-in program is allowed (EXT-031)
+    p.write.retain(|w| w == Path::new("/dev/null"));
     p.read = without_volumes(p.read);
     let data = std::path::absolute(data).unwrap_or_else(|_| data.to_path_buf());
     p.read.push(data.clone());

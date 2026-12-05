@@ -309,7 +309,10 @@ N=$((N + 1))
 (exec 6>>"$SHALE_TEST_LOCK"; flock 6; printf '%s 2026-12-01T09:00:00+01:00 /other/work :: cargo nextest run --locked\n' "$BASHPID" > "$SHALE_TEST_LOCK.who"; sleep 6) 8>&- 9>&- &
 HOLDER=$!
 sleep 1
-OUT=$(timeout 4 bash "$LAND" lk2 2>&1); GOT=$?
+# the timeout kills `land.sh` but not the test run it started, so that run never removes its temp folder: it is in the test's own
+# folder, removed when the test ends, and not in the temp folder of whoever runs this script (DEV-055)
+mkdir -p "$TMP/tmpdir-lk2"
+OUT=$(TMPDIR="$TMP/tmpdir-lk2" timeout 4 bash "$LAND" lk2 2>&1); GOT=$?
 if [ "$GOT" = 124 ] && printf '%s' "$OUT" | grep -Fq "building-the-tests" && printf '%s' "$OUT" | grep -Fq "test-lock: waiting for the test run of" && ! printf '%s' "$OUT" | grep -Fq running-the-tests; then
   echo "ok $N - forge_031: while another test run holds the lock, the tests wait, the compile does not, and the holder is named"
 else

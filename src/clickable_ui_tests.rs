@@ -136,7 +136,8 @@ fn painted_at(out: &egui::FullOutput, rect: Rect) -> String {
 }
 
 fn check(scene: &str, setup: impl FnOnce(&mut W)) {
-    let mut w = W::new(&scene.replace(' ', "-"));
+    // a name of a folder: a `Debug` text can hold a path or brackets (a source panel), which would nest the folder (DEV-052)
+    let mut w = W::new(&scene.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect::<String>());
     let (_, nodes) = w.tree(vec![]);
     let behind: Vec<_> = nodes.into_iter().map(|(label, rect, _)| (label, rect)).collect();
     setup(&mut w);
