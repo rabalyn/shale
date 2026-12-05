@@ -4,11 +4,11 @@ features:
 ---
 ![[data-usage.png]]
 
-The cache rows further down (the row of the [[Zammad]] add-on, with its retention, is listed once the add-on runs):
+The cache rows further down, with the row of the [[Zammad]] add-on and its retention (the add-on reports it, so it is listed while the add-on runs):
 
 ![[data-usage-caches.png]]
 
-Settings → Data → **How long caches are kept** has the same limits and the fixed windows of mail and calendars (the [[Zammad]] add-on adds its retention and fetch window here while it runs):
+Settings → Data → **How long caches are kept** has the same limits, the retention and the fetch window of the [[Zammad]] tickets (listed while the add-on runs), and the fixed windows of mail and calendars:
 
 ![[settings-data.png]]
 

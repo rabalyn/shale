@@ -1289,6 +1289,7 @@ impl ShaleApp {
             // Settings → Data: the tickets' retention switched on (months, what happens to older tickets, the yes it waits for) and a fetch window
             Some("settings-data") => {
                 self.cfg.caches.addons.insert(crate::addons::migrate_zammad::TICKETS_CACHE.to_string(), crate::config::AddonRetention { months: Some(18), fetch_months: Some(24), ..Default::default() });
+                self.show_addon_cache_demo();
                 self.open_settings(SettingsTab::Data);
             }
             // the Data usage dialog with made-up cache files in the temporary folders
@@ -1297,6 +1298,7 @@ impl ShaleApp {
                 if let Err(e) = crate::data_usage::seed_demo(&self.usage.places) {
                     eprintln!("could not make the demo caches: {e}");
                 }
+                self.show_addon_cache_demo();
                 self.open_data_usage();
             }
             Some("graph") => self.show_view(View::Graph, false),

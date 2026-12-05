@@ -147,6 +147,14 @@ impl ShaleApp {
         self.open_settings(super::SettingsTab::Addons);
     }
 
+    /// `--view data-usage` and `--view settings-data` (a screenshot run only): the cache row of the Zammad add-on as it is listed while the
+    /// add-on runs (USE-029, EXT-058), which the demo does not run.
+    pub(crate) fn show_addon_cache_demo(&mut self) {
+        if let Err(e) = crate::extension::app::demo::register("zammad", &crate::extension::app::demo::zammad_answer()) {
+            eprintln!("could not make the demo cache row of the Zammad add-on: {e}");
+        }
+    }
+
     /// The person said Allow to the first-write question of add-on `id`: its grant is stored in this vault's settings, and the notes that
     /// were held are written on the next frame (EXT-020, EXT-033).
     pub(crate) fn addons_allow(&mut self, id: &str) {

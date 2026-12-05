@@ -118,3 +118,44 @@ fn ext_104_the_account_form_is_drawn_from_the_schema_and_adds_edits_and_removes_
     assert!(w.shows("No Paper account yet."));
     crate::extension::app::testkit::wait_for("the keyring entry to go", || crate::secrets::addon_secret("paper", &id, "token").is_none());
 }
+
+/// The tail of a manifest whose list has two text columns, like Zammad's queries (a name and a search).
+const TWO_TEXT_COLUMNS: &str = "
+[credential]
+field = \"token\"
+scheme = \"token\"
+[account_schema]
+[[account_schema.fields]]
+id = \"queries\"
+label = \"Queries\"
+kind = \"list\"
+[[account_schema.fields.fields]]
+id = \"name\"
+label = \"Name\"
+kind = \"text\"
+[[account_schema.fields.fields]]
+id = \"search\"
+label = \"Search\"
+kind = \"text\"
+";
+
+// spec: EXT-104
+#[test]
+fn ext_104_the_text_boxes_of_a_table_are_wide_enough_to_read_in_a_wide_and_in_a_narrow_window() {
+    for (tag, width) in [("wide", 1500.0), ("narrow", 700.0)] {
+        let mut w = W::new(&format!("width-{tag}"), with_settings(&format!("acct-width-{tag}"), TWO_TEXT_COLUMNS));
+        w.hl.set_size(eframe::egui::Vec2::new(width, 2400.0));
+        w.click("Add account");
+        w.click("Add entry");
+        let boxes = w.hl.text_boxes(&mut w.app);
+        // the two boxes of the entry are the last ones (the account's own boxes are above them)
+        let row: Vec<_> = boxes.iter().rev().take(2).collect();
+        assert_eq!(row.len(), 2, "{boxes:?}");
+        for b in &row {
+            assert!(b.width() >= super::addon_accounts::MIN_CELL_WIDTH - 1.0, "{tag}: a box of {} points is too narrow to read: {boxes:?}", b.width());
+        }
+        if tag == "wide" {
+            assert!(row.iter().all(|b| b.width() > 200.0), "a wide window gives the boxes the room: {boxes:?}");
+        }
+    }
+}
