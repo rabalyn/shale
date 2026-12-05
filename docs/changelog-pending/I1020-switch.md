@@ -8,7 +8,7 @@
 
 ### Added
 
-- **The ID property for matching Zammad contacts is set on your own address book** (#1017, #1049, EXT-115): Settings → Vault → Address books has an *ID property* for each own book, the property of your contact notes that holds your organisation's user ID; the account only names the Zammad attribute. The contacts are written by the Zammad add-on and matched with your own address book by Shale after each run and when you change an own note.
+- **The ID property for matching Zammad contacts is set on your own address book** (#1017, #1053, EXT-115): Settings → Vault → Address books has an *ID property* for each own book, the property of your contact notes that holds your organisation's user ID; the account only names the Zammad attribute. The contacts are written by the Zammad add-on and matched with your own address book by Shale after each run and when you change an own note.
 - The release downloads, the macOS app, the installer script and the AUR package carry the helper and its manifest next to the program (`scripts/ship-helpers.sh`).
 
 ### Removed

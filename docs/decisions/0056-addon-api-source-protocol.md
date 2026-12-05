@@ -282,7 +282,7 @@ h. **Step 4, Zammad as the first add-on (#1020): the owner's twelve decisions.**
    (12) The helper ships next to the `shale` binary, crate `crates/shale-addon-<id>/`, package
    `shale-addon-<id>`, binary `shale-source-<id>` (EXT-106). Vault state and the scheduler are EXT-103
    and EXT-105.
-i. **Family layouts and contacts (#1049, #1017, #1020), decided 2026-12-04.** The Zammad contacts move with
+i. **Family layouts and contacts (#1053, #1017, #1020), decided 2026-12-04.** The Zammad contacts move with
    Zammad into the add-on, and the add-on needs more than one kind of note for it. Rows: EXT-111 to EXT-117.
    (1) A manifest declares **several note layouts**, each a **family** with its own folder, identity,
    hash, frozen and owned keys and dating; `note_layout` stays as the main family so nothing existing

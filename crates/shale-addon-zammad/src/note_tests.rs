@@ -1,3 +1,4 @@
+// spec: EXT-109
 //! The tests of the owned parts of a ticket note (ZAM-050 to ZAM-052, ZAM-055, ZAM-057, ZAM-058, ZAM-087, EXT-095, EXT-096): the
 //! half of today's `note_tests.rs` that is the add-on's. The proposal carries the same bytes as today's owned parts: the keys, in the
 //! order and with the values that the front matter had, rendered here with the host's scalar rule; the headings, the blocks and

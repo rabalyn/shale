@@ -1,3 +1,4 @@
+// spec: EXT-109
 //! A note too big for one message (EXT-096): the add-on's parts (`note::parts` of the crate) written through `vault/propose` one after
 //! the other give the bytes that the whole note written at once gives, and a part after the first needs the note the first one wrote.
 //! The parts are made by the crate's own code from a ticket of five articles of 500 KB each (a section is at most 512 KiB, and two do not fit in one line of the protocol).
