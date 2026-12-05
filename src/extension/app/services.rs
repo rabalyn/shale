@@ -22,7 +22,7 @@ use crate::extension::services::{Dispatch, ServiceHandler};
 use crate::vault::Vault;
 use serde_json::Value;
 use shale_source_protocol::framing::{Request, RpcError, INTERNAL_ERROR};
-use shale_source_protocol::{feature, methods, Manifest};
+use shale_source_protocol::{feature, methods, Manifest, NoteLayout};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -143,6 +143,17 @@ impl Services {
     /// Whether proposals wait for the person's first yes (EXT-020, EXT-033): the add-on proposed notes and has no grant in this vault.
     pub fn needs_consent(&self) -> bool {
         lock(&self.bound).as_ref().and_then(|b| b.propose.as_ref()).is_some_and(|p| p.needs_consent())
+    }
+
+    /// The families of the add-on that are address books (EXT-114): the matching of their contacts is the host's (EXT-115).
+    pub fn address_books(&self) -> Vec<NoteLayout> {
+        let Some(families) = &self.layout else { return Vec::new() };
+        families.names().into_iter().filter_map(|n| families.get(Some(n)).ok()).filter(|l| l.address_book.is_some()).cloned().collect()
+    }
+
+    /// Whether every note the add-on proposed is written: nothing waits in the queue (EXT-112, EXT-115).
+    pub fn all_written(&self) -> bool {
+        lock(&self.bound).as_ref().and_then(|b| b.propose.as_ref()).is_none_or(|p| p.waiting() == 0)
     }
 
     /// Whether the add-on wrote a value of `vault/state` since the last call.

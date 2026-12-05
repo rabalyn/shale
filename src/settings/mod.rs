@@ -37,6 +37,8 @@ pub(crate) mod registry;
 mod search;
 mod sync_calendar;
 mod vault;
+#[cfg(test)]
+mod vault_ui_tests;
 mod vim;
 mod xwiki;
 

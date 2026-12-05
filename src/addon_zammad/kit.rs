@@ -154,7 +154,7 @@ impl Rig {
             Rig { app, vault: Vault::open(&root).unwrap(), root, data, zammad, base, addons, grants: BTreeMap::from([("zammad".to_string(), WriteGrant::default())]), enabled: vec!["zammad".to_string()], written: Vec::new(), _dir: dir };
         rig.app.bind_vault(Some(&rig.root), "addons");
         rig.app.start("zammad", &rig.enabled, &waker()).unwrap();
-        rig.app.sync_accounts(&rig.addons);
+        rig.app.sync_accounts(&rig.addons, &crate::vault_state::VaultSettings::default());
         Some(rig)
     }
 
@@ -163,7 +163,7 @@ impl Rig {
         let mut account = model::read(&self.addons, "zammad").remove(0);
         f(&mut account);
         model::upsert(&mut self.addons, "zammad", account);
-        self.app.sync_accounts(&self.addons);
+        self.app.sync_accounts(&self.addons, &crate::vault_state::VaultSettings::default());
     }
 
     /// Runs `f` on the pretend server.

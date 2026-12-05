@@ -185,9 +185,9 @@ mod tests {
         let dir = test_dir::TestDir::new("srcfolders-all");
         let mut vdata = data(&dir);
         vdata.settings.address_books = vec![
-            AddressBook { name: "Mine".into(), folder: "Leute".into(), kind: BookKind::Own },
-            AddressBook { name: "Support".into(), folder: "/Kunden/Zammad/".into(), kind: BookKind::Zammad },
-            AddressBook { name: "Again".into(), folder: "Tickets/A".into(), kind: BookKind::Zammad },
+            AddressBook { name: "Mine".into(), folder: "Leute".into(), kind: BookKind::Own, ..Default::default() },
+            AddressBook { name: "Support".into(), folder: "/Kunden/Zammad/".into(), kind: BookKind::Zammad, ..Default::default() },
+            AddressBook { name: "Again".into(), folder: "Tickets/A".into(), kind: BookKind::Zammad, ..Default::default() },
         ];
         vdata.state.last_import_folder = "Post/Eingang".into();
         vdata.state.last_social_folder = "Feeds".into();
@@ -249,7 +249,8 @@ mod tests {
     fn addon_015_the_people_folder_and_the_media_folder_are_no_source_folders() {
         let dir = test_dir::TestDir::new("srcfolders-own");
         let mut vdata = data(&dir);
-        vdata.settings.address_books = vec![AddressBook { name: "Mine".into(), folder: "Leute".into(), kind: BookKind::Own }, AddressBook { name: "Support".into(), folder: "Leute/Zammad".into(), kind: BookKind::Zammad }];
+        vdata.settings.address_books =
+            vec![AddressBook { name: "Mine".into(), folder: "Leute".into(), kind: BookKind::Own, ..Default::default() }, AddressBook { name: "Support".into(), folder: "Leute/Zammad".into(), kind: BookKind::Zammad, ..Default::default() }];
         vdata.state.last_social_folder = "z_media/posts".into();
         let list = source_folders(&vdata, &Config::default());
         assert!(list.iter().all(|f| !f.folder.starts_with("Leute") && !f.folder.starts_with("z_media")), "{list:?}");

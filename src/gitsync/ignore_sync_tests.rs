@@ -40,7 +40,10 @@ fn turning_sync_on_adds_the_block_once_and_never_touches_the_persons_lines() {
 fn every_address_book_gets_a_rule_and_a_file_in_the_second_book_is_held_by_the_push_check() {
     use crate::vault_state::{AddressBook, BookKind};
     let settings = VaultSettings {
-        address_books: vec![AddressBook { name: "Mine".into(), folder: "Kontakte".into(), kind: BookKind::Own }, AddressBook { name: "Work".into(), folder: "Firma/Leute/".into(), kind: BookKind::Zammad }],
+        address_books: vec![
+            AddressBook { name: "Mine".into(), folder: "Kontakte".into(), kind: BookKind::Own, ..Default::default() },
+            AddressBook { name: "Work".into(), folder: "Firma/Leute/".into(), kind: BookKind::Zammad, ..Default::default() },
+        ],
         ..VaultSettings::default()
     };
     let old_dirs = test_dir::TestDir::new("ignore-books-old");

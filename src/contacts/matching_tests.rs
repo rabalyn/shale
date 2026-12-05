@@ -154,24 +154,24 @@ fn zam_065_a_run_writes_only_the_zammad_notes_follows_a_changed_own_note_and_kee
     std::fs::write(&hans, "---\ntype: person\npersonalnummer: P-4711\n---\n\n# Hans Meier\n").unwrap();
     std::fs::write(root.join("Adressbuch/Lena Support.md"), "# Lena\n\nlena@example.com\n").unwrap();
     let before = snapshot(&root.join("Adressbuch"));
-    let folders = vec!["Adressbuch".to_string()];
+    let with_id = |id: &str| vec![OwnBook { folder: "Adressbuch".into(), id_property: id.into() }];
     let contacts = [lena.clone(), max.clone()];
     let read = |p: &Path| std::fs::read_to_string(p).unwrap();
     // the ID of Max fits Hans (below the book folder), the address of Lena fits her note
-    assert_eq!(run(&read_own(&root, &folders, "personalnummer"), &contacts).unwrap(), 2);
+    assert_eq!(run(&read_own(&root, &with_id("personalnummer")), &contacts).unwrap(), 2);
     assert!(read(&max).contains("own-contact: \"[[Adressbuch/Kunden/Hans Meier|Hans Meier]]\"\nown-contact-match: id\n"), "{}", read(&max));
     assert!(read(&lena).contains("own-contact: \"[[Adressbuch/Lena Support|Lena Support]]\"\nown-contact-match: email\n"), "{}", read(&lena));
     assert_eq!(snapshot(&root.join("Adressbuch")), before, "no own note was written (ZAM-067)");
     // a run again writes nothing
-    assert_eq!(run(&read_own(&root, &folders, "personalnummer"), &contacts).unwrap(), 0);
+    assert_eq!(run(&read_own(&root, &with_id("personalnummer")), &contacts).unwrap(), 0);
     // the setting is off: the ID is not used, the address of Max fits nobody, his name fits no note
-    assert_eq!(run(&read_own(&root, &folders, ""), &contacts).unwrap(), 1);
+    assert_eq!(run(&read_own(&root, &with_id("")), &contacts).unwrap(), 1);
     assert!(!read(&max).contains("own-contact"), "the link that fits no more is taken away:\n{}", read(&max));
     // the person decides about Lena: a run keeps it, although her own note is gone
     std::fs::write(&lena, decide(&read(&lena), &Decision::Reject)).unwrap();
     std::fs::remove_file(root.join("Adressbuch/Lena Support.md")).unwrap();
     std::fs::write(root.join("Adressbuch/Lena Support Neu.md"), "lena@example.com\n").unwrap();
-    assert_eq!(run(&read_own(&root, &folders, "personalnummer"), &contacts).unwrap(), 1, "only Max, the link by ID, is back");
+    assert_eq!(run(&read_own(&root, &with_id("personalnummer")), &contacts).unwrap(), 1, "only Max, the link by ID, is back");
     assert!(read(&lena).contains("own-contact: none\n") && !read(&lena).contains("own-contact-match"), "{}", read(&lena));
 }
 
@@ -187,7 +187,7 @@ fn zam_064_two_zammad_contacts_with_one_name_are_possible_matches_of_the_one_own
     std::fs::write(&a, note(1)).unwrap();
     std::fs::write(&b, note(2)).unwrap();
     std::fs::write(root.join("Adressbuch/Max Mustermann.md"), "# Max\n").unwrap();
-    let own = read_own(&root, &["Adressbuch".into()], "");
+    let own = read_own(&root, &[OwnBook { folder: "Adressbuch".into(), id_property: String::new() }]);
     assert_eq!(run(&own, &[a.clone(), b.clone()]).unwrap(), 2);
     for p in [&a, &b] {
         let t = std::fs::read_to_string(p).unwrap();
@@ -204,7 +204,7 @@ fn zam_063_only_folders_inside_the_vault_are_read_and_the_own_books_are_the_fold
     std::fs::write(root.join("Adressbuch/readme.txt"), "x").unwrap();
     std::fs::write(root.join("Outside.md"), "# Outside\n").unwrap();
     let all = |folders: &[&str]| {
-        let own = read_own(&root, &folders.iter().map(|f| f.to_string()).collect::<Vec<_>>(), "");
+        let own = read_own(&root, &folders.iter().map(|f| OwnBook { folder: f.to_string(), id_property: String::new() }).collect::<Vec<_>>());
         own.notes.iter().map(|n| n.path.clone()).collect::<Vec<_>>()
     };
     assert_eq!(all(&["Adressbuch"]), ["Adressbuch/Hans", "Adressbuch/Kunden/Eva"], "the folder and below it, notes only");
@@ -212,11 +212,11 @@ fn zam_063_only_folders_inside_the_vault_are_read_and_the_own_books_are_the_fold
     assert!(all(&["..", "../x", "", "/"]).is_empty(), "a folder that leaves the vault, or is none, is not read");
     let settings = crate::vault_state::VaultSettings {
         address_books: vec![
-            crate::vault_state::AddressBook { name: "Mine".into(), folder: "Adressbuch/".into(), kind: crate::vault_state::BookKind::Own },
-            crate::vault_state::AddressBook { name: "Zammad".into(), folder: "Zammad-Kontakte".into(), kind: crate::vault_state::BookKind::Zammad },
-            crate::vault_state::AddressBook { name: "Other".into(), folder: "Kontakte".into(), kind: crate::vault_state::BookKind::Own },
+            crate::vault_state::AddressBook { name: "Mine".into(), folder: "Adressbuch/".into(), kind: crate::vault_state::BookKind::Own, ..Default::default() },
+            crate::vault_state::AddressBook { name: "Zammad".into(), folder: "Zammad-Kontakte".into(), kind: crate::vault_state::BookKind::Zammad, ..Default::default() },
+            crate::vault_state::AddressBook { name: "Other".into(), folder: "Kontakte".into(), kind: crate::vault_state::BookKind::Own, ..Default::default() },
         ],
         ..Default::default()
     };
-    assert_eq!(own_folders(&settings), ["Adressbuch", "Kontakte"]);
+    assert_eq!(own_books(&settings).iter().map(|b| b.folder.as_str()).collect::<Vec<_>>(), ["Adressbuch", "Kontakte"]);
 }

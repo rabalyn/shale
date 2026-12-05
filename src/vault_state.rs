@@ -282,6 +282,16 @@ pub enum BookKind {
     Zammad,
 }
 
+impl BookKind {
+    /// The kind a manifest's `address_book.kind` names (EXT-114): a closed set, the kinds of the sources the host knows; none for another word.
+    pub fn of_decl(kind: &str) -> Option<BookKind> {
+        match kind {
+            "zammad" => Some(BookKind::Zammad),
+            _ => None,
+        }
+    }
+}
+
 /// One address book of the vault: a name and the folder of its contact notes (PPL-001, ZAM-060).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
@@ -289,6 +299,10 @@ pub struct AddressBook {
     pub name: String,
     pub folder: String,
     pub kind: BookKind,
+    /// The property of the notes of an own book that holds the organisation's user ID, compared with the `org-user-id` of a contact of a source
+    /// (EXT-115, ZAM-063); empty: the step is skipped. Left out of the file while empty; only a book of kind `own` has one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub id_property: String,
 }
 
 /// What the built-in Zammad kept in the vault's settings (ZAM-044: the computer that syncs and when it last did): read only, to move into
@@ -320,11 +334,6 @@ impl ZammadVault {
 
 /// The name of the book that the old single people-folder setting is read as.
 pub const DEFAULT_BOOK_NAME: &str = "People";
-
-/// The name of the address book that the Zammad sync adds (ZAM-060). Test only until the port of the contacts into the Zammad add-on
-/// has the window add the book after a sync (#1017).
-#[cfg(test)]
-pub const ZAMMAD_BOOK_NAME: &str = "Zammad contacts";
 
 /// `<vault>/.shale/settings.json`
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -449,7 +458,7 @@ impl VaultSettings {
     /// the one book "People".
     pub fn books(&self) -> Vec<AddressBook> {
         if self.address_books.is_empty() {
-            vec![AddressBook { name: DEFAULT_BOOK_NAME.into(), folder: self.people_dir.clone(), kind: BookKind::Own }]
+            vec![AddressBook { name: DEFAULT_BOOK_NAME.into(), folder: self.people_dir.clone(), kind: BookKind::Own, ..Default::default() }]
         } else {
             self.address_books.clone()
         }
@@ -481,16 +490,15 @@ impl VaultSettings {
             .unwrap_or_else(|| Some(trim(&self.people_dir)).filter(|f| safe_book_folder(f)).unwrap_or_else(|| crate::import::people::DEFAULT_DIR.to_string()))
     }
 
-    /// The book of the Zammad contacts, `Zammad-Kontakte`, when the vault has none of kind `zammad` (ZAM-060): added
-    /// after the books it has (the old people-folder setting is kept as the first book). False when there was one. Test only until the
-    /// port of the contacts into the Zammad add-on wires it (#1017).
-    #[cfg(test)]
-    pub fn add_zammad_book(&mut self) -> bool {
-        if self.books().iter().any(|b| b.kind == BookKind::Zammad) {
+    /// The book of an address-book family of an add-on (EXT-114, ZAM-060): added after the books the vault has when it has none of this `kind`, with
+    /// the family's default `name` and its `folder` (relative to the addons folder; the old people-folder setting is kept as the first book).
+    /// False when there was a book of the kind: nothing changes, whatever its name or folder.
+    pub fn add_book(&mut self, kind: BookKind, name: &str, folder: &str) -> bool {
+        if self.books().iter().any(|b| b.kind == kind) {
             return false;
         }
         let mut list = self.books();
-        list.push(AddressBook { name: ZAMMAD_BOOK_NAME.into(), folder: crate::git::ignore::ZAMMAD_CONTACTS.into(), kind: BookKind::Zammad });
+        list.push(AddressBook { name: name.into(), folder: folder.into(), kind, ..Default::default() });
         self.address_books = list;
         self.sync_people_dir();
         true
@@ -1070,8 +1078,10 @@ mod tests {
     fn sec_056_an_address_book_folder_with_shell_characters_or_a_way_out_is_left_out() {
         let bad = ["$(touch PWNED)", "People `id`", "a;b", "a|b", "a&b", "a<b", "a>b", "a\"b", "a'b", "../x", ".git", ".shale/x", "C:\\x"];
         for f in bad {
-            let s =
-                VaultSettings { address_books: vec![AddressBook { name: "X".into(), folder: f.into(), kind: BookKind::Own }, AddressBook { name: "Fine".into(), folder: "Kontakte".into(), kind: BookKind::Own }], ..VaultSettings::default() };
+            let s = VaultSettings {
+                address_books: vec![AddressBook { name: "X".into(), folder: f.into(), kind: BookKind::Own, ..Default::default() }, AddressBook { name: "Fine".into(), folder: "Kontakte".into(), kind: BookKind::Own, ..Default::default() }],
+                ..VaultSettings::default()
+            };
             assert_eq!(s.book_folders(), vec!["Kontakte".to_string()], "{f}");
             assert_eq!(s.new_contact_folder(), "Kontakte", "{f}");
         }
@@ -1099,7 +1109,7 @@ mod tests {
     fn ppl_001_the_old_people_folder_setting_is_read_as_the_first_address_book_and_written_back_unchanged() {
         let (old, newer) = parse::<VaultSettings>(br#"{"version": 1, "people_dir": "Kontakte"}"#).unwrap();
         assert!(!newer);
-        assert_eq!(old.books(), vec![AddressBook { name: "People".into(), folder: "Kontakte".into(), kind: BookKind::Own }]);
+        assert_eq!(old.books(), vec![AddressBook { name: "People".into(), folder: "Kontakte".into(), kind: BookKind::Own, ..Default::default() }]);
         assert_eq!(old.book_folders(), vec!["Kontakte".to_string()]);
         assert_eq!(old.new_contact_folder(), "Kontakte");
         let out = serde_json::to_string(&old).unwrap();
@@ -1119,27 +1129,55 @@ mod tests {
         let back: VaultSettings = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
         assert_eq!(back.address_books, new.address_books, "the list round-trips");
         // only Zammad books: the old setting stays the place for a new note
-        let mut z = VaultSettings { address_books: vec![AddressBook { name: "Z".into(), folder: "Z".into(), kind: BookKind::Zammad }], people_dir: "Keep".into(), ..Default::default() };
+        let mut z = VaultSettings { address_books: vec![AddressBook { name: "Z".into(), folder: "Z".into(), kind: BookKind::Zammad, ..Default::default() }], people_dir: "Keep".into(), ..Default::default() };
         z.sync_people_dir();
         assert_eq!((z.new_contact_folder().as_str(), z.people_dir.as_str()), ("Keep", "Keep"));
     }
 
-    // spec: ZAM-060
+    // spec: EXT-114, ZAM-060
     #[test]
-    fn zam_060_the_sync_adds_the_zammad_book_once_after_the_books_the_vault_has() {
+    fn ext_114_a_family_adds_its_book_once_with_its_name_and_folder_and_a_book_of_the_kind_is_kept() {
         let (mut old, _) = parse::<VaultSettings>(br#"{"version": 1, "people_dir": "Kontakte"}"#).unwrap();
-        assert!(old.add_zammad_book());
-        assert_eq!(old.books(), vec![AddressBook { name: "People".into(), folder: "Kontakte".into(), kind: BookKind::Own }, AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte".into(), kind: BookKind::Zammad }]);
+        assert!(old.add_book(BookKind::Zammad, "Zammad contacts", "Zammad-Kontakte"));
+        assert_eq!(
+            old.books(),
+            vec![
+                AddressBook { name: "People".into(), folder: "Kontakte".into(), kind: BookKind::Own, ..Default::default() },
+                AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte".into(), kind: BookKind::Zammad, ..Default::default() }
+            ]
+        );
         assert_eq!(old.people_dir, "Kontakte", "the first own book is still the people folder");
-        assert!(!old.add_zammad_book(), "a book of kind zammad is there: nothing is added");
+        assert!(!old.add_book(BookKind::Zammad, "Zammad contacts", "Zammad-Kontakte"), "a book of kind zammad is there: nothing is added");
         assert_eq!(old.books().len(), 2);
-        // a book of kind zammad under another name or folder counts
+        // a book of the kind under another name or folder counts, and stays as the person made it
         let mut other = VaultSettings {
-            address_books: vec![AddressBook { name: "Mine".into(), folder: "Leute".into(), kind: BookKind::Own }, AddressBook { name: "Support".into(), folder: "Support-Kontakte".into(), kind: BookKind::Zammad }],
+            address_books: vec![
+                AddressBook { name: "Mine".into(), folder: "Leute".into(), kind: BookKind::Own, ..Default::default() },
+                AddressBook { name: "Support".into(), folder: "Support-Kontakte".into(), kind: BookKind::Zammad, ..Default::default() },
+            ],
             ..Default::default()
         };
-        assert!(!other.add_zammad_book());
-        assert_eq!(other.address_books.len(), 2);
+        assert!(!other.add_book(BookKind::Zammad, "Zammad contacts", "Zammad-Kontakte"));
+        assert_eq!((other.address_books.len(), other.address_books[1].folder.as_str()), (2, "Support-Kontakte"));
+        // a book the person removed is added again by the next write of the family (owner decision 2026-12-04)
+        other.address_books.remove(1);
+        assert!(other.add_book(BookKind::Zammad, "Zammad contacts", "Zammad-Kontakte"));
+        assert_eq!(other.address_books[1].folder, "Zammad-Kontakte");
+        // the kinds a manifest may name: a closed set
+        assert_eq!((BookKind::of_decl("zammad"), BookKind::of_decl("own"), BookKind::of_decl("mail")), (Some(BookKind::Zammad), None, None));
+    }
+
+    // spec: EXT-115
+    #[test]
+    fn ext_115_the_id_property_of_an_own_book_is_kept_in_the_book_and_left_out_while_empty() {
+        let (s, _) = parse::<VaultSettings>(br#"{"version": 1, "people_dir": "Old", "address_books": [{"name": "Mine", "folder": "Kontakte", "id_property": "personalnummer"}, {"name": "Z", "folder": "Z", "kind": "zammad"}]}"#).unwrap();
+        assert_eq!(s.books()[0].id_property, "personalnummer");
+        assert_eq!(s.books()[1].id_property, "", "a book with none has none");
+        let text = serde_json::to_string(&s).unwrap();
+        assert_eq!(text.matches("id_property").count(), 1, "left out while empty: {text}");
+        let (back, _) = parse::<VaultSettings>(text.as_bytes()).unwrap();
+        assert_eq!(back.address_books, s.address_books, "the property round-trips");
+        assert!(!serde_json::to_string(&VaultSettings::default()).unwrap().contains("id_property"));
     }
 
     // spec: SYNC-020, CFG-006

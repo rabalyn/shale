@@ -297,7 +297,7 @@ impl EnvRig {
         rig.set_token(token);
         rig.app.bind_vault(Some(&rig.root), "addons");
         rig.app.start(shale_addon_zammad::ID, &rig.enabled, &waker()).unwrap();
-        rig.app.sync_accounts(&rig.addons);
+        rig.app.sync_accounts(&rig.addons, &crate::vault_state::VaultSettings::default());
         rig
     }
 
@@ -311,7 +311,7 @@ impl EnvRig {
         let mut account = model::read(&self.addons, shale_addon_zammad::ID).remove(0);
         f(&mut account);
         model::upsert(&mut self.addons, shale_addon_zammad::ID, account);
-        self.app.sync_accounts(&self.addons);
+        self.app.sync_accounts(&self.addons, &crate::vault_state::VaultSettings::default());
     }
 
     /// One sync the person has said yes to: the scheduler asks, the add-on runs, and the host writes the notes that were proposed.

@@ -13,6 +13,7 @@ use crate::extension::accounts::form::{secret_fields, Form};
 use crate::extension::accounts::{self, credential, model, Account};
 use crate::extension::services::propose::{Grant, Outcome as Written};
 use crate::vault::Vault;
+use crate::vault_state::VaultSettings;
 use serde_json::{json, Map, Value};
 use shale_source_protocol::{methods, InvokeParams, Manifest, NeedsConfirm};
 use std::collections::BTreeMap;
@@ -86,10 +87,11 @@ impl AddonsApp {
 
     /// Every frame: tells each started add-on which accounts it has and how a request for one is answered (EXT-005, EXT-062),
     /// when the accounts in `addons` (the settings file's table) are not the ones it was told last.
-    pub fn sync_accounts(&mut self, addons: &Map<String, Value>) {
+    pub fn sync_accounts(&mut self, addons: &Map<String, Value>, settings: &VaultSettings) {
         for (id, running) in &mut self.hosts {
-            // (the folders of the families are a table of their own: a rename must reach the services whatever the accounts say)
-            running.services.set_family_folders(crate::extension::services::folders::chosen(addons, id));
+            // (the folders of the families are a table of their own, and an address-book family goes to the folder of the vault's book: a rename must
+            // reach the services whatever the accounts say, EXT-114)
+            running.services.set_family_folders(super::matching::family_folders(addons, id, &running.services.address_books(), settings));
             let table = addons.get(id).and_then(|t| t.get(model::KEY));
             if running.registered.as_ref().map(Option::as_ref) == Some(table) {
                 continue;
@@ -143,7 +145,7 @@ impl AddonsApp {
     /// An account is on its way into the keyring or a sync runs (a test that settles the window waits for them, DEV-041).
     #[cfg(test)]
     pub fn busy(&self) -> bool {
-        self.form.as_ref().is_some_and(Form::busy) || self.scheduler.busy()
+        self.form.as_ref().is_some_and(Form::busy) || self.scheduler.busy() || self.matching.busy()
     }
 
     pub fn form(&self) -> Option<&Form> {
@@ -261,6 +263,10 @@ impl AddonsApp {
     /// first when it is not running. An error says why not: no such account, the add-on cannot start, or a run is going.
     pub fn sync_now(&mut self, addons: &Map<String, Value>, id: &str, account: &str, vault: &Path, confirmed: bool, env: &RunEnv) -> Result<(), String> {
         let Some(record) = model::read(addons, id).into_iter().find(|a| a.id == account) else { return Err("there is no such account".to_string()) };
+        // the matching of the add-on's contacts writes notes the run would write: a run waits for it (EXT-115)
+        if self.matching.running(id) {
+            return Err("the matching of the contacts with your address book is running: a sync waits for it (EXT-115)".to_string());
+        }
         // the folder of the account's notes is below the addons folder and is checked on every run, on the resolved path: a folder that
         // escapes it (a name with `..`, a link that leads out) stops the run, names the setting and writes nothing (ZAM-045, ADDON-006)
         let addons_folder = self.vault.as_ref().filter(|(root, _)| root == vault).map_or(crate::addons::DEFAULT_FOLDER.to_string(), |(_, f)| f.clone());
@@ -296,7 +302,10 @@ impl AddonsApp {
 
     /// Every frame: the syncs that ended (the window tells a failure once, ZAM-035).
     pub fn poll_syncs(&mut self) -> Vec<Done> {
-        self.scheduler.poll()
+        let done = self.scheduler.poll();
+        // a run that ended (no failure, no cancel, no question) is followed by the matching of its add-on's contacts (EXT-115)
+        self.matching.runs_ended(&done);
+        done
     }
 
     /// The age limit of the fetch of add-on `id` in months (ZAM-049): the narrower of the data-collection window and a confirmed
@@ -315,6 +324,10 @@ impl AddonsApp {
     /// comes to [`AddonsApp::poll_prunes`].
     pub fn prune(&mut self, addons: &Map<String, Value>, job: &Prune, vault: &Path, enabled: &[String], waker: &Waker) -> Vec<(String, Result<(), String>)> {
         let id = job.addon;
+        if self.matching.running(id) {
+            // the matching writes the contact notes the retention retires: it waits for the matching (EXT-115)
+            return model::read(addons, id).into_iter().map(|a| (a.id, Err("the matching of the contacts with your address book is running: the retention waits for it (EXT-115)".to_string()))).collect();
+        }
         self.start(id, enabled, waker).ok();
         let manifest = self.env.installer.manifest(id);
         let mut out = Vec::new();

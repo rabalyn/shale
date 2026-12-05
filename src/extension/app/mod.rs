@@ -24,6 +24,7 @@ pub mod consent;
 mod device;
 pub mod grant;
 mod launchers;
+pub(crate) mod matching;
 pub mod page;
 pub mod requires;
 pub mod scheduler;
@@ -168,6 +169,8 @@ pub struct AddonsApp {
     form: Option<Form>,
     /// The syncs of the accounts (EXT-105).
     scheduler: Scheduler,
+    /// The matching of the contacts of the address-book families with the own address books (EXT-115).
+    matching: crate::contacts::service::Matching,
     /// The computers that sync the add-ons of the open vault, with the vault's folder (EXT-105).
     devices: Option<(PathBuf, device::Devices)>,
     /// The open vault and its addons folder setting, which the services of every started add-on are bound to.
@@ -190,6 +193,7 @@ impl AddonsApp {
             settings,
             form: None,
             scheduler: Scheduler::default(),
+            matching: crate::contacts::service::Matching::default(),
             devices: None,
             vault: None,
             horizons: BTreeMap::new(),

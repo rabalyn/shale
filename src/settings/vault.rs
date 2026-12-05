@@ -182,7 +182,7 @@ impl ShaleApp {
         changed
     }
 
-    /// The address books (PPL-001, ZAM-060): a row each with its name and folder, a button to remove it
+    /// The address books (PPL-001, ZAM-060, EXT-115): a row each with its name and folder (and, for a book of your own, the property that holds the user ID), a button to remove it
     /// (the last one stays) and one to add a book. True when the list changed.
     fn address_books_ui(&mut self, ui: &mut Ui) -> bool {
         let mut books = self.vdata.settings.books();
@@ -195,7 +195,12 @@ impl ShaleApp {
                     .add(egui::TextEdit::singleline(&mut b.folder).hint_text(crate::import::people::DEFAULT_DIR).desired_width(140.0))
                     .on_hover_text("The folder of its contact notes. The first book of your own is where new contact notes are made.")
                     .changed();
-                if b.kind == crate::vault_state::BookKind::Zammad {
+                if b.kind == crate::vault_state::BookKind::Own {
+                    changed |= ui
+                        .add(egui::TextEdit::singleline(&mut b.id_property).hint_text("ID property").desired_width(110.0))
+                        .on_hover_text("The property of your notes in this book that holds the organisation's user ID (for example personalnummer). A contact of an add-on with the same user ID is matched with the note first. Empty: the step is skipped.")
+                        .changed();
+                } else {
                     ui.label(egui::RichText::new("Zammad").small().color(crate::theme::palette().muted));
                 }
                 if ui.add_enabled(many, egui::Button::new("Remove book")).on_hover_text(if many { "Remove this address book from the list (its notes stay in the vault)" } else { "The last address book stays" }).clicked() {

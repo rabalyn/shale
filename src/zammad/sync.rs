@@ -638,7 +638,8 @@ pub(crate) fn run(run: &Run, mut progress: impl FnMut(usize, usize)) -> RunResul
 
 /// Match the contact notes of `book` with the own address book of the vault, as the account says (ZAM-065); how many notes changed.
 fn match_book(root: &Path, settings: &VaultSettings, account: &ZammadAccount, book: &Book) -> Result<u32, Error> {
-    let own = engine::read_own(root, &engine::own_folders(settings), &account.own_id_property);
+    let books: Vec<engine::OwnBook> = engine::own_books(settings).into_iter().map(|b| engine::OwnBook { id_property: account.own_id_property.clone(), ..b }).collect();
+    let own = engine::read_own(root, &books);
     engine::run(&own, &book.paths()).map_err(Error::Setup)
 }
 

@@ -829,8 +829,8 @@ fn zam_061_the_people_of_the_tickets_get_one_note_each_and_the_ticket_notes_link
 fn zam_060_a_vault_with_a_zammad_book_gets_the_notes_in_its_folder_and_the_sync_adds_no_book() {
     let mut rig = Rig::new(1);
     rig.settings.address_books = vec![
-        crate::vault_state::AddressBook { name: "Mine".into(), folder: "Leute".into(), kind: crate::vault_state::BookKind::Own },
-        crate::vault_state::AddressBook { name: "Support".into(), folder: "Support/Kontakte/".into(), kind: crate::vault_state::BookKind::Zammad },
+        crate::vault_state::AddressBook { name: "Mine".into(), folder: "Leute".into(), kind: crate::vault_state::BookKind::Own, ..Default::default() },
+        crate::vault_state::AddressBook { name: "Support".into(), folder: "Support/Kontakte/".into(), kind: crate::vault_state::BookKind::Zammad, ..Default::default() },
     ];
     let r = rig.run();
     assert_eq!((r.new, r.contacts, r.new_book), (1, 2, false), "{r:?}");
@@ -843,7 +843,7 @@ fn zam_060_a_vault_with_a_zammad_book_gets_the_notes_in_its_folder_and_the_sync_
 #[test]
 fn zam_060_a_contacts_folder_that_leaves_the_addons_folder_is_refused_and_the_tickets_are_still_written() {
     let mut rig = Rig::new(2);
-    rig.settings.address_books = vec![crate::vault_state::AddressBook { name: "Support".into(), folder: "../outside".into(), kind: crate::vault_state::BookKind::Zammad }];
+    rig.settings.address_books = vec![crate::vault_state::AddressBook { name: "Support".into(), folder: "../outside".into(), kind: crate::vault_state::BookKind::Zammad, ..Default::default() }];
     let r = rig.run();
     assert_eq!((r.new, r.contacts, r.new_book), (2, 0, false), "{r:?}");
     assert!(r.errors[0].starts_with("Zammad address book folder: "), "the refusal names the setting: {:?}", r.errors);
