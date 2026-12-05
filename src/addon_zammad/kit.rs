@@ -22,7 +22,7 @@ use shale_source_protocol::{Capabilities, Header, HttpRequest};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use test_dir::TestDir;
 
@@ -98,8 +98,35 @@ fn answer(zammad: &Mutex<FakeZammad>, method: &str, path: &str, headers: &str) -
     }
 }
 
+/// The keyring is one for the whole process and every rig names its token `zammad/Work/token`: a test that removes its account clears
+/// the entry of the account of every other rig that runs at that moment (its sync then finds no token and writes nothing). So the rigs
+/// take turns, one test at a time for as long as a rig lives.
+static TURN: Mutex<()> = Mutex::new(());
+
+thread_local! {
+    /// How many rigs this thread (one test) holds: a test with two rigs takes the turn once.
+    static HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A turn of a rig: the lock for the first rig of a test, nothing for the others of the same test.
+struct Turn(Option<MutexGuard<'static, ()>>);
+
+impl Turn {
+    fn take() -> Turn {
+        let first = HELD.with(|h| h.replace(h.get() + 1)) == 0;
+        Turn(first.then(|| TURN.lock().unwrap_or_else(|e| e.into_inner())))
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        HELD.with(|h| h.set(h.get() - 1));
+    }
+}
+
 /// The add-on, its host and its vault.
 pub(crate) struct Rig {
+    _turn: Turn,
     pub(crate) app: AddonsApp,
     pub(crate) vault: Vault,
     pub(crate) root: PathBuf,
@@ -124,6 +151,7 @@ impl Rig {
         if !has_curl() {
             return None;
         }
+        let turn = Turn::take();
         let dir = TestDir::new(&format!("addon-zammad-{tag}"));
         let (data, shipped, root) = (dir.join("data"), dir.join("shipped"), dir.join("vault"));
         for d in [&shipped, &root] {
@@ -153,6 +181,7 @@ impl Rig {
         assert!(crate::secrets::set_addon_secret("zammad", ACCOUNT, "token", TOKEN), "the token goes into the keyring of the tests");
 
         let mut rig = Rig {
+            _turn: turn,
             app,
             vault: Vault::open(&root).unwrap(),
             root,
