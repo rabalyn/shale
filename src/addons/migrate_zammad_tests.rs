@@ -190,3 +190,54 @@ fn ext_108_what_the_add_on_already_keeps_in_the_vault_wins_over_the_old_keys() {
     let (back, _) = VaultData::load(&dir);
     assert_eq!(back.settings.other["addons"][ID]["sync-device"], json!("new-box"));
 }
+
+// spec: EXT-108, EXT-114, EXT-111, ZAM-060, ZAM-067
+#[test]
+fn ext_108_existing_contact_notes_and_their_matching_keys_are_found_by_identity_and_kept_and_a_renamed_book_stays_the_folder_of_the_family() {
+    use crate::addons::layout_note::zammad_fixture::contact_item;
+    use crate::addons::layout_note::{contact_layout, zammad_layout};
+    use crate::extension::app::matching::family_folders;
+    use crate::extension::services::folders::AccountFolders;
+    use crate::extension::services::propose::{Grant, Outcome, Propose};
+    use crate::vault::Vault;
+    use crate::vault_state::{AddressBook, BookKind, VaultSettings};
+    let dir = TestDir::new("mig-zammad-contacts");
+    // the built-in's note of Max, in the book that the person renamed to `Support-Kontakte`, matched with an own note and with a text of the person
+    let old = "---\ntype: person\nsource: zammad\nzammad-account: Work\nzammad-user-id: 5\nname: Max Mustermann\nemails: [max@kunde.example]\nzammad-updated-at: 2026-10-01T00:00:00Z\nown-contact: \"[[Adressbuch/Max M|Max M]]\"\nown-contact-match: email\nmy-key: mine\n---\n\n# Max Mustermann\n\n## My notes\nPrivate text.\n";
+    let book = dir.join("addons/Support-Kontakte/2026/10");
+    std::fs::create_dir_all(&book).unwrap();
+    std::fs::write(book.join("Max Mustermann.md"), old).unwrap();
+    let mut settings = VaultSettings {
+        address_books: vec![
+            AddressBook { name: "Mine".into(), folder: "Adressbuch".into(), kind: BookKind::Own, ..Default::default() },
+            AddressBook { name: "Support".into(), folder: "Support-Kontakte".into(), kind: BookKind::Zammad, ..Default::default() },
+        ],
+        ..Default::default()
+    };
+    // the book is the authority for the folder of the family, and the host adds no second book
+    let families = [zammad_layout(), contact_layout()];
+    let folders = family_folders(&serde_json::Map::new(), ID, &families, &settings);
+    assert_eq!(folders.get("contact").map(String::as_str), Some("Support-Kontakte"));
+    assert!(!settings.add_book(BookKind::Zammad, "Zammad contacts", "Zammad-Kontakte") && settings.address_books.len() == 2);
+    // the first proposal of the contact (by identity: the account and the Zammad user id) finds the note and writes it in place
+    let account_folders = AccountFolders::new("Zammad");
+    account_folders.set_families(folders);
+    let propose = Propose::with_families(ID, account_folders, families.to_vec(), None, 1_000_000).unwrap();
+    propose.set_grant(Grant { allowed: true, folders: vec![] });
+    let mut item = contact_item(5, "Max Mustermann", &["max@kunde.example", "m.mustermann@kunde.example"]);
+    item.month = "2026-12".into();
+    propose.propose(&json!({"account": "Work", "id": "5", "family": "contact", "layout": item})).unwrap();
+    let mut vault = Vault::open(&dir).unwrap();
+    vault.rescan();
+    let out = propose.apply(&mut vault, "addons");
+    let [Outcome::Layout { path, family, .. }] = &out[..] else { panic!("one contact note: {out:?}") };
+    assert_eq!((family.as_str(), crate::vault::rel_to_string(path).as_str()), ("contact", "addons/Support-Kontakte/2026/10/Max Mustermann.md"), "found by its identity, not moved and not made twice");
+    let new = std::fs::read_to_string(dir.join(path)).unwrap();
+    for kept in ["own-contact: \"[[Adressbuch/Max M|Max M]]\"\nown-contact-match: email\n", "my-key: mine\n", "source: zammad\n"] {
+        assert!(new.contains(kept), "{kept:?} stays byte for byte:\n{new}");
+    }
+    assert!(new.ends_with("# Max Mustermann\n\n## My notes\nPrivate text.\n") && !new.contains("zammad-hash"), "{new}");
+    assert!(new.contains("m.mustermann@kunde.example"), "the new address is added:\n{new}");
+    let files = crate::contacts::engine::family_notes(&dir, std::path::Path::new("addons"), &["zammad-account".to_string()]);
+    assert_eq!(files.len(), 1, "no second note, no second folder: {files:?}");
+}

@@ -3,11 +3,12 @@
 //! decision about it (`matching`). Host code, not part of the Zammad add-on: the windows (reading view, card, peek, `[[p` picker)
 //! compute their views from the notes and know no source.
 //!
-//! The matching engine (`engine`, ZAM-063 to ZAM-065) is test only until the port of the contacts into the Zammad add-on wires it (#1017).
+//! The matching of the contacts of an add-on's address book with the own address books (`engine`, `service`, ZAM-063 to ZAM-065, EXT-115)
+//! is the host's service: it runs after every run of the add-on and when an own note changes.
 
 #[cfg(test)]
 mod contact_ui_tests;
 pub mod contact_view;
-#[cfg(test)]
 pub(crate) mod engine;
 pub mod matching;
+pub(crate) mod service;

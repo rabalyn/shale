@@ -5285,8 +5285,8 @@ mod tests {
         let mut ed = NoteEditor::new(egui::Id::unique("tpb"));
         let settings = crate::vault_state::VaultSettings {
             address_books: vec![
-                crate::vault_state::AddressBook { name: "Mine".into(), folder: "Kontakte".into(), kind: crate::vault_state::BookKind::Own },
-                crate::vault_state::AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte/".into(), kind: crate::vault_state::BookKind::Zammad },
+                crate::vault_state::AddressBook { name: "Mine".into(), folder: "Kontakte".into(), kind: crate::vault_state::BookKind::Own, ..Default::default() },
+                crate::vault_state::AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte/".into(), kind: crate::vault_state::BookKind::Zammad, ..Default::default() },
             ],
             ..Default::default()
         };
@@ -5320,8 +5320,8 @@ mod tests {
         let mut ed = NoteEditor::new(egui::Id::unique("tpz"));
         let settings = crate::vault_state::VaultSettings {
             address_books: vec![
-                crate::vault_state::AddressBook { name: "Mine".into(), folder: "Kontakte".into(), kind: crate::vault_state::BookKind::Own },
-                crate::vault_state::AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte".into(), kind: crate::vault_state::BookKind::Zammad },
+                crate::vault_state::AddressBook { name: "Mine".into(), folder: "Kontakte".into(), kind: crate::vault_state::BookKind::Own, ..Default::default() },
+                crate::vault_state::AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte".into(), kind: crate::vault_state::BookKind::Zammad, ..Default::default() },
             ],
             ..Default::default()
         };

@@ -98,20 +98,20 @@ fn ext_104_a_started_add_on_is_told_its_accounts_and_the_connection_of_each_when
     let mut f = with_settings("tell", PAPER_ACCOUNTS);
     let enabled = vec!["paper".to_string()];
     let mut addons = addons_with("paper", "p1");
-    f.app.sync_accounts(&addons);
+    f.app.sync_accounts(&addons, &crate::vault_state::VaultSettings::default());
     assert!(f.app.hosts.is_empty(), "an add-on that is not started is told nothing");
     f.app.start("paper", &enabled, &waker()).unwrap();
-    f.app.sync_accounts(&addons);
+    f.app.sync_accounts(&addons, &crate::vault_state::VaultSettings::default());
     let net = std::sync::Arc::clone(&f.app.hosts["paper"].net);
     assert!(net.knows("p1") && !net.knows("p2"), "the manifest declares a credential: the account has a connection made by the host");
     // an account added in the settings, one removed
     model::upsert(&mut addons, "paper", account("p2"));
     model::remove(&mut addons, "paper", "p1");
-    f.app.sync_accounts(&addons);
+    f.app.sync_accounts(&addons, &crate::vault_state::VaultSettings::default());
     assert!(!net.knows("p1") && net.knows("p2"));
     // the same list is not told again
     let seen = f.app.hosts["paper"].registered.clone();
-    f.app.sync_accounts(&addons);
+    f.app.sync_accounts(&addons, &crate::vault_state::VaultSettings::default());
     assert_eq!(f.app.hosts["paper"].registered, seen);
 }
 

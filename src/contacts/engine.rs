@@ -1,6 +1,6 @@
 //! The matching engine of the contacts with the own address book (ADR-0054 §6, ZAM-063 to ZAM-065), in this order:
-//! (1) the organisation's user ID (the account's `user_id_field` of the contact's source, `org-user-id` in its note, and the
-//! property of the own notes named by `own_id_property`), (2) any e-mail address, (3) the normalised full name, case
+//! (1) the organisation's user ID (the `user_id_field` of the contact's source, `org-user-id` in its note, and the
+//! property of the own notes named by the `id_property` of their address book), (2) any e-mail address, (3) the normalised full name, case
 //! ignored. An ID or an address that fits more than one own note, and a name that is not unique on both sides, is **not**
 //! linked: it is a *possible match* the person confirms or rejects (ZAM-064).
 //!
@@ -8,9 +8,8 @@
 //! match, `own-contact-possible` (`matching.rs` names the keys); a note the person decided on is never changed by a run
 //! (ZAM-065). **No run writes into an own note** (ZAM-067): the own notes are only read.
 //!
-//! Everything here is pure text and files below the contacts book. **Test only until the port of the contacts into the Zammad
-//! add-on (#1017, #1020) wires it:** the add-on calls [`run`] after each of its syncs, and the window calls it when an own note
-//! changes (ZAM-065); nothing of the built-in sync calls it any more, so `main.rs` builds this module for the tests only.
+//! Everything here is pure text and files below the contacts book. It is the host's service (EXT-115, `service.rs`): it runs after
+//! every run of an add-on that has an address-book family and when an own note changes, and knows no source.
 
 use super::matching::{link_to, MANUAL, NONE, OWN_CONTACT, OWN_MATCH, OWN_POSSIBLE};
 use crate::import::people::{clean_name, emails_in};
@@ -228,13 +227,25 @@ fn inside(folder: &str) -> bool {
     !folder.is_empty() && Path::new(folder).components().all(|c| matches!(c, Component::Normal(_)))
 }
 
-/// The own address book on disk: the notes of the folders (vault-relative, the own books, `VaultSettings::books`) and below
-/// them. Only read.
-pub(crate) fn read_own(root: &Path, folders: &[String], id_property: &str) -> Own {
+/// An own address book as the matching reads it: its folder (vault-relative) and the property of its notes that holds the organisation's
+/// user ID (`AddressBook::id_property`, EXT-115; empty: none).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OwnBook {
+    pub(crate) folder: String,
+    pub(crate) id_property: String,
+}
+
+/// The own address book on disk: the notes of the folders of the own books (vault-relative) and below them, each with the ID property of its
+/// book. A note that two books reach belongs to the first. Only read.
+pub(crate) fn read_own(root: &Path, books: &[OwnBook]) -> Own {
     let mut notes = Vec::new();
-    for f in folders.iter().map(|f| f.trim().trim_matches('/')).filter(|f| inside(f)) {
+    for book in books {
+        let folder = book.folder.trim().trim_matches('/');
+        if !inside(folder) {
+            continue;
+        }
         let mut files = Vec::new();
-        notes_below(&root.join(f), 0, &mut files);
+        notes_below(&root.join(folder), 0, &mut files);
         for p in files {
             let Ok(mut file) = crate::fsutil::open_read(&p) else { continue };
             let mut buf = Vec::new();
@@ -243,15 +254,40 @@ pub(crate) fn read_own(root: &Path, folders: &[String], id_property: &str) -> Ow
             }
             let Ok(rel) = p.strip_prefix(root) else { continue };
             let path = crate::vault::rel_to_string(&rel.with_extension(""));
-            notes.extend(OwnNote::from_text(&path, &String::from_utf8_lossy(&buf), id_property));
+            notes.extend(OwnNote::from_text(&path, &String::from_utf8_lossy(&buf), &book.id_property));
         }
     }
     Own::new(notes)
 }
 
-/// The own address books of the vault: the folders of its books of kind `own`.
-pub(crate) fn own_folders(settings: &crate::vault_state::VaultSettings) -> Vec<String> {
-    settings.books().into_iter().filter(|b| b.kind == crate::vault_state::BookKind::Own).map(|b| b.folder.trim().trim_matches('/').to_string()).filter(|f| !f.is_empty()).collect()
+/// The own address books of the vault: its books of kind `own` that have a folder, in order.
+pub(crate) fn own_books(settings: &crate::vault_state::VaultSettings) -> Vec<OwnBook> {
+    settings
+        .books()
+        .into_iter()
+        .filter(|b| b.kind == crate::vault_state::BookKind::Own)
+        .map(|b| OwnBook { folder: b.folder.trim().trim_matches('/').to_string(), id_property: b.id_property.trim().to_string() })
+        .filter(|b| !b.folder.is_empty())
+        .collect()
+}
+
+/// The notes of a contact family on disk: the files below `folder` that have a value for every identity key of the family, so a note the person
+/// moved below the folder is found and a stray file is not (ADDON-012, EXT-115). In path order.
+pub(crate) fn family_notes(root: &Path, folder: &Path, identity_keys: &[String]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    notes_below(&root.join(folder), 0, &mut files);
+    files
+        .into_iter()
+        .filter(|p| {
+            let Ok(mut file) = crate::fsutil::open_read(p) else { return false };
+            let mut buf = Vec::new();
+            if (&mut file).take(READ_BYTES).read_to_end(&mut buf).is_err() {
+                return false;
+            }
+            let values = markdown::front_matter_values(&String::from_utf8_lossy(&buf));
+            identity_keys.iter().all(|k| values.iter().any(|(key, v)| key == k && v.iter().any(|x| !x.trim().is_empty())))
+        })
+        .collect()
 }
 
 /// Match the contact notes `contacts` (the files of the contacts book) with the own address book `own`, and write the result

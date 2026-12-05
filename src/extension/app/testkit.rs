@@ -204,6 +204,30 @@ label = \"Note\"
 kind = \"text\"
 ";
 
+/// The note layouts of an add-on with two families, the main one and `contact`, which is an address book of kind `zammad` (EXT-111, EXT-114): the
+/// tail of a manifest for the tests of the book and of the matching (EXT-115).
+pub(crate) const CONTACT_FAMILIES: &str = "
+[note_layout]
+owned_keys = [\"type\", \"number\", \"title\", \"tags\"]
+owned_prefixes = [\"zammad-\"]
+identity_keys = [\"zammad-account\", \"zammad-id\"]
+hash_key = \"zammad-hash\"
+list_keys = [\"zammad-updated-at\"]
+person_heading = \"## My notes\"
+[[note_layouts]]
+family = \"contact\"
+folder = \"Zammad-Kontakte\"
+owned_keys = [\"type\", \"name\", \"emails\"]
+owned_prefixes = [\"zammad-\"]
+identity_keys = [\"zammad-account\", \"zammad-user-id\"]
+leading_union_keys = [\"emails\"]
+list_keys = [\"zammad-updated-at\"]
+person_heading = \"## My notes\"
+[note_layouts.address_book]
+kind = \"zammad\"
+name = \"Zammad contacts\"
+";
+
 /// The `settings_schema` of the manifest of `paper` in [`with_settings`]: one field of each kind (EXT-089).
 pub(crate) const PAPER_SETTINGS: &str = "
 [settings_schema]

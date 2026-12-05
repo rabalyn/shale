@@ -1402,12 +1402,12 @@ fn ppl_001_the_vault_tab_adds_renames_and_removes_address_books() {
     p.click(Show::Modals, "Add address book");
     assert_eq!(
         p.app.vdata.settings.address_books,
-        vec![AddressBook { name: "People".into(), folder: "Kontakte".into(), kind: BookKind::Own }, AddressBook { name: "Address book 2".into(), folder: String::new(), kind: BookKind::Own }],
+        vec![AddressBook { name: "People".into(), folder: "Kontakte".into(), kind: BookKind::Own, ..Default::default() }, AddressBook { name: "Address book 2".into(), folder: String::new(), kind: BookKind::Own, ..Default::default() }],
         "the old setting became the first entry"
     );
-    // rename it and give it a folder (boxes: the vault folder, the addons folder, then name and folder of each book)
-    type_into(&mut p, 4, "Work");
-    type_into(&mut p, 5, "Firma");
+    // rename it and give it a folder (boxes: the vault folder, the addons folder, then name, folder and ID property of each own book, EXT-115)
+    type_into(&mut p, 5, "Work");
+    type_into(&mut p, 6, "Firma");
     assert_eq!((p.app.vdata.settings.address_books[1].name.as_str(), p.app.vdata.settings.address_books[1].folder.as_str()), ("Work", "Firma"));
     assert_eq!(p.app.vdata.settings.book_folders(), vec!["Kontakte".to_string(), "Firma".to_string()]);
     // change the folder of the first: the old key follows it
