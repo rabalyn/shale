@@ -727,6 +727,14 @@ fn ext_031_the_policy_of_a_helper_is_its_folder_and_the_system_and_no_vault_and_
     let exe = dir.join("bin").join("shale-source-mail");
     let p = super::sandbox::policy(&exe, &data, &shale_source_protocol::Capabilities::default());
     assert!(p.write.contains(&data) && p.read.contains(&data), "its own folder, read and write");
+    // a folder that another test's stand-in is allowed to write (registered process-wide) is not the helper's
+    #[cfg(unix)]
+    {
+        let other = test_dir::TestDir::new("ext-policy-other");
+        let _allowed = crate::sandbox::policies::allow_writes_in_tests(other.as_ref());
+        let q = super::sandbox::policy(&exe, &data, &shale_source_protocol::Capabilities::default());
+        assert!(!q.write.contains(&other.to_path_buf()), "a process-wide test folder is not writable by a helper: {:?}", q.write);
+    }
     assert!(p.write.iter().all(|w| w == &data || w == std::path::Path::new("/dev/null")), "no other folder is written: {:?}", p.write);
     assert!(p.read.contains(&dir.join("bin")), "its own install folder is read");
     assert!(!p.network && p.ports.is_empty() && p.unix_sockets.is_empty());

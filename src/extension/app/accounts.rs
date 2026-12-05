@@ -328,12 +328,13 @@ impl AddonsApp {
             // the matching writes the contact notes the retention retires: it waits for the matching (EXT-115)
             return model::read(addons, id).into_iter().map(|a| (a.id, Err("the matching of the contacts with your address book is running: the retention waits for it (EXT-115)".to_string()))).collect();
         }
-        self.start(id, enabled, waker).ok();
+        // a failed start is told with each account below, in place of the bare "is not running"
+        let start_error = self.start(id, enabled, waker).err();
         let manifest = self.env.installer.manifest(id);
         let mut out = Vec::new();
         for account in model::read(addons, id) {
             let Some(requester) = self.hosts.get(id).map(|r| r.host.requester()) else {
-                out.push((account.id, Err(format!("{} is not running", name_of(id)))));
+                out.push((account.id, Err(start_error.clone().unwrap_or_else(|| format!("{} is not running", name_of(id))))));
                 continue;
             };
             let params = shale_source_protocol::UsagePrune {

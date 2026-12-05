@@ -6,7 +6,7 @@
 use super::content_gen as gen;
 use super::scenarios::{Body, Fixtures, Prep, Scenario};
 use super::vault_gen::Size;
-use crate::git::{self, Git, Options, TreeLock};
+use crate::git::{Git, Options, TreeLock};
 use crate::gitsync;
 use crate::vault::Vault;
 use std::hint::black_box;

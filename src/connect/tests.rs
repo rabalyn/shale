@@ -111,6 +111,35 @@ fn ext_084_a_refusal_the_server_cuts_short_is_still_the_refusal() {
     server.join().unwrap();
 }
 
+// spec: EXT-042, EXT-084
+#[test]
+fn ext_084_a_refusal_lost_in_a_reset_is_found_again_by_asking_without_a_body() {
+    use std::io::{Read, Write};
+    if !has_curl() {
+        return;
+    }
+    // a server that closes at once, with the request body unread (the kernel resets the connection and drops an answer that
+    // was on its way), and answers 401 to a request that has no body: the request with the body is told as the refusal
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut c, _) = listener.accept().unwrap();
+        let mut one = [0u8; 1];
+        let _ = c.read(&mut one).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(c);
+        let (mut c, _) = listener.accept().unwrap();
+        let mut head = [0u8; 4096];
+        let _ = c.read(&mut head).unwrap();
+        c.write_all(b"HTTP/1.0 401 Unauthorized\r\nContent-Length: 0\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\r\n").unwrap();
+    });
+    let acct = account(&base, basic());
+    let body = "x".repeat(1 << 20);
+    let r = request(&acct, &HttpRequest::new("PUT", &format!("{base}/cal")).body(&body)).unwrap();
+    assert_eq!(r.status, 401);
+    server.join().unwrap();
+}
+
 // spec: EXT-042
 #[test]
 fn ext_042_a_bearer_token_is_asked_for_at_each_request_and_added() {

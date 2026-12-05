@@ -229,8 +229,10 @@ impl AddonsApp {
         // helper depends on the system only), and downloads nothing
         let target = Target::current().unwrap_or(Target { os, arch: Arch::X86_64 });
         let exe = std::env::current_exe().unwrap_or_default();
+        // pattern-ok: a development build looks for the helpers in the cargo target folder and offers experimental add-ons; a release build does neither (EXT-086)
         let shipped = shipped_dir(&exe, cfg!(debug_assertions));
         let installer = installer(Kind::choose(os, flatpak()), Store::new(data_root.clone()), target, env!("CARGO_PKG_VERSION"), shipped);
+        // pattern-ok: experimental add-ons are offered by a development build only (EXT-086)
         AddonsApp::new(Env { installer, launchers: launchers::system(data_root.clone()), allow_experimental: cfg!(debug_assertions), timing: Timing::default(), data_root, index_save_every: SAVE_EVERY })
     }
 

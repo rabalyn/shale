@@ -853,6 +853,8 @@ fn sync_075_a_vault_without_a_local_history_gets_no_such_words() {
 #[test]
 fn sync_072_advanced_connect_moves_a_local_history_in_a_job_and_syncs() {
     let mut t = T::new("move-in-advanced");
+    // the toast of the connection must outlive the sync that follows it, however loaded the machine is (DEV-058)
+    let _clock = crate::ui_test_support::HeldClock::new();
     let commits = local_history(&mut t);
     let hist = t.app.usage.places.history.clone();
     let id = git::history::vault_id(&t.vault).unwrap();
