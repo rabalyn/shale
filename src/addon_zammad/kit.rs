@@ -238,7 +238,7 @@ impl Rig {
             done = self.app.poll_syncs().pop();
             done.is_some()
         });
-        self.written = self.app.apply_proposals(&mut self.vault, &self.grants).into_iter().map(|(_, o)| o).collect();
+        self.written = self.app.settle_proposals(&mut self.vault, &self.grants).into_iter().map(|(_, o)| o).collect();
         done.unwrap()
     }
 

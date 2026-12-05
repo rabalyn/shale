@@ -14,6 +14,7 @@ use crate::addons::layout_note::Families;
 use serde_json::{Map, Value};
 use shale_source_protocol::NoteLayout;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The account folders of one add-on.
@@ -25,28 +26,43 @@ pub struct AccountFolders {
     by_family: Mutex<HashMap<String, String>>,
     /// The folders that other add-ons and the core sources write into: a family folder may not lie inside or hold one (EXT-120).
     others: Mutex<Vec<Claim>>,
+    /// Counts the changes of the three tables above, so a reader that cached something resolved from them knows when to resolve again (EXT-118).
+    generation: AtomicU64,
 }
 
 impl AccountFolders {
     /// `own` is the add-on's folder, which an account that names none uses.
     pub fn new(own: &str) -> Arc<AccountFolders> {
-        Arc::new(AccountFolders { own: own.to_string(), by_account: Mutex::new(HashMap::new()), by_family: Mutex::new(HashMap::new()), others: Mutex::new(Vec::new()) })
+        Arc::new(AccountFolders { own: own.to_string(), by_account: Mutex::new(HashMap::new()), by_family: Mutex::new(HashMap::new()), others: Mutex::new(Vec::new()), generation: AtomicU64::new(0) })
     }
 
     /// The folders the accounts name, by account id; what an earlier call set is dropped (an account that is removed leaves no entry).
     pub fn set(&self, folders: HashMap<String, String>) {
-        *self.by_account.lock().unwrap_or_else(|e| e.into_inner()) = folders;
+        self.replace(&self.by_account, folders);
     }
 
     /// The folders the person chose for families, by family name (`addons.<id>.folders.<family>`, the folder of an address book): what an earlier
     /// call set is dropped. Only a family that declares a `folder` has one to rename.
     pub fn set_families(&self, folders: HashMap<String, String>) {
-        *self.by_family.lock().unwrap_or_else(|e| e.into_inner()) = folders;
+        self.replace(&self.by_family, folders);
     }
 
     /// The folders that other add-ons and the core sources write into (EXT-120): what an earlier call set is dropped.
     pub fn set_others(&self, claims: Vec<Claim>) {
-        *self.others.lock().unwrap_or_else(|e| e.into_inner()) = claims;
+        self.replace(&self.others, claims);
+    }
+
+    /// How often the folders changed (EXT-118): the same while nothing a folder resolves from was set to another value.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    fn replace<T: PartialEq>(&self, table: &Mutex<T>, value: T) {
+        let mut table = table.lock().unwrap_or_else(|e| e.into_inner());
+        if *table != value {
+            *table = value;
+            self.generation.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
     /// Why the folder of `layout`'s family for `account` cannot be written, because it lies inside or holds a folder that another add-on or a

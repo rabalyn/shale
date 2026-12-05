@@ -296,3 +296,23 @@ fn ext_114_an_address_book_family_that_owns_a_key_of_the_matching_is_not_started
         assert!(refused.contains("is not started"), "{refused}");
     }
 }
+
+// spec: EXT-118, EXT-015
+#[test]
+fn ext_118_the_busy_list_says_writing_the_notes_of_name_n_of_m_and_drops_the_entry_when_the_queue_is_empty() {
+    use crate::busy::Busy;
+    use std::collections::BTreeMap;
+    let busy = Busy::default();
+    let mut writing = BTreeMap::new();
+    let labels = |busy: &Busy| busy.list().into_iter().map(|t| t.label).collect::<Vec<_>>();
+    super::accounts::sync_writing(&busy, &mut writing, &[("zammad".to_string(), Some((0, 134))), ("paper".to_string(), None)]);
+    assert_eq!(labels(&busy), ["Writing the notes of Zammad: 0 of 134"], "one entry for the add-on that writes");
+    super::accounts::sync_writing(&busy, &mut writing, &[("zammad".to_string(), Some((40, 134))), ("paper".to_string(), None)]);
+    assert_eq!(labels(&busy), ["Writing the notes of Zammad: 40 of 134"], "the same entry, relabelled");
+    super::accounts::sync_writing(&busy, &mut writing, &[("zammad".to_string(), None), ("paper".to_string(), None)]);
+    assert!(labels(&busy).is_empty(), "the entry goes away when the queue is empty");
+    // an add-on that is stopped takes its entry with it
+    super::accounts::sync_writing(&busy, &mut writing, &[("zammad".to_string(), Some((1, 2)))]);
+    super::accounts::sync_writing(&busy, &mut writing, &[]);
+    assert!(labels(&busy).is_empty());
+}
