@@ -1,8 +1,0 @@
-### Added
-
-- **An add-on may write several kinds of notes, link them, and the host makes what it writes inert, not yet in use by the Zammad add-on** (#1049, #1020, EXT-111 to EXT-114, EXT-116, EXT-117): a manifest declares more note layouts (`[[note_layouts]]`), each a family with its own folder (below the addons folder, or below the account's folder), identity keys and merge rules (no fingerprint, no owned sections, a list whose new entries come first); `vault/propose`, `vault/list` and `vault/retire` name the family; the host turns a reference to a note of a family into a `[[path|name]]` link when exactly one note matches at the time it writes the note, and into the name as text otherwise; a family may be an address book (a kind the host knows, `zammad`) and never owns the keys of the matching of the contacts. The folder of a family can be renamed in Settings → Add-ons ("Folders of …", `addons.<id>.folders.<family>`). A retired or anonymized note loses its links to the add-on's other notes before the names are replaced.
-
-### Fixed
-
-- **A text an add-on proposes can no longer link or embed a note, a file or `@Library/…` of the vault** (SEC-041, SEC-042, EXT-116): the host neutralises the title, the author in a section heading, the name of a file that was not downloaded and a plain-text or Markdown body (`[[`, `![[`, `file:` addresses and raw HTML stay text), and a key name that could break the front matter is refused.
-- **A request an add-on sends that the host refuses is answered with an error** (EXT-005, EXT-055): the add-on used to wait for ever for an answer to a request for a method it may not use.

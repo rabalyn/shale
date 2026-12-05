@@ -179,6 +179,7 @@ fn build_056_the_protocol_crate_depending_on_a_shale_crate_is_a_violation() {
     }
 }
 
+// spec: EXT-074
 // spec: BUILD-054
 #[test]
 fn build_054_an_addon_is_a_member_and_a_default_member_in_its_own_folder_with_its_helper_binary() {
@@ -209,6 +210,7 @@ fn build_054_an_addon_is_a_member_and_a_default_member_in_its_own_folder_with_it
     assert_eq!(violations(&[protocol(""), named], &m, &m), Vec::<String>::new());
 }
 
+// spec: EXT-074
 // spec: BUILD-054, BUILD-056, EXT-106
 #[test]
 fn build_054_build_056_the_real_workspace_follows_the_addon_crate_rules() {

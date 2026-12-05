@@ -415,6 +415,7 @@ mod tests {
         .unwrap()
     }
 
+    // spec: EXT-038
     // spec: EXT-111
     #[test]
     fn ext_111_family_names_are_unique_registry_names_and_a_family_has_one_folder_form_only() {

@@ -93,6 +93,7 @@ mod tests {
         assert_eq!(f.of("a"), "Zammad", "an account that was removed has no folder of its own any more");
     }
 
+    // spec: EXT-038
     // spec: EXT-111
     #[test]
     fn ext_111_a_family_has_its_folder_below_the_addons_folder_or_below_the_account_and_the_main_family_keeps_the_account_folder() {

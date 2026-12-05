@@ -1000,6 +1000,7 @@ mod tests {
         assert_eq!(propose.waiting(), 1);
     }
 
+    // spec: EXT-038
     // spec: EXT-111, ADDON-006
     #[test]
     fn ext_111_a_family_folder_the_person_chose_is_used_and_one_that_fails_the_check_writes_nothing_for_that_family_only() {

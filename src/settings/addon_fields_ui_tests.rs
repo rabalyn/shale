@@ -142,6 +142,7 @@ fn ext_089_the_search_finds_a_field_by_its_label_and_its_description_and_jumps_t
     assert_eq!(pulsing, "addons.paper.mode");
 }
 
+// spec: EXT-038
 // spec: EXT-111, EXT-114
 #[test]
 fn ext_111_the_folder_of_a_family_is_renamed_in_the_add_on_settings_and_a_refused_name_keeps_the_old_one() {
