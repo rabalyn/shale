@@ -109,12 +109,14 @@ thread_local! {
 }
 
 /// A turn of a rig: the lock for the first rig of a test, nothing for the others of the same test.
-struct Turn(Option<MutexGuard<'static, ()>>);
+struct Turn {
+    _guard: Option<MutexGuard<'static, ()>>,
+}
 
 impl Turn {
     fn take() -> Turn {
         let first = HELD.with(|h| h.replace(h.get() + 1)) == 0;
-        Turn(first.then(|| TURN.lock().unwrap_or_else(|e| e.into_inner())))
+        Turn { _guard: first.then(|| TURN.lock().unwrap_or_else(|e| e.into_inner())) }
     }
 }
 
