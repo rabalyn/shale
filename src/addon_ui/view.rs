@@ -3,14 +3,21 @@
 //! conversations, posts, tickets and documents each have their title and lines (`services::panels`), and a family this version
 //! does not know gets the generic list and detail. The add-on runs no drawing code.
 //!
+//! The view of an add-on whose manifest has a `note_layout` lists the notes of the note family its name stands for instead, from the
+//! vault's note index ([`family_notes`], EXT-119); a row opens the note in the editor.
+//!
 //! The state of a tab is a [`ViewRef`]: which item is open. Choosing an item shows the same view with another [`ViewRef`] in the
 //! tab (so Back returns to the list), and a search hit or a notification of the add-on opens the item the same way ([`open`]).
 
+use super::family_notes::{self, Row as NoteRow};
 use super::forms::{self, Outcome};
 use super::register::OPEN;
 use crate::app::{muted, Action as AppAction, ShaleApp, View};
+use crate::extension::accounts;
+use crate::extension::app::matching;
 use crate::extension::app::page::name_of;
 use crate::extension::services::actions;
+use crate::extension::services::folders::AccountFolders;
 use crate::extension::services::index::ItemRef;
 use crate::extension::services::panels::{self, Row};
 use crate::open_sources::OpenOp;
@@ -20,6 +27,8 @@ use crate::view_sources::{SourceView, ViewSource};
 use eframe::egui::{self, Ui};
 use serde_json::Value;
 use shale_source_protocol::Action;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 /// The most items a list draws.
 pub const LIST_LIMIT: usize = 500;
@@ -98,6 +107,51 @@ fn detail_pane(ui: &mut Ui, key: &Key, kind: panels::ViewKind, item: &ItemRef, s
     }
 }
 
+/// The notes of the family that the view `family` of `addon` stands for (EXT-119); none when the add-on has no `note_layout` or the view stands
+/// for no note family (it lists the host index).
+fn family_rows(app: &mut ShaleApp, addon: &str, family: &str, key: &str) -> Option<Arc<Vec<NoteRow>>> {
+    let (families, item_families) = app.addons_app.note_families(addon)?;
+    let layout = family_notes::family_of(families, item_families, family)?;
+    let Some(vault) = app.vault.as_ref() else { return Some(Arc::default()) };
+    let folders = AccountFolders::new(&name_of(addon));
+    let accounts = accounts::model::read(&app.cfg.addons, addon);
+    folders.set(accounts.iter().map(|a| (a.id.clone(), a.folder.clone())).collect());
+    let books: Vec<_> = families.names().into_iter().filter_map(|n| families.get(Some(n)).ok()).filter(|l| l.address_book.is_some()).cloned().collect();
+    folders.set_families(matching::family_folders(&app.cfg.addons, addon, &books, &app.vdata.settings));
+    let scope = family_notes::Scope { addon, families, folders: &folders, accounts: &accounts, addons_folder: &app.vdata.settings.addons_folder };
+    Some(family_notes::list(app.addon_ui.notes.entry(key.to_string()).or_default(), vault, &scope, layout))
+}
+
+/// The view of a layout-note add-on: the notes of its family, newest first, filtered by title (EXT-119). A row opens the note.
+fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, key: &Key, title: &str, rows: &[NoteRow]) {
+    let filter = app.addon_ui.filters.get(key.as_str()).cloned().unwrap_or_default();
+    let shown = family_notes::filtered(rows, &filter.to_lowercase(), LIST_LIMIT);
+    let mut typed = filter.clone();
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(format!("{} {title}", name_of(key.addon()))).strong());
+        ui.add(egui::TextEdit::singleline(&mut typed).hint_text("Filter").desired_width(180.0).id_salt(("addon-filter", key.as_str())));
+    });
+    ui.separator();
+    let mut open: Option<PathBuf> = None;
+    egui::ScrollArea::vertical().id_salt(("addon-list", key.as_str())).auto_shrink([false, false]).show(ui, |ui| {
+        if shown.is_empty() {
+            theme::hint(ui, if filter.is_empty() { format!("No {} yet.", title.to_lowercase()) } else { "Nothing matches the filter.".to_string() });
+        }
+        for row in &shown {
+            if crate::clickable::pointer(ui.selectable_label(false, &row.title)).clicked() {
+                open = Some(row.rel.clone());
+            }
+            theme::hint(ui, &row.subtitle);
+        }
+    });
+    if typed != filter {
+        app.addon_ui.filters.insert(key.to_string(), typed);
+    }
+    if let Some(rel) = open {
+        app.actions.push(AppAction::Open { rel, new_tab: true });
+    }
+}
+
 /// Draws the view of a family of an add-on (EXT-017).
 pub fn draw(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView) {
     let key = view.source.key();
@@ -107,6 +161,10 @@ pub fn draw(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView) {
         theme::hint(ui, format!("{} is switched off. Turn it on in Settings → Add-ons to see its {}.", name_of(&addon), kind.title().to_lowercase()));
         return;
     };
+    if let Some(rows) = family_rows(app, &addon, &family, key.as_str()) {
+        draw_notes(app, ui, key, kind.title(), &rows);
+        return;
+    }
     let open = view.state.get::<ViewRef>().and_then(|r| r.open.clone());
     let filter = app.addon_ui.filters.get(key.as_str()).cloned().unwrap_or_default();
     let words = filter.to_lowercase();

@@ -376,6 +376,11 @@ impl AddonsApp {
         self.wired.get(id).map_or(&[], Wired::actions)
     }
 
+    /// The note families of a wired add-on whose manifest has a `note_layout`, and the names of its item families (EXT-119).
+    pub fn note_families(&self, id: &str) -> Option<(&crate::addons::layout_note::Families, &[String])> {
+        self.wired.get(id).and_then(Wired::notes)
+    }
+
     /// Does the add-on offer a compose form (capability `compose` and an action `compose`, EXT-013).
     pub fn composes(&self, id: &str) -> bool {
         self.wired.get(id).is_some_and(Wired::composes)
