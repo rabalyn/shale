@@ -368,7 +368,16 @@ fn an_empty_reply_a_refused_connection_and_a_cut_short_answer_are_named() {
     if !has_curl() {
         return;
     }
-    let (base, h) = raw_server(Vec::new());
+    // a server that hangs up on every connection without an answer: a read is asked twice (EXT-084), then the person is told
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+    let h = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut s, _) = l.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+        }
+    });
     let err = http_curl::request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
     assert!(err.contains("closed the connection without an answer"), "{err}");
     h.join().unwrap();
