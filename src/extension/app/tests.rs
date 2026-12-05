@@ -42,6 +42,11 @@ fn ext_086_the_helpers_ship_in_the_folder_of_the_executable_and_in_development_a
     let test_binary = Path::new("target").join("debug").join("deps").join("shale-abc123");
     assert_eq!(shipped_dir(&test_binary, true), Path::new("target").join("debug"), "a test binary: the helpers are in target/<profile>");
     assert_eq!(shipped_dir(&test_binary, false), Path::new("target").join("debug").join("deps"), "an installed build never looks above its folder");
+    let new_layout = Path::new("target").join("debug").join("build").join("shale").join("abc123").join("out").join("shale-abc123");
+    assert_eq!(shipped_dir(&new_layout, true), Path::new("target").join("debug"), "the new layout of cargo's build folder");
+    assert_eq!(shipped_dir(&new_layout, false), new_layout.parent().unwrap(), "an installed build never looks above its folder");
+    let other_out = Path::new("somewhere").join("out").join("shale");
+    assert_eq!(shipped_dir(&other_out, true), Path::new("somewhere").join("out"), "an `out` folder that is not in a build folder");
     assert_eq!(shipped_dir(Path::new("shale"), true), PathBuf::new());
 }
 

@@ -96,12 +96,26 @@ pub struct Env {
 
 /// The folder that holds the helpers `shale-source-<id>` that ship with the app (EXT-083, EXT-106): the folder of the
 /// executable (on macOS `Shale.app/Contents/MacOS`); in a development build whose executable is a test binary, in
-/// `target/<profile>/deps`, the folder above it, where cargo puts the helpers.
+/// `target/<profile>`, where cargo puts the helpers: the folder above `deps` (the old layout of cargo's build folder), or the
+/// folder above `build` for a binary in `build/<package>/<hash>/out` (the new layout).
 pub fn shipped_dir(exe: &Path, development: bool) -> PathBuf {
     let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
-    if development && dir.file_name().is_some_and(|n| n == "deps") {
+    if !development {
+        return dir;
+    }
+    let named = |p: Option<&Path>, name: &str| p.and_then(Path::file_name).is_some_and(|n| n == name);
+    if named(Some(&dir), "deps") {
         if let Some(up) = dir.parent() {
             return up.to_path_buf();
+        }
+    }
+    // `<profile>/build/<package>/<hash>/out`
+    if named(Some(&dir), "out") {
+        let build = dir.ancestors().nth(3);
+        if named(build, "build") {
+            if let Some(profile) = build.and_then(Path::parent) {
+                return profile.to_path_buf();
+            }
         }
     }
     dir

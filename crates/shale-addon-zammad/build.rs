@@ -10,7 +10,9 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
-    // OUT_DIR is `<profile folder>/build/<package>-<hash>/out`: the profile folder is the one with the binaries
-    let profile = out.ancestors().nth(3).expect("OUT_DIR is below the profile folder");
+    // OUT_DIR is `<profile folder>/build/<package>-<hash>/out` (the old layout of cargo's build folder) or
+    // `<profile folder>/build/<package>/<hash>/out` (the new one): either way the profile folder, the one with the binaries, is the
+    // parent of the nearest ancestor called `build`
+    let profile = out.ancestors().find(|a| a.file_name().is_some_and(|n| n == "build")).and_then(|b| b.parent()).expect("OUT_DIR is below the profile folder");
     std::fs::copy(dir.join("manifest.toml"), profile.join("shale-source-zammad.toml")).expect("copy the manifest next to the helper");
 }
