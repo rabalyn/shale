@@ -181,6 +181,24 @@ struct WriterState {
 struct Writer {
     path: PathBuf,
     state: Arc<Mutex<WriterState>>,
+    /// the newest writing thread: dropping the writer waits for it, so no write (and no `create_dir_all`) outlives the add-on
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl Writer {
+    fn new(path: PathBuf) -> Writer {
+        Writer { path, state: Arc::default(), thread: Mutex::new(None) }
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        let handle = lock(&self.thread).take();
+        if let Some(handle) = handle {
+            // a write in flight ends first (the thread also writes what was submitted last); a panic of it is of no use here
+            let _ = handle.join();
+        }
+    }
 }
 
 impl Writer {
@@ -212,9 +230,13 @@ impl Writer {
                 tracing::warn!("the index of an add-on could not be saved: {e}");
             }
         });
-        if spawned.is_err() {
-            lock(&self.state).running = false;
-            tracing::warn!("could not start the thread that saves the index of an add-on");
+        match spawned {
+            // the thread it replaces has ended (it set `running` to false before it returned)
+            Ok(handle) => *lock(&self.thread) = Some(handle),
+            Err(_) => {
+                lock(&self.state).running = false;
+                tracing::warn!("could not start the thread that saves the index of an add-on");
+            }
         }
     }
 }
@@ -296,7 +318,7 @@ impl Wired {
             usage: None,
             usage_asked: false,
             refresh: Arc::new(AtomicBool::new(false)),
-            writer: Writer { path: index_path, state: Arc::default() },
+            writer: Writer::new(index_path),
             dirty: false,
             last_save: None,
         };
@@ -503,5 +525,24 @@ impl Wired {
             keys: vec![n.key],
         };
         Some(Post { incoming, immediate: n.immediate })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use test_dir::TestDir;
+
+    // spec: EXT-091
+    #[test]
+    fn ext_091_dropping_the_writer_waits_for_the_index_write_so_nothing_is_written_after_the_folder_is_gone() {
+        let dir = TestDir::new("wired-writer");
+        let path = dir.join("shale").join("addons").join("x").join("index.json");
+        for round in 0..20u8 {
+            let writer = Writer::new(path.clone());
+            writer.submit(vec![round]);
+            drop(writer);
+            assert_eq!(std::fs::read(&path).unwrap(), vec![round], "the write ended before the drop returned");
+        }
     }
 }
