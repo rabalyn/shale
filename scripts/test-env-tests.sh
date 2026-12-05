@@ -143,9 +143,7 @@ suites_case "the publish of a vault" "forgejo_env" src/site_export/publish/env_t
 suites_case "the LFS code of git sync" "forgejo_env" src/git/lfs.rs
 suites_case "other git sync code needs none" "" src/git/detect.rs
 suites_case "CalDAV and TeX together, in a fixed order" "calendar::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
-suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i src/matrix/g.rs src/zammad/h.rs src/xwiki_export/i.rs src/dms/j.rs
-suites_case "the Zammad client code" "zammad::env_tests" src/zammad/client.rs
-suites_case "the Zammad env suite" "zammad::env_tests" src/zammad/env_tests.rs
+suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i src/matrix/g.rs src/addon_zammad/h.rs src/xwiki_export/i.rs src/dms/j.rs
 suites_case "the Zammad add-on, its host-side suite and its helper crate" "zammad::env_tests" src/addon_zammad/env_tests.rs
 suites_case "the layout merge of the host" "zammad::env_tests" src/addons/layout_note/write.rs
 suites_case "the Zammad helper crate" "zammad::env_tests" crates/shale-addon-zammad/src/sync.rs
@@ -156,8 +154,8 @@ suites_case "the Paperless environment" "dms::env_tests" tests/paperless-env/pap
 suites_case "the XWiki export code" "xwiki_env" src/xwiki_export/writer.rs
 suites_case "the XWiki env suite" "xwiki_env" src/xwiki_env_tests.rs
 suites_case "the XWiki environment" "xwiki_env" tests/xwiki-env/xwiki-env.sh
-suites_case "Zammad and XWiki together, in a fixed order" "zammad::env_tests xwiki_env" tests/xwiki-env/compose.yaml src/zammad/a.rs
-suites_case "mail, the Matrix client and Zammad together, in a fixed order" "mail_env matrix_env zammad::env_tests" src/zammad/a.rs src/matrix/b.rs src/mail/c.rs
+suites_case "Zammad and XWiki together, in a fixed order" "zammad::env_tests xwiki_env" tests/xwiki-env/compose.yaml src/addon_zammad/a.rs
+suites_case "mail, the Matrix client and Zammad together, in a fixed order" "mail_env matrix_env zammad::env_tests" src/addon_zammad/a.rs src/matrix/b.rs src/mail/c.rs
 suites_case "the SMB storage checks" "smb_fuse_env" src/netshare_env_tests.rs
 suites_case "the atomic save code" "smb_fuse_env" src/fsutil.rs
 suites_case "the vault code" "smb_fuse_env" src/vault.rs
