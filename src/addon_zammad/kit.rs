@@ -4,6 +4,8 @@
 //! `http/request` (the real connection service of EXT-062, with the credentials it adds) is what reaches that socket, so the
 //! whole way is the one of the app: scheduler, `sync` request, the add-on's requests, `vault/propose`, the host's merge and write.
 
+#![cfg(test)]
+
 use crate::extension::accounts::{model, Account};
 use crate::extension::app::grant::WriteGrant;
 use crate::extension::app::scheduler::Done;

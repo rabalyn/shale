@@ -2,6 +2,8 @@
 //! EXT-002, EXT-039). A helper is stood in for by an in-process source over the same protocol; the installer is the real one
 //! over a folder of shipped helpers and a data folder with a downloaded add-on.
 
+#![cfg(test)]
+
 use super::grant::{revoke, GrantView, WriteGrant};
 use super::page::{capability_words, name_of, Page, Source, State, CAPABILITIES_UNKNOWN};
 use super::requires::{needs, notice, record, Fix};

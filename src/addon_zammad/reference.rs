@@ -8,6 +8,8 @@
 //! that the cases give the add-on (the tests of [`super::kit::seed`]). `run` counts a step: a case reads the snapshot of its n-th run. The
 //! person's edit of a note between two runs (an editor) is part of the snapshot of the next run, so a case does not repeat it here.
 
+#![cfg(test)]
+
 use super::kit::{files_below, notes, CONTACTS, FOLDER};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

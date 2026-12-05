@@ -2,6 +2,8 @@
 //! that write down what they were asked for, and the installer over a folder of shipped helpers and a data folder with a
 //! downloaded add-on (EXT-086).
 
+#![cfg(test)]
+
 use super::{AddonsApp, Env, Launchers};
 use crate::extension::launch::{InProcessLauncher, Launcher, Link};
 use crate::extension::package::installer::{installer, Kind};

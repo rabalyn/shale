@@ -108,12 +108,12 @@ fn move_data_files(data_root: &Path, problems: &mut Vec<String>) -> bool {
             continue;
         }
         let to = new.join(&name);
-        let Ok(bytes) = std::fs::read(&from) else {
+        let Ok(bytes) = crate::fsutil::read(&from) else {
             ok = false;
             continue;
         };
         if to.exists() {
-            if std::fs::read(&to).ok().as_deref() == Some(bytes.as_slice()) {
+            if crate::fsutil::read(&to).ok().as_deref() == Some(bytes.as_slice()) {
                 let _ = std::fs::remove_file(&from);
             } else {
                 problems.push(format!("{} stays where it is: the add-on has a different file of that name", from.display()));
@@ -122,7 +122,7 @@ fn move_data_files(data_root: &Path, problems: &mut Vec<String>) -> bool {
             continue;
         }
         match crate::fsutil::write_atomic(&to, &bytes) {
-            Ok(()) if std::fs::read(&to).ok().as_deref() == Some(bytes.as_slice()) => {
+            Ok(()) if crate::fsutil::read(&to).ok().as_deref() == Some(bytes.as_slice()) => {
                 let _ = std::fs::remove_file(&from);
             }
             Ok(()) => {
