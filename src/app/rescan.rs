@@ -102,8 +102,7 @@ impl RescanState {
         self.flight.is_some()
     }
 
-    /// Make the next frame start a scan.
-    #[cfg(test)]
+    /// Make the next frame start a scan (the add-ons' writer ended a batch of notes, EXT-118; the tests).
     pub(super) fn due_now(&mut self) {
         self.last = Instant::now() - self.interval() - Duration::from_millis(1);
     }

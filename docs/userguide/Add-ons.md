@@ -33,7 +33,9 @@ Each add-on has one entry:
   with **Allow** and **Not now** (Not now holds the notes back and asks again at the next start). Allow stores exactly those folders, and the
   page lists them. A note for a folder that is not on the list (a kind of note that an update adds, a folder you renamed, an account with a
   folder of its own) is **held** and the window asks again, naming only the new folders; the notes for the folders you allowed are written
-  meanwhile. Your answer is kept with the vault, and **Revoke** takes the permission back. A permission with no folder lets it write nothing.
+  meanwhile. After **Allow**, Shale writes the notes in the background: the window stays usable, and the busy list shows "Writing the notes
+  of Zammad: 40 of 134" until they are all written. If you close the vault meanwhile, the writing stops after the note it is on and goes on
+  when you open the same vault again. Your answer is kept with the vault, and **Revoke** takes the permission back. A permission with no folder lets it write nothing.
   Shale also refuses a folder of one add-on that lies inside, or holds, a folder that another add-on or a part of Shale writes into.
 - **Folders of …**: an add-on that writes more than one kind of note (Zammad: tickets and, with the next version, contacts) may keep a kind in
   a folder of its own below the addons folder. The page shows a name for each such kind that you can change; a name that is not a plain

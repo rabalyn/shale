@@ -1,7 +1,11 @@
 //! `vault/propose` (EXT-020, EXT-033, EXT-057): an extension never writes into the vault. It proposes a note; the
-//! service checks the proposal, queues it, and the UI thread (which owns the vault) writes it through the import
-//! pipeline into the extension's folder below the addons folder, in the dated layout of ADR-0058, with the path
-//! checks of ADDON-006 applied by the host and not trusted to the extension.
+//! service checks the proposal and queues it, and the host writes it through the import pipeline into the extension's folder below the
+//! addons folder, in the dated layout of ADR-0058, with the path checks of ADDON-006 applied by the host and not trusted to the extension.
+//!
+//! Who writes (EXT-118, #1058): a **layout note** (below) is written by a background writer ([`super::writer`]), so a held backlog written after
+//! Allow never freezes the window; a **whole note** is written by [`Propose::pump`] on the UI thread, which owns the vault, within a budget of
+//! [`WHOLE_BUDGET`] per frame and at least one. [`Propose::pump`] is the one call of the frame: it hands the covered layout proposals over,
+//! writes the whole notes that fit, takes the outcomes the writer has finished and keeps the vault's index in step for each written note.
 //!
 //! The first write per extension asks, and so does a write into a folder the person has not allowed (EXT-120): a [`Grant`] names
 //! vault-relative folders, a proposal whose resolved folder the grant does not cover is held (the answer says `waiting`),
@@ -21,24 +25,31 @@
 //! note that names another (a link, EXT-113) finds it when it was proposed first.
 
 use super::folders::AccountFolders;
+use super::writer::{Finished, LayoutSupport, Shared, Snapshot, Writer};
 use crate::addons::layout;
 use crate::addons::layout_note::files::Fetch;
-use crate::addons::layout_note::find::Index;
-use crate::addons::layout_note::write::{self as layout_write, Change};
-use crate::addons::layout_note::{check as layout_check, collide, find, link, Families};
+use crate::addons::layout_note::write::Change;
+use crate::addons::layout_note::{check as layout_check, find, link, Families};
 use crate::addons::path::{addon_path, check_relative};
 use crate::import::{self, Item, Options, Source};
 use crate::vault::Vault;
 use serde_json::Value;
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS};
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{LayoutProposal, NoteLayout, ProposeStatus, VaultPropose, VaultProposed};
-use std::collections::{HashMap, VecDeque};
-use std::path::{Path, PathBuf};
+use shale_source_protocol::{LayoutProposal, ProposeStatus, VaultPropose, VaultProposed};
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 /// The most proposals that wait; more are refused (a flood is not trusted).
 pub const MAX_QUEUE: usize = 1000;
+
+/// How long one frame writes whole notes on the UI thread (EXT-118): as many as fit, and at least one.
+pub const WHOLE_BUDGET: Duration = Duration::from_millis(8);
+
+/// How long one frame takes finished outcomes into the vault's index (EXT-118): as many as fit, and at least one.
+const TAKE_BUDGET: Duration = Duration::from_millis(8);
 
 /// What the person allowed an extension to write (EXT-033, EXT-120): the vault folders, as the question named them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -82,24 +93,47 @@ pub enum Outcome {
     Refused { id: String, why: String },
 }
 
+/// What one call of the frame did ([`Propose::pump`]).
+#[derive(Debug, Default)]
+pub struct Pumped {
+    /// The outcomes taken this frame, in the order they were written.
+    pub outcomes: Vec<Outcome>,
+    /// Something was written and nothing that the grant covers waits any more: the window scans the vault in the background once (EXT-118).
+    pub batch_done: bool,
+    /// Nothing covered waits, in the writer or here: only held proposals may be left.
+    pub idle: bool,
+}
+
+/// What the held proposals were sorted under: they are sorted again when one of these changes (EXT-118).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HeldKey {
+    grant: Grant,
+    folders: u64,
+    addons_folder: String,
+}
+
 #[derive(Default)]
 struct State {
-    /// What the person allowed, set by the window before every [`Propose::apply`].
+    /// What the person allowed, set by the window before every [`Propose::pump`].
     grant: Grant,
-    queue: VecDeque<VaultPropose>,
+    /// Proposed and not sorted yet, or a whole note that waits for the frame budget; first in, first out.
+    incoming: VecDeque<VaultPropose>,
+    /// The proposals into folders the grant does not cover (EXT-120), in order: sorted under `held_key`, and looked at again only when that
+    /// changes, so a big held backlog costs nothing per frame (EXT-118).
+    held: Vec<VaultPropose>,
+    held_key: Option<HeldKey>,
+    /// The folders `held` wants to write into.
+    held_folders: BTreeSet<String>,
     /// The note each proposed id made, so the same id again replaces it.
     written: HashMap<String, PathBuf>,
+    /// The thread that writes the layout notes, once something was handed over.
+    writer: Option<Writer>,
+    /// Something was written since the last batch ended.
+    wrote: bool,
 }
 
 /// The parts of [`LayoutSupport`] as the app hands them to [`Propose::build`]: the families, the way to run the file requests, the cap per file.
 pub type LayoutParts = (Families, Option<Arc<dyn Fetch>>, u64);
-
-/// What a layout proposal needs: the manifest's families, and the way to run the file requests of a proposal.
-struct LayoutSupport {
-    families: Families,
-    fetch: Option<Arc<dyn Fetch>>,
-    max_file_bytes: u64,
-}
 
 /// The proposals of one extension.
 pub struct Propose {
@@ -108,8 +142,10 @@ pub struct Propose {
     /// default, or the person's rename, EXT-038, ZAM-045).
     folders: Arc<AccountFolders>,
     /// The manifest's `note_layout` and what the files of a proposal need; none: the add-on writes whole notes only.
-    layout: Option<LayoutSupport>,
+    layout: Option<Arc<LayoutSupport>>,
     state: Mutex<State>,
+    /// The queue of the writer (EXT-118); it stays with the proposals while the writer thread is stopped and started again.
+    shared: Arc<Shared>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -152,8 +188,8 @@ impl Propose {
     /// file requests and the cap per file. The app builds it with the folders it shares with the retirement (EXT-102).
     pub fn build(extension: &str, folders: Arc<AccountFolders>, layout: Option<LayoutParts>) -> Result<Arc<Propose>, String> {
         check_relative(folders.own()).map_err(|r| format!("the folder of {extension}: {r}"))?;
-        let layout = layout.map(|(families, fetch, max_file_bytes)| LayoutSupport { families, fetch, max_file_bytes });
-        Ok(Arc::new(Propose { extension: extension.to_string(), folders, layout, state: Mutex::new(State::default()) }))
+        let layout = layout.map(|(families, fetch, max_file_bytes)| Arc::new(LayoutSupport { families, fetch, max_file_bytes }));
+        Ok(Arc::new(Propose { extension: extension.to_string(), folders, layout, state: Mutex::new(State::default()), shared: Arc::new(Shared::default()) }))
     }
 
     /// [`Propose::new`] for an add-on whose manifest declares a `note_layout` (EXT-095): it may propose layout notes.
@@ -161,14 +197,14 @@ impl Propose {
     /// and `max_file_bytes` is the account's cap per file.
     /// Built for tests only, like [`Propose::new`].
     #[cfg(test)]
-    pub fn with_layout(extension: &str, folder: &str, layout: NoteLayout, fetch: Option<Arc<dyn Fetch>>, max_file_bytes: u64) -> Result<Arc<Propose>, String> {
+    pub fn with_layout(extension: &str, folder: &str, layout: shale_source_protocol::NoteLayout, fetch: Option<Arc<dyn Fetch>>, max_file_bytes: u64) -> Result<Arc<Propose>, String> {
         Propose::with_families(extension, AccountFolders::new(folder), vec![layout], fetch, max_file_bytes)
     }
 
     /// [`Propose::with_layout`] for several families (EXT-111), the main one first, with the folders `folders` (the tests set the folders
     /// the person chose). Built for tests only, like [`Propose::new`].
     #[cfg(test)]
-    pub fn with_families(extension: &str, folders: Arc<AccountFolders>, layouts: Vec<NoteLayout>, fetch: Option<Arc<dyn Fetch>>, max_file_bytes: u64) -> Result<Arc<Propose>, String> {
+    pub fn with_families(extension: &str, folders: Arc<AccountFolders>, layouts: Vec<shale_source_protocol::NoteLayout>, fetch: Option<Arc<dyn Fetch>>, max_file_bytes: u64) -> Result<Arc<Propose>, String> {
         let families = Families::new(layouts).ok_or("an add-on with a layout declares at least one family")?;
         Propose::build(extension, folders, Some((families, fetch, max_file_bytes)))
     }
@@ -191,11 +227,11 @@ impl Propose {
             check_relative(free).map_err(|r| invalid(format!("vault.folder: {r}")))?;
         }
         let mut state = lock(&self.state);
-        if state.queue.len() >= MAX_QUEUE {
+        if state.incoming.len() + state.held.len() + self.shared.outstanding() >= MAX_QUEUE {
             return Err(RpcError::new(INTERNAL_ERROR, "too many proposals wait to be written"));
         }
         let status = if !state.grant.folders.is_empty() { ProposeStatus::Queued } else { ProposeStatus::Waiting };
-        state.queue.push_back(p);
+        state.incoming.push_back(p);
         Ok(VaultProposed { status, conflicts: 0, files_skipped: 0 })
     }
 
@@ -228,16 +264,27 @@ impl Propose {
         Ok(())
     }
 
-    /// How many proposals wait (the matching of the contacts waits until none does, EXT-115).
+    /// How many proposals wait: held, not sorted, in the writer's queue or being written, or finished and not taken (the matching of the
+    /// contacts waits until none does, EXT-115, EXT-118).
     pub fn waiting(&self) -> usize {
-        lock(&self.state).queue.len()
+        let state = lock(&self.state);
+        state.incoming.len() + state.held.len() + self.shared.outstanding()
+    }
+
+    /// The notes the writer has finished and the notes handed to it in this batch, for the busy list (EXT-118); none while it has nothing to
+    /// write. Never waits for a note.
+    pub fn progress(&self) -> Option<(usize, usize)> {
+        self.shared.progress()
     }
 
     /// The folders (vault-relative, resolved, once each) that held proposals want to write into and `grant` does not cover: the UI asks about
-    /// them (EXT-020, EXT-033, EXT-120).
+    /// them (EXT-020, EXT-033, EXT-120). What was held under the same grant and folders is not looked at again (EXT-118).
     pub fn held_folders(&self, addons_folder: &str, grant: &Grant) -> Vec<String> {
-        let queue: Vec<VaultPropose> = lock(&self.state).queue.iter().cloned().collect();
-        let mut out: Vec<String> = queue.iter().filter_map(|p| self.target(addons_folder, p)).filter(|f| !grant.covers(f)).collect();
+        let state = lock(&self.state);
+        let uncovered = |p: &VaultPropose| self.target(addons_folder, p).filter(|f| !grant.covers(f));
+        let key = HeldKey { grant: grant.clone(), folders: self.folders.generation(), addons_folder: addons_folder.to_string() };
+        let mut out: Vec<String> = if state.held_key.as_ref() == Some(&key) { state.held_folders.iter().cloned().collect() } else { state.held.iter().filter_map(uncovered).collect() };
+        out.extend(state.incoming.iter().filter_map(uncovered));
         out.sort();
         out.dedup();
         out
@@ -261,9 +308,15 @@ impl Propose {
         out
     }
 
-    /// The person's answer: the folders the extension may write into. What waits and is covered is written on the next [`Propose::apply`].
+    /// The person's answer: the folders the extension may write into. What waits and is covered is written on the next [`Propose::pump`].
     pub fn set_grant(&self, grant: Grant) {
         lock(&self.state).grant = grant;
+    }
+
+    /// The vault is closed or another one opened (EXT-118): the writer stops after the note it is writing. What it has not written stays here
+    /// and goes to the next writer when the same vault is open again; the proposals are dropped with the vault otherwise.
+    pub fn close(&self) {
+        lock(&self.state).writer = None;
     }
 
     /// The vault-relative folder `p` is written into, as the settings resolve it now (EXT-120): an account's folder with the free subfolder of a
@@ -283,113 +336,145 @@ impl Propose {
         normalized(&vault_folder(addons_folder, &typed))
     }
 
-    /// Writes what waits and the grant covers, on the thread that owns `vault` (the import pipeline, EXT-020): each proposal into
-    /// `<addons folder>/<extension folder>[/<free>]/<YYYY>/<MM>/<YYYY-MM-DD Title>.md`, with `imported`, `source` and
-    /// `source_id` in its front matter. A proposal whose folder the grant does not cover is **held**, not refused (EXT-120): it waits in the queue,
-    /// in its order, for an answer to the question [`Propose::held_folders`] names, while the covered ones go on.
-    pub fn apply(&self, vault: &mut Vault, addons_folder: &str) -> Vec<Outcome> {
-        let (grant, queue) = {
+    /// The call of every frame, on the thread that owns `vault` (EXT-118): it never waits for a layout note to be written.
+    ///
+    /// 1. Sorts what was proposed since the last frame (what is held is not looked at again while the grant and the folders stay the same):
+    ///    a proposal whose folder the grant does not cover is **held**, not refused (EXT-120), and asks through [`Propose::held_folders`] while
+    ///    the covered ones go on.
+    /// 2. Hands the covered layout proposals to the writer thread, started now when it is not there.
+    /// 3. Writes the covered whole notes, each into `<addons folder>/<extension folder>[/<free>]/<YYYY>/<MM>/<YYYY-MM-DD Title>.md` with
+    ///    `imported`, `source` and `source_id` in its front matter, as many as fit in [`WHOLE_BUDGET`] and at least one; the rest wait.
+    /// 4. Takes the outcomes the writer has finished, in order, and puts each written note into the vault's index (`Vault::index_written`), so
+    ///    the write is not seen as an outside change (DATA-002).
+    pub fn pump(&self, vault: &mut Vault, addons_folder: &str) -> Pumped {
+        self.pump_within(vault, addons_folder, WHOLE_BUDGET)
+    }
+
+    /// [`Propose::pump`] with the budget for the whole notes `whole_budget`.
+    pub fn pump_within(&self, vault: &mut Vault, addons_folder: &str, whole_budget: Duration) -> Pumped {
+        let start = Instant::now();
+        let grant = {
             let mut s = lock(&self.state);
-            (s.grant.clone(), std::mem::take(&mut s.queue))
-        };
-        let mut out = Vec::new();
-        let mut held = VecDeque::new();
-        // the notes of a family's folder by identity, scanned once per batch and learning the notes the batch writes (EXT-099, EXT-113)
-        let mut indexes: HashMap<(PathBuf, String), Index> = HashMap::new();
-        for p in queue {
-            if self.target(addons_folder, &p).is_some_and(|f| !grant.covers(&f)) {
-                held.push_back(p);
-                continue;
-            }
-            if let Some(parts) = &p.layout {
-                out.push(self.write_layout(vault, addons_folder, &grant, &p, parts, &mut indexes));
-                continue;
-            }
-            let key = format!("{}\u{1f}{}", p.account, p.id);
-            let known = lock(&self.state).written.get(&key).cloned();
-            let outcome = match self.write(vault, addons_folder, &grant, &p, known) {
-                Ok((path, replaced)) => {
-                    lock(&self.state).written.insert(key, path.clone());
-                    Outcome::Written { id: p.id.clone(), path, replaced }
+            let key = HeldKey { grant: s.grant.clone(), folders: self.folders.generation(), addons_folder: addons_folder.to_string() };
+            if s.held_key.as_ref() != Some(&key) {
+                // the grant or a folder changed: what was held is sorted again, ahead of what came later
+                let held = std::mem::take(&mut s.held);
+                for p in held.into_iter().rev() {
+                    s.incoming.push_front(p);
                 }
-                Err(why) => Outcome::Refused { id: p.id.clone(), why },
-            };
-            out.push(outcome);
-        }
-        if !held.is_empty() {
+                s.held_folders.clear();
+                s.held_key = Some(key);
+            }
+            s.grant.clone()
+        };
+        let mut incoming = std::mem::take(&mut lock(&self.state).incoming);
+        let mut outcomes = Vec::new();
+        if !incoming.is_empty() {
+            let (mut held, mut folders, mut to_writer, mut rest, mut whole) = (Vec::new(), BTreeSet::new(), Vec::new(), VecDeque::new(), 0);
+            for p in incoming.drain(..) {
+                if let Some(folder) = self.target(addons_folder, &p).filter(|f| !grant.covers(f)) {
+                    folders.insert(folder);
+                    held.push(p);
+                } else if p.layout.is_some() {
+                    to_writer.push(p);
+                } else if whole > 0 && start.elapsed() >= whole_budget {
+                    rest.push_back(p);
+                } else {
+                    outcomes.push(self.write_whole(vault, addons_folder, &grant, &p));
+                    whole += 1;
+                }
+            }
             let mut s = lock(&self.state);
-            held.append(&mut s.queue);
-            s.queue = held;
+            s.held.extend(held);
+            s.held_folders.extend(folders);
+            // what waits for the next frame goes ahead of what was proposed meanwhile
+            rest.append(&mut s.incoming);
+            s.incoming = rest;
+            if !to_writer.is_empty() {
+                self.shared.hand_over(to_writer, &grant);
+            }
+        }
+        {
+            // the writer starts with the first proposal handed over, and again after the vault was closed and opened (EXT-118)
+            let mut s = lock(&self.state);
+            if s.writer.is_none() && self.shared.has_work() {
+                let snapshot = Snapshot { root: vault.root.clone(), addons_folder: addons_folder.to_string(), folders: Arc::clone(&self.folders), layout: self.layout.clone() };
+                s.writer = Some(Writer::start(&self.shared, snapshot));
+            }
+        }
+        self.shared.set_grant(&grant);
+        // the outcomes the writer has finished, as many as fit in the budget and at least one
+        let mut taken = 0;
+        loop {
+            let chunk = self.shared.take(16);
+            if chunk.is_empty() {
+                break;
+            }
+            for Finished { outcome, text } in chunk {
+                if let (Outcome::Layout { path, .. }, Some(text)) = (&outcome, &text) {
+                    vault.index_written(path, text);
+                }
+                outcomes.push(outcome);
+                taken += 1;
+            }
+            if start.elapsed() >= TAKE_BUDGET && taken > 0 {
+                break;
+            }
+        }
+        let mut s = lock(&self.state);
+        s.wrote |= outcomes.iter().any(|o| !matches!(o, Outcome::Refused { .. }));
+        let idle = s.incoming.iter().all(|p| self.target(addons_folder, p).is_some_and(|f| !grant.covers(&f))) && self.shared.outstanding() == 0;
+        let batch_done = idle && std::mem::take(&mut s.wrote);
+        Pumped { outcomes, batch_done, idle }
+    }
+
+    /// Writes everything that is covered and waits, and waits for the writer to finish it: [`Propose::pump`] until it is idle, then a scan of
+    /// the vault, as the window does in the background. For tests, which have no frames (DEV-041); it does not sleep, it waits for the writer.
+    #[cfg(test)]
+    pub fn apply(&self, vault: &mut Vault, addons_folder: &str) -> Vec<Outcome> {
+        let mut out = Vec::new();
+        loop {
+            let pumped = self.pump(vault, addons_folder);
+            out.extend(pumped.outcomes);
+            if pumped.idle {
+                break;
+            }
+            self.wait_for_writer(Duration::from_secs(120));
+        }
+        if !out.is_empty() {
+            vault.rescan();
         }
         out
     }
 
-    /// The folder of a family's notes for an account (vault-relative): below the account's own folder, shared by the accounts, or below
-    /// the account's folder (EXT-111), checked against the grant (a layout proposal names no free subfolder, ZAM-045) and on the resolved path
-    /// (ADDON-006); a folder that fails refuses the writes of that family and names the setting.
-    fn family_folder(&self, vault: &Vault, addons_folder: &str, grant: &Grant, layout: &NoteLayout, account: &str) -> Result<PathBuf, String> {
-        let typed = self.folders.family(layout, account);
-        // a folder that lies inside or holds the folder of another add-on or a core source is refused at every use (EXT-120)
-        if let Some(why) = self.folders.overlap(layout, account) {
-            return Err(why);
-        }
-        let setting = collide::setting_of(layout);
-        let folder = addon_path(&vault.root, addons_folder, &setting, &typed).map(|p| p.into_path_buf()).map_err(|e| e.to_string())?;
-        // the grant is checked against the resolved folder (EXT-120)
-        if !grant.covers(&crate::vault::rel_to_string(&folder)) {
-            return Err("the person has not allowed this add-on to write there".into());
-        }
-        Ok(folder)
+    /// Waits until the writer has finished a note or has nothing to write (tests only): it panics after `limit`.
+    #[cfg(test)]
+    pub fn wait_for_writer(&self, limit: Duration) {
+        self.shared.wait_for_progress(limit);
     }
 
-    /// The folders (absolute) of the other families that lie below `layout`'s: the scan of this family leaves them out (EXT-111).
-    fn skipped(&self, vault: &Vault, addons_folder: &str, support: &LayoutSupport, layout: &NoteLayout, account: &str) -> Vec<PathBuf> {
-        let others = self.folders.others(layout, &support.families, account);
-        others.iter().filter_map(|f| addon_path(&vault.root, addons_folder, "Family folder", f).ok()).map(|p| vault.root.join(p.into_path_buf())).collect()
+    /// The writer makes its indexes again for the next note, as after a pause (a test of EXT-118).
+    #[cfg(test)]
+    pub fn expire_indexes(&self) {
+        self.shared.expire_indexes();
     }
 
-    /// The index of a family's notes for an account: scanned the first time this batch needs it.
-    /// `skip` says the folders of the other families when the scan is made.
-    fn index_of<'a>(indexes: &'a mut HashMap<(PathBuf, String), Index>, root: &Path, layout: &NoteLayout, folder: &Path, skip: impl FnOnce() -> Vec<PathBuf>) -> &'a mut Index {
-        indexes.entry((folder.to_path_buf(), layout.family_name().to_string())).or_insert_with(|| Index::scan(&root.join(folder), layout, &skip()))
+    /// How often the writer scanned a family folder (a test of EXT-118).
+    #[cfg(test)]
+    pub fn scans(&self) -> usize {
+        self.shared.scans()
     }
 
-    /// The proposal with its links made text or wiki links by the notes of the families as they are now, the notes written earlier in this
-    /// batch included (EXT-113); a link whose family folder fails the check is text.
-    fn with_links(&self, vault: &Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, parts: &LayoutProposal, indexes: &mut HashMap<(PathBuf, String), Index>) -> LayoutProposal {
-        let Some(support) = &self.layout else { return parts.clone() };
-        link::resolve(parts, &mut |l| {
-            let layout = support.families.get(l.family.as_deref()).ok()?;
-            let folder = self.family_folder(vault, addons_folder, grant, layout, &p.account).ok()?;
-            let index = Self::index_of(indexes, &vault.root, layout, &folder, || self.skipped(vault, addons_folder, support, layout, &p.account));
-            link::target(&vault.root, layout, index, l)
-        })
-    }
-
-    fn write_layout(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, parts: &LayoutProposal, indexes: &mut HashMap<(PathBuf, String), Index>) -> Outcome {
-        let refused = |why: String| Outcome::Refused { id: p.id.clone(), why };
-        let Some(support) = &self.layout else { return refused("the manifest of this add-on has no note_layout".into()) };
-        let layout = match support.families.get(p.family.as_deref()) {
-            Ok(l) => l,
-            Err(why) => return refused(why),
-        };
-        let folder = match self.family_folder(vault, addons_folder, grant, layout, &p.account) {
-            Ok(a) => a,
-            Err(why) => return refused(why),
-        };
-        let linked;
-        let parts = if link::has_links(parts) {
-            linked = self.with_links(vault, addons_folder, grant, p, parts, indexes);
-            &linked
-        } else {
-            parts
-        };
-        let index = Self::index_of(indexes, &vault.root, layout, &folder, || self.skipped(vault, addons_folder, support, layout, &p.account));
-        let item = layout_check::is_part(layout, parts).then_some((p.account.as_str(), p.id.as_str()));
-        let ctx = layout_write::Ctx { layout, account: &folder, fetch: support.fetch.as_deref(), max_file_bytes: support.max_file_bytes, item };
-        match layout_write::write(vault, &ctx, index, parts) {
-            Ok(w) => Outcome::Layout { account: p.account.clone(), family: layout.family_name().to_string(), id: p.id.clone(), path: w.path, change: w.change, conflicts: w.conflicts, files_skipped: w.files_skipped },
-            Err(why) => refused(why),
+    /// One whole note, written here (EXT-057): a replacement of the note the same id made before, or a new note by the import pipeline.
+    fn write_whole(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose) -> Outcome {
+        let key = format!("{}\u{1f}{}", p.account, p.id);
+        let known = lock(&self.state).written.get(&key).cloned();
+        match self.write(vault, addons_folder, grant, p, known) {
+            Ok((path, replaced)) => {
+                lock(&self.state).written.insert(key, path.clone());
+                Outcome::Written { id: p.id.clone(), path, replaced }
+            }
+            Err(why) => Outcome::Refused { id: p.id.clone(), why },
         }
     }
 
@@ -431,6 +516,7 @@ impl Propose {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::addons::layout_note::collide;
     use crate::extension::services::testkit::{answer, host, invoke};
     use crate::extension::services::Dispatch;
     use serde_json::json;
@@ -1043,6 +1129,8 @@ mod tests {
         // two notes with the identity: no link, the label as text
         std::fs::create_dir_all(dir.join("addons/Zammad-Kontakte/Copy")).unwrap();
         std::fs::copy(dir.join(&notes[1].2), dir.join("addons/Zammad-Kontakte/Copy/Julia twin.md")).unwrap();
+        // (the writer keeps its indexes across batches, EXT-118: a note the person added is seen after a pause, which the test stands in for)
+        propose.expire_indexes();
         propose.propose(&ticket_with(Some(julia()), vec![])).unwrap();
         propose.apply(&mut v, "addons");
         assert!(std::fs::read_to_string(dir.join(&notes[0].2)).unwrap().contains("customer: Julia Agent\n"), "a link to the wrong note is worse than text");

@@ -197,6 +197,12 @@ pub struct AddonsApp {
     consent_declined: BTreeSet<String>,
     /// The folders the installed add-ons and the core sources write into, as the settings name them now (EXT-120).
     claims: claims::Claims,
+    /// The entries of the busy list for the notes an add-on's writer is writing, by add-on (EXT-118).
+    writing: BTreeMap<String, crate::busy::Task>,
+    /// Notes were written and nothing covered waits any more: the window scans the vault in the background (EXT-118).
+    batch_done: bool,
+    /// Something the grants cover waits to be written or taken (EXT-118).
+    pending: bool,
 }
 
 impl AddonsApp {
@@ -217,6 +223,9 @@ impl AddonsApp {
             horizons: BTreeMap::new(),
             consent_declined: BTreeSet::new(),
             claims: claims::Claims::default(),
+            writing: BTreeMap::new(),
+            batch_done: false,
+            pending: false,
         }
     }
 

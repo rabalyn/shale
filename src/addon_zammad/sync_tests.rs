@@ -197,11 +197,11 @@ fn ext_033_the_first_proposal_without_a_grant_is_held_and_asked_about_and_allow_
     // Not now: it is not asked again in this run, and still nothing is written
     rig.app.decline_consent("zammad");
     assert!(rig.app.consent_asks(&rig.grants, &rig.addons).is_empty());
-    rig.written = rig.app.apply_proposals(&mut rig.vault, &rig.grants).into_iter().map(|(_, o)| o).collect();
+    rig.written = rig.app.settle_proposals(&mut rig.vault, &rig.grants).into_iter().map(|(_, o)| o).collect();
     assert!(rig.files().is_empty());
     // Allow: the grant is stored for the vault and the notes that were held are written on the next frame
     assert!(allow(&mut rig.grants, "zammad", &asks[0].folders) && !allow(&mut rig.grants, "zammad", &asks[0].folders), "a grant that is there is not made again");
-    rig.written = rig.app.apply_proposals(&mut rig.vault, &rig.grants).into_iter().map(|(_, o)| o).collect();
+    rig.written = rig.app.settle_proposals(&mut rig.vault, &rig.grants).into_iter().map(|(_, o)| o).collect();
     assert_eq!(rig.files().len(), 2, "{:?}", rig.files());
     assert!(rig.app.consent_asks(&rig.grants, &rig.addons).is_empty(), "a grant ends the question");
 }

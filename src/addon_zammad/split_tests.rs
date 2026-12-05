@@ -43,10 +43,10 @@ fn ext_096_the_parts_of_a_big_note_written_one_after_the_other_are_the_note_writ
     let Outcome::Layout { path, change: Change::New, .. } = &out[0] else { panic!("the first part makes the note: {out:?}") };
     assert!(out[1..].iter().all(|o| matches!(o, Outcome::Layout { change: Change::Changed, .. })), "a part after the first changes the note: {out:?}");
     // the whole note at once
-    let mut vb = Vault::open(&b).unwrap();
+    let vb = Vault::open(&b).unwrap();
     let layout = zammad_layout();
-    let ctx = Ctx { layout: &layout, account: Path::new("addons/Zammad"), fetch: None, max_file_bytes: 1000, item: None };
-    let written = layout_write::write(&mut vb, &ctx, &mut Index::default(), &whole).unwrap();
+    let ctx = Ctx { layout: &layout, account: Path::new("addons/Zammad"), fetch: None, max_file_bytes: 1000, item: None, rescan: None };
+    let written = layout_write::write(&vb.root, &ctx, &mut Index::default(), &whole).unwrap();
     assert_eq!(&written.path, path, "the same name and place");
     let (text_a, text_b) = (std::fs::read_to_string(a.join(path)).unwrap(), std::fs::read_to_string(b.join(&written.path)).unwrap());
     assert!(text_a.contains("articles: 5\nzammad-queries: [a, b]\nzammad-updated-at: 2026-10-20T09:30:00.000Z\n"), "the front matter is in the order of the whole note");

@@ -334,7 +334,7 @@ impl EnvRig {
             done = self.app.poll_syncs().pop();
             done.is_some()
         });
-        self.app.apply_proposals(&mut self.vault, &self.grants);
+        self.app.settle_proposals(&mut self.vault, &self.grants);
         done.unwrap()
     }
 
