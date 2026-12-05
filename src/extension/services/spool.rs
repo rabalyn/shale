@@ -69,7 +69,7 @@ impl Spool {
             if handle.size > max {
                 return Err(io_err(format!("the blob is {} bytes, more than the cap of {max}", handle.size)));
             }
-            let bytes = std::fs::read(&abs)?;
+            let bytes = crate::fsutil::read(&abs)?;
             if bytes.len() as u64 != handle.size || crate::digest::sha256_hex(&bytes) != handle.sha256 {
                 return Err(io_err("the blob is not what its handle says"));
             }
@@ -84,7 +84,7 @@ impl Spool {
     pub fn read_range(&self, handle: &BlobHandle, offset: u64, max: usize) -> io::Result<Vec<u8>> {
         use std::io::{Read, Seek, SeekFrom};
         let abs = self.abs(handle)?;
-        let mut file = std::fs::File::open(abs)?;
+        let mut file = crate::fsutil::open_read(abs)?;
         if file.metadata()?.len() != handle.size || offset > handle.size {
             return Err(io_err("the blob is not what its handle says"));
         }

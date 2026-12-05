@@ -22,7 +22,7 @@ const NOT_A_BUTTON: &[(&str, &str)] = &[
 ];
 
 /// Label sites that stay a raw `Label::new(…).sense(Sense::click())`, with the reason.
-const RAW_CLICKABLE_LABELS: &[(&str, &str)] = &[("src/social/feed_ui.rs", "a post's text: only its links, hashtags and mentions are clickable, and the pointing hand shows over those; the rest is text to select")];
+const RAW_CLICKABLE_LABELS: &[(&str, &str)] = &[("src/ui_text.rs", "a rich text (a chat message, a post): only its links, hashtags and mentions are clickable, and the pointing hand shows over those; the rest is text to select")];
 
 struct W {
     app: ShaleApp,

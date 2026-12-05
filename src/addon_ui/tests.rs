@@ -3,6 +3,8 @@
 //! index that was written before the window started. Each test takes an add-on id of its own: what a wired add-on registers is kept
 //! by its id for the whole run, and the tests of a process run side by side (DEV-052).
 
+#![cfg(test)]
+
 use super::register::{Facets, Registered, OPEN, PANEL, SIGN_IN};
 use super::sign_in::open_dialog;
 use super::view::{open_action, ViewRef};

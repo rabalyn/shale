@@ -19,6 +19,7 @@ macro_rules! both {
             #[test]
             #[ignore = "needs tests/zammad-env/zammad-env.sh up"]
             fn in_process() {
+                crate::env_lock::hold(); // the machine-wide lock of the podman stacks (DEV-034); the case's `Zammad::start` asks again, which is free
                 $case(Mode::InProcess);
             }
 
@@ -27,6 +28,7 @@ macro_rules! both {
             #[test]
             #[ignore = "needs tests/zammad-env/zammad-env.sh up and cargo build -p shale-addon-zammad"]
             fn in_the_sandbox() {
+                crate::env_lock::hold(); // see `in_process`
                 $case(Mode::Sandbox);
             }
         }

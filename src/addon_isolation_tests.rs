@@ -26,7 +26,7 @@ const ADDONS: &[(&str, &[&str])] = &[
     ("mail", &["mail"]),
     ("caldav", &["calendar::dav", "calendar::dav_status_tests", "calendar::passwords", "calendar::env_tests"]),
     ("social", &["social"]),
-    ("zammad", &["zammad"]),
+    ("zammad", &["addon_zammad"]),
     ("paperless", &["dms"]),
     ("git-sync", &["gitsync"]),
     ("site-publish", &["site_export"]),
@@ -157,7 +157,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 // spec: EXT-075
 #[test]
 fn ext_075_the_scanner_finds_a_use_of_another_add_on_in_every_form() {
-    let fixture = "use crate::mail::ui::full_date;\nuse crate::{social::feed_ui, chat::{archive, view}};\nlet x = crate::calendar::dav::parse(a);\n// crate::zammad::x in a comment\nuse crate::calendar::ics;\nuse crate::time;\nuse crate::chat::state;\n";
+    let fixture = "use crate::mail::ui::full_date;\nuse crate::{social::feed_ui, chat::{archive, view}};\nlet x = crate::calendar::dav::parse(a);\n// crate::addon_zammad::x in a comment\nuse crate::calendar::ics;\nuse crate::time;\nuse crate::chat::state;\n";
     let found = cross_uses("social/note.rs", fixture);
     assert_eq!(
         found,
@@ -225,13 +225,13 @@ fn core_git_uses(rel: &str, text: &str) -> Vec<String> {
 // spec: EXT-093, EXT-071
 #[test]
 fn ext_093_the_scanner_finds_the_git_service_naming_an_add_on_and_site_publish_naming_git_sync() {
-    let fixture = "use crate::chat::archive::notes::kind_of;\nuse crate::{zammad::account, history::Reason};\nlet p = crate::gitsync::wizard::CONNECT;\nuse crate::git::history;\nuse crate::registry;\n// crate::mail::x in a comment\n";
+    let fixture = "use crate::chat::archive::notes::kind_of;\nuse crate::{addon_zammad::account, history::Reason};\nlet p = crate::gitsync::wizard::CONNECT;\nuse crate::git::history;\nuse crate::registry;\n// crate::mail::x in a comment\n";
     assert_eq!(
         core_git_uses("git/purge.rs", fixture),
         [
             "git/purge.rs: the core git service uses the add-on git-sync: crate::gitsync::wizard::CONNECT",
             "git/purge.rs: the core git service uses the add-on matrix-chat: crate::chat::archive::notes::kind_of",
-            "git/purge.rs: the core git service uses the add-on zammad: crate::zammad::account",
+            "git/purge.rs: the core git service uses the add-on zammad: crate::addon_zammad::account",
         ]
     );
     assert!(core_git_uses("git.rs", "use crate::mail::db;\n").len() == 1, "the file of the module is checked too");

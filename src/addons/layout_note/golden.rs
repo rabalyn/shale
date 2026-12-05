@@ -2,6 +2,8 @@
 //! are byte for byte those of the built-in Zammad). A case calls [`check`] once for each note it renders; the file is
 //! `golden/<test name>-<n>.md`, `n` counting the calls of the test. The files were made from the renderer of `src/zammad/note.rs` and `people.rs` before they were deleted.
 
+#![cfg(test)]
+
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 

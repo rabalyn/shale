@@ -364,7 +364,7 @@ pub fn keep_failed_log(folder: &Path, work: &Path, main_tex: &str) {
         return;
     }
     let to = folder.join(format!("{}-{}-{stem}.log", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
-    let _ = std::fs::copy(work.join(format!("{stem}.log")), to);
+    let _ = crate::fsutil::copy_new(&work.join(format!("{stem}.log")), &to);
 }
 
 /// Compile `main_tex` (a file in `work`) to a PDF: LuaLaTeX, biber when the run made a `.bcf`,

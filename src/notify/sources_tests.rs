@@ -212,7 +212,7 @@ fn ext_014_an_urgent_notification_is_not_held_for_the_quiet_time_of_its_source()
     n.post_with(item("second"), false, false);
     assert_eq!(n.entries().count(), 1, "the second waits for the quiet time");
     n.post_with(item("urgent"), false, true);
-    assert_eq!(n.entries().map(|e| e.title.clone().unwrap()).collect::<Vec<_>>(), ["first", "urgent"], "an urgent one does not wait");
+    assert_eq!(n.entries().map(|e| e.title.clone().unwrap()).collect::<Vec<_>>(), ["urgent", "first"], "an urgent one does not wait (the entries are newest first, NOTIF-026)");
     n.policy.extensions.insert("livetwo/items".into(), serde_json::json!({"enabled": false}));
     n.post_with(item("off"), false, true);
     assert_eq!(n.entries().count(), 2, "the policy's switch still decides");

@@ -1026,8 +1026,9 @@ mod tests {
         assert_eq!(Kind::all().map(|k| k.source().prefix).collect::<String>(), "fmsc");
     }
 
+    /// A source of an add-on as the app registers one: its settings word is its key (`SearchSource::word`).
     fn extra(addon: &str, name: &'static str, group: &'static str, prefix: char) -> SearchSource {
-        SearchSource { key: Key::new(addon, name).unwrap(), group, word: name, prefix, prefix_setting: None, gate: Gate::Always, how: Searches::Text { fields: &[], run: |_, _| None } }
+        SearchSource { key: Key::new(addon, name).unwrap(), group, word: Box::leak(format!("{addon}/{name}").into_boxed_str()), prefix, prefix_setting: None, gate: Gate::Always, how: Searches::Text { fields: &[], run: |_, _| None } }
     }
 
     // spec: EXT-044
