@@ -75,7 +75,7 @@ impl Existing {
             }
         }
         let values = markdown::front_matter_values(text);
-        let hash = values.iter().find(|(k, _)| k.eq_ignore_ascii_case(&layout.hash_key)).and_then(|(_, v)| v.first().cloned());
+        let hash = layout.hash().and_then(|h| values.iter().find(|(k, _)| k.eq_ignore_ascii_case(h)).and_then(|(_, v)| v.first().cloned()));
         let body = &all[n.min(all.len())..];
         let (head, title, rest): (Vec<String>, String, &[&str]) = match body.iter().position(|l| l.starts_with("# ")) {
             Some(t) => (body[..t].iter().map(|s| (*s).to_string()).collect(), body[t].to_string(), &body[t + 1..]),
@@ -84,7 +84,8 @@ impl Existing {
         // sections: from a section heading to the next one or to the person's heading
         let fence = layout.fence();
         let person = layout.person_heading.trim_end();
-        let first = (0..rest.len()).find(|&i| is_section_heading(rest, i, &fence).is_some());
+        // (a family with no owned sections has none to find, whatever the person typed)
+        let first = layout.has_sections().then(|| (0..rest.len()).find(|&i| is_section_heading(rest, i, &fence).is_some())).flatten();
         let my = rest.iter().position(|l| l.trim_end() == person);
         let (intro_end, owned_end) = match (first, my) {
             (Some(f), Some(m)) if m > f => (f, m),

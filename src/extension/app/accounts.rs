@@ -68,13 +68,19 @@ impl AddonsApp {
         self.env.installer.manifest(id)
     }
 
-    /// Why the note layout of add-on `id` collides with the one of another installed add-on, or none (EXT-095): the host's check of a
-    /// declaration against the others, made when an add-on is to be started.
+    /// Why the note layouts of add-on `id` cannot be used, or none: a family of an address book that owns a key of the matching (EXT-114),
+    /// two of its families that cannot live together (EXT-111), or a family that collides with one of another installed add-on (EXT-095,
+    /// EXT-111, for every pair of families, one of each). The host's check of a declaration, made when an add-on is to be started.
     pub fn layout_collision(&self, id: &str) -> Option<String> {
-        let own = self.env.installer.manifest(id)?.note_layout?;
+        use crate::addons::layout_note::{check, collide};
+        let manifest = self.env.installer.manifest(id)?;
+        let own: Vec<_> = manifest.layouts().into_iter().cloned().collect();
+        if let Some(why) = own.iter().find_map(|l| check::check_declaration(l).err()).or_else(|| collide::within_all(&own)) {
+            return Some(format!("its note layouts cannot be used: {why}"));
+        }
         self.installed().into_iter().filter(|s| s.id != id).find_map(|s| {
-            let other = self.env.installer.manifest(&s.id)?.note_layout?;
-            crate::addons::layout_note::collide::collision(&own, &other).map(|why| format!("its note layout collides with the one of {}: {why}", name_of(&s.id)))
+            let other = self.env.installer.manifest(&s.id)?;
+            collide::between(&own, other.layouts()).map(|why| format!("its note layout collides with the one of {}: {why}", name_of(&s.id)))
         })
     }
 
@@ -82,6 +88,8 @@ impl AddonsApp {
     /// when the accounts in `addons` (the settings file's table) are not the ones it was told last.
     pub fn sync_accounts(&mut self, addons: &Map<String, Value>) {
         for (id, running) in &mut self.hosts {
+            // (the folders of the families are a table of their own: a rename must reach the services whatever the accounts say)
+            running.services.set_family_folders(crate::extension::services::folders::chosen(addons, id));
             let table = addons.get(id).and_then(|t| t.get(model::KEY));
             if running.registered.as_ref().map(Option::as_ref) == Some(table) {
                 continue;

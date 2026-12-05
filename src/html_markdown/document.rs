@@ -38,8 +38,8 @@ pub struct Body {
     pub used: Vec<usize>,
 }
 
-/// A section body as Markdown, by its kind: `html` is converted, `text` keeps its own `>` lines, `markdown` is kept as
-/// it is (line ends normalised).
+/// A section body as Markdown, by its kind: `html` is converted (and escaped by the converter), `text` keeps its own `>` lines, `markdown`
+/// is kept as it is (line ends normalised); `text` and `markdown` are made inert like any text of a stranger (EXT-116, SEC-041).
 pub fn body_to_markdown(body: &str, kind: &BodyKind, inline: &[Inline]) -> Body {
     match kind {
         BodyKind::Html => html_to_markdown(body, inline),
@@ -48,10 +48,11 @@ pub fn body_to_markdown(body: &str, kind: &BodyKind, inline: &[Inline]) -> Body 
     }
 }
 
-/// A Markdown body: line ends normalised, the blank lines around it dropped, the rest as the author wrote it.
+/// A Markdown body: line ends normalised, the blank lines around it dropped, the rest as the author wrote it, made inert
+/// (`remote_text::neutralise`, EXT-116): no `[[`, `![[` or `file:` address of it becomes a link or an embed.
 fn markdown_text(text: &str) -> String {
     let normal = text.replace("\r\n", "\n").replace('\r', "\n").replace('\0', "");
-    normal.trim_matches('\n').trim_end().to_string()
+    crate::remote_text::neutralise(normal.trim_matches('\n').trim_end())
 }
 
 /// The file an `src` names, as an index of `inline`: `cid:<content-id>` (percent-encoded or not), or an address that ends
@@ -86,7 +87,8 @@ fn percent_decode(s: &str) -> String {
 }
 
 /// A plain-text body: line ends are normalised and trailing spaces dropped; the author's own `>`
-/// lines stay as they are (not doubled, not escaped).
+/// lines stay as they are (not doubled, not escaped). The text is made inert like any remote text
+/// (`remote_text::neutralise`, EXT-116, SEC-041): `[[`, `![[`, `file:` addresses and raw HTML stay text.
 pub fn text_to_markdown(text: &str) -> String {
     let normal = text.replace("\r\n", "\n").replace('\r', "\n").replace('\0', "");
     let mut lines: Vec<&str> = normal.split('\n').map(str::trim_end).collect();
@@ -94,7 +96,7 @@ pub fn text_to_markdown(text: &str) -> String {
         lines.pop();
     }
     let first = lines.iter().position(|l| !l.is_empty()).unwrap_or(lines.len());
-    lines[first..].join("\n")
+    crate::remote_text::neutralise(&lines[first..].join("\n"))
 }
 
 /// The lines written so far: (quote level, text); an empty text is a blank line.

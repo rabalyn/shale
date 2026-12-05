@@ -1,6 +1,6 @@
-//! Finding the note of an item and naming a new one (EXT-099, ZAM-050, ADDON-010, ADDON-012, ADDON-013, ADDON-026):
+//! Finding the note of an item and naming a new one (EXT-099, EXT-111, ZAM-050, ADDON-010, ADDON-012, ADDON-013, ADDON-026):
 //! the host finds an add-on's note by the identity keys of the layout in the front matter of the files below the
-//! account's folder (the `data/` folder apart, a conflict copy skipped), so a note that the person renamed or moved there
+//! family's folder (the `data/` folder and the folders of the add-on's other families apart, a conflict copy skipped), so a note that the person renamed or moved there
 //! is still the note, is updated where it is and never moved back. The host keeps no map of written notes: a scan is made
 //! when a batch of proposals is written.
 
@@ -15,9 +15,10 @@ use std::path::{Path, PathBuf};
 /// How deep below the account's folder a note is looked for.
 const MAX_DEPTH: usize = 8;
 
-/// The notes below a folder, the folder of the files (`data/`, ADDON-009) left out at the top; the folders are read in
-/// name order. A link to a folder is not followed: the walk stays inside the folder.
-pub fn notes_below(dir: &Path, top: bool, depth: usize, out: &mut Vec<PathBuf>) {
+/// The notes below a folder, the folder of the files (`data/`, ADDON-009) left out at the top and the folders in `skip` (the folders of the
+/// add-on's other families, EXT-111) at any depth; the folders are read in name order. A link to a folder is not followed: the walk stays
+/// inside the folder.
+pub fn notes_below(dir: &Path, top: bool, depth: usize, skip: &[PathBuf], out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
     entries.sort();
@@ -25,8 +26,8 @@ pub fn notes_below(dir: &Path, top: bool, depth: usize, out: &mut Vec<PathBuf>) 
         let Ok(meta) = std::fs::symlink_metadata(&p) else { continue };
         if meta.is_dir() {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            if depth < MAX_DEPTH && !(top && name == layout::DATA_DIR) {
-                notes_below(&p, false, depth + 1, out);
+            if depth < MAX_DEPTH && !(top && name == layout::DATA_DIR) && !skip.contains(&p) {
+                notes_below(&p, false, depth + 1, skip, out);
             }
         } else if meta.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
             out.push(p);
@@ -83,36 +84,50 @@ pub fn identity_of_ids(layout: &NoteLayout, account: &str, id: &str) -> Option<V
     }
 }
 
-/// The notes of an account by their identity.
+/// The notes of a family by their identity.
 #[derive(Debug, Default)]
 pub struct Index {
-    by_identity: HashMap<Vec<String>, PathBuf>,
+    /// Every note of an identity, in path order: the first is the note of the item, and an identity with more than one is no target of a link
+    /// (EXT-113).
+    by_identity: HashMap<Vec<String>, Vec<PathBuf>>,
 }
 
 impl Index {
-    /// Scan the notes below `dir` (absolute); of two notes with the same identity the first by path is the note.
-    pub fn scan(dir: &Path, layout: &NoteLayout) -> Index {
+    /// Scan the notes of the family below `dir` (absolute), the folders `skip` apart (EXT-111); of two notes with the same identity the first
+    /// by path is the note.
+    pub fn scan(dir: &Path, layout: &NoteLayout, skip: &[PathBuf]) -> Index {
         let mut files = Vec::new();
-        notes_below(dir, true, 0, &mut files);
-        let mut by_identity = HashMap::new();
+        notes_below(dir, true, 0, skip, &mut files);
+        let mut by_identity: HashMap<Vec<String>, Vec<PathBuf>> = HashMap::new();
         for p in files {
             if is_conflict_copy(&p) {
                 continue;
             }
             if let Some(id) = read_front(&p).and_then(|v| identity_of(layout, &v)) {
-                by_identity.entry(id).or_insert(p);
+                by_identity.entry(id).or_default().push(p);
             }
         }
         Index { by_identity }
     }
 
     pub fn get(&self, identity: &[String]) -> Option<&PathBuf> {
-        self.by_identity.get(identity)
+        self.by_identity.get(identity).and_then(|v| v.first())
     }
 
-    /// A note written in this batch.
+    /// The note of an identity when exactly one note has it (EXT-113): none for no note and for two or more.
+    pub fn only(&self, identity: &[String]) -> Option<&PathBuf> {
+        match self.by_identity.get(identity).map(Vec::as_slice) {
+            Some([one]) => Some(one),
+            _ => None,
+        }
+    }
+
+    /// A note written in this batch: it is the note of its identity from now on, and the one other notes of it that were there stay known.
     pub fn insert(&mut self, identity: Vec<String>, path: PathBuf) {
-        self.by_identity.insert(identity, path);
+        let notes = self.by_identity.entry(identity).or_default();
+        if !notes.contains(&path) {
+            notes.push(path);
+        }
     }
 }
 
@@ -206,4 +221,52 @@ pub fn files_dir(root: &Path, account: &Path, month: Month, value: Option<&str>,
     };
     let rel = crate::vault::rel_to_string(&rel);
     (root.join(&rel), rel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::addons::layout_note::{contact_layout, zammad_layout};
+
+    fn note(root: &Path, rel: &str, front: &str) {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, format!("---\n{front}---\n# t\n")).unwrap();
+    }
+
+    fn key(account: &str, id: &str) -> Vec<String> {
+        vec![account.to_string(), id.to_string()]
+    }
+
+    // spec: EXT-111
+    #[test]
+    fn ext_111_the_scan_of_a_family_skips_data_and_the_folders_of_the_other_families() {
+        let dir = test_dir::TestDir::new("ext-111-scan");
+        let ticket = "type: zammad-ticket\nzammad-account: Work\nzammad-id: 1\n";
+        let contact = "type: zammad-contact\nzammad-account: Work\nzammad-user-id: 7\n";
+        note(&dir, "addons/Zammad/2026/10/ticket.md", ticket);
+        note(&dir, "addons/Zammad/data/2026/10/hidden.md", &ticket.replace("id: 1", "id: 2"));
+        // a family in a subfolder of the account's folder: its notes are never read as tickets
+        note(&dir, "addons/Zammad/People/2026/12/julia.md", contact);
+        note(&dir, "addons/Zammad/People/2026/12/odd.md", &ticket.replace("id: 1", "id: 3"));
+        let account = dir.join("addons/Zammad");
+        let skip = vec![account.join("People")];
+        let tickets = Index::scan(&account, &zammad_layout(), &skip);
+        assert!(tickets.get(&key("Work", "1")).is_some());
+        assert!(tickets.get(&key("Work", "2")).is_none(), "the folder of the files is skipped");
+        assert!(tickets.get(&key("Work", "3")).is_none(), "the folder of the other family is skipped");
+        let all = Index::scan(&account, &zammad_layout(), &[]);
+        assert!(all.get(&key("Work", "3")).is_some(), "without the skip the odd note of the subfolder is read as a ticket");
+        let mut sub = contact_layout();
+        sub.folder = None;
+        sub.subfolder = Some("People".into());
+        let contacts = Index::scan(&account.join("People"), &sub, &[]);
+        assert!(contacts.get(&key("Work", "7")).is_some(), "the family is found below its own folder");
+        // two notes with an identity: the first by path is the note, and none is a link target
+        note(&dir, "addons/Zammad/Archive/dup.md", ticket);
+        let twice = Index::scan(&account, &zammad_layout(), &skip);
+        let name = |i: &Index| i.get(&key("Work", "1")).map(|p| p.file_name().unwrap().to_string_lossy().into_owned());
+        assert_eq!(name(&twice).as_deref(), Some("ticket.md"), "2026 comes before Archive: the first by path");
+        assert!(twice.only(&key("Work", "1")).is_none() && tickets.only(&key("Work", "1")).is_some());
+    }
 }

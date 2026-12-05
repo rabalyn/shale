@@ -54,6 +54,20 @@ fn zam_024_a_plain_text_body_keeps_its_quote_lines() {
     assert_eq!(body_to_markdown("\r\n\r\n**bold**  \r\n> q\r\n\r\n", &BodyKind::Markdown, &[]).text, "**bold**  \n> q");
 }
 
+// spec: EXT-116, SEC-041
+#[test]
+fn ext_116_sec_041_a_text_body_is_neutralised() {
+    let text = "see [[Private note]] and ![[@Library/a.png]]\r\n<img src=x onerror=y> file:///etc/passwd\r\n> a quote [[x]]\r\n";
+    let got = text_to_markdown(text);
+    assert_eq!(got, "see \\[[Private note]] and !\\[[@Library/a.png]]\n\\<img src=x onerror=y> file\\:///etc/passwd\n> a quote \\[[x]]");
+    assert_eq!(body_to_markdown(text, &BodyKind::Text, &[]).text, got);
+    // the same for a Markdown body, and a text that holds nothing of it is the bytes it was
+    assert_eq!(body_to_markdown("[[x]] ![[y]]\n", &BodyKind::Markdown, &[]).text, "\\[[x]] !\\[[y]]");
+    assert_eq!(text_to_markdown("a < b, a plain line\n\n"), "a < b, a plain line");
+    // converting twice changes nothing
+    assert_eq!(text_to_markdown(&got), got);
+}
+
 // spec: EXT-100, ZAM-024
 #[test]
 fn zam_024_a_quote_marker_the_author_typed_is_not_a_second_quote_level() {

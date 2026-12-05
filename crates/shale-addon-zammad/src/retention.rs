@@ -136,7 +136,7 @@ pub fn prune(host: &mut dyn Host, dir: &Path, job: &Prune) -> Result<Pruned, Str
                 match known {
                     Ok(k) => {
                         let (text, replace_pairs) = anonymized(&k, &salt, &date);
-                        VaultRetire { account: job.account.to_string(), id: key.clone(), mode: RetireMode::Replace, text: Some(text), replace_pairs }
+                        VaultRetire { account: job.account.to_string(), id: key.clone(), family: None, mode: RetireMode::Replace, text: Some(text), replace_pairs }
                     }
                     Err(e) => {
                         fail(&mut out, format!("Ticket {}: {e}", c.id));
@@ -144,7 +144,7 @@ pub fn prune(host: &mut dyn Host, dir: &Path, job: &Prune) -> Result<Pruned, Str
                     }
                 }
             }
-            _ => VaultRetire { account: job.account.to_string(), id: key.clone(), mode: RetireMode::Trash, text: None, replace_pairs: vec![] },
+            _ => VaultRetire { account: job.account.to_string(), id: key.clone(), family: None, mode: RetireMode::Trash, text: None, replace_pairs: vec![] },
         };
         match request::<VaultRetired>(host, methods::VAULT_RETIRE, &params) {
             Ok(done) => {

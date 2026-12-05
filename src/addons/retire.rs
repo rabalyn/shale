@@ -7,6 +7,7 @@
 //! `addons/shared.rs` are the only code that moves or trashes a file of a source (ZAM-122, ADDON-034).
 
 use super::layout_note::find::{self, Index};
+use super::layout_note::link;
 use super::layout_note::merge::{merge, Options};
 use super::layout_note::parse::Existing;
 use super::layout_note::section::Resolved;
@@ -26,8 +27,11 @@ pub struct Retirer {
     root: PathBuf,
     /// The vault's addons folder setting; the folder of the add-on is checked against it each time (ADDON-006).
     addons_typed: String,
-    /// The add-on's folder below the addons folder, as the person named it (EXT-038).
+    /// The folder of the family's notes below the addons folder, as the person named it (EXT-038, EXT-111).
     folder: String,
+    /// The folders of the add-on's other families for this account, as typed: the scan of this family leaves them out (EXT-111) and the
+    /// links to their notes go with a replaced note (EXT-117).
+    others: Vec<String>,
     layout: NoteLayout,
     vault: Option<Vault>,
     index: Option<Index>,
@@ -44,7 +48,24 @@ fn millis(t: std::io::Result<std::time::SystemTime>) -> Option<i64> {
 
 impl Retirer {
     pub fn new(root: &Path, addons_typed: &str, folder: &str, layout: NoteLayout) -> Retirer {
-        Retirer { root: root.to_path_buf(), addons_typed: addons_typed.to_string(), folder: folder.to_string(), layout, vault: None, index: None }
+        Retirer { root: root.to_path_buf(), addons_typed: addons_typed.to_string(), folder: folder.to_string(), others: Vec::new(), layout, vault: None, index: None }
+    }
+
+    /// The folders of the other families of the add-on, for the account the next call is about (EXT-111).
+    pub fn set_others(&mut self, others: Vec<String>) {
+        self.others = others;
+    }
+
+    /// The folders of the other families, absolute and checked on the resolved path; one that fails is left out (ADDON-006).
+    fn skipped(&self) -> Vec<PathBuf> {
+        self.others.iter().filter_map(|f| super::path::addon_path(&self.root, &self.addons_typed, "Family folder", f).ok()).map(|p| self.root.join(p.into_path_buf())).collect()
+    }
+
+    /// The folders of every family of the add-on for the account, vault-relative with `/` (the links to notes below them go, EXT-117).
+    fn family_dirs(&self) -> Vec<String> {
+        let own = self.folder_rel().ok();
+        let others = self.others.iter().filter_map(|f| super::path::addon_path(&self.root, &self.addons_typed, "Family folder", f).ok()).map(|p| p.into_path_buf());
+        own.into_iter().chain(others).map(|p| crate::vault::rel_to_string(&p)).collect()
     }
 
     /// The add-on's folder, vault-relative, checked on the resolved path now (ADDON-006).
@@ -75,7 +96,7 @@ impl Retirer {
         if let Some(p) = self.index.as_ref().and_then(|i| i.get(identity)).filter(|p| valid(p)) {
             return Ok(Some(p.clone()));
         }
-        let fresh = Index::scan(&dir, &self.layout);
+        let fresh = Index::scan(&dir, &self.layout, &self.skipped());
         let found = fresh.get(identity).cloned();
         self.index = Some(fresh);
         Ok(found)
@@ -92,7 +113,7 @@ impl Retirer {
     fn list_page(&self, l: &VaultList, page: usize) -> Result<VaultListed, String> {
         let dir = self.root.join(self.folder_rel()?);
         let mut files = Vec::new();
-        find::notes_below(&dir, true, 0, &mut files);
+        find::notes_below(&dir, true, 0, &self.skipped(), &mut files);
         files.sort();
         let account_key = (self.layout.identity_keys.len() >= 2).then(|| self.layout.identity_keys[0].as_str());
         let mut notes: Vec<(String, ListedNote)> = Vec::new();
@@ -190,8 +211,9 @@ impl Retirer {
                 // (read after the move: the rewrite of the links changed the note)
                 let text = crate::fsutil::read_to_string(&note).map_err(|e| format!("could not read {}: {e}", note.display()))?;
                 let mut existing = Existing::parse(&self.layout, &text).ok_or_else(|| format!("{} has no front matter", note.display()))?;
-                anonymize(&self.layout, &mut existing, &r.replace_pairs);
-                let parts = LayoutProposal { files: vec![], too_big: vec![], ..parts.clone() };
+                anonymize(&self.layout, &mut existing, &r.replace_pairs, &self.family_dirs());
+                // (the people the add-on sends as links are their names here: no note of a family is looked for, EXT-117)
+                let parts = LayoutProposal { files: vec![], too_big: vec![], ..link::resolve(parts, &mut |_| None) };
                 let merged = merge(&self.layout, &parts, Some(&existing), &Resolved::default(), &Options { replace: Some(crate::today::today_string()), ..Options::default() });
                 let rel = note.strip_prefix(&self.root).map_err(|_| format!("{} is not in the vault", note.display()))?.to_path_buf();
                 self.vault()?.edit_note(&rel, |_| Some(merged.text.clone())).map_err(|e| format!("could not write {}: {e}", rel.display()))?;
@@ -285,12 +307,13 @@ fn attachment_names(layout: &NoteLayout, e: &Existing) -> BTreeSet<String> {
     names
 }
 
-/// The note as the person left it, without the people (ZAM-048): the pairs are applied to the front matter, the title,
-/// every section, the person's part and the text between, the volatile lines of the blocks (the names of the files) and the
-/// note's own links to files go.
-fn anonymize(layout: &NoteLayout, e: &mut Existing, pairs: &[[String; 2]]) {
+/// The note as the person left it, without the people (ZAM-048): the links to notes of the add-on's families (below `dirs`, EXT-117) become
+/// their labels first, then the pairs are applied to the front matter, the title, every section, the person's part and the text between, the
+/// volatile lines of the blocks (the names of the files) and the note's own links to files go.
+fn anonymize(layout: &NoteLayout, e: &mut Existing, pairs: &[[String; 2]], dirs: &[String]) {
     let names = attachment_names(layout, e);
     let fence = layout.fence();
+    let replace_all = |text: &str, pairs: &[[String; 2]]| replace_all(&link::unlink(text, dirs), pairs);
     let lines = |v: &mut Vec<String>, links: bool| {
         for l in v.iter_mut() {
             let replaced = replace_all(l, pairs);
@@ -341,7 +364,7 @@ mod tests {
         let layout = zammad_layout();
         let note = "---\ntype: zammad-ticket\nzammad-id: 1\ncustomer: Max Mustermann\nrating: Max Mustermann liked it\nzammad-hash: abc\n---\n\n# Max Mustermann has a problem\n\n## 1. Max Mustermann, 2026-10-14 08:00, mail\n\n```zammad-article\nid: 11\nfrom: Max Mustermann <max@kunde.de>\nattachments: [plan.pdf, \"b c.png\"]\n```\n\nHello from max@kunde.de\n\n- [[addons/Zammad/data/2026/10/2026 files/11-plan.pdf]]\n- ![[addons/shared/data/2026/12/abc.png]]\n- [[z_media/2026/10/other.pdf|plan.pdf]]\n- [[Notes/keep.md]]\n\n## My notes\nMax Mustermann called; see [[Max Mustermann]] and ![[addons/Zammad/data/2026/10/2026 files/x.png]]\n";
         let mut e = Existing::parse(&layout, note).unwrap();
-        anonymize(&layout, &mut e, &[pair("Max Mustermann", "Person-1a2b3c"), pair("max@kunde.de", "Person-9f9f9f"), pair("Max", "Person-aaaaaa")]);
+        anonymize(&layout, &mut e, &[pair("Max Mustermann", "Person-1a2b3c"), pair("max@kunde.de", "Person-9f9f9f"), pair("Max", "Person-aaaaaa")], &[]);
         let merged = merge(&layout, &LayoutProposal::default(), Some(&e), &Resolved::default(), &Options { replace: Some("2026-12-04".into()), ..Options::default() }).text;
         assert!(merged.contains("customer: Person-1a2b3c\n") && merged.contains("rating: Person-1a2b3c liked it\n"), "{merged}");
         assert!(merged.contains("from: Person-1a2b3c <Person-9f9f9f>\n") && !merged.contains("attachments:"), "{merged}");
@@ -398,7 +421,7 @@ mod tests {
     }
 
     fn retire(account: &str, id: &str, mode: RetireMode, text: Option<LayoutProposal>, pairs: Vec<[String; 2]>) -> VaultRetire {
-        VaultRetire { account: account.into(), id: id.into(), mode, text, replace_pairs: pairs }
+        VaultRetire { account: account.into(), id: id.into(), family: None, mode, text, replace_pairs: pairs }
     }
 
     /// Whether the vault's trash holds a file with this name.
@@ -419,7 +442,7 @@ mod tests {
         std::fs::copy(w.dir.join(&copy), w.dir.join(copy.with_file_name("Copy (my edit 2026-12-01 1000).md"))).unwrap();
         std::fs::remove_file(w.dir.join(&copy)).unwrap();
         let r = w.retirer();
-        let list = |cursor: Option<String>| r.list_page(&VaultList { account: "Work".into(), cursor }, 2).unwrap();
+        let list = |cursor: Option<String>| r.list_page(&VaultList { account: "Work".into(), family: None, cursor }, 2).unwrap();
         let first = list(None);
         assert_eq!(first.notes.len(), 2);
         let next = first.next.clone().expect("another page follows");
@@ -550,5 +573,71 @@ mod tests {
         let mut ok = w.retirer();
         w.file("addons/Zammad/x.md", b"---\nzammad-account: Work\nzammad-id: 1\n---\n# x\n");
         assert!(ok.retire(&retire("Work", "1", RetireMode::Other("shred".into()), None, vec![])).unwrap_err().contains("not a mode"));
+    }
+
+    // spec: EXT-117, ZAM-048
+    #[test]
+    fn ext_117_replace_turns_every_link_to_a_note_of_a_family_of_the_add_on_into_its_replaced_label_and_no_link_or_path_stays() {
+        let mut w = World::new("unlink");
+        let note = w.add("Work", 7, "Printer of Julia");
+        let abs = w.dir.join(&note);
+        let person = "[[addons/Zammad-Kontakte/2026/12/Julia Agent|Julia Agent]]";
+        let text = std::fs::read_to_string(&abs).unwrap().replace("zammad-hash:", &format!("customer: \"{person}\"\npeople: [\"{person}\", \"[[addons/Zammad-Kontakte/2026/12/Max.md]]\"]\nzammad-hash:"));
+        std::fs::write(&abs, format!("{text}Julia talked to {person} and to [[Notes/Other|my friend]].\n")).unwrap();
+        let mut parts = item(7, "Printer of Person-1");
+        parts.keys = vec![LayoutKey { key: "title".into(), value: KeyValue::Text("Printer of Person-1".into()) }];
+        let mut r = w.retirer();
+        r.set_others(vec!["Zammad-Kontakte".into()]);
+        let pairs = vec![["Julia Agent".to_string(), "Person-1".to_string()], ["Julia".to_string(), "Person-1".to_string()], ["Max".to_string(), "Person-2".to_string()]];
+        assert!(r.retire(&retire("Work", "7", RetireMode::Replace, Some(parts), pairs)).unwrap().found);
+        let after = std::fs::read_to_string(&abs).unwrap();
+        assert!(!after.contains("Zammad-Kontakte") && !after.contains("Julia") && !after.contains("Max"), "no link, no path and no name stays: {after}");
+        assert!(after.contains("customer: \"Person-1\"\n") && after.contains("people: [\"Person-1\", \"Person-2\"]\n"), "{after}");
+        assert!(after.contains("Person-1 talked to Person-1 and to [[Notes/Other|my friend]].\n"), "a link to any other note stays: {after}");
+    }
+
+    // spec: EXT-117
+    #[test]
+    fn ext_117_a_link_to_another_note_stays() {
+        let mut w = World::new("unlink-other");
+        let note = w.add("Work", 8, "Printer");
+        let abs = w.dir.join(&note);
+        let text = std::fs::read_to_string(&abs).unwrap();
+        std::fs::write(&abs, format!("{text}See [[Notes/Max Mustermann|Max Mustermann]] and [[addons/Zammad-Kontakte-old/a|b]] and ![[addons/Zammad-Kontakte/2026/pic.png]].\n")).unwrap();
+        let mut parts = item(8, "Printer");
+        parts.keys = vec![LayoutKey { key: "title".into(), value: KeyValue::Text("Printer".into()) }];
+        let mut r = w.retirer();
+        r.set_others(vec!["Zammad-Kontakte".into()]);
+        assert!(r.retire(&retire("Work", "8", RetireMode::Replace, Some(parts), vec![["Max".to_string(), "Person-2".to_string()]])).unwrap().found);
+        let after = std::fs::read_to_string(&abs).unwrap();
+        assert!(after.contains("See [[Notes/Person-2 Mustermann|Person-2 Mustermann]] and [[addons/Zammad-Kontakte-old/a|b]] and "), "the pairs still apply to the person's own links: {after}");
+    }
+
+    // spec: EXT-112
+    #[test]
+    fn ext_112_a_contact_note_is_trashed_by_family_and_has_no_files_folder() {
+        use crate::addons::layout_note::contact_layout;
+        use crate::addons::layout_note::zammad_fixture::contact_item;
+        let dir = test_dir::TestDir::new("addons-retire-contact");
+        let mut vault = Vault::open(&dir).unwrap();
+        let propose = Propose::with_families("zammad", crate::extension::services::folders::AccountFolders::new("Zammad"), vec![zammad_layout(), contact_layout()], None, 1000).unwrap();
+        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        propose.propose(&serde_json::json!({"account": "Work", "id": "7", "family": "contact", "layout": contact_item(7, "Julia Agent", &["julia@x.org"])})).unwrap();
+        propose.propose(&serde_json::json!({"account": "Work", "id": "7", "layout": item(7, "Printer")})).unwrap();
+        let out = propose.apply(&mut vault, "addons");
+        let [Outcome::Layout { path: contact, family, .. }, Outcome::Layout { path: ticket, .. }] = &out[..] else { panic!("two notes: {out:?}") };
+        assert_eq!((family.as_str(), crate::vault::rel_to_string(contact).as_str()), ("contact", "addons/Zammad-Kontakte/2026/12/Julia Agent.md"));
+        // the id 7 is a user of the family `contact` and a ticket of the main family: the family says which one is retired
+        let mut r = Retirer::new(&dir, "addons", "Zammad-Kontakte", contact_layout());
+        r.set_others(vec!["Zammad".into()]);
+        assert!(r.retire(&VaultRetire { family: Some("contact".into()), ..retire("Work", "7", RetireMode::Trash, None, vec![]) }).unwrap().found);
+        assert!(!dir.join(contact).exists() && dir.join(ticket).exists(), "the ticket of the same number is not touched");
+        assert!(trashed(&dir, "Julia Agent.md"));
+        assert!(!r.retire(&retire("Work", "7", RetireMode::Trash, None, vec![])).unwrap().found, "gone");
+        // a listing of the family names its identity keys, and the scan of the ticket's family skips the contact folder
+        let mut tickets = Retirer::new(&dir, "addons", "Zammad", zammad_layout());
+        tickets.set_others(vec!["Zammad-Kontakte".into()]);
+        let listed = tickets.list(&VaultList { account: "Work".into(), family: None, cursor: None }).unwrap();
+        assert_eq!(listed.notes.len(), 1);
     }
 }

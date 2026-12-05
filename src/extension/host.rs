@@ -4,7 +4,7 @@
 //! writes ours, so a slow or hung extension blocks none of them but its own two. The waker (as in `chat/`) is called
 //! when there is something to read.
 
-use super::check::{admit_features, check, check_hello, Checked, Incoming};
+use super::check::{admit_features, check, check_hello, refusal, Checked, Incoming};
 use super::launch::{Launcher, Link};
 use super::net::NetService;
 use super::services::ServiceHandler;
@@ -605,9 +605,16 @@ impl Supervisor {
     }
 
     fn on_message(&mut self, message: Message, now: Instant) {
+        // (a request that is refused is still answered, with an error value: its sender waits for the answer, EXT-055)
+        let asked = if let Message::Request(r) = &message { Some(r.id.clone()) } else { None };
         let checked = check(message, &lock(&self.shared.accounts));
         match checked {
-            Err(e) => self.drop_message(&e.to_string()),
+            Err(e) => {
+                if let Some(id) = asked {
+                    self.send(Message::err(id, refusal(&e)));
+                }
+                self.drop_message(&e.to_string())
+            }
             Ok(Checked::Response(r)) => {
                 let Id::Number(n) = r.id else { return self.drop_message("an answer with a text id") };
                 if self.ping.is_some_and(|(id, _)| id == n) {

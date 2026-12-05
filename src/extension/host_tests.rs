@@ -81,11 +81,22 @@ struct Script {
     on_invoke: Vec<Message>,
     /// `invoke` ends the source without an answer.
     die_on_invoke: bool,
+    /// The answers the host sent to the source's own requests.
+    heard: Arc<std::sync::Mutex<Vec<shale_source_protocol::framing::Response>>>,
 }
 
 impl Script {
     fn new(id: &str) -> Script {
-        Script { hello: hello_of(id, &[(1, 0)], &[]), runs: Arc::new(AtomicUsize::new(0)), die_first: 0, pings: Arc::new(AtomicUsize::new(0)), answer_pings: Arc::new(AtomicBool::new(true)), on_invoke: vec![], die_on_invoke: false }
+        Script {
+            hello: hello_of(id, &[(1, 0)], &[]),
+            runs: Arc::new(AtomicUsize::new(0)),
+            die_first: 0,
+            pings: Arc::new(AtomicUsize::new(0)),
+            answer_pings: Arc::new(AtomicBool::new(true)),
+            on_invoke: vec![],
+            die_on_invoke: false,
+            heard: Arc::default(),
+        }
     }
 
     fn run(&self, mut end: PipeEndpoint) {
@@ -95,6 +106,10 @@ impl Script {
         loop {
             let r = match end.recv() {
                 Ok(Some(Message::Request(r))) => r,
+                Ok(Some(Message::Response(r))) => {
+                    self.heard.lock().unwrap().push(r);
+                    continue;
+                }
                 Ok(None) | Err(shale_source_protocol::framing::FrameError::Io(_)) => return,
                 _ => continue,
             };
@@ -323,6 +338,36 @@ fn ext_005_every_invalid_message_is_dropped_and_counted_and_the_host_goes_on() {
     assert_eq!(host.drain(), [Incoming::Progress(TaskProgress { key: "k".into(), label: "l".into(), step: None, cancellable: true })], "only the valid one was acted on");
     assert_eq!(host.status(), Status::Running);
     assert_eq!(ask(&host, methods::INVOKE), json!("done"), "and it still works");
+}
+
+// spec: EXT-005, EXT-055
+#[test]
+fn ext_055_a_request_the_check_refuses_is_answered_with_an_error_value_and_still_counted() {
+    let mut script = Script::new("mail");
+    script.on_invoke = vec![Message::request(77, "secret/get", json!({})), Message::request(78, methods::HELLO, json!({}))];
+    let host = script.host(quick());
+    ask(&host, methods::INVOKE);
+    wait_for("both answered", || script.heard.lock().unwrap().len() == 2);
+    let heard = script.heard.lock().unwrap().clone();
+    for (r, id) in heard.iter().zip([77, 78]) {
+        assert_eq!(r.id, Id::Number(id));
+        let e = r.outcome.as_ref().unwrap_err();
+        assert_eq!(e.code, METHOD_NOT_FOUND, "a method an extension may not send");
+        assert!(e.message.contains("method"), "{}", e.message);
+    }
+    assert_eq!(host.dropped(), 2, "refused, so counted as before");
+    assert_eq!(ask(&host, methods::INVOKE), json!("done"), "and the source goes on");
+}
+
+// spec: EXT-005, EXT-055
+#[test]
+fn ext_055_the_error_value_of_a_refused_request_is_a_method_error_or_an_invalid_params_error() {
+    use shale_source_protocol::framing::INVALID_PARAMS;
+    use shale_source_protocol::validate::ValidationError;
+    let why = |field: &str| ValidationError { field: field.into(), reason: "nope".into() };
+    assert_eq!(crate::extension::check::refusal(&why("method")).code, METHOD_NOT_FOUND);
+    assert_eq!(crate::extension::check::refusal(&why("params")).code, INVALID_PARAMS);
+    assert!(crate::extension::check::refusal(&why("vault.family")).message.contains("vault.family"));
 }
 
 #[test]

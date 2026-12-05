@@ -116,9 +116,20 @@ pub struct Manifest {
     /// How the add-on's notes are built (feature `vault-layout`, EXT-095).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note_layout: Option<NoteLayout>,
+    /// More families of notes after the one of `note_layout` (feature `vault-families`, EXT-111, TOML `[[note_layouts]]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub note_layouts: Vec<NoteLayout>,
     /// The fields of an account besides the host's own (feature `account-schema`, EXT-104).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_schema: Option<AccountSchema>,
+}
+
+impl Manifest {
+    /// The declared families of the add-on (EXT-111): the `note_layout` when there is one, then the `note_layouts`, in order. The first is
+    /// the main family, the one a request that names no family means.
+    pub fn layouts(&self) -> Vec<&NoteLayout> {
+        self.note_layout.iter().chain(&self.note_layouts).collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -354,6 +365,7 @@ pub(crate) mod fixtures {
             search_prefix: Some("e".into()),
             credential: None,
             note_layout: None,
+            note_layouts: vec![],
             account_schema: None,
         }
     }

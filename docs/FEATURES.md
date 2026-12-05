@@ -2110,6 +2110,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   "needs add-on X" with an **Enable** button where one is missing or off; an add-on's own settings (the `settings_schema` of its manifest: a switch, a number in a range, a text, a choice) are drawn below the list with their descriptions, saved as `[addons.<id>]` and found by the settings search (#990, EXT-089); nothing installs or switches on without a click. User-facing text says
   "add-on" (the web clipper stays the "browser extension"). Not built yet: installing from the signed list (the rest of #1028), asking for the write
   grant (EXT-033) and the deep link `shale://source/<id>/…`.
+  An add-on may write several kinds of notes (**families**, #1049, EXT-111 to EXT-117): each has its own folder, which Settings → Add-ons names under "Folders of …" and lets you rename (`addons.<id>.folders.<family>`), the host writes a link to a note of another kind only when exactly one note matches (else the name as text), makes every text an add-on proposes inert, and takes the links to an add-on's notes out of a note it anonymizes.
 - **What a running add-on reports reaches the app** (#1027, EXT-091, EXT-014, EXT-015, EXT-016, EXT-021): every frame the window wires the add-ons that are on.
   The things an add-on brought in are kept in a copy on this computer (its index file, written from its `changes`) and are a source of the search over
   everything (a group with the add-on's name and the prefix letter its manifest names, if any), found offline and while the add-on is stopped; its

@@ -74,6 +74,16 @@ fn value_text(layout: &NoteLayout, k: &LayoutKey, existing: Option<&Existing>) -
             // an empty list of any other key, ZAM-050)
             Some(flow_list(&all))
         }
+        KeyValue::List(new) if layout.is_leading_union(&k.key) => {
+            // the proposal's entries first, then the note's old ones, each once without regard to case, as they are (EXT-111)
+            let mut all: Vec<String> = Vec::new();
+            for n in new.iter().cloned().chain(existing.map(|e| e.values(&k.key)).unwrap_or_default()) {
+                if !all.iter().any(|a| a.eq_ignore_ascii_case(&n)) {
+                    all.push(n);
+                }
+            }
+            (!all.is_empty()).then(|| flow_list(&all))
+        }
         KeyValue::List(new) if layout.prefix_of(&k.key).is_some() => {
             let prefix = layout.prefix_of(&k.key).unwrap_or("");
             let mut all: Vec<String> = existing.map(|e| e.values(&k.key).into_iter().filter(|t| !t.starts_with(prefix)).collect()).unwrap_or_default();
@@ -100,7 +110,7 @@ fn front_appended(layout: &NoteLayout, proposal: &LayoutProposal, existing: &Exi
     let mut done: Vec<&str> = Vec::new();
     let mut counted = false;
     for en in &existing.front {
-        if en.key == layout.hash_key || !layout.owns(&en.key) {
+        if layout.is_hash(&en.key) || !layout.owns(&en.key) {
             continue;
         }
         if layout.count_key.as_deref() == Some(en.key.as_str()) {
@@ -145,7 +155,7 @@ fn front(layout: &NoteLayout, proposal: &LayoutProposal, existing: Option<&Exist
     let (mut first, mut after_key, mut marks): (Vec<&Entry>, Vec<(String, &Entry)>, Vec<&Entry>) = (vec![], vec![], vec![]);
     let mut last: Option<String> = None;
     for en in existing.iter().flat_map(|e| e.front.iter()) {
-        if en.key == layout.hash_key {
+        if layout.is_hash(&en.key) {
             continue;
         }
         if named(&en.key) {
@@ -220,7 +230,7 @@ pub fn merge(layout: &NoteLayout, proposal: &LayoutProposal, existing: Option<&E
         Some(e) if !e.head.is_empty() => body.extend(e.head.iter().map(|l| format!("{l}\n"))),
         _ => body.push('\n'),
     }
-    let title: String = proposal.title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string();
+    let title = super::safe::title(&proposal.title);
     match existing.filter(|e| title.is_empty() && !e.title.is_empty()) {
         Some(e) => body.push_str(&format!("{}\n", e.title)),
         None => body.push_str(&format!("# {title}\n")),
@@ -241,8 +251,8 @@ pub fn merge(layout: &NoteLayout, proposal: &LayoutProposal, existing: Option<&E
     if opts.replace.is_some() {
         return Merged { text: format!("---\n{front}{persons}---\n{body}"), edited: was_edited };
     }
-    // the fingerprint of what the add-on owns of the finished note
-    let hash_key = &layout.hash_key;
+    // the fingerprint of what the add-on owns of the finished note; a family with no hash key has none (EXT-111)
+    let Some(hash_key) = layout.hash() else { return Merged { text: format!("---\n{front}{persons}---\n{body}"), edited: false } };
     let draft = format!("---\n{front}{hash_key}: x\n{persons}---\n{body}");
     let hash = Existing::parse(layout, &draft).map(|e| fingerprint(&owned_text(layout, &e))).unwrap_or_default();
     Merged { text: format!("---\n{front}{hash_key}: {hash}\n{persons}---\n{body}"), edited: was_edited }

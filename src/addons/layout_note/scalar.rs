@@ -50,7 +50,8 @@ pub fn render(value: &KeyValue) -> Option<String> {
         // (the bare `true` or `false`, ZAM-057)
         KeyValue::Bool(b) => b.to_string(),
         KeyValue::List(l) => flow_list(l),
-        KeyValue::Unknown => return None,
+        // (a link is made text or a wiki link before it comes here, `link::resolve`)
+        KeyValue::Link(_) | KeyValue::Links(_) | KeyValue::Unknown => return None,
     };
     (!value.is_empty() && !text.is_empty() && text != "\"\"").then_some(text)
 }

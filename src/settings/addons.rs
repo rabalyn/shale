@@ -1,14 +1,20 @@
 //! The Add-ons tab (EXT-087, EXT-088, EXT-039): the add-ons that are installed or ship with Shale, each with where it comes
 //! from, what it may do, what it may write into this vault, a switch, its state and Start and Stop; the banner of one that
 //! keeps crashing, with Retry (EXT-002); and the note of an add-on this vault needs (EXT-029). What it says is the model
-//! of `extension::app::page`; this file only lays it out and hands back what the person did, and the window does it.
+//! of `extension::app::page`; this file only lays it out and hands back what the person did, and the window does it. It also holds the
+//! folder of each family of notes of an add-on that the person may rename (EXT-111, `addons.<id>.folders.<family>`).
 
 use super::anchor::anchor;
+use crate::addons::path::check_relative;
 use crate::app::ShaleApp;
-use crate::extension::app::page::{self, Page, Row};
+use crate::extension::app::page::{self, name_of, Page, Row};
 use crate::extension::app::requires::{Fix, Needs};
+use crate::extension::app::AddonsApp;
+use crate::extension::services::folders::chosen;
 use crate::theme;
 use eframe::egui::{self, Ui};
+use serde_json::{Map, Value};
+use shale_source_protocol::Manifest;
 
 /// What the person did on the page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +117,97 @@ pub fn show(ui: &mut Ui, page: &Page) -> Vec<Action> {
     actions
 }
 
+/// The families of a manifest whose folder the person may rename (EXT-111): those that declare a `folder` below the addons folder; a family in
+/// the account's folder or below it follows the account's folder (EXT-104). Each with the folder the manifest gives it.
+pub fn renamable(manifest: &Manifest) -> Vec<(String, String)> {
+    manifest.layouts().into_iter().filter_map(|l| l.folder.as_ref().map(|f| (l.family_name().to_string(), f.trim().to_string()))).collect()
+}
+
+/// The folder of `family` of add-on `addon` now: the person's choice, else the manifest's.
+fn folder_now(addons: &Map<String, Value>, addon: &str, manifest: &Manifest, family: &str) -> String {
+    chosen(addons, addon).remove(family).filter(|f| !f.trim().is_empty()).or_else(|| renamable(manifest).into_iter().find(|(f, _)| f == family).map(|(_, d)| d)).unwrap_or_default()
+}
+
+/// Stores `typed` as the folder of `family` of add-on `addon` (`addons.<id>.folders.<family>`); whether the settings changed. A name that is
+/// not a plain folder below the addons folder, that another family of the add-on uses, or that is for a family with nothing to rename is
+/// refused with the reason and the old name stays (ADDON-003 to ADDON-006; the folder is checked again on the resolved path at every use).
+pub fn rename_family_folder(addons: &mut Map<String, Value>, addon: &str, manifest: &Manifest, family: &str, typed: &str) -> Result<bool, String> {
+    if !renamable(manifest).iter().any(|(f, _)| f == family) {
+        return Err(format!("the add-on has no folder to rename for {family:?}"));
+    }
+    let typed = typed.trim();
+    check_relative(typed).map_err(|why| why.to_string())?;
+    if renamable(manifest).iter().filter(|(f, _)| f != family).any(|(f, _)| folder_now(addons, addon, manifest, f).eq_ignore_ascii_case(typed)) {
+        return Err(format!("another family of this add-on already uses the folder {typed:?}"));
+    }
+    if folder_now(addons, addon, manifest, family) == typed {
+        return Ok(false);
+    }
+    let table = addons.entry(addon.to_string()).or_insert_with(|| Value::Object(Map::new()));
+    if !table.is_object() {
+        *table = Value::Object(Map::new());
+    }
+    if let Value::Object(fields) = table {
+        let folders = fields.entry("folders").or_insert_with(|| Value::Object(Map::new()));
+        if !folders.is_object() {
+            *folders = Value::Object(Map::new());
+        }
+        if let Value::Object(f) = folders {
+            f.insert(family.to_string(), Value::String(typed.to_string()));
+        }
+    }
+    Ok(true)
+}
+
+/// The part of the page for the folders of the families of every installed add-on that has one to rename: a text for each, taken over when
+/// the person leaves it with Enter or by clicking elsewhere, and the reason under it when the name is refused. Whether a setting changed.
+fn family_folders(ui: &mut Ui, app: &AddonsApp, addons: &mut Map<String, Value>) -> bool {
+    let mut changed = false;
+    for shipped in app.installed() {
+        let Some(manifest) = app.manifest(&shipped.id) else { continue };
+        let families = renamable(&manifest);
+        if families.is_empty() {
+            continue;
+        }
+        theme::section(ui, format!("Folders of {}", name_of(&shipped.id)));
+        for (family, _) in families {
+            let id = ui.scope_id().with(("addon-family-folder", &shipped.id, &family));
+            let mut text: String = ui.memory(|m| m.data.get_temp(id)).unwrap_or_else(|| folder_now(addons, &shipped.id, &manifest, &family));
+            let edited = ui
+                .horizontal(|ui| {
+                    ui.label(format!("Folder of the {family} notes"));
+                    ui.add(egui::TextEdit::singleline(&mut text).id_salt(id)).lost_focus()
+                })
+                .inner;
+            let problem_id = id.with("problem");
+            if edited {
+                match rename_family_folder(addons, &shipped.id, &manifest, &family, &text) {
+                    Ok(did) => {
+                        changed |= did;
+                        ui.memory_mut(|m| {
+                            m.data.remove::<String>(id);
+                            m.data.remove::<String>(problem_id);
+                        });
+                    }
+                    Err(why) => {
+                        ui.memory_mut(|m| m.data.insert_temp(problem_id, why));
+                        text = folder_now(addons, &shipped.id, &manifest, &family);
+                        ui.memory_mut(|m| m.data.remove::<String>(id));
+                    }
+                }
+            } else {
+                ui.memory_mut(|m| m.data.insert_temp(id, text));
+            }
+            if let Some(why) = ui.memory(|m| m.data.get_temp::<String>(problem_id)) {
+                theme::problem(ui, format!("That folder is not used: {why}. The folder stays {:?}.", folder_now(addons, &shipped.id, &manifest, &family)));
+            }
+            theme::hint(ui, "A folder below the addons folder, shared by every account of the add-on; a change applies to the next note written.");
+            ui.add_space(theme::ITEM_GAP);
+        }
+    }
+    changed
+}
+
 impl ShaleApp {
     pub(super) fn addons_tab(&mut self, ui: &mut Ui) -> bool {
         let page = Page::build(&self.addons_app, &self.cfg.enabled_addons, self.vault.is_some().then_some(&self.vdata.settings));
@@ -126,6 +223,7 @@ impl ShaleApp {
             changed |= self.addon_accounts_apply(&ctx, a);
         }
         changed |= super::addon_fields::page(ui, &self.addons_app, &mut self.cfg.addons);
+        changed |= family_folders(ui, &self.addons_app, &mut self.cfg.addons);
         changed
     }
 }

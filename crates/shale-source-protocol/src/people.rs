@@ -1,0 +1,24 @@
+//! What an add-on and the host both need to know about people (EXT-114, ZAM-062, PPL-001): whether an address is no person. The one
+//! place for it, so the host's import of contacts and a source of contacts agree.
+
+/// Addresses that are no person (newsletters, systems).
+pub fn is_robot(email: &str) -> bool {
+    let local = email.split('@').next().unwrap_or("");
+    ["noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon", "postmaster", "notification", "notifications", "bounce"].iter().any(|r| local.contains(r))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: EXT-114
+    #[test]
+    fn ext_114_a_system_address_is_a_robot_and_a_person_is_not() {
+        for robot in ["noreply@example.org", "no-reply@example.org", "mailer-daemon@x.org", "bounce+123@x.org", "notifications@hub.example"] {
+            assert!(is_robot(robot), "{robot}");
+        }
+        for person in ["ann@example.org", "julia.agent@example.org", "", "reply@example.org"] {
+            assert!(!is_robot(person), "{person}");
+        }
+    }
+}

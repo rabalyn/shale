@@ -99,9 +99,13 @@ pub mod feature {
     pub const ACCOUNT_SCHEMA: &str = "account-schema";
     /// `confirmed` in the sync params, and `needs_confirm` and `counts` in its result (EXT-105, ZAM-035).
     pub const SYNC_CONFIRM: &str = "sync-confirm";
+    /// The manifest's `note_layouts` and the `family`, `folder`, `subfolder`, `address_book` and `leading_union_keys` of a layout, the
+    /// `family` of `vault/propose`, `vault/list` and `vault/retire`, and the link values `link` and `links` (EXT-111 to EXT-114).
+    /// Needs `vault-layout`.
+    pub const VAULT_FAMILIES: &str = "vault-families";
 
     /// Every feature of 1.1, in the order of the rows.
-    pub const V1_1: [&str; 8] = [CREDENTIAL_STORED, VAULT_LAYOUT, HTTP_BLOB, HTTP_READ, VAULT_RETIRE, VAULT_STATE, ACCOUNT_SCHEMA, SYNC_CONFIRM];
+    pub const V1_1: [&str; 9] = [CREDENTIAL_STORED, VAULT_LAYOUT, HTTP_BLOB, HTTP_READ, VAULT_RETIRE, VAULT_STATE, ACCOUNT_SCHEMA, SYNC_CONFIRM, VAULT_FAMILIES];
 }
 
 /// Whether a feature name is experimental (`x-`, EXT-007). Refusing one outside a dev build is the host's job.
@@ -210,10 +214,24 @@ mod tests {
         assert_eq!(h2.extension.unwrap().manifest_hash, "");
     }
 
+    // spec: EXT-111
+    #[test]
+    fn ext_111_vault_families_is_a_1_1_feature_and_the_host_lists_it() {
+        assert_eq!(feature::VAULT_FAMILIES, "vault-families");
+        assert_eq!(feature::V1_1.len(), 9);
+        assert_eq!(feature::V1_1[8], feature::VAULT_FAMILIES);
+        assert!(!is_experimental(feature::VAULT_FAMILIES));
+        let ours = Hello::new(vec![ProtocolVersion::new(1, 1)], &feature::V1_1);
+        let theirs = Hello::new(vec![ProtocolVersion::new(1, 1)], &[feature::VAULT_LAYOUT]);
+        assert!(!negotiate(&ours, &theirs).unwrap().has(feature::VAULT_FAMILIES), "an add-on that does not list it does not use it");
+        let both = Hello::new(vec![ProtocolVersion::new(1, 1)], &[feature::VAULT_LAYOUT, feature::VAULT_FAMILIES]);
+        assert!(negotiate(&ours, &both).unwrap().has(feature::VAULT_FAMILIES));
+    }
+
     // spec: EXT-094, EXT-095, EXT-101, EXT-102, EXT-103, EXT-104, EXT-105
     #[test]
     fn ext_094_the_features_of_1_1_are_plain_names_in_a_hello_and_negotiate_by_intersection() {
-        assert_eq!(feature::V1_1, ["credential-stored", "vault-layout", "http-blob", "http-read", "vault-retire", "vault-state", "account-schema", "sync-confirm"]);
+        assert_eq!(feature::V1_1, ["credential-stored", "vault-layout", "http-blob", "http-read", "vault-retire", "vault-state", "account-schema", "sync-confirm", "vault-families"]);
         for f in feature::V1_1 {
             assert!(!is_experimental(f), "{f}");
         }

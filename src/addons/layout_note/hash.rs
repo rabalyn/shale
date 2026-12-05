@@ -18,7 +18,7 @@ pub fn fingerprint(owned: &str) -> String {
 pub fn owned_text(layout: &NoteLayout, e: &Existing) -> String {
     let mut out = String::new();
     for en in &e.front {
-        if en.key == layout.hash_key || !layout.owns(&en.key) {
+        if layout.is_hash(&en.key) || !layout.owns(&en.key) {
             continue;
         }
         match layout.prefix_of(&en.key) {
@@ -41,7 +41,7 @@ pub fn owned_text(layout: &NoteLayout, e: &Existing) -> String {
 }
 
 /// The person changed a part the add-on owns since the host wrote the note (EXT-098). A note without its hash cannot be
-/// told apart, so it counts as changed.
+/// told apart, so it counts as changed. A family with no hash key has no fingerprint and so no edit to tell (EXT-111).
 pub fn edited(layout: &NoteLayout, e: &Existing) -> bool {
-    e.hash.as_deref() != Some(&fingerprint(&owned_text(layout, e)))
+    layout.hash().is_some() && e.hash.as_deref() != Some(&fingerprint(&owned_text(layout, e)))
 }

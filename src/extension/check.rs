@@ -2,7 +2,7 @@
 //! every branch is tested without a process.
 
 use serde::de::DeserializeOwned;
-use shale_source_protocol::framing::{Message, Request, Response};
+use shale_source_protocol::framing::{Message, Request, Response, RpcError, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::validate::{Validate, ValidationError};
 use shale_source_protocol::{is_experimental, methods, Changes, Hello, NetAck, NetClose, NetData, Notify, TaskProgress, MAX_STREAM_CHUNK};
 use std::collections::HashSet;
@@ -39,6 +39,12 @@ pub enum Checked {
 /// The requests of the host's services an extension may send (EXT-018, EXT-019, EXT-020, and the notes' list, their retirement and the
 /// per-vault state of EXT-102, EXT-103: a request that is not here is dropped and its sender waits for an answer that never comes).
 const SERVICES: [&str; 9] = [methods::OAUTH_START, methods::VAULT_PROPOSE, methods::BLOB_PUT, methods::NET_CONNECT, methods::HTTP_REQUEST, methods::HTTP_READ, methods::VAULT_LIST, methods::VAULT_RETIRE, methods::VAULT_STATE];
+
+/// The error value a refused request is answered with (EXT-005, EXT-055): a request the host drops leaves its sender waiting for ever, so it gets
+/// this instead. A method an extension may not send is `METHOD_NOT_FOUND`, any other refusal `INVALID_PARAMS`, and the message names the field.
+pub fn refusal(why: &ValidationError) -> RpcError {
+    RpcError::new(if why.field == "method" { METHOD_NOT_FOUND } else { INVALID_PARAMS }, why.to_string())
+}
 
 fn refuse(field: &str, reason: impl Into<String>) -> ValidationError {
     ValidationError { field: field.to_string(), reason: reason.into() }

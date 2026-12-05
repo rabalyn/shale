@@ -20,7 +20,7 @@ fn big() -> LayoutProposal {
 }
 
 fn request(part: &LayoutProposal) -> serde_json::Value {
-    serde_json::to_value(VaultPropose { account: "Work".into(), id: "7".into(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(part.clone()) }).unwrap()
+    serde_json::to_value(VaultPropose { account: "Work".into(), id: "7".into(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(part.clone()), family: None }).unwrap()
 }
 
 // spec: EXT-096, EXT-097

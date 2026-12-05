@@ -165,6 +165,17 @@ impl Validate for Manifest {
         if let Some(l) = &self.note_layout {
             l.validate()?;
         }
+        check_len("manifest.note_layouts", self.note_layouts.len(), MAX_SMALL_LIST)?;
+        for l in &self.note_layouts {
+            l.validate()?;
+            if l.family.is_none() {
+                return Err(fail("manifest.note_layouts.family", "is required"));
+            }
+        }
+        let layouts = self.layouts();
+        if let Some(l) = layouts.iter().enumerate().find(|(i, l)| layouts[..*i].iter().any(|o| o.family_name() == l.family_name())).map(|(_, l)| l) {
+            return Err(fail("manifest.note_layouts.family", format!("{:?} is declared twice", l.family_name())));
+        }
         if let Some(a) = &self.account_schema {
             a.validate()?;
         }
@@ -345,6 +356,7 @@ mod tests {
             search_prefix: None,
             credential: None,
             note_layout: None,
+            note_layouts: vec![],
             account_schema: None,
         };
         assert!(m.validate().is_ok());
@@ -392,6 +404,90 @@ mod tests {
         let mut bad = m.clone();
         bad.account_schema.as_mut().unwrap().fields[0].id = "url".into();
         assert_eq!(bad.validate().unwrap_err().field, "account_schema.url");
+    }
+
+    fn families(extra: serde_json::Value) -> crate::v1::Manifest {
+        serde_json::from_value(serde_json::json!({
+            "id": "zammad", "version": "1", "protocol": {"min": "1.0", "max": "1.1"},
+            "note_layout": {"identity_keys": ["zammad-id"], "hash_key": "zammad-hash", "block_info": "zammad-article", "owned_keys": ["emails"]},
+            "note_layouts": [extra]
+        }))
+        .unwrap()
+    }
+
+    // spec: EXT-111
+    #[test]
+    fn ext_111_family_names_are_unique_registry_names_and_a_family_has_one_folder_form_only() {
+        let contact = |f: &dyn Fn(&mut serde_json::Value)| {
+            let mut v = serde_json::json!({"family": "contact", "identity_keys": ["zammad-user-id"], "owned_keys": ["emails"]});
+            f(&mut v);
+            families(v).validate()
+        };
+        contact(&|_| {}).unwrap();
+        assert_eq!(
+            contact(&|v| {
+                v.as_object_mut().unwrap().remove("family");
+            })
+            .unwrap_err()
+            .field,
+            "manifest.note_layouts.family",
+            "a family of note_layouts needs its name"
+        );
+        assert_eq!(contact(&|v| v["family"] = "default".into()).unwrap_err().field, "manifest.note_layouts.family", "the main family is `default` when it names none");
+        assert_eq!(contact(&|v| v["family"] = "Contact".into()).unwrap_err().field, "note_layout.family");
+        assert_eq!(contact(&|v| v["family"] = "x".repeat(33).into()).unwrap_err().field, "note_layout.family");
+        assert_eq!(
+            contact(&|v| {
+                v["folder"] = "a".into();
+                v["subfolder"] = "b".into();
+            })
+            .unwrap_err()
+            .field,
+            "note_layout"
+        );
+        for bad in ["", "/abs", "a/../b", "..", "a//b", "a\\b", "C:x", "a\nb"] {
+            assert_eq!(contact(&|v| v["folder"] = bad.into()).unwrap_err().field, "note_layout.folder", "{bad:?}");
+            assert_eq!(contact(&|v| v["subfolder"] = bad.into()).unwrap_err().field, "note_layout.subfolder", "{bad:?}");
+        }
+        contact(&|v| v["folder"] = "Zammad-Kontakte/Sub".into()).unwrap();
+        // the main family may be named, and a second one with the same name is refused
+        let mut m = families(serde_json::json!({"family": "contact", "identity_keys": ["zammad-user-id"]}));
+        m.note_layout.as_mut().unwrap().family = Some("contact".into());
+        assert_eq!(m.validate().unwrap_err().field, "manifest.note_layouts.family");
+    }
+
+    // spec: EXT-111
+    #[test]
+    fn ext_111_a_family_without_hash_key_or_block_info_is_valid_and_has_no_fingerprint_and_no_sections() {
+        let m = families(serde_json::json!({"family": "contact", "identity_keys": ["zammad-user-id"], "owned_keys": ["emails"]}));
+        m.validate().unwrap();
+        let l = &m.note_layouts[0];
+        assert!(l.hash_key.is_none() && l.block_info.is_none());
+        let v = serde_json::to_value(l).unwrap();
+        assert!(v.get("hash_key").is_none() && v.get("block_info").is_none(), "nothing is written for what is not there");
+        // a fingerprint key that is another job's is still refused, and a block info is still checked when it is there
+        let mut bad = m.clone();
+        bad.note_layouts[0].hash_key = Some("zammad-user-id".into());
+        assert_eq!(bad.validate().unwrap_err().field, "note_layout");
+        let mut bad = m;
+        bad.note_layouts[0].block_info = Some("a b".into());
+        assert_eq!(bad.validate().unwrap_err().field, "note_layout.block_info");
+    }
+
+    // spec: EXT-111
+    #[test]
+    fn ext_111_a_leading_union_key_must_be_an_owned_key() {
+        let with = |keys: serde_json::Value, extra: &dyn Fn(&mut serde_json::Value)| {
+            let mut v = serde_json::json!({"family": "contact", "identity_keys": ["zammad-user-id"], "owned_keys": ["emails"], "owned_prefixes": ["zammad-"], "leading_union_keys": keys});
+            extra(&mut v);
+            families(v).validate()
+        };
+        with(serde_json::json!(["emails"]), &|_| {}).unwrap();
+        with(serde_json::json!(["zammad-emails"]), &|_| {}).unwrap();
+        assert_eq!(with(serde_json::json!(["phone"]), &|_| {}).unwrap_err().field, "note_layout.leading_union_keys", "not owned");
+        assert_eq!(with(serde_json::json!(["emails"]), &|v| v["union_keys"] = serde_json::json!(["emails"])).unwrap_err().field, "note_layout.leading_union_keys", "two merge rules");
+        assert_eq!(with(serde_json::json!(["emails"]), &|v| v["prefix_lists"] = serde_json::json!([{"key": "emails", "prefix": "x/"}])).unwrap_err().field, "note_layout.leading_union_keys");
+        assert_eq!(with(serde_json::json!(["a b"]), &|_| {}).unwrap_err().field, "note_layout.leading_union_keys");
     }
 
     // spec: EXT-096

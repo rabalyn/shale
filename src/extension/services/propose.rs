@@ -14,13 +14,17 @@
 //! (`layout`, EXT-096). The proposal is checked against the layout, held for the grant like any other, and written by
 //! [`crate::addons::layout_note`]: found by its identity keys, merged into the person's note, its changed sections' files
 //! fetched and written with the media dedup (EXT-097 to EXT-101).
+//!
+//! An add-on may declare several **families** of notes (EXT-111): a proposal names its family (`family`, none: the main one, EXT-112), is
+//! checked and written by that family's layout below that family's folder, and the proposals are written in the order they were sent, so a
+//! note that names another (a link, EXT-113) finds it when it was proposed first.
 
 use super::folders::AccountFolders;
 use crate::addons::layout;
 use crate::addons::layout_note::files::Fetch;
 use crate::addons::layout_note::find::Index;
 use crate::addons::layout_note::write::{self as layout_write, Change};
-use crate::addons::layout_note::{check as layout_check, find};
+use crate::addons::layout_note::{check as layout_check, find, link, Families};
 use crate::addons::path::{addon_path, check_relative};
 use crate::import::{self, Item, Options, Source};
 use crate::vault::Vault;
@@ -29,7 +33,7 @@ use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{LayoutProposal, NoteLayout, ProposeStatus, VaultPropose, VaultProposed};
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The most proposals that wait; more are refused (a flood is not trusted).
@@ -63,8 +67,10 @@ pub enum Outcome {
     /// Written to `path` (vault-relative); `replaced`: it replaced the note the same id made before.
     Written { id: String, path: PathBuf, replaced: bool },
     /// A layout note (EXT-096): written, kept as it is, or left alone; with what the write counted (EXT-098, EXT-101). `account` is
-    /// the account the note is of, so the window adds what was counted to the account's last result (ZAM-035).
-    Layout { account: String, id: String, path: PathBuf, change: Change, conflicts: u32, files_skipped: u32 },
+    /// the account the note is of, so the window adds what was counted to the account's last result (ZAM-035), and `family` the family
+    /// (EXT-111: its name, `default` for a main family that names none), so the window can add the book of an address-book family
+    /// (EXT-114).
+    Layout { account: String, family: String, id: String, path: PathBuf, change: Change, conflicts: u32, files_skipped: u32 },
     /// Not written, with the reason in words.
     Refused { id: String, why: String },
 }
@@ -77,12 +83,12 @@ struct State {
     written: HashMap<String, PathBuf>,
 }
 
-/// The parts of [`LayoutSupport`] as the app hands them to [`Propose::build`]: the layout, the way to run the file requests, the cap per file.
-pub type LayoutParts = (NoteLayout, Option<Arc<dyn Fetch>>, u64);
+/// The parts of [`LayoutSupport`] as the app hands them to [`Propose::build`]: the families, the way to run the file requests, the cap per file.
+pub type LayoutParts = (Families, Option<Arc<dyn Fetch>>, u64);
 
-/// What a layout proposal needs: the manifest's layout, and the way to run the file requests of a proposal.
+/// What a layout proposal needs: the manifest's families, and the way to run the file requests of a proposal.
 struct LayoutSupport {
-    layout: NoteLayout,
+    families: Families,
     fetch: Option<Arc<dyn Fetch>>,
     max_file_bytes: u64,
 }
@@ -118,6 +124,13 @@ fn day_text(utc: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// Whether the params of a `vault/propose` carry a link value (EXT-113): a `link` or `links` among the values of the layout's keys. An add-on
+/// that did not negotiate `vault-families` is refused it.
+pub fn uses_links(params: &Value) -> bool {
+    let layout = params.get("layout");
+    ["keys", "late_keys"].iter().filter_map(|k| layout.and_then(|l| l.get(*k)).and_then(Value::as_array)).flatten().any(|key| matches!(key.pointer("/value/type").and_then(Value::as_str), Some("link" | "links")))
+}
+
 impl Propose {
     /// `folder` is the extension's folder below the addons folder; a folder that is not a plain relative one is refused.
     /// Built for tests only: the app builds its proposals with [`Propose::build`], with the folders it shares with the retirement.
@@ -131,7 +144,7 @@ impl Propose {
     /// file requests and the cap per file. The app builds it with the folders it shares with the retirement (EXT-102).
     pub fn build(extension: &str, folders: Arc<AccountFolders>, layout: Option<LayoutParts>) -> Result<Arc<Propose>, String> {
         check_relative(folders.own()).map_err(|r| format!("the folder of {extension}: {r}"))?;
-        let layout = layout.map(|(layout, fetch, max_file_bytes)| LayoutSupport { layout, fetch, max_file_bytes });
+        let layout = layout.map(|(families, fetch, max_file_bytes)| LayoutSupport { families, fetch, max_file_bytes });
         Ok(Arc::new(Propose { extension: extension.to_string(), folders, layout, state: Mutex::new(State::default()) }))
     }
 
@@ -141,7 +154,15 @@ impl Propose {
     /// Built for tests only, like [`Propose::new`].
     #[cfg(test)]
     pub fn with_layout(extension: &str, folder: &str, layout: NoteLayout, fetch: Option<Arc<dyn Fetch>>, max_file_bytes: u64) -> Result<Arc<Propose>, String> {
-        Propose::build(extension, AccountFolders::new(folder), Some((layout, fetch, max_file_bytes)))
+        Propose::with_families(extension, AccountFolders::new(folder), vec![layout], fetch, max_file_bytes)
+    }
+
+    /// [`Propose::with_layout`] for several families (EXT-111), the main one first, with the folders `folders` (the tests set the folders
+    /// the person chose). Built for tests only, like [`Propose::new`].
+    #[cfg(test)]
+    pub fn with_families(extension: &str, folders: Arc<AccountFolders>, layouts: Vec<NoteLayout>, fetch: Option<Arc<dyn Fetch>>, max_file_bytes: u64) -> Result<Arc<Propose>, String> {
+        let families = Families::new(layouts).ok_or("an add-on with a layout declares at least one family")?;
+        Propose::build(extension, folders, Some((families, fetch, max_file_bytes)))
     }
 
     /// The function a [`Dispatch`](super::Dispatch) routes `vault/propose` to.
@@ -169,16 +190,26 @@ impl Propose {
         Ok(VaultProposed { status, conflicts: 0, files_skipped: 0 })
     }
 
-    /// A layout proposal needs the manifest's layout, which it must keep to (EXT-095, EXT-096). Where the add-on lists the
-    /// account and the item among the identity keys (the first and the last), they must be the ones of the proposal.
+    /// A layout proposal needs the layout of its family in the manifest, which it must keep to (EXT-095, EXT-096, EXT-112): a family the
+    /// add-on does not declare is refused naming the declared ones. Where the add-on lists the account and the item among the identity keys
+    /// (the first and the last), they must be the ones of the proposal. A link names a family of the same add-on and all its identity keys
+    /// (EXT-113).
     fn check_layout(&self, p: &VaultPropose, l: &LayoutProposal) -> Result<(), RpcError> {
         let Some(support) = &self.layout else { return Err(invalid("vault.layout: the manifest of this add-on has no note_layout")) };
-        // a part after the first names no identity key: the note is the one of the proposal's account and id (EXT-096)
-        if layout_check::is_part(&support.layout, l) {
-            return layout_check::check_part(&support.layout, l).map_err(invalid);
+        let layout = support.families.get(p.family.as_deref()).map_err(|why| invalid(format!("vault.family: {why}")))?;
+        for target in link::links(l).into_iter().filter(|t| t.family.is_some()) {
+            let family = target.family.as_deref().unwrap_or_default();
+            let theirs = support.families.get(Some(family)).map_err(|why| invalid(format!("layout: a link names a family of another add-on or none that exists: {why}")))?;
+            if !link::names_the_identity(theirs, target) {
+                return Err(invalid(format!("layout: the link {:?} does not name exactly the identity keys {:?} of the family {family:?}", target.label, theirs.identity_keys)));
+            }
         }
-        layout_check::check(&support.layout, l).map_err(invalid)?;
-        let Some(identity) = find::identity_of_proposal(&support.layout, l) else { return Err(invalid("vault.layout: no identity")) };
+        // a part after the first names no identity key: the note is the one of the proposal's account and id (EXT-096)
+        if layout_check::is_part(layout, l) {
+            return layout_check::check_part(layout, l).map_err(invalid);
+        }
+        layout_check::check(layout, l).map_err(invalid)?;
+        let Some(identity) = find::identity_of_proposal(layout, l) else { return Err(invalid("vault.layout: no identity")) };
         if identity.len() >= 2 && identity.first().map(String::as_str) != Some(p.account.as_str()) {
             return Err(invalid("vault.layout: the account key of the proposal is not the account it names"));
         }
@@ -219,8 +250,8 @@ impl Propose {
             (s.grant.clone(), std::mem::take(&mut s.queue))
         };
         let mut out = Vec::new();
-        // the notes of an account's folder by identity, scanned once per batch (EXT-099)
-        let mut indexes: HashMap<PathBuf, Index> = HashMap::new();
+        // the notes of a family's folder by identity, scanned once per batch and learning the notes the batch writes (EXT-099, EXT-113)
+        let mut indexes: HashMap<(PathBuf, String), Index> = HashMap::new();
         for p in queue {
             if let Some(parts) = &p.layout {
                 out.push(self.write_layout(vault, addons_folder, &grant, &p, parts, &mut indexes));
@@ -240,27 +271,68 @@ impl Propose {
         out
     }
 
-    /// The folder of the account's notes (vault-relative): below the account's own folder (a layout proposal names no free
-    /// subfolder, ZAM-045), checked against the grant and on the resolved path (ADDON-006).
-    fn account_folder(&self, vault: &Vault, addons_folder: &str, grant: &Grant, account: &str) -> Result<PathBuf, String> {
+    /// The folder of a family's notes for an account (vault-relative): below the account's own folder, shared by the accounts, or below
+    /// the account's folder (EXT-111), checked against the grant (a layout proposal names no free subfolder, ZAM-045) and on the resolved path
+    /// (ADDON-006); a folder that fails refuses the writes of that family and names the setting.
+    fn family_folder(&self, vault: &Vault, addons_folder: &str, grant: &Grant, layout: &NoteLayout, account: &str) -> Result<PathBuf, String> {
         if !grant.covers(None) {
             return Err("the person has not allowed this add-on to write there".into());
         }
-        addon_path(&vault.root, addons_folder, "Account folder", &self.folders.of(account)).map(|p| p.into_path_buf()).map_err(|e| e.to_string())
+        let setting = match (&layout.address_book, &layout.folder) {
+            (Some(_), _) => "Address book folder".to_string(),
+            (None, Some(_)) => format!("Folder of the {} notes", layout.family_name()),
+            (None, None) => "Account folder".to_string(),
+        };
+        addon_path(&vault.root, addons_folder, &setting, &self.folders.family(layout, account)).map(|p| p.into_path_buf()).map_err(|e| e.to_string())
     }
 
-    fn write_layout(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, parts: &LayoutProposal, indexes: &mut HashMap<PathBuf, Index>) -> Outcome {
+    /// The folders (absolute) of the other families that lie below `layout`'s: the scan of this family leaves them out (EXT-111).
+    fn skipped(&self, vault: &Vault, addons_folder: &str, support: &LayoutSupport, layout: &NoteLayout, account: &str) -> Vec<PathBuf> {
+        let others = self.folders.others(layout, &support.families, account);
+        others.iter().filter_map(|f| addon_path(&vault.root, addons_folder, "Family folder", f).ok()).map(|p| vault.root.join(p.into_path_buf())).collect()
+    }
+
+    /// The index of a family's notes for an account: scanned the first time this batch needs it.
+    /// `skip` says the folders of the other families when the scan is made.
+    fn index_of<'a>(indexes: &'a mut HashMap<(PathBuf, String), Index>, root: &Path, layout: &NoteLayout, folder: &Path, skip: impl FnOnce() -> Vec<PathBuf>) -> &'a mut Index {
+        indexes.entry((folder.to_path_buf(), layout.family_name().to_string())).or_insert_with(|| Index::scan(&root.join(folder), layout, &skip()))
+    }
+
+    /// The proposal with its links made text or wiki links by the notes of the families as they are now, the notes written earlier in this
+    /// batch included (EXT-113); a link whose family folder fails the check is text.
+    fn with_links(&self, vault: &Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, parts: &LayoutProposal, indexes: &mut HashMap<(PathBuf, String), Index>) -> LayoutProposal {
+        let Some(support) = &self.layout else { return parts.clone() };
+        link::resolve(parts, &mut |l| {
+            let layout = support.families.get(l.family.as_deref()).ok()?;
+            let folder = self.family_folder(vault, addons_folder, grant, layout, &p.account).ok()?;
+            let index = Self::index_of(indexes, &vault.root, layout, &folder, || self.skipped(vault, addons_folder, support, layout, &p.account));
+            link::target(&vault.root, layout, index, l)
+        })
+    }
+
+    fn write_layout(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, parts: &LayoutProposal, indexes: &mut HashMap<(PathBuf, String), Index>) -> Outcome {
         let refused = |why: String| Outcome::Refused { id: p.id.clone(), why };
         let Some(support) = &self.layout else { return refused("the manifest of this add-on has no note_layout".into()) };
-        let account = match self.account_folder(vault, addons_folder, grant, &p.account) {
+        let layout = match support.families.get(p.family.as_deref()) {
+            Ok(l) => l,
+            Err(why) => return refused(why),
+        };
+        let folder = match self.family_folder(vault, addons_folder, grant, layout, &p.account) {
             Ok(a) => a,
             Err(why) => return refused(why),
         };
-        let index = indexes.entry(account.clone()).or_insert_with(|| Index::scan(&vault.root.join(&account), &support.layout));
-        let item = layout_check::is_part(&support.layout, parts).then_some((p.account.as_str(), p.id.as_str()));
-        let ctx = layout_write::Ctx { layout: &support.layout, account: &account, fetch: support.fetch.as_deref(), max_file_bytes: support.max_file_bytes, item };
+        let linked;
+        let parts = if link::has_links(parts) {
+            linked = self.with_links(vault, addons_folder, grant, p, parts, indexes);
+            &linked
+        } else {
+            parts
+        };
+        let index = Self::index_of(indexes, &vault.root, layout, &folder, || self.skipped(vault, addons_folder, support, layout, &p.account));
+        let item = layout_check::is_part(layout, parts).then_some((p.account.as_str(), p.id.as_str()));
+        let ctx = layout_write::Ctx { layout, account: &folder, fetch: support.fetch.as_deref(), max_file_bytes: support.max_file_bytes, item };
         match layout_write::write(vault, &ctx, index, parts) {
-            Ok(w) => Outcome::Layout { account: p.account.clone(), id: p.id.clone(), path: w.path, change: w.change, conflicts: w.conflicts, files_skipped: w.files_skipped },
+            Ok(w) => Outcome::Layout { account: p.account.clone(), family: layout.family_name().to_string(), id: p.id.clone(), path: w.path, change: w.change, conflicts: w.conflicts, files_skipped: w.files_skipped },
             Err(why) => refused(why),
         }
     }
@@ -792,5 +864,186 @@ mod tests {
         propose.set_grant(Grant { allowed: true, folders: vec![] });
         propose.propose(&layout_params(&sample())).unwrap();
         assert_eq!(rel(written(&propose.apply(&mut v, "addons")).0), "addons/Zammad/2026/10/20264711 Printer.md");
+    }
+
+    // ---------------------------------------------------------------- families (EXT-111 to EXT-114)
+
+    use crate::addons::layout_note::contact_layout;
+    use crate::addons::layout_note::zammad_fixture::{contact_item, contact_link};
+
+    fn families_propose(folders: Arc<AccountFolders>) -> Arc<Propose> {
+        let propose = Propose::with_families("zammad", folders, vec![zammad_layout(), contact_layout()], None, 1_000_000).unwrap();
+        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        propose
+    }
+
+    fn contact_params(id: u64, name: &str, emails: &[&str]) -> Value {
+        json!({"account": "Work", "id": id.to_string(), "family": "contact", "layout": contact_item(id, name, emails)})
+    }
+
+    fn ticket_with(customer: Option<shale_source_protocol::NoteLink>, people: Vec<shale_source_protocol::NoteLink>) -> Value {
+        let mut p = sample();
+        if let Some(c) = customer {
+            p.keys.push(LayoutKey { key: "customer".into(), value: KeyValue::Link(c) });
+        }
+        p.keys.push(LayoutKey { key: "people".into(), value: KeyValue::Links(people) });
+        layout_params(&p)
+    }
+
+    fn laid(out: &[Outcome]) -> Vec<(String, String, PathBuf)> {
+        out.iter()
+            .map(|o| match o {
+                Outcome::Layout { family, id, path, .. } => (family.clone(), id.clone(), path.clone()),
+                other => panic!("a layout note: {other:?}"),
+            })
+            .collect()
+    }
+
+    // spec: EXT-112, EXT-111
+    #[test]
+    fn ext_112_a_proposal_is_checked_and_written_by_the_layout_of_its_family_and_an_unknown_family_is_refused() {
+        let (mut v, dir) = vault("family-check");
+        let propose = families_propose(AccountFolders::new("Zammad"));
+        propose.propose(&contact_params(7, "Julia Agent", &["julia@acme.example"])).unwrap();
+        propose.propose(&layout_params(&sample())).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        let notes = laid(&out);
+        assert_eq!((notes[0].0.as_str(), rel(&notes[0].2).as_str()), ("contact", "addons/Zammad-Kontakte/2026/12/Julia Agent.md"), "below the folder of its family, in its own month");
+        assert_eq!((notes[1].0.as_str(), rel(&notes[1].2).as_str()), ("default", "addons/Zammad/2026/10/20264711 Printer.md"), "none means the main family, below the account's folder");
+        let contact = std::fs::read_to_string(dir.join(&notes[0].2)).unwrap();
+        assert!(
+            contact.starts_with("---\ntype: zammad-contact\nzammad-account: Work\nzammad-user-id: 7\nname: Julia Agent\nemails: [julia@acme.example]\nzammad-updated-at: ")
+                && !contact.contains("zammad-hash")
+                && contact.ends_with("# Julia Agent\n\n## My notes\n"),
+            "{contact}"
+        );
+        // checked by the layout of its family: a contact's keys are no ticket's, and a ticket's no contact's
+        let mut as_main = contact_params(8, "Max", &[]);
+        as_main.as_object_mut().unwrap().remove("family");
+        assert!(propose.propose(&as_main).unwrap_err().message.contains("owns"), "the main family does not own `name`");
+        let mut ticket_as_contact = layout_params(&sample());
+        ticket_as_contact["family"] = json!("contact");
+        assert!(propose.propose(&ticket_as_contact).is_err());
+        // a family the add-on does not declare is refused, naming the declared ones
+        let mut unknown = contact_params(9, "Max", &[]);
+        unknown["family"] = json!("orders");
+        let err = propose.propose(&unknown).unwrap_err();
+        assert_eq!(err.code, INVALID_PARAMS);
+        assert!(err.message.contains("orders") && err.message.contains("default, contact"), "{}", err.message);
+        assert_eq!(propose.waiting(), 0, "nothing of the refused ones is queued");
+        // the same proposal again changes nothing: the family has no fingerprint and compares the finished text
+        propose.propose(&contact_params(7, "Julia Agent", &["julia@acme.example"])).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        assert!(matches!(&out[..], [Outcome::Layout { change: Change::Unchanged, conflicts: 0, .. }]), "{out:?}");
+        // an edit of an owned key of a contact is no conflict: there is no hash to tell it by
+        let edited = std::fs::read_to_string(dir.join(&notes[0].2)).unwrap().replace("name: Julia Agent", "name: Julia A.");
+        std::fs::write(dir.join(&notes[0].2), edited).unwrap();
+        propose.propose(&contact_params(7, "Julia Agent", &["julia@acme.example"])).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        assert!(matches!(&out[..], [Outcome::Layout { change: Change::Changed, conflicts: 0, .. }]), "{out:?}");
+        assert!(std::fs::read_to_string(dir.join(&notes[0].2)).unwrap().contains("name: Julia Agent\n"));
+    }
+
+    // spec: EXT-112, EXT-113
+    #[test]
+    fn ext_112_the_proposals_of_an_account_are_written_in_the_order_they_were_sent_across_families() {
+        let (mut v, dir) = vault("family-order");
+        let propose = families_propose(AccountFolders::new("Zammad"));
+        let julia = || contact_link(7, "Julia Agent");
+        // the ticket before the contact it names: the person is text; the contact then the ticket: a link
+        propose.propose(&ticket_with(Some(julia()), vec![julia()])).unwrap();
+        propose.propose(&contact_params(7, "Julia Agent", &["julia@acme.example"])).unwrap();
+        let mut second = sample();
+        for (k, value) in [("zammad-id", KeyValue::Number(4712.into())), ("number", KeyValue::Quoted("20264712".into()))] {
+            second.keys.iter_mut().find(|x| x.key == k).unwrap().value = value;
+        }
+        second.name = "20264712 Second".into();
+        second.keys.push(LayoutKey { key: "customer".into(), value: KeyValue::Link(julia()) });
+        second.keys.push(LayoutKey { key: "people".into(), value: KeyValue::Links(vec![julia(), contact_link(99, "Nobody Known")]) });
+        propose.propose(&json!({"account": "Work", "id": "4712", "layout": second})).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        let notes = laid(&out);
+        assert_eq!(notes.iter().map(|n| (n.0.as_str(), n.1.as_str())).collect::<Vec<_>>(), [("default", "4711"), ("contact", "7"), ("default", "4712")], "in the order they were sent");
+        let first = std::fs::read_to_string(dir.join(&notes[0].2)).unwrap();
+        assert!(first.contains("customer: Julia Agent\n") && first.contains("people: [Julia Agent]\n") && !first.contains("[["), "the contact was not there yet: text, as today: {first}");
+        let link = "[[addons/Zammad-Kontakte/2026/12/Julia Agent|Julia Agent]]";
+        let after = std::fs::read_to_string(dir.join(&notes[2].2)).unwrap();
+        assert!(after.contains(&format!("customer: \"{link}\"\n")) && after.contains(&format!("people: [\"{link}\", Nobody Known]\n")), "the contact written earlier in the batch is found: {after}");
+        // the first ticket is not repaired when its target appears later, and written again it resolves again
+        assert_eq!(std::fs::read_to_string(dir.join(&notes[0].2)).unwrap(), first);
+        propose.propose(&ticket_with(Some(julia()), vec![julia()])).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        assert_eq!(laid(&out)[0].2, notes[0].2, "the same note");
+        let again = std::fs::read_to_string(dir.join(&notes[0].2)).unwrap();
+        assert!(again.contains(&format!("customer: \"{link}\"\n")) && again.contains(&format!("people: [\"{link}\"]\n")), "{again}");
+        // two notes with the identity: no link, the label as text
+        std::fs::create_dir_all(dir.join("addons/Zammad-Kontakte/Copy")).unwrap();
+        std::fs::copy(dir.join(&notes[1].2), dir.join("addons/Zammad-Kontakte/Copy/Julia twin.md")).unwrap();
+        propose.propose(&ticket_with(Some(julia()), vec![])).unwrap();
+        propose.apply(&mut v, "addons");
+        assert!(std::fs::read_to_string(dir.join(&notes[0].2)).unwrap().contains("customer: Julia Agent\n"), "a link to the wrong note is worse than text");
+    }
+
+    // spec: EXT-113
+    #[test]
+    fn ext_113_a_link_to_a_family_the_add_on_does_not_declare_or_with_other_identity_keys_is_refused() {
+        let propose = families_propose(AccountFolders::new("Zammad"));
+        let mut other = contact_link(7, "Julia");
+        other.family = Some("someone-elses".into());
+        let err = propose.propose(&ticket_with(Some(other), vec![])).unwrap_err();
+        assert_eq!(err.code, INVALID_PARAMS);
+        assert!(err.message.contains("someone-elses") && err.message.contains("another add-on"), "{}", err.message);
+        let mut wrong_keys = contact_link(7, "Julia");
+        wrong_keys.keys[1].key = "zammad-id".into();
+        assert!(propose.propose(&ticket_with(None, vec![wrong_keys])).unwrap_err().message.contains("identity keys"));
+        // a link with no family is text and needs no family
+        let text = shale_source_protocol::NoteLink { label: "Robot".into(), family: None, keys: vec![] };
+        propose.propose(&ticket_with(Some(text), vec![])).unwrap();
+        assert_eq!(propose.waiting(), 1);
+    }
+
+    // spec: EXT-111, ADDON-006
+    #[test]
+    fn ext_111_a_family_folder_the_person_chose_is_used_and_one_that_fails_the_check_writes_nothing_for_that_family_only() {
+        let (mut v, dir) = vault("family-folder");
+        let folders = AccountFolders::new("Zammad");
+        folders.set_families(HashMap::from([("contact".to_string(), "Kontakte/Zammad".to_string())]));
+        let propose = families_propose(Arc::clone(&folders));
+        propose.propose(&contact_params(7, "Julia Agent", &[])).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        assert_eq!(rel(&laid(&out)[0].2), "addons/Kontakte/Zammad/2026/12/Julia Agent.md", "the person's folder, shared by every account");
+        // a folder that is not usable stops that family's writes with a refusal that names the setting; the ticket is written as before
+        folders.set_families(HashMap::from([("contact".to_string(), "../outside".to_string())]));
+        propose.propose(&contact_params(8, "Max", &[])).unwrap();
+        propose.propose(&layout_params(&sample())).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        assert!(matches!(&out[0], Outcome::Refused { why, .. } if why.contains("Address book folder")), "{out:?}");
+        assert!(matches!(&out[1], Outcome::Layout { family, .. } if family == "default"), "{out:?}");
+        assert!(!dir.join("outside").exists() && !dir.join("addons/outside").exists());
+        // a subfolder of the account's folder: the scan of the ticket's family leaves it out
+        let mut sub = contact_layout();
+        sub.folder = None;
+        sub.subfolder = Some("People".into());
+        sub.address_book = None;
+        let propose = Propose::with_families("zammad", AccountFolders::new("Zammad"), vec![zammad_layout(), sub], None, 1000).unwrap();
+        propose.set_grant(Grant { allowed: true, folders: vec![] });
+        propose.propose(&contact_params(5, "Sub Person", &[])).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        assert_eq!(rel(&laid(&out)[0].2), "addons/Zammad/People/2026/12/Sub Person.md", "below the account's folder");
+        let mut odd = sample();
+        odd.keys.iter_mut().find(|k| k.key == "zammad-id").unwrap().value = KeyValue::Number(5.into());
+        propose.propose(&json!({"account": "Work", "id": "5", "layout": odd})).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        assert!(matches!(&out[..], [Outcome::Layout { change: Change::New, .. }]), "the contact note of the subfolder is not read as the ticket 5: {out:?}");
+    }
+
+    // spec: EXT-114
+    #[test]
+    fn ext_114_a_proposal_of_an_address_book_family_that_names_a_key_of_the_matching_is_refused() {
+        let propose = families_propose(AccountFolders::new("Zammad"));
+        let mut p = contact_item(7, "Julia", &[]);
+        p.keys.push(LayoutKey { key: "own-contact".into(), value: KeyValue::Text("[[Mine/Julia]]".into()) });
+        let err = propose.propose(&json!({"account": "Work", "id": "7", "family": "contact", "layout": p})).unwrap_err();
+        assert!(err.message.contains("own-contact"), "{}", err.message);
     }
 }

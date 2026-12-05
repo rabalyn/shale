@@ -4,7 +4,7 @@
 //! is a lazy request that the host runs only for a section that is new or changed (EXT-101).
 
 use super::net::HttpRequest;
-use crate::validate::{check_id, check_key, check_len, check_text, fail, Validate, ValidationError, MAX_ENTRIES, MAX_TEXT};
+use crate::validate::{check_id, check_key, check_len, check_registry_name, check_text, fail, Validate, ValidationError, MAX_ENTRIES, MAX_TEXT};
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
 
@@ -42,6 +42,20 @@ pub struct PrefixList {
 /// the shape of an owned section. A manifest without it makes the host write whole notes only (EXT-057).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoteLayout {
+    /// The name of the family this layout declares (EXT-111): a registry name, unique within the add-on; `default` when the
+    /// manifest's `note_layout` names none, required in `note_layouts`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    /// A folder name below the addons folder, shared by every account of the add-on (EXT-111); at most one of `folder` and
+    /// `subfolder`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// A folder name below the account's folder (EXT-111).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subfolder: Option<String>,
+    /// The family is the set of contact notes of one source: the host keeps a book for it (EXT-114).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address_book: Option<AddressBookDecl>,
     /// Owned keys, by name.
     #[serde(default)]
     pub owned_keys: Vec<String>,
@@ -50,11 +64,16 @@ pub struct NoteLayout {
     pub owned_prefixes: Vec<String>,
     /// The keys that name a note (`zammad-account`, `zammad-id`): never empty.
     pub identity_keys: Vec<String>,
-    /// The key of the host's fingerprint of the owned text (EXT-098).
-    pub hash_key: String,
+    /// The key of the host's fingerprint of the owned text (EXT-098); none: no fingerprint, no conflict copy (EXT-111).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash_key: Option<String>,
     /// Keys whose list is merged, the note's entries first, the new ones appended, compared without case.
     #[serde(default)]
     pub union_keys: Vec<String>,
+    /// Keys whose list is merged the other way round: the proposal's entries first, the note's old ones after them, each
+    /// compared without case and written once (EXT-111: the `emails` of a contact).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leading_union_keys: Vec<String>,
     /// Lists of which only the entries with a prefix are owned.
     #[serde(default)]
     pub prefix_lists: Vec<PrefixList>,
@@ -79,11 +98,39 @@ pub struct NoteLayout {
     /// The heading of the person's part; the host writes it when the note has none.
     #[serde(default = "default_person_heading")]
     pub person_heading: String,
-    /// The info string of the fenced block that opens an owned section (`zammad-article`).
-    pub block_info: String,
+    /// The info string of the fenced block that opens an owned section (`zammad-article`); none: the family has no owned
+    /// sections (EXT-111).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_info: Option<String>,
     /// The key of the block line that carries the section id.
     #[serde(default = "default_block_id_key")]
     pub block_id_key: String,
+}
+
+/// The `address_book` of a family (EXT-114): its notes are the contacts of one source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddressBookDecl {
+    /// The kind of book the host knows (`zammad`); the set is closed, [`ADDRESS_BOOK_KINDS`].
+    pub kind: String,
+    /// The default name of the book.
+    pub name: String,
+}
+
+/// The kinds of address book a family may declare (EXT-114). A new source of contacts adds its kind here and in the host.
+pub const ADDRESS_BOOK_KINDS: [&str; 1] = ["zammad"];
+
+/// A reference to a note of a family of the same add-on (EXT-113). The host writes a link to the note when exactly one note has
+/// these identity values, else the label as text. A link with no `family` is text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteLink {
+    /// What the link shows: one line.
+    pub label: String,
+    /// The family the note is of; none: the label is plain text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    /// All the identity keys of the family, in its order, each a `text`, `quoted` or `number` value; empty exactly when `family` is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<LayoutKey>,
 }
 
 /// A typed value of a front-matter key (EXT-096): `{"type": "text", "value": "x"}`.
@@ -98,6 +145,10 @@ pub enum KeyValue {
     /// A truth value, written as the bare `true` or `false` (a custom attribute of a ticket, ZAM-057).
     Bool(bool),
     List(Vec<String>),
+    /// A link to a note of a family (feature `vault-families`, EXT-113).
+    Link(NoteLink),
+    /// A list of such links.
+    Links(Vec<NoteLink>),
     /// A type this version does not know; refused by validation.
     #[serde(other)]
     Unknown,
@@ -109,6 +160,8 @@ impl KeyValue {
         match self {
             KeyValue::Text(s) | KeyValue::Quoted(s) => s.is_empty(),
             KeyValue::List(l) => l.is_empty(),
+            KeyValue::Link(l) => l.label.trim().is_empty(),
+            KeyValue::Links(l) => l.iter().all(|l| l.label.trim().is_empty()),
             KeyValue::Number(_) | KeyValue::Bool(_) | KeyValue::Unknown => false,
         }
     }
@@ -258,8 +311,41 @@ impl Validate for NoteLayout {
             return Err(fail("note_layout.identity_keys", "is empty"));
         }
         check_keys("note_layout.identity_keys", &self.identity_keys)?;
-        check_key("note_layout.hash_key", &self.hash_key)?;
+        if let Some(h) = &self.hash_key {
+            check_key("note_layout.hash_key", h)?;
+        }
         check_keys("note_layout.union_keys", &self.union_keys)?;
+        check_keys("note_layout.leading_union_keys", &self.leading_union_keys)?;
+        let owned = |k: &str| self.owned_keys.iter().any(|o| o == k) || self.owned_prefixes.iter().any(|p| k.starts_with(p.as_str()));
+        for k in &self.leading_union_keys {
+            if !owned(k) {
+                return Err(fail("note_layout.leading_union_keys", format!("{k:?} is not an owned key")));
+            }
+            if self.union_keys.contains(k) || self.prefix_lists.iter().any(|p| &p.key == k) {
+                return Err(fail("note_layout.leading_union_keys", format!("{k:?} has another merge rule too")));
+            }
+        }
+        if let Some(f) = &self.family {
+            check_registry_name("note_layout.family", f)?;
+            check_text("note_layout.family", f, MAX_FAMILY_NAME)?;
+        }
+        if self.folder.is_some() && self.subfolder.is_some() {
+            return Err(fail("note_layout", "names both a folder and a subfolder"));
+        }
+        for (field, name) in [("folder", &self.folder), ("subfolder", &self.subfolder)] {
+            if let Some(n) = name {
+                check_folder_name(&format!("note_layout.{field}"), n)?;
+            }
+        }
+        if let Some(b) = &self.address_book {
+            if !ADDRESS_BOOK_KINDS.contains(&b.kind.as_str()) {
+                return Err(fail("note_layout.address_book.kind", format!("{:?} is not a kind of book the host knows ({})", b.kind, ADDRESS_BOOK_KINDS.join(", "))));
+            }
+            if b.name.trim().is_empty() {
+                return Err(fail("note_layout.address_book.name", "is empty"));
+            }
+            check_line("note_layout.address_book.name", &b.name)?;
+        }
         check_keys("note_layout.late_keys", &self.late_keys)?;
         check_keys("note_layout.volatile_block_keys", &self.volatile_block_keys)?;
         check_keys("note_layout.list_keys", &self.list_keys)?;
@@ -278,7 +364,7 @@ impl Validate for NoteLayout {
         }
         // the keys that mean something to the host must be told apart
         let mut special: Vec<&String> = self.identity_keys.iter().collect();
-        for k in [Some(&self.hash_key), self.frozen_key.as_ref(), self.count_key.as_ref()].into_iter().flatten() {
+        for k in [self.hash_key.as_ref(), self.frozen_key.as_ref(), self.count_key.as_ref()].into_iter().flatten() {
             if special.contains(&k) {
                 return Err(fail("note_layout", format!("the key {k:?} has two jobs")));
             }
@@ -292,15 +378,41 @@ impl Validate for NoteLayout {
             return Err(fail("note_layout.person_heading", "is not a Markdown heading"));
         }
         check_line("note_layout.person_heading", &self.person_heading)?;
-        if self.block_info.is_empty() || self.block_info.chars().any(|c| c.is_whitespace() || c == '`') {
-            return Err(fail("note_layout.block_info", "is empty or has a space or a backtick"));
+        if let Some(info) = &self.block_info {
+            if info.is_empty() || info.chars().any(|c| c.is_whitespace() || c == '`') {
+                return Err(fail("note_layout.block_info", "is empty or has a space or a backtick"));
+            }
+            check_text("note_layout.block_info", info, MAX_ID_SHORT)?;
         }
-        check_text("note_layout.block_info", &self.block_info, MAX_ID_SHORT)?;
         check_key("note_layout.block_id_key", &self.block_id_key)
     }
 }
 
 const MAX_ID_SHORT: usize = 64;
+
+/// The longest name of a family, in bytes (EXT-111).
+pub const MAX_FAMILY_NAME: usize = 32;
+
+/// The name of the family of a `note_layout` that names none (EXT-111).
+pub const DEFAULT_FAMILY: &str = "default";
+
+impl NoteLayout {
+    /// The family's name: `default` when the declaration names none (EXT-111).
+    pub fn family_name(&self) -> &str {
+        self.family.as_deref().unwrap_or(DEFAULT_FAMILY)
+    }
+}
+
+/// A folder name of a layout (EXT-111): text only, one line, not absolute, no empty, `.` or `..` part and no backslash or colon. The
+/// host checks the resolved path at every use (ADDON-006).
+fn check_folder_name(field: &str, name: &str) -> Result<(), ValidationError> {
+    check_line(field, name)?;
+    let bad = name.trim().is_empty() || name.starts_with('/') || name.contains(['\\', ':']) || name.split('/').any(|p| p.trim().is_empty() || p == "." || p == "..");
+    if bad {
+        return Err(fail(field, format!("{name:?} is not a plain relative folder name")));
+    }
+    Ok(())
+}
 
 impl Validate for KeyValue {
     fn validate(&self) -> Result<(), ValidationError> {
@@ -311,10 +423,50 @@ impl Validate for KeyValue {
                 check_len("layout.value", l.len(), MAX_KEY_LIST)?;
                 l.iter().try_for_each(|s| check_text("layout.value", s, MAX_KEY_TEXT))
             }
+            KeyValue::Link(l) => l.validate(),
+            KeyValue::Links(l) => {
+                check_len("layout.value", l.len(), MAX_KEY_LIST)?;
+                l.iter().try_for_each(Validate::validate)
+            }
             KeyValue::Unknown => Err(fail("layout.value", "is of a type this protocol version does not know")),
         }
     }
 }
+
+impl Validate for NoteLink {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_line("layout.link.label", &self.label)?;
+        check_text("layout.link.label", &self.label, MAX_LINK_LABEL)?;
+        match &self.family {
+            Some(f) => {
+                check_registry_name("layout.link.family", f)?;
+                check_text("layout.link.family", f, MAX_FAMILY_NAME)?;
+                if self.keys.is_empty() {
+                    return Err(fail("layout.link.keys", "is empty for a link that names a family"));
+                }
+            }
+            None if !self.keys.is_empty() => return Err(fail("layout.link.keys", "is not empty for a link with no family")),
+            None => {}
+        }
+        check_len("layout.link.keys", self.keys.len(), MAX_KEYS)?;
+        let mut seen: Vec<&str> = Vec::new();
+        for k in &self.keys {
+            check_key("layout.link.keys", &k.key)?;
+            if seen.contains(&k.key.as_str()) {
+                return Err(fail("layout.link.keys", format!("the key {:?} is named twice", k.key)));
+            }
+            seen.push(&k.key);
+            if !matches!(k.value, KeyValue::Text(_) | KeyValue::Quoted(_) | KeyValue::Number(_)) {
+                return Err(fail("layout.link.keys", format!("the value of {:?} is not a text, quoted or number", k.key)));
+            }
+            k.value.validate()?;
+        }
+        Ok(())
+    }
+}
+
+/// The longest label of a note link, in bytes (EXT-113).
+pub const MAX_LINK_LABEL: usize = 1024;
 
 fn check_layout_keys(field: &str, keys: &[LayoutKey], seen: &mut Vec<String>) -> Result<(), ValidationError> {
     check_len(field, keys.len(), MAX_KEYS)?;
@@ -429,11 +581,16 @@ mod tests {
 
     fn layout() -> NoteLayout {
         NoteLayout {
+            family: None,
+            folder: None,
+            subfolder: None,
+            address_book: None,
+            leading_union_keys: vec![],
             owned_keys: vec!["type".into(), "number".into(), "title".into(), "state".into(), "tags".into()],
             owned_prefixes: vec!["zammad-".into()],
             identity_keys: vec!["zammad-account".into(), "zammad-id".into()],
-            hash_key: "zammad-hash".into(),
-            union_keys: vec!["zammad-queries".into(), "people".into()],
+            hash_key: Some("zammad-hash".into()),
+            union_keys: vec!["zammad-queries".into()],
             prefix_lists: vec![PrefixList { key: "tags".into(), prefix: "zammad/".into() }],
             late_keys: vec!["zammad-custom".into()],
             frozen_key: Some("zammad-anonymized".into()),
@@ -442,7 +599,7 @@ mod tests {
             volatile_block_keys: vec!["attachments".into()],
             list_keys: vec!["zammad-updated-at".into(), "zammad-queries".into(), "zammad-anonymized".into()],
             person_heading: "## My notes".into(),
-            block_info: "zammad-article".into(),
+            block_info: Some("zammad-article".into()),
             block_id_key: "id".into(),
         }
     }
@@ -507,7 +664,7 @@ mod tests {
         };
         assert_eq!(bad(&|l| l.identity_keys.clear()), "note_layout.identity_keys");
         assert_eq!(bad(&|l| l.identity_keys = vec!["a".into(), "a".into()]), "note_layout.identity_keys");
-        assert_eq!(bad(&|l| l.hash_key = "zammad-id".into()), "note_layout");
+        assert_eq!(bad(&|l| l.hash_key = Some("zammad-id".into())), "note_layout");
         assert_eq!(bad(&|l| l.count_key = Some("zammad-hash".into())), "note_layout");
         assert_eq!(bad(&|l| l.owned_prefixes = vec!["a-".into(), "a-".into()]), "note_layout.owned_prefixes");
         assert_eq!(bad(&|l| l.owned_keys.push("a: b".into())), "note_layout.owned_keys");
@@ -516,8 +673,8 @@ mod tests {
         assert_eq!(bad(&|l| l.person_heading = "My notes".into()), "note_layout.person_heading");
         assert_eq!(bad(&|l| l.person_heading = "##".into()), "note_layout.person_heading");
         assert_eq!(bad(&|l| l.person_heading = "## a\nb".into()), "note_layout.person_heading");
-        assert_eq!(bad(&|l| l.block_info = "zammad article".into()), "note_layout.block_info");
-        assert_eq!(bad(&|l| l.block_info.clear()), "note_layout.block_info");
+        assert_eq!(bad(&|l| l.block_info = Some("zammad article".into())), "note_layout.block_info");
+        assert_eq!(bad(&|l| l.block_info = Some(String::new())), "note_layout.block_info");
         assert_eq!(bad(&|l| l.block_id_key = "i d".into()), "note_layout.block_id_key");
         assert_eq!(bad(&|l| l.files_folder_key = Some("..".into())), "note_layout.files_folder_key");
         assert_eq!(bad(&|l| l.list_keys = vec!["k".into(); MAX_KEYS + 1]), "note_layout.list_keys");
@@ -597,5 +754,107 @@ mod tests {
     fn ext_096_the_placeholders_of_a_text_are_found_in_order() {
         assert_eq!(file_placeholders("a {{file:x}} b {{file:y z}} {{file:}} {{file:open"), ["x", "y z", ""]);
         assert!(file_placeholders("{{ file:x }} {file:x}").is_empty());
+    }
+
+    fn contact() -> NoteLayout {
+        NoteLayout {
+            family: Some("contact".into()),
+            folder: Some("Zammad-Kontakte".into()),
+            address_book: Some(AddressBookDecl { kind: "zammad".into(), name: "Zammad contacts".into() }),
+            leading_union_keys: vec!["emails".into()],
+            owned_keys: vec!["type".into(), "name".into(), "emails".into()],
+            identity_keys: vec!["zammad-account".into(), "zammad-user-id".into()],
+            hash_key: None,
+            block_info: None,
+            ..layout()
+        }
+    }
+
+    fn link_value(label: &str, family: Option<&str>, keys: &[(&str, KeyValue)]) -> NoteLink {
+        NoteLink { label: label.into(), family: family.map(Into::into), keys: keys.iter().map(|(k, v)| LayoutKey { key: (*k).into(), value: v.clone() }).collect() }
+    }
+
+    // spec: EXT-111
+    #[test]
+    fn ext_111_a_manifest_with_several_layouts_round_trips_and_a_single_note_layout_is_the_main_family() {
+        let m: crate::v1::Manifest = serde_json::from_value(json!({
+            "id": "zammad", "version": "1", "protocol": {"min": "1.0", "max": "1.1"},
+            "note_layout": {"identity_keys": ["zammad-account", "zammad-id"], "hash_key": "zammad-hash", "block_info": "zammad-article"},
+            "note_layouts": [{
+                "family": "contact", "folder": "Zammad-Kontakte", "identity_keys": ["zammad-account", "zammad-user-id"],
+                "owned_keys": ["emails"], "leading_union_keys": ["emails"],
+                "address_book": {"kind": "zammad", "name": "Zammad contacts"}
+            }]
+        }))
+        .unwrap();
+        crate::validate::Validate::validate(&m).unwrap();
+        let all = m.layouts();
+        assert_eq!(all.iter().map(|l| l.family_name()).collect::<Vec<_>>(), ["default", "contact"], "the note_layout is the main family and comes first");
+        assert_eq!((all[1].folder.as_deref(), all[1].hash_key.as_deref(), all[1].block_info.as_deref()), (Some("Zammad-Kontakte"), None, None));
+        assert_eq!(all[1].leading_union_keys, ["emails"]);
+        let back: crate::v1::Manifest = serde_json::from_value(serde_json::to_value(&m).unwrap()).unwrap();
+        assert_eq!(back, m);
+        let only = crate::v1::Manifest { note_layouts: vec![], ..m.clone() };
+        assert_eq!(only.layouts().len(), 1);
+        let none = crate::v1::Manifest { note_layout: None, ..m };
+        assert_eq!(none.layouts().iter().map(|l| l.family_name()).collect::<Vec<_>>(), ["contact"], "without a note_layout the first of note_layouts is the main family");
+        // a layout without the new fields is written as the layout of EXT-095 was
+        let v = serde_json::to_value(layout()).unwrap();
+        for k in ["family", "folder", "subfolder", "address_book", "leading_union_keys"] {
+            assert!(v.get(k).is_none(), "{k}");
+        }
+        contact().validate().unwrap();
+        assert_eq!(serde_json::from_value::<NoteLayout>(serde_json::to_value(contact()).unwrap()).unwrap(), contact());
+    }
+
+    // spec: EXT-113
+    #[test]
+    fn ext_113_a_note_link_has_a_label_and_optionally_a_family_and_the_identity_values_and_validate_checks_them() {
+        let keys = [("zammad-account", KeyValue::Text("acme".into())), ("zammad-user-id", KeyValue::Text("42".into()))];
+        let link = link_value("Julia Agent", Some("contact"), &keys);
+        let v = serde_json::to_value(KeyValue::Link(link.clone())).unwrap();
+        assert_eq!(
+            v,
+            json!({"type": "link", "value": {"label": "Julia Agent", "family": "contact", "keys": [
+                {"key": "zammad-account", "value": {"type": "text", "value": "acme"}},
+                {"key": "zammad-user-id", "value": {"type": "text", "value": "42"}}]}})
+        );
+        assert_eq!(serde_json::from_value::<KeyValue>(v).unwrap(), KeyValue::Link(link.clone()));
+        let text = link_value("Robot", None, &[]);
+        assert_eq!(serde_json::to_value(KeyValue::Links(vec![link.clone(), text.clone()])).unwrap()["value"][1], json!({"label": "Robot"}));
+        for ok in [KeyValue::Link(link.clone()), KeyValue::Link(text.clone()), KeyValue::Links(vec![link.clone(), text.clone()]), KeyValue::Links(vec![])] {
+            ok.validate().unwrap();
+        }
+        let bad = |l: NoteLink| KeyValue::Link(l).validate().unwrap_err().field;
+        assert_eq!(bad(link_value("a\nb", None, &[])), "layout.link.label");
+        assert_eq!(bad(link_value(&"x".repeat(MAX_LINK_LABEL + 1), None, &[])), "layout.link.label");
+        assert_eq!(bad(link_value("a", Some("Contact"), &keys)), "layout.link.family");
+        assert_eq!(bad(link_value("a", Some("contact"), &[])), "layout.link.keys");
+        assert_eq!(bad(link_value("a", None, &keys)), "layout.link.keys");
+        assert_eq!(bad(link_value("a", Some("contact"), &[("k", KeyValue::List(vec![]))])), "layout.link.keys");
+        assert_eq!(bad(link_value("a", Some("contact"), &[("k", KeyValue::Text("x".into())), ("k", KeyValue::Text("y".into()))])), "layout.link.keys");
+        assert_eq!(bad(link_value("a", Some("contact"), &[("a b", KeyValue::Text("x".into()))])), "layout.link.keys");
+        assert_eq!(KeyValue::Links(vec![link.clone(); MAX_KEY_LIST + 1]).validate().unwrap_err().field, "layout.value");
+        assert!(KeyValue::Link(link_value("  ", None, &[])).is_empty() && KeyValue::Links(vec![link_value("", None, &[])]).is_empty() && KeyValue::Links(vec![]).is_empty());
+        assert!(!KeyValue::Link(link).is_empty() && !KeyValue::Links(vec![text]).is_empty());
+        for n in [KeyValue::Number(4.into()), KeyValue::Quoted("5".into())] {
+            link_value("a", Some("contact"), &[("k", n)]).validate().unwrap();
+        }
+    }
+
+    // spec: EXT-114
+    #[test]
+    fn ext_114_an_address_book_declaration_has_a_kind_and_a_name_and_validate_checks_them() {
+        let bad = |f: &dyn Fn(&mut AddressBookDecl)| {
+            let mut l = contact();
+            f(l.address_book.as_mut().unwrap());
+            l.validate().unwrap_err().field
+        };
+        assert_eq!(bad(&|b| b.kind = "carddav".into()), "note_layout.address_book.kind", "the set of kinds is closed");
+        assert_eq!(bad(&|b| b.kind.clear()), "note_layout.address_book.kind");
+        assert_eq!(bad(&|b| b.name = "  ".into()), "note_layout.address_book.name");
+        assert_eq!(bad(&|b| b.name = "a\nb".into()), "note_layout.address_book.name");
+        assert_eq!(ADDRESS_BOOK_KINDS, ["zammad"]);
+        assert_eq!(serde_json::to_value(contact()).unwrap()["address_book"], json!({"kind": "zammad", "name": "Zammad contacts"}));
     }
 }
