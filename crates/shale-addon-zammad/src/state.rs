@@ -38,6 +38,10 @@ pub struct QueryState {
 pub struct AccountState {
     pub version: u64,
     pub queries: BTreeMap<String, QueryState>,
+    /// the start of the last pass over the contacts, seconds since 1970 (ZAM-062); 0: none yet, so the next run does the pass
+    pub contacts_ok: i64,
+    /// the start of the last pass that read every known contact one by one, for a server that refuses the search for users (ZAM-062)
+    pub contacts_full: i64,
 }
 
 /// The ids of the tickets the retention deleted, on this computer (ZAM-047).
@@ -58,6 +62,9 @@ pub struct TicketPeople {
     pub customer: String,
     /// the value of the note's `people`
     pub people: Vec<String>,
+    /// the Zammad user ids the ticket names as people (owner, customer and the authors it knows): the contacts that a ticket
+    /// from the horizon on keeps (ZAM-048). `None`: the ticket was synced before the add-on kept them, so nothing is known
+    pub users: Option<Vec<u64>>,
     /// the names to replace (three characters or more)
     pub names: Vec<String>,
     pub addresses: Vec<String>,

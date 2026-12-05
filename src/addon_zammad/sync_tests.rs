@@ -1,14 +1,14 @@
 //! The sync of the Zammad add-on end to end (ZAM-013 to ZAM-053, EXT-094 to EXT-105): the add-on runs in process behind the real host,
 //! and its notes are compared with the golden files of the notes that today's sync wrote for the same server data (`reference.rs`).
 
-use super::kit::{note_of, same_server, seed, touch, Rig, ACCOUNT};
+use super::kit::{note_of, same_server, seed, touch, Rig, Seed, ACCOUNT, CONTACTS};
 use super::reference::Reference;
 use crate::addons::layout_note::write::Change;
 use crate::extension::app::scheduler::Outcome as Ran;
 use crate::extension::app::testkit::{wait_for, waker};
 use crate::extension::services::propose::Outcome;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// The bytes of the log that two tickets have: 5000 of them, as the media index (IMP-102) looks only at files from 4096 bytes on.
 fn log_bytes() -> Vec<u8> {
@@ -26,6 +26,16 @@ fn attachments(articles: &mut HashMap<u64, Vec<Value>>, files: &mut HashMap<(u64
     files.insert((1, 100, 1), log_bytes());
     files.insert((1, 100, 2), b"PNGX".to_vec());
     files.insert((2, 200, 1), log_bytes());
+}
+
+/// The outcomes of a run that are tickets (the main family, named `default`).
+fn tickets_of(written: &[Outcome]) -> Vec<&Outcome> {
+    written.iter().filter(|o| matches!(o, Outcome::Layout { family, .. } if family == "default")).collect()
+}
+
+/// The outcomes of a run that are contacts.
+fn contacts_of(written: &[Outcome]) -> Vec<&Outcome> {
+    written.iter().filter(|o| matches!(o, Outcome::Layout { family, .. } if family == "contact")).collect()
 }
 
 // spec: ZAM-031, ZAM-035, ZAM-050, EXT-097, EXT-105, EXT-109, EXT-099
@@ -58,7 +68,7 @@ fn zam_031_a_big_first_sync_asks_then_the_seed_writes_the_notes_of_today_byte_fo
     assert_eq!(ours.len(), 7);
     assert!(ours.keys().next().unwrap().ends_with("addons/Zammad-Tickets/2026/11/10001 Ticket 1 about printers.md"), "the creation month of the ticket, below the account's folder: {:?}", ours.keys().next());
     assert_eq!(ours, theirs, "the same names and the same bytes as the notes of today");
-    assert!(rig.written.iter().all(|o| matches!(o, Outcome::Layout { change: Change::New, .. })) && rig.written.len() == 7);
+    assert!(rig.written.iter().all(|o| matches!(o, Outcome::Layout { change: Change::New, .. })) && rig.written.len() == 7 + 2, "the seven tickets and the two people they name");
 }
 
 // spec: ZAM-034, ZAM-037, ZAM-038, ZAM-039, EXT-097, EXT-098
@@ -85,7 +95,8 @@ fn zam_037_a_changed_ticket_updates_its_note_and_the_persons_text_and_keys_stay_
     let r = rig.sync().counts.unwrap();
     old.run();
     assert_eq!((r.changed, r.failed), (1, 0), "{r:?}");
-    assert!(matches!(&rig.written[..], [Outcome::Layout { change: Change::Changed, conflicts: 0, .. }]), "{:?}", rig.written);
+    assert!(matches!(&tickets_of(&rig.written)[..], [Outcome::Layout { change: Change::Changed, conflicts: 0, .. }]), "{:?}", rig.written);
+    assert!(contacts_of(&rig.written).iter().all(|o| matches!(o, Outcome::Layout { change: Change::Unchanged, .. })), "the people of the ticket are proposed again and have not changed: {:?}", rig.written);
     let now = rig.note(1);
     assert!(now.contains("rating: 5\n") && now.ends_with("## My notes\nMeine Notiz.\n") && now.contains("state: closed\n"), "{now}");
     assert_eq!(same_server(rig.all_notes(), &rig.base), same_server(old.notes(), &old.base()), "the update is the one of today");
@@ -98,7 +109,7 @@ fn zam_037_a_changed_ticket_updates_its_note_and_the_persons_text_and_keys_stay_
     old.server(|s| touch(s, 1, 2, "open"));
     rig.sync();
     old.run();
-    assert!(matches!(&rig.written[..], [Outcome::Layout { conflicts: 1, .. }]), "{:?}", rig.written);
+    assert!(matches!(&tickets_of(&rig.written)[..], [Outcome::Layout { conflicts: 1, .. }]), "{:?}", rig.written);
     assert!(rig.result_line().unwrap().contains("1 conflict copies"), "{:?}", rig.result_line());
     let files = rig.files();
     assert_eq!(files.len(), 4);
@@ -146,7 +157,7 @@ fn zam_053_the_host_fetches_the_files_of_a_new_section_only_stores_a_file_the_va
     let mark = rig.server(|z| z.requests.len());
     rig.server(|z| touch(z, 1, 1, "closed"));
     let r = rig.sync().counts.unwrap();
-    assert_eq!((r.changed, r.files), (1, 0), "{r:?}");
+    assert_eq!((r.changed, r.files), (1, 2), "{r:?}: the add-on lists the files of the articles it proposes; the host asks only for those of a new or changed section");
     let asked = rig.server(|z| z.requests[mark..].to_vec());
     assert!(asked.iter().all(|q| !q.contains("ticket_attachment")), "{asked:?}");
     assert!(rig.note(1).contains("state: closed\n") && rig.note(1).contains("- [[addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-1-vpn client.log]]"));
@@ -160,8 +171,9 @@ fn zam_045_the_notes_of_an_account_go_below_its_own_folder_and_a_folder_that_lea
     rig.set_account(|a| a.folder = "Support/Tickets".into());
     assert_eq!(rig.sync().outcome, Ran::Done);
     let files = crate::addon_zammad::kit::files_below(&rig.root, &rig.root.join("addons"));
-    assert_eq!(files.len(), 2, "{files:?}");
-    assert!(files.iter().all(|f| f.starts_with("addons/Support/Tickets/2026/11/")), "below the account's own folder, not the add-on's: {files:?}");
+    let (contacts, tickets): (Vec<&String>, Vec<&String>) = files.iter().partition(|f| f.starts_with("addons/Zammad-Kontakte/"));
+    assert_eq!((tickets.len(), contacts.len()), (2, 2), "{files:?}");
+    assert!(tickets.iter().all(|f| f.starts_with("addons/Support/Tickets/2026/11/")), "below the account's own folder, not the add-on's: {files:?}");
     // a folder that escapes is told when the run is asked for, on the resolved path, and nothing is written
     for bad in ["../outside", "/abs", "a/../../b"] {
         rig.set_account(|a| a.folder = bad.into());
@@ -218,4 +230,255 @@ fn zam_010_removing_the_account_tells_the_add_on_to_drop_its_state_and_the_notes
     assert!(rig.app.remove_account(&mut addons, "zammad", ACCOUNT, &enabled, &waker()));
     wait_for("the add-on to drop its state", || state_files(&rig).is_empty());
     assert_eq!(rig.files(), notes_before, "the notes stay in the vault (ZAM-010)");
+}
+
+/// Max (5, a customer) and Julia (7, an agent and admin) as `users/{id}?expand=true` gives them: every field of a contact note, the
+/// organisation as a record, and a custom attribute with the organisation's user ID. Both servers (the add-on's and today's) get them.
+fn full_users(s: &mut dyn Seed) {
+    s.user(
+        5,
+        json!({"id": 5, "firstname": "Max", "lastname": "Mustermann", "login": "max@kunde.example", "email": "max@kunde.example", "phone": "+49 30 1234567", "mobile": "0170 1234567", "department": "Einkauf",
+            "organization": {"id": 3, "name": "Kunde GmbH"}, "vip": true, "active": true, "roles": ["Customer"], "created_at": "2026-10-14T08:00:00.000Z", "updated_at": "2026-11-01T10:00:00.000Z", "staff_id": "A-17"}),
+    );
+    s.user(
+        7,
+        json!({"id": 7, "firstname": "Julia", "lastname": "Agent", "login": "julia", "email": "julia@example.com", "department": "Support", "vip": false, "active": true, "roles": ["Agent", "Admin"],
+            "created_at": "2026-09-03T08:00:00.000Z", "updated_at": "2026-11-01T10:00:00.000Z", "staff_id": 4711}),
+    );
+}
+
+/// The vault path and the text of the contact note of the person called `name` among `notes`.
+fn contact_of(notes: &std::collections::BTreeMap<String, String>, name: &str) -> (String, String) {
+    notes.iter().find(|(p, _)| p.ends_with(&format!("/{name}.md"))).map(|(p, t)| (p.clone(), t.clone())).unwrap_or_else(|| panic!("no contact note for {name}: {:?}", notes.keys()))
+}
+
+// spec: ZAM-061, ZAM-063, EXT-111, EXT-112, EXT-099
+#[test]
+fn zam_061_the_people_of_the_tickets_get_one_note_each_in_the_book_folder() {
+    let Some(mut rig) = Rig::new("people") else { return };
+    let mut old = Reference::new("people");
+    rig.server(|z| {
+        seed(z, 3);
+        full_users(z);
+    });
+    old.server(|s| {
+        seed(s, 3);
+        full_users(s);
+    });
+    rig.set_account(|a| {
+        a.values.insert("user_id_field".into(), json!("staff_id"));
+    });
+    old.set_user_id_field("staff_id");
+    assert_eq!(rig.sync().outcome, Ran::Done);
+    old.run();
+    let (ours, theirs) = (rig.contacts(), old.contacts());
+    assert_eq!(
+        ours.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["addons/Zammad-Kontakte/2026/09/Julia Agent.md", "addons/Zammad-Kontakte/2026/10/Max Mustermann.md"],
+        "one note each, in the month the user was created in, below the book's folder"
+    );
+    assert_eq!(ours, theirs, "the same names and the same bytes as the contacts of today");
+    let (_, max) = contact_of(&ours, "Max Mustermann");
+    assert!(max.starts_with("---\ntype: person\nsource: zammad\nzammad-account: Work\nzammad-user-id: 5\nname: Max Mustermann\nemail: max@kunde.example\nemails: [max@kunde.example]\nphone: +49 30 1234567\n"), "{max}");
+    assert!(max.contains("organization: Kunde GmbH\norg-user-id: A-17\nzammad-role: customer\nzammad-vip: true\nzammad-active: true\n---\n\n# Max Mustermann\n\n## My notes\n"), "{max}");
+    assert!(contact_of(&ours, "Julia Agent").1.contains("org-user-id: \"4711\"\nzammad-role: admin\n"), "a number as it is written, the highest role");
+    // the contacts were written before the tickets that name them (EXT-112), and the tickets link them
+    let family = |o: &Outcome| match o {
+        Outcome::Layout { family, change: Change::New, .. } => family.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(rig.written.iter().map(family).collect::<Vec<_>>(), ["contact", "contact", "default", "default", "default"]);
+    assert_eq!(same_server(rig.all_notes(), &rig.base), same_server(old.notes(), &old.base()), "the tickets with their links are those of today");
+    assert!(rig.note(1).contains("customer: \"[[addons/Zammad-Kontakte/2026/10/Max Mustermann|Max Mustermann]]\"\n"), "{}", rig.note(1));
+    // a run that changes nothing writes nothing: no ticket moved, and no user changed since the last pass
+    rig.sync();
+    assert!(rig.written.is_empty(), "{:?}", rig.written);
+}
+
+// spec: ZAM-056, EXT-113
+#[test]
+fn zam_056_the_people_of_the_tickets_are_links_to_their_contact_notes_and_a_stranger_stays_text() {
+    let Some(mut rig) = Rig::new("links") else { return };
+    let mut old = Reference::new("links");
+    // ticket 1: a customer and an owner with contacts, an article of a robot and one of a stranger; ticket 2: the system user as owner
+    let mails = |s: &mut dyn Seed| {
+        seed(s, 2);
+        s.user(8, json!({"id": 8, "name": "Robot", "login": "robot", "email": "no-reply@kunde.example"}));
+        s.patch(1, &mut |t| t["customer_id"] = json!(8));
+        s.patch(2, &mut |t| t["owner_id"] = json!(1));
+        s.article(
+            1,
+            json!({"id": 150, "ticket_id": 1, "type": "email", "sender": "Customer", "internal": false, "from": "Ann Stranger <ann@example.org>", "content_type": "text/plain", "body": "hi",
+                "created_at": "2026-11-02T10:00:00.000Z", "created_by": "ann", "created_by_id": 1, "attachments": []}),
+        );
+    };
+    rig.server(|z| mails(z));
+    old.server(|s| mails(s));
+    assert_eq!(rig.sync().outcome, Ran::Done);
+    old.run();
+    assert_eq!(same_server(rig.all_notes(), &rig.base), same_server(old.notes(), &old.base()), "the same links as today, and the same text for the people Zammad does not know");
+    let (one, two) = (rig.note(1), rig.note(2));
+    assert!(one.contains("customer: Robot\n") && one.contains("owner: \"[[addons/Zammad-Kontakte/"), "a robot is text, the owner a link: {one}");
+    assert!(
+        one.contains("people: [Robot, \"[[addons/Zammad-Kontakte/") && one.contains("|Julia Agent]]\", Max Mustermann, Ann Stranger]\n"),
+        "a robot, a person with no contact (Max is named by no ticket here) and a stranger are text in `people`: {one}"
+    );
+    assert!(!two.contains("owner:"), "the system user is no person: {two}");
+    assert_eq!(rig.contacts().len(), 2, "no contact for the robot");
+    // two people with one name: each gets their own link by user id (the owner's decision of 2026-12-04); today's code kept the name as text
+    let Some(mut twins) = Rig::new("twins") else { return };
+    twins.server(|z| {
+        seed(z, 1);
+        z.user(9, json!({"id": 9, "firstname": "Julia", "lastname": "Agent", "login": "julia2", "email": "julia2@example.com"}));
+        z.patch(1, &mut |t| t["customer_id"] = json!(9));
+    });
+    twins.sync();
+    let note = twins.note(1);
+    let own: Vec<&str> = note.lines().filter(|l| l.starts_with("owner:") || l.starts_with("customer:")).collect();
+    assert!(own.iter().all(|l| l.contains("[[addons/Zammad-Kontakte/") && l.contains("|Julia Agent]]")), "{own:?}");
+    assert_ne!(own[0], own[1], "two notes, two links: {own:?}");
+    assert_eq!(twins.contacts().len(), 2, "Julia and her namesake: Max is named by no ticket here");
+}
+
+// spec: ZAM-062, ZAM-065, ZAM-061
+#[test]
+fn zam_062_a_change_in_zammad_reaches_the_contact_note_and_the_matching_keys_stay() {
+    let Some(mut rig) = Rig::new("change") else { return };
+    let mut old = Reference::new("change");
+    rig.server(|z| {
+        seed(z, 2);
+        full_users(z);
+    });
+    old.server(|s| {
+        seed(s, 2);
+        full_users(s);
+    });
+    rig.sync();
+    old.run();
+    // the person's text and keys in the note of Max, and the keys the matching with the own address book wrote
+    let (path, text) = contact_of(&rig.contacts(), "Max Mustermann");
+    let edit = |t: &str| t.replacen("zammad-active: true\n", "zammad-active: true\nown-contact: \"[[People/Max M]]\"\nown-contact-match: id\nrating: 5\n", 1) + "Meine Notiz.\n";
+    rig.write(&path, &edit(&text));
+    old.write(&path, &edit(&contact_of(&old.contacts(), "Max Mustermann").1));
+    // Zammad changes Max and deactivates him; no ticket moves, so no ticket is read again
+    let change = |s: &mut dyn Seed| {
+        s.user(
+            5,
+            json!({"id": 5, "firstname": "Max", "lastname": "Mustermann", "login": "max@kunde.example", "email": "max.new@kunde.example", "phone": "+49 30 999", "department": "Verkauf", "organization": {"id": 3, "name": "Kunde GmbH"},
+                "vip": true, "active": false, "roles": ["Customer"], "created_at": "2026-10-14T08:00:00.000Z", "updated_at": "2099-01-01T00:00:00.000Z", "staff_id": "A-18"}),
+        )
+    };
+    rig.server(|z| change(z));
+    old.server(|s| change(s));
+    let mark = rig.server(|z| z.requests.len());
+    let r = rig.sync().counts.unwrap();
+    old.run();
+    assert_eq!((r.new, r.changed, r.unchanged, r.failed), (0, 0, 2, 0), "{r:?}");
+    assert!(matches!(&rig.written[..], [Outcome::Layout { family, change: Change::Changed, .. }] if family == "contact"), "one contact, nothing else: {:?}", rig.written);
+    let asked = rig.server(|z| z.requests[mark..].to_vec());
+    assert_eq!(asked.iter().filter(|q| q.contains("users/search")).count(), 1, "one search, never a request per contact: {asked:?}");
+    let now = rig.contacts();
+    let (_, changed) = contact_of(&now, "Max Mustermann");
+    assert!(changed.contains("email: max.new@kunde.example\nemails: [max.new@kunde.example, max@kunde.example]\nphone: +49 30 999\n") && changed.contains("department: Verkauf\n") && changed.contains("zammad-active: false\n"), "{changed}");
+    assert!(changed.contains("own-contact: \"[[People/Max M]]\"\nown-contact-match: id\nrating: 5\n") && changed.ends_with("## My notes\nMeine Notiz.\n"), "the keys of the matching, the person's keys and text stay: {changed}");
+    // (today's run also matches the contacts with the own address book at its end, which takes a link no own note supports away: that is the
+    // host's service now, EXT-115, and its keys are the matching's)
+    let without_matching =
+        |notes: &BTreeMap<String, String>| -> BTreeMap<String, String> { notes.iter().map(|(p, t)| (p.clone(), t.lines().filter(|l| !l.starts_with("own-contact")).map(|l| format!("{l}\n")).collect::<String>())).collect() };
+    assert_eq!(without_matching(&now), without_matching(&old.contacts()), "the same bytes as the update of today");
+    assert!(contact_of(&now, "Julia Agent").1.contains("zammad-active: true\n"), "a user that did not change is left alone");
+}
+
+// spec: ZAM-067, EXT-114
+#[test]
+fn zam_067_a_run_never_writes_the_own_address_book_or_any_note_outside_the_addons_folder() {
+    let Some(mut rig) = Rig::new("own") else { return };
+    rig.server(|z| {
+        seed(z, 3);
+        full_users(z);
+    });
+    // the own address book, with a person who is also a Zammad contact, and a note of the vault's own
+    rig.write_new("People/Max Mustermann.md", "---\ntype: person\nname: Max Mustermann\nemail: max@kunde.example\n---\n\n# Max Mustermann\n\nMy own note.\n");
+    rig.write_new("Notes/Daily.md", "# Daily\n\nNothing to do with Zammad.\n");
+    let outside = |rig: &Rig| -> BTreeMap<String, Vec<u8>> {
+        let all = crate::addon_zammad::kit::files_below(&rig.root, &rig.root);
+        all.into_iter().filter(|f| !f.starts_with("addons/") && !f.starts_with('.')).map(|f| (f.clone(), std::fs::read(rig.root.join(&f)).unwrap())).collect()
+    };
+    let before = outside(&rig);
+    assert_eq!(before.keys().map(String::as_str).collect::<Vec<_>>(), ["Notes/Daily.md", "People/Max Mustermann.md"]);
+    rig.sync();
+    rig.server(|z| z.users.get_mut(&5).unwrap()["updated_at"] = json!("2099-01-01T00:00:00.000Z"));
+    rig.server(|z| z.users.get_mut(&5).unwrap()["phone"] = json!("1"));
+    rig.sync();
+    assert_eq!(outside(&rig), before, "no run wrote, moved or touched a note outside the addons folder, and the own address book least of all");
+    let written = crate::addon_zammad::kit::files_below(&rig.root, &rig.root.join("addons"));
+    assert!(written.len() >= 5 && written.iter().all(|f| f.starts_with("addons/Zammad-Tickets/") || f.starts_with("addons/Zammad-Kontakte/")), "{written:?}");
+    assert!(rig.contacts().values().all(|t| !t.contains("own-contact")), "the writer of the contacts names no key of the matching");
+}
+
+/// A book of the vault of kind `zammad`.
+fn zammad_book(name: &str, folder: &str) -> crate::vault_state::AddressBook {
+    crate::vault_state::AddressBook { name: name.into(), folder: folder.into(), kind: crate::vault_state::BookKind::Zammad, ..Default::default() }
+}
+
+// spec: ZAM-060, EXT-114, ADDON-006
+#[test]
+fn zam_060_the_contacts_are_written_in_the_book_folder_of_the_vault_and_the_add_on_adds_no_book_itself() {
+    let Some(mut rig) = Rig::new("book") else { return };
+    rig.server(|z| {
+        seed(z, 2);
+        full_users(z);
+    });
+    // the person's own book comes first and the book of the contacts has been renamed and moved: its folder is the folder of the family
+    let books = vec![crate::vault_state::AddressBook { name: "Mine".into(), folder: "Leute".into(), kind: crate::vault_state::BookKind::Own, ..Default::default() }, zammad_book("Support", "Support/Kontakte/")];
+    rig.set_books(books.clone());
+    assert_eq!(rig.sync().outcome, Ran::Done);
+    let contacts = rig.contacts_below("Support/Kontakte");
+    assert_eq!(contacts.keys().map(String::as_str).collect::<Vec<_>>(), ["addons/Support/Kontakte/2026/09/Julia Agent.md", "addons/Support/Kontakte/2026/10/Max Mustermann.md"]);
+    assert!(!rig.root.join("addons").join(CONTACTS).exists() && !rig.root.join("Leute").exists(), "nothing at the default folder and nothing in the own book");
+    assert!(rig.note(1).contains("\ncustomer: \"[[addons/Support/Kontakte/2026/10/Max Mustermann|Max Mustermann]]\"\n"), "the link names the folder of the book: {}", rig.note(1));
+    assert_eq!(rig.settings.address_books, books, "the add-on adds no book: that is the host's, once, after the first note of the family");
+    // a folder that fails the check on use stops the contacts only; the tickets are written (ADDON-006)
+    let Some(mut bad) = Rig::new("book-bad") else { return };
+    bad.server(|z| seed(z, 2));
+    bad.set_books(vec![zammad_book("Support", "../outside")]);
+    bad.sync();
+    assert_eq!(tickets_of(&bad.written).len(), 2, "the tickets are written: {:?}", bad.written);
+    assert!(contacts_of(&bad.written).is_empty() && bad.written.iter().any(|o| matches!(o, Outcome::Refused { why, .. } if why.starts_with("Address book folder"))), "the contacts are refused naming the setting: {:?}", bad.written);
+    assert!(!bad.root.join("outside").exists() && !bad.root.parent().unwrap().join("outside").exists(), "nothing is written there");
+    assert!(bad.contacts().is_empty());
+}
+
+// spec: EXT-108, ZAM-060, ZAM-061, EXT-111, EXT-113
+#[test]
+fn ext_108_a_vault_with_the_contacts_of_the_built_in_zammad_gets_no_second_book_and_no_rewritten_contact() {
+    let Some(mut rig) = Rig::new("moved") else { return };
+    let old = super::old::Old::new("moved");
+    rig.server(|z| {
+        seed(z, 3);
+        full_users(z);
+    });
+    old.server(|s| {
+        seed(s, 3);
+        full_users(s);
+    });
+    // the vault of today: the notes of the built-in Zammad (the tickets with their links and the contacts), and its book in the settings
+    old.run();
+    for rel in old.files().into_iter().chain(old.contact_files()) {
+        let bytes = old.read(&rel);
+        let bytes = if rel.ends_with(".md") { String::from_utf8_lossy(&bytes).replace(&old.base(), &rig.base).into_bytes() } else { bytes };
+        let to = rig.root.join(&rel);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, bytes).unwrap();
+    }
+    let book = zammad_book("Zammad contacts", CONTACTS);
+    rig.set_books(vec![book.clone()]);
+    let (tickets, contacts) = (rig.all_notes(), rig.contacts());
+    assert_eq!(contacts.len(), 2);
+    // the first run of the add-on finds every note by its identity keys and rewrites none: no ticket, no contact, no second note
+    let done = rig.sync();
+    assert_eq!(done.outcome, Ran::Done);
+    assert!(!rig.written.is_empty() && rig.written.iter().all(|o| matches!(o, Outcome::Layout { change: Change::Unchanged, .. })), "{:?}", rig.written);
+    assert_eq!((rig.all_notes(), rig.contacts()), (tickets, contacts), "the same bytes, in the same places");
+    assert_eq!(rig.settings.address_books, vec![book], "no second book");
 }

@@ -36,6 +36,14 @@ fn zam_001_the_settings_come_from_the_host_with_the_defaults_of_the_adr_and_one_
     assert_eq!(back, got);
 }
 
+// spec: ZAM-063
+#[test]
+fn zam_063_the_user_id_field_is_read_from_the_account_record() {
+    assert_eq!(AccountConfig::default().user_id_field, "");
+    assert_eq!(AccountConfig::from_json(&json!({"user_id_field": " staff_id "})).user_id_field, "staff_id", "outer spaces go");
+    assert_eq!(AccountConfig::from_json(&json!({"user_id_field": 5})).user_id_field, "", "a number is no name of an attribute");
+}
+
 // spec: ZAM-002
 #[test]
 fn zam_002_the_check_says_who_the_token_is_and_that_it_may_read_tickets_and_the_search_has_an_index() {
@@ -48,7 +56,7 @@ fn zam_002_the_check_says_who_the_token_is_and_that_it_may_read_tickets_and_the_
     assert_eq!(lines[0], "Signed in as Julia Agent (julia), roles: Agent.");
     assert!(lines[1].contains("may read tickets") && lines.len() == 2, "{lines:?}");
     // the probe is another user, not users/me (findings §8)
-    assert!(host.zammad.requests().iter().any(|r| r == "GET /api/v1/users/1"), "{:?}", host.zammad.requests());
+    assert!(host.zammad.requests().iter().any(|r| r == "GET /api/v1/users/1?expand=true"), "{:?}", host.zammad.requests());
 }
 
 // spec: ZAM-002

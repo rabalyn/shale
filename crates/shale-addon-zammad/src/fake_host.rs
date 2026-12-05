@@ -2,7 +2,9 @@
 //! pretend Zammad server with the token added the way EXT-094 says (the add-on sends none), `vault/propose` accepted
 //! after the same checks the host makes (`Validate`) and kept as the note's identity, list keys and dates that
 //! `vault/list` then answers (the add-on learns nothing else of a note, EXT-102), `vault/retire` carried out on that list,
-//! and `vault/state`. It stands in for the host in the crate's tests and, behind the `fake` feature, in the host-side suite.
+//! and `vault/state`. It knows the two families of the add-on (EXT-112): the tickets, the main family, and the contacts, whose
+//! notes it keeps by their identity keys `zammad-account` and `zammad-user-id` in a list of their own, so a proposal for a contact
+//! and a ticket of the same number are two notes. It stands in for the host in the crate's tests and, behind the `fake` feature, in the host-side suite.
 
 use crate::fake_server::{FakeZammad, TOKEN};
 use crate::host::Host;
@@ -46,7 +48,9 @@ pub struct FakeHost {
     pub calls: Vec<(String, Value)>,
     /// the notes of the account as `vault/list` shows them
     pub notes: Vec<ListedNote>,
-    /// the proposals the add-on made, in order
+    /// the notes of the family `contact` as `vault/list` shows them
+    pub contact_notes: Vec<ListedNote>,
+    /// the proposals the add-on made, in order, of every family
     pub proposals: Vec<VaultPropose>,
     /// the retirements the add-on asked for, in order
     pub retired: Vec<VaultRetire>,
@@ -86,6 +90,7 @@ impl Default for FakeHost {
             sent: Vec::new(),
             calls: Vec::new(),
             notes: Vec::new(),
+            contact_notes: Vec::new(),
             proposals: Vec::new(),
             retired: Vec::new(),
             state: HashMap::new(),
@@ -103,6 +108,19 @@ impl Default for FakeHost {
             damage: Damage::None,
         }
     }
+}
+
+/// The family of the contact notes, as the manifest declares it.
+const FAMILY: &str = crate::people::FAMILY;
+
+/// The `vault/list` entry of a contact note: its identity keys.
+fn contact_entry(account: &str, id: u64) -> ListedNote {
+    let keys = vec![LayoutKey { key: "zammad-account".into(), value: KeyValue::Text(account.into()) }, LayoutKey { key: "zammad-user-id".into(), value: KeyValue::Number(id.into()) }];
+    ListedNote { keys, created: None, modified: None }
+}
+
+fn is_contact(n: &ListedNote, id: &str) -> bool {
+    key(&n.keys, "zammad-user-id").is_some_and(|v| text_of(v) == id)
 }
 
 fn bad(method: &str, e: impl std::fmt::Display) -> RpcError {
@@ -136,12 +154,32 @@ impl FakeHost {
 
     /// The last proposal made for the ticket `id`.
     pub fn last_proposal(&self, id: u64) -> Option<&LayoutProposal> {
-        self.proposals.iter().rev().find(|p| p.id == id.to_string()).and_then(|p| p.layout.as_ref())
+        self.proposals.iter().rev().find(|p| p.family.is_none() && p.id == id.to_string()).and_then(|p| p.layout.as_ref())
     }
 
     /// Every `vault/propose` made for the ticket `id`.
     pub fn proposals_of(&self, id: u64) -> Vec<&VaultPropose> {
-        self.proposals.iter().filter(|p| p.id == id.to_string()).collect()
+        self.proposals.iter().filter(|p| p.family.is_none() && p.id == id.to_string()).collect()
+    }
+
+    /// The proposals for tickets, in order: the main family.
+    pub fn ticket_proposals(&self) -> Vec<&VaultPropose> {
+        self.proposals.iter().filter(|p| p.family.is_none()).collect()
+    }
+
+    /// The proposals for contacts, in order.
+    pub fn contact_proposals(&self) -> Vec<&VaultPropose> {
+        self.proposals.iter().filter(|p| p.family.as_deref() == Some(FAMILY)).collect()
+    }
+
+    /// The last proposal made for the contact of the Zammad user `id`.
+    pub fn last_contact(&self, id: u64) -> Option<&LayoutProposal> {
+        self.contact_proposals().into_iter().rev().find(|p| p.id == id.to_string()).and_then(|p| p.layout.as_ref())
+    }
+
+    /// A contact note of the user `id` that the vault already has, as `vault/list` shows it.
+    pub fn add_contact(&mut self, account: &str, id: u64) {
+        self.contact_notes.push(contact_entry(account, id));
     }
 
     /// A note as `vault/list` shows it: the identity keys and the list keys (EXT-102).
@@ -159,6 +197,12 @@ impl FakeHost {
     /// lists its updated-at and its queries (the union of the note's and the proposal's, compared without case).
     fn apply(&mut self, account: &str, p: &VaultPropose) {
         let Some(layout) = &p.layout else { return };
+        if p.family.as_deref() == Some(FAMILY) {
+            if !self.contact_notes.iter().any(|n| is_contact(n, &p.id)) {
+                self.contact_notes.push(contact_entry(account, p.id.parse().unwrap_or(0)));
+            }
+            return;
+        }
         let all: Vec<&LayoutKey> = layout.keys.iter().chain(&layout.late_keys).collect();
         let id = p.id.clone();
         let at = self.notes.iter().position(|n| key(&n.keys, "zammad-id").is_some_and(|v| text_of(v) == id));
@@ -244,10 +288,16 @@ impl FakeHost {
             methods::VAULT_LIST => {
                 let p: VaultList = serde_json::from_value(params).map_err(|e| bad(method, e))?;
                 p.validate().map_err(|e| bad(method, e))?;
+                let all = match p.family.as_deref() {
+                    None => &self.notes,
+                    Some(FAMILY) => &self.contact_notes,
+                    Some(other) => return Err(bad(method, format!("no family {other:?}"))),
+                };
                 let from = p.cursor.as_deref().and_then(|c| c.parse::<usize>().ok()).unwrap_or(0);
                 let size = self.page_size.max(1);
-                let notes: Vec<ListedNote> = self.notes.iter().filter(|n| key(&n.keys, "zammad-account").is_none_or(|a| text_of(a) == p.account)).skip(from).take(size).cloned().collect();
-                let next = (from + size < self.notes.iter().filter(|n| key(&n.keys, "zammad-account").is_none_or(|a| text_of(a) == p.account)).count()).then(|| (from + size).to_string());
+                let mine = |n: &&ListedNote| key(&n.keys, "zammad-account").is_none_or(|a| text_of(a) == p.account);
+                let notes: Vec<ListedNote> = all.iter().filter(mine).skip(from).take(size).cloned().collect();
+                let next = (from + size < all.iter().filter(mine).count()).then(|| (from + size).to_string());
                 let listed = VaultListed { notes, next };
                 listed.validate().map_err(|e| bad(method, e))?;
                 Ok(serde_json::to_value(listed).unwrap_or(Value::Null))
@@ -262,6 +312,14 @@ impl FakeHost {
             methods::VAULT_RETIRE => {
                 let p: VaultRetire = serde_json::from_value(params).map_err(|e| bad(method, e))?;
                 p.validate().map_err(|e| bad(method, e))?;
+                if p.family.as_deref() == Some(FAMILY) {
+                    let at = self.contact_notes.iter().position(|n| is_contact(n, &p.id));
+                    if let (Some(at), RetireMode::Trash) = (at, &p.mode) {
+                        self.contact_notes.remove(at);
+                    }
+                    self.retired.push(p);
+                    return Ok(serde_json::to_value(VaultRetired { found: at.is_some() }).unwrap_or(Value::Null));
+                }
                 let at = self.notes.iter().position(|n| key(&n.keys, "zammad-id").is_some_and(|v| text_of(v) == p.id));
                 if let Some(at) = at {
                     match &p.mode {

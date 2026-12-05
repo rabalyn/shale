@@ -35,6 +35,9 @@ pub(crate) const ACCOUNT: &str = "Work";
 /// The folder of the account's notes below the addons folder, as today's accounts have it (ZAM-045).
 pub(crate) const FOLDER: &str = "Zammad-Tickets";
 
+/// The folder of the contacts below the addons folder, as today's contacts book has it (ZAM-060).
+pub(crate) const CONTACTS: &str = "Zammad-Kontakte";
+
 /// The timing of the tests of the units, with a heartbeat that a run behind a real connection cannot trip.
 pub(crate) fn patient() -> Timing {
     Timing { heartbeat: Duration::from_secs(1), heartbeat_timeout: Duration::from_secs(60), ..quick() }
@@ -107,6 +110,8 @@ pub(crate) struct Rig {
     pub(crate) addons: Map<String, Value>,
     pub(crate) grants: BTreeMap<String, WriteGrant>,
     pub(crate) enabled: Vec<String>,
+    /// the settings of the vault: the address books of the person (EXT-114), which name the folder of the contacts
+    pub(crate) settings: crate::vault_state::VaultSettings,
     /// what the host wrote at the last `sync`
     pub(crate) written: Vec<Outcome>,
     _dir: TestDir,
@@ -147,11 +152,23 @@ impl Rig {
         model::upsert(&mut addons, "zammad", account);
         assert!(crate::secrets::set_addon_secret("zammad", ACCOUNT, "token", TOKEN), "the token goes into the keyring of the tests");
 
-        let mut rig =
-            Rig { app, vault: Vault::open(&root).unwrap(), root, data, zammad, base, addons, grants: BTreeMap::from([("zammad".to_string(), WriteGrant::default())]), enabled: vec!["zammad".to_string()], written: Vec::new(), _dir: dir };
+        let mut rig = Rig {
+            app,
+            vault: Vault::open(&root).unwrap(),
+            root,
+            data,
+            zammad,
+            base,
+            addons,
+            grants: BTreeMap::from([("zammad".to_string(), WriteGrant::default())]),
+            enabled: vec!["zammad".to_string()],
+            settings: crate::vault_state::VaultSettings::default(),
+            written: Vec::new(),
+            _dir: dir,
+        };
         rig.app.bind_vault(Some(&rig.root), "addons");
         rig.app.start("zammad", &rig.enabled, &waker()).unwrap();
-        rig.app.sync_accounts(&rig.addons, &crate::vault_state::VaultSettings::default());
+        rig.app.sync_accounts(&rig.addons, &rig.settings);
         Some(rig)
     }
 
@@ -160,7 +177,14 @@ impl Rig {
         let mut account = model::read(&self.addons, "zammad").remove(0);
         f(&mut account);
         model::upsert(&mut self.addons, "zammad", account);
-        self.app.sync_accounts(&self.addons, &crate::vault_state::VaultSettings::default());
+        self.app.sync_accounts(&self.addons, &self.settings);
+    }
+
+    /// The address books of the vault (the person's own and the contacts' book) and tells the add-on, which writes its contacts in the
+    /// folder of the book of its kind (EXT-114).
+    pub(crate) fn set_books(&mut self, books: Vec<crate::vault_state::AddressBook>) {
+        self.settings.address_books = books;
+        self.app.sync_accounts(&self.addons, &self.settings);
     }
 
     /// Runs `f` on the pretend server.
@@ -206,9 +230,26 @@ impl Rig {
         notes(&self.root, &self.folder())
     }
 
+    /// The contact notes of the account with their text, by vault path (ZAM-061).
+    pub(crate) fn contacts(&self) -> BTreeMap<String, String> {
+        notes(&self.root, &self.root.join("addons").join(CONTACTS))
+    }
+
+    /// The contact notes below the folder `folder` of the addons folder (a book that has another folder than the default), by vault path.
+    pub(crate) fn contacts_below(&self, folder: &str) -> BTreeMap<String, String> {
+        notes(&self.root, &self.root.join("addons").join(folder))
+    }
+
     /// Replaces the note at vault path `rel` by `text`, as the person does in an editor.
     pub(crate) fn write(&self, rel: &str, text: &str) {
         std::fs::write(self.root.join(rel), text).unwrap();
+    }
+
+    /// Makes a note of the person's own at vault path `rel`, with its folder.
+    pub(crate) fn write_new(&self, rel: &str, text: &str) {
+        let path = self.root.join(rel);
+        std::fs::create_dir_all(path.parent().expect("a note has a folder")).unwrap();
+        std::fs::write(path, text).unwrap();
     }
 
     /// A sync the person has said yes to.
@@ -323,9 +364,21 @@ pub(crate) fn touch(s: &mut dyn Seed, id: u64, tick: u32, state: &str) {
 }
 
 /// The notes with the address of the server that made them replaced, so that notes of two servers can be compared (`zammad-url` is
-/// the only place the address is written to).
+/// the only place the address is written to, but `zammad-hash` is the fingerprint of the owned text that holds it, so the fingerprint is
+/// made again from the text with the common address: it is still the fingerprint of the owned text, and a different one for a text that differs).
 pub(crate) fn same_server(notes: BTreeMap<String, String>, base: &str) -> BTreeMap<String, String> {
-    notes.into_iter().map(|(path, text)| (path, text.replace(base, "http://zammad.test"))).collect()
+    notes.into_iter().map(|(path, text)| (path, rehash(&text.replace(base, "http://zammad.test")))).collect()
+}
+
+/// A ticket note with its `zammad-hash` made again from its owned text; any other note as it is.
+fn rehash(text: &str) -> String {
+    use crate::addons::layout_note::hash::{fingerprint, owned_text};
+    use crate::addons::layout_note::{parse::Existing, zammad_layout};
+    let layout = zammad_layout();
+    match Existing::parse(&layout, text).and_then(|e| e.hash.clone().map(|old| (fingerprint(&owned_text(&layout, &e)), old))) {
+        Some((fresh, old)) => text.replacen(&old, &fresh, 1),
+        None => text.to_string(),
+    }
 }
 
 /// The vault path and the text of the note of ticket `id` among `notes`.

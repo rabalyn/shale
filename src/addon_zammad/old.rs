@@ -2,7 +2,7 @@
 //! with the ones it writes byte for byte (the owner's requirement of #1020). Both exist until the app switches to the add-on and
 //! deletes `src/zammad/`; the comparison then goes with it.
 
-use super::kit::{files_below, Seed, ACCOUNT, FOLDER, TOKEN};
+use super::kit::{files_below, Seed, ACCOUNT, CONTACTS, FOLDER, TOKEN};
 use crate::busy::Cancel;
 use crate::secret::Secret;
 use crate::vault_state::VaultSettings;
@@ -67,6 +67,11 @@ impl Old {
     /// Every file it wrote below the folder of the notes.
     pub(crate) fn files(&self) -> Vec<String> {
         files_below(&self.root(), &self.root().join("addons").join(FOLDER))
+    }
+
+    /// Every file it wrote below the folder of the contacts.
+    pub(crate) fn contact_files(&self) -> Vec<String> {
+        files_below(&self.root(), &self.root().join("addons").join(CONTACTS))
     }
 
     /// The address of its pretend server, which is in the `zammad-url` of its notes.

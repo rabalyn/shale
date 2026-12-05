@@ -85,7 +85,8 @@ finds the note again: a note you move inside the book folder is still the person
 never moved back. A field Zammad does not give (or the token may not read) is left out.
 
 - The ticket notes show these people as **links**: `customer`, `owner` and `people` point to the contact notes, so a person's
-  note lists their tickets as backlinks. A person Zammad does not know (an address in a mail) stays a name in the text.
+  note lists their tickets as backlinks. The link follows the Zammad user, not the name: two people with one name each get
+  their own link. A person Zammad does not know (an address in a mail), a robot and a user the token may not read stay a name in the text.
 - **A change in Zammad changes the note** at the next sync (a phone number, a department, a new organisation), also when no
   ticket of that person changed: each sync asks Zammad once for the users changed since the last one. A Zammad that cannot
   answer that is asked about every known contact, at most once a day. A person who was deactivated in Zammad stays, with `zammad-active: false`. Zammad's system user

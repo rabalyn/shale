@@ -31,6 +31,10 @@ pub struct FakeZammad {
     pub forbid_users: bool,
     /// the users the server knows (`users/{id}`); any other id answers a made-up person
     pub users: HashMap<u64, Value>,
+    /// users that are gone: `users/{id}` answers `404`
+    pub users_gone: HashSet<u64>,
+    /// `users/search` answers `422` (a server that cannot take the range query, ZAM-062)
+    pub users_search_refused: bool,
     pub forbid_tags: bool,
     pub forbid_attachments: bool,
     /// tickets the search lists but whose articles and tags answer `404` (deleted just now)
@@ -120,9 +124,13 @@ impl FakeZammad {
         let id_of = |s: &&str| s.parse::<u64>().ok();
         match parts.as_slice() {
             ["api", "v1", "users", "me"] => json_reply(200, json!({"id": 7, "login": "julia", "firstname": "Julia", "lastname": "Agent", "roles": ["Agent"], "role_ids": [2]})),
+            ["api", "v1", "users", "search"] => self.users_search(query),
             ["api", "v1", "users", id] if id_of(id).is_some() => {
                 if self.forbid_users {
                     return error_reply(403, "Not authorized");
+                }
+                if id_of(id).is_some_and(|n| self.users_gone.contains(&n)) {
+                    return error_reply(404, "Couldn't find User");
                 }
                 match id_of(id).and_then(|n| self.users.get(&n)) {
                     Some(u) => json_reply(200, u.clone()),
@@ -162,6 +170,24 @@ impl FakeZammad {
             },
             _ => error_reply(404, "Not found"),
         }
+    }
+
+    /// `users/search?query=updated_at:[<time> TO *]`: the users whose `updated_at` is not before the time, by id, one page (ZAM-062).
+    fn users_search(&self, query: &str) -> Reply {
+        if self.forbid_users {
+            return error_reply(403, "Not authorized");
+        }
+        if self.users_search_refused {
+            return error_reply(422, "Unable to parse the search query");
+        }
+        let q = param(query, "query").unwrap_or_default();
+        let since = q.strip_prefix("updated_at:[").and_then(|r| r.split_once(" TO ")).map(|(from, _)| from.to_string()).unwrap_or_default();
+        let mut ids: Vec<u64> = self.users.iter().filter(|(_, u)| u["updated_at"].as_str().is_some_and(|t| t.get(..19) >= since.get(..19))).map(|(id, _)| *id).collect();
+        ids.sort_unstable();
+        let per_page = param(query, "per_page").and_then(|v| v.parse::<usize>().ok()).unwrap_or(100).max(1);
+        let page = param(query, "page").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).max(1);
+        let shown: Vec<Value> = ids.into_iter().skip((page - 1) * per_page).take(per_page).map(|id| self.users[&id].clone()).collect();
+        json_reply(200, Value::Array(shown))
     }
 
     fn ticket(&self, id: u64) -> Reply {

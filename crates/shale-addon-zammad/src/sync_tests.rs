@@ -18,6 +18,10 @@ struct Rig {
     zone: Zone,
     /// counts the changes made with `touch`, so that each gives the ticket a time of its own
     ticks: u32,
+    /// the time of the next run
+    now: i64,
+    /// the host speaks the families: the people get contact notes (ZAM-061)
+    contacts: bool,
 }
 
 /// 2026-11-28 18:00:00 UTC, the time of the runs.
@@ -44,7 +48,7 @@ impl Rig {
         host.zammad.users.insert(7, json!({"id": 7, "firstname": "Julia", "lastname": "Agent", "login": "julia"}));
         host.zammad.users.insert(5, json!({"id": 5, "firstname": "Max", "lastname": "Mustermann", "login": "max@kunde.example"}));
         let settings = AccountConfig { url: "http://127.0.0.1:3000".into(), queries: vec![Query { name: "all".into(), text: "*".into(), paused: false }], ..AccountConfig::default() };
-        Rig { host, dir: test_dir::TestDir::new("zammad-sync"), settings, zone: Zone::utc(), ticks: 0 }
+        Rig { host, dir: test_dir::TestDir::new("zammad-sync"), settings, zone: Zone::utc(), ticks: 0, now: run_time(), contacts: false }
     }
 
     fn state(&self) -> PathBuf {
@@ -53,11 +57,36 @@ impl Rig {
 
     fn run_with(&mut self, confirmed: bool) -> RunResult {
         let state = self.state();
-        run(&mut self.host, &Run { account: "Work", settings: &self.settings, state_path: &state, zone: &self.zone, confirmed, now: run_time() })
+        run(&mut self.host, &Run { account: "Work", settings: &self.settings, state_path: &state, zone: &self.zone, confirmed, now: self.now, contacts: self.contacts })
     }
 
     fn run(&mut self) -> RunResult {
         self.run_with(true)
+    }
+
+    /// A run `hours` later, as the host's schedule has it.
+    fn run_later(&mut self, hours: i64) -> RunResult {
+        self.now += hours * 3600;
+        self.run()
+    }
+
+    /// A rig whose host negotiated the families: the people of the tickets get contact notes and the tickets link to them.
+    fn with_contacts(n: u64) -> Rig {
+        Rig { contacts: true, ..Rig::new(n) }
+    }
+
+    /// The Zammad users of the contact proposals, in the order they were made.
+    fn contact_ids(&self) -> Vec<String> {
+        self.host.contact_proposals().iter().map(|p| p.id.clone()).collect()
+    }
+
+    /// The text of a key of the last contact proposal of a user.
+    fn contact_text(&self, id: u64, key: &str) -> String {
+        match self.host.last_contact(id).and_then(|p| p.keys.iter().find(|k| k.key == key)).map(|k| &k.value) {
+            Some(KeyValue::Text(t)) => t.clone(),
+            Some(KeyValue::Bool(b)) => b.to_string(),
+            other => panic!("contact {id} {key}: {other:?}"),
+        }
     }
 
     /// The last proposal made for a ticket.
@@ -73,7 +102,7 @@ impl Rig {
     }
 
     fn proposed_ids(&self) -> Vec<String> {
-        self.host.proposals.iter().map(|p| p.id.clone()).collect()
+        self.host.ticket_proposals().iter().map(|p| p.id.clone()).collect()
     }
 
     fn value(&self, id: u64, key: &str) -> Option<&KeyValue> {
@@ -511,4 +540,194 @@ fn ext_103_the_state_file_is_the_one_the_account_and_the_vault_id_name() {
     let rig = Rig::new(1);
     let a = path_of(rig.dir.path(), "Work", "9f2c4a1b07");
     assert!(a.starts_with(rig.dir.path()) && a.to_string_lossy().ends_with("-9f2c4a1b07.json"));
+}
+
+/// A reference to the contact of a Zammad user of the account `Work`, as the add-on sends it (EXT-113).
+fn link(id: u64, name: &str) -> shale_source_protocol::NoteLink {
+    let key = |k: &str, value: KeyValue| LayoutKey { key: k.into(), value };
+    shale_source_protocol::NoteLink { label: name.into(), family: Some("contact".into()), keys: vec![key("zammad-account", KeyValue::Text("Work".into())), key("zammad-user-id", KeyValue::Number(id.into()))] }
+}
+
+/// A reference that names no family: the label as text.
+fn label(name: &str) -> shale_source_protocol::NoteLink {
+    shale_source_protocol::NoteLink { label: name.into(), family: None, keys: vec![] }
+}
+
+// spec: ZAM-056, ZAM-061, EXT-112, EXT-113
+#[test]
+fn zam_056_the_contact_of_a_person_is_proposed_before_the_ticket_that_names_them() {
+    let mut rig = Rig::with_contacts(3);
+    let r = rig.run();
+    assert_eq!((r.new, r.failed, r.contacts), (3, 0, 2), "{r:?}: one contact for Max and one for Julia, however many tickets name them");
+    assert_eq!(rig.contact_ids(), ["7", "5"], "in the order the first ticket is read: the owner, then the customer");
+    // the order of the proposals across families is the order the host writes them in (EXT-112): a contact before the first ticket that names it
+    let at = |family: bool, id: &str| rig.host.proposals.iter().position(|p| p.family.is_some() == family && p.id == id).unwrap_or_else(|| panic!("no proposal {id}"));
+    assert!(at(true, "5") < at(false, "1") && at(true, "7") < at(false, "1"), "the contacts come before the ticket that names them");
+    assert!(rig.host.proposals.iter().take_while(|p| p.family.is_some()).count() == 2, "and after them the tickets");
+    // the ticket's people are references by user id, not by name
+    assert_eq!(rig.value(1, "customer"), Some(&KeyValue::Link(link(5, "Max Mustermann"))));
+    assert_eq!(rig.value(1, "owner"), Some(&KeyValue::Link(link(7, "Julia Agent"))));
+    assert_eq!(rig.value(1, "people"), Some(&KeyValue::Links(vec![link(5, "Max Mustermann"), link(7, "Julia Agent")])), "the author of the article is Max, found by his name in the header; he is named once");
+    assert!(rig.host.proposals.iter().filter(|p| p.family.is_some()).all(|p| p.layout.as_ref().is_some_and(|l| l.sections.is_empty() && l.files.is_empty())));
+    // what is kept of a ticket's people for the retention names the users (ZAM-048)
+    let store = PeopleStore::load(&crate::state::people_path(&rig.state()));
+    assert_eq!(store.tickets["1"].users, Some(vec![5, 7]));
+    // a run that proposes no ticket proposes no contact: the person's own deletion of a note is not undone
+    let mark = rig.host.proposals.len();
+    rig.run();
+    assert_eq!(rig.host.proposals.len(), mark);
+}
+
+// spec: ZAM-056, EXT-113
+#[test]
+fn zam_056_a_stranger_a_robot_an_unreadable_user_and_the_system_user_stay_text_and_each_person_is_linked_by_user_id() {
+    let mut rig = Rig::with_contacts(1);
+    // the customer is a robot, the owner the system user; the article is by Zammad user 9 (Lena, with a name that another user has too) and by 11
+    // (whom the token may not read), and a mail by a stranger
+    rig.host.zammad.users.insert(9, json!({"id": 9, "firstname": "Lena", "lastname": "Twin", "login": "lena", "email": "lena@kunde.example"}));
+    rig.host.zammad.users.insert(10, json!({"id": 10, "firstname": "Lena", "lastname": "Twin", "login": "lena2", "email": "lena2@kunde.example"}));
+    rig.host.zammad.users.insert(8, json!({"id": 8, "firstname": "", "lastname": "", "name": "Robot", "login": "noreply@kunde.example", "email": "noreply@kunde.example"}));
+    let t = &mut rig.host.zammad.tickets[0];
+    t["customer_id"] = json!(8);
+    t["owner_id"] = json!(1);
+    let article = |id: u64, from: &str, by: u64| json!({"id": id, "ticket_id": 1, "type": "email", "sender": "Customer", "internal": false, "from": from, "content_type": "text/plain", "body": "x", "created_at": "2026-11-01T11:00:00.000Z", "created_by_id": by, "attachments": []});
+    rig.host.zammad.articles.get_mut(&1).unwrap().clear();
+    for a in [article(100, "Lena Twin <lena@kunde.example>", 9), article(101, "Lena Twin <lena2@kunde.example>", 10), article(102, "Stranger <x@example.org>", 1), article(103, "Robot <noreply@kunde.example>", 8)] {
+        rig.host.zammad.add_article(1, a);
+    }
+    rig.run();
+    assert_eq!(rig.contact_ids(), ["9", "10"], "a contact for each person who is one: no robot, no system user");
+    assert_eq!(rig.value(1, "customer"), Some(&KeyValue::Link(label("Robot"))), "a robot stays text: a link with no family");
+    assert_eq!(rig.value(1, "owner"), Some(&text_value("")), "the system user is no person");
+    assert_eq!(
+        rig.value(1, "people"),
+        Some(&KeyValue::Links(vec![label("Robot"), link(9, "Lena Twin"), link(10, "Lena Twin"), label("Stranger")])),
+        "two people with one name each get their own link by user id; a stranger and a robot are text"
+    );
+    // a user the token may not read stays text, and the ticket still goes out
+    let mut rig = Rig::with_contacts(1);
+    rig.host.zammad.forbid_users = true;
+    let r = rig.run();
+    assert_eq!((r.new, r.contacts, r.lacked.as_slice()), (1, 0, ["users".to_string()].as_slice()), "{r:?}");
+    assert!(rig.host.contact_proposals().is_empty() && rig.value(1, "customer").is_none(), "the note keeps the name it has: the key is not in the proposal");
+}
+
+fn text_value(s: &str) -> KeyValue {
+    KeyValue::Text(s.into())
+}
+
+// spec: ZAM-062, ZAM-061
+#[test]
+fn zam_062_a_change_in_zammad_that_moves_no_ticket_reaches_the_contact_by_one_search_and_a_deactivated_user_stays() {
+    let mut rig = Rig::with_contacts(2);
+    rig.host.zammad.users.get_mut(&5).unwrap()["updated_at"] = json!("2026-11-01T10:00:00.000Z");
+    rig.host.zammad.users.get_mut(&7).unwrap()["updated_at"] = json!("2026-11-02T10:00:00.000Z");
+    // a user the vault has no contact note for (nobody was named by a ticket): not made by the pass
+    rig.host.zammad.users.insert(9, json!({"id": 9, "name": "Unnamed Person", "login": "u9", "updated_at": "2026-11-28T17:00:00.000Z"}));
+    rig.run();
+    assert_eq!(rig.contact_ids(), ["7", "5"]);
+    assert!(rig.requests_since(0).iter().all(|r| !r.contains("users/search")), "the first run of a device reads nothing more: the tickets just named everyone");
+    assert_eq!(rig.requests_since(0).iter().filter(|r| r.contains("users/5") || r.contains("users/7")).count(), 2, "each user once");
+    assert_eq!(AccountState::load(&rig.state()).contacts_ok, run_time(), "the pass has a point");
+    // Julia's phone changes and she is deactivated; no ticket moves
+    {
+        let u = rig.host.zammad.users.get_mut(&7).unwrap();
+        u["phone"] = json!("+49 30 999");
+        u["active"] = json!(false);
+        u["updated_at"] = json!("2026-11-28T17:30:00.000Z");
+    }
+    let (before, mark) = (rig.host.proposals.len(), rig.host.zammad.requests().len());
+    let r = rig.run_later(1);
+    assert_eq!((r.new, r.changed, r.unchanged, r.contacts), (0, 0, 2, 1), "{r:?}");
+    let asked = rig.requests_since(mark);
+    assert_eq!(asked.iter().filter(|q| q.contains("users/search")).count(), 1, "one search: {asked:?}");
+    assert!(asked[asked.iter().position(|q| q.contains("users/search")).unwrap()].contains("updated_at%3A%5B2026-11-27T18%3A00%3A00Z%20TO%20%2A%5D"), "the point of the last pass less the margin of a day: {asked:?}");
+    assert!(asked.iter().all(|q| !q.contains("users/7") && !q.contains("users/5") && !q.contains("users/9")), "never one request per contact: {asked:?}");
+    assert_eq!(rig.host.proposals.len(), before + 1, "the contact of the changed user that has a note, and nothing else");
+    assert_eq!((rig.contact_text(7, "phone"), rig.contact_text(7, "zammad-active")), ("+49 30 999".to_string(), "false".to_string()), "a deactivated user stays, with its flag");
+    assert_eq!(AccountState::load(&rig.state()).contacts_ok, rig.now);
+}
+
+// spec: ZAM-062
+#[test]
+fn zam_062_a_server_that_refuses_the_search_gets_the_contacts_one_by_one_at_most_once_a_day() {
+    let mut rig = Rig::with_contacts(2);
+    rig.host.zammad.users_search_refused = true;
+    rig.run();
+    // a contact the tickets do not name: it is brought up to date by the pass only
+    rig.host.add_contact("Work", 8);
+    rig.host.zammad.users.insert(8, json!({"id": 8, "firstname": "Hans", "lastname": "Dritter", "login": "hans", "phone": "030 111"}));
+    let state = AccountState::load(&rig.state());
+    assert_eq!((state.contacts_ok, state.contacts_full), (run_time(), run_time()), "the first run of a device does the pass");
+    let mark = rig.host.zammad.requests().len();
+    rig.run_later(1);
+    let asked = rig.requests_since(mark);
+    assert!(asked.iter().any(|q| q.contains("users/search")), "it tries the search: {asked:?}");
+    assert!(asked.iter().all(|q| !q.contains("users/8")), "the one-by-one pass ran an hour ago: {asked:?}");
+    let mark = rig.host.zammad.requests().len();
+    rig.run_later(25);
+    let asked = rig.requests_since(mark);
+    assert_eq!(asked.iter().filter(|q| q.contains("users/8")).count(), 1, "a day later every known contact the run did not read: {asked:?}");
+    assert_eq!(rig.contact_text(8, "phone"), "030 111");
+    assert_eq!(AccountState::load(&rig.state()).contacts_full, rig.now);
+    // a user that is gone (404) keeps the note: no proposal, no error
+    rig.host.zammad.users_gone.insert(8);
+    let before = rig.host.proposals.len();
+    let r = rig.run_later(25);
+    assert!(!r.failed_run(), "{r:?}");
+    assert_eq!(rig.host.proposals.len(), before + 2, "Max and Julia are read again, Hans is gone: his note stays as it is");
+    assert!(rig.host.contact_notes.iter().any(|n| n.keys.iter().any(|k| k.value == KeyValue::Number(8.into()))));
+    // a token that may not read users changes nothing
+    rig.host.zammad.forbid_users = true;
+    let before = rig.host.proposals.len();
+    let r = rig.run_later(25);
+    assert_eq!((rig.host.proposals.len(), r.lacked.as_slice()), (before, ["users".to_string()].as_slice()), "{r:?}");
+}
+
+// spec: ZAM-062, ZAM-056
+#[test]
+fn zam_062_the_system_user_and_a_robot_get_no_contact_and_stay_text_in_the_ticket() {
+    let mut rig = Rig::with_contacts(1);
+    rig.host.zammad.users.insert(8, json!({"id": 8, "name": "Robot", "login": "robot", "email": "no-reply@kunde.example"}));
+    rig.host.zammad.users.insert(9, json!({"id": 9, "name": "Notification Bot", "login": "mailer-daemon@kunde.example"}));
+    let t = &mut rig.host.zammad.tickets[0];
+    t["owner_id"] = json!(1);
+    t["customer_id"] = json!(8);
+    rig.host.zammad.articles.get_mut(&1).unwrap()[0]["created_by_id"] = json!(9);
+    let r = rig.run();
+    assert_eq!((r.new, r.contacts), (1, 0), "{r:?}");
+    assert!(rig.host.contact_proposals().is_empty(), "no contact for the system user, a robot by its address or a robot by its login");
+    assert_eq!(rig.value(1, "customer"), Some(&KeyValue::Link(label("Robot"))));
+    assert!(rig.host.zammad.requests().iter().all(|q| !q.contains("users/1?")), "the system user is not asked for");
+    assert_eq!(PeopleStore::load(&crate::state::people_path(&rig.state())).tickets["1"].users, Some(vec![]), "no contact, so the ticket keeps none alive");
+}
+
+// spec: ZAM-062, ZAM-060
+#[test]
+fn zam_062_a_contact_the_person_deleted_is_not_made_again_by_the_pass_and_without_the_features_no_contact_is_written() {
+    let mut rig = Rig::with_contacts(1);
+    rig.host.zammad.users.get_mut(&5).unwrap()["updated_at"] = json!("2026-11-01T10:00:00.000Z");
+    rig.run();
+    assert_eq!(rig.contact_ids(), ["7", "5"]);
+    // the person deletes the note of Max; Zammad changes him: the pass proposes only for users that have a note
+    rig.host.contact_notes.retain(|n| n.keys.iter().all(|k| k.value != KeyValue::Number(5.into())));
+    {
+        let u = rig.host.zammad.users.get_mut(&5).unwrap();
+        u["phone"] = json!("1");
+        u["updated_at"] = json!("2026-11-28T17:30:00.000Z");
+    }
+    let before = rig.host.proposals.len();
+    rig.run_later(1);
+    assert_eq!(rig.host.proposals.len(), before, "a note the person deleted is not made again until a ticket names the person");
+    // a host that did not negotiate the families: no contact, no call of the family, the people are text
+    let mut plain = Rig::new(2);
+    plain.host.zammad.users.get_mut(&5).unwrap()["updated_at"] = json!("2026-11-28T17:30:00.000Z");
+    let r = plain.run();
+    assert_eq!((r.new, r.contacts), (2, 0), "{r:?}");
+    plain.run_later(1);
+    assert!(plain.host.contact_proposals().is_empty() && plain.host.proposals.iter().all(|p| p.family.is_none()));
+    assert!(plain.host.calls.iter().all(|(m, p)| m != "vault/list" || p.get("family").is_none()), "no `family` is sent to a host that has not negotiated it");
+    assert!(plain.host.zammad.requests().iter().all(|q| !q.contains("users/search")));
+    assert_eq!(plain.value(1, "customer"), Some(&text_value("Max Mustermann")), "text, as before");
+    assert_eq!(plain.value(1, "people"), Some(&KeyValue::List(vec!["Max Mustermann".into(), "Julia Agent".into()])));
 }

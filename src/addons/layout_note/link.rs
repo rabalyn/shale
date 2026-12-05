@@ -125,7 +125,7 @@ mod tests {
         }
     }
 
-    // spec: EXT-113
+    // spec: EXT-113, ZAM-056
     #[test]
     fn ext_113_exactly_one_note_is_a_link_with_the_path_without_md_and_the_label_none_or_two_is_the_label_as_text() {
         let dir = test_dir::TestDir::new("ext-113-link");

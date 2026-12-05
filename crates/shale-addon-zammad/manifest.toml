@@ -87,6 +87,12 @@ default = 1
 help = "An incremental run looks this many days back before the last good run (ZAM-032)."
 
 [[account_schema.fields]]
+id = "user_id_field"
+label = "User ID attribute"
+kind = "text"
+help = "The attribute of the Zammad user that holds the organisation's user ID. The contact notes carry its value as org-user-id, and Shale matches them with your own address book by it first (ZAM-063)."
+
+[[account_schema.fields]]
 id = "extra_fields"
 label = "Custom ticket attributes"
 kind = "text"
@@ -99,7 +105,7 @@ owned_keys = ["type", "number", "title", "state", "priority", "group", "owner", 
 owned_prefixes = ["zammad-"]
 identity_keys = ["zammad-account", "zammad-id"]
 hash_key = "zammad-hash"
-union_keys = ["zammad-queries", "people"]
+union_keys = ["zammad-queries"]
 frozen_key = "zammad-anonymized"
 count_key = "articles"
 files_folder_key = "number"
@@ -113,3 +119,19 @@ block_id_key = "id"
 [[note_layout.prefix_lists]]
 key = "tags"
 prefix = "zammad/"
+
+# The notes of the people the tickets name, a family of their own (EXT-111, EXT-114, ZAM-060, ZAM-061): one note per Zammad user in
+# `Zammad-Kontakte`, which is also an address book of the vault. The keys of the matching with the own address book (`own-contact`,
+# `own-contact-match`, `own-contact-possible`) are not owned (ZAM-067). There is no hash and there are no sections: the note is its front
+# matter, the `# ` title and the person's part. `emails` is the address Zammad gives first and the addresses the note already had after it.
+[[note_layouts]]
+family = "contact"
+folder = "Zammad-Kontakte"
+owned_keys = ["type", "source", "zammad-account", "zammad-user-id", "name", "email", "emails", "phone", "mobile", "department", "organization", "org-user-id", "zammad-role", "zammad-vip", "zammad-active"]
+identity_keys = ["zammad-account", "zammad-user-id"]
+leading_union_keys = ["emails"]
+person_heading = "## My notes"
+
+[note_layouts.address_book]
+kind = "zammad"
+name = "Zammad contacts"

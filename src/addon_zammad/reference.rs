@@ -11,7 +11,7 @@
 //! comparison with today's sync goes on unchanged. `run` counts a step in every mode, so a case reads the snapshot of its n-th run. A `write` (the person's edit in an editor) is applied
 //! to the vault of today's sync only: the snapshot after the next `run` has it.
 
-use super::kit::{files_below, notes, FOLDER};
+use super::kit::{files_below, notes, CONTACTS, FOLDER};
 use super::old::Old;
 use crate::zammad::fake_server::State;
 use std::collections::BTreeMap;
@@ -72,7 +72,7 @@ impl Reference {
         old.run();
         let dir = self.snapshot_dir();
         let _ = std::fs::remove_dir_all(&dir);
-        for rel in old.files() {
+        for rel in old.files().into_iter().chain(old.contact_files()) {
             let bytes = old.read(&rel);
             let bytes = if rel.ends_with(".md") { String::from_utf8_lossy(&bytes).replace(&old.base(), SERVER).into_bytes() } else { bytes };
             let to = dir.join(&rel);
@@ -91,6 +91,19 @@ impl Reference {
     pub(crate) fn notes(&self) -> BTreeMap<String, String> {
         let dir = self.snapshot_dir();
         notes(&dir, &dir.join("addons").join(FOLDER))
+    }
+
+    /// The contact notes of the current snapshot, by vault path.
+    pub(crate) fn contacts(&self) -> BTreeMap<String, String> {
+        let dir = self.snapshot_dir();
+        notes(&dir, &dir.join("addons").join(CONTACTS))
+    }
+
+    /// The attribute of a user that holds the organisation's user ID, which the case sets in both sides (ZAM-063).
+    pub(crate) fn set_user_id_field(&mut self, attr: &str) {
+        if let Some(old) = &mut self.live {
+            old.account.user_id_field = attr.to_string();
+        }
     }
 
     /// Every file of the current snapshot below the folder of the notes.

@@ -25,6 +25,7 @@ pub(crate) fn article(id: u64, body: &str) -> Article {
         cc: String::new(),
         subject: "VPN bricht ab".into(),
         created_by: "max".into(),
+        created_by_id: None,
         internal: false,
         content_type: "text/plain".into(),
         body: body.into(),
@@ -48,7 +49,21 @@ fn utc() -> &'static Zone {
 }
 
 fn input<'a>(t: &'a Ticket, articles: Option<&'a [ArticleIn]>, tags: Option<&'a [String]>, queries: &'a [String]) -> TicketIn<'a> {
-    TicketIn { account: "Work", base_url: "https://zammad.example/", ticket: t, tags, queries, extra: &[], owner: Some(Some("Julia Agent".into())), customer: Some(Some("Max Mustermann".into())), articles, zone: utc() }
+    TicketIn {
+        account: "Work",
+        base_url: "https://zammad.example/",
+        ticket: t,
+        tags,
+        queries,
+        extra: &[],
+        owner: Some(Some("Julia Agent".into())),
+        customer: Some(Some("Max Mustermann".into())),
+        owner_id: None,
+        customer_id: None,
+        links: None,
+        articles,
+        zone: utc(),
+    }
 }
 
 /// The keys as the host writes them into the front matter, one line each, a key without a value left out (ZAM-050): the scalar rule of
@@ -424,4 +439,77 @@ fn zam_055_the_tags_of_the_prefix_list_are_sent_sorted_as_the_btreeset_of_the_no
     let p = proposal(&input(&t, None, Some(&names(&["zz", "Beta", "alpha", "Alpha", "beta"])), &[]));
     let KeyValue::List(l) = &p.keys.iter().find(|k| k.key == "tags").unwrap().value else { panic!() };
     assert_eq!(l, &names(&["zammad/Alpha", "zammad/Beta", "zammad/alpha", "zammad/beta", "zammad/zz"]), "by their bytes, once each");
+}
+
+// spec: ZAM-056, EXT-113
+#[test]
+fn zam_056_the_people_of_a_note_are_links_by_user_id_and_a_stranger_a_robot_and_an_unknown_user_are_a_label_only() {
+    use crate::people::ContactLinks;
+    let mut links = ContactLinks::default();
+    for (id, name) in [(5, "Max Mustermann"), (7, "Julia Agent"), (8, "Twin Name"), (9, "Twin Name")] {
+        links.add(id, name);
+    }
+    let link = |id: u64, name: &str| links.link("Work", Some(id), name);
+    let label = |name: &str| links.link("Work", None, name);
+    let t = ticket(4711, "VPN bricht ab");
+    let queries = names(&["q"]);
+    let authored = |from: &str, by: Option<u64>| {
+        let mut a = arts(&[(11, "Hallo")]);
+        a[0].article.from = from.into();
+        a[0].article.created_by_id = by;
+        a
+    };
+    let key_of = |p: &LayoutProposal, k: &str| p.keys.iter().find(|x| x.key == k).map(|x| x.value.clone());
+    // the owner and the customer are references to their contacts, and so are the authors of the articles: by `created_by_id`, else by the name
+    // in the header when one contact has it
+    let a = authored("Max Mustermann <max.mustermann@kunde.de>", None);
+    let mut i = input(&t, Some(&a), None, &queries);
+    (i.owner_id, i.customer_id, i.links) = (Some(7), Some(5), Some(&links));
+    let p = proposal(&i);
+    assert_eq!(key_of(&p, "owner"), Some(KeyValue::Link(link(7, "Julia Agent"))));
+    assert_eq!(key_of(&p, "customer"), Some(KeyValue::Link(link(5, "Max Mustermann"))));
+    assert_eq!(key_of(&p, "people"), Some(KeyValue::Links(vec![link(5, "Max Mustermann"), link(7, "Julia Agent")])), "Max is named once: the author is the customer");
+    assert_eq!(users_named(&i), [5, 7]);
+    p.validate().unwrap();
+    // two people with one name each get their own link by user id (the owner's decision); the name alone finds none of them
+    let twins = authored("Twin Name <x@kunde.de>", Some(9));
+    let mut i = input(&t, Some(&twins), None, &queries);
+    (i.owner_id, i.customer_id, i.links) = (Some(8), Some(5), Some(&links));
+    i.owner = Some(Some("Twin Name".into()));
+    let p = proposal(&i);
+    assert_eq!(key_of(&p, "owner"), Some(KeyValue::Link(link(8, "Twin Name"))));
+    assert_eq!(key_of(&p, "people"), Some(KeyValue::Links(vec![link(5, "Max Mustermann"), link(8, "Twin Name"), link(9, "Twin Name")])), "two entries with one label, two users");
+    let by_name = authored("Twin Name <x@kunde.de>", None);
+    let mut i = input(&t, Some(&by_name), None, &queries);
+    (i.owner_id, i.customer_id, i.links) = (None, Some(5), Some(&links));
+    let p = proposal(&i);
+    assert_eq!(key_of(&p, "owner"), Some(KeyValue::Link(label("Julia Agent"))), "an owner with no id is not guessed by name");
+    assert_eq!(key_of(&p, "people"), Some(KeyValue::Links(vec![link(5, "Max Mustermann"), label("Julia Agent"), label("Twin Name")])), "a name that two contacts have is text");
+    // a stranger, a robot (no contact) and a user the token could not read are text: a reference with no family
+    let a = authored("Ann Stranger <ann@example.org>", Some(77));
+    let mut i = input(&t, Some(&a), None, &queries);
+    (i.owner_id, i.customer_id, i.links) = (Some(77), Some(78), Some(&links));
+    i.customer = Some(Some("Robot".into()));
+    let p = proposal(&i);
+    assert_eq!(key_of(&p, "customer"), Some(KeyValue::Link(label("Robot"))));
+    assert_eq!(key_of(&p, "owner"), Some(KeyValue::Link(label("Julia Agent"))), "an id with no contact");
+    assert_eq!(key_of(&p, "people"), Some(KeyValue::Links(vec![label("Robot"), label("Julia Agent"), label("Ann Stranger")])));
+    assert!(users_named(&i).is_empty());
+    // a bare address or a login is no name worth a property, and "via" cuts the agent's reply
+    let a = authored("Julia Agent via Support <support@example.com>", None);
+    let mut i = input(&t, Some(&a), None, &queries);
+    (i.owner_id, i.customer_id, i.links) = (Some(7), None, Some(&links));
+    i.customer = Some(Some("max@kunde.example".into()));
+    i.owner = Some(None);
+    assert_eq!(key_of(&proposal(&i), "people"), Some(KeyValue::Links(vec![link(7, "Julia Agent")])));
+    // a person who is no one (the system user) is an empty text, so the key is left out; and no contacts at all is text as before
+    let mut i = input(&t, Some(&a), None, &queries);
+    i.owner = Some(None);
+    assert_eq!(key_of(&proposal(&i), "owner"), Some(KeyValue::Text(String::new())));
+    assert_eq!(key_of(&proposal(&i), "people"), Some(KeyValue::List(names(&["Max Mustermann", "Julia Agent"]))));
+    // only the keys change when the articles were not read: no `people`, and no user is named
+    let mut i = input(&t, None, None, &queries);
+    (i.owner_id, i.links) = (Some(7), Some(&links));
+    assert!(key_of(&proposal(&i), "people").is_none());
+    assert_eq!(users_named(&i), [7]);
 }

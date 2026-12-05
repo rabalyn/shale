@@ -3,7 +3,7 @@
 //! against the account's grant, so the add-on never sees the token. The facts it relies on were measured on Zammad 7.2.2
 //! (`docs/zammad-api-findings.md`).
 
-use crate::clock::parse_http_date;
+use crate::clock::{iso_utc, parse_http_date};
 use crate::host::Host;
 use base64::Engine as _;
 use serde_json::Value;
@@ -168,6 +168,8 @@ pub struct Article {
     pub subject: String,
     /// the login of the author as `expand=true` gives it
     pub created_by: String,
+    /// the Zammad user who wrote it (`created_by_id`); the system user is 1 (ZAM-056, ZAM-061)
+    pub created_by_id: Option<u64>,
     pub internal: bool,
     pub content_type: String,
     pub body: String,
@@ -198,6 +200,7 @@ impl Article {
             cc: text("cc"),
             subject: text("subject"),
             created_by: text("created_by"),
+            created_by_id: v["created_by_id"].as_u64(),
             internal: v["internal"].as_bool().unwrap_or(false),
             content_type: text("content_type"),
             body: text("body"),
@@ -446,9 +449,33 @@ impl Client {
         v.as_array().ok_or_else(|| Error::Parse("no article list".into()))?.iter().map(Article::from_value).collect()
     }
 
-    /// A user (every user is readable for an agent, findings §1). A token without the right gives `Status { code: 403 }`.
+    /// A user, with the names of the roles and of the organisation (`expand=true`, ZAM-061; every user is readable for an agent,
+    /// findings §1). A token without the right gives `Status { code: 403 }`.
     pub fn user(&self, host: &mut dyn Host, id: u64) -> Result<Value, Error> {
-        Ok(self.get_json(host, &format!("/api/v1/users/{id}"))?.0)
+        Ok(self.get_json(host, &format!("/api/v1/users/{id}?expand=true"))?.0)
+    }
+
+    /// The users changed since `since` (seconds since 1970) in one search, page after page: `users/search?query=updated_at:[<time> TO *]`
+    /// (ZAM-062). **Measured for tickets only** (findings section 3); for users it is the same query syntax of Zammad's search, but the
+    /// findings did not try it, so a server that refuses it gives an error and the caller falls back to reading the contacts one by one.
+    pub fn users_since(&self, host: &mut dyn Host, since: i64, per_page: usize) -> Result<Vec<Value>, Error> {
+        let query = format!("updated_at:[{} TO *]", iso_utc(since));
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let (v, _) = self.get_json(host, &format!("/api/v1/users/search?query={}&expand=true&per_page={per_page}&page={page}", encode(&query)))?;
+            let list = v.as_array().ok_or_else(|| Error::Parse("no user list".into()))?;
+            let before = out.len();
+            for u in list {
+                if u["id"].as_u64().is_some_and(|id| seen.insert(id)) {
+                    out.push(u.clone());
+                }
+            }
+            if out.len() == before || list.len() < per_page {
+                break;
+            }
+        }
+        Ok(out)
     }
 }
 

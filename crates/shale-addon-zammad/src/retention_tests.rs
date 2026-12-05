@@ -12,7 +12,7 @@ use crate::query::Query;
 use crate::state::{AccountState, PeopleStore};
 use crate::sync::{self, Run};
 use serde_json::json;
-use shale_source_protocol::{ListedNote, RetireMode};
+use shale_source_protocol::{KeyValue, LayoutKey, ListedNote, RetireMode};
 
 fn found() -> BTreeSet<String> {
     BTreeSet::new()
@@ -29,7 +29,7 @@ fn settings() -> AccountConfig {
 }
 
 fn job<'a>(settings: &'a AccountConfig, action: &'a PruneAction) -> Prune<'a> {
-    Prune { account: "Work", vault: VAULT, settings, months: 6, action, now: now() }
+    Prune { account: "Work", vault: VAULT, settings, months: 6, action, now: now(), contacts: false }
 }
 
 /// An account whose tickets were synced: ticket 7 is old (with a customer, an owner, two articles with names, addresses and phone
@@ -65,7 +65,7 @@ fn synced() -> (FakeHost, test_dir::TestDir) {
     let s = settings();
     let state_path = path_of(dir.path(), "Work", VAULT);
     let zone = Zone::utc();
-    let r = sync::run(&mut host, &Run { account: "Work", settings: &s, state_path: &state_path, zone: &zone, confirmed: true, now: now() });
+    let r = sync::run(&mut host, &Run { account: "Work", settings: &s, state_path: &state_path, zone: &zone, confirmed: true, now: now(), contacts: false });
     assert_eq!((r.new, r.failed), (2, 0), "{r:?}");
     (host, dir)
 }
@@ -193,7 +193,7 @@ fn zam_048_the_sync_keeps_the_people_of_each_ticket_it_fetched_and_a_changed_tic
     host.zammad.tickets[1]["updated_at"] = json!("2026-11-28T09:00:00.000Z");
     let s = settings();
     let zone = Zone::utc();
-    sync::run(&mut host, &Run { account: "Work", settings: &s, state_path: &state, zone: &zone, confirmed: true, now: now() });
+    sync::run(&mut host, &Run { account: "Work", settings: &s, state_path: &state, zone: &zone, confirmed: true, now: now(), contacts: false });
     let store = PeopleStore::load(&people_path(&state));
     assert_eq!(store.tickets["8"].names, ["Erika Muster", "Julia Agent", "Max Mustermann"]);
     assert_eq!(store.tickets["8"].phones, ["030 1234567"]);
@@ -238,6 +238,7 @@ fn article(from: &str, to: &str, cc: &str, body: &str) -> Article {
         cc: cc.into(),
         subject: String::new(),
         created_by: String::new(),
+        created_by_id: None,
         internal: false,
         content_type: "text/plain".into(),
         body: body.into(),
@@ -343,6 +344,7 @@ fn zam_048_the_known_names_come_from_the_people_and_the_article_headers_and_a_ti
         cc: cc.into(),
         subject: String::new(),
         created_by: String::new(),
+        created_by_id: None,
         internal: false,
         content_type: String::new(),
         body: String::new(),
@@ -374,4 +376,103 @@ fn ext_102_a_note_the_host_lists_without_a_date_or_an_id_is_no_candidate() {
     host.notes.push(ListedNote { keys: vec![], created: None, modified: None });
     let c = candidates(&mut host, "Work").unwrap();
     assert_eq!(c.iter().map(|c| (c.id, c.updated.is_some(), c.anonymized)).collect::<Vec<_>>(), [(1, true, false), (2, false, false)]);
+}
+
+/// Two tickets synced with contacts (ZAM-061): 7 is old, owned by Julia (7) for Max (5); 8 is recent, owned by Lena (9) for Max.
+fn synced_with_contacts() -> (FakeHost, test_dir::TestDir) {
+    let dir = test_dir::TestDir::new("zammad-retention-contacts");
+    let mut host = FakeHost::new();
+    for (id, updated, owner) in [(7, "2026-01-01T00:00:00.000Z", 7), (8, "2026-11-01T00:00:00.000Z", 9)] {
+        host.zammad.add_ticket(id, &format!("Ticket {id}"), "open", updated, &[]);
+        let t = host.zammad.tickets.iter_mut().find(|t| t["id"] == id).unwrap();
+        t["owner_id"] = json!(owner);
+        t["customer_id"] = json!(5);
+        t["created_at"] = json!(updated);
+        host.zammad.add_article(
+            id,
+            json!({"id": id * 100, "ticket_id": id, "type": "email", "sender": "Customer", "from": "Max Mustermann <max@kunde.example>", "content_type": "text/plain", "body": "hi", "created_at": updated, "created_by_id": 5, "attachments": []}),
+        );
+    }
+    for (id, first, last) in [(5, "Max", "Mustermann"), (7, "Julia", "Agent"), (9, "Lena", "Neu")] {
+        host.zammad.users.insert(id, json!({"id": id, "firstname": first, "lastname": last, "login": first.to_lowercase()}));
+    }
+    let s = settings();
+    let state_path = path_of(dir.path(), "Work", VAULT);
+    let zone = Zone::utc();
+    let r = sync::run(&mut host, &Run { account: "Work", settings: &s, state_path: &state_path, zone: &zone, confirmed: true, now: now(), contacts: true });
+    assert_eq!((r.new, r.contacts, r.failed), (2, 3, 0), "{r:?}");
+    (host, dir)
+}
+
+fn contact_ids(host: &FakeHost) -> Vec<String> {
+    let mut ids: Vec<String> = host.contact_notes.iter().filter_map(|n| n.keys.iter().find(|k| k.key == "zammad-user-id")).map(|k| crate::sync::text_of(&k.value)).collect();
+    ids.sort();
+    ids
+}
+
+// spec: ZAM-048, EXT-112
+#[test]
+fn zam_048_a_contact_that_no_younger_ticket_names_by_user_id_is_trashed_by_family_and_one_that_a_younger_ticket_names_stays() {
+    let s = settings();
+    for action in [PruneAction::Delete, PruneAction::Anonymize] {
+        let (mut host, dir) = synced_with_contacts();
+        without_zammad(&mut host);
+        assert_eq!(contact_ids(&host), ["5", "7", "9"]);
+        let state = path_of(dir.path(), "Work", VAULT);
+        assert_eq!(PeopleStore::load(&people_path(&state)).tickets["7"].users, Some(vec![5, 7]), "the add-on keeps the users each ticket names");
+        let done = prune(&mut host, dir.path(), &Prune { contacts: true, ..job(&s, &action) }).unwrap();
+        assert_eq!(done, Pruned { retired: 2, first_error: None }, "{action:?}: the old ticket and Julia, whom only it named");
+        let by_family: Vec<(Option<&str>, &str, &RetireMode)> = host.retired.iter().map(|r| (r.family.as_deref(), r.id.as_str(), &r.mode)).collect();
+        let first = if action == PruneAction::Delete { RetireMode::Trash } else { RetireMode::Replace };
+        assert_eq!(by_family, [(None, "7", &first), (Some("contact"), "7", &RetireMode::Trash)], "{action:?}: the contact is trashed with either action");
+        assert_eq!(contact_ids(&host), ["5", "9"], "Max is named by the recent ticket, Lena too");
+        assert!(host.retired[1].text.is_none() && host.retired[1].replace_pairs.is_empty());
+        // the contact is not recorded as retired: the sync writes it again when a ticket names the person again
+        assert_eq!(Retired::load(&retired_path(&state)).ids.into_iter().collect::<Vec<_>>(), if action == PruneAction::Delete { vec![7] } else { vec![] });
+        // nothing is left to do: the second run asks for nothing more
+        let again = host.retired.len();
+        assert_eq!(prune(&mut host, dir.path(), &Prune { contacts: true, ..job(&s, &action) }).unwrap().retired, 0, "{action:?}");
+        assert_eq!(host.retired.len(), again);
+    }
+    // a host without the families: the tickets are retired and no contact is asked for
+    let (mut host, dir) = synced_with_contacts();
+    let mark = host.calls.len();
+    let done = prune(&mut host, dir.path(), &job(&s, &PruneAction::Delete)).unwrap();
+    assert_eq!((done.retired, contact_ids(&host).len()), (1, 3));
+    assert!(host.calls[mark..].iter().all(|(m, p)| m != "vault/list" || p.get("family").is_none()));
+    // a ticket that was synced before the add-on kept its users names nobody it knows: no contact goes
+    let (mut host, dir) = synced_with_contacts();
+    let state = path_of(dir.path(), "Work", VAULT);
+    let mut store = PeopleStore::load(&people_path(&state));
+    store.tickets.get_mut("8").unwrap().users = None;
+    store.save(&people_path(&state)).unwrap();
+    let done = prune(&mut host, dir.path(), &Prune { contacts: true, ..job(&s, &PruneAction::Delete) }).unwrap();
+    assert_eq!((done.retired, contact_ids(&host).len()), (1, 3), "{done:?}");
+    // an anonymized ticket that is recent names no one any more
+    let (mut host, dir) = synced_with_contacts();
+    let marked = host.notes.iter_mut().find(|n| n.keys.iter().any(|k| k.key == "zammad-id" && k.value == KeyValue::Number(8.into()))).unwrap();
+    marked.keys.push(LayoutKey { key: "zammad-anonymized".into(), value: KeyValue::Text("2026-11-02".into()) });
+    let done = prune(&mut host, dir.path(), &Prune { contacts: true, ..job(&s, &PruneAction::Delete) }).unwrap();
+    assert_eq!(contact_ids(&host), Vec::<String>::new(), "{done:?}: no ticket that is not anonymized names a person any more");
+}
+
+// spec: ZAM-048, EXT-117
+#[test]
+fn zam_048_the_pairs_name_the_people_as_text_and_the_add_on_sends_no_link() {
+    let (mut host, dir) = synced_with_contacts();
+    without_zammad(&mut host);
+    let s = settings();
+    let done = prune(&mut host, dir.path(), &Prune { contacts: true, ..job(&s, &PruneAction::Anonymize) }).unwrap();
+    assert_eq!(done.first_error, None);
+    let r = &host.retired[0];
+    assert_eq!((r.family.as_deref(), &r.mode), (None, &RetireMode::Replace));
+    let text = r.text.as_ref().unwrap();
+    let value = |k: &str| text.keys.iter().find(|x| x.key == k).map(|x| x.value.clone());
+    assert!(matches!(value("owner"), Some(KeyValue::Text(t)) if t.starts_with("Person-")), "the owner is a pseudonym, as text");
+    assert!(matches!(value("customer"), Some(KeyValue::Text(_))) && matches!(value("people"), Some(KeyValue::List(_))), "the people are text and a list of text, never a link");
+    let sent = serde_json::to_string(r).unwrap();
+    assert!(!sent.contains("\"type\":\"link\"") && !sent.contains("\"links\"") && !sent.contains("zammad-user-id") && !sent.contains("Zammad-Kontakte"), "no reference and no path of a contact note is sent: {sent}");
+    let names: Vec<&str> = r.replace_pairs.iter().map(|p| p[0].as_str()).collect();
+    assert!(names.contains(&"Julia Agent") && names.contains(&"Max Mustermann"), "the names are replaced as text: {names:?}");
+    assert!(r.replace_pairs.iter().all(|p| !p[0].contains('|') && !p[0].contains("addons/")), "the host turns the links it wrote into their labels before the pairs apply (EXT-117)");
 }
