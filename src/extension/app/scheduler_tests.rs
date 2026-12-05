@@ -158,10 +158,11 @@ fn ext_105_an_account_is_due_at_the_start_and_every_so_many_hours_in_each_vault(
 #[test]
 fn zam_035_the_counts_of_a_run_are_the_line_of_the_account_that_the_sync_of_today_wrote() {
     let c = SyncCounts { new: 7, changed: 2, unchanged: 1, gone: 1, failed: 1, files: 3, too_big: 1, skipped: 4, conflicts: 1, lacked: vec!["users".into(), "tags".into()] };
-    let today = crate::zammad::sync::RunResult { new: 7, changed: 2, unchanged: 1, vanished: 1, failed: 1, files: 3, too_big: 1, skipped: 4, conflicts: 3, logos: 5, lacked: vec!["users".into(), "tags".into()], ..Default::default() };
+    // (the line that `RunResult::line` of the sync of today wrote for these counts, before `src/zammad/` was deleted)
+    let today = "7 new, 2 changed, 1 unchanged, 3 files, 1 files too big, 5 repeated logos left out, 1 gone, 4 skipped (older than the limit, or removed by the retention), 3 conflict copies, 1 failed. The token could not read: users, tags";
     // the conflict copies and the repeated logos are what the host counted when it wrote the notes
-    assert_eq!(counts_line(&c, 2, 5), today.line(), "the same words in the same order");
-    assert_eq!(counts_line(&SyncCounts::default(), 0, 0), crate::zammad::sync::RunResult::default().line());
+    assert_eq!(counts_line(&c, 2, 5), today, "the same words in the same order");
+    assert_eq!(counts_line(&SyncCounts::default(), 0, 0), "0 new, 0 changed, 0 unchanged");
 }
 
 // spec: ZAM-035, EXT-105

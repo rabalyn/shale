@@ -17,12 +17,12 @@ updated: 2026-10-20T09:30:00Z
 articles: 2
 zammad-queries: [q]
 zammad-updated-at: 2026-10-20T09:30:00.000Z
-zammad-hash: 6b079279e61e78d90cbe4a7942e80dd9
+zammad-hash: 260e48ca2ca7ec7944a8852f3d4b4d4c
 ---
 
 # VPN bricht ab
 
-## 1. Max Mustermann, 2026-10-14 10:00, mail
+## 1. Max Mustermann, 2026-10-14 08:00, mail
 
 ```zammad-article
 id: 11
@@ -37,7 +37,7 @@ date: 2026-10-14T08:00:00Z
 
 Hallo, seit heute bricht das VPN ab.
 
-## 2. Julia Agent via Support, 2026-10-14 10:00, internal note
+## 2. Julia Agent via Support, 2026-10-14 08:00, internal note
 
 ```zammad-article
 id: 12

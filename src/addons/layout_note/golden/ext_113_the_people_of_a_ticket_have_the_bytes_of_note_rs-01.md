@@ -17,12 +17,12 @@ updated: 2026-10-20T09:30:00Z
 articles: 1
 zammad-queries: [q]
 zammad-updated-at: 2026-10-20T09:30:00.000Z
-zammad-hash: 463cc0f12edd177613d2ed681a50049b
+zammad-hash: 42d85baa372e46ac1da4937d0568799b
 ---
 
 # VPN bricht ab
 
-## 1. Max Mustermann, 2026-10-14 10:00, mail
+## 1. Max Mustermann, 2026-10-14 08:00, mail
 
 ```zammad-article
 id: 11

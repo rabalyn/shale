@@ -66,7 +66,7 @@ fn ext_113_people_is_written_whole_and_a_person_no_longer_named_drops_out() {
     assert!(go(&third, Some(&second)).contains("people: [Max]\n"));
 }
 
-// spec: EXT-111
+// spec: EXT-111, EXT-108
 #[test]
 fn ext_111_a_leading_union_key_writes_the_new_values_first_then_the_old_ones_once_without_regard_to_case() {
     use super::contact_layout;

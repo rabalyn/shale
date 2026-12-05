@@ -1167,7 +1167,7 @@ mod tests {
         assert_eq!((BookKind::of_decl("zammad"), BookKind::of_decl("own"), BookKind::of_decl("mail")), (Some(BookKind::Zammad), None, None));
     }
 
-    // spec: EXT-115
+    // spec: EXT-115, ZAM-063
     #[test]
     fn ext_115_the_id_property_of_an_own_book_is_kept_in_the_book_and_left_out_while_empty() {
         let (s, _) = parse::<VaultSettings>(br#"{"version": 1, "people_dir": "Old", "address_books": [{"name": "Mine", "folder": "Kontakte", "id_property": "personalnummer"}, {"name": "Z", "folder": "Z", "kind": "zammad"}]}"#).unwrap();

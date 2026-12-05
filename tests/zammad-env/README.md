@@ -84,6 +84,6 @@ itself.
 
 ## In CI
 
-`.forgejo/scripts/env-tests.sh` names the suite `zammad::env_tests` for a change of `src/zammad/` or
+`.forgejo/scripts/env-tests.sh` names the suite `zammad::env_tests` for a change of `src/addon_zammad/`, `crates/shale-addon-zammad/` or
 `tests/zammad-env/` (`land.sh`), and the tag CI and the weekly run run it with the others (DEV-011, #855: the stack came up in 188 s on the Forgejo arm64 runner and the 22 tests passed). The stack needs memory and
 a container engine inside the job container, like the other stacks (`tests/caldav-env/README.md`, "In CI").

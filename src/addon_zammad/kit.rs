@@ -312,8 +312,8 @@ pub(crate) fn notes(root: &Path, dir: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// The tickets of the tests: `n` tickets with one customer article each, every third tagged `vpn`, as the tests of today's sync have
-/// them. `seed` fills the pretend server of the crate and of today's `src/zammad/` alike.
+/// The tickets of the tests: `n` tickets with one customer article each, every third tagged `vpn`, as the tests of the built-in sync had
+/// them (the golden files were made from the same data).
 pub(crate) trait Seed {
     fn ticket(&mut self, id: u64, title: &str, state: &str, updated_at: &str, tags: &[&str]);
     fn article(&mut self, ticket: u64, article: Value);
@@ -364,11 +364,30 @@ pub(crate) fn touch(s: &mut dyn Seed, id: u64, tick: u32, state: &str) {
     });
 }
 
-/// The notes with the address of the server that made them replaced, so that notes of two servers can be compared (`zammad-url` is
-/// the only place the address is written to, but `zammad-hash` is the fingerprint of the owned text that holds it, so the fingerprint is
+/// The notes with the address of the server that made them replaced and the time of day of the headings (which is in the zone of the computer
+/// that ran the sync) left out, so that notes of two servers or of two computers can be compared (`zammad-url` is the only place the
+/// address is written to, but `zammad-hash` is the fingerprint of the owned text that holds it and the headings, so the fingerprint is
 /// made again from the text with the common address: it is still the fingerprint of the owned text, and a different one for a text that differs).
 pub(crate) fn same_server(notes: BTreeMap<String, String>, base: &str) -> BTreeMap<String, String> {
-    notes.into_iter().map(|(path, text)| (path, rehash(&text.replace(base, "http://zammad.test")))).collect()
+    notes.into_iter().map(|(path, text)| (path, rehash(&without_clock(&text.replace(base, "http://zammad.test"))))).collect()
+}
+
+/// The text with the date and time of each article heading (`## 1. Max, 2026-11-01 10:00, mail`) replaced by `<time>`.
+fn without_clock(text: &str) -> String {
+    let is_stamp = |b: &[u8]| {
+        b.iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b'-',
+            10 => *c == b' ',
+            13 => *c == b':',
+            _ => c.is_ascii_digit(),
+        })
+    };
+    text.split_inclusive('\n')
+        .map(|line| match line.as_bytes().windows(16).position(is_stamp) {
+            Some(at) if line.starts_with("## ") && !line.starts_with("## My notes") => format!("{}<time>{}", &line[..at], &line[at + 16..]),
+            _ => line.to_string(),
+        })
+        .collect()
 }
 
 /// A ticket note with its `zammad-hash` made again from its owned text; any other note as it is.

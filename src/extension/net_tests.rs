@@ -182,7 +182,7 @@ fn ext_062_http_request_is_answered_with_the_credentials_added_by_the_host_and_n
     let (code, why) = error_of(&call(&host, methods::HTTP_REQUEST, request("/big", "PROPFIND")));
     assert!(code == INTERNAL_ERROR && why.contains("bigger than") && !why.contains("tok-secret"), "{code} {why}");
 }
-
+// spec: EXT-062, EXT-018, SEC-070, ZAM-084
 // spec: EXT-062, EXT-018, SEC-070
 #[test]
 fn ext_062_http_request_refuses_a_login_header_an_unknown_account_and_a_server_off_the_grant() {

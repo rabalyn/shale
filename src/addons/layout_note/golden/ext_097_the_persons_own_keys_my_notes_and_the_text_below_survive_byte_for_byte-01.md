@@ -18,12 +18,12 @@ updated: 2026-10-20T09:30:00Z
 articles: 1
 zammad-queries: [q]
 zammad-updated-at: 2026-10-20T09:30:00.000Z
-zammad-hash: 4ece8322eb093ca10a3e13610e79cee5
+zammad-hash: 0d7391ea00ffaedac7ea8cf761c0abce
 ---
 
 # Drucker
 
-## 1. Max Mustermann, 2026-10-14 10:00, mail
+## 1. Max Mustermann, 2026-10-14 08:00, mail
 
 ```zammad-article
 id: 1

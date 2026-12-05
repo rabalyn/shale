@@ -35,7 +35,7 @@ CUSTOMERS = [  # firstname, lastname, email, org, department
     ("Anna", "Fischer", "a.fischer@beispiel-ag.de", "Beispiel AG", "Personal"),
 ]
 
-# the titles the env tests look for (src/zammad/env_tests.rs)
+# the titles the env tests look for (src/addon_zammad/env_tests/cases.rs)
 TITLE_MERGE_SOURCE = "Drucker PRN01 druckt leere Seiten (Doppelmeldung)"
 TITLE_MERGE_TARGET = "Drucker im 2. OG druckt nur leere Seiten"
 TITLE_OLD = "Wiederkehrender Druckerfehler im Lager"

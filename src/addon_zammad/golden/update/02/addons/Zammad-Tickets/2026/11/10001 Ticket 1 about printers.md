@@ -15,13 +15,13 @@ updated: 2026-11-28T09:01:00Z
 articles: 1
 zammad-queries: [all]
 zammad-updated-at: 2026-11-28T09:01:00.000Z
-zammad-hash: f4d1853d1ce77c75627d9f80cf9e70b2
+zammad-hash: 813b1c66cc6559f2986e4e5cdffeae18
 rating: 5
 ---
 
 # Ticket 1 about printers
 
-## 1. Max Mustermann, 2026-11-01 11:00, mail
+## 1. Max Mustermann, 2026-11-01 10:00, mail
 
 ```zammad-article
 id: 100
