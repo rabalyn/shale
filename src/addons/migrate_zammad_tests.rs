@@ -223,7 +223,7 @@ fn ext_108_existing_contact_notes_and_their_matching_keys_are_found_by_identity_
     let account_folders = AccountFolders::new("Zammad");
     account_folders.set_families(folders);
     let propose = Propose::with_families(ID, account_folders, families.to_vec(), None, 1_000_000).unwrap();
-    propose.set_grant(Grant { allowed: true, folders: vec![] });
+    propose.set_grant(Grant { folders: vec!["addons".into()] });
     let mut item = contact_item(5, "Max Mustermann", &["max@kunde.example", "m.mustermann@kunde.example"]);
     item.month = "2026-12".into();
     propose.propose(&json!({"account": "Work", "id": "5", "family": "contact", "layout": item})).unwrap();

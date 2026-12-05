@@ -207,7 +207,7 @@ fn ext_031_a_system_that_cannot_confine_the_helper_shows_the_reason_and_runs_not
 
 fn vault_with_grants() -> VaultSettings {
     let mut v = VaultSettings::default();
-    v.addon_grants.insert("zammad".into(), WriteGrant { folders: vec![] });
+    v.addon_grants.insert("zammad".into(), WriteGrant { folders: strings(&["addons/Zammad", "addons/Zammad-Kontakte"]) });
     v.addon_grants.insert("paper".into(), WriteGrant { folders: strings(&["Tickets", "Docs"]) });
     v
 }
@@ -236,6 +236,22 @@ fn ext_087_a_shipped_a_downloaded_and_a_disabled_add_on_are_listed_with_their_wo
     assert!(page.needs.is_empty());
 }
 
+// spec: EXT-120, EXT-087
+#[test]
+fn ext_120_settings_shows_the_stored_folders() {
+    let f = plain("grant-folders");
+    let mut vault = vault_with_grants();
+    let page = Page::build(&f.app, &[], Some(&vault));
+    // the stored folders, vault-relative, with Revoke
+    assert_eq!(page.rows[1].grant.text(), "may write notes in addons/Zammad, addons/Zammad-Kontakte");
+    assert!(page.rows[1].grant.can_revoke());
+    // a grant that names no folder is not a grant: it is shown as not granted and has nothing to revoke
+    vault.addon_grants.insert("zammad".into(), WriteGrant::default());
+    let row = &Page::build(&f.app, &[], Some(&vault)).rows[1];
+    assert_eq!(row.grant, GrantView::NotAsked);
+    assert!(!row.grant.can_revoke() && !row.grant.text().contains("anywhere"));
+}
+
 // spec: EXT-087, EXT-033
 #[test]
 fn ext_087_the_grant_is_shown_for_the_open_vault_and_revoking_removes_it() {
@@ -244,7 +260,8 @@ fn ext_087_the_grant_is_shown_for_the_open_vault_and_revoking_removes_it() {
     let page = Page::build(&f.app, &[], Some(&vault));
     assert_eq!(page.rows[0].grant, GrantView::Folders(strings(&["Tickets", "Docs"])));
     assert_eq!(page.rows[0].grant.text(), "may write notes in Tickets, Docs");
-    assert_eq!(page.rows[1].grant, GrantView::Whole);
+    assert_eq!(page.rows[1].grant, GrantView::Folders(strings(&["addons/Zammad", "addons/Zammad-Kontakte"])));
+    assert_eq!(page.rows[1].grant.text(), "may write notes in addons/Zammad, addons/Zammad-Kontakte");
     assert!(page.rows[1].grant.can_revoke());
     let empty = VaultSettings::default();
     assert_eq!(Page::build(&f.app, &[], Some(&empty)).rows[0].grant, GrantView::NotAsked);

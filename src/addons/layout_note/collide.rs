@@ -32,6 +32,50 @@ pub fn collision(a: &NoteLayout, b: &NoteLayout) -> Option<String> {
     None
 }
 
+/// A folder below the addons folder that something else writes into: another installed add-on, or a core source of Shale (EXT-120).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Claim {
+    /// Who writes there, in words: `the add-on Paper`, `Shale's own Chat archive`.
+    pub owner: String,
+    /// The folder, relative to the addons folder, as typed.
+    pub folder: String,
+}
+
+/// A folder in the form two folders are compared in: `/` between the parts, no empty or `.` part, lower case (a vault may live on a system that
+/// does not tell `Zammad` from `zammad`).
+fn compared(folder: &str) -> String {
+    folder.split(['/', '\\']).map(str::trim).filter(|p| !p.is_empty() && *p != ".").collect::<Vec<_>>().join("/").to_lowercase()
+}
+
+/// Why the family folder `folder` (below the addons folder) cannot be used because of the folders others write into, or none (EXT-120): it is
+/// one of them, lies inside one or holds one, compared part by part. The reason names `setting`, the setting that holds the folder.
+pub fn folder_overlap(setting: &str, folder: &str, claims: &[Claim]) -> Option<String> {
+    let mine = compared(folder);
+    if mine.is_empty() {
+        return None;
+    }
+    claims.iter().find_map(|c| {
+        let theirs = compared(&c.folder);
+        let how = match () {
+            _ if theirs.is_empty() => return None,
+            _ if mine == theirs => "is the same as",
+            _ if mine.starts_with(&format!("{theirs}/")) => "lies inside",
+            _ if theirs.starts_with(&format!("{mine}/")) => "holds",
+            _ => return None,
+        };
+        Some(format!("{setting}: the folder “{}” {how} the folder “{}” that {} writes into; choose another in Settings → Add-ons", folder.trim(), c.folder.trim(), c.owner))
+    })
+}
+
+/// The setting that holds the folder of `l`'s notes, as a refusal names it (ADDON-006).
+pub fn setting_of(l: &NoteLayout) -> String {
+    match (&l.address_book, &l.folder) {
+        (Some(_), _) => "Address book folder".to_string(),
+        (None, Some(_)) => format!("Folder of the {} notes", l.family_name()),
+        (None, None) => "Account folder".to_string(),
+    }
+}
+
 /// Where a family lives, as a pair that two families must not share: the add-on's shared folder, a folder below the account's, or the account's
 /// own folder.
 fn place(l: &NoteLayout) -> (u8, &str) {
@@ -80,6 +124,29 @@ pub fn within_all(families: &[NoteLayout]) -> Option<String> {
 mod tests {
     use super::*;
     use crate::addons::layout_note::zammad_layout;
+
+    fn claims(folders: &[(&str, &str)]) -> Vec<Claim> {
+        folders.iter().map(|(owner, folder)| Claim { owner: (*owner).to_string(), folder: (*folder).to_string() }).collect()
+    }
+
+    // spec: EXT-120, EXT-111, ADDON-037
+    #[test]
+    fn ext_120_a_family_folder_inside_another_add_ons_or_a_core_source_folder_is_refused() {
+        let others = claims(&[("the add-on Paper", "Paper-Docs"), ("Shale's chat archive", "Chat/Rooms")]);
+        let why = |folder: &str| folder_overlap("Folder of the contact notes", folder, &others);
+        assert_eq!(why("Zammad-Kontakte"), None);
+        assert_eq!(why("Paper"), None, "a name that only begins like another is no folder inside it");
+        for (folder, how) in [("Paper-Docs", "is the same as"), (" paper-docs/ ", "is the same as"), ("Paper-Docs/People", "lies inside"), ("Chat/Rooms/2026", "lies inside"), ("Chat", "holds")] {
+            let why = why(folder).unwrap_or_else(|| panic!("{folder} collides"));
+            assert!(why.starts_with("Folder of the contact notes: ") && why.contains(how) && why.contains("Settings → Add-ons"), "{folder}: {why}");
+        }
+        assert!(why("Chat/Rooms").unwrap().contains("Shale's chat archive") && why("Paper-Docs/x").unwrap().contains("the add-on Paper"));
+        assert_eq!(folder_overlap("x", "", &others), None);
+        // `shared` stays refused as before (ADDON-037), by the check of the resolved path
+        assert!(crate::addons::path::addon_path(&std::env::temp_dir(), "addons", "Folder of the contact notes", "shared/x").is_err());
+        let (zammad, contact) = (setting_of(&zammad_layout()), setting_of(&crate::addons::layout_note::contact_layout()));
+        assert_eq!((zammad.as_str(), contact.as_str()), ("Account folder", "Address book folder"));
+    }
 
     fn other(f: impl FnOnce(&mut NoteLayout)) -> NoteLayout {
         let mut l = zammad_layout();

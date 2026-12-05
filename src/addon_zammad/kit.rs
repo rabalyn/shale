@@ -193,7 +193,7 @@ impl Rig {
             zammad,
             base,
             addons,
-            grants: BTreeMap::from([("zammad".to_string(), WriteGrant::default())]),
+            grants: BTreeMap::from([("zammad".to_string(), WriteGrant { folders: vec!["addons".into()] })]),
             enabled: vec!["zammad".to_string()],
             settings: crate::vault_state::VaultSettings::default(),
             written: Vec::new(),
