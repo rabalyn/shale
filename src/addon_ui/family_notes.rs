@@ -222,7 +222,7 @@ mod tests {
         let folders = AccountFolders::new("Zammad");
         folders.set(HashMap::from([("Home".to_string(), "Zammad-Home".to_string())]));
         let propose = Propose::with_families("zammad", Arc::clone(&folders), vec![zammad_layout(), contact_layout()], None, 1000).unwrap();
-        propose.set_grant(crate::extension::services::propose::Grant { allowed: true, folders: vec![] });
+        propose.set_grant(crate::extension::services::propose::Grant { folders: vec!["addons".to_string()] });
         propose.propose(&ticket("Work", 7, "Printer")).unwrap();
         propose.propose(&ticket("Home", 8, "Scanner")).unwrap();
         propose.propose(&json!({"account": "Work", "id": "7", "family": "contact", "layout": contact_item(7, "Julia Agent", &[])})).unwrap();
@@ -245,7 +245,7 @@ mod tests {
         let before = {
             let mut v = Vault::open(&d).unwrap();
             let propose = Propose::with_layout("zammad", "Zammad", zammad_layout(), None, 1000).unwrap();
-            propose.set_grant(Grant { allowed: true, folders: vec![] });
+            propose.set_grant(Grant { folders: vec!["addons".to_string()] });
             propose.propose(&ticket("Work", 7, "Printer")).unwrap();
             propose.propose(&ticket("Work", 9, "Lunch order")).unwrap();
             propose.apply(&mut v, "addons");
