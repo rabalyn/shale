@@ -734,7 +734,7 @@ impl Drop for UntagOnDrop<'_> {
         use matrix_sdk::ruma::api::client::tag::delete_tag::v3::Request;
         use matrix_sdk::ruma::events::tag::TagName;
         let (Ok(user), Ok(room)) = (matrix_sdk::ruma::UserId::parse(&self.user), matrix_sdk::ruma::RoomId::parse(&self.room)) else { return };
-        let _ = self.rt.block_on(self.client.send(Request::new(user, room, TagName::Favorite.to_string())));
+        let _ = self.rt.block_on(async { self.client.send(Request::new(user, room, TagName::Favorite.to_string())).await });
     }
 }
 
