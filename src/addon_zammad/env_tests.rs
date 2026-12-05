@@ -1,4 +1,4 @@
-//! The Zammad add-on against a real Zammad 7.2.2 (`tests/zammad-env/`, ZAM-088, ZAM-089, EXT-109, #1020): the host-side env suite.
+//! The Zammad add-on against a real Zammad 7.2.2 (`tests/zammad-env/`, ZAM-088, ZAM-089, EXT-109, DEV-005, #1020): the host-side env suite.
 //! Every case runs twice, each time through the real add-on state of the window (`AddonsApp`: scheduler, services, accounts, the
 //! host's merge and write) against the same seeded stack: first **in process** over the in-process transport, then, on Linux, through
 //! the **real helper `shale-source-zammad` as a child process in the sandbox** (Landlock and seccomp, the launch path of the app:

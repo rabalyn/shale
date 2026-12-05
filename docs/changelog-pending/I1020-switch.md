@@ -13,4 +13,4 @@
 
 ### Removed
 
-- The built-in Zammad (`src/zammad/` as part of the program, its settings tab, its keyring functions and its fields in `config.toml`); `caches.zammad_*` and `zammad_accounts` are read once for the move and then dropped from the file.
+- The built-in Zammad (`src/zammad/` as part of the program, its settings tab, its keyring functions and its fields in `config.toml`); `caches.zammad_*` and `zammad_accounts` are read once for the move and then dropped from the file. Its code (`src/zammad/`) is deleted from the source too: the notes it wrote are kept as golden files that the tests of the add-on compare byte for byte (EXT-097, EXT-109).

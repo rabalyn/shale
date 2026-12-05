@@ -289,7 +289,7 @@ fn addon_027_the_marker_is_a_version_and_a_newer_one_than_this_shale_knows_asks_
 fn addon_024_no_other_code_of_a_source_moves_or_trashes_a_note() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut scanned = 0;
-    let mut stack: Vec<PathBuf> = ["zammad", "chat", "clip", "import", "social", "import.rs", "chat.rs", "clip.rs", "social.rs", "source_folders.rs", "addons/layout_note"].iter().map(|d| src.join(d)).filter(|p| p.exists()).collect();
+    let mut stack: Vec<PathBuf> = ["chat", "clip", "import", "social", "import.rs", "chat.rs", "clip.rs", "social.rs", "source_folders.rs", "addons/layout_note"].iter().map(|d| src.join(d)).filter(|p| p.exists()).collect();
     while let Some(p) = stack.pop() {
         if p.is_dir() {
             stack.extend(fs::read_dir(&p).unwrap().flatten().map(|e| e.path()));
@@ -299,11 +299,8 @@ fn addon_024_no_other_code_of_a_source_moves_or_trashes_a_note() {
         if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name == "fake_server.rs" {
             continue;
         }
-        // the cleanup the person switched on is the one other code that trashes or moves a file, and only for a file another note still
-        // links to: `zammad/retention.rs` (with `addons/shared.rs`, outside the scanned folders; ZAM-122, ADDON-034)
-        if p.ends_with("zammad/retention.rs") {
-            continue;
-        }
+        // (the cleanup the person switched on is the one other code that trashes or moves a file, and only for a file another note still
+        // links to: `addons/retire.rs` with `addons/shared.rs`, outside the scanned folders; ZAM-122, ADDON-034)
         // two renames that are no move of a note of the vault: the clip spool quarantines a refused file (outside the vault, CLIP-010) and the
         // Word import puts a folder it made in a temporary folder into place (a new folder, never an existing note)
         if p.ends_with("clip/import.rs") || p.ends_with("import/docx.rs") {

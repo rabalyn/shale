@@ -1,17 +1,18 @@
-//! Zammad's layout as the fixture of the generic code's tests (#1020): what the add-on `zammad` sends for a ticket, built
-//! from today's `zammad::note` types, so the same ticket can go through both renderers and the bytes be compared while
-//! both exist. Test code only; it goes with `src/zammad/` when the app switches to the add-on.
+//! Zammad's layout as the fixture of the generic code's tests (#1020): what the add-on `zammad` sends for a ticket (the proposal of
+//! `crates/shale-addon-zammad`), so the same ticket can go through the host's merge and the bytes be compared with the golden files of
+//! the notes of the built-in Zammad (`compare_tests`), and small proposals for the tests of the services. Test code only.
 
-use crate::zammad::client::{Article, Ticket};
-use crate::zammad::note::{self, ArticleIn, TicketIn};
 use serde_json::json;
+use shale_addon_zammad::client::{Article, Ticket};
+use shale_addon_zammad::clock::Zone;
+use shale_addon_zammad::note::{ArticleFiles, ArticleIn, TicketIn};
 use shale_source_protocol::{BodyKind, KeyValue, LayoutKey, LayoutProposal, LayoutSection, NoteLink, SectionBody};
-use std::collections::BTreeSet;
+use std::sync::OnceLock;
 
 pub fn ticket(id: u64, title: &str) -> Ticket {
     let raw = json!({"id": id, "number": format!("2026{id:04}"), "title": title, "state": "open", "priority": "2 normal", "group": "2nd Level",
         "organization": "Kunde GmbH", "created_at": "2026-10-14T08:00:00.000Z", "updated_at": "2026-10-20T09:30:00.000Z", "close_at": null, "article_count": 1, "vip_level": "gold"});
-    Ticket { id, number: format!("2026{id:04}"), title: title.into(), state: "open".into(), updated_at: "2026-10-20T09:30:00.000Z".into(), tags: vec![], raw }
+    Ticket { id, number: format!("2026{id:04}"), title: title.into(), state: "open".into(), updated_at: "2026-10-20T09:30:00.000Z".into(), raw }
 }
 
 pub fn article(id: u64, body: &str) -> Article {
@@ -34,15 +35,34 @@ pub fn article(id: u64, body: &str) -> Article {
 }
 
 pub fn arts(list: &[(u64, &str)]) -> Vec<ArticleIn> {
-    list.iter().map(|(id, body)| ArticleIn { article: article(*id, body), atts: vec![] }).collect()
+    list.iter().map(|(id, body)| ArticleIn { article: article(*id, body), files: ArticleFiles::default() }).collect()
 }
 
 pub fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| s.to_string()).collect()
 }
 
+fn utc() -> &'static Zone {
+    static UTC: OnceLock<Zone> = OnceLock::new();
+    UTC.get_or_init(Zone::utc)
+}
+
 pub fn input<'a>(t: &'a Ticket, articles: Option<&'a [ArticleIn]>, tags: Option<&'a [String]>, queries: &'a [String]) -> TicketIn<'a> {
-    TicketIn { account: "Work", base_url: "https://zammad.example/", ticket: t, tags, queries, extra: &[], owner: Some("Julia Agent".into()), customer: Some("Max Mustermann".into()), articles, links: None }
+    TicketIn {
+        account: "Work",
+        base_url: "https://zammad.example/",
+        ticket: t,
+        tags,
+        queries,
+        extra: &[],
+        owner: Some(Some("Julia Agent".into())),
+        customer: Some(Some("Max Mustermann".into())),
+        owner_id: None,
+        customer_id: None,
+        links: None,
+        articles,
+        zone: utc(),
+    }
 }
 
 fn text(v: &str) -> KeyValue {
@@ -53,68 +73,9 @@ fn key(k: &str, value: KeyValue) -> LayoutKey {
     LayoutKey { key: k.into(), value }
 }
 
-/// What the add-on sends for the ticket of `t`: the owned parts of its note, no files. A part the run does not have (the
-/// tags, the articles, a name) is absent, which keeps the note's value.
+/// What the add-on sends for the ticket of `t`: the owned parts of its note and the sections of its articles.
 pub fn proposal(t: &TicketIn) -> LayoutProposal {
-    let tk = t.ticket;
-    let url = note::ticket_url(t.base_url, tk.id);
-    let time = |k: &str| {
-        let v = note::text_of(&tk.raw, k);
-        if v.is_empty() {
-            v
-        } else {
-            note::iso_seconds(&v)
-        }
-    };
-    let authors: Vec<String> = t.articles.map(|a| a.iter().map(|x| note::name_of(&x.article.from)).collect()).unwrap_or_default();
-    let mut keys = vec![
-        key("type", text("zammad-ticket")),
-        key("zammad-account", text(t.account)),
-        key("zammad-id", KeyValue::Number(tk.id.into())),
-        key("zammad-url", text(&url)),
-        key("number", KeyValue::Quoted(tk.number.clone())),
-        key("title", text(&tk.title)),
-        key("state", text(&tk.state)),
-        key("priority", text(&note::text_of(&tk.raw, "priority"))),
-        key("group", text(&note::text_of(&tk.raw, "group"))),
-    ];
-    keys.extend(t.owner.as_deref().map(|o| key("owner", text(o))));
-    keys.extend(t.customer.as_deref().map(|c| key("customer", text(c))));
-    // (the people of a ticket are its customer, its owner and the authors it has; an empty list is left out by the merge)
-    keys.push(key("people", KeyValue::List(note::people(t, &authors))));
-    keys.push(key("organization", text(&note::text_of(&tk.raw, "organization"))));
-    if let Some(tags) = t.tags {
-        let set: BTreeSet<String> = tags.iter().filter_map(|x| note::tag_entry(x)).collect();
-        keys.push(key("tags", KeyValue::List(set.into_iter().collect())));
-    }
-    keys.push(key("created", text(&time("created_at"))));
-    keys.push(key("updated", text(&time("updated_at"))));
-    keys.push(key("closed", text(&time("close_at"))));
-    keys.push(key("articles", KeyValue::Number(0.into())));
-    keys.push(key("zammad-queries", KeyValue::List(t.queries.to_vec())));
-    keys.push(key("zammad-updated-at", text(&tk.updated_at)));
-    let late_keys = t
-        .extra
-        .iter()
-        .filter_map(|name| match &tk.raw[name.as_str()] {
-            serde_json::Value::String(s) if !s.is_empty() => Some(key(&note::extra_key(name), text(s))),
-            serde_json::Value::Number(n) => Some(key(&note::extra_key(name), KeyValue::Number(n.clone()))),
-            serde_json::Value::Array(a) if !a.is_empty() => Some(key(&note::extra_key(name), KeyValue::List(a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()))),
-            _ => None,
-        })
-        .collect();
-    let sections = t.articles.map(|list| list.iter().map(|a| section_of(&a.article)).collect()).unwrap_or_default();
-    LayoutProposal { keys, late_keys, title: tk.title.clone(), sections, files: vec![], too_big: vec![], name: format!("{} {}", tk.number, tk.title), month: "2026-10".into() }
-}
-
-/// The section of an article as the add-on sends it.
-pub fn section_of(a: &Article) -> LayoutSection {
-    // (as the add-on sends it: the author as Zammad says it on one line, which the host makes inert, EXT-116)
-    let heading = format!("{}{}", crate::remote_text::plain_name(&note::author(a)), note::heading_tail(a));
-    let block = note::block(a, &[]);
-    let lines: Vec<String> = block.lines().skip(1).take_while(|l| *l != "```").map(str::to_string).collect();
-    let kind = if a.content_type.trim().to_ascii_lowercase().starts_with("text/html") { BodyKind::Html } else { BodyKind::Text };
-    LayoutSection { id: a.id.to_string(), heading, block: lines, body: SectionBody { kind, text: a.body.clone() } }
+    shale_addon_zammad::note::proposal(t)
 }
 
 /// A section with a plain id and body, for the small tests.

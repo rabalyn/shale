@@ -44,7 +44,7 @@ fn zam_090_the_tokens_stay_in_the_stack_folder_and_out_of_git_and_the_settings()
     let ignore = read(".gitignore");
     assert!(ignore.lines().any(|l| l == "/tests/zammad-env/.work/"), "the folder with the tokens is not committed");
     // nothing of the stack or its suite reads or writes the user's settings, keyring or config folder (DEV-047)
-    for file in ["tests/zammad-env/zammad-env.sh", "tests/zammad-env/seed_zammad.py", "tests/zammad-env/finish_seed.rb", "tests/zammad-env/bootstrap.rb", "src/zammad/env_tests.rs"] {
+    for file in ["tests/zammad-env/zammad-env.sh", "tests/zammad-env/seed_zammad.py", "tests/zammad-env/finish_seed.rb", "tests/zammad-env/bootstrap.rb", "src/addon_zammad/env_tests.rs", "src/addon_zammad/env_tests/cases.rs"] {
         let text = read(file);
         for forbidden in ["secret-tool", "config.toml", "userdirs", "~/.config", "$HOME/.config", "zammad_secret"] {
             assert!(!text.contains(forbidden), "{file} must not touch the user's settings or secrets ({forbidden})");

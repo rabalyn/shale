@@ -897,7 +897,7 @@ mod tests {
             .collect()
     }
 
-    // spec: EXT-112, EXT-111
+    // spec: EXT-112, EXT-111, EXT-108
     #[test]
     fn ext_112_a_proposal_is_checked_and_written_by_the_layout_of_its_family_and_an_unknown_family_is_refused() {
         let (mut v, dir) = vault("family-check");
