@@ -183,3 +183,24 @@ fn zam_035_the_last_result_of_an_account_says_what_the_run_counted_and_what_the_
     s.forget("x", "a1");
     assert!(s.last_text("x", "a1").is_none() && !s.written.contains_key(&("x".to_string(), "a1".to_string())));
 }
+
+// spec: EXT-115
+#[test]
+fn ext_115_a_run_or_a_retention_of_an_add_on_makes_the_add_on_busy_for_the_matching_of_its_contacts() {
+    let script = Script::with_sync(&FEATURES, vec![], true);
+    let host = testkit::host("ext115busy", &script, None);
+    let mut s = Scheduler::default();
+    assert!(!s.busy_for("ext115busy"));
+    // a run of any account of the add-on, and only of that add-on
+    s.start(host.requester(), "ext115busy", "a1", Path::new("v"), &Target::default(), || {}).unwrap();
+    assert!(s.busy_for("ext115busy") && !s.busy_for("other"));
+    s.cancel("ext115busy", "a1");
+    finished(&mut s);
+    assert!(!s.busy_for("ext115busy"), "the run ended");
+    // a retention, until its end was taken in
+    let params = UsagePrune { id: "zammad/tickets".into(), months: 3, action: shale_source_protocol::PruneAction::Anonymize, account: Some("a1".into()), vault: None, record: None };
+    s.prune(host.requester(), "ext115busy", params, || {}).unwrap();
+    assert!(s.busy_for("ext115busy") && !s.busy_for("other"));
+    wait_for("the retention to end", || !s.poll_prunes().is_empty());
+    assert!(!s.busy_for("ext115busy"));
+}

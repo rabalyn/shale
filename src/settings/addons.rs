@@ -118,9 +118,10 @@ pub fn show(ui: &mut Ui, page: &Page) -> Vec<Action> {
 }
 
 /// The families of a manifest whose folder the person may rename (EXT-111): those that declare a `folder` below the addons folder; a family in
-/// the account's folder or below it follows the account's folder (EXT-104). Each with the folder the manifest gives it.
+/// the account's folder or below it follows the account's folder (EXT-104), and the folder of an address-book family is the folder of the vault's
+/// book, which is renamed in Settings → Vault → Address books (EXT-114). Each with the folder the manifest gives it.
 pub fn renamable(manifest: &Manifest) -> Vec<(String, String)> {
-    manifest.layouts().into_iter().filter_map(|l| l.folder.as_ref().map(|f| (l.family_name().to_string(), f.trim().to_string()))).collect()
+    manifest.layouts().into_iter().filter(|l| l.address_book.is_none()).filter_map(|l| l.folder.as_ref().map(|f| (l.family_name().to_string(), f.trim().to_string()))).collect()
 }
 
 /// The folder of `family` of add-on `addon` now: the person's choice, else the manifest's.

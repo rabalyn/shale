@@ -87,8 +87,10 @@ fn addon_015_the_people_folder_the_own_books_and_the_media_folder_are_no_addons(
     assert!(!is_own_folder(&settings, "Adressbuch2"), "a folder that only starts like it");
     assert!(!is_own_folder(&settings, "addons/Adressbuch"));
     assert!(!is_own_folder(&settings, "z_media_other"));
-    settings.address_books =
-        vec![AddressBook { name: "Mine".into(), folder: "Leute/Freunde".into(), kind: crate::vault_state::BookKind::Own }, AddressBook { name: "Support".into(), folder: "Kunden".into(), kind: crate::vault_state::BookKind::Zammad }];
+    settings.address_books = vec![
+        AddressBook { name: "Mine".into(), folder: "Leute/Freunde".into(), kind: crate::vault_state::BookKind::Own, ..Default::default() },
+        AddressBook { name: "Support".into(), folder: "Kunden".into(), kind: crate::vault_state::BookKind::Zammad, ..Default::default() },
+    ];
     assert!(is_own_folder(&settings, "Leute/Freunde/Anna"));
     assert!(!is_own_folder(&settings, "Leute"), "above the book is not the book");
     assert!(!is_own_folder(&settings, "Kunden"), "a Zammad address book is an addon (ADDON-016)");

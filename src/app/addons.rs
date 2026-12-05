@@ -44,7 +44,7 @@ impl ShaleApp {
             self.save_config();
             self.toast("Saved the account".to_string());
         }
-        self.addons_app.sync_accounts(&self.cfg.addons);
+        self.addons_app.sync_accounts(&self.cfg.addons, &self.vdata.settings);
         self.addons_serve(root.as_deref());
         let started = self.addons_app.schedule(&self.cfg.addons, &self.cfg.enabled_addons, root.as_deref(), &me, &waker, Instant::now());
         if started.into_iter().fold(false, |any, id| requires::record(&mut self.vdata.settings, &id) | any) {
@@ -65,6 +65,17 @@ impl ShaleApp {
         for post in self.addons_app.pump(&self.cfg.enabled_addons) {
             self.notify_post_extension(post.incoming, post.immediate);
         }
+        // the contacts of the address-book families are matched with the own address books after a run and when an own note changed (EXT-115)
+        let tick = self.addons_app.match_contacts(&self.cfg.addons, self.vault.as_ref(), &self.vdata.settings, &me, &waker);
+        for toast in tick.toasts {
+            self.toast(toast);
+        }
+        if tick.changed {
+            self.rescan();
+        }
+        if let Some(after) = tick.repaint_after {
+            ctx.request_repaint_after(after);
+        }
     }
 
     /// What the started add-ons are served every frame (EXT-057, EXT-102, EXT-103): their services are bound to the open vault, the notes
@@ -75,15 +86,16 @@ impl ShaleApp {
         if let Some(vault) = self.vault.as_mut() {
             let outcomes = self.addons_app.apply_proposals(vault, &self.vdata.settings.addon_grants);
             let mut wrote = false;
-            for (addon, outcome) in outcomes {
+            for (addon, outcome) in &outcomes {
                 match outcome {
                     crate::extension::services::propose::Outcome::Refused { why, .. } => {
-                        let name = crate::extension::app::page::name_of(&addon);
+                        let name = crate::extension::app::page::name_of(addon);
                         self.toast(format!("A note of {name} was not written: {why}"));
                     }
                     _ => wrote = true,
                 }
             }
+            self.addons_add_books(&outcomes);
             if wrote {
                 self.rescan();
             }
@@ -97,6 +109,22 @@ impl ShaleApp {
         }
         if self.addons_app.take_state_changed() {
             self.vault_settings_reloaded();
+        }
+    }
+
+    /// The first note of an address-book family makes its book a book of the vault, and a book the person removed comes back with the next note
+    /// (EXT-114, ZAM-060): `add_book` does nothing while the vault has a book of the kind. The settings are saved when a book was added.
+    pub(crate) fn addons_add_books(&mut self, outcomes: &[(String, crate::extension::services::propose::Outcome)]) {
+        let mut added = false;
+        for (addon, outcome) in outcomes {
+            if let crate::extension::services::propose::Outcome::Layout { family, .. } = outcome {
+                if let Some((kind, name, folder)) = self.addons_app.book_of(&self.cfg.addons, addon, family) {
+                    added |= self.vdata.settings.add_book(kind, &name, &folder);
+                }
+            }
+        }
+        if added {
+            self.save_config();
         }
     }
 

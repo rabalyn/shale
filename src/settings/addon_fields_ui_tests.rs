@@ -142,7 +142,7 @@ fn ext_089_the_search_finds_a_field_by_its_label_and_its_description_and_jumps_t
     assert_eq!(pulsing, "addons.paper.mode");
 }
 
-// spec: EXT-111
+// spec: EXT-111, EXT-114
 #[test]
 fn ext_111_the_folder_of_a_family_is_renamed_in_the_add_on_settings_and_a_refused_name_keeps_the_old_one() {
     use super::addons::{renamable, rename_family_folder};
@@ -152,11 +152,12 @@ fn ext_111_the_folder_of_a_family_is_renamed_in_the_add_on_settings_and_a_refuse
         "note_layouts": [
             {"family": "contact", "folder": "Zammad-Kontakte", "identity_keys": ["zammad-account", "zammad-user-id"]},
             {"family": "org", "folder": "Zammad-Orgs", "identity_keys": ["zammad-account", "zammad-org-id"]},
-            {"family": "sub", "subfolder": "People", "identity_keys": ["zammad-account", "zammad-sub-id"]}
+            {"family": "sub", "subfolder": "People", "identity_keys": ["zammad-account", "zammad-sub-id"]},
+            {"family": "book", "folder": "Zammad-Buch", "identity_keys": ["zammad-account", "zammad-book-id"], "address_book": {"kind": "zammad", "name": "Zammad contacts"}}
         ]
     }))
     .unwrap();
-    // only a family with a folder of its own below the addons folder has one to rename
+    // only a family with a folder of its own below the addons folder has one to rename, and not an address book: its folder is the book's (EXT-114)
     assert_eq!(renamable(&manifest), [("contact".to_string(), "Zammad-Kontakte".to_string()), ("org".to_string(), "Zammad-Orgs".to_string())]);
     let mut addons: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
     assert_eq!(rename_family_folder(&mut addons, "zammad", &manifest, "contact", " Kontakte/Zammad "), Ok(true));

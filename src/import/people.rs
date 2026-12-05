@@ -377,6 +377,41 @@ mod tests {
         assert_eq!(ensure_note(&mut v, "Adressbuch", &["Zammad-Kontakte".to_string()], &new).unwrap(), PathBuf::from("Adressbuch/Neu Person.md"));
     }
 
+    // spec: PPL-003, EXT-114, ZAM-060
+    #[test]
+    fn ppl_003_ext_114_an_import_never_writes_into_the_book_of_an_add_on() {
+        use crate::vault_state::{AddressBook, BookKind, VaultSettings};
+        let d = test_dir::TestDir::new("people-addon-book");
+        std::fs::create_dir_all(d.join("Adressbuch")).unwrap();
+        std::fs::create_dir_all(d.join("Zammad-Kontakte")).unwrap();
+        std::fs::write(d.join("Zammad-Kontakte/Berta Frei.md"), "- E-mail: berta@amt.example\n").unwrap();
+        let mut v = Vault::open(&d).unwrap();
+        v.rescan();
+        // the book of the add-on comes first in the list: it is still never the place of a new note
+        let settings = VaultSettings {
+            address_books: vec![
+                AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte".into(), kind: BookKind::Zammad, ..Default::default() },
+                AddressBook { name: "Mine".into(), folder: "Adressbuch".into(), kind: BookKind::Own, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let (people, books) = (settings.new_contact_folder(), settings.book_folders());
+        assert_eq!(people, "Adressbuch");
+        let new = Person { name: "Neu Person".into(), email: "neu@x.example".into(), role: Role::From, existing: None, on: true };
+        assert_eq!(ensure_note(&mut v, &people, &books, &new).unwrap(), PathBuf::from("Adressbuch/Neu Person.md"));
+        // a person the add-on's book has is found there and not made again, and nothing was written into the book
+        let known = Person { name: "Berta Frei".into(), email: String::new(), ..new };
+        assert_eq!(ensure_note(&mut v, &people, &books, &known).unwrap(), PathBuf::from("Zammad-Kontakte/Berta Frei.md"));
+        let mut files: Vec<String> = std::fs::read_dir(d.join("Zammad-Kontakte")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        files.sort();
+        assert_eq!(files, ["Berta Frei.md"]);
+        // a vault whose only added book is the add-on's (`add_book`, EXT-114) keeps the people folder for new notes
+        let mut added = VaultSettings::default();
+        added.add_book(BookKind::Zammad, "Zammad contacts", "Zammad-Kontakte");
+        assert_eq!(added.new_contact_folder(), DEFAULT_DIR);
+        assert_eq!(added.books().iter().filter(|b| b.kind == BookKind::Own).count(), 1);
+    }
+
     // spec: VAULT-027
     #[test]
     fn a_contact_note_gets_a_portable_name() {

@@ -194,6 +194,11 @@ impl Scheduler {
         self.runs.contains_key(&key(addon, account))
     }
 
+    /// A run of an account of `addon` or a retention of its notes is going (the matching of its contacts waits, EXT-115).
+    pub fn busy_for(&self, addon: &str) -> bool {
+        self.runs.keys().chain(self.prunes.keys()).any(|(a, _)| a == addon)
+    }
+
     /// A run is going.
     #[cfg(test)]
     pub fn busy(&self) -> bool {

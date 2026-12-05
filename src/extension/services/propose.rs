@@ -219,9 +219,7 @@ impl Propose {
         Ok(())
     }
 
-    /// How many proposals wait.
-    /// Built for tests only until the window asks the person for the grant (EXT-033).
-    #[cfg(test)]
+    /// How many proposals wait (the matching of the contacts waits until none does, EXT-115).
     pub fn waiting(&self) -> usize {
         lock(&self.state).queue.len()
     }

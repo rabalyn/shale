@@ -188,6 +188,8 @@ mod addons;
 mod addons_move;
 #[cfg(test)]
 mod addons_move_tests;
+#[cfg(test)]
+mod addons_tests;
 pub(crate) mod bib;
 mod boards;
 #[cfg(test)]
