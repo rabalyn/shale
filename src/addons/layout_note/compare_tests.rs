@@ -281,7 +281,7 @@ fn any_text() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(property_test_support::config())]
 
-    // spec: EXT-097, ZAM-087
+    // spec: EXT-097, ZAM-087, EXT-116
     #[test]
     fn ext_097_any_title_and_body_give_a_note_that_reads_back_and_is_the_same_bytes_again(title in ".{0,60}", body in any_text(), from in ".{0,40}") {
         let t = ticket(7, &title);
@@ -309,4 +309,80 @@ fn ext_097_a_ticket_that_no_query_names_has_the_empty_list_of_queries_that_today
     assert!(today.contains("zammad-queries: []\n"), "{today}");
     let got = merge(&layout, &proposal(&i), None, &Resolved::default(), &Options::default()).text;
     assert_eq!(got, today, "an empty list of a union key is written, not left out: the same bytes as today's renderer");
+}
+
+// spec: EXT-116, SEC-041, SEC-042
+#[test]
+fn ext_116_the_title_the_author_of_a_heading_and_a_file_not_downloaded_have_the_bytes_of_note_rs() {
+    use crate::addons::layout_note::files::{self, Target};
+    use crate::zammad::note::Att;
+    use shale_source_protocol::TooBigFile;
+    let dir = test_dir::TestDir::new("ext-116-bytes");
+    // a title and an author that try to link a note, to embed a file and to open a tag; a name of a file with a line break
+    let t = ticket(9, "Hi [[Secret]] ![[x.png]] <b>x</b> file:///etc/passwd");
+    let mut a = arts(&[(11, "Text")]);
+    a[0].article.from = String::new();
+    a[0].article.created_by = "Ann <script> [[Priv]]\r\nBcc: x".into();
+    a[0].atts = vec![Att::TooBig { id: 5, name: "big [[x]]\n<i>.iso file:///x".into(), size: 3_000_000 }];
+    let queries = names(&["q"]);
+    let i = input(&t, Some(&a), None, &queries);
+    let today = note::render(&i, None);
+    assert!(today.contains("## 1. Ann \\<script> \\[[Priv]] Bcc: x, ") && today.contains("# Hi \\[[Secret]] !\\[[x.png]] \\<b>x\\</b> file\\:///etc/passwd\n"), "{today}");
+    let mut p = proposal(&i);
+    // (the block of the section lists the file by the name the source gives it, as the add-on sends it)
+    p.sections[0].block = note::block(&a[0].article, &a[0].atts).lines().skip(1).take_while(|l| *l != "```").map(str::to_string).collect();
+    p.too_big = vec![TooBigFile { key: "5".into(), section: "11".into(), name: "big [[x]]\n<i>.iso file:///x".into(), size: 3_000_000, url: note::ticket_url(i.base_url, t.id) }];
+    let (files_dir, rel) = (dir.join("d"), "d".to_string());
+    let target = Target { root: &dir, dir: &files_dir, rel_dir: &rel, max_bytes: 1000 };
+    let done = files::run(None, &target, &p, &["11".to_string()]).unwrap();
+    let got = merge(&zammad_layout(), &p, None, &done.resolved, &Options::default()).text;
+    assert_eq!(got, today, "the host makes the title, the author and the name of the file inert, and the bytes are those of zammad/note.rs");
+}
+
+// spec: EXT-113
+#[test]
+fn ext_113_the_people_of_a_ticket_have_the_bytes_of_note_rs() {
+    use super::contact_layout;
+    use super::find::Index;
+    use super::link::{resolve, target};
+    use shale_source_protocol::{KeyValue, LayoutKey, NoteLink};
+    use std::collections::HashMap;
+    let dir = test_dir::TestDir::new("ext-113-bytes");
+    let mut known: HashMap<String, String> = HashMap::new();
+    for (id, name) in [("1", "Max Mustermann"), ("2", "Julia Agent")] {
+        let path = dir.join(format!("addons/Zammad-Kontakte/2026/12/{name}.md"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, format!("---\ntype: zammad-contact\nzammad-account: Work\nzammad-user-id: {id}\nname: {name}\n---\n# {name}\n")).unwrap();
+        known.insert(name.to_lowercase(), format!("[[addons/Zammad-Kontakte/2026/12/{name}|{name}]]"));
+    }
+    let link = |name: &str, id: &str| NoteLink {
+        label: name.into(),
+        family: Some("contact".into()),
+        keys: vec![LayoutKey { key: "zammad-account".into(), value: KeyValue::Text("Work".into()) }, LayoutKey { key: "zammad-user-id".into(), value: KeyValue::Number(id.parse::<u64>().unwrap().into()) }],
+    };
+    let t = ticket(4711, "VPN bricht ab");
+    let a = arts(&[(11, "Hallo")]);
+    let queries = names(&["q"]);
+    let mut i = input(&t, Some(&a), None, &queries);
+    i.owner = Some("Julia Agent".into());
+    i.customer = Some("Max Mustermann".into());
+    i.links = Some(&known);
+    let today = note::render(&i, None);
+    assert!(today.contains("customer: \"[[addons/Zammad-Kontakte/2026/12/Max Mustermann|Max Mustermann]]\"\n") && today.contains("owner: \"[[addons/Zammad-Kontakte/2026/12/Julia Agent|Julia Agent]]\"\n"), "{today}");
+    // what the add-on sends: the references, and the host writes the links
+    let mut p = proposal(&i);
+    let set = |p: &mut shale_source_protocol::LayoutProposal, key: &str, value: KeyValue| p.keys.iter_mut().find(|k| k.key == key).unwrap().value = value;
+    set(&mut p, "owner", KeyValue::Link(link("Julia Agent", "2")));
+    set(&mut p, "customer", KeyValue::Link(link("Max Mustermann", "1")));
+    set(&mut p, "people", KeyValue::Links(vec![link("Max Mustermann", "1"), link("Julia Agent", "2")]));
+    let index = Index::scan(&dir.join("addons/Zammad-Kontakte"), &contact_layout(), &[]);
+    let resolved = resolve(&p, &mut |l| target(&dir, &contact_layout(), &index, l));
+    let got = merge(&zammad_layout(), &resolved, None, &Resolved::default(), &Options::default()).text;
+    assert_eq!(got, today, "the same people, the same links, the same bytes");
+    // a person Zammad has no note for stays text, as today
+    let mut stranger = p.clone();
+    set(&mut stranger, "owner", KeyValue::Link(link("Julia Agent", "99")));
+    let resolved = resolve(&stranger, &mut |l| target(&dir, &contact_layout(), &index, l));
+    let text = merge(&zammad_layout(), &resolved, None, &Resolved::default(), &Options::default()).text;
+    assert!(text.contains("owner: Julia Agent\n"), "{text}");
 }

@@ -45,12 +45,58 @@ fn lines(note: &str) -> Vec<&str> {
 
 // spec: EXT-097
 #[test]
-fn ext_097_a_union_list_keeps_the_notes_entries_first_and_a_person_that_the_source_no_longer_names_stays() {
-    let first = go(&with(vec![list("zammad-queries", &["a"]), list("people", &["Max", "Julia"])]), None);
-    assert!(first.contains("zammad-queries: [a]\n") && first.contains("people: [Max, Julia]\n"), "{first}");
-    let second = go(&with(vec![list("zammad-queries", &["b", "A"]), list("people", &["Max"])]), Some(&first));
+fn ext_097_a_union_list_keeps_the_notes_entries_first_and_appends_the_new_ones_compared_without_case() {
+    let first = go(&with(vec![list("zammad-queries", &["a"])]), None);
+    assert!(first.contains("zammad-queries: [a]\n"), "{first}");
+    let second = go(&with(vec![list("zammad-queries", &["b", "A"])]), Some(&first));
     assert!(second.contains("zammad-queries: [a, b]\n"), "compared without case, the note's entries first: {second}");
-    assert!(second.contains("people: [Max, Julia]\n"), "the difference from today's renderer, which rebuilt the list: {second}");
+}
+
+// spec: EXT-113, EXT-095
+#[test]
+fn ext_113_people_is_written_whole_and_a_person_no_longer_named_drops_out() {
+    let first = go(&with(vec![list("people", &["Max", "Julia"])]), None);
+    assert!(first.contains("people: [Max, Julia]\n"), "{first}");
+    // `people` is an owned key the add-on rebuilds, not a union list: the new list replaces the old one
+    let second = go(&with(vec![list("people", &["Max"])]), Some(&first));
+    assert!(second.contains("people: [Max]\n") && !second.contains("Julia"), "a person who is no longer named drops out as today: {second}");
+    // a run that does not send it keeps the note's value
+    let mut third = with(vec![]);
+    third.keys.retain(|k| k.key != "people");
+    assert!(go(&third, Some(&second)).contains("people: [Max]\n"));
+}
+
+// spec: EXT-111
+#[test]
+fn ext_111_a_leading_union_key_writes_the_new_values_first_then_the_old_ones_once_without_regard_to_case() {
+    use super::contact_layout;
+    let layout = contact_layout();
+    let go = |p: &LayoutProposal, old: Option<&str>| merge(&layout, p, old.and_then(|o| Existing::parse(&layout, o)).as_ref(), &Resolved::default(), &Options::default());
+    let contact = |emails: &[&str]| LayoutProposal {
+        keys: vec![text("type", "zammad-contact"), text("zammad-account", "acme"), text("zammad-user-id", "42"), text("name", "Julia Agent"), list("emails", emails)],
+        title: "Julia Agent".into(),
+        name: "Julia Agent".into(),
+        month: "2026-12".into(),
+        ..LayoutProposal::default()
+    };
+    let first = go(&contact(&["julia@acme.example"]), None);
+    assert!(first.text.contains("emails: [julia@acme.example]\n"), "{}", first.text);
+    assert!(!first.text.contains("zammad-hash"), "a family with no hash key has no fingerprint: {}", first.text);
+    assert!(!first.edited);
+    // the person added an address by hand (no `@`-filter), and the current address is now another one
+    let by_hand = first.text.replace("emails: [julia@acme.example]", "emails: [julia@acme.example, work, Old@Acme.example]");
+    let second = go(&contact(&["new@acme.example", "JULIA@acme.example"]), Some(&by_hand));
+    assert!(second.text.contains("emails: [new@acme.example, JULIA@acme.example, work, Old@Acme.example]\n"), "the new ones first, the old ones after, each once, a hand-typed entry stays: {}", second.text);
+    // the same proposal again is the same text, and an edit of an owned key is no conflict
+    assert_eq!(go(&contact(&["new@acme.example", "JULIA@acme.example"]), Some(&second.text)).text, second.text);
+    let edited = second.text.replace("name: Julia Agent", "name: Julia A.");
+    assert!(!go(&contact(&["x@acme.example"]), Some(&edited)).edited, "no hash key: replaced at every update, no copy");
+    // nothing to say and nothing known: the key is left out
+    assert!(!go(&contact(&[]), None).text.contains("emails"));
+    // the person's keys and text stay byte for byte, the keys of the matching with them
+    let mine = second.text.replace("---\n\n# ", "own-contact: \"[[Mine/Julia]]\"\nown-contact-match: email\nmy-key: 1\n---\n\n# ") + "my text\n";
+    let third = go(&contact(&["new@acme.example"]), Some(&mine)).text;
+    assert!(third.contains("own-contact: \"[[Mine/Julia]]\"\nown-contact-match: email\nmy-key: 1\n---\n") && third.ends_with("my text\n"), "{third}");
 }
 
 // spec: EXT-096, EXT-097, ZAM-050

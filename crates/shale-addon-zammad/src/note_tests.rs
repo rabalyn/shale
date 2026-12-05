@@ -63,7 +63,7 @@ fn front(keys: &[LayoutKey]) -> Vec<String> {
                 KeyValue::Number(n) => n.to_string(),
                 KeyValue::Bool(b) => b.to_string(),
                 KeyValue::List(l) => flow_list(l),
-                KeyValue::Unknown => String::new(),
+                KeyValue::Link(_) | KeyValue::Links(_) | KeyValue::Unknown => String::new(),
             };
             format!("{}: {v}", k.key)
         })

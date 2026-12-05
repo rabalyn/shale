@@ -182,10 +182,19 @@ fn kind_word(a: &Article) -> String {
     }
 }
 
+/// Who wrote an article, as Zammad says it (not yet made inert).
+pub(crate) fn author(a: &Article) -> String {
+    [name_of(&a.from), a.created_by.trim().to_string(), a.sender.trim().to_string()].into_iter().find(|w| !w.is_empty()).unwrap_or_default()
+}
+
+/// What follows the author in the heading of an article: `, 2026-10-14 08:00, mail`.
+pub(crate) fn heading_tail(a: &Article) -> String {
+    format!(", {}, {}", local_time(&a.created_at), kind_word(a))
+}
+
 /// A heading of one article: `## 1. Max Mustermann, 2026-10-14 08:00, mail` (ZAM-051).
 pub(crate) fn heading(n: usize, a: &Article) -> String {
-    let who = [name_of(&a.from), a.created_by.trim().to_string(), a.sender.trim().to_string()].into_iter().find(|w| !w.is_empty()).unwrap_or_default();
-    format!("## {n}. {}, {}, {}", crate::remote_text::neutralise(&crate::remote_text::plain_name(&who)), local_time(&a.created_at), kind_word(a))
+    format!("## {n}. {}{}", crate::remote_text::neutralise(&crate::remote_text::plain_name(&author(a))), heading_tail(a))
 }
 
 /// The metadata block of an article (ZAM-051).

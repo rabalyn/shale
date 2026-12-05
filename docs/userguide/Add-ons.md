@@ -29,6 +29,11 @@ Each add-on has one entry:
   writes notes asks you: when it has its first note for the vault, a window names the add-on and the folders it would write into, with **Allow**
   and **Not now** (Not now holds the notes back and asks again at the next start). Your answer is kept with the vault, and **Revoke** takes
   the permission back.
+- **Folders of …**: an add-on that writes more than one kind of note (Zammad: tickets and, with the next version, contacts) may keep a kind in
+  a folder of its own below the addons folder. The page shows a name for each such kind that you can change; a name that is not a plain
+  folder below the addons folder, or that another kind of the add-on already uses, is refused and the old name stays. A note that points to
+  a note of another kind of the same add-on (a ticket to its customer) links to it only when exactly one note matches, and shows the name
+  as text otherwise.
 
 An add-on starts only when something needs it, and stops again by itself when it has been idle for a while. **Start** (shown
 for an add-on that is on and not running) starts it now and asks it to answer; the line **Last start** says whether it did.

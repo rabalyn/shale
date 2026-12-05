@@ -108,11 +108,8 @@ pub fn parse_addresses(list: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Addresses that are no person (newsletters, systems).
-pub(crate) fn is_robot(email: &str) -> bool {
-    let local = email.split('@').next().unwrap_or("");
-    ["noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon", "postmaster", "notification", "notifications", "bounce"].iter().any(|r| local.contains(r))
-}
+/// Addresses that are no person (newsletters, systems): the protocol crate's, which a source of contacts shares (EXT-114).
+pub(crate) use shale_source_protocol::people::is_robot;
 
 /// The contact notes: by e-mail address (found anywhere in the note) and by name.
 #[derive(Default, Debug)]

@@ -10,10 +10,11 @@
 
 use super::page::name_of;
 use crate::addons::layout_note::files::Fetch;
+use crate::addons::layout_note::Families;
 use crate::extension::net::NetService;
 use crate::extension::services::folders::AccountFolders;
 use crate::extension::services::net::NetFetch;
-use crate::extension::services::propose::{Grant, Outcome, Propose};
+use crate::extension::services::propose::{uses_links, Grant, Outcome, Propose};
 use crate::extension::services::spool::Spool;
 use crate::extension::services::state::StateService;
 use crate::extension::services::vault::VaultService;
@@ -21,7 +22,7 @@ use crate::extension::services::{Dispatch, ServiceHandler};
 use crate::vault::Vault;
 use serde_json::Value;
 use shale_source_protocol::framing::{Request, RpcError, INTERNAL_ERROR};
-use shale_source_protocol::{feature, methods, Manifest, NoteLayout};
+use shale_source_protocol::{feature, methods, Manifest};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,8 +47,9 @@ struct Bound {
 /// The services of one started add-on.
 pub struct Services {
     id: String,
-    /// The manifest's `note_layout`: an add-on that declares one proposes layout notes and lists and retires them (EXT-095, EXT-102).
-    layout: Option<NoteLayout>,
+    /// The families of the manifest's `note_layout` and `note_layouts`: an add-on that declares one proposes layout notes and lists and
+    /// retires them (EXT-095, EXT-102, EXT-111).
+    layout: Option<Families>,
     folders: Arc<AccountFolders>,
     net: Arc<NetService>,
     spool: Arc<Spool>,
@@ -60,7 +62,7 @@ impl Services {
     /// The services of add-on `id`. `net` is its connection service, whose `to_blob` answers go into `spool` (EXT-101).
     pub fn new(id: &str, manifest: Option<&Manifest>, net: Arc<NetService>, spool: Arc<Spool>) -> Arc<Services> {
         net.set_spool(Arc::clone(&spool), MAX_FILE_BYTES);
-        Arc::new(Services { id: id.to_string(), layout: manifest.and_then(|m| m.note_layout.clone()), folders: AccountFolders::new(&name_of(id)), net, spool, changed: Arc::new(AtomicBool::new(false)), bound: Mutex::new(None) })
+        Arc::new(Services { id: id.to_string(), layout: manifest.and_then(Families::of), folders: AccountFolders::new(&name_of(id)), net, spool, changed: Arc::new(AtomicBool::new(false)), bound: Mutex::new(None) })
     }
 
     /// The features of protocol 1.1 the host serves this add-on beyond the accounts' (EXT-094, EXT-101 to EXT-103): the add-on's `hello`
@@ -68,7 +70,7 @@ impl Services {
     pub fn features(&self) -> Vec<&'static str> {
         let mut features = vec![feature::VAULT_STATE, feature::HTTP_BLOB, feature::HTTP_READ];
         if self.layout.is_some() {
-            features.extend([feature::VAULT_LAYOUT, feature::VAULT_RETIRE]);
+            features.extend([feature::VAULT_LAYOUT, feature::VAULT_RETIRE, feature::VAULT_FAMILIES]);
         }
         features
     }
@@ -76,6 +78,11 @@ impl Services {
     /// The folders of the accounts' notes, by account id, as their records name them (an empty one: the add-on's own, EXT-038).
     pub fn set_account_folders(&self, folders: HashMap<String, String>) {
         self.folders.set(folders);
+    }
+
+    /// The folders the person chose for the families, by family name (`addons.<id>.folders.<family>`, the folder of an address book, EXT-111).
+    pub fn set_family_folders(&self, folders: HashMap<String, String>) {
+        self.folders.set_families(folders);
     }
 
     /// Binds the services to the open vault at `root` with its addons folder setting, or to none. Nothing changes while the vault and
@@ -103,11 +110,20 @@ impl Services {
         };
         let mut dispatch = Dispatch::new().route_feature(methods::VAULT_STATE, feature::VAULT_STATE, StateService::with_flag(root, &self.id, Arc::clone(&self.changed)).route());
         if let Some(p) = &propose {
-            dispatch = dispatch.route(methods::VAULT_PROPOSE, p.route()).gate_param(methods::VAULT_PROPOSE, "layout", feature::VAULT_LAYOUT);
+            dispatch = dispatch.route(methods::VAULT_PROPOSE, p.route()).gate_param(methods::VAULT_PROPOSE, "layout", feature::VAULT_LAYOUT).gate_param(methods::VAULT_PROPOSE, "family", feature::VAULT_FAMILIES).gate_when(
+                methods::VAULT_PROPOSE,
+                "a link value",
+                feature::VAULT_FAMILIES,
+                uses_links,
+            );
         }
-        if let Some(layout) = &self.layout {
-            let vault = VaultService::new(root, addons_folder, Arc::clone(&self.folders), layout.clone());
-            dispatch = dispatch.route_feature(methods::VAULT_LIST, feature::VAULT_RETIRE, vault.route_list()).route_feature(methods::VAULT_RETIRE, feature::VAULT_RETIRE, vault.route_retire());
+        if let Some(families) = &self.layout {
+            let vault = VaultService::new(root, addons_folder, Arc::clone(&self.folders), families.clone());
+            dispatch = dispatch
+                .route_feature(methods::VAULT_LIST, feature::VAULT_RETIRE, vault.route_list())
+                .route_feature(methods::VAULT_RETIRE, feature::VAULT_RETIRE, vault.route_retire())
+                .gate_param(methods::VAULT_LIST, "family", feature::VAULT_FAMILIES)
+                .gate_param(methods::VAULT_RETIRE, "family", feature::VAULT_FAMILIES);
         }
         Bound { root: root.to_path_buf(), addons_folder: addons_folder.to_string(), dispatch: Arc::new(dispatch), propose }
     }
@@ -176,12 +192,12 @@ mod tests {
         HashSet::from(["Work".to_string()])
     }
 
-    // spec: EXT-094, EXT-101, EXT-102, EXT-103, EXT-095
+    // spec: EXT-094, EXT-101, EXT-102, EXT-103, EXT-095, EXT-111
     #[test]
     fn ext_103_the_host_announces_the_services_it_serves_by_the_manifest_of_the_add_on() {
         let d = TestDir::new("services-features");
         assert_eq!(services(&d, false).features(), [feature::VAULT_STATE, feature::HTTP_BLOB, feature::HTTP_READ], "state, blobs and big answers need no layout");
-        assert_eq!(services(&d, true).features(), [feature::VAULT_STATE, feature::HTTP_BLOB, feature::HTTP_READ, feature::VAULT_LAYOUT, feature::VAULT_RETIRE], "a layout adds the notes and their retirement");
+        assert_eq!(services(&d, true).features(), [feature::VAULT_STATE, feature::HTTP_BLOB, feature::HTTP_READ, feature::VAULT_LAYOUT, feature::VAULT_RETIRE, feature::VAULT_FAMILIES], "a layout adds the notes and their retirement");
     }
 
     // spec: EXT-055, EXT-103, EXT-094, EXT-095
@@ -213,7 +229,7 @@ mod tests {
         s.bind(Some(&d), "addons");
         s.set_account_folders(HashMap::from([("Work".to_string(), "Zammad-Tickets".to_string())]));
         let propose = |id: u64| {
-            let p = VaultPropose { account: "Work".into(), id: id.to_string(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(item(id, "Printer")) };
+            let p = VaultPropose { account: "Work".into(), id: id.to_string(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(item(id, "Printer")), family: None };
             s.handle(&request(methods::VAULT_PROPOSE, serde_json::to_value(p).unwrap()), &work(), &features(&[feature::VAULT_LAYOUT])).unwrap()
         };
         assert_eq!(propose(7)["status"], json!("waiting"), "no grant yet: the proposal is held");
@@ -229,8 +245,58 @@ mod tests {
         propose(8);
         assert!(s.apply(&mut o, Grant { allowed: true, folders: vec![] }).is_empty());
         // the gate on `layout`: an add-on that did not negotiate the feature is refused
-        let p = VaultPropose { account: "Work".into(), id: "9".into(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(item(9, "Scanner")) };
+        let p = VaultPropose { account: "Work".into(), id: "9".into(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(item(9, "Scanner")), family: None };
         let refused = s.handle(&request(methods::VAULT_PROPOSE, serde_json::to_value(p).unwrap()), &work(), &features(&[]));
         assert_eq!(refused.unwrap_err().code, METHOD_NOT_FOUND);
+    }
+
+    fn two_families() -> Manifest {
+        use crate::addons::layout_note::{contact_layout, zammad_layout};
+        let mut m = manifest();
+        m.note_layout = Some(zammad_layout());
+        m.note_layouts = vec![contact_layout()];
+        m
+    }
+
+    // spec: EXT-112, EXT-113, EXT-094
+    #[test]
+    fn ext_112_an_add_on_that_did_not_negotiate_the_feature_is_refused_a_family_and_a_link_and_works_on_its_main_family() {
+        use crate::addons::layout_note::zammad_fixture::{contact_item, contact_link};
+        let d = TestDir::new("services-families");
+        let m = two_families();
+        let spool = Arc::new(Spool::new(&d.join("spool")).unwrap());
+        let s = Services::new("zammad", Some(&m), Arc::new(NetService::new()), spool);
+        s.bind(Some(&d), "addons");
+        let layout_only = features(&[feature::VAULT_LAYOUT, feature::VAULT_RETIRE]);
+        let both = features(&[feature::VAULT_LAYOUT, feature::VAULT_RETIRE, feature::VAULT_FAMILIES]);
+        // a family in a proposal, a listing or a retirement
+        let contact = request(methods::VAULT_PROPOSE, json!({"account": "Work", "id": "7", "family": "contact", "layout": contact_item(7, "Julia Agent", &[])}));
+        assert_eq!(s.handle(&contact, &work(), &layout_only).unwrap_err().code, METHOD_NOT_FOUND);
+        assert_eq!(s.handle(&contact, &work(), &both).unwrap()["status"], json!("waiting"));
+        for (method, params) in [(methods::VAULT_LIST, json!({"account": "Work", "family": "contact"})), (methods::VAULT_RETIRE, json!({"account": "Work", "id": "7", "family": "contact", "mode": "trash"}))] {
+            assert_eq!(s.handle(&request(method, params.clone()), &work(), &layout_only).unwrap_err().code, METHOD_NOT_FOUND, "{method}");
+            assert!(s.handle(&request(method, params), &work(), &both).is_ok(), "{method}");
+        }
+        // a link value inside a layout
+        let mut ticket = item(8, "Printer");
+        ticket.keys.push(shale_source_protocol::LayoutKey { key: "customer".into(), value: shale_source_protocol::KeyValue::Link(contact_link(7, "Julia Agent")) });
+        let linked = request(methods::VAULT_PROPOSE, json!({"account": "Work", "id": "8", "layout": ticket}));
+        assert_eq!(s.handle(&linked, &work(), &layout_only).unwrap_err().code, METHOD_NOT_FOUND);
+        assert_eq!(s.handle(&linked, &work(), &both).unwrap()["status"], json!("waiting"));
+        // the main family works as before, with or without the feature
+        let plain = request(methods::VAULT_PROPOSE, json!({"account": "Work", "id": "9", "layout": item(9, "Scanner")}));
+        assert!(s.handle(&plain, &work(), &layout_only).is_ok());
+        assert!(s.handle(&request(methods::VAULT_LIST, json!({"account": "Work"})), &work(), &layout_only).is_ok());
+        // the three held proposals are written in the order they came, each by its family
+        let mut v = Vault::open(&d).unwrap();
+        let out = s.apply(&mut v, Grant { allowed: true, folders: vec![] });
+        let families: Vec<&str> = out.iter().map(|o| if let Outcome::Layout { family, .. } = o { family.as_str() } else { "refused" }).collect();
+        assert_eq!(families, ["contact", "default", "default"], "{out:?}");
+        // the person's choice of the folder of a family reaches the services
+        s.set_family_folders(HashMap::from([("contact".to_string(), "Kontakte".to_string())]));
+        let again = request(methods::VAULT_PROPOSE, json!({"account": "Work", "id": "10", "family": "contact", "layout": contact_item(10, "Max", &[])}));
+        s.handle(&again, &work(), &both).unwrap();
+        let out = s.apply(&mut v, Grant { allowed: true, folders: vec![] });
+        assert!(matches!(&out[..], [Outcome::Layout { path, .. }] if crate::vault::rel_to_string(path).starts_with("addons/Kontakte/")), "{out:?}");
     }
 }

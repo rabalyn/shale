@@ -116,7 +116,7 @@ fn text_of(v: &KeyValue) -> String {
         KeyValue::Number(n) => n.to_string(),
         KeyValue::Bool(b) => b.to_string(),
         KeyValue::List(l) => l.join(", "),
-        KeyValue::Unknown => String::new(),
+        KeyValue::Link(_) | KeyValue::Links(_) | KeyValue::Unknown => String::new(),
     }
 }
 
@@ -137,7 +137,7 @@ pub fn list_notes(host: &mut dyn Host, account: &str) -> Result<Vec<ListedNote>,
     let mut out = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..MAX_LIST_PAGES {
-        let page: VaultListed = request(host, methods::VAULT_LIST, &VaultList { account: account.to_string(), cursor: cursor.clone() }).map_err(|e| e.message)?;
+        let page: VaultListed = request(host, methods::VAULT_LIST, &VaultList { account: account.to_string(), family: None, cursor: cursor.clone() }).map_err(|e| e.message)?;
         out.extend(page.notes);
         match page.next {
             Some(next) if cursor.as_deref() != Some(next.as_str()) => cursor = Some(next),
@@ -261,7 +261,7 @@ impl Ctx<'_> {
             input.articles = Some(&articles);
         }
         for part in note::parts(note::proposal(&input)) {
-            let params = VaultPropose { account: self.run.account.to_string(), id: t.id.to_string(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(part) };
+            let params = VaultPropose { account: self.run.account.to_string(), id: t.id.to_string(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(part), family: None };
             let answer: VaultProposed = request(host, methods::VAULT_PROPOSE, &params).map_err(|e| Error::Setup(format!("the host did not take the note: {}", e.message)))?;
             result.conflicts += answer.conflicts;
             result.logos += answer.files_skipped;

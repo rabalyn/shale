@@ -120,7 +120,7 @@ fn text_of(v: &KeyValue) -> String {
         KeyValue::Number(n) => n.to_string(),
         KeyValue::Bool(b) => b.to_string(),
         KeyValue::List(l) => l.join(", "),
-        KeyValue::Unknown => String::new(),
+        KeyValue::Link(_) | KeyValue::Links(_) | KeyValue::Unknown => String::new(),
     }
 }
 

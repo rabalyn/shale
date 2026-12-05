@@ -1,13 +1,15 @@
-//! Two add-ons that declare a `note_layout` must not collide (EXT-095): a note is found by its identity keys, fingerprinted by its hash key
+//! Two add-ons that declare a note layout must not collide, family by family (EXT-095, EXT-111): a note is found by its identity keys, fingerprinted by its hash key
 //! and left alone by its frozen key, and the keys of the add-on's own are named by prefix, so two layouts that share one of those names or
 //! whose prefixes lie inside each other would take each other's notes for their own. The crate checks one declaration alone; this is the host's
-//! check of a declaration against the others that are installed, made when the add-on is to be started.
+//! check of a declaration against the others that are installed, made when the add-on is to be started. The families of one add-on may share key
+//! names and prefixes but must differ in what tells their notes apart and may not share a folder ([`within`]).
 
+use super::LayoutExt;
 use shale_source_protocol::NoteLayout;
 
 /// The names that decide which notes are an add-on's: the identity keys, the hash key and the frozen key.
 fn deciding(l: &NoteLayout) -> Vec<&str> {
-    l.identity_keys.iter().map(String::as_str).chain([l.hash_key.as_str()]).chain(l.frozen_key.as_deref()).collect()
+    l.identity_keys.iter().map(String::as_str).chain(l.hash()).chain(l.frozen_key.as_deref()).collect()
 }
 
 /// Why `a` and `b` collide, or none when they do not: they share a name that decides which notes are theirs, one of those names is inside
@@ -30,6 +32,50 @@ pub fn collision(a: &NoteLayout, b: &NoteLayout) -> Option<String> {
     None
 }
 
+/// Where a family lives, as a pair that two families must not share: the add-on's shared folder, a folder below the account's, or the account's
+/// own folder.
+fn place(l: &NoteLayout) -> (u8, &str) {
+    match (&l.folder, &l.subfolder) {
+        (Some(f), _) => (0, f.trim()),
+        (None, Some(s)) => (1, s.trim()),
+        (None, None) => (2, ""),
+    }
+}
+
+/// Why two families of **one** add-on cannot live together, or none (EXT-111): they may share key names and prefixes (a ticket and a contact both
+/// have `type` and `zammad-account`) but must differ in the set of their identity keys, in their hash keys and in their frozen keys when those are
+/// set, and may not share a folder.
+pub fn within(a: &NoteLayout, b: &NoteLayout) -> Option<String> {
+    fn set(l: &NoteLayout) -> Vec<&str> {
+        let mut k: Vec<&str> = l.identity_keys.iter().map(String::as_str).collect();
+        k.sort_unstable();
+        k
+    }
+    if set(a) == set(b) {
+        return Some(format!("the families {:?} and {:?} have the same identity keys", a.family_name(), b.family_name()));
+    }
+    for (what, x, y) in [("hash key", a.hash(), b.hash()), ("frozen key", a.frozen_key.as_deref(), b.frozen_key.as_deref())] {
+        if let (Some(x), Some(y)) = (x, y) {
+            if x == y {
+                return Some(format!("the families {:?} and {:?} have the same {what} {x:?}", a.family_name(), b.family_name()));
+            }
+        }
+    }
+    (place(a) == place(b)).then(|| format!("the families {:?} and {:?} share a folder", a.family_name(), b.family_name()))
+}
+
+/// The first reason that a family of `own` collides with a family of `other`, an add-on installed too (EXT-111): [`collision`] for every pair of
+/// one family of each.
+pub fn between<'a>(own: impl IntoIterator<Item = &'a NoteLayout>, other: impl IntoIterator<Item = &'a NoteLayout> + Clone) -> Option<String> {
+    let own: Vec<&NoteLayout> = own.into_iter().collect();
+    own.iter().find_map(|a| other.clone().into_iter().find_map(|b| collision(a, b)))
+}
+
+/// The first reason that two families of one add-on cannot live together, or none ([`within`] for every pair).
+pub fn within_all(families: &[NoteLayout]) -> Option<String> {
+    families.iter().enumerate().find_map(|(i, a)| families[..i].iter().find_map(|b| within(b, a)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -40,7 +86,7 @@ mod tests {
         l.owned_keys.clear();
         l.owned_prefixes = vec!["paper-".into()];
         l.identity_keys = vec!["paper-account".into(), "paper-id".into()];
-        l.hash_key = "paper-hash".into();
+        l.hash_key = Some("paper-hash".into());
         l.frozen_key = Some("paper-frozen".into());
         f(&mut l);
         l
@@ -55,7 +101,7 @@ mod tests {
         type Change = Box<dyn FnOnce(&mut NoteLayout)>;
         let cases: [(&str, Change, &str); 5] = [
             ("the same identity key", Box::new(|l| l.identity_keys.push("zammad-id".into())), "both use the key \"zammad-id\""),
-            ("the same hash key", Box::new(|l| l.hash_key = "zammad-hash".into()), "both use the key \"zammad-hash\""),
+            ("the same hash key", Box::new(|l| l.hash_key = Some("zammad-hash".into())), "both use the key \"zammad-hash\""),
             ("the same frozen key", Box::new(|l| l.frozen_key = Some("zammad-anonymized".into())), "both use the key \"zammad-anonymized\""),
             ("an identity key inside the other's prefix", Box::new(|l| l.identity_keys = vec!["zammad-other".into()]), "inside a prefix the other owns"),
             ("a prefix inside the other's", Box::new(|l| l.owned_prefixes = vec!["zammad-x-".into()]), "lie inside each other"),
@@ -65,5 +111,46 @@ mod tests {
             assert!(why.contains(says), "{what}: {why}");
         }
         assert_eq!(collision(&other(|l| l.owned_prefixes = vec![String::new()]), &zammad), None, "an empty prefix owns nothing");
+    }
+
+    // spec: EXT-111
+    #[test]
+    fn ext_111_families_of_one_add_on_may_share_key_names_but_not_identity_set_hash_frozen_key_or_folder_and_two_add_ons_collide_per_pair_of_families() {
+        use crate::addons::layout_note::contact_layout;
+        let (ticket, contact) = (zammad_layout(), contact_layout());
+        assert_eq!(within_all(&[ticket.clone(), contact.clone()]), None, "a ticket and a contact share type, zammad-account and the prefix");
+        assert_eq!(within_all(std::slice::from_ref(&ticket)), None);
+        let mut same_identity = contact.clone();
+        same_identity.identity_keys = vec!["zammad-id".into(), "zammad-account".into()];
+        assert!(within(&ticket, &same_identity).unwrap().contains("same identity keys"), "the order does not matter");
+        let mut same_hash = contact.clone();
+        same_hash.hash_key = ticket.hash_key.clone();
+        assert!(within(&ticket, &same_hash).unwrap().contains("hash key"));
+        let mut same_frozen = contact.clone();
+        same_frozen.frozen_key = ticket.frozen_key.clone();
+        assert!(within(&ticket, &same_frozen).unwrap().contains("frozen key"));
+        // the folders: the same shared folder, the same subfolder, or two families in the account's folder
+        let mut in_account = contact.clone();
+        in_account.folder = None;
+        assert!(within(&ticket, &in_account).unwrap().contains("share a folder"), "the ticket's family is in the account's folder too");
+        let (mut a, mut b) = (contact.clone(), contact.clone());
+        b.identity_keys = vec!["zammad-account".into(), "zammad-org-id".into()];
+        assert!(within(&a, &b).unwrap().contains("share a folder"));
+        b.folder = Some("Zammad-Organisationen".into());
+        assert_eq!(within(&a, &b), None);
+        a.folder = None;
+        a.subfolder = Some("People".into());
+        b.folder = None;
+        b.subfolder = Some("People".into());
+        assert!(within(&a, &b).unwrap().contains("share a folder"));
+        b.subfolder = Some("Orgs".into());
+        assert_eq!(within(&a, &b), None);
+        // between two add-ons every pair of families is checked
+        let paper = other(|_| {});
+        let mut paper_second = other(|l| l.identity_keys = vec!["zammad-user-id".into()]);
+        paper_second.family = Some("second".into());
+        assert_eq!(between([&ticket, &contact], [&paper]), None);
+        assert!(between([&ticket, &contact], [&paper, &paper_second]).unwrap().contains("zammad-user-id"), "the second family of the other add-on collides with a family of ours");
+        assert!(between([&ticket], [&ticket]).is_some());
     }
 }

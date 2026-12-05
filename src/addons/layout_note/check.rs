@@ -2,8 +2,27 @@
 //! (`LayoutProposal::validate`); what only the host can check is whether the add-on writes the keys it owns, and whether
 //! the parts fit the layout's shape.
 
-use super::LayoutExt;
+use super::{safe, LayoutExt};
+use crate::contacts::matching::{OWN_CONTACT, OWN_MATCH, OWN_POSSIBLE};
 use shale_source_protocol::{KeyValue, LayoutProposal, NoteLayout};
+
+/// The keys of the matching of the contacts with the own address books (ZAM-067, EXT-114): the host writes them, a family that is an address
+/// book never owns or names them.
+const MATCHING_KEYS: [&str; 3] = [OWN_CONTACT, OWN_MATCH, OWN_POSSIBLE];
+
+/// What is wrong with the declaration of a family, or `Ok` (EXT-114, made at install): a family that is an address book may not own a key of the
+/// matching, by name or by a prefix that covers it, so its writer never owns what the matching writes and the person's own text and keys stay
+/// byte for byte (EXT-097 a). The rest of the declaration is the crate's check (`NoteLayout::validate`) and the collision with other layouts
+/// is [`super::collide`]'s.
+pub fn check_declaration(layout: &NoteLayout) -> Result<(), String> {
+    if layout.address_book.is_none() {
+        return Ok(());
+    }
+    match MATCHING_KEYS.iter().find(|k| layout.owns(k)) {
+        Some(k) => Err(format!("the family {:?} is an address book and may not own {k:?}, the host's matching writes it (note_layout.owned_keys, owned_prefixes)", layout.family_name())),
+        None => Ok(()),
+    }
+}
 
 /// Whether a proposal is a **part after the first** of a note too big for one message (EXT-096): it names no identity key and no
 /// title, only additional sections (and perhaps the sync stamp), so the host finds the note by the account and the id of the
@@ -26,18 +45,25 @@ pub fn check(layout: &NoteLayout, p: &LayoutProposal) -> Result<(), String> {
 
 fn check_with(layout: &NoteLayout, p: &LayoutProposal, identity: bool) -> Result<(), String> {
     for k in p.keys.iter().chain(&p.late_keys) {
-        if k.key == layout.hash_key {
+        safe::key_name(&k.key)?;
+        if layout.address_book.is_some() && MATCHING_KEYS.contains(&k.key.as_str()) {
+            return Err(format!("layout: the key {:?} is written by the host's matching, a contact family never proposes it", k.key));
+        }
+        if layout.is_hash(&k.key) {
             return Err(format!("layout: the key {:?} is the host's fingerprint, an add-on never writes it", k.key));
         }
         if !layout.owns(&k.key) {
             return Err(format!("layout: the key {:?} is not one this add-on owns (note_layout.owned_keys, owned_prefixes)", k.key));
         }
-        if (layout.is_union(&k.key) || layout.prefix_of(&k.key).is_some()) && !matches!(k.value, KeyValue::List(_)) {
+        if (layout.is_union(&k.key) || layout.is_leading_union(&k.key) || layout.prefix_of(&k.key).is_some()) && !matches!(k.value, KeyValue::List(_)) {
             return Err(format!("layout: the key {:?} is a list and needs a list value", k.key));
         }
     }
     if identity && super::find::identity_of_proposal(layout, p).is_none() {
         return Err(format!("layout: the proposal names no value for one of the identity keys {:?}", layout.identity_keys));
+    }
+    if !p.sections.is_empty() && !layout.has_sections() {
+        return Err(format!("layout: the family {:?} has no owned sections (note_layout.block_info), a proposal for it carries none", layout.family_name()));
     }
     for s in &p.sections {
         let id_line = format!("{}:", layout.block_id_key);
@@ -93,5 +119,73 @@ mod tests {
         let mut p = sample();
         p.sections[0].block.push("```".into());
         assert!(check(&layout, &p).unwrap_err().contains("end it"));
+    }
+
+    // spec: EXT-114
+    #[test]
+    fn ext_114_a_family_of_an_address_book_cannot_own_a_key_of_the_matching_and_a_proposal_cannot_name_one() {
+        use crate::addons::layout_note::contact_layout;
+        use shale_source_protocol::LayoutKey;
+        let contact = contact_layout();
+        check_declaration(&contact).unwrap();
+        // by name, and by a prefix that covers them
+        let changes: [fn(&mut NoteLayout); 4] =
+            [|l| l.owned_keys.push("own-contact".into()), |l| l.owned_keys.push("own-contact-match".into()), |l| l.owned_keys.push("own-contact-possible".into()), |l| l.owned_prefixes.push("own-".into())];
+        for change in changes {
+            let mut bad = contact.clone();
+            change(&mut bad);
+            assert!(check_declaration(&bad).unwrap_err().contains("matching"), "{:?}", bad.owned_keys);
+        }
+        // a family that is no address book is not checked: the matching keys mean nothing to its notes
+        let mut ticket = zammad_layout_with("own-contact");
+        ticket.address_book = None;
+        check_declaration(&ticket).unwrap();
+        // a proposal that names one is refused, though the family would own it by a prefix the declaration refused
+        let mut p = LayoutProposal { title: "Julia".into(), ..Default::default() };
+        p.keys = vec![
+            LayoutKey { key: "zammad-account".into(), value: KeyValue::Text("acme".into()) },
+            LayoutKey { key: "zammad-user-id".into(), value: KeyValue::Text("42".into()) },
+            LayoutKey { key: "name".into(), value: KeyValue::Text("Julia".into()) },
+        ];
+        check(&contact, &p).unwrap();
+        for key in ["own-contact", "own-contact-match", "own-contact-possible"] {
+            let mut named = p.clone();
+            named.keys.push(LayoutKey { key: key.into(), value: KeyValue::Text("x".into()) });
+            assert!(check(&contact, &named).unwrap_err().contains(key), "{key}");
+            let mut late = p.clone();
+            late.late_keys.push(LayoutKey { key: key.into(), value: KeyValue::Text("x".into()) });
+            assert!(check(&contact, &late).is_err(), "{key} late");
+        }
+    }
+
+    fn zammad_layout_with(key: &str) -> NoteLayout {
+        let mut l = crate::addons::layout_note::contact_layout();
+        l.owned_keys.push(key.into());
+        l
+    }
+
+    // spec: EXT-111
+    #[test]
+    fn ext_111_a_family_without_sections_refuses_a_proposal_that_carries_one_and_a_leading_union_key_needs_a_list() {
+        use crate::addons::layout_note::contact_layout;
+        use shale_source_protocol::LayoutKey;
+        let contact = contact_layout();
+        let mut p = LayoutProposal {
+            keys: vec![
+                LayoutKey { key: "zammad-account".into(), value: KeyValue::Text("acme".into()) },
+                LayoutKey { key: "zammad-user-id".into(), value: KeyValue::Text("42".into()) },
+                LayoutKey { key: "emails".into(), value: KeyValue::List(vec!["a@x.org".into()]) },
+            ],
+            ..LayoutProposal::default()
+        };
+        check(&contact, &p).unwrap();
+        p.sections.push(section("1", "x"));
+        assert!(check(&contact, &p).unwrap_err().contains("no owned sections"));
+        p.sections.clear();
+        p.keys[2].value = KeyValue::Text("a@x.org".into());
+        assert!(check(&contact, &p).unwrap_err().contains("needs a list value"));
+        // a key with a line break or a colon never reaches the front matter
+        p.keys[2] = LayoutKey { key: "a: b".into(), value: KeyValue::Text("x".into()) };
+        assert!(check(&contact, &p).unwrap_err().contains("plain key"));
     }
 }

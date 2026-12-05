@@ -15,6 +15,11 @@
 //! * [`files`]: the lazy files of a proposal (EXT-101).
 //! * [`check`]: a proposal against the manifest's layout (EXT-095, EXT-096).
 //! * [`write`]: one proposal written into the vault.
+//! * [`link`]: the links to notes of a family (EXT-113), and the links of a retired note that go (EXT-117).
+//! * [`safe`]: the one place where the text an add-on proposes is made inert and one line (EXT-116).
+//!
+//! An add-on may declare several **families** of notes (EXT-111): each family is a [`NoteLayout`] of its own, and
+//! [`Families`] is the list of them, the main one first.
 //!
 //! Compiled for the tests only until the first add-on that writes notes is live (#1020, like `extension::services`).
 
@@ -23,8 +28,10 @@ pub mod collide;
 pub mod files;
 pub mod find;
 pub mod hash;
+pub mod link;
 pub mod merge;
 pub mod parse;
+pub mod safe;
 pub mod scalar;
 pub mod section;
 pub mod write;
@@ -56,6 +63,14 @@ pub trait LayoutExt {
     fn prefix_of(&self, key: &str) -> Option<&str>;
     /// Whether a list key is merged by union.
     fn is_union(&self, key: &str) -> bool;
+    /// Whether a list key is merged by leading union: the proposal's entries first (EXT-111).
+    fn is_leading_union(&self, key: &str) -> bool;
+    /// The key of the host's fingerprint, when the family has one (EXT-111).
+    fn hash(&self) -> Option<&str>;
+    /// Whether `key` is the fingerprint key.
+    fn is_hash(&self, key: &str) -> bool;
+    /// Whether the family has owned sections (EXT-111).
+    fn has_sections(&self) -> bool;
     /// Whether a block line belongs to a volatile key of the section compare.
     fn is_volatile_line(&self, line: &str) -> bool;
 }
@@ -70,7 +85,7 @@ impl LayoutExt for NoteLayout {
     }
 
     fn fence(&self) -> String {
-        format!("```{}", self.block_info)
+        format!("```{}", self.block_info.as_deref().unwrap_or_default())
     }
 
     fn prefix_of(&self, key: &str) -> Option<&str> {
@@ -79,6 +94,22 @@ impl LayoutExt for NoteLayout {
 
     fn is_union(&self, key: &str) -> bool {
         self.union_keys.iter().any(|k| k == key)
+    }
+
+    fn is_leading_union(&self, key: &str) -> bool {
+        self.leading_union_keys.iter().any(|k| k == key)
+    }
+
+    fn hash(&self) -> Option<&str> {
+        self.hash_key.as_deref()
+    }
+
+    fn is_hash(&self, key: &str) -> bool {
+        self.hash_key.as_deref() == Some(key)
+    }
+
+    fn has_sections(&self) -> bool {
+        self.block_info.is_some()
     }
 
     fn is_volatile_line(&self, line: &str) -> bool {
@@ -94,8 +125,8 @@ pub fn zammad_layout() -> NoteLayout {
         owned_keys: ["type", "number", "title", "state", "priority", "group", "owner", "customer", "people", "organization", "tags", "created", "updated", "closed", "articles"].iter().map(|s| s.to_string()).collect(),
         owned_prefixes: vec!["zammad-".into()],
         identity_keys: vec!["zammad-account".into(), "zammad-id".into()],
-        hash_key: "zammad-hash".into(),
-        union_keys: vec!["zammad-queries".into(), "people".into()],
+        hash_key: Some("zammad-hash".into()),
+        union_keys: vec!["zammad-queries".into()],
         prefix_lists: vec![PrefixList { key: "tags".into(), prefix: "zammad/".into() }],
         late_keys: vec![],
         frozen_key: Some("zammad-anonymized".into()),
@@ -104,7 +135,77 @@ pub fn zammad_layout() -> NoteLayout {
         volatile_block_keys: vec!["attachments".into()],
         list_keys: vec!["zammad-updated-at".into(), "zammad-queries".into(), "zammad-anonymized".into()],
         person_heading: "## My notes".into(),
-        block_info: "zammad-article".into(),
+        block_info: Some("zammad-article".into()),
         block_id_key: "id".into(),
+        family: None,
+        folder: None,
+        subfolder: None,
+        address_book: None,
+        leading_union_keys: vec![],
+    }
+}
+
+/// The layout of Zammad's contacts as the manifest declares the family (EXT-111, EXT-114): its own folder, a book, no fingerprint, no
+/// sections, and the addresses merged with the new ones first, for the tests of the host.
+#[cfg(test)]
+pub fn contact_layout() -> NoteLayout {
+    use shale_source_protocol::AddressBookDecl;
+    NoteLayout {
+        family: Some("contact".into()),
+        folder: Some("Zammad-Kontakte".into()),
+        address_book: Some(AddressBookDecl { kind: "zammad".into(), name: "Zammad contacts".into() }),
+        leading_union_keys: vec!["emails".into()],
+        owned_keys: ["type", "name", "emails", "phone", "organization", "tags"].iter().map(|s| s.to_string()).collect(),
+        owned_prefixes: vec!["zammad-".into()],
+        identity_keys: vec!["zammad-account".into(), "zammad-user-id".into()],
+        hash_key: None,
+        union_keys: vec![],
+        prefix_lists: vec![],
+        frozen_key: None,
+        count_key: None,
+        files_folder_key: None,
+        volatile_block_keys: vec![],
+        list_keys: vec!["zammad-updated-at".into()],
+        block_info: None,
+        ..zammad_layout()
+    }
+}
+
+/// The families of an add-on, the main one first (EXT-111): what a request that names a family is checked against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Families(Vec<NoteLayout>);
+
+impl Families {
+    /// The families `layouts`, the main one first; none for an empty list.
+    pub fn new(layouts: Vec<NoteLayout>) -> Option<Families> {
+        (!layouts.is_empty()).then_some(Families(layouts))
+    }
+
+    /// The declared families of a manifest, none when it declares no layout.
+    pub fn of(manifest: &shale_source_protocol::Manifest) -> Option<Families> {
+        Families::new(manifest.layouts().into_iter().cloned().collect())
+    }
+
+    /// The family `name`, or the main one when none is named; an unknown name is an error that names the declared ones (EXT-112).
+    pub fn get(&self, name: Option<&str>) -> Result<&NoteLayout, String> {
+        match name {
+            None => Ok(self.main()),
+            Some(n) => self.0.iter().find(|l| l.family_name() == n).ok_or_else(|| format!("the family {n:?} is not declared by this add-on (declared: {})", self.names().join(", "))),
+        }
+    }
+
+    /// The main family: the first declared.
+    pub fn main(&self) -> &NoteLayout {
+        &self.0[0]
+    }
+
+    /// The names of the families, in order.
+    pub fn names(&self) -> Vec<&str> {
+        self.0.iter().map(NoteLayout::family_name).collect()
+    }
+
+    /// The families other than `layout`'s own.
+    pub fn others<'a>(&'a self, layout: &'a NoteLayout) -> impl Iterator<Item = &'a NoteLayout> {
+        self.0.iter().filter(move |l| l.family_name() != layout.family_name())
     }
 }

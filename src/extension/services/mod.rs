@@ -61,6 +61,9 @@ mod route {
 
     type Route = Box<dyn Fn(&Value) -> Result<Value, RpcError> + Send + Sync>;
 
+    /// (method, what, feature, uses): see [`Dispatch::gate_when`].
+    type ContentGate = (&'static str, &'static str, &'static str, fn(&Value) -> bool);
+
     struct Entry {
         method: &'static str,
         /// The protocol 1.1 feature the method belongs to; none: a method of protocol 1.0.
@@ -75,6 +78,8 @@ mod route {
         routes: Vec<Entry>,
         /// (method, param, feature): a request of `method` that carries `param` needs `feature`.
         gates: Vec<(&'static str, &'static str, &'static str)>,
+        /// (method, what, feature, uses): a request of `method` whose params `uses` says use `what` needs `feature`.
+        content_gates: Vec<ContentGate>,
     }
 
     impl Dispatch {
@@ -93,6 +98,14 @@ mod route {
         /// offer" error (EXT-094).
         pub fn gate_param(mut self, method: &'static str, param: &'static str, feature: &'static str) -> Dispatch {
             self.gates.push((method, param, feature));
+            self
+        }
+
+        /// A part of the params of a method that belongs to a 1.1 feature and is told by what the params hold (a link value inside a layout,
+        /// feature `vault-families`, EXT-113): when `uses` says the request has it, an add-on that did not negotiate `feature` gets the "does
+        /// not offer" error (EXT-094).
+        pub fn gate_when(mut self, method: &'static str, what: &'static str, feature: &'static str, uses: fn(&Value) -> bool) -> Dispatch {
+            self.content_gates.push((method, what, feature, uses));
             self
         }
 
@@ -115,6 +128,9 @@ mod route {
             let needed = |f: &str| features.iter().any(|x| x == f);
             if let Some((_, param, feature)) = self.gates.iter().find(|(m, p, f)| *m == request.method && request.params.get(*p).is_some_and(|v| !v.is_null()) && !needed(f)) {
                 return Err(RpcError::new(METHOD_NOT_FOUND, format!("the host does not offer {param} in {} without the {feature} feature", request.method)));
+            }
+            if let Some((_, what, feature, _)) = self.content_gates.iter().find(|(m, _, f, uses)| *m == request.method && !needed(f) && uses(&request.params)) {
+                return Err(RpcError::new(METHOD_NOT_FOUND, format!("the host does not offer {what} in {} without the {feature} feature", request.method)));
             }
             match self.routes.iter().find(|e| e.method == request.method) {
                 Some(Entry { feature: Some(feature), .. }) if !needed(feature) => Err(RpcError::new(METHOD_NOT_FOUND, format!("the host does not offer {} without the {feature} feature", request.method))),

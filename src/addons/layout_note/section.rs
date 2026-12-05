@@ -85,7 +85,7 @@ pub fn render(layout: &NoteLayout, n: usize, sec: &LayoutSection, proposal: &Lay
         body = tidy(&body);
     }
     let body = harmless(layout, &body);
-    let mut out = format!("## {n}. {}\n\n{}\n{}\n```", sec.heading.trim(), layout.fence(), sec.block.join("\n"));
+    let mut out = format!("## {n}. {}\n\n{}\n{}\n```", super::safe::heading(&sec.heading), layout.fence(), sec.block.join("\n"));
     if !body.trim().is_empty() {
         out.push_str(&format!("\n\n{body}"));
     }
@@ -300,5 +300,40 @@ mod tests {
         assert_eq!(without_inline_files("x [see](<d/a b.pdf>) y ![p](d/p.png)"), "x y");
         assert_eq!(without_inline_files("keep [site](https://x.example/a) and [[ unclosed"), "keep [site](https://x.example/a) and [[ unclosed");
         assert_eq!(without_inline_files("end\n\n![[x/y.png]]"), "end");
+    }
+
+    // spec: EXT-116, EXT-100
+    #[test]
+    fn ext_116_a_text_and_a_markdown_body_are_neutralised_and_an_html_body_is_escaped_by_its_converter_and_the_file_links_stay() {
+        let layout = zammad_layout();
+        let body = |kind: BodyKind, text: &str| {
+            let p = LayoutProposal { sections: vec![sec("1", kind, text)], files: vec![file("a", "1", None, None)], ..Default::default() };
+            render(&layout, 1, &p.sections[0], &p, &resolved(&[("a", Some("![[d/a.png]]"))]))
+        };
+        let tail = |t: &str| t.split("```\n\n").nth(1).map(str::to_string).unwrap_or_default();
+        assert_eq!(tail(&body(BodyKind::Text, "a [[Secret]] <b>x</b> file:///etc/passwd {{file:a}}")), "a \\[[Secret]] \\<b>x\\</b> file\\:///etc/passwd ![[d/a.png]]");
+        assert_eq!(tail(&body(BodyKind::Markdown, "a [[Secret]] {{file:a}}")), "a \\[[Secret]] ![[d/a.png]]");
+        let html = tail(&body(BodyKind::Html, "<p>a [[Secret]] ![[x]] &lt;b&gt;</p>{{file:a}}"));
+        assert!(!html.replace("![[d/a.png]]", "").contains("[["), "the converter escapes a link of the vault: {html}");
+        assert!(html.ends_with("![[d/a.png]]"), "the link of the file is the host's: {html}");
+    }
+
+    // spec: EXT-116, SEC-041
+    #[test]
+    fn ext_116_sec_041_a_text_or_markdown_body_cannot_produce_a_wiki_link_or_an_embed_whatever_it_holds() {
+        let layout = zammad_layout();
+        let attack = ["[[x]]", "![[x]]", "![[@Library/a.png]]", "file:///etc/passwd", "FILE:\\\\host\\share", "{{file:nope}}", "a [[b|c]] d", "[[[x]]]", "[[\n]]"];
+        for kind in [BodyKind::Text, BodyKind::Markdown] {
+            for a in attack {
+                let p = LayoutProposal { sections: vec![sec("1", kind.clone(), a)], files: vec![file("f", "1", None, None)], ..Default::default() };
+                let text = render(&layout, 1, &p.sections[0], &p, &resolved(&[("f", Some("[[addons/Z/data/f.pdf]]"))]));
+                // (the heading and the block are the section's own; look at what follows the block)
+                let body = text.split("```\n\n").nth(1).unwrap_or("");
+                let own = body.replace("[[addons/Z/data/f.pdf]]", "");
+                let bare = own.replace("\\[[", "").replace("!\\[[", "");
+                assert!(!bare.contains("[["), "{kind:?} {a:?}: {body}");
+                assert!(!own.to_ascii_lowercase().contains("file:/") && !own.contains("file:\\"), "{kind:?} {a:?}: {body}");
+            }
+        }
     }
 }

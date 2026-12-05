@@ -5,7 +5,7 @@
 use crate::zammad::client::{Article, Ticket};
 use crate::zammad::note::{self, ArticleIn, TicketIn};
 use serde_json::json;
-use shale_source_protocol::{BodyKind, KeyValue, LayoutKey, LayoutProposal, LayoutSection, SectionBody};
+use shale_source_protocol::{BodyKind, KeyValue, LayoutKey, LayoutProposal, LayoutSection, NoteLink, SectionBody};
 use std::collections::BTreeSet;
 
 pub fn ticket(id: u64, title: &str) -> Ticket {
@@ -109,8 +109,8 @@ pub fn proposal(t: &TicketIn) -> LayoutProposal {
 
 /// The section of an article as the add-on sends it.
 pub fn section_of(a: &Article) -> LayoutSection {
-    let heading = note::heading(1, a);
-    let heading = heading.strip_prefix("## 1. ").unwrap_or(&heading).to_string();
+    // (as the add-on sends it: the author as Zammad says it on one line, which the host makes inert, EXT-116)
+    let heading = format!("{}{}", crate::remote_text::plain_name(&note::author(a)), note::heading_tail(a));
     let block = note::block(a, &[]);
     let lines: Vec<String> = block.lines().skip(1).take_while(|l| *l != "```").map(str::to_string).collect();
     let kind = if a.content_type.trim().to_ascii_lowercase().starts_with("text/html") { BodyKind::Html } else { BodyKind::Text };
@@ -120,6 +120,29 @@ pub fn section_of(a: &Article) -> LayoutSection {
 /// A section with a plain id and body, for the small tests.
 pub fn section(id: &str, body: &str) -> LayoutSection {
     LayoutSection { id: id.into(), heading: "Ann, 2026-11-02 10:00, mail".into(), block: vec![format!("id: {id}"), "from: Ann".into()], body: SectionBody { kind: BodyKind::Text, text: body.into() } }
+}
+
+/// What the add-on sends for the contact (a Zammad user) `id` of the account `Work`, a note of the family `contact` (EXT-111).
+pub fn contact_item(id: u64, name: &str, emails: &[&str]) -> LayoutProposal {
+    LayoutProposal {
+        keys: vec![
+            key("type", text("zammad-contact")),
+            key("zammad-account", text("Work")),
+            key("zammad-user-id", KeyValue::Number(id.into())),
+            key("name", text(name)),
+            key("emails", KeyValue::List(emails.iter().map(|e| e.to_string()).collect())),
+            key("zammad-updated-at", text("2026-12-01T00:00:00Z")),
+        ],
+        title: name.into(),
+        name: name.into(),
+        month: "2026-12".into(),
+        ..LayoutProposal::default()
+    }
+}
+
+/// A reference to the contact `id` of the account `Work` (EXT-113).
+pub fn contact_link(id: u64, name: &str) -> NoteLink {
+    NoteLink { label: name.into(), family: Some("contact".into()), keys: vec![key("zammad-account", text("Work")), key("zammad-user-id", KeyValue::Number(id.into()))] }
 }
 
 /// The proposal of an item of the account `Work` with this id and title, with the list keys of the layout filled.

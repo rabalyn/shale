@@ -122,8 +122,8 @@ fn ext_106_the_manifest_is_valid_asks_for_no_network_and_declares_the_credential
     // EXT-095: the identity keys are the ones the notes have today, so no note is rewritten
     let l = m.note_layout.as_ref().expect("a note layout");
     assert_eq!(l.identity_keys, ["zammad-account", "zammad-id"]);
-    assert_eq!((l.hash_key.as_str(), l.frozen_key.as_deref(), l.count_key.as_deref(), l.files_folder_key.as_deref()), ("zammad-hash", Some("zammad-anonymized"), Some("articles"), Some("number")));
-    assert_eq!((l.person_heading.as_str(), l.block_info.as_str(), l.block_id_key.as_str()), ("## My notes", "zammad-article", "id"));
+    assert_eq!((l.hash_key.as_deref().unwrap_or_default(), l.frozen_key.as_deref(), l.count_key.as_deref(), l.files_folder_key.as_deref()), ("zammad-hash", Some("zammad-anonymized"), Some("articles"), Some("number")));
+    assert_eq!((l.person_heading.as_str(), l.block_info.as_deref().unwrap_or_default(), l.block_id_key.as_str()), ("## My notes", "zammad-article", "id"));
     assert!(l.union_keys.contains(&"zammad-queries".to_string()) && l.union_keys.contains(&"people".to_string()));
     assert_eq!((l.prefix_lists[0].key.as_str(), l.prefix_lists[0].prefix.as_str()), ("tags", "zammad/"));
     assert_eq!(l.volatile_block_keys, ["attachments"]);

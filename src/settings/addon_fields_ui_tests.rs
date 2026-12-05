@@ -141,3 +141,35 @@ fn ext_089_the_search_finds_a_field_by_its_label_and_its_description_and_jumps_t
     let (pulsing, _) = super::anchor::active(w.hl.ctx()).expect("a jump is on");
     assert_eq!(pulsing, "addons.paper.mode");
 }
+
+// spec: EXT-111
+#[test]
+fn ext_111_the_folder_of_a_family_is_renamed_in_the_add_on_settings_and_a_refused_name_keeps_the_old_one() {
+    use super::addons::{renamable, rename_family_folder};
+    let manifest: shale_source_protocol::Manifest = serde_json::from_value(json!({
+        "id": "zammad", "version": "1", "protocol": {"min": "1.0", "max": "1.1"},
+        "note_layout": {"identity_keys": ["zammad-account", "zammad-id"]},
+        "note_layouts": [
+            {"family": "contact", "folder": "Zammad-Kontakte", "identity_keys": ["zammad-account", "zammad-user-id"]},
+            {"family": "org", "folder": "Zammad-Orgs", "identity_keys": ["zammad-account", "zammad-org-id"]},
+            {"family": "sub", "subfolder": "People", "identity_keys": ["zammad-account", "zammad-sub-id"]}
+        ]
+    }))
+    .unwrap();
+    // only a family with a folder of its own below the addons folder has one to rename
+    assert_eq!(renamable(&manifest), [("contact".to_string(), "Zammad-Kontakte".to_string()), ("org".to_string(), "Zammad-Orgs".to_string())]);
+    let mut addons: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+    assert_eq!(rename_family_folder(&mut addons, "zammad", &manifest, "contact", " Kontakte/Zammad "), Ok(true));
+    assert_eq!(addons["zammad"]["folders"]["contact"], json!("Kontakte/Zammad"), "written as addons.<id>.folders.<family>");
+    assert_eq!(crate::extension::services::folders::chosen(&addons, "zammad").get("contact").map(String::as_str), Some("Kontakte/Zammad"));
+    assert_eq!(rename_family_folder(&mut addons, "zammad", &manifest, "contact", "Kontakte/Zammad"), Ok(false), "the same name changes nothing");
+    // a refused name keeps the old one
+    for (family, typed, says) in
+        [("contact", "../out", "folder"), ("contact", "/abs", "folder"), ("contact", "  ", "empty"), ("contact", "zammad-orgs", "another family"), ("sub", "X", "no folder to rename"), ("org", "Kontakte/Zammad", "another family")]
+    {
+        let err = rename_family_folder(&mut addons, "zammad", &manifest, family, typed).unwrap_err();
+        assert!(err.to_lowercase().contains(says), "{typed:?}: {err}");
+    }
+    assert_eq!(addons["zammad"]["folders"]["contact"], json!("Kontakte/Zammad"));
+    assert!(addons["zammad"]["folders"].get("org").is_none() && addons["zammad"]["folders"].get("sub").is_none());
+}

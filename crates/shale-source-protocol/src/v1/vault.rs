@@ -2,10 +2,20 @@
 //! import pipeline decides. The params carry no path: the host puts the note below the extension's folder of the
 //! addons folder (ADR-0058), in the dated layout, with its own path checks.
 
+use super::layout::MAX_FAMILY_NAME;
 use super::layout::{LayoutKey, LayoutProposal, MAX_KEYS};
 use crate::validate::{check_id, check_key, check_len, check_registry_name, check_text, fail, Validate, ValidationError, MAX_ENTRIES, MAX_SMALL_LIST, MAX_TEXT};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// A `family` of a request: a registry name (EXT-112).
+fn check_family(family: &Option<String>) -> Result<(), ValidationError> {
+    if let Some(f) = family {
+        check_registry_name("vault.family", f)?;
+        check_text("vault.family", f, MAX_FAMILY_NAME)?;
+    }
+    Ok(())
+}
 
 /// The longest note text a proposal may carry, in bytes (a message is one line of at most 1 MiB).
 pub const MAX_PROPOSE_TEXT: usize = 512 * 1024;
@@ -34,6 +44,9 @@ pub struct VaultPropose {
     /// `title`, `text`, `tags`, `time` and `folder` are not used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<LayoutProposal>,
+    /// Feature `vault-families` (EXT-112): the declared family the note is of; none: the main family.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
 }
 
 open_enum! {
@@ -65,6 +78,7 @@ impl Validate for VaultPropose {
     fn validate(&self) -> Result<(), ValidationError> {
         check_id("vault.account", &self.account)?;
         check_id("vault.id", &self.id)?;
+        check_family(&self.family)?;
         if let Some(l) = &self.layout {
             if !(self.title.is_empty() && self.text.is_empty() && self.tags.is_empty() && self.time.is_none() && self.folder.is_none()) {
                 return Err(fail("vault.layout", "comes with a title, text, tags, time or folder of its own"));
@@ -73,6 +87,9 @@ impl Validate for VaultPropose {
         }
         if self.title.trim().is_empty() {
             return Err(ValidationError { field: "vault.title".into(), reason: "is empty".into() });
+        }
+        if self.family.is_some() {
+            return Err(fail("vault.family", "is for a layout note only"));
         }
         check_text("vault.title", &self.title, MAX_TEXT)?;
         check_text("vault.text", &self.text, MAX_PROPOSE_TEXT)?;
@@ -90,6 +107,9 @@ impl Validate for VaultPropose {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultList {
     pub account: String,
+    /// Feature `vault-families` (EXT-112): the declared family the note is of; none: the main family.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
 }
@@ -130,6 +150,9 @@ open_enum! {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VaultRetire {
     pub account: String,
+    /// Feature `vault-families` (EXT-112): the declared family the note is of; none: the main family.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
     /// The item id, the value of the note's identity key.
     pub id: String,
     pub mode: RetireMode,
@@ -178,6 +201,7 @@ pub struct VaultStateValue {
 impl Validate for VaultList {
     fn validate(&self) -> Result<(), ValidationError> {
         check_id("vault.account", &self.account)?;
+        check_family(&self.family)?;
         if let Some(c) = &self.cursor {
             check_text("vault.cursor", c, MAX_TEXT)?;
         }
@@ -206,6 +230,7 @@ impl Validate for VaultRetire {
     fn validate(&self) -> Result<(), ValidationError> {
         check_id("vault.account", &self.account)?;
         check_id("vault.id", &self.id)?;
+        check_family(&self.family)?;
         check_len("vault.replace_pairs", self.replace_pairs.len(), MAX_ENTRIES)?;
         for [from, to] in &self.replace_pairs {
             if from.is_empty() {
@@ -245,7 +270,7 @@ mod tests {
     use serde_json::json;
 
     fn propose() -> VaultPropose {
-        VaultPropose { account: "a".into(), id: "t1".into(), title: "Ticket 1".into(), text: "Body".into(), tags: vec!["x".into()], time: Some(1), folder: Some("Open".into()), layout: None }
+        VaultPropose { account: "a".into(), id: "t1".into(), title: "Ticket 1".into(), text: "Body".into(), tags: vec!["x".into()], time: Some(1), folder: Some("Open".into()), layout: None, family: None }
     }
 
     #[test]
@@ -277,7 +302,7 @@ mod tests {
     // spec: EXT-096
     #[test]
     fn ext_096_a_layout_proposal_rides_in_vault_propose_and_replaces_title_and_text() {
-        let p = VaultPropose { title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(layout_proposal()), ..propose() };
+        let p = VaultPropose { title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(layout_proposal()), family: None, ..propose() };
         p.validate().unwrap();
         let v = serde_json::to_value(&p).unwrap();
         assert_eq!(v["layout"]["month"], json!("2026-11"));
@@ -312,7 +337,7 @@ mod tests {
     // spec: EXT-102
     #[test]
     fn ext_102_vault_list_has_keys_and_dates_and_no_text_and_pages() {
-        let l = VaultList { account: "a".into(), cursor: None };
+        let l = VaultList { account: "a".into(), family: None, cursor: None };
         l.validate().unwrap();
         assert_eq!(serde_json::to_value(&l).unwrap(), json!({"account": "a"}));
         assert_eq!(serde_json::from_value::<VaultList>(json!({"account": "a", "cursor": "c2", "x": 1})).unwrap().cursor.as_deref(), Some("c2"));
@@ -336,14 +361,14 @@ mod tests {
         bad.notes[0].keys[0].value = super::super::KeyValue::Unknown;
         assert!(bad.validate().is_err());
         assert!(VaultListed { notes: vec![r.notes[0].clone(); MAX_ENTRIES + 1], next: None }.validate().is_err());
-        assert!(VaultList { account: String::new(), cursor: None }.validate().is_err());
+        assert!(VaultList { account: String::new(), family: None, cursor: None }.validate().is_err());
         assert!(VaultList { cursor: Some("c".repeat(MAX_TEXT + 1)), ..l }.validate().is_err());
     }
 
     // spec: EXT-102
     #[test]
     fn ext_102_vault_retire_trash_and_replace_round_trip_and_are_checked() {
-        let trash = VaultRetire { account: "a".into(), id: "42".into(), mode: RetireMode::Trash, text: None, replace_pairs: vec![] };
+        let trash = VaultRetire { account: "a".into(), id: "42".into(), family: None, mode: RetireMode::Trash, text: None, replace_pairs: vec![] };
         trash.validate().unwrap();
         assert_eq!(serde_json::to_value(&trash).unwrap(), json!({"account": "a", "id": "42", "mode": "trash"}));
         let replace = VaultRetire {
@@ -396,5 +421,33 @@ mod tests {
         let r = VaultStateValue { value: Some(json!("dev1")) };
         assert_eq!(serde_json::from_value::<VaultStateValue>(serde_json::to_value(&r).unwrap()).unwrap(), r);
         assert_eq!(serde_json::to_value(VaultStateValue::default()).unwrap(), json!({}));
+    }
+
+    // spec: EXT-112
+    #[test]
+    fn ext_112_propose_list_and_retire_name_a_family_and_none_means_the_main_family() {
+        let some = Some("contact".to_string());
+        let p = VaultPropose { title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(layout_proposal()), family: some.clone(), ..propose() };
+        p.validate().unwrap();
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["family"], json!("contact"));
+        assert_eq!(serde_json::from_value::<VaultPropose>(v).unwrap(), p);
+        let none = VaultPropose { family: None, ..p.clone() };
+        assert!(serde_json::to_value(&none).unwrap().get("family").is_none(), "no family on the wire means the main family");
+        let list = VaultList { account: "a".into(), family: some.clone(), cursor: None };
+        list.validate().unwrap();
+        assert_eq!(serde_json::to_value(&list).unwrap(), json!({"account": "a", "family": "contact"}));
+        assert_eq!(serde_json::from_value::<VaultList>(json!({"account": "a"})).unwrap().family, None);
+        let retire = VaultRetire { account: "a".into(), id: "42".into(), family: some, mode: RetireMode::Trash, text: None, replace_pairs: vec![] };
+        retire.validate().unwrap();
+        assert_eq!(serde_json::to_value(&retire).unwrap(), json!({"account": "a", "id": "42", "family": "contact", "mode": "trash"}));
+        // a family is a registry name, and a note that is no layout note has none
+        for bad in ["Contact", "", "a b", &"x".repeat(33)] {
+            let f = Some(bad.to_string());
+            assert_eq!(VaultPropose { family: f.clone(), ..p.clone() }.validate().unwrap_err().field, "vault.family", "{bad:?}");
+            assert_eq!(VaultList { family: f.clone(), ..list.clone() }.validate().unwrap_err().field, "vault.family");
+            assert_eq!(VaultRetire { family: f, ..retire.clone() }.validate().unwrap_err().field, "vault.family");
+        }
+        assert_eq!(VaultPropose { family: Some("contact".into()), ..propose() }.validate().unwrap_err().field, "vault.family");
     }
 }

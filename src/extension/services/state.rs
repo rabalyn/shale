@@ -163,4 +163,22 @@ mod tests {
         let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(VaultData::settings_path(&d)).unwrap()).unwrap();
         assert_eq!((&on_disk["future-key"], &on_disk["addons"]["zammad"]["k"]), (&json!({"x": 1}), &json!(1)));
     }
+
+    // spec: EXT-112, EXT-103
+    #[test]
+    fn ext_112_vault_state_is_per_add_on_and_names_no_family() {
+        let (s, d) = service("family");
+        s.handle(&json!({"op": "set", "key": "salt", "value": 1})).unwrap();
+        // a family is no parameter of vault/state: it is ignored, and the value is the add-on's, whatever family is named
+        s.handle(&json!({"op": "set", "key": "salt", "value": 2, "family": "contact"})).unwrap();
+        for family in [json!("contact"), json!("default"), json!("orders"), Value::Null] {
+            assert_eq!(s.handle(&json!({"op": "get", "key": "salt", "family": family})).unwrap().value, Some(json!(2)), "{family}");
+        }
+        let file = std::fs::read_to_string(VaultData::settings_path(&d)).unwrap();
+        let on_disk: Value = serde_json::from_str(&file).unwrap();
+        assert_eq!(on_disk["addons"]["zammad"], json!({"salt": 2}), "one table for the add-on, nothing per family: {file}");
+        // an add-on that wants a value per family puts the family into the key
+        s.handle(&json!({"op": "set", "key": "contact-synced", "value": "2026-12-01"})).unwrap();
+        assert_eq!(s.handle(&json!({"op": "get", "key": "contact-synced"})).unwrap().value, Some(json!("2026-12-01")));
+    }
 }

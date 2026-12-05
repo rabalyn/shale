@@ -158,7 +158,7 @@ pub fn run(fetch: Option<&dyn Fetch>, t: &Target, proposal: &LayoutProposal, sec
         done.resolved.by_key.insert(f.key.clone(), Some(md));
     }
     for tb in proposal.too_big.iter().filter(|t| sections.contains(&t.section)) {
-        done.resolved.by_key.insert(tb.key.clone(), Some(not_downloaded(tb.name.trim(), tb.size, &tb.url)));
+        done.resolved.by_key.insert(tb.key.clone(), Some(not_downloaded(&super::safe::file_name(&tb.name), tb.size, &tb.url)));
     }
     // the index is written once the files are (IMP-100)
     let _ = crate::media::dedup::flush(t.root);

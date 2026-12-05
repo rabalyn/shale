@@ -212,3 +212,48 @@ fn ext_095_an_add_on_whose_note_layout_collides_with_another_installed_ones_is_n
     // an add-on with no layout collides with nothing
     assert_eq!(plain("layout-none").app.layout_collision("zammad"), None);
 }
+
+// spec: EXT-111
+#[test]
+fn ext_111_an_add_on_whose_second_family_collides_with_another_add_ons_is_not_started() {
+    use super::testkit::{strings, with_manifest};
+    // the main family has its own names; the second family of Paper names its notes by Zammad's `zammad-id`
+    const LAYOUTS: &str = "\n[note_layout]\nowned_prefixes = [\"paper-\"]\nidentity_keys = [\"paper-id\"]\nhash_key = \"paper-hash\"\nblock_info = \"paper-block\"\n\n[[note_layouts]]\nfamily = \"people\"\nfolder = \"Paper-People\"\nowned_prefixes = [\"paper-p-\"]\nidentity_keys = [\"IDENTITY\"]\n";
+    let f = with_manifest("family-collision", "paper", "", &LAYOUTS.replace("IDENTITY", "zammad-id"));
+    let mut app = f.app;
+    std::fs::write(f.dir.join("shipped").join("shale-source-zammad.toml"), shale_addon_zammad::MANIFEST).unwrap();
+    let why = app.layout_collision("paper").expect("the second family of Paper collides with the tickets of Zammad");
+    assert!(why.contains("collides with the one of Zammad") && why.contains("zammad-id"), "{why}");
+    let refused = app.start("paper", &strings(&["paper"]), &waker()).unwrap_err();
+    assert!(refused.contains("is not started") && refused.contains("note layout collides"), "{refused}");
+    // names of its own for every family: it starts
+    let g = with_manifest("family-no-collision", "paper", "", &LAYOUTS.replace("IDENTITY", "paper-p-id"));
+    let mut app = g.app;
+    std::fs::write(g.dir.join("shipped").join("shale-source-zammad.toml"), shale_addon_zammad::MANIFEST).unwrap();
+    assert_eq!(app.layout_collision("paper"), None);
+    assert!(app.start("paper", &strings(&["paper"]), &waker()).is_ok());
+    // two families of one add-on that share their folder, or their identity keys, cannot live together either
+    let same_folder = LAYOUTS.replace("IDENTITY", "paper-p-id").replace("folder = \"Paper-People\"\n", "");
+    let h = with_manifest("family-same-folder", "paper", "", &same_folder);
+    assert!(h.app.layout_collision("paper").unwrap().contains("share a folder"));
+    let same_identity = LAYOUTS.replace("IDENTITY", "paper-id");
+    let i = with_manifest("family-same-identity", "paper", "", &same_identity);
+    assert!(i.app.layout_collision("paper").unwrap().contains("same identity keys"));
+}
+
+// spec: EXT-114
+#[test]
+fn ext_114_an_address_book_family_that_owns_a_key_of_the_matching_is_not_started() {
+    use super::testkit::{strings, with_manifest};
+    const LAYOUTS: &str = "\n[note_layout]\nowned_prefixes = [\"paper-\"]\nidentity_keys = [\"paper-id\"]\nhash_key = \"paper-hash\"\nblock_info = \"paper-block\"\n\n[[note_layouts]]\nfamily = \"people\"\nfolder = \"Paper-People\"\nowned_keys = [\"OWNED\"]\nidentity_keys = [\"paper-p-id\"]\n[note_layouts.address_book]\nkind = \"zammad\"\nname = \"Paper people\"\n";
+    let ok = with_manifest("book-ok", "paper", "", &LAYOUTS.replace("OWNED", "name"));
+    assert_eq!(ok.app.layout_collision("paper"), None);
+    for key in ["own-contact", "own-contact-match", "own-contact-possible"] {
+        let f = with_manifest(&format!("book-{key}"), "paper", "", &LAYOUTS.replace("OWNED", key));
+        let mut app = f.app;
+        let why = app.layout_collision("paper").unwrap_or_else(|| panic!("{key} is the matching's"));
+        assert!(why.contains(key) && why.contains("address book"), "{why}");
+        let refused = app.start("paper", &strings(&["paper"]), &waker()).unwrap_err();
+        assert!(refused.contains("is not started"), "{refused}");
+    }
+}
