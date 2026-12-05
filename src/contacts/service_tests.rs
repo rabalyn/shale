@@ -152,6 +152,42 @@ fn ext_115_a_change_of_an_own_note_matches_again_after_it_settled_and_on_the_com
     assert_eq!(r.matching.tick(None, &r.settings, &r.busy, &waker, &here), Tick::default());
 }
 
+// spec: EXT-115, ZAM-065
+#[test]
+fn ext_115_an_own_note_that_changes_while_the_matching_runs_is_matched_when_it_ended() {
+    let mut r = Rig::new("contacts-service-dirty");
+    let here = [candidate(true, true)];
+    r.tick(&here);
+    std::thread::sleep(REMATCH_AFTER + Duration::from_millis(100));
+    r.settle(&here);
+    // a matching that is slow is going (it read the own notes before the change below)
+    let slow = r.busy.spawn_quiet(
+        Key::new("contacts-match").with("zammad"),
+        "slow",
+        || {
+            std::thread::sleep(Duration::from_millis(1500));
+            Report::default()
+        },
+        || {},
+    );
+    r.matching.jobs.insert("zammad".into(), slow.unwrap());
+    r.own("Max M.md", "---\ntype: person\nemail: max@kunde.example\n---\n\n# Max\n");
+    r.tick(&here);
+    std::thread::sleep(REMATCH_AFTER + Duration::from_millis(100));
+    r.tick(&here);
+    assert!(!r.contact().contains(LINKED), "the running matching did not see the note");
+    // when it ended, the change is matched without another change
+    let t = r.settle(&here);
+    for _ in 0..200 {
+        if r.contact().contains(LINKED) {
+            break;
+        }
+        r.settle(&here);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(r.contact().contains(LINKED) && t.toasts.is_empty(), "{}", r.contact());
+}
+
 // spec: EXT-115, ZAM-049
 #[test]
 fn ext_115_no_run_and_no_retention_of_the_add_on_overlaps_the_matching() {

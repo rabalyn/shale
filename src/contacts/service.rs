@@ -168,7 +168,14 @@ impl Matching {
         let books = engine::own_books(settings);
         let follow = self.follow_own_notes(vault, &books, &here, &mut tick);
         for c in here {
-            if !c.idle || self.jobs.contains_key(&c.addon) || !(follow || self.due.contains(&c.addon)) {
+            if self.jobs.contains_key(&c.addon) {
+                // a change that settled while the matching runs is not lost: it may have read the notes before, so it runs again when it ended
+                if follow {
+                    self.due.insert(c.addon.clone());
+                }
+                continue;
+            }
+            if !c.idle || !(follow || self.due.contains(&c.addon)) {
                 continue;
             }
             let (root, books, families, w) = (vault.root.clone(), books.clone(), c.families.clone(), waker.clone());
