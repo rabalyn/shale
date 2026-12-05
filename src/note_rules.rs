@@ -85,8 +85,8 @@ mod tests {
         let mut rules = Registry::new();
         rules.register(key("one"), NoteRules { is_note: |t| t.starts_with("one"), redact: upper }).unwrap();
         rules.register(key("two"), NoteRules { is_note: |t| t.starts_with("two"), redact: |t, id| t.contains("x").then(|| t.replace('x', id)) }).unwrap();
-        // the rules run in the order they were registered, each on the text the one before it left
-        assert_eq!(redact_with(&rules, "ab x", "ab").as_deref(), Some("AB AB"));
+        // the rules run in the order they were registered, each on the text the one before it left: "one" makes "AB x", and "two" takes that x out
+        assert_eq!(redact_with(&rules, "ab x", "ab").as_deref(), Some("AB ab"));
         assert_eq!(redact_with(&rules, "nothing here", "zz"), None, "no rule changed it");
     }
 }
