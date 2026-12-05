@@ -161,9 +161,11 @@ impl Server {
         // account, EXT-105)
         let account = req.account.clone();
         let zone = Zone::of(req.time_zone.as_deref());
+        // a host that did not negotiate the families and the retirement gets no contact notes (ZAM-062, EXT-111)
+        let contacts = self.negotiated.as_ref().is_some_and(|n| n.has(feature::VAULT_FAMILIES) && n.has(feature::VAULT_RETIRE));
         let (mut host, dir) = self.session(endpoint, Some(format!("sync-{account}")));
         let state_path = state::path_for_run(dir, &account, &vault);
-        let result = sync::run(&mut host, &Run { account: &account, settings: &settings, state_path: &state_path, zone: &zone, confirmed: req.confirmed, now: now() });
+        let result = sync::run(&mut host, &Run { account: &account, settings: &settings, state_path: &state_path, zone: &zone, confirmed: req.confirmed, now: now(), contacts });
         if let Some(count) = result.ask {
             return serde_json::to_value(SyncResult { more: false, needs_confirm: Some(NeedsConfirm { count, what: Some("tickets".into()) }), counts: None }).map_err(io_error);
         }
@@ -230,8 +232,9 @@ impl Server {
         let account = p.account.as_deref().ok_or_else(|| RpcError::new(INVALID_PARAMS, "the request names no account"))?;
         let vault = p.vault.as_deref().ok_or_else(|| RpcError::new(INVALID_PARAMS, "the request names no vault id"))?;
         let settings = p.record.as_ref().map(|r| settings_of(Some(r))).transpose()?.unwrap_or_default();
+        let contacts = self.negotiated.as_ref().is_some_and(|n| n.has(feature::VAULT_FAMILIES));
         let (mut host, dir) = self.session(endpoint, None);
-        let job = retention::Prune { account, vault, settings: &settings, months: p.months, action: &p.action, now: now() };
+        let job = retention::Prune { account, vault, settings: &settings, months: p.months, action: &p.action, now: now(), contacts };
         let done = retention::prune(&mut host, dir, &job).map_err(io_error)?;
         match done.first_error {
             Some(e) => Err(RpcError::new(INTERNAL_ERROR, format!("{} retired; {e}", done.retired))),

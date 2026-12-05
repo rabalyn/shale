@@ -25,6 +25,9 @@ pub struct AccountConfig {
     pub max_file_mb: u32,
     /// Custom ticket attributes written as `zammad-<name>` (ZAM-057).
     pub extra_fields: Vec<String>,
+    /// The attribute of a Zammad user that holds the organisation's user ID; its value is `org-user-id` in the contact note
+    /// (ZAM-063). Empty: none.
+    pub user_id_field: String,
     /// The age limit of the fetch in months (ZAM-049): the narrower of the fetch window and a confirmed retention, as the host
     /// works it out; a ticket last updated before it is not fetched. None: every ticket.
     pub horizon_months: Option<u32>,
@@ -32,7 +35,7 @@ pub struct AccountConfig {
 
 impl Default for AccountConfig {
     fn default() -> AccountConfig {
-        AccountConfig { url: String::new(), queries: vec![], margin_days: 1, ask_above: 2000, max_file_mb: 25, extra_fields: vec![], horizon_months: None }
+        AccountConfig { url: String::new(), queries: vec![], margin_days: 1, ask_above: 2000, max_file_mb: 25, extra_fields: vec![], user_id_field: String::new(), horizon_months: None }
     }
 }
 
@@ -64,6 +67,7 @@ impl AccountConfig {
             ask_above: number(v, "ask_above").unwrap_or(d.ask_above),
             max_file_mb: number(v, "max_file_mb").unwrap_or(d.max_file_mb),
             extra_fields: v.get("extra_fields").map(names).unwrap_or_default(),
+            user_id_field: v.get("user_id_field").and_then(Value::as_str).unwrap_or("").trim().to_string(),
             horizon_months: number(v, "horizon_months").filter(|m| *m > 0),
         }
     }

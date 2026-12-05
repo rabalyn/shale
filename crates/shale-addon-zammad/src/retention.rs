@@ -17,8 +17,9 @@ use crate::clock::{iso_utc, months_before, parse_iso_utc};
 use crate::host::{request, Host};
 use crate::note::PersonName;
 use crate::note::{self, name_of, one_line};
+use crate::people::FAMILY;
 use crate::state::{path_of, people_path, retired_path, sha256_hex, size_all, PeopleStore, Retired, TicketPeople};
-use crate::sync::{known_of, list_notes, People};
+use crate::sync::{known_of, list_family, list_notes, user_ids, People};
 use serde_json::json;
 use shale_source_protocol::{methods, BodyKind, KeyValue, LayoutKey, LayoutProposal, PruneAction, RetireMode, Usage, VaultRetire, VaultRetired, VaultState, VaultStateValue};
 use std::collections::BTreeSet;
@@ -97,75 +98,117 @@ pub struct Prune<'a> {
     pub months: u32,
     pub action: &'a PruneAction,
     pub now: i64,
+    /// the host speaks the families (`vault-families`, EXT-112): the contact notes come with the tickets (ZAM-048)
+    pub contacts: bool,
 }
 
 /// Run the retention of one account: every ticket note older than `months` is deleted (moved to the trash by the host) or anonymized
-/// as `action` says (ZAM-046 to ZAM-048). The first error is kept after every note was tried.
+/// as `action` says (ZAM-046 to ZAM-048); then the contact notes that no ticket from the horizon on names go to the trash with either
+/// action. The first error is kept after every note was tried.
 pub fn prune(host: &mut dyn Host, dir: &Path, job: &Prune) -> Result<Pruned, String> {
     if !matches!(job.action, PruneAction::Delete | PruneAction::Anonymize) {
         return Err(format!("{:?} is not something the retention does", job.action.as_str()));
     }
     let cutoff = months_before(job.now, job.months);
     let date = iso_utc(job.now)[..10].to_string();
-    let due: Vec<Candidate> = candidates(host, job.account)?.into_iter().filter(|c| c.due(cutoff, job.action)).collect();
+    let all = candidates(host, job.account)?;
+    let due: Vec<Candidate> = all.iter().filter(|c| c.due(cutoff, job.action)).cloned().collect();
     let mut out = Pruned::default();
-    if due.is_empty() {
-        return Ok(out);
-    }
     let state_path = path_of(dir, job.account, job.vault);
     let (retired_file, people_file) = (retired_path(&state_path), people_path(&state_path));
     let (mut retired, mut store) = (Retired::load(&retired_file), PeopleStore::load(&people_file));
-    let salt = if *job.action == PruneAction::Anonymize { vault_salt(host)? } else { String::new() };
-    let mut asked: Option<Result<Client, String>> = None;
-    let mut people = People::default();
-    for c in due {
-        let key = c.id.to_string();
-        let params = match job.action {
-            PruneAction::Anonymize => {
-                let known = match store.tickets.get(&key) {
-                    Some(k) => Ok(k.clone()),
-                    // a ticket synced before the add-on kept the people of its tickets: Zammad is asked once
-                    None => {
-                        let client = asked.get_or_insert_with(|| Client::new(job.account, &job.settings.url).map_err(|e| e.to_string()));
-                        match client {
-                            Ok(client) => ask_people(host, client, &mut people, c.id),
-                            Err(e) => Err(format!("nothing is known of its people and Zammad cannot be asked: {e}")),
+    // the tickets the host retired: they name no one any more
+    let mut done: BTreeSet<u64> = BTreeSet::new();
+    if !due.is_empty() {
+        let salt = if *job.action == PruneAction::Anonymize { vault_salt(host)? } else { String::new() };
+        let mut asked: Option<Result<Client, String>> = None;
+        let mut people = People::default();
+        for c in due {
+            let key = c.id.to_string();
+            let params = match job.action {
+                PruneAction::Anonymize => {
+                    let known = match store.tickets.get(&key) {
+                        Some(k) => Ok(k.clone()),
+                        // a ticket synced before the add-on kept the people of its tickets: Zammad is asked once
+                        None => {
+                            let client = asked.get_or_insert_with(|| Client::new(job.account, &job.settings.url).map_err(|e| e.to_string()));
+                            match client {
+                                Ok(client) => ask_people(host, client, &mut people, c.id),
+                                Err(e) => Err(format!("nothing is known of its people and Zammad cannot be asked: {e}")),
+                            }
+                        }
+                    };
+                    match known {
+                        Ok(k) => {
+                            let (text, replace_pairs) = anonymized(&k, &salt, &date);
+                            VaultRetire { account: job.account.to_string(), id: key.clone(), family: None, mode: RetireMode::Replace, text: Some(text), replace_pairs }
+                        }
+                        Err(e) => {
+                            fail(&mut out, format!("Ticket {}: {e}", c.id));
+                            continue;
                         }
                     }
-                };
-                match known {
-                    Ok(k) => {
-                        let (text, replace_pairs) = anonymized(&k, &salt, &date);
-                        VaultRetire { account: job.account.to_string(), id: key.clone(), family: None, mode: RetireMode::Replace, text: Some(text), replace_pairs }
-                    }
-                    Err(e) => {
-                        fail(&mut out, format!("Ticket {}: {e}", c.id));
-                        continue;
+                }
+                _ => VaultRetire { account: job.account.to_string(), id: key.clone(), family: None, mode: RetireMode::Trash, text: None, replace_pairs: vec![] },
+            };
+            match request::<VaultRetired>(host, methods::VAULT_RETIRE, &params) {
+                Ok(answer) => {
+                    if answer.found {
+                        out.retired += 1;
+                        done.insert(c.id);
+                        if matches!(params.mode, RetireMode::Trash) {
+                            retired.ids.insert(c.id);
+                        }
                     }
                 }
+                Err(e) => fail(&mut out, format!("Ticket {}: {}", c.id, e.message)),
             }
-            _ => VaultRetire { account: job.account.to_string(), id: key.clone(), family: None, mode: RetireMode::Trash, text: None, replace_pairs: vec![] },
-        };
-        match request::<VaultRetired>(host, methods::VAULT_RETIRE, &params) {
-            Ok(done) => {
-                if done.found {
-                    out.retired += 1;
-                    if matches!(params.mode, RetireMode::Trash) {
-                        retired.ids.insert(c.id);
-                    }
-                    // the ticket is retired: what is kept of its people goes
-                    store.tickets.remove(&key);
-                }
-            }
-            Err(e) => fail(&mut out, format!("Ticket {}: {}", c.id, e.message)),
         }
     }
-    for saved in [retired.save(&retired_file), store.save(&people_file)] {
-        if let Err(e) = saved {
-            fail(&mut out, e);
+    // the contacts come with the tickets (ZAM-048), from the people the tickets name as they are now
+    let naming: Vec<&Candidate> = all.iter().filter(|c| !c.anonymized && !done.contains(&c.id)).collect();
+    if job.contacts {
+        prune_contacts(host, job.account, &naming, &store, &mut out);
+    }
+    // the tickets are retired: what is kept of their people goes
+    for id in &done {
+        store.tickets.remove(&id.to_string());
+    }
+    if !done.is_empty() {
+        for saved in [retired.save(&retired_file), store.save(&people_file)] {
+            if let Err(e) = saved {
+                fail(&mut out, e);
+            }
         }
     }
     Ok(out)
+}
+
+/// The contact notes of the account that no ticket from the horizon on names go to the trash (ZAM-048): the add-on keeps per ticket the
+/// Zammad user ids it names (`TicketPeople::users`) and lists the contacts with `vault/list` for the family `contact`, so it reads no
+/// note. A ticket with no readable date counts as one from the horizon on (it is in `naming`), and so does a ticket synced before the
+/// add-on kept its users: nothing is known of its people, so no contact is trashed at all. A contact is **not** recorded as retired:
+/// the sync writes it again when a ticket names the person again.
+fn prune_contacts(host: &mut dyn Host, account: &str, naming: &[&Candidate], store: &PeopleStore, out: &mut Pruned) {
+    let mut named: BTreeSet<u64> = BTreeSet::new();
+    for c in naming {
+        match store.tickets.get(&c.id.to_string()).and_then(|k| k.users.as_ref()) {
+            Some(users) => named.extend(users),
+            None => return,
+        }
+    }
+    let listed = match list_family(host, account, Some(FAMILY)) {
+        Ok(l) => l,
+        Err(e) => return fail(out, format!("The contacts: {e}")),
+    };
+    let ids = user_ids(&listed);
+    for id in ids.difference(&named) {
+        let params = VaultRetire { account: account.to_string(), id: id.to_string(), family: Some(FAMILY.into()), mode: RetireMode::Trash, text: None, replace_pairs: vec![] };
+        match request::<VaultRetired>(host, methods::VAULT_RETIRE, &params) {
+            Ok(answer) => out.retired += u64::from(answer.found),
+            Err(e) => fail(out, format!("Contact {id}: {}", e.message)),
+        }
+    }
 }
 
 // ---------------------------------------------------------------- what is known of the people
@@ -194,7 +237,7 @@ pub fn scan_people(ticket: &Ticket, articles: &[Article], owner: &PersonName, cu
         }
         replace_phones_in(&a.body, &note::body_kind(&a.content_type), "", &mut phones);
     }
-    TicketPeople { title, owner, customer, people, names, addresses: addresses.into_iter().collect(), phones: phones.into_iter().collect() }
+    TicketPeople { title, owner, customer, people, users: None, names, addresses: addresses.into_iter().collect(), phones: phones.into_iter().collect() }
 }
 
 /// The people of a ticket from Zammad: for a ticket that has no entry (it was synced before the add-on kept them).

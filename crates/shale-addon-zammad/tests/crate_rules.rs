@@ -106,7 +106,7 @@ fn ext_107_the_crate_opens_no_connection_and_starts_no_program_and_has_no_unsafe
     }
 }
 
-// spec: EXT-106, EXT-107, EXT-094, EXT-095, EXT-104
+// spec: EXT-106, EXT-107, EXT-094, EXT-095, EXT-104, EXT-111, EXT-114, ZAM-061
 #[test]
 fn ext_106_the_manifest_is_valid_asks_for_no_network_and_declares_the_credential_the_layout_and_the_account_schema() {
     let m = manifest();
@@ -124,7 +124,7 @@ fn ext_106_the_manifest_is_valid_asks_for_no_network_and_declares_the_credential
     assert_eq!(l.identity_keys, ["zammad-account", "zammad-id"]);
     assert_eq!((l.hash_key.as_deref().unwrap_or_default(), l.frozen_key.as_deref(), l.count_key.as_deref(), l.files_folder_key.as_deref()), ("zammad-hash", Some("zammad-anonymized"), Some("articles"), Some("number")));
     assert_eq!((l.person_heading.as_str(), l.block_info.as_deref().unwrap_or_default(), l.block_id_key.as_str()), ("## My notes", "zammad-article", "id"));
-    assert!(l.union_keys.contains(&"zammad-queries".to_string()) && l.union_keys.contains(&"people".to_string()));
+    assert_eq!(l.union_keys, ["zammad-queries"], "`people` is written whole, so a person no longer named drops out (ZAM-056, EXT-095)");
     assert_eq!((l.prefix_lists[0].key.as_str(), l.prefix_lists[0].prefix.as_str()), ("tags", "zammad/"));
     assert_eq!(l.volatile_block_keys, ["attachments"]);
     assert_eq!(l.list_keys, ["zammad-updated-at", "zammad-queries", "zammad-anonymized"], "what `vault/list` may answer, EXT-102");
@@ -134,6 +134,18 @@ fn ext_106_the_manifest_is_valid_asks_for_no_network_and_declares_the_credential
     {
         assert!(l.owned_keys.iter().any(|o| o == k) || l.owned_prefixes.iter().any(|p| k.starts_with(p.as_str())), "{k} is not owned by the layout");
     }
+    // ZAM-061, EXT-111, EXT-114: the people of the tickets are a family of their own, which is an address book
+    let layouts = m.layouts();
+    assert_eq!(layouts.len(), 2, "the tickets and the contacts");
+    let c = layouts[1];
+    assert_eq!((c.family.as_deref(), c.folder.as_deref(), c.subfolder.as_deref()), (Some("contact"), Some("Zammad-Kontakte"), None));
+    assert_eq!(c.identity_keys, ["zammad-account", "zammad-user-id"]);
+    assert_eq!(c.owned_keys, shale_addon_zammad::people::OWNED, "the owned keys of today's contact notes, in the order the proposal has them");
+    assert_eq!((c.hash_key.as_deref(), c.block_info.as_deref(), c.frozen_key.as_deref(), c.count_key.as_deref()), (None, None, None, None), "no fingerprint, no sections");
+    assert!(c.owned_prefixes.is_empty() && c.union_keys.is_empty() && c.prefix_lists.is_empty());
+    assert_eq!(c.leading_union_keys, ["emails"], "the current address first, then those the note had");
+    let book = c.address_book.as_ref().expect("an address book");
+    assert_eq!((book.kind.as_str(), book.name.as_str()), ("zammad", "Zammad contacts"));
     // EXT-104: the form: a secret token, the queries as a list of records, the size cap and the other settings
     let s = m.account_schema.as_ref().expect("an account schema");
     let field = |id: &str| s.fields.iter().find(|f| f.id == id).unwrap_or_else(|| panic!("no field {id}"));
@@ -145,6 +157,7 @@ fn ext_106_the_manifest_is_valid_asks_for_no_network_and_declares_the_credential
         assert_eq!(field(id).kind, FieldKind::Number);
     }
     assert_eq!(field("extra_fields").kind, FieldKind::Text);
+    assert_eq!(field("user_id_field").kind, FieldKind::Text, "the attribute of the Zammad user that holds the organisation's user ID (ZAM-063)");
     // the actions the form uses
     assert_eq!(m.actions.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["check", "examples", "preview"]);
     // what the helper is built with is the file
@@ -163,4 +176,33 @@ fn ext_106_the_hello_of_the_helper_lists_the_features_of_1_1_and_the_manifests_i
     assert_eq!(e.manifest_hash, shale_addon_zammad::state::sha256_hex(&fs::read_to_string(root().join("manifest.toml")).unwrap()));
     assert_eq!(e.manifest_hash.len(), 64);
     assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join("manifest.toml").is_file());
+}
+
+// spec: ZAM-067, EXT-114
+#[test]
+fn zam_067_the_crate_names_no_key_of_the_matching_and_no_family_but_its_own() {
+    // the keys of the matching with the own address book are the host's: no code of the crate names one, so it neither reads nor writes an own note
+    let matching = ["own-contact", "own-contact-match", "own-contact-possible"];
+    for (name, text) in sources() {
+        assert!(!text.contains("own-contact"), "{name} names a key of the matching (ZAM-065, ZAM-067)");
+    }
+    let m = manifest();
+    for l in m.layouts() {
+        for k in matching {
+            assert!(!l.owned_keys.iter().any(|o| o == k) && !l.owned_prefixes.iter().any(|p| k.starts_with(p.as_str())), "a family owns {k}");
+        }
+    }
+    // it proposes, lists and retires only the families it declares: the one name of a family in the code is the const of its contacts
+    let declared: Vec<&str> = m.layouts().iter().filter_map(|l| l.family.as_deref()).collect();
+    assert_eq!(declared, ["contact"], "the main family names none, the contacts are `contact`");
+    for (name, text) in sources() {
+        for line in text.lines().filter(|l| l.contains("family: Some(") || l.contains("Some(FAMILY)")) {
+            assert!(line.contains("FAMILY"), "{name} names a family other than the const of its contacts: {line}");
+        }
+    }
+    assert_eq!(shale_addon_zammad::people::FAMILY, declared[0]);
+    // nothing of a note's own text is read: the vault is reached only through `vault/propose`, `vault/list` (identity keys) and `vault/retire`
+    for (name, text) in sources() {
+        assert!(!text.contains("vault/read") && !text.contains("VAULT_READ"), "{name}");
+    }
 }

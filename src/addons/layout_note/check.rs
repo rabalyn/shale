@@ -121,7 +121,7 @@ mod tests {
         assert!(check(&layout, &p).unwrap_err().contains("end it"));
     }
 
-    // spec: EXT-114
+    // spec: EXT-114, ZAM-067
     #[test]
     fn ext_114_a_family_of_an_address_book_cannot_own_a_key_of_the_matching_and_a_proposal_cannot_name_one() {
         use crate::addons::layout_note::contact_layout;

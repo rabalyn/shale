@@ -7,6 +7,7 @@
 
 use crate::client::{Article, Ticket};
 use crate::clock::{iso_seconds, Zone};
+use crate::people::ContactLinks;
 use serde_json::Value;
 use shale_source_protocol::{BodyKind, FileRequest, KeyValue, LayoutKey, LayoutProposal, LayoutSection, SectionBody, TooBigFile, MAX_BLOCK_LINES, MAX_FILES, MAX_SECTION_TEXT};
 use std::collections::BTreeSet;
@@ -55,6 +56,12 @@ pub struct TicketIn<'a> {
     pub extra: &'a [String],
     pub owner: PersonName,
     pub customer: PersonName,
+    /// the Zammad users of the owner and of the customer
+    pub owner_id: Option<u64>,
+    pub customer_id: Option<u64>,
+    /// the people that have a contact note: with it the people of the ticket are references to the notes of the family `contact`
+    /// (ZAM-056, EXT-113); None: the contacts are not written, and the people are text
+    pub links: Option<&'a ContactLinks>,
     /// the articles; None: only the keys change, the sections of the note stay as they are
     pub articles: Option<&'a [ArticleIn]>,
     pub zone: &'a Zone,
@@ -239,18 +246,66 @@ fn text_of(v: &Value, key: &str) -> String {
     }
 }
 
+/// The name of a person for `people`: an agent's reply says "Julia Agent via Support"; a bare address or a login is not a name worth a
+/// property.
+fn person_label(p: &str) -> Option<String> {
+    let p = cut(p.split(" via ").next().unwrap_or("").trim(), 200);
+    (!p.is_empty() && !p.contains('@')).then(|| p.to_string())
+}
+
 /// The people the note names: the customer, the owner and the authors of the articles (by name).
 pub(crate) fn people_of(customer: Option<&str>, owner: Option<&str>, authors: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for p in [customer, owner].into_iter().flatten().map(str::to_string).chain(authors.iter().cloned()) {
-        // an agent's reply says "Julia Agent via Support"
-        let p = cut(p.split(" via ").next().unwrap_or("").trim(), 200).to_string();
-        // a bare address or a login is not a name worth a property
-        if !p.is_empty() && !p.contains('@') && !out.iter().any(|o| o.eq_ignore_ascii_case(&p)) {
+        if let Some(p) = person_label(&p).filter(|p| !out.iter().any(|o| o.eq_ignore_ascii_case(p))) {
             out.push(p);
         }
     }
     out
+}
+
+/// A person of `people`: the name, and the user when the person has a contact note.
+struct Entry {
+    label: String,
+    user: Option<u64>,
+}
+
+/// The people of a ticket as the proposal sends them (ZAM-056): the customer, the owner and the authors of the articles, each with the user
+/// that has a contact note. The customer and the owner are known by their ids. An author is found by the article's `created_by_id`; only
+/// when Zammad gives none, by the name in the header when one contact has it. The system user, a robot, an address and a user the token
+/// may not read have no contact and stay text. Two entries are one when they are the same user, or the same name for people with no
+/// contact.
+fn people_entries(t: &TicketIn, authors: &[(String, Option<u64>)]) -> Vec<Entry> {
+    let mut out: Vec<Entry> = Vec::new();
+    let named = [(t.customer.clone().flatten(), t.customer_id), (t.owner.clone().flatten(), t.owner_id)];
+    let named = named.into_iter().filter_map(|(p, id)| p.map(|p| (p, id, false)));
+    for (p, id, by_name) in named.chain(authors.iter().map(|(p, id)| (p.clone(), *id, true))) {
+        let Some(label) = person_label(&p) else { continue };
+        let user = t.links.and_then(|l| match id {
+            Some(id) => l.has(id).then_some(id),
+            None => by_name.then(|| l.named(&label)).flatten(),
+        });
+        let label = match (t.links, user) {
+            (Some(l), Some(_)) => l.link(t.account, user, &label).label,
+            _ => label,
+        };
+        let same = |o: &Entry| if user.is_some() || o.user.is_some() { o.user == user } else { o.label.eq_ignore_ascii_case(&label) };
+        if !out.iter().any(same) {
+            out.push(Entry { label, user });
+        }
+    }
+    out
+}
+
+/// The users of the contacts a ticket links to, in the order of their ids: the owner, the customer and the people (ZAM-048: the
+/// retention knows which contacts a ticket from the horizon on keeps without reading a note).
+pub fn users_named(t: &TicketIn) -> Vec<u64> {
+    let authors: Vec<(String, Option<u64>)> = t.articles.unwrap_or(&[]).iter().map(|a| (name_of(&a.article.from), a.article.created_by_id)).collect();
+    let mut users: Vec<u64> = people_entries(t, &authors).into_iter().filter_map(|e| e.user).collect();
+    users.extend([t.owner_id, t.customer_id].into_iter().flatten().filter(|id| t.links.is_some_and(|l| l.has(*id))));
+    users.sort_unstable();
+    users.dedup();
+    users
 }
 
 /// The key of a custom ticket attribute in the note (ZAM-057); None for a name that cannot be a key.
@@ -267,13 +322,20 @@ fn text(name: &str, value: &str) -> LayoutKey {
     key(name, KeyValue::Text(cut(&one_line(value), 4000).to_string()))
 }
 
-fn person(name: &str, who: &PersonName) -> Option<LayoutKey> {
-    who.as_ref().map(|w| text(name, w.as_deref().unwrap_or("")))
+/// The key of the owner or the customer: a reference to the person's contact note when there are contacts (a person with none is a
+/// reference that names no family, which stays text), else the name as text.
+fn person(name: &str, who: &PersonName, user: Option<u64>, t: &TicketIn) -> Option<LayoutKey> {
+    let who = who.as_ref()?;
+    let label = who.as_deref().map(|w| cut(&one_line(w), 4000).to_string()).filter(|w| !w.is_empty());
+    Some(match (t.links, label) {
+        (Some(l), Some(label)) => key(name, KeyValue::Link(l.link(t.account, user, &label))),
+        (_, label) => text(name, &label.unwrap_or_default()),
+    })
 }
 
 /// The owned keys of the ticket, in the order of ADR-0054 §4.2 (ZAM-050). A key without a value is left out by the host
 /// (an empty text); a key that is not here keeps the note's value.
-fn keys(t: &TicketIn, authors: Option<&[String]>) -> Vec<LayoutKey> {
+fn keys(t: &TicketIn, authors: Option<&[(String, Option<u64>)]>) -> Vec<LayoutKey> {
     let tk = t.ticket;
     let url = ticket_url(t.base_url, tk.id);
     let time = |k: &str| {
@@ -295,12 +357,16 @@ fn keys(t: &TicketIn, authors: Option<&[String]>) -> Vec<LayoutKey> {
         text("priority", &text_of(&tk.raw, "priority")),
         text("group", &text_of(&tk.raw, "group")),
     ];
-    out.extend(person("owner", &t.owner));
-    out.extend(person("customer", &t.customer));
+    out.extend(person("owner", &t.owner, t.owner_id, t));
+    out.extend(person("customer", &t.customer, t.customer_id, t));
     if let Some(authors) = authors {
-        let names = people_of(t.customer.clone().flatten().as_deref(), t.owner.clone().flatten().as_deref(), authors);
-        if !names.is_empty() {
-            out.push(key("people", KeyValue::List(names)));
+        let entries = people_entries(t, authors);
+        if !entries.is_empty() {
+            let value = match t.links {
+                Some(l) => KeyValue::Links(entries.iter().map(|e| l.link(t.account, e.user, &e.label)).collect()),
+                None => KeyValue::List(entries.into_iter().map(|e| e.label).collect()),
+            };
+            out.push(key("people", value));
         }
     }
     out.push(text("organization", &text_of(&tk.raw, "organization")));
@@ -356,7 +422,7 @@ fn name_hint(tk: &Ticket) -> String {
 /// identity keys. With `articles` it carries every section and the files of each; without, only the keys and the title.
 pub fn proposal(t: &TicketIn) -> LayoutProposal {
     let tk = t.ticket;
-    let authors: Option<Vec<String>> = t.articles.map(|arts| arts.iter().map(|a| name_of(&a.article.from)).collect());
+    let authors: Option<Vec<(String, Option<u64>)>> = t.articles.map(|arts| arts.iter().map(|a| (name_of(&a.article.from), a.article.created_by_id)).collect());
     let keys = keys(t, authors.as_deref());
     let late_keys = late_keys(t, &keys);
     let mut sections = Vec::new();

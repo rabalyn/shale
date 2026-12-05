@@ -386,3 +386,61 @@ fn ext_113_the_people_of_a_ticket_have_the_bytes_of_note_rs() {
     let text = merge(&zammad_layout(), &resolved, None, &Resolved::default(), &Options::default()).text;
     assert!(text.contains("owner: Julia Agent\n"), "{text}");
 }
+
+/// The layout of the contact family as the shipped manifest of the add-on declares it (EXT-111, EXT-114).
+fn shipped_contact_layout() -> shale_source_protocol::NoteLayout {
+    let manifest: shale_source_protocol::Manifest = toml::from_str(shale_addon_zammad::MANIFEST).expect("the manifest of the add-on reads");
+    manifest.layouts().into_iter().find(|l| l.family.as_deref() == Some("contact")).expect("the family `contact`").clone()
+}
+
+// spec: ZAM-061, ZAM-062, ZAM-067
+#[test]
+fn zam_061_a_contact_note_has_the_bytes_of_people_rs_new_and_updated_and_keeps_the_keys_of_the_matching_and_the_persons_text() {
+    use crate::zammad::people::{render, Contact};
+    use shale_addon_zammad::clock::Zone;
+    use shale_addon_zammad::people::{proposal, Contact as Sent};
+    let layout = shipped_contact_layout();
+    let user = |extra: serde_json::Value| {
+        let mut v = json!({"id": 5, "firstname": "Max", "lastname": "Mustermann", "login": "max@kunde.example", "email": "max@kunde.example", "phone": "+49 30 1234567", "mobile": "0170 1234567", "department": "Einkauf",
+            "organization": {"id": 3, "name": "Kunde GmbH"}, "vip": true, "active": true, "roles": ["Customer"], "created_at": "2026-10-14T08:00:00.000Z", "staff_id": "A-17"});
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    };
+    // both ways of making a contact from the same user: today's `people.rs` and what the add-on proposes, written by the host's merge
+    let today = |v: &serde_json::Value, old: Option<&str>| {
+        let mut c = Contact::from_user(v, "Max Mustermann").expect("a contact");
+        c.org_user_id = "A-17".into();
+        render(&c, "Work", old)
+    };
+    let sent = |v: &serde_json::Value| proposal(&Sent::from_user(v, "Max Mustermann", "staff_id").expect("a contact"), "Work", &Zone::utc(), 0);
+    let new = merge(&layout, &sent(&user(json!({}))), None, &Resolved::default(), &Options::default()).text;
+    assert_eq!(new, today(&user(json!({})), None), "a new note: the same keys in the same order, the title and the person's part");
+    assert!(new.starts_with("---\ntype: person\nsource: zammad\nzammad-account: Work\nzammad-user-id: 5\nname: Max Mustermann\nemail: max@kunde.example\nemails: [max@kunde.example]\n"), "{new}");
+    assert!(new.ends_with("---\n\n# Max Mustermann\n\n## My notes\n"), "{new}");
+    // a user with nothing but a name: the keys without a value are left out
+    let bare = json!({"id": 9, "name": "Ann", "login": "ann"});
+    let ann = merge(&layout, &proposal(&Sent::from_user(&bare, "Ann", "").unwrap(), "Work", &Zone::utc(), 0), None, &Resolved::default(), &Options::default()).text;
+    assert_eq!(ann, render(&Contact::from_user(&bare, "Ann").unwrap(), "Work", None));
+    assert_eq!(ann, "---\ntype: person\nsource: zammad\nzammad-account: Work\nzammad-user-id: 9\nname: Ann\n---\n\n# Ann\n\n## My notes\n");
+    // the update: the person's keys, the keys of the matching and the text after the front matter stay byte for byte, a field that Zammad
+    // no longer gives is gone, and the addresses the note had stay after the current one
+    let own = new.replacen("zammad-active: true\n", "zammad-active: true\nown-contact: \"[[People/Max M]]\"\nown-contact-match: id\nown-contact-possible: [\"[[People/A]]\", \"[[People/B]]\"]\nrating: 5\n", 1).replacen(
+        "emails: [max@kunde.example]",
+        "emails: [max@kunde.example, old@kunde.example]",
+        1,
+    ) + "Meine Notiz.\n\n- eine Liste\n";
+    let changed = user(json!({"email": "max.new@kunde.example", "phone": "", "department": "Verkauf", "active": false, "vip": null}));
+    let got = merge(&layout, &sent(&changed), Existing::parse(&layout, &own).as_ref(), &Resolved::default(), &Options::default()).text;
+    assert_eq!(got, today(&changed, Some(&own)), "the update of today's `people.rs`");
+    assert!(got.contains("email: max.new@kunde.example\nemails: [max.new@kunde.example, max@kunde.example, old@kunde.example]\n") && !got.contains("phone:") && !got.contains("zammad-vip") && got.contains("zammad-active: false\n"), "{got}");
+    assert!(got.contains("own-contact: \"[[People/Max M]]\"\nown-contact-match: id\nown-contact-possible: [\"[[People/A]]\", \"[[People/B]]\"]\nrating: 5\n") && got.ends_with("## My notes\nMeine Notiz.\n\n- eine Liste\n"), "{got}");
+    // the same proposal again writes the same text: nothing to write (EXT-097)
+    let again = merge(&layout, &sent(&changed), Existing::parse(&layout, &got).as_ref(), &Resolved::default(), &Options::default()).text;
+    assert_eq!(again, got);
+    // an address the person typed by hand stays: the host keeps the entries as they are (EXT-111); today's code dropped one without an `@`
+    let typed = own.replacen("emails: [max@kunde.example, old@kunde.example]", "emails: [max@kunde.example, old@kunde.example, by hand]", 1);
+    let kept = merge(&layout, &sent(&user(json!({}))), Existing::parse(&layout, &typed).as_ref(), &Resolved::default(), &Options::default()).text;
+    assert!(kept.contains("emails: [max@kunde.example, old@kunde.example, by hand]\n"), "{kept}");
+}

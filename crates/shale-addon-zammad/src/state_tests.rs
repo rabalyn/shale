@@ -123,6 +123,7 @@ fn zam_048_the_people_of_the_tickets_are_saved_next_to_the_state_and_read_back()
         owner: "Julia Agent".into(),
         customer: "Max Mustermann".into(),
         people: vec!["Max Mustermann".into()],
+        users: Some(vec![5]),
         names: vec!["Max Mustermann".into()],
         addresses: vec!["max@kunde.example".into()],
         phones: vec!["+49 170 1234567".into()],

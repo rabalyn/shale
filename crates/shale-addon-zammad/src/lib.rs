@@ -1,7 +1,7 @@
 //! The Zammad add-on (ADR-0054, ADR-0056, #1020, EXT-106): Zammad tickets as notes, through the Shale Source Protocol 1.1.
 //!
 //! It is the first add-on and the model of the others. It holds the Zammad client (every request goes out as `http/request`
-//! to the host, which adds the token: the add-on never sees it, EXT-094), the query model, the owned parts of a ticket note as a
+//! to the host, which adds the token: the add-on never sees it, EXT-094), the query model, the owned parts of a ticket note and the contact notes of its people as a
 //! **layout proposal** (EXT-095, EXT-096: the keys, the title, the sections with their unconverted bodies, the files as lazy
 //! requests; the merge with the person's note, the fingerprint, the conversion of HTML and the writing of files are the host's),
 //! the sync with its cursors in the add-on's own data folder (EXT-103), the decision half of the retention (EXT-102) and the
@@ -18,6 +18,7 @@ pub mod clock;
 pub mod host;
 pub mod names;
 pub mod note;
+pub mod people;
 pub mod query;
 pub mod retention;
 pub mod server;

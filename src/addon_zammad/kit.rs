@@ -35,6 +35,9 @@ pub(crate) const ACCOUNT: &str = "Work";
 /// The folder of the account's notes below the addons folder, as today's accounts have it (ZAM-045).
 pub(crate) const FOLDER: &str = "Zammad-Tickets";
 
+/// The folder of the contacts below the addons folder, as today's contacts book has it (ZAM-060).
+pub(crate) const CONTACTS: &str = "Zammad-Kontakte";
+
 /// The timing of the tests of the units, with a heartbeat that a run behind a real connection cannot trip.
 pub(crate) fn patient() -> Timing {
     Timing { heartbeat: Duration::from_secs(1), heartbeat_timeout: Duration::from_secs(60), ..quick() }
@@ -206,9 +209,21 @@ impl Rig {
         notes(&self.root, &self.folder())
     }
 
+    /// The contact notes of the account with their text, by vault path (ZAM-061).
+    pub(crate) fn contacts(&self) -> BTreeMap<String, String> {
+        notes(&self.root, &self.root.join("addons").join(CONTACTS))
+    }
+
     /// Replaces the note at vault path `rel` by `text`, as the person does in an editor.
     pub(crate) fn write(&self, rel: &str, text: &str) {
         std::fs::write(self.root.join(rel), text).unwrap();
+    }
+
+    /// Makes a note of the person's own at vault path `rel`, with its folder.
+    pub(crate) fn write_new(&self, rel: &str, text: &str) {
+        let path = self.root.join(rel);
+        std::fs::create_dir_all(path.parent().expect("a note has a folder")).unwrap();
+        std::fs::write(path, text).unwrap();
     }
 
     /// A sync the person has said yes to.
@@ -323,9 +338,21 @@ pub(crate) fn touch(s: &mut dyn Seed, id: u64, tick: u32, state: &str) {
 }
 
 /// The notes with the address of the server that made them replaced, so that notes of two servers can be compared (`zammad-url` is
-/// the only place the address is written to).
+/// the only place the address is written to, but `zammad-hash` is the fingerprint of the owned text that holds it, so the fingerprint is
+/// made again from the text with the common address: it is still the fingerprint of the owned text, and a different one for a text that differs).
 pub(crate) fn same_server(notes: BTreeMap<String, String>, base: &str) -> BTreeMap<String, String> {
-    notes.into_iter().map(|(path, text)| (path, text.replace(base, "http://zammad.test"))).collect()
+    notes.into_iter().map(|(path, text)| (path, rehash(&text.replace(base, "http://zammad.test")))).collect()
+}
+
+/// A ticket note with its `zammad-hash` made again from its owned text; any other note as it is.
+fn rehash(text: &str) -> String {
+    use crate::addons::layout_note::hash::{fingerprint, owned_text};
+    use crate::addons::layout_note::{parse::Existing, zammad_layout};
+    let layout = zammad_layout();
+    match Existing::parse(&layout, text).and_then(|e| e.hash.clone().map(|old| (fingerprint(&owned_text(&layout, &e)), old))) {
+        Some((fresh, old)) => text.replacen(&old, &fresh, 1),
+        None => text.to_string(),
+    }
 }
 
 /// The vault path and the text of the note of ticket `id` among `notes`.
