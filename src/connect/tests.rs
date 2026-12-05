@@ -84,6 +84,33 @@ fn ext_042_basic_credentials_are_added_by_the_host_and_never_come_back() {
     assert!(!shown.contains(MARKER) && !shown.to_lowercase().contains("authorization"), "{shown}");
 }
 
+// spec: EXT-042, EXT-084
+#[test]
+fn ext_084_a_refusal_the_server_cuts_short_is_still_the_refusal() {
+    use std::io::{Read, Write};
+    if !has_curl() {
+        return;
+    }
+    // a server that answers 401 with a length it does not keep and closes at once (a login refused before the request
+    // body was read, the reset that follows): curl fails with 18 or 56, the answer is the 401 all the same
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut c, _) = listener.accept().unwrap();
+            let mut head = [0u8; 4096];
+            let _ = c.read(&mut head).unwrap();
+            c.write_all(b"HTTP/1.0 401 Unauthorized\r\nContent-Length: 1000\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\r\nno\n").unwrap();
+        }
+    });
+    let acct = account(&base, basic());
+    for method in ["PROPFIND", "PUT"] {
+        let r = request(&acct, &HttpRequest::new(method, &format!("{base}/cal")).body("<q/>")).unwrap();
+        assert_eq!(r.status, 401, "{method}");
+    }
+    server.join().unwrap();
+}
+
 // spec: EXT-042
 #[test]
 fn ext_042_a_bearer_token_is_asked_for_at_each_request_and_added() {

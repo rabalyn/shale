@@ -487,6 +487,9 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     // cut short) is not an answer, so the person gets the reason in words (CAL-030)
     match out.status.code() {
         Some(0) => {}
+        // a refusal that reached curl before the server cut the connection (it answered 401 without reading the body, and
+        // its reset came while curl was reading) is the refusal: the status says all, the unread body does not matter
+        Some(code) if refusal_cut_short(code, &out.stdout) => {}
         Some(code) => {
             return Err(local_network_hint(code, hint_target(&origin, pin.target, crate::sandbox::curl::proxy_for(&|n| std::env::var(n).ok(), origin.scheme == "https", &origin.host)), cfg!(target_os = "macos"))
                 .unwrap_or_else(|| curl_failure(code, max_bytes)))
@@ -533,6 +536,20 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
         },
         location,
     ))
+}
+
+/// Whether curl failed only after it had read a `401` or `403` status line: exit 18 (partial file), 55 (send failure) or
+/// 56 (receive failure, a reset) with the status in curl's write-out. A server that refuses a login and closes before it
+/// has read the request body (Radicale, behind its TLS) resets the connection, and the answer is still the refusal.
+fn refusal_cut_short(code: i32, stdout: &[u8]) -> bool {
+    if !matches!(code, 18 | 55 | 56) {
+        return false;
+    }
+    let Some(pos) = stdout.windows(MARK.len()).rposition(|w| w == MARK.as_bytes()) else {
+        return false;
+    };
+    let tail = String::from_utf8_lossy(&stdout[pos + MARK.len()..]);
+    matches!(tail.split('\t').next().map(str::trim), Some("401" | "403"))
 }
 
 /// Room beyond the body for curl's header lines and the write-out mark in what it prints.
