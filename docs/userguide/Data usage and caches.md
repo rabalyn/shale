@@ -8,7 +8,7 @@ The cache rows further down (the row of the [[Zammad]] add-on, with its retentio
 
 ![[data-usage-caches.png]]
 
-Settings → Data → **How long caches are kept** has the same limits, the retention and the fetch window of the tickets, and the fixed windows of mail and calendars:
+Settings → Data → **How long caches are kept** has the same limits and the fixed windows of mail and calendars (the [[Zammad]] add-on adds its retention and fetch window here while it runs):
 
 ![[settings-data.png]]
 

@@ -1986,9 +1986,9 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 
 ![The Data usage dialog](userguide/z_media/screenshots/data-usage.png)
 
-![The Data usage dialog scrolled to the cache rows: the Zammad tickets with their retention, the sync state](userguide/z_media/screenshots/data-usage-caches.png)
+![The Data usage dialog scrolled to the cache rows (the Zammad add-on adds its own row, with its retention, while it runs)](userguide/z_media/screenshots/data-usage-caches.png)
 
-![Settings, Data: how long caches are kept, with the retention and the fetch window of the Zammad tickets and the fixed windows of mail and CalDAV](userguide/z_media/screenshots/settings-data.png)
+![Settings, Data: how long caches are kept, with the limits of the caches and the fixed windows of mail and CalDAV (the Zammad add-on adds its retention and fetch window while it runs)](userguide/z_media/screenshots/settings-data.png)
 
 - Settings → Data and caches → **Data usage…** (or Ctrl+Shift+D) shows what Shale keeps on disk.
   **Saved**: the vault by kind (notes, drawings, pictures, PDFs, other attachments, `.shale/`,
@@ -2101,6 +2101,8 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   (NOTIF-151 to NOTIF-160).
 
 ## Add-ons
+
+![Settings, Add-ons: the add-ons that ship with Shale, off until switched on](userguide/z_media/screenshots/settings-addons.png)
 
 - **Settings → Add-ons** (#992, #1028, ADR-0056, EXT-086 to EXT-088, EXT-002, EXT-039): the window now runs the add-on host. The page lists the add-ons that
   ship with Shale (the helpers `shale-source-<id>` next to the program; none is built yet), each with its version, where it comes from, what it may do (its

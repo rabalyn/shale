@@ -10,6 +10,8 @@ one does not run. Back to [[Start here]]; every key is in [[Settings reference]]
 
 This is not the **browser extension** of the [[Web clipper]], which is a part of your browser.
 
+![[settings-addons.png]]
+
 # The list
 
 Each add-on has one entry:
