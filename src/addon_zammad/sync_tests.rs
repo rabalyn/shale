@@ -453,7 +453,7 @@ fn zam_060_the_contacts_are_written_in_the_book_folder_of_the_vault_and_the_add_
 #[test]
 fn ext_108_a_vault_with_the_contacts_of_the_built_in_zammad_gets_no_second_book_and_no_rewritten_contact() {
     let Some(mut rig) = Rig::new("moved") else { return };
-    let old = super::old::Old::new("moved");
+    let mut old = Reference::new("moved");
     rig.server(|z| {
         seed(z, 3);
         full_users(z);
@@ -464,13 +464,7 @@ fn ext_108_a_vault_with_the_contacts_of_the_built_in_zammad_gets_no_second_book_
     });
     // the vault of today: the notes of the built-in Zammad (the tickets with their links and the contacts), and its book in the settings
     old.run();
-    for rel in old.files().into_iter().chain(old.contact_files()) {
-        let bytes = old.read(&rel);
-        let bytes = if rel.ends_with(".md") { String::from_utf8_lossy(&bytes).replace(&old.base(), &rig.base).into_bytes() } else { bytes };
-        let to = rig.root.join(&rel);
-        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-        std::fs::write(to, bytes).unwrap();
-    }
+    old.copy_to(&rig.root, &rig.base);
     let book = zammad_book("Zammad contacts", CONTACTS);
     rig.set_books(vec![book.clone()]);
     let (tickets, contacts) = (rig.all_notes(), rig.contacts());

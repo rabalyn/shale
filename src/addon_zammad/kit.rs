@@ -44,7 +44,7 @@ pub(crate) fn patient() -> Timing {
 }
 
 /// The part of the name of a conflict copy (EXT-098): it is never the note of a ticket.
-const MY_EDIT: &str = " (my edit ";
+pub(crate) const MY_EDIT: &str = " (my edit ";
 
 /// Launches the add-on of the crate inside this process.
 pub(crate) struct InProcess {
@@ -336,7 +336,8 @@ impl Seed for FakeZammad {
     }
 }
 
-/// Tickets `1..=n`, each with one article of a customer, owner 7 (Julia Agent) and customer 5 (Max Mustermann).
+/// Tickets `1..=n`, each with one article of a customer, owner 7 (Julia Agent) and customer 5 (Max Mustermann). The users have a creation time:
+/// without one a contact note goes to the month it is first written in, which would put the golden files at the month they were made in.
 pub(crate) fn seed(s: &mut dyn Seed, n: u64) {
     for id in 1..=n {
         s.ticket(id, &format!("Ticket {id} about printers"), if id % 2 == 0 { "closed" } else { "open" }, "2026-11-28T08:00:00.000Z", if id % 3 == 0 { &["vpn"] } else { &[] });
@@ -351,8 +352,8 @@ pub(crate) fn seed(s: &mut dyn Seed, n: u64) {
             "subject": format!("Ticket {id}"), "content_type": "text/plain", "body": format!("Hello from ticket {id}"), "created_at": "2026-11-01T10:00:00.000Z", "created_by": "max", "attachments": []}),
         );
     }
-    s.user(7, json!({"id": 7, "firstname": "Julia", "lastname": "Agent", "login": "julia"}));
-    s.user(5, json!({"id": 5, "firstname": "Max", "lastname": "Mustermann", "login": "max@kunde.example"}));
+    s.user(7, json!({"id": 7, "firstname": "Julia", "lastname": "Agent", "login": "julia", "created_at": "2026-09-15T08:00:00.000Z"}));
+    s.user(5, json!({"id": 5, "firstname": "Max", "lastname": "Mustermann", "login": "max@kunde.example", "created_at": "2026-09-15T09:00:00.000Z"}));
 }
 
 /// Gives ticket `id` a new state and a time of its own (`tick` makes each change later than the one before).

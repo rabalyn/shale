@@ -13,23 +13,26 @@ use crate::zammad::note::{self, TicketIn};
 use proptest::prelude::*;
 use serde_json::json;
 
-/// The note through the generic code, and through today's renderer: the same bytes.
+/// The note through the generic code, and the bytes of the golden file of today's renderer.
 fn both(t: &TicketIn, old: Option<&str>) -> String {
-    let layout = zammad_layout();
-    // a ticket is found by a query, so an add-on never sends an empty list of them; today's renderer writes `zammad-queries: []`
-    // for one and the generic merge leaves an empty list out (a difference on purpose), so the empty list of the old tests is a query
-    let q = vec!["q".to_string()];
-    let with_query;
-    let t = if t.queries.is_empty() {
-        with_query = TicketIn { account: t.account, base_url: t.base_url, ticket: t.ticket, tags: t.tags, queries: &q, extra: t.extra, owner: t.owner.clone(), customer: t.customer.clone(), articles: t.articles, links: t.links };
-        &with_query
-    } else {
-        t
-    };
-    let today = note::render(t, old.and_then(note::Existing::parse).as_ref());
-    let got = merge(&layout, &proposal(t), old.and_then(|o| Existing::parse(&layout, o)).as_ref(), &Resolved::default(), &Options::default()).text;
-    assert_eq!(got, today, "the generic merge differs from zammad/note.rs");
+    let got = merged(t, old);
+    super::golden::check(&got, || note::render(&with_query(t), old.and_then(note::Existing::parse).as_ref()));
     got
+}
+
+/// A ticket is found by a query, so an add-on never sends an empty list of them; today's renderer writes `zammad-queries: []`
+/// for one and the generic merge leaves an empty list out (a difference on purpose), so the empty list of the old tests is a query.
+fn with_query<'a>(t: &TicketIn<'a>) -> TicketIn<'a> {
+    let q: &'a [String] = if t.queries.is_empty() { Box::leak(Box::new(["q".to_string()])) } else { t.queries };
+    TicketIn { account: t.account, base_url: t.base_url, ticket: t.ticket, tags: t.tags, queries: q, extra: t.extra, owner: t.owner.clone(), customer: t.customer.clone(), articles: t.articles, links: t.links }
+}
+
+/// The note through the generic code.
+fn merged(t: &TicketIn, old: Option<&str>) -> String {
+    let layout = zammad_layout();
+    let q = ["q".to_string()];
+    let t = TicketIn { account: t.account, base_url: t.base_url, ticket: t.ticket, tags: t.tags, queries: if t.queries.is_empty() { &q } else { t.queries }, extra: t.extra, owner: t.owner.clone(), customer: t.customer.clone(), articles: t.articles, links: t.links };
+    merge(&layout, &proposal(&t),old.and_then(|o| Existing::parse(&layout, o)).as_ref(), &Resolved::default(), &Options::default()).text
 }
 
 fn parse(text: &str) -> Existing {
@@ -288,11 +291,11 @@ proptest! {
         let mut a = arts(&[(1, &body), (2, "zweiter")]);
         a[0].article.from = from;
         let (tags, queries) = (names(&["tag eins"]), names(&["q"]));
-        let text = both(&input(&t, Some(&a), Some(&tags), &queries), None);
+        let text = merged(&input(&t, Some(&a), Some(&tags), &queries), None);
         let e = parse(&text);
         prop_assert_eq!(e.first("zammad-id"), Some("7".to_string()));
         prop_assert!(!edited(&zammad_layout(), &e));
-        let again = both(&input(&t, Some(&a), Some(&tags), &queries), Some(&text));
+        let again = merged(&input(&t, Some(&a), Some(&tags), &queries), Some(&text));
         prop_assert_eq!(&text, &again);
         prop_assert!(again.ends_with("\n## My notes\n"));
     }
@@ -308,7 +311,7 @@ fn ext_097_a_ticket_that_no_query_names_has_the_empty_list_of_queries_that_today
     let today = note::render(&i, None);
     assert!(today.contains("zammad-queries: []\n"), "{today}");
     let got = merge(&layout, &proposal(&i), None, &Resolved::default(), &Options::default()).text;
-    assert_eq!(got, today, "an empty list of a union key is written, not left out: the same bytes as today's renderer");
+    super::golden::check(&got, || today.clone());
 }
 
 // spec: EXT-116, SEC-041, SEC-042
@@ -336,7 +339,7 @@ fn ext_116_the_title_the_author_of_a_heading_and_a_file_not_downloaded_have_the_
     let target = Target { root: &dir, dir: &files_dir, rel_dir: &rel, max_bytes: 1000 };
     let done = files::run(None, &target, &p, &["11".to_string()]).unwrap();
     let got = merge(&zammad_layout(), &p, None, &done.resolved, &Options::default()).text;
-    assert_eq!(got, today, "the host makes the title, the author and the name of the file inert, and the bytes are those of zammad/note.rs");
+    super::golden::check(&got, || today.clone());
 }
 
 // spec: EXT-113
@@ -378,7 +381,7 @@ fn ext_113_the_people_of_a_ticket_have_the_bytes_of_note_rs() {
     let index = Index::scan(&dir.join("addons/Zammad-Kontakte"), &contact_layout(), &[]);
     let resolved = resolve(&p, &mut |l| target(&dir, &contact_layout(), &index, l));
     let got = merge(&zammad_layout(), &resolved, None, &Resolved::default(), &Options::default()).text;
-    assert_eq!(got, today, "the same people, the same links, the same bytes");
+    super::golden::check(&got, || today.clone());
     // a person Zammad has no note for stays text, as today
     let mut stranger = p.clone();
     set(&mut stranger, "owner", KeyValue::Link(link("Julia Agent", "99")));
@@ -416,13 +419,13 @@ fn zam_061_a_contact_note_has_the_bytes_of_people_rs_new_and_updated_and_keeps_t
     };
     let sent = |v: &serde_json::Value| proposal(&Sent::from_user(v, "Max Mustermann", "staff_id").expect("a contact"), "Work", &Zone::utc(), 0);
     let new = merge(&layout, &sent(&user(json!({}))), None, &Resolved::default(), &Options::default()).text;
-    assert_eq!(new, today(&user(json!({})), None), "a new note: the same keys in the same order, the title and the person's part");
+    super::golden::check(&new, || today(&user(json!({})), None));
     assert!(new.starts_with("---\ntype: person\nsource: zammad\nzammad-account: Work\nzammad-user-id: 5\nname: Max Mustermann\nemail: max@kunde.example\nemails: [max@kunde.example]\n"), "{new}");
     assert!(new.ends_with("---\n\n# Max Mustermann\n\n## My notes\n"), "{new}");
     // a user with nothing but a name: the keys without a value are left out
     let bare = json!({"id": 9, "name": "Ann", "login": "ann"});
     let ann = merge(&layout, &proposal(&Sent::from_user(&bare, "Ann", "").unwrap(), "Work", &Zone::utc(), 0), None, &Resolved::default(), &Options::default()).text;
-    assert_eq!(ann, render(&Contact::from_user(&bare, "Ann").unwrap(), "Work", None));
+    super::golden::check(&ann, || render(&Contact::from_user(&bare, "Ann").unwrap(), "Work", None));
     assert_eq!(ann, "---\ntype: person\nsource: zammad\nzammad-account: Work\nzammad-user-id: 9\nname: Ann\n---\n\n# Ann\n\n## My notes\n");
     // the update: the person's keys, the keys of the matching and the text after the front matter stay byte for byte, a field that Zammad
     // no longer gives is gone, and the addresses the note had stay after the current one
@@ -433,7 +436,7 @@ fn zam_061_a_contact_note_has_the_bytes_of_people_rs_new_and_updated_and_keeps_t
     ) + "Meine Notiz.\n\n- eine Liste\n";
     let changed = user(json!({"email": "max.new@kunde.example", "phone": "", "department": "Verkauf", "active": false, "vip": null}));
     let got = merge(&layout, &sent(&changed), Existing::parse(&layout, &own).as_ref(), &Resolved::default(), &Options::default()).text;
-    assert_eq!(got, today(&changed, Some(&own)), "the update of today's `people.rs`");
+    super::golden::check(&got, || today(&changed, Some(&own)));
     assert!(got.contains("email: max.new@kunde.example\nemails: [max.new@kunde.example, max@kunde.example, old@kunde.example]\n") && !got.contains("phone:") && !got.contains("zammad-vip") && got.contains("zammad-active: false\n"), "{got}");
     assert!(got.contains("own-contact: \"[[People/Max M]]\"\nown-contact-match: id\nown-contact-possible: [\"[[People/A]]\", \"[[People/B]]\"]\nrating: 5\n") && got.ends_with("## My notes\nMeine Notiz.\n\n- eine Liste\n"), "{got}");
     // the same proposal again writes the same text: nothing to write (EXT-097)

@@ -11,7 +11,7 @@
 //! comparison with today's sync goes on unchanged. `run` counts a step in every mode, so a case reads the snapshot of its n-th run. A `write` (the person's edit in an editor) is applied
 //! to the vault of today's sync only: the snapshot after the next `run` has it.
 
-use super::kit::{files_below, notes, CONTACTS, FOLDER};
+use super::kit::{files_below, notes, CONTACTS, FOLDER, MY_EDIT};
 use super::old::Old;
 use crate::zammad::fake_server::State;
 use std::collections::BTreeMap;
@@ -72,7 +72,8 @@ impl Reference {
         old.run();
         let dir = self.snapshot_dir();
         let _ = std::fs::remove_dir_all(&dir);
-        for rel in old.files().into_iter().chain(old.contact_files()) {
+        // (a conflict copy is named by the minute it was made in; the cases compare the notes without it)
+        for rel in old.files().into_iter().chain(old.contact_files()).filter(|rel| !rel.contains(MY_EDIT)) {
             let bytes = old.read(&rel);
             let bytes = if rel.ends_with(".md") { String::from_utf8_lossy(&bytes).replace(&old.base(), SERVER).into_bytes() } else { bytes };
             let to = dir.join(&rel);
@@ -124,6 +125,18 @@ impl Reference {
             // (the text is the one of a snapshot, which names the server `http://zammad.test`; in the vault of today's sync the note names
             // its real address, and a note with another `zammad-url` is an edit of an owned part, which today's sync keeps as a copy)
             old.write(rel, &text.replace(SERVER, &old.base()));
+        }
+    }
+
+    /// Puts every file of the current snapshot into the vault `root` as the sync of today left it there, the notes naming `base` as their server.
+    pub(crate) fn copy_to(&self, root: &Path, base: &str) {
+        let dir = self.snapshot_dir();
+        for rel in files_below(&dir, &dir) {
+            let bytes = self.read(&rel);
+            let bytes = if rel.ends_with(".md") { String::from_utf8_lossy(&bytes).replace(SERVER, base).into_bytes() } else { bytes };
+            let to = root.join(&rel);
+            std::fs::create_dir_all(to.parent().expect("a file has a folder")).expect("make the folder of a file");
+            std::fs::write(to, bytes).expect("write a file of the snapshot");
         }
     }
 

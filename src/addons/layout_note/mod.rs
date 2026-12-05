@@ -39,6 +39,8 @@ pub mod write;
 #[cfg(test)]
 mod compare_tests;
 #[cfg(test)]
+mod golden;
+#[cfg(test)]
 mod merge_tests;
 #[cfg(test)]
 pub mod zammad_fixture;
