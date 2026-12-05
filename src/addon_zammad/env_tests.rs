@@ -10,8 +10,8 @@
 //! cargo test -- --ignored zammad::env_tests --test-threads=1
 //! ```
 //!
-//! The sandbox half finds the helper where the host finds a shipped helper in a development build (`shipped_dir`: `target/<profile>`,
-//! the folder above the test binary, with `shale-source-zammad.toml` beside it, which `crates/shale-addon-zammad/build.rs` puts there).
+//! The sandbox half finds the helper where the host finds a shipped helper in a development build (`shipped_dir`: `target/<profile>`, found from the test binary in `deps` or, in the new layout of cargo's build folder, in `build/<package>/<hash>/out`,
+//! with `shale-source-zammad.toml` beside it, which `crates/shale-addon-zammad/build.rs` puts there).
 //! A missing helper is a failure that names the command to build it, never a skip.
 //!
 //! * `cases`: the cases of ZAM-089 as functions of a [`Mode`], and the macro that makes the two tests of each.
@@ -49,6 +49,8 @@ const SCRATCH_PREFIX: &str = "env-scratch";
 /// The id and name of the account of the tests (its `zammad-account`), and its folder.
 const ACCOUNT: &str = "Env";
 const FOLDER: &str = "Zammad-Tickets";
+/// The folder of the contacts' notes below the add-ons folder (ZAM-060).
+const CONTACTS: &str = "Zammad-Kontakte";
 /// Every seeded ticket the token may read (a state always matches); the scratch tickets that tests make and delete are left out, so a
 /// count does not depend on which test ran before or on how far the search index is.
 const ALL: &str = "state.name:* AND NOT title:env-scratch*";
@@ -196,7 +198,7 @@ impl Zammad {
     fn scratch(&self, name: &str) -> Scratch<'_> {
         let title = format!("{SCRATCH_PREFIX} {name}");
         let t = self.admin("POST", "/api/v1/tickets", Some(json!({"title": title, "group": "2nd Level", "customer": "max.mustermann@kunde.de", "article": {"subject": title, "body": "Ein Testticket.", "type": "note", "internal": true}})));
-        Scratch { zammad: self, id: t["id"].as_u64().expect("the scratch ticket has an id"), title }
+        Scratch { zammad: self, id: t["id"].as_u64().expect("the scratch ticket has an id"), number: t["number"].as_str().expect("a number").to_string(), title }
     }
 
     /// Two scratch tickets, found by the search index (a new ticket takes a moment to be indexed).
@@ -230,6 +232,8 @@ impl Zammad {
 struct Scratch<'a> {
     zammad: &'a Zammad,
     id: u64,
+    /// the number of the ticket: a merge names its target by it, not by its id
+    number: String,
     title: String,
 }
 
@@ -350,6 +354,33 @@ impl EnvRig {
 
     fn note(&self, id: u64) -> String {
         self.note_with_path(id).1
+    }
+
+    /// The notes of the contacts (ZAM-061) with their text, by vault path.
+    fn contacts(&self) -> BTreeMap<String, String> {
+        notes(&self.root, &self.root.join("addons").join(CONTACTS))
+    }
+
+    /// The names (file stems) of the notes of the contacts.
+    fn contact_names(&self) -> Vec<String> {
+        self.contacts().keys().filter_map(|p| Path::new(p).file_stem().map(|s| s.to_string_lossy().into_owned())).collect()
+    }
+
+    /// The vault path (with `.md`) and text of the contact note of the person `name`.
+    fn contact_with_path(&self, name: &str) -> (String, String) {
+        let mut found: Vec<_> = self.contacts().into_iter().filter(|(p, _)| Path::new(p).file_stem().is_some_and(|s| s == name)).collect();
+        assert_eq!(found.len(), 1, "one contact note for {name}: {:?}", self.contact_names());
+        found.remove(0)
+    }
+
+    fn contact(&self, name: &str) -> String {
+        self.contact_with_path(name).1
+    }
+
+    /// The link the host writes for the person `name`: `[[<path of the contact note without .md>|<name>]]` (ZAM-056, EXT-113).
+    fn link_to(&self, name: &str) -> String {
+        let (path, _) = self.contact_with_path(name);
+        format!("[[{}|{name}]]", path.strip_suffix(".md").unwrap_or(&path))
     }
 
     fn folder(&self) -> PathBuf {

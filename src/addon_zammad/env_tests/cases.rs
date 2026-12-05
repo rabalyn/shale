@@ -55,10 +55,11 @@ fn title_query(title: &str) -> String {
 #[ignore = "needs tests/zammad-env/zammad-env.sh up"]
 fn zam_088_the_stack_answers_with_its_seeded_people_and_tickets() {
     let z = Zammad::start();
-    // the seed: 22 tickets (and Zammad's own welcome ticket in the group Users), 4 of them in a group Julia is not in
+    // the seed: 22 tickets (and Zammad's own welcome ticket in the group Users, which Julia may not read either), 4 of them in the group
+    // Netzwerk, which Julia is not in
     let all = z.admin("GET", "/api/v1/tickets/search?query=state.name%3A*&only_total_count=true", None);
     assert_eq!(all["total_count"], 23, "the seed makes 22 tickets, Zammad one more");
-    assert_eq!(z.admin_search(&format!("{ALL} AND NOT group.name:Netzwerk")).len() as u32, READABLE, "Julia sees the tickets of 1st and 2nd Level");
+    assert_eq!(z.admin_search(&format!("{ALL} AND (group.name:\"1st Level\" OR group.name:\"2nd Level\")")).len() as u32, READABLE, "Julia sees the tickets of 1st and 2nd Level");
     let groups = z.admin("GET", "/api/v1/groups", None);
     let names: Vec<&str> = groups.as_array().unwrap().iter().filter_map(|g| g["name"].as_str()).collect();
     for g in ["1st Level", "2nd Level", "Netzwerk"] {
@@ -85,7 +86,7 @@ fn seed_run(mode: Mode) {
     let vpn = z.by_title(TITLE_VPN);
     let n = rig.note(vpn.id);
     assert!(n.starts_with(&format!("---\ntype: zammad-ticket\nzammad-account: {ACCOUNT}\nzammad-id: {}\nzammad-url: {}/#ticket/zoom/{}\nnumber: \"{}\"\ntitle: {TITLE_VPN}\n", vpn.id, server(), vpn.id, vpn.number)), "{n}");
-    assert!(n.contains("\ntags: [zammad/vpn, zammad/zertifikat]\n") && n.contains("\ncustomer: Max Mustermann\n") && n.contains("\ngroup: ") && n.contains("\nzammad-queries: [env]\n"), "{n}");
+    assert!(n.contains("\ntags: [zammad/vpn, zammad/zertifikat]\n") && n.contains(&format!("\ncustomer: \"{}\"\n", rig.link_to("Max Mustermann"))) && n.contains("\ngroup: ") && n.contains("\nzammad-queries: [env]\n"), "{n}");
     assert!(n.contains(&format!("\n# {TITLE_VPN}\n\n## 1. ")) && n.contains("```zammad-article\nid: ") && n.ends_with("\n## My notes\n"), "{n}");
     let articles = z.articles(vpn.id);
     assert!(n.contains(&format!("articles: {articles}\n")) && n.matches("\n```zammad-article\n").count() == articles, "one section per article");
@@ -157,7 +158,7 @@ fn fields_change(mode: Mode) {
     let mut rig = EnvRig::new(mode, "fields", z.agent_token(), SCRATCH_QUERY);
     rig.counts();
     let note = rig.note(a.id);
-    assert!(note.contains("state: ") && !note.contains("\nowner: Julia Agent\n") && !note.contains("zammad/env-tag"), "{note}");
+    assert!(note.contains("state: ") && !note.contains("\nowner: ") && !note.contains("zammad/env-tag"), "{note}");
     let names_before: Vec<String> = rig.all_notes().into_keys().collect();
     let julia = z.user_id("j.agent@example.com");
     z.admin("PUT", &format!("/api/v1/tickets/{}", a.id), Some(json!({"title": format!("{} (neu betitelt)", a.title), "state": "closed", "owner_id": julia})));
@@ -165,7 +166,7 @@ fn fields_change(mode: Mode) {
     let counts = sync_until(&mut rig, "the changes in the note", |r| r.note(a.id).contains("\nstate: closed\n"));
     assert_eq!((counts.changed, counts.failed), (1, 0), "{counts:?}");
     let now = rig.note(a.id);
-    assert!(now.contains("\nowner: Julia Agent\n") && now.contains("\ntags: [zammad/env-tag]\n"), "{now}");
+    assert!(now.contains(&format!("\nowner: \"{}\"\n", rig.link_to("Julia Agent"))) && now.contains("\ntags: [zammad/env-tag]\n"), "{now}");
     assert!(now.contains(&format!("\ntitle: {} (neu betitelt)\n", a.title)) && now.contains(&format!("\n# {} (neu betitelt)\n", a.title)), "{now}");
     assert!(now.contains("\nclosed: "), "the closing time follows: {now}");
     assert_eq!(rig.all_notes().into_keys().collect::<Vec<_>>(), names_before, "the file name is frozen at creation");
@@ -224,7 +225,9 @@ fn merged_ticket(mode: Mode) {
     let mut rig = EnvRig::new(mode, "merge", z.agent_token(), SCRATCH_QUERY);
     rig.counts();
     assert!(rig.note(target.id).contains("articles: 1\n"));
-    z.admin("PUT", &format!("/api/v1/ticket_merge/{}/{}", source.id, target.id), None);
+    // Zammad 7.2 takes the number of the target and not its id, and answers 200 with `"result": "failed"` for a wrong one
+    let merged = z.admin("PUT", &format!("/api/v1/ticket_merge/{}/{}", source.id, target.number), None);
+    assert_eq!(merged["result"], "success", "{merged}");
     // the articles of the source moved into the target; the source keeps its note (the link to the target comes with ZAM-043)
     sync_until(&mut rig, "the merged articles in the note of the target", |r| r.note(target.id).contains("articles: 2\n"));
     sync_until(&mut rig, "the state of the source in its note", |r| r.note(source.id).contains("\nstate: merged\n"));
@@ -278,7 +281,15 @@ fn people(mode: Mode) {
     assert_eq!((counts.new, counts.failed), (1, 0), "{counts:?}");
     assert!(counts.lacked.is_empty(), "the agent's token reads other users: {counts:?}");
     let note = rig.note(z.by_title(TITLE_VPN).id);
-    assert!(note.contains("\ncustomer: Max Mustermann\n"), "{note}");
+    // the people are links to the notes of the contacts (ZAM-056): the add-on proposes the contacts, the host writes the links
+    let (max, julia, admin) = (rig.link_to("Max Mustermann"), rig.link_to("Julia Agent"), rig.link_to("Archive Admin"));
+    assert!(note.contains(&format!("\ncustomer: \"{max}\"\n")) && note.contains(&format!("\nowner: \"{julia}\"\n")), "{note}");
+    let line = note.lines().find(|l| l.starts_with("people: ")).unwrap_or_else(|| panic!("no people: {note}"));
+    assert!(line.contains(&max) && line.contains(&julia) && line.contains(&admin), "{line}");
+    // the system address of the mails is no user of Zammad that the token knows: text and no link
+    assert!(line.contains(", Support]") && !rig.contact_names().iter().any(|n| n == "Support"), "{line} {:?}", rig.contact_names());
+    let contact = rig.contact("Julia Agent");
+    assert!(contact.contains("type: person\nsource: zammad\n") && contact.contains("j.agent@example.com"), "{contact}");
 }
 
 both!(zam_089_a_throttled_run_goes_through_and_a_run_that_is_refused_for_good_fails_and_writes_nothing, throttled);
