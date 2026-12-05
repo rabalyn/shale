@@ -110,6 +110,8 @@ pub(crate) struct Rig {
     pub(crate) addons: Map<String, Value>,
     pub(crate) grants: BTreeMap<String, WriteGrant>,
     pub(crate) enabled: Vec<String>,
+    /// the settings of the vault: the address books of the person (EXT-114), which name the folder of the contacts
+    pub(crate) settings: crate::vault_state::VaultSettings,
     /// what the host wrote at the last `sync`
     pub(crate) written: Vec<Outcome>,
     _dir: TestDir,
@@ -150,11 +152,23 @@ impl Rig {
         model::upsert(&mut addons, "zammad", account);
         assert!(crate::secrets::set_addon_secret("zammad", ACCOUNT, "token", TOKEN), "the token goes into the keyring of the tests");
 
-        let mut rig =
-            Rig { app, vault: Vault::open(&root).unwrap(), root, data, zammad, base, addons, grants: BTreeMap::from([("zammad".to_string(), WriteGrant::default())]), enabled: vec!["zammad".to_string()], written: Vec::new(), _dir: dir };
+        let mut rig = Rig {
+            app,
+            vault: Vault::open(&root).unwrap(),
+            root,
+            data,
+            zammad,
+            base,
+            addons,
+            grants: BTreeMap::from([("zammad".to_string(), WriteGrant::default())]),
+            enabled: vec!["zammad".to_string()],
+            settings: crate::vault_state::VaultSettings::default(),
+            written: Vec::new(),
+            _dir: dir,
+        };
         rig.app.bind_vault(Some(&rig.root), "addons");
         rig.app.start("zammad", &rig.enabled, &waker()).unwrap();
-        rig.app.sync_accounts(&rig.addons, &crate::vault_state::VaultSettings::default());
+        rig.app.sync_accounts(&rig.addons, &rig.settings);
         Some(rig)
     }
 
@@ -163,7 +177,14 @@ impl Rig {
         let mut account = model::read(&self.addons, "zammad").remove(0);
         f(&mut account);
         model::upsert(&mut self.addons, "zammad", account);
-        self.app.sync_accounts(&self.addons, &crate::vault_state::VaultSettings::default());
+        self.app.sync_accounts(&self.addons, &self.settings);
+    }
+
+    /// The address books of the vault (the person's own and the contacts' book) and tells the add-on, which writes its contacts in the
+    /// folder of the book of its kind (EXT-114).
+    pub(crate) fn set_books(&mut self, books: Vec<crate::vault_state::AddressBook>) {
+        self.settings.address_books = books;
+        self.app.sync_accounts(&self.addons, &self.settings);
     }
 
     /// Runs `f` on the pretend server.
@@ -212,6 +233,11 @@ impl Rig {
     /// The contact notes of the account with their text, by vault path (ZAM-061).
     pub(crate) fn contacts(&self) -> BTreeMap<String, String> {
         notes(&self.root, &self.root.join("addons").join(CONTACTS))
+    }
+
+    /// The contact notes below the folder `folder` of the addons folder (a book that has another folder than the default), by vault path.
+    pub(crate) fn contacts_below(&self, folder: &str) -> BTreeMap<String, String> {
+        notes(&self.root, &self.root.join("addons").join(folder))
     }
 
     /// Replaces the note at vault path `rel` by `text`, as the person does in an editor.

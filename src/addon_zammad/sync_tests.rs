@@ -1,7 +1,7 @@
 //! The sync of the Zammad add-on end to end (ZAM-013 to ZAM-053, EXT-094 to EXT-105): the add-on runs in process behind the real host,
 //! and its notes are compared with the golden files of the notes that today's sync wrote for the same server data (`reference.rs`).
 
-use super::kit::{note_of, same_server, seed, touch, Rig, Seed, ACCOUNT};
+use super::kit::{note_of, same_server, seed, touch, Rig, Seed, ACCOUNT, CONTACTS};
 use super::reference::Reference;
 use crate::addons::layout_note::write::Change;
 use crate::extension::app::scheduler::Outcome as Ran;
@@ -414,4 +414,71 @@ fn zam_067_a_run_never_writes_the_own_address_book_or_any_note_outside_the_addon
     let written = crate::addon_zammad::kit::files_below(&rig.root, &rig.root.join("addons"));
     assert!(written.len() >= 5 && written.iter().all(|f| f.starts_with("addons/Zammad-Tickets/") || f.starts_with("addons/Zammad-Kontakte/")), "{written:?}");
     assert!(rig.contacts().values().all(|t| !t.contains("own-contact")), "the writer of the contacts names no key of the matching");
+}
+
+/// A book of the vault of kind `zammad`.
+fn zammad_book(name: &str, folder: &str) -> crate::vault_state::AddressBook {
+    crate::vault_state::AddressBook { name: name.into(), folder: folder.into(), kind: crate::vault_state::BookKind::Zammad, ..Default::default() }
+}
+
+// spec: ZAM-060, EXT-114, ADDON-006
+#[test]
+fn zam_060_the_contacts_are_written_in_the_book_folder_of_the_vault_and_the_add_on_adds_no_book_itself() {
+    let Some(mut rig) = Rig::new("book") else { return };
+    rig.server(|z| {
+        seed(z, 2);
+        full_users(z);
+    });
+    // the person's own book comes first and the book of the contacts has been renamed and moved: its folder is the folder of the family
+    let books = vec![crate::vault_state::AddressBook { name: "Mine".into(), folder: "Leute".into(), kind: crate::vault_state::BookKind::Own, ..Default::default() }, zammad_book("Support", "Support/Kontakte/")];
+    rig.set_books(books.clone());
+    assert_eq!(rig.sync().outcome, Ran::Done);
+    let contacts = rig.contacts_below("Support/Kontakte");
+    assert_eq!(contacts.keys().map(String::as_str).collect::<Vec<_>>(), ["addons/Support/Kontakte/2026/09/Julia Agent.md", "addons/Support/Kontakte/2026/10/Max Mustermann.md"]);
+    assert!(!rig.root.join("addons").join(CONTACTS).exists() && !rig.root.join("Leute").exists(), "nothing at the default folder and nothing in the own book");
+    assert!(rig.note(1).contains("\ncustomer: \"[[addons/Support/Kontakte/2026/10/Max Mustermann|Max Mustermann]]\"\n"), "the link names the folder of the book: {}", rig.note(1));
+    assert_eq!(rig.settings.address_books, books, "the add-on adds no book: that is the host's, once, after the first note of the family");
+    // a folder that fails the check on use stops the contacts only; the tickets are written (ADDON-006)
+    let Some(mut bad) = Rig::new("book-bad") else { return };
+    bad.server(|z| seed(z, 2));
+    bad.set_books(vec![zammad_book("Support", "../outside")]);
+    bad.sync();
+    assert_eq!(tickets_of(&bad.written).len(), 2, "the tickets are written: {:?}", bad.written);
+    assert!(contacts_of(&bad.written).is_empty() && bad.written.iter().any(|o| matches!(o, Outcome::Refused { why, .. } if why.starts_with("Address book folder"))), "the contacts are refused naming the setting: {:?}", bad.written);
+    assert!(!bad.root.join("outside").exists() && !bad.root.parent().unwrap().join("outside").exists(), "nothing is written there");
+    assert!(bad.contacts().is_empty());
+}
+
+// spec: EXT-108, ZAM-060, ZAM-061, EXT-111, EXT-113
+#[test]
+fn ext_108_a_vault_with_the_contacts_of_the_built_in_zammad_gets_no_second_book_and_no_rewritten_contact() {
+    let Some(mut rig) = Rig::new("moved") else { return };
+    let old = super::old::Old::new("moved");
+    rig.server(|z| {
+        seed(z, 3);
+        full_users(z);
+    });
+    old.server(|s| {
+        seed(s, 3);
+        full_users(s);
+    });
+    // the vault of today: the notes of the built-in Zammad (the tickets with their links and the contacts), and its book in the settings
+    old.run();
+    for rel in old.files().into_iter().chain(old.contact_files()) {
+        let bytes = old.read(&rel);
+        let bytes = if rel.ends_with(".md") { String::from_utf8_lossy(&bytes).replace(&old.base(), &rig.base).into_bytes() } else { bytes };
+        let to = rig.root.join(&rel);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, bytes).unwrap();
+    }
+    let book = zammad_book("Zammad contacts", CONTACTS);
+    rig.set_books(vec![book.clone()]);
+    let (tickets, contacts) = (rig.all_notes(), rig.contacts());
+    assert_eq!(contacts.len(), 2);
+    // the first run of the add-on finds every note by its identity keys and rewrites none: no ticket, no contact, no second note
+    let done = rig.sync();
+    assert_eq!(done.outcome, Ran::Done);
+    assert!(!rig.written.is_empty() && rig.written.iter().all(|o| matches!(o, Outcome::Layout { change: Change::Unchanged, .. })), "{:?}", rig.written);
+    assert_eq!((rig.all_notes(), rig.contacts()), (tickets, contacts), "the same bytes, in the same places");
+    assert_eq!(rig.settings.address_books, vec![book], "no second book");
 }
